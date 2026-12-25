@@ -40,6 +40,7 @@ impl Page {
             ("/child.html", "text/html", CHILD.to_string()),
             ("/other.html", "text/html", "<!doctype html><title>other-title</title><p id=o>other</p>".to_string()),
             ("/child.js", "text/javascript", "window.externalRan = true;".to_string()),
+            ("/first-hidden.html", "text/html", "<!doctype html><script>window.firstHidden = document.hidden + ':' + document.visibilityState;</script>".to_string()),
             ("/frame_load_child.html", "text/html", "<!doctype html><title>c</title><div id=stage></div>".to_string()),
             ("/noscript.html", "text/html", "<!doctype html><body><noscript><strong>x</strong></noscript><p>c</p></body>".to_string()),
             (
@@ -427,15 +428,16 @@ f.addEventListener('load', function () { loaded = true; });
 }
 
 /// VT2 (R2 on #2128): a page's frames are hidden and shown with it, each document hearing its
-/// own `visibilitychange`, and a frame made while the page is hidden starts hidden (HTML: a
-/// document's visibility is its top-level traversable's).
+/// own `visibilitychange` after the page's, and a frame made while the page is hidden starts
+/// hidden, its first script too (HTML: a document's visibility is its top-level traversable's).
 #[test]
 fn a_pages_frames_are_hidden_and_shown_with_it() {
     let page = "<!doctype html><body><iframe id=f src=/child.html></iframe><script>
-window.loaded = false; window.heard = 0;
+window.loaded = false; window.heard = 0; window.order = [];
 var f = document.getElementById('f');
+document.addEventListener('visibilitychange', function () { order.push('page'); });
 f.addEventListener('load', function () {
-  f.contentDocument.addEventListener('visibilitychange', function () { heard++; });
+  f.contentDocument.addEventListener('visibilitychange', function () { heard++; order.push('frame'); });
   loaded = true;
 });
 </script></body>";
@@ -448,9 +450,15 @@ f.addEventListener('load', function () {
         page.js("[document.hidden, f.contentDocument.hidden, f.contentDocument.visibilityState, heard].join()"),
         r#"String("true,true,hidden,1")"#
     );
+    // The page first, then its frames, in tree order (R1 on #2128).
+    assert_eq!(page.js("order.join()"), r#"String("page,frame")"#);
     page.js("window.gl = false; window.g = document.createElement('iframe'); g.onload = function () { gl = true; }; g.src = '/other.html'; document.body.appendChild(g);");
     page.turns_until("window.gl", Duration::from_secs(5));
     assert_eq!(page.js("[gl, g.contentDocument.hidden].join()"), r#"String("true,true")"#, "made while hidden");
+    // Its first script already reads hidden (R1 on #2128: it read visible until the scripts had run).
+    page.js("window.hl = false; window.h = document.createElement('iframe'); h.onload = function () { hl = true; }; h.src = '/first-hidden.html'; document.body.appendChild(h);");
+    page.turns_until("window.hl", Duration::from_secs(5));
+    assert_eq!(page.js("h.contentWindow.firstHidden"), r#"String("true:hidden")"#, "its first script");
     page.engine.set_page_hidden(page.view, false);
     page.turns_until("false", Duration::from_millis(200));
     assert_eq!(

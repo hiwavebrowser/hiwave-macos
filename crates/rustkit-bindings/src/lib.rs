@@ -237,6 +237,8 @@ mod window_error_event_tests;
 #[cfg(test)]
 mod window_frame_element_tests;
 #[cfg(test)]
+mod hidden_page_tasks_tests;
+#[cfg(test)]
 mod host_object_tests;
 #[cfg(test)]
 mod binding_parse_once_tests;
