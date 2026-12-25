@@ -146,7 +146,9 @@ class Differs(unittest.TestCase):
         self.assertIs(ns.new_break({"chrome": True, "hiwave": {**OK, "readable": True}}), False)
         self.assertIsNone(ns.differs({"chrome": True, "hiwave": {**OK, "readable": True}}))
         self.assertEqual(ns.differs({"chrome": True, "hiwave": BAD}), "does not load")
-        self.assertEqual(ns.differs({"chrome": True, "hiwave": {**OK, "refused": 3}}), "3 scripts refused")
+        self.assertEqual(ns.differs({"chrome": True, "hiwave": {**OK, "readable": True, "refused": 3}}), "3 scripts refused")
+        self.assertEqual(ns.differs({"chrome": True, "hiwave": OK}), "words not measured")   # Chrome has none to compare with
+        self.assertIsNone(ns.new_break({"chrome": True, "hiwave": OK}))
 
     def test_the_gates_own_sites_are_known(self):
         gate = ns.gate_domains()
