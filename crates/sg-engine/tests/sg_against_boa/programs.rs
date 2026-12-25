@@ -106,3 +106,14 @@ const NUMBER_TEXT: &[&str] = &[
 fn numbers_are_written_as_chrome_writes_them() {
     as_chrome("NUMBER_TEXT", NUMBER_TEXT.iter().map(|p| (*p).to_owned()).collect());
 }
+
+/// The longest string there can be. One program, run without a collection at every allocation: it has to hold a
+/// string of half that length to ask.
+const STRING_LIMIT: &[&str] = &[
+    "var s = 'a'; for (var i = 0; i < 28; i++) s += s; print(s.length); try { var t = s + s; print(t.length); } catch (e) { print(e instanceof RangeError, e.message); } try { print([s, s].join('').length); } catch (e) { print(e instanceof RangeError, e.message); }",
+];
+
+#[test]
+fn a_string_longer_than_chromes_longest_is_a_range_error() {
+    as_chrome_unmoved("STRING_LIMIT", STRING_LIMIT.iter().map(|p| (*p).to_owned()).collect());
+}
