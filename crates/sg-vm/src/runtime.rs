@@ -4,11 +4,15 @@
 //! Arguments that must survive a call into the program are registers (`&Cell`). A plain value is used at once, or
 //! rooted first.
 use crate::interp::{intrinsic, primitive_number, primitive_units, Failure, Halt, Hint, Relation, Vm, RESERVE};
+use crate::numeric::{Operands, Operator};
 use crate::scope::Scope;
 use crate::store::{index_of, names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Own, Store, Word};
 use std::cell::Cell;
 
 type R<T> = Result<T, Halt>;
+
+/// The most units `Vm::joined` keeps room for between two additions.
+const MOST_KEPT: usize = 1 << 16;
 
 /// The fields of a property descriptor that are present.
 #[derive(Clone, Copy)]
@@ -410,13 +414,24 @@ impl<S: Store> Vm<S> {
 
     /// An array's `length = value`.
     fn set_array_length(&self, array: &Cell<S::V>, value: &Cell<S::V>) -> R<bool> {
-        let number = match primitive_number(&self.store, value.get()) {
+        // Chrome names the array's class in the text: `Array` here, and the program's own for an array of a subclass,
+        // which is not built.
+        let plain = self.store.proto(array.get()).bits() == self.store.registers()[intrinsic::ARRAY_PROTO].get().bits();
+        let refuse = |kind, why: &str| {
+            Err(if plain { self.error(kind, &format!("Failed to set the 'length' property on 'Array': {why}")) } else { self.unworded(kind, why) })
+        };
+        let v = match self.primitive_of(value, Hint::Number)? {
+            Some(v) => v,
+            None => return Err(self.unworded(ErrorKind::Type, "no primitive for an array's length")),
+        };
+        let number = match primitive_number(&self.store, v) {
             Some(d) => d,
-            None => self.to_number(value)?,
+            None if v.kind() == Kind::BigInt => return refuse(ErrorKind::Type, "Cannot convert a BigInt value to a number"),
+            None => return refuse(ErrorKind::Type, "Cannot convert a Symbol value to a number"),
         };
         let length = number as u32;
         if f64::from(length) != number {
-            return Err(self.unworded(ErrorKind::Range, "Invalid array length"));
+            return refuse(ErrorKind::Range, "Invalid array length");
         }
         let a = array.get();
         if length == self.store.length(a) {
@@ -426,19 +441,7 @@ impl<S: Store> Vm<S> {
             return Ok(false);
         }
         // Elements go from the top down, and the first that cannot be deleted stops it.
-        let mut keys = Vec::new();
-        self.store.own_keys(a, &mut keys);
-        let mut stop = length;
-        for key in keys.iter().rev() {
-            let Key::Index(i) = *key else { continue };
-            if i < length {
-                break;
-            }
-            if self.store.own(a, *key).is_some_and(|p| !p.attrs.configurable()) {
-                stop = i + 1;
-                break;
-            }
-        }
+        let stop = self.store.last_fixed_index(a, length).map_or(length, |i| i + 1);
         self.store.set_length(a, stop);
         Ok(stop == length)
     }
@@ -701,7 +704,7 @@ impl<S: Store> Vm<S> {
         if class == Class::String && (key == names::LENGTH || self.string_unit(o, key).is_some()) {
             // Fixed: only a description of what is there is accepted.
             let same_value = match (desc.value, self.own_property(object, key)?) {
-                (Some(v), Some(p)) => self.same_value(v.get(), p.value),
+                (Some(v), Some(p)) => self.same_value(v.get(), p.value)?,
                 _ => true,
             };
             let index = key != names::LENGTH;
@@ -751,8 +754,13 @@ impl<S: Store> Vm<S> {
                     return Ok(false);
                 }
             } else if !was.writable() {
-                if desc.writable == Some(true) || desc.value.is_some_and(|v| !self.same_value(v.get(), current.value)) {
+                if desc.writable == Some(true) {
                     return Ok(false);
+                }
+                if let Some(v) = desc.value {
+                    if !self.same_value(v.get(), current.value)? {
+                        return Ok(false);
+                    }
                 }
             }
         }
@@ -776,6 +784,10 @@ impl<S: Store> Vm<S> {
             };
             self.store.define_accessor(object, key, attrs, getter, setter).map_err(OutOfMemory::halt)?;
         } else if desc.is_data() && was.accessor() {
+            // A data property without a value would keep `undefined` where the marker of what is not built stood.
+            if desc.value.is_none() && kept_value.get().bits() == self.store.registers()[intrinsic::NOT_BUILT].get().bits() {
+                return Err(Halt::Unsupported("a built-in that is not there yet"));
+            }
             let mut attrs = attrs.without(Attrs::ACCESSOR);
             if desc.writable == Some(true) {
                 attrs = attrs.with(Attrs::WRITABLE);
@@ -836,23 +848,34 @@ impl<S: Store> Vm<S> {
     // ---- conversions ----
 
     /// `SameValue`.
-    pub(crate) fn same_value(&self, a: S::V, b: S::V) -> bool {
+    pub(crate) fn same_value(&self, a: S::V, b: S::V) -> R<bool> {
         let number = |v: S::V| matches!(v.kind(), Kind::Int32 | Kind::Double);
         if number(a) && number(b) {
             let (x, y) = (primitive_number(&self.store, a).unwrap_or(f64::NAN), primitive_number(&self.store, b).unwrap_or(f64::NAN));
-            return x.to_bits() == y.to_bits() || x.is_nan() && y.is_nan();
+            return Ok(x.to_bits() == y.to_bits() || x.is_nan() && y.is_nan());
         }
         if a.kind() == Kind::String && b.kind() == Kind::String {
-            return self.store.with_string(a, |a| self.store.with_string(b, |b| a == b));
+            return Ok(self.store.with_string(a, |a| self.store.with_string(b, |b| a == b)));
         }
-        a.bits() == b.bits()
+        if a.kind() == Kind::BigInt && b.kind() == Kind::BigInt {
+            return self.same_bigint(a, b);
+        }
+        Ok(a.bits() == b.bits())
     }
 
     /// `ToPrimitive` of an object.
-    #[inline(never)]
     pub(crate) fn to_primitive(&self, value: &Cell<S::V>, hint: Hint) -> R<S::V> {
+        match self.primitive_of(value, hint)? {
+            Some(v) => Ok(v),
+            None => Err(self.error(ErrorKind::Type, "Cannot convert object to primitive value")),
+        }
+    }
+
+    /// As [`Vm::to_primitive`], or nothing where the object gives no primitive: the caller has the error's text.
+    #[inline(never)]
+    fn primitive_of(&self, value: &Cell<S::V>, hint: Hint) -> R<Option<S::V>> {
         if !value.get().is_object() {
-            return Ok(value.get());
+            return Ok(Some(value.get()));
         }
         let exotic = self.get(value, Key::TO_PRIMITIVE)?;
         if !exotic.is_nullish() {
@@ -867,10 +890,7 @@ impl<S: Store> Vm<S> {
                 Hint::String => "string",
             })?;
             let result = self.call(cx.peek(method), value, &[cx.cell(hint)?])?;
-            if result.is_object() {
-                return Err(self.error(ErrorKind::Type, "Cannot convert object to primitive value"));
-            }
-            return Ok(result);
+            return Ok((!result.is_object()).then_some(result));
         }
         let order = if hint == Hint::String { [names::TO_STRING, names::VALUE_OF] } else { [names::VALUE_OF, names::TO_STRING] };
         for name in order {
@@ -878,11 +898,11 @@ impl<S: Store> Vm<S> {
             if self.store.callable(method).is_some() {
                 let result = self.call(method, value, &[])?;
                 if !result.is_object() {
-                    return Ok(result);
+                    return Ok(Some(result));
                 }
             }
         }
-        Err(self.error(ErrorKind::Type, "Cannot convert object to primitive value"))
+        Ok(None)
     }
 
     /// `ToNumber`.
@@ -891,7 +911,7 @@ impl<S: Store> Vm<S> {
         match primitive_number(&self.store, v) {
             Some(d) => Ok(d),
             None if v.kind() == Kind::Symbol => Err(self.error(ErrorKind::Type, "Cannot convert a Symbol value to a number")),
-            None => Err(self.unworded(ErrorKind::Type, "Cannot convert a BigInt value to a number")),
+            None => Err(self.error(ErrorKind::Type, "Cannot convert a BigInt value to a number")),
         }
     }
 
@@ -900,6 +920,7 @@ impl<S: Store> Vm<S> {
         let v = self.to_primitive(value, Hint::String)?;
         match primitive_units(&self.store, v) {
             Some(units) => Ok(units),
+            None if v.kind() == Kind::BigInt => self.bigint_units(v),
             None => Err(self.error(ErrorKind::Type, "Cannot convert a Symbol value to a string")),
         }
     }
@@ -915,6 +936,7 @@ impl<S: Store> Vm<S> {
         }
         match primitive_units(&self.store, v) {
             Some(units) => self.store.new_string(&units).map_err(OutOfMemory::halt),
+            None if v.kind() == Kind::BigInt => self.store.new_string(&self.bigint_units(v)?).map_err(OutOfMemory::halt),
             None => Err(self.error(ErrorKind::Type, "Cannot convert a Symbol value to a string")),
         }
     }
@@ -984,19 +1006,6 @@ impl<S: Store> Vm<S> {
         self.to_string(cx.cell(cx.root(value)?)?)
     }
 
-    /// The operands of an arithmetic operator that are not both numbers already, as numbers: the left one first.
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn numbers(&self, a: S::V, b: S::V) -> R<(f64, f64)> {
-        if let (Some(x), Some(y)) = (primitive_number(&self.store, a), primitive_number(&self.store, b)) {
-            return Ok((x, y));
-        }
-        let cx = Scope::open(self);
-        let (a, b) = (cx.cell(cx.root(a)?)?, cx.cell(cx.root(b)?)?);
-        let x = self.to_number(a)?;
-        Ok((x, self.to_number(b)?))
-    }
-
     /// `+` when either side is a string or an object.
     #[inline(never)]
     pub(crate) fn add_values(&self, a: S::V, b: S::V) -> R<S::V> {
@@ -1009,25 +1018,43 @@ impl<S: Store> Vm<S> {
             b.set(self.to_primitive(b, Hint::Default)?);
         }
         if a.get().kind() != Kind::String && b.get().kind() != Kind::String {
-            let x = self.to_number(a)?;
-            return Ok(S::V::number(x + self.to_number(b)?));
+            return Ok(match self.operands(Operator::Add, a.get(), b.get())? {
+                Operands::Numbers(x, y) => S::V::number(x + y),
+                Operands::Done(v) => v,
+            });
         }
-        // Two strings are measured before either is copied.
-        if a.get().kind() == Kind::String && b.get().kind() == Kind::String {
-            let lengths = self.store.with_string(a.get(), <[u16]>::len).checked_add(self.store.with_string(b.get(), <[u16]>::len));
-            if !crate::convert::string_fits(lengths) {
-                return Err(self.error(ErrorKind::Range, "Invalid string length"));
-            }
+        // Nothing is added to the other side: it is the answer, as a string.
+        let empty = |v: S::V| v.kind() == Kind::String && self.store.with_string(v, <[u16]>::is_empty);
+        if empty(a.get()) || empty(b.get()) {
+            self.charge(1)?;
+            return self.to_string(if empty(a.get()) { b } else { a });
         }
-        let mut units = self.to_units(a)?;
-        let more = self.to_units(b)?;
-        if !crate::convert::string_fits(units.len().checked_add(more.len())) {
+        // Both are measured before either is copied. Only what is no string yet is written out first.
+        let written = |v: &Cell<S::V>| if v.get().kind() == Kind::String { Ok(None) } else { self.to_units(v).map(Some) };
+        let sides = [(a, written(a)?), (b, written(b)?)];
+        let [x, y] = sides.each_ref().map(|(v, units)| match units {
+            Some(units) => units.len(),
+            None => self.store.with_string(v.get(), <[u16]>::len),
+        });
+        if !crate::convert::string_fits(x.checked_add(y)) {
             return Err(self.error(ErrorKind::Range, "Invalid string length"));
         }
         // The copy is work a long loop of small additions never shows otherwise.
-        self.charge(1 + ((units.len() + more.len()) >> 6) as u32)?;
-        units.extend(more);
-        self.store.new_string(&units).map_err(OutOfMemory::halt)
+        self.charge(1 + ((x + y) >> 6) as u32)?;
+        let mut joined = self.joined.take();
+        joined.reserve(x + y);
+        for (v, units) in &sides {
+            match units {
+                Some(units) => joined.extend_from_slice(units),
+                None => self.store.with_string(v.get(), |units| joined.extend_from_slice(units)),
+            }
+        }
+        let sum = self.store.new_string(&joined).map_err(OutOfMemory::halt);
+        if joined.capacity() <= MOST_KEPT {
+            joined.clear();
+            self.joined.set(joined);
+        }
+        sum
     }
 
     /// `<`, `<=`, `>` and `>=` on values that are not both numbers. The left side is converted first.
@@ -1039,7 +1066,9 @@ impl<S: Store> Vm<S> {
             a.set(self.to_primitive(a, Hint::Number)?);
         }
         if b.get().is_object() {
-            b.set(self.to_primitive(b, Hint::Number)?);
+            // As in Chrome: right of a BigInt an object becomes a number or a BigInt, so a text it gives is read as a
+            // number (`2n > ['1.5']`). A text that stands there itself is read as a BigInt.
+            b.set(if a.get().kind() == Kind::BigInt { self.numeric(b.get())? } else { self.to_primitive(b, Hint::Number)? });
         }
         if a.get().kind() == Kind::String && b.get().kind() == Kind::String {
             return Ok(self.store.with_string(a.get(), |x| {
@@ -1050,6 +1079,9 @@ impl<S: Store> Vm<S> {
                     Relation::GreaterEqual => x >= y,
                 })
             }));
+        }
+        if a.get().kind() == Kind::BigInt || b.get().kind() == Kind::BigInt {
+            return self.numeric_relation(a.get(), b.get(), relation);
         }
         let x = self.to_number(a)?;
         let y = self.to_number(b)?;
@@ -1070,6 +1102,9 @@ impl<S: Store> Vm<S> {
         }
         if a.kind() == Kind::String && b.kind() == Kind::String {
             return Ok(a.bits() == b.bits() || self.store.with_string(a, |a| self.store.with_string(b, |b| a == b)));
+        }
+        if a.kind() == Kind::BigInt && b.kind() == Kind::BigInt {
+            return self.same_bigint(a, b);
         }
         Ok(a.bits() == b.bits())
     }
@@ -1095,6 +1130,9 @@ impl<S: Store> Vm<S> {
         }
         if x == Kind::Symbol || y == Kind::Symbol {
             return Ok(false);
+        }
+        if x == Kind::BigInt || y == Kind::BigInt {
+            return self.numeric_equal(a, b);
         }
         // Different types of primitive are compared as numbers.
         Ok(primitive_number(&self.store, a) == primitive_number(&self.store, b))

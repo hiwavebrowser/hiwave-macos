@@ -60,6 +60,10 @@ const VM_EXACT: &[&str] = &[
     "function t(f) { try { f(); print('no error'); } catch (e) { print(e.name + ': ' + e.message); } } var bad = { valueOf() { return {}; }, toString() { return {}; } }; t(function () { +bad; }); t(function () { '' + bad; }); t(function () { bad < 1; }); t(function () { `${bad}`; }); var s = Symbol('d'); t(function () { +s; }); t(function () { s + 1; }); t(function () { s * 2; }); t(function () { '' + s; }); t(function () { `${s}`; }); t(function () { s + 'x'; }); t(function () { ({})[bad]; });",
     "function t(f) { try { f(); print('no error'); } catch (e) { print(e.name + ': ' + e.message); } } t(function () { ({}) instanceof 1; }); t(function () { ({}) instanceof null; }); t(function () { ({}) instanceof {}; }); t(function () { 1 instanceof 'x'; });",
     "function t(f) { try { f(); print('no error'); } catch (e) { print(e.name + ': ' + e.message); } } class A {} class B extends A { constructor() { super(); super(); } } t(function () { new B(); }); class C extends A { constructor() { super(); return 1; } } t(function () { new C(); }); class D extends A { constructor() { super(); return 'text'; } } t(function () { new D(); });",
+    "function t(f) { try { f(); print('no error'); } catch (e) { print(e.name + ': ' + e.message); } } t(function () { 'use strict'; return arguments.callee; }); t(function () { 'use strict'; return (function () { return arguments; })().callee; });",
+    "function t(f) { try { f(); print('no error'); } catch (e) { print(e.name + ': ' + e.message); } } t(function () { [].length = Symbol(); }); t(function () { [].length = 1n; }); t(function () { [].length = -1; }); t(function () { [1, 2].length = 1.5; }); t(function () { var a = []; a.length = { valueOf() { throw new RangeError('mine'); } }; });",
+    "function t(f) { try { f(); print('no error'); } catch (e) { print(e.name + ': ' + e.message); } } var a = [1]; Array.prototype.constructor = function Q() {}; t(function () { a.length = -1; }); t(function () { a.length = Symbol(); });",
+    "function t(f) { try { f(); print('no error'); } catch (e) { print(e.name + ': ' + e.message); } } t(function () { 1n + 1; }); t(function () { 1 * 2n; }); t(function () { 1n >>> 1n; }); t(function () { +1n; }); t(function () { 2n ** -1n; }); t(function () { 1n / 0n; }); t(function () { 1n % 0n; }); t(function () { Math.abs(1n); });",
 ];
 
 #[test]
@@ -88,6 +92,14 @@ const MUST_STOP: &[&str] = &[
     "try { for (var x of 1) ; } catch (e) { print(e.message.length); }",
     "try { 'x' in 1; } catch (e) { var m = e.message; print(typeof m); }",
     "try { null.x; } catch (e) { print(JSON.stringify(Object.getOwnPropertyDescriptors(e)).length > 0); }",
+    "try { [].length = { valueOf() { return {}; }, toString() { return {}; } }; } catch (e) { print(e.message); }",
+    "try { [].length = { [Symbol.toPrimitive]() { return {}; } }; } catch (e) { print(e.message); }",
+    "class A extends Array {} try { new A().length = -1; } catch (e) { print(e.message); }",
+    "class A extends Array {} try { new A().length = Symbol(); } catch (e) { print(e.message); }",
+    "try { null.x; } catch (e) { Object.defineProperty(e, 'message', { writable: true }); print(e.message); }",
+    "try { null.x; } catch (e) { Object.defineProperty(e, 'message', { writable: false }); print(e.message); }",
+    "try { null.x; } catch (e) { Reflect.defineProperty(e, 'message', { enumerable: true, writable: true }); print(typeof e.message); }",
+    "try { null.x; } catch (e) { Object.defineProperties(e, { message: { writable: true } }); print(e.message); }",
 ];
 
 #[test]

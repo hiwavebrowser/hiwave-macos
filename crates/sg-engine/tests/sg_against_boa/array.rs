@@ -213,6 +213,25 @@ fn random_programs(seeds: std::ops::RangeInclusive<u32>) -> Vec<String> {
     seeds.map(|seed| format!("{SHOW}{RANDOM}go({seed}, 25);")).collect()
 }
 
+/// What reading elements from the row the store lends could get wrong: a hole where a prototype has the element, a row
+/// that changed under a callback or a getter, elements past the row, and arrays longer than one look along it.
+const ARRAY_LENT: &[&str] = &[
+    r#"var a = [1, , 3, undefined, NaN, -0, 'x']; A[1] = 'up'; t(function () { return [a.indexOf('up'), a.lastIndexOf('up'), a.includes('up'), a.includes(undefined), a.indexOf(undefined), a.includes(NaN), a.indexOf(NaN), a.includes(0), a.indexOf(0), a.indexOf(-0)]; }); delete A[1]; t(function () { return [a.indexOf('up'), a.includes('up'), a.includes(undefined), a.indexOf(undefined), [, NaN].includes(undefined), [,].indexOf(undefined), [1, ,].includes(undefined)]; }); t(function () { return a.map(q); }); t(function () { return a.filter(function () { return true; }); });"#,
+    r#"var a = []; for (var i = 0; i < 3000; i++) a.push(i % 1000); t(function () { return [a.indexOf(999), a.indexOf(999, 1000), a.indexOf(999, 2000), a.indexOf(-1), a.indexOf(0, 2001), a.includes(999, -1), a.includes(998, -1), a.includes('5')]; }); a[1023] = 'block'; a[1024] = 'next'; a[2047] = 'late'; a[2999] = 'end'; t(function () { return ['block', 'next', 'late', 'end'].map(function (v) { return [a.indexOf(v), a.includes(v), a.indexOf(v, 1024), a.indexOf(v, 1025), a.lastIndexOf(v)]; }); }); delete a[1024]; delete a[500]; t(function () { return [a.indexOf(undefined), a.includes(undefined), a.includes(undefined, 501), a.includes(undefined, 1025), a.indexOf('late'), a.indexOf('end', 1024)]; }); a.length = 5000; t(function () { return [a.indexOf('end'), a.includes(undefined, 1025), a.indexOf('gone'), a.lastIndexOf('end')]; });"#,
+    r#"var a = [1, 2, , 4, 5], seen = ''; Object.defineProperty(A, 2, {get: function () { seen += this === a ? 'a' : '-'; a[3] = 'changed'; a.length = 4; return 'got'; }, configurable: true}); t(function () { return a.indexOf(4); }); t(function () { return [seen, a]; }); a = [1, 2, , 4, 5]; t(function () { return a.includes('changed'); }); a = [1, 2, , 4, 5]; t(function () { return a.includes(5); }); a = [1, 2, , 4, 5]; t(function () { return a.map(q); }); a = [1, 2, , 4, 5]; t(function () { return a.join(); }); a = [5, 2, , 4, 1]; t(function () { return a.slice(1); }); delete A[2]; print(seen);"#,
+    r#"var act = {freeze: function (a) { Object.freeze(a); }, getter: function (a) { Object.defineProperty(a, 3, {get: function () { return 'late'; }, configurable: true}); }, hidden: function (a) { Object.defineProperty(a, 3, {value: 'hidden', enumerable: false}); }, shorter: function (a) { a.length = 2; }, longer: function (a) { a.push('p', 'q'); }, sparse: function (a) { a[100000] = 1; }, gone: function (a) { delete a[3]; }, other: function (a) { a[3] = 'written'; }, proto: function (a) { delete a[3]; Object.setPrototypeOf(a, {3: 'below'}); }}; Object.keys(act).forEach(function (n) { ['forEach', 'map', 'filter', 'some', 'every', 'find', 'findLastIndex', 'flatMap', 'reduce', 'reduceRight'].forEach(function (m) { var a = [0, 1, 2, 3, 4], out = []; var f = function () { var v = arguments[m.slice(0, 6) === 'reduce' ? 1 : 0]; if (!out.length) act[n](a); out.push(q(v)); return m === 'every' || m === 'filter' || m === 'map' && v; }; var r = A[m].call(a, f, 0); print(n, m, out.join(' '), q(r), a.length); }); });"#,
+    r#"function K(n) { this.n = n; } var made; function S(n) { made = this; } class M extends Array { static get [Symbol.species]() { return S; } } var a = M.of(1, 2, 3); t(function () { return a.map(function (v) { return Object.keys(made).length + v; }); }); t(function () { return a.filter(function (v, i) { if (i === 1) Object.preventExtensions(made); return true; }); }); class Same extends Array { static get [Symbol.species]() { return function () { return b; }; } } var b = Same.of(1, 2, 3, 4); t(function () { return b.map(function (v) { return v * 10; }) === b; }); t(function () { return b; }); t(function () { return b.slice(1); }); t(function () { return b.filter(function (v) { return v > 20; }); }); t(function () { return Array.from.call(K, [1, 2]); }); t(function () { return Array.of.call(K, 1, 2); }); t(function () { return Array.from.call({}, [1, 2]); });"#,
+    r#"(function (p, r) { var g = arguments; t(function () { return [A.indexOf.call(g, 'two'), A.map.call(g, q), A.slice.call(g, 1), A.includes.call(g, 1)]; }); p = 'shared'; r = 'both'; t(function () { return [A.indexOf.call(g, 'both'), A.join.call(g), A.concat.call([], A.slice.call(g)), A.lastIndexOf.call(g, 'shared')]; }); })(1, 'two', 3); var s = Object('abca'); s[7] = 'own'; t(function () { return [A.indexOf.call(s, 'c'), A.lastIndexOf.call(s, 'a'), A.includes.call(s, 'own'), A.map.call(s, q), A.join.call(s, '-')]; }); var o = {0: 'x', 1: 'y', length: 4, 3: 'z', 5: 'past'}; t(function () { return [A.indexOf.call(o, 'z'), A.includes.call(o, undefined), A.includes.call(o, 'past'), A.slice.call(o), A.join.call(o), A.reverse.call(o)]; }); t(function () { return [A.indexOf.call('hello', 'l'), A.includes.call(5, 1), A.filter.call('hello', function (c) { return c > 'h'; })]; });"#,
+    r#"var said = []; function V(v) { this.v = v; } V.prototype.toString = function () { said.push(this.v); return this.v; }; t(function () { return [10, 9, 1, 100, -1, 1.5, 1e21, -0, NaN, Infinity].sort(); }); t(function () { return ['b', 'a', '\ud83d\ude00', '\uffff', '', 'ab', 'B', '10', '9'].sort(); }); t(function () { return ['10', 9, true, null, undefined, 1, 'nul', , 'null0', false, 'fals'].sort(); }); t(function () { return ['10', 9, true, null, undefined, 1, 'nul', , 'null0', false, 'fals'].toSorted(); }); t(function () { return [new V('b'), 'c', new V('a'), 1].sort().map(String); }); print(said.join()); said = []; t(function () { return ['c', 2, 1, new V('b')].toSorted().map(String); }); print(said.join()); t(function () { return ['b', Symbol('s'), 'a'].sort(); }); t(function () { return [Symbol('s')].sort(); }); t(function () { return [[2], [10], [1, 5]].sort(); }); var l = []; for (var i = 0; i < 300; i++) l.push(i * 7919 % 300); print(l.sort().join());"#,
+    r#"var a = [1, 2, 3, 4, 5]; Object.freeze(a); t(function () { return [a.indexOf(3), a.includes(6), a.map(q), a.slice(1, 3), a.concat(a), a.toSorted(), a.toReversed(), a.with(1, 'w'), a.toSpliced(1, 2, 'n'), a.flat(), a.join('')]; }); a = [1, 2, 3]; a.name = 'n'; a[Symbol.iterator] = null; t(function () { return [a.indexOf(3), a.slice(), a.concat([a])]; }); a = [, , ,]; t(function () { return [a.indexOf(undefined), a.includes(undefined), a.concat(a).length, 0 in a.concat(a), 0 in a.toReversed(), 0 in a.slice(), a.flat(), a.map(q)]; }); a = [1, 2]; Object.setPrototypeOf(a, null); t(function () { return [A.indexOf.call(a, 2), A.map.call(a, q), A.includes.call(a, 3)]; });"#,
+    // One element that is not plain in the middle of a row, for the methods that read and those that write.
+    r#"var kinds = {getter: function (a) { Object.defineProperty(a, 2, {get: function () { log.push('get'); return 'got'; }, enumerable: true, configurable: true}); }, both: function (a) { var v = 'both'; Object.defineProperty(a, 2, {get: function () { log.push('get'); return v; }, set: function (w) { log.push('set ' + q(w)); v = w; }, enumerable: true, configurable: true}); }, fixed: function (a) { Object.defineProperty(a, 2, {value: 'fixed', writable: false, configurable: false}); }, readonly: function (a) { Object.defineProperty(a, 2, {value: 'read', writable: false}); }, hidden: function (a) { Object.defineProperty(a, 2, {value: 'hidden', enumerable: false}); }, frozen: Object.freeze, sealed: Object.seal, far: function (a) { a[100000] = 'far'; a.length = 6; } }, calls = {indexOf: ['got'], includes: ['both'], lastIndexOf: ['fixed'], find: [function (v) { return v === 'hidden'; }], map: [q], filter: [function () { return true; }], reduce: [function (x, v) { return x + q(v); }, ''], join: [], slice: [1], concat: [9], flat: [], toSorted: [], toReversed: [], with: [0, 'w'], toSpliced: [1, 0, 'n'], reverse: [], sort: [], fill: ['f'], copyWithin: [0, 1], splice: [1, 1], shift: [], unshift: ['u'], pop: [], push: ['p']}; Object.keys(kinds).forEach(function (kind) { Object.keys(calls).forEach(function (m) { var a = [5, 4, 3, 2, 1]; kinds[kind](a); t(function () { return A[m].apply(a, calls[m]); }, kind + ' ' + m); said('  ' + a.length + ' ' + Object.keys(a).join() + ' ' + q(a[0]) + q(a[1]) + q(a[3]) + q(a[4])); }); });"#,
+    r#"[['got', 'getter'], ['read', 'fixed'], ['gone', 'none']].forEach(function (p) { var a = [], i; for (i = 0; i < 2500; i++) a.push(i); Object.defineProperty(a, 1500, {get: function () { log.push('get'); return 'got'; }, configurable: true}); Object.defineProperty(a, 1024, {value: 'read', writable: false}); t(function () { return [a.indexOf(p[0]), a.includes(p[0]), a.lastIndexOf(p[0]), a.indexOf(2400), a.indexOf(1500), a.includes(1024), a.indexOf(1023), a.indexOf(1025)]; }, p[1]); said(); });"#,
+    // Each value looked for where only one other is, so that a wrong match has nothing to hide behind.
+    r#"var each = [NaN, undefined, null, 0, -0, '', '0', 'NaN', false, 1, 1.5, 'a', A]; each.forEach(function (v) { ['includes', 'indexOf', 'lastIndexOf'].forEach(function (n) { t(function () { return each.map(function (w) { return Number([7, w][n](v)); }).join(' ') + ' hole ' + Number([7, , 8][n](v)); }, n + ' ' + q(v)); }); });"#,
+    r#"var big = 1n << 70n, each = [1n, 1, '1', true, -1n, 0n, 0, -0, big, 1180591620717411303424, null, NaN]; each.forEach(function (v) { ['includes', 'indexOf', 'lastIndexOf'].forEach(function (n) { t(function () { return each.concat(BigInt('1180591620717411303424'), 2n - 1n, Object(1n)).map(function (w) { return Number([7, w][n](v)); }).join(' ') + ' hole ' + Number([7n, , 8n][n](v)); }, n + ' ' + typeof v + ' ' + String(v)); }); }); var a = []; for (var i = 0; i < 1100; i++) a.push(BigInt(i)); a.push(big); print(a.indexOf(1023n), a.indexOf(1024n), a.indexOf(1025), a.indexOf(1n << 70n), a.lastIndexOf(1n << 70n), a.includes(-1n), a.includes(1n << 70n, 1101)); print([10n, 9, 1n, '2', big, -1n, 0n, null, true].sort().map(String).join(), [10n, 9, 1n, '2', big, -1n].toSorted().map(String).join()); var o = Object(1n); print([o].indexOf(1n), [o].indexOf(o), [1n, , 2n].join('-'), [3n, 2n].toReversed().map(String).join());"#,
+];
+
 /// What stays unbuilt here.
 const MUST_STOP: &[&str] = &[
     "print(typeof Array.fromAsync);",
@@ -220,6 +239,23 @@ const MUST_STOP: &[&str] = &[
     // The text of a program's own function is not kept.
     "try { [1].with(function () {}, 1); [].with(function () {}, 1); } catch (e) { print(e.message); }",
 ];
+
+/// The engine with the store lending its rows of elements.
+fn lending(stress: u32) -> SgEngine {
+    SgEngine::with_stress(stress).lending_elements()
+}
+
+/// As [`crate::as_chrome`], with every element looked up the general way and then with rows of them lent.
+fn as_chrome(list: &str, programs: Vec<String>) {
+    crate::as_chrome(list, programs.clone());
+    as_chrome_in(list, programs, lending);
+}
+
+/// As [`crate::as_chrome_unmoved`], both ways too.
+fn as_chrome_unmoved(list: &str, programs: Vec<String>) {
+    crate::as_chrome_unmoved(list, programs.clone());
+    against_recorded_at(list, list, programs, |want, got| want == got, &[0], lending);
+}
 
 #[test]
 fn array_has_chromes_names_and_shape() {
@@ -294,6 +330,89 @@ fn array_sorting_answers_as_chrome_does() {
 #[test]
 fn array_random_steps_answer_as_chrome_does() {
     as_chrome_unmoved("ARRAY_RANDOM", random_programs(1..=100));
+}
+
+#[test]
+fn array_elements_lent_or_not_answer_as_chrome_does() {
+    as_chrome("ARRAY_LENT", showing(ARRAY_LENT));
+}
+
+/// How many times each call asks an object for a property of its own, for every element of `a`: with nothing lent, and
+/// with rows of elements lent. The second column is what is left for the store's own short ways to do away with.
+const LOOKUPS: &[(&str, f64, f64)] = &[
+    ("a.forEach(yes)", 2.0, 0.0),
+    ("a.map(yes)", 2.0, 0.0),
+    ("a.filter(yes)", 2.0, 0.0),
+    ("a.every(yes)", 2.0, 0.0),
+    ("a.some(no)", 2.0, 0.0),
+    ("a.find(no)", 1.0, 0.0),
+    ("a.findIndex(no)", 1.0, 0.0),
+    ("a.findLast(no)", 1.0, 0.0),
+    ("a.reduce(yes)", 2.0, 0.0),
+    ("a.reduceRight(yes)", 2.0, 0.0),
+    ("a.indexOf(-1)", 2.0, 0.0),
+    ("a.lastIndexOf(-1)", 2.0, 0.0),
+    ("a.includes(-1)", 1.0, 0.0),
+    ("a.join()", 1.0, 0.0),
+    ("a.slice()", 2.0, 0.0),
+    ("a.concat(1)", 2.0, 0.0),
+    ("a.flat()", 2.0, 0.0),
+    ("a.flatMap(yes)", 2.0, 0.0),
+    ("a.toReversed()", 1.0, 0.0),
+    ("a.toSpliced(1, 1)", 1.0, 0.0),
+    ("a.with(1, 1)", 1.0, 0.0),
+    ("a.toSorted()", 5.0, 0.0),
+    // These write into the array they are called on, and each write still looks.
+    ("a.sort()", 7.0, 1.0),
+    ("a.reverse()", 3.0, 1.0),
+    ("a.fill(1)", 1.0, 1.0),
+];
+
+#[test]
+fn array_methods_look_up_no_element_that_is_lent() {
+    use sg_vm::{model::Model, Vm};
+    let counted = on_script_thread(|| {
+        let lookups = |call: &str, length: u32, lends: bool| {
+            let mut vm = Vm::new(Model::new(1 << 17, 0)).unwrap();
+            vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
+            assert!(sg_builtins::install(&vm).is_ok());
+            let run = |source: &str| {
+                let program = vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compiles")).expect("verifies");
+                assert!(vm.run(program).is_ok(), "{source}");
+                vm.scope().store().lookups()
+            };
+            vm.scope().store().lend_elements(lends);
+            // From 1000 on, so that the text of each comes after the one before it and a sort compares each pair once.
+            let made = run(&format!(
+                "var a = []; for (var i = 0; i < {length}; i++) a.push(1000 + i); \
+                 function yes(v) {{ return true; }} function no(v) {{ return false; }}"
+            ));
+            run(call) - made
+        };
+        let each = |call, lends| (lookups(call, 500, lends) - lookups(call, 100, lends)) as f64 / 400.0;
+        LOOKUPS.iter().map(|&(call, ..)| (call, each(call, false), each(call, true))).collect::<Vec<_>>()
+    });
+    assert_eq!(counted, LOOKUPS);
+}
+
+/// One call goes along a long row without calling anything, and can still be stopped.
+#[test]
+fn a_search_of_a_lent_row_stops_at_the_interrupt_word() {
+    use sg_vm::{model::Model, Halt, Vm};
+    use std::sync::{atomic::AtomicU64, Arc};
+    for (work, long) in [("a.length", false), ("a.indexOf(1)", true), ("a.includes(1)", true)] {
+        let mut vm = Vm::new(Model::new(1 << 17, 0)).unwrap();
+        assert!(sg_builtins::install(&vm).is_ok());
+        vm.scope().store().lend_elements(true);
+        let load = |vm: &Vm<Model>, source: &str| {
+            vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compiles")).expect("verifies")
+        };
+        let make = load(&vm, "var a = []; for (var i = 0; i < 100000; i++) a.push(0);");
+        assert!(vm.run(make).is_ok(), "nothing interrupts this one");
+        vm.set_interrupt(Arc::new(AtomicU64::new(7)), 7);
+        let program = load(&vm, work);
+        assert_eq!(matches!(vm.run(program), Err(Halt::Interrupted)), long, "{work}");
+    }
 }
 
 /// A few of them with a collection at every allocation, which takes a hundred times as long.

@@ -1,0 +1,17 @@
+[package]
+name = "sg-store"
+version = "0.1.0"
+edition = "2021"
+description = "sg engine: the interpreter's store on the real heap and object model"
+authors = ["HiWave Team"]
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+sg-heap = { path = "../sg-heap" }
+sg-object = { path = "../sg-object" }
+sg-value = { path = "../sg-value" }
+sg-vm = { path = "../sg-vm" }
+
+[dev-dependencies]
+sg-builtins = { path = "../sg-builtins" }
+sg-bytecode = { path = "../sg-bytecode" }

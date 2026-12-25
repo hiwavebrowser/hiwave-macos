@@ -309,10 +309,10 @@ const OBJECT_STOPS: &[&str] = &[
     "try { Object.create({constructor: {5: function () {}}[5]}, {a: 1}); } catch (e) { print(typeof e.message); } try { Object.defineProperty({}, 'a', {get: {constructor: {5: function () {}}[5]}}); } catch (e) { print(e.message); }",
     "try { Object.defineProperty({}, 'a', {get: globalThis}); } catch (e) { print(e.message); }",
     // A built-in that is not there yet is no accessor in Chrome.
-    "print(Math.__lookupGetter__('sumPrecise'));",
-    "print(Object.create(Math).__lookupSetter__('sumPrecise'));",
-    "Math.__defineGetter__('sumPrecise', function () { return 1; }); print(Math.sumPrecise);",
-    "print(Object.assign({}, Object.defineProperty(Math, 'sumPrecise', {enumerable: true})).sumPrecise);",
+    "print(Date.prototype.__lookupGetter__('toLocaleDateString'));",
+    "print(Object.create(Date.prototype).__lookupSetter__('toLocaleDateString'));",
+    "Date.prototype.__defineGetter__('toLocaleDateString', function () { return 1; }); print(Date.prototype.toLocaleDateString);",
+    "print(Object.assign({}, Object.defineProperty(Date.prototype, 'toLocaleDateString', {enumerable: true})).toLocaleDateString);",
 ];
 
 #[test]

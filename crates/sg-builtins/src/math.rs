@@ -5,7 +5,9 @@
 //! the hyperbolic functions, `tan`, `cbrt`, `atan2` and `hypot` in [`crate::fdlibm`], and `sin` and `cos`, which V8
 //! takes from glibc, in [`crate::glibc`]. `tanh` and `pow` call the platform's mathematics, as V8 does for them: their
 //! last digits are the platform's.
-use crate::{absent, fdlibm, glibc, global, Out};
+mod sum;
+
+use crate::{fdlibm, glibc, global, Out};
 use sg_vm::{Args, Attrs, Halt, Key, NativeFn, Scope, Store};
 use std::f64::consts;
 
@@ -76,8 +78,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         cx.define(math, cx.key(name)?, cx.number(value), Attrs::NONE)?;
     }
     cx.method(math, "f16round", 1, f16round::<S>)?;
-    // Takes an iterable, and there are no iterators yet.
-    absent(&cx, math, &["sumPrecise"])?;
+    cx.method(math, "sumPrecise", 1, sum::sum_precise::<S>)?;
     cx.define(math, Key::TO_STRING_TAG, cx.string("Math")?, Attrs::CONFIGURABLE)?;
     global(&cx, "Math", math)
 }
