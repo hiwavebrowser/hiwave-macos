@@ -104,6 +104,23 @@ thread_local! {
     static LISTS: RefCell<(u64, Vec<Rc<ListFaces>>, usize)> = const { RefCell::new((0, Vec::new(), 0)) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only: characters of the clusters looked up and units cleared of kerning, on this thread.
+    static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn count_walked(n: usize) {
+    WALKED.with(|w| w.set(w.get() + n));
+}
+
+/// Test-only: how far [`count_walked`] got on this thread.
+#[cfg(test)]
+pub(crate) fn walked() -> usize {
+    WALKED.with(|w| w.get())
+}
+
 impl ListFaces {
     /// The faces of `chain` at this style and size, whose own face is at `primary` in it.
     pub(crate) fn of(chain: &FontFamilyChain, primary: Option<usize>, size: f32, weight: u16, italic: bool) -> Rc<Self> {
@@ -283,6 +300,8 @@ impl ListFaces {
     /// Where the family list draws `cluster` (a character, or a letter and its marks) from, unless
     /// the run's own face draws it as it stands.
     fn look_up(&self, primary: &CTFont, cluster: &[char], next: Option<char>, has_glyph: bool) -> Option<Vec<ListedGlyph>> {
+        #[cfg(test)]
+        count_walked(cluster.len());
         let c = cluster[0];
         // Spaces are the run's own face's whatever its range says (Chrome 148 keeps a NBSP outside
         // it there), as long as it has the glyph.
@@ -436,14 +455,18 @@ impl PlacedChars {
             let stretch: String = chars[start..end].iter().collect();
             let from = kern.len();
             let (mut unit, mut letter) = (from, from);
-            let mut missing = Vec::new();
+            let mut missing: Vec<std::ops::Range<usize>> = Vec::new();
             for (c, glyph) in chars[start..end].iter().zip(&self.glyphs[start..end]) {
                 if !is_combining_mark(*c) {
                     letter = unit;
                 }
                 if let Some(glyph) = glyph {
                     if glyph.glyph == 0 {
-                        missing.push(letter..unit + c.len_utf16());
+                        let to = unit + c.len_utf16();
+                        match missing.last_mut() {
+                            Some(units) if units.start == letter => units.end = to,
+                            _ => missing.push(letter..to),
+                        }
                     }
                     glyph_ids[unit] = glyph.glyph;
                     advances[unit].width =
@@ -459,6 +482,8 @@ impl PlacedChars {
                 // Core Text sets a letter whose mark the font lacks in another font, so its pen
                 // move is no kerning.
                 for units in missing {
+                    #[cfg(test)]
+                    count_walked(units.len());
                     kern[units].fill(0.0);
                 }
             }
