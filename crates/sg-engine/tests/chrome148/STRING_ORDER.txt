@@ -1,0 +1,76 @@
+==== sg-case 579dce9a8e2d4e34
+'b' this.s a.v
+'b' this.s a.v
+98 this.s a.v
+98 this.s a.v
+'bc' this.s a.v b.v
+'bc' this.s a.v b.v
+'bcd' this.s a.v b.v
+'abcdef13' this.s a.s b.s
+'abcdefabcdef' this.s a.v
+'xxxabcdef' this.s a.v b.s
+'abcdefxxx' this.s a.v b.s
+'abcdef' this.s a.v
+'abcdef' this.s
+# ok
+==== sg-case 59ba195397d8198b
+2 this.s a.s b.v
+2 this.s a.s b.v
+true this.s a.s b.v
+true this.s a.s b.v
+true this.s a.s b.v
+['ab' 'def'] this.s b.v a.s
+[] this.s b.v a.s
+'abXdef' this.s a.s b.s
+'abcdef' this.s a.s b.s
+'abXdef' this.s a.s b.s
+'abcdef' this.s a.s b.s
+'abYdef' this.s a.s called r.s
+'aYbYc' called r.s called r.s
+-1 this.s a.s b.v
+-1 a.s b.v
+# ok
+==== sg-case e5904c0cf531f8c9
+at TypeError threw t threw a 'b' TypeError / t a
+charAt TypeError threw t threw a 'b' TypeError / t a
+charCodeAt TypeError threw t threw a 98 TypeError / t a
+codePointAt TypeError threw t threw a 98 TypeError / t a
+concat TypeError threw t threw a threw b TypeError / t a b
+endsWith TypeError threw t threw a threw b TypeError / t a b
+includes TypeError threw t threw a threw b TypeError / t a b
+indexOf TypeError threw t threw a threw b TypeError / t a b
+lastIndexOf TypeError threw t threw a threw b TypeError / t a b
+padEnd TypeError threw t threw a 'abc' TypeError / t a
+padStart TypeError threw t threw a 'abc' TypeError / t a
+repeat TypeError threw t threw a 'abc' TypeError / t a
+replace TypeError threw t threw a threw b TypeError / t a b
+replaceAll TypeError threw t threw a threw b TypeError / t a b
+slice TypeError threw t threw a threw b TypeError / t a b
+split TypeError threw t threw b threw b TypeError / t b b
+startsWith TypeError threw t threw a threw b TypeError / t a b
+substr TypeError threw t threw a threw b TypeError / t a b
+substring TypeError threw t threw a threw b TypeError / t a b
+# ok
+==== sg-case 3c69c204b614edd2
+includes 0 true this.s match a.s b.v
+includes 1 TypeError this.s match
+startsWith 0 false this.s match a.s b.v
+startsWith 1 TypeError this.s match
+endsWith 0 false this.s match a.s b.v
+endsWith 1 TypeError this.s match
+indexOf 0 2 this.s a.s b.v
+indexOf 1 2 this.s a.s b.v
+replace 0 'ab1' replace this.s a.s b.s
+replace 1 'ab1' replace this.s a.s b.s
+replaceAll 0 'ab1' match replace this.s a.s b.s
+replaceAll 1 'ab1' match flags replace this.s a.s b.s
+split 0 ['ab'] split this.s b.v a.s
+split 1 ['ab'] split this.s b.v a.s
+search 0 'searched' search
+search 1 'searched' search
+matchAll 0 'all' match matchAll
+matchAll 1 'all' match flags matchAll
+# ok
+==== sg-case a27f610640ef042a
+string number number string string number string number string string number string string string string string string number number string number string string string number
+# ok
