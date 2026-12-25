@@ -22,7 +22,8 @@ const MUST_STOP: &[&str] = &[
     "print(new Date(0).getTimezoneOffset());",
     // Chrome's message quotes the function's source.
     "try { Date.prototype.toString.call(function () {}); } catch (e) { print(e.message); }",
-    "var s = 'b'; for (var i = 0; i < 100; i++) s += String.fromCharCode(0xd83d, 0xde00); Date.prototype.toString.call(Symbol(s));",
+    // Chrome shortens this in the middle of a pair, and an error's text here has no half of one.
+    "var s = 'b'; for (var i = 0; i < 100; i++) s += String.fromCharCode(0xd83d, 0xde00); try { Date.prototype.toString.call(Symbol(s)); } catch (e) { print(e.message); }",
 ];
 
 /// The objects: names, their order, `length` and `name`, what a `this` of another kind gives, subclasses, the clock.
