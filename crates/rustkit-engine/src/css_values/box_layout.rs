@@ -945,6 +945,8 @@ pub(crate) fn is_inherited_property(property: &str) -> bool {
             | "font-size"
             | "font-style"
             | "font-stretch"
+            | "font-variation-settings"
+            | "font-optical-sizing"
             | "font-weight"
             | "font-smooth"
             | "-webkit-font-smoothing"

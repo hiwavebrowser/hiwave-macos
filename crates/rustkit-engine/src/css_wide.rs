@@ -344,11 +344,13 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
         "cursor" => take!(cursor),
 
         // Fonts and text.
-        "font-family" => take!(font_family),
+        "font-family" => style.set_font_families(from.font_families()),
         "font-size" => style.copy_font_size_from(from),
         "font-weight" => take!(font_weight),
         "font-style" => take!(font_style),
-        "font-stretch" => take!(font_stretch),
+        "font-variation-settings" | "font-optical-sizing" | "font-stretch" => {
+            style_font::copy_option(style, from, property)
+        }
         "line-height" => take!(line_height),
         "font" => {
             style.copy_font_size_from(from);

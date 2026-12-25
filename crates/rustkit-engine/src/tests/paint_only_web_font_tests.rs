@@ -241,6 +241,8 @@ fn web_faces_hold_while_another_thread_installs_its_own() {
                 family: "OtherSiteFace".into(),
                 weight: 400,
                 weights: None,
+                stretches: None,
+                variations: Vec::new(),
                 italic: false,
                 data: std::sync::Arc::new(AHEM.to_vec()),
                 unicode_range: Vec::new(),

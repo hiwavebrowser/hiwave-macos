@@ -2977,7 +2977,7 @@ fn parse_text_element(tag: &str, content: &str, base_style: &SvgStyle) -> Option
         x: attrs.get("x").and_then(|s| s.parse().ok()).unwrap_or(0.0),
         y: attrs.get("y").and_then(|s| s.parse().ok()).unwrap_or(0.0),
         content: text,
-        font_family: attrs.get("font-family").cloned().unwrap_or_default(),
+        font_family: attrs.get("font-family").map(|f| rustkit_css::font_options::family_text(f).into_owned()).unwrap_or_default(),
         font_size: attrs
             .get("font-size")
             .and_then(|s| SvgLength::parse(s))

@@ -325,7 +325,7 @@ impl layout_ctx::LayoutCtx {
                     if let Some(lh) = &parts.line_height {
                         self.apply_style_property(style, "line-height", lh);
                     }
-                    self.apply_style_property(style, "font-family", &parts.family);
+                    style_font::apply_shorthand_families(style, &parts);
                 }
             }
             "font-size" => {
@@ -386,8 +386,9 @@ impl layout_ctx::LayoutCtx {
                 // Each family on its own (`parse_font_family_list`): a quoted generic keeps its
                 // quotes, so `is_generic_monospace` and the chain do not take "monospace" (a family
                 // name, #1053 R1; CfT 148 sizes it 16px) for the generic.
-                style.font_family = parse_font_family_list(value);
+                style.set_font_families(&parse_font_family_list(value));
             }
+            "font-variation-settings" | "font-optical-sizing" | "font-stretch" => style_font::apply_option(style, property, value),
             "font-style" => {
                 if value == "italic" {
                     style.font_style = rustkit_css::FontStyle::Italic;

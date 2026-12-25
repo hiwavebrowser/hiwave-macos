@@ -239,6 +239,8 @@ fn web_fonts_installed_after_the_read_are_built() {
             family: "ReuseFace".into(),
             weight: 400,
             weights: None,
+            stretches: None,
+            variations: Vec::new(),
             italic: false,
             data: std::sync::Arc::new(AHEM.to_vec()),
             unicode_range: Vec::new(),

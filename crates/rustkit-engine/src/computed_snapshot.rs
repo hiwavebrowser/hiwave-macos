@@ -1751,7 +1751,7 @@ pub(crate) fn computed_style_lines(b: &LayoutBox) -> String {
         ("font-size", css_px(font_px)),
         ("font-weight", s.font_weight.0.to_string()),
         ("font-style", css_keyword(&format!("{:?}", s.font_style))),
-        ("font-family", serialize_font_family_list(&s.font_family)),
+        ("font-family", serialize_font_family_list(s.font_families())),
         ("line-height", line_height),
         ("letter-spacing", letter_spacing),
         ("text-align", css_keyword(&format!("{:?}", s.text_align))),

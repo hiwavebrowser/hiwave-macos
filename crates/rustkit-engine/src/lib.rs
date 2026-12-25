@@ -863,7 +863,7 @@ fn font_family_items(list: &str) -> Vec<String> {
 /// A quoted name loses its quotes unless it is a generic keyword (then it is a family name, and
 /// the quotes say so); an unquoted run of identifiers is one name, its whitespace collapsed.
 fn parse_font_family_list(value: &str) -> String {
-    font_family_items(value)
+    font_family_items(&rustkit_css::font_options::family_text(value))
         .into_iter()
         .map(|item| {
             let quoted = item.len() >= 2
@@ -1316,6 +1316,7 @@ use selector_index::*;
 mod rule_index;
 mod style_cascade;
 mod style_apply;
+mod style_font;
 mod css_wide;
 mod style_share;
 use style_share::*;
@@ -5380,6 +5381,9 @@ mod svg_image_tests;
 #[path = "tests/link_click_tests.rs"]
 mod link_click_tests;
 
+#[cfg(test)]
+#[path = "tests/font_axis_tests.rs"]
+mod font_axis_tests;
 #[cfg(test)]
 #[path = "tests/web_font_tests.rs"]
 mod web_font_tests;
