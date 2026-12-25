@@ -3033,6 +3033,20 @@ mod tests {
         assert!(heard(&page).contains("|true|"), "{}", heard(&page));
     }
 
+    /// A panel of the app hears what is typed as soon as it is asked for; a web page hears what is typed once it is there.
+    #[test]
+    fn a_view_of_the_app_hears_what_was_typed_while_it_opened() {
+        for (own, want) in [(true, "|keydown keyup|false|a\")"), (false, "||false|\")")] {
+            let page = page();
+            if own {
+                page.set_app_owned(true);
+            }
+            let _ = page.load_html(INPUT_PAGE);
+            type_a(&page);
+            assert!(heard(&page).ends_with(want), "{own}: {}", heard(&page));
+        }
+    }
+
     /// A navigation that shows no new document leaves the page its input.
     #[test]
     fn input_made_during_a_navigation_without_a_document_stays_with_the_page() {

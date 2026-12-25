@@ -723,6 +723,9 @@ pub(crate) struct EndpointSide {
     /// The navigation whose document input goes to. Input that waits when another document takes the
     /// view was made on the page before it and is dropped ([`Self::leave_input_behind`]).
     input_for: u64,
+    /// The view is the app's own (its chrome, a panel). It shows only the app's documents, so it hears what
+    /// was typed while it opened.
+    app_owned: bool,
     /// The primary button is down.
     button_down: bool,
     /// The primary button went down on the page before this one: its release is no click here.
@@ -775,6 +778,7 @@ pub(crate) fn adopt(
             devtools_counters: Arc::default(),
             deferred: VecDeque::new(),
             input_for,
+            app_owned: false,
             button_down: false,
             pressed_before: false,
             asked_to_leave: std::cell::Cell::new(false),
@@ -1001,6 +1005,7 @@ impl EndpointSide {
             }
             PageCmd::SetAppOwned { owned } => {
                 engine.set_app_owned(self.view, owned);
+                self.app_owned = owned;
             }
             PageCmd::ArmOpenPost { url, post } => {
                 engine.arm_open_post(self.view, &url, post);
@@ -1540,6 +1545,9 @@ impl EndpointSide {
 
     /// Drop the pointer and key input that waits; the rest keeps its order.
     fn drop_waiting_input(&mut self) {
+        if self.app_owned {
+            return;
+        }
         while let Ok(cmd) = self.rx.try_recv() {
             self.deferred.push_back(cmd);
         }
