@@ -298,3 +298,45 @@ fn an_element_of_an_object_that_takes_no_new_keys_can_be_redefined() {
     object::own_keys(&scope, &shapes, object, &mut keys);
     assert_eq!(keys, [0, 1, 2, 3].map(index));
 }
+
+/// A new shape for every key whose attributes change would copy the key list every time, and the last shape would
+/// keep them all: 1,000 keys frozen held 51 MB. A large object becomes a dictionary instead.
+#[test]
+fn a_large_object_frozen_key_by_key_makes_few_shapes() {
+    let heap: Heap<Value> = Heap::new(Config::default());
+    let scope = heap.scope();
+    let mut shapes = ShapeTable::new();
+    let root = shapes.root(Root { proto: None, class: 0, inline_slots: 4 });
+    let object = object::new(&scope, root, &shapes, 0).unwrap();
+    let value = scope.immediate(Value::int32(1));
+    let keys: Vec<PropertyKey> = (0..1000).map(PropertyKey::string).collect();
+    for &key in &keys {
+        object::define_data(&scope, &mut shapes, object, key, Attributes::DATA, value).unwrap();
+    }
+    let before = shapes.len();
+    for &key in &keys {
+        object::define_data(&scope, &mut shapes, object, key, Attributes::ENUMERABLE, value).unwrap();
+    }
+    assert!(shapes.len() <= before + 1, "{} shapes became {}", before, shapes.len());
+    for &key in &keys {
+        assert_eq!(object::get(&scope, &shapes, object, key).unwrap().attributes, Attributes::ENUMERABLE);
+    }
+}
+
+/// Indices each the longest step past the last would make an array of holes that only grows.
+#[test]
+fn indices_far_apart_are_not_kept_as_elements() {
+    let heap: Heap<Value> = Heap::new(Config::default());
+    let scope = heap.scope();
+    let mut shapes = ShapeTable::new();
+    let root = shapes.root(Root { proto: None, class: 0, inline_slots: 4 });
+    let object = object::new(&scope, root, &shapes, 0).unwrap();
+    let value = scope.immediate(Value::int32(1));
+    for i in 0..2000u32 {
+        let key = PropertyKey::index(i * 1024).unwrap();
+        object::define_data(&scope, &mut shapes, object, key, Attributes::DATA, value).unwrap();
+    }
+    assert!(shapes.is_dictionary(object::shape(&scope, object)));
+    let allocated = heap.counters().allocated_bytes;
+    assert!(allocated < 1 << 20, "{allocated} bytes for 2,000 properties");
+}
