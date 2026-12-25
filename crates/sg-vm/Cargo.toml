@@ -7,3 +7,4 @@ authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+sg-bytecode = { path = "../sg-bytecode" }

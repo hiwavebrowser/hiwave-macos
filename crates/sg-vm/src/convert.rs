@@ -1,0 +1,106 @@
+//! The language's conversions between numbers and strings.
+use std::fmt::Write as _;
+
+/// `ToInt32`.
+pub fn to_int32(d: f64) -> i32 {
+    let i = d as i32;
+    if f64::from(i) == d {
+        return i;
+    }
+    if !d.is_finite() {
+        return 0;
+    }
+    // The remainder is exact and below 2^32 in magnitude.
+    (d.trunc() % 4_294_967_296.0) as i64 as i32
+}
+
+/// `Number::toString` in base 10.
+pub fn number_to_string(d: f64) -> String {
+    if d.is_nan() {
+        return "NaN".to_owned();
+    }
+    if d.is_infinite() {
+        return if d > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
+    }
+    if d == 0.0 {
+        return "0".to_owned();
+    }
+    // The shortest digits that read back as `d`: "d.ddde±x".
+    let text = format!("{:e}", d.abs());
+    let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
+    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
+    let k = digits.len() as i32;
+    let n = exponent.parse::<i32>().unwrap_or(0) + 1;
+    let mut out = String::new();
+    if d < 0.0 {
+        out.push('-');
+    }
+    if k <= n && n <= 21 {
+        out.push_str(&digits);
+        (k..n).for_each(|_| out.push('0'));
+    } else if 0 < n && n <= 21 {
+        let (whole, part) = digits.split_at(n as usize);
+        let _ = write!(out, "{whole}.{part}");
+    } else if -6 < n && n <= 0 {
+        out.push_str("0.");
+        (n..0).for_each(|_| out.push('0'));
+        out.push_str(&digits);
+    } else {
+        let (first, rest) = digits.split_at(1);
+        out.push_str(first);
+        if !rest.is_empty() {
+            let _ = write!(out, ".{rest}");
+        }
+        let _ = write!(out, "e{}{}", if n > 0 { '+' } else { '-' }, (n - 1).abs());
+    }
+    out
+}
+
+fn is_space(c: char) -> bool {
+    matches!(c, '\u{9}'..='\u{D}' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}')
+}
+
+/// `StringToNumber`.
+pub fn string_to_number(units: &[u16]) -> f64 {
+    let Ok(text) = String::from_utf16(units) else { return f64::NAN };
+    let s = text.trim_matches(is_space);
+    if s.is_empty() {
+        return 0.0;
+    }
+    let bytes = s.as_bytes();
+    if bytes.len() > 2 && bytes[0] == b'0' {
+        let radix = match bytes[1] {
+            b'x' | b'X' => 16,
+            b'o' | b'O' => 8,
+            b'b' | b'B' => 2,
+            _ => 10,
+        };
+        if radix != 10 {
+            return parse_radix(&bytes[2..], radix);
+        }
+    }
+    match s {
+        "Infinity" | "+Infinity" => f64::INFINITY,
+        "-Infinity" => f64::NEG_INFINITY,
+        // Rust also reads "inf" and "nan", which are not numbers here.
+        _ if bytes.iter().all(|b| matches!(b, b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')) => s.parse().unwrap_or(f64::NAN),
+        _ => f64::NAN,
+    }
+}
+
+/// Digits in a power-of-two base, rounded to nearest with ties to even.
+fn parse_radix(digits: &[u8], radix: u32) -> f64 {
+    let bits = radix.trailing_zeros();
+    let (mut value, mut dropped, mut sticky) = (0u64, 0i32, false);
+    for &b in digits {
+        let Some(digit) = char::from(b).to_digit(radix) else { return f64::NAN };
+        if value >> (63 - bits) == 0 {
+            value = value << bits | u64::from(digit);
+        } else {
+            dropped = dropped.saturating_add(bits as i32);
+            sticky |= digit != 0;
+        }
+    }
+    // More than 53 bits are kept, so a set low bit only breaks a tie.
+    (value | u64::from(sticky)) as f64 * 2f64.powi(dropped)
+}

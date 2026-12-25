@@ -7,12 +7,14 @@
 #![forbid(unsafe_code)]
 
 mod asm;
+mod compile;
 mod func;
 mod op;
 mod text;
 mod verify;
 
 pub use asm::{AsmError, Assembler, Label};
+pub use compile::{compile, CompileError};
 pub use func::{Const, Flags, Function, Handler, Position};
 pub use op::{Imm, Op, Operand};
 pub use text::{assemble, ParseError};

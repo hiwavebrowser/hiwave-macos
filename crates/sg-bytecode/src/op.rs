@@ -94,6 +94,14 @@ macro_rules! ops {
             /// Every mnemonic, in opcode order.
             pub const NAMES: &'static [&'static str] = &[$(stringify!($name)),*];
 
+            /// The position of this mnemonic in `NAMES`.
+            pub fn index(self) -> usize {
+                enum Index { $($name),* }
+                match self {
+                    $(Op::$name { .. } => Index::$name as usize,)*
+                }
+            }
+
             pub fn name(self) -> &'static str {
                 match self {
                     $(Op::$name { .. } => stringify!($name),)*
@@ -195,11 +203,17 @@ ops! {
     JumpNotGt { a: R, b: R, to: Rel, fb: Fb }
     JumpNotGe { a: R, b: R, to: Rel, fb: Fb }
 
-    /// A function object from nested function `f`, closing over the environment in `env`.
+    // `env` below is a register that holds an environment, or a function (register 0), which stands for the one it
+    // closed over.
+    /// A function object from nested function `f`. An arrow function also keeps this frame's `this`.
     Closure { d: W, f: Fun, env: R }
     /// Calls the function at `w` with `this` at `w + 1` and `argc` arguments after it.
     Call { d: W, w: Window, argc: Argc, fb: Fb }
     Return { a: R }
+    /// `Return` from a constructor that extends: an object as it is, `this` for `undefined` (a `ReferenceError` if
+    /// that is still the hole, `super(...)` never having run), and a `TypeError` for anything else. The error is
+    /// thrown where the constructor was called from: no handler of its own sees it.
+    ReturnDerived { a: R, this: R }
     ReturnUndefined { }
     Throw { a: R }
     /// The `TypeError` of an assignment to constant `name`.
@@ -213,6 +227,15 @@ ops! {
     CopyEnv { d: W, a: R }
     LoadEnv { d: W, env: R, depth: Depth, slot: Slot }
     StoreEnv { env: R, depth: Depth, slot: Slot, a: R }
+    /// What a `for (key in a)` loop keeps between turns. `undefined` for `null` and `undefined`, which have no
+    /// keys.
+    ForInStart { d: W, a: R }
+    /// The loop's next key, as a string; with no key left, a jump.
+    ForInNext { d: W, a: R, to: To }
+
+    /// Element `index` of the arguments object in `a`, if it was passed, is from now on slot `slot` of the
+    /// environment in `env`: the parameter's variable.
+    MapArgument { a: R, env: R, index: Argc, slot: Slot }
 
     LoadGlobal { d: W, name: Name, fb: Fb }
     /// `undefined` for a name that does not exist, as `typeof` needs.
@@ -223,6 +246,77 @@ ops! {
     /// A `var`: creates the global as `undefined` if there is none.
     DeclareVar { name: Name }
     DeclareFunction { name: Name, a: R }
+
+    // Objects. A `Name` is a property's name; a key in a register is any value and is converted when it is used.
+    /// A new object whose prototype is `Object.prototype`.
+    NewObject { d: W }
+    NewArray { d: W }
+    GetProp { d: W, o: R, name: Name, fb: Fb }
+    /// An assignment: prototypes are searched for setters and read-only properties. Strict code throws when it fails.
+    SetProp { o: R, name: Name, a: R, fb: Fb }
+    GetElem { d: W, o: R, k: R, fb: Fb }
+    SetElem { o: R, k: R, a: R, fb: Fb }
+    /// A literal's `name: a`: an own data property, whatever the prototypes hold.
+    DefineProp { o: R, name: Name, a: R, fb: Fb }
+    DefineElem { o: R, k: R, a: R }
+    /// A literal's `get k() {}` and `set k(v) {}`.
+    DefineGetter { o: R, k: R, a: R }
+    DefineSetter { o: R, k: R, a: R }
+    /// Names function `f` after key `k`, which was not known when the function was compiled: `kind` 0 as the key
+    /// is, 1 with `get ` before it, 2 with `set `.
+    NameFunction { f: R, k: R, kind: Int8 }
+    /// Makes function `f` and object `proto` a class: `proto` is the function's `prototype`, which code cannot
+    /// replace, and the function is its `constructor`.
+    Class { f: R, proto: R }
+    /// Gives class `f`, whose prototype object is `proto`, the parent `a`: a constructor, whose `prototype` is an
+    /// object or `null`, or `null` itself. Anything else is a `TypeError`.
+    Inherit { f: R, proto: R, a: R }
+    /// The prototype of object `a`.
+    ProtoOf { d: W, a: R }
+    /// `super[k]`: reads `k` from `o`, with `this` for a getter. A `TypeError` when `o` is `null`.
+    GetWith { d: W, o: R, k: R, this: R }
+    /// `super[k] = a`: assigns through `o` to `this`, as strict code does.
+    SetWith { o: R, k: R, a: R, this: R }
+    /// Constructs `f` with `new.target` `t` and the elements of `list`, an arguments object or an array.
+    ConstructList { d: W, f: R, t: R, list: R }
+    /// The `ReferenceError` of a second `super(...)`: `a` is `this`, which must still be the hole.
+    CheckUnbound { a: R }
+    /// Defines a member of a class on `o`, or throws a `TypeError` if the object refuses: `kind` 0 a method, 1 a
+    /// getter, 2 a setter (none of which are enumerable), 3 a field.
+    DefineMember { o: R, k: R, a: R, kind: Int8 }
+    /// A new private name, different from every other: what a class binds each `#name` it declares to when the
+    /// class is made. Only the instructions below take one.
+    NewPrivate { d: W }
+    /// `o.#k`. A `TypeError` if `o` does not have the name, or has it as an accessor with no getter.
+    GetPrivate { d: W, o: R, k: R }
+    /// `o.#k = a`. A `TypeError` if `o` does not have the name, or has it as a method or with no setter.
+    SetPrivate { o: R, k: R, a: R }
+    /// Gives object `o` the private name `k` with value `a`: `kind` 0 a field, 1 a method, which cannot be
+    /// written. A `TypeError` if the object already has the name.
+    DefinePrivate { o: R, k: R, a: R, kind: Int8 }
+    /// Likewise a private accessor: `g` and `s` are its functions, or `undefined`.
+    DefinePrivateAccessor { o: R, k: R, g: R, s: R }
+    /// `#k in o`. A `TypeError` if `o` is not an object.
+    HasPrivate { d: W, o: R, k: R }
+    /// A literal's `__proto__: a`: sets the prototype if `a` is an object or `null`.
+    SetProto { o: R, a: R }
+    /// Appends to an array literal.
+    Push { o: R, a: R }
+    /// An array literal's missing element.
+    PushHole { o: R }
+    DeleteProp { d: W, o: R, name: Name }
+    DeleteElem { d: W, o: R, k: R }
+    /// `k in o`.
+    In { d: W, k: R, o: R }
+    InstanceOf { d: W, a: R, b: R }
+    /// `new`: as `Call`, with `this` made from the function's `prototype`. The `this` register of the window is free.
+    Construct { d: W, w: Window, argc: Argc, fb: Fb }
+    /// `super(...)`: as `Construct`, with `new.target` in the `this` register of the window.
+    ConstructAs { d: W, w: Window, argc: Argc, fb: Fb }
+    /// A key as the property operations will use it, when an expression's key is used twice (`o[k] += 1`).
+    ToKey { d: W, a: R }
+    /// Throws the `TypeError` of a property read from `undefined` or `null`, before such a key is converted.
+    CheckObject { a: R }
 
     /// `debugger;`
     Debugger { }
@@ -246,7 +340,7 @@ impl Op {
     pub fn ends_flow(self) -> bool {
         matches!(
             self,
-            Op::Jump { .. } | Op::Loop { .. } | Op::Return { .. } | Op::ReturnUndefined {} | Op::Throw { .. } | Op::ThrowConst { .. }
+            Op::Jump { .. } | Op::Loop { .. } | Op::Return { .. } | Op::ReturnDerived { .. } | Op::ReturnUndefined {} | Op::Throw { .. } | Op::ThrowConst { .. }
         )
     }
 }
