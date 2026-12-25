@@ -220,6 +220,23 @@ fn an_answer_leaves_in_the_same_turn() {
     assert_eq!(got[0], 0x81);
 }
 
+/// A hidden page's timers are held back; a message, like every other task, is not.
+#[test]
+fn a_hidden_page_hears_its_messages() {
+    let mut p = page("var ws = hear(new WebSocket('/s'));");
+    let mut s = p.asked();
+    s.accept(b"");
+    p.wait_log("open:1");
+    p.engine.set_page_hidden(p.view, true);
+    assert_eq!(text(&mut p.engine, p.view, "document.visibilityState"), "hidden");
+    s.say("a");
+    let started = Instant::now();
+    while p.turn().requests == 0 {
+        assert!(started.elapsed() < GUARD);
+    }
+    assert_eq!(p.log(), "open:1 a");
+}
+
 #[test]
 fn both_ways_of_closing() {
     let mut p = page("var ws = hear(new WebSocket('/s'));");
