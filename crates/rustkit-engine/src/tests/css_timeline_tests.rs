@@ -206,13 +206,16 @@ fn in_a_frame_document_a_css_animation_is_on_the_frames_own_timeline() {
 }
 
 fn det_page(extra_css: &str, script: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
+    det_page_with(EngineConfig::default(), extra_css, script)
+}
+
+fn det_page_with(config: EngineConfig, extra_css: &str, script: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
     let html = format!(
         "<!doctype html><style>body{{margin:0}}#h{{width:20px;height:20px;background:#123;animation:fade 10s linear}}{FADE}{extra_css}</style>\
          <div id=h></div><div id=c></div><script>var h=document.getElementById('h'), cEl=document.getElementById('c');\
          function tl(){{return document.timeline.currentTime}}{script}</script>"
     );
-    let config = EngineConfig { deterministic_page_clock: true, ..EngineConfig::default() };
-    load_with(config, vec![("/", "text/html", html)])
+    load_with(EngineConfig { deterministic_page_clock: true, ..config }, vec![("/", "text/html", html)])
 }
 
 /// The time the hero's opacity was painted for, from the last turn's layout (10 s linear fade).
@@ -304,16 +307,22 @@ fn known_divergence_in_a_task_a_computed_read_is_the_last_turns_value() {
 /// `atOnce` [pending, startTime] = [true, null], `next` still pending). Here the task does not
 /// see it at all, nor does the next frame's callback (`getAnimations()` is empty until the turn's
 /// layout makes it); after the turn it is started, not pending, at the turn's time.
+///
+/// On the app's timer horizon, in turns longer than a frame: the task and its frame's callback are
+/// then one turn's, with no layout between them however slow the task is (it takes more than a frame
+/// of real time here). Under the default horizon the load ran both, and laid out between them once
+/// 16 ms of real time had passed, so a slow machine read a started transition in the callback.
 #[test]
 fn known_divergence_a_transition_started_in_a_task_is_not_pending() {
-    let (mut engine, view, _server) = det_page(
+    let (mut engine, view, _server) = det_page_with(
+        EngineConfig { timer_horizon_ms: LIVE_TIMER_HORIZON_MS, ..EngineConfig::default() },
         "#c{width:10px;height:10px;opacity:0;transition:opacity 10s linear}#c.go{opacity:1}",
         "window.got = ''; function state() { var t = cEl.getAnimations()[0]; return t ? t.pending + ' ' + (t.startTime === null) : 'none'; }\
          setTimeout(function () { cEl.classList.add('go'); getComputedStyle(cEl).opacity; var atOnce = state();\
            for (var end = Date.now() + 20; Date.now() < end;) {}\
            requestAnimationFrame(function () { got = atOnce + ',' + state(); }); }, 30);",
     );
-    assert!(pump_until(&mut engine, view, "got !== ''", 20, 20), "the task did not run");
+    assert!(pump_until(&mut engine, view, "got !== ''", 20, 60), "the task did not run");
     pump(&mut engine, view, 20, 20);
     let got = format!("{},{}", read(&mut engine, view, "got"), read(&mut engine, view, "state()"));
     // In the task, in the next frame's callbacks, and after the turn: [pending, startTime null].
