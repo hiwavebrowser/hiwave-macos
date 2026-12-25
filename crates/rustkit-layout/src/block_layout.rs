@@ -1554,16 +1554,11 @@ impl LayoutBox {
                 cb.content.height = 0.0;
                 if inline_flows
                     && container_allows_wrap
-                    && floats.is_empty()
                     && matches!(child.box_type, BoxType::Inline)
                     && child.style.display == rustkit_css::Display::Inline
                 {
-                    child.inline_flow = Some(InlineFlow {
-                        left: self.dimensions.content.x + line_left,
-                        width: line_avail,
-                        line_top: self.dimensions.content.y + cursor_y,
-                        pen: cursor_x,
-                    });
+                    let block = Rect { width: container_width, ..self.dimensions.content };
+                    child.inline_flow = Some(InlineFlow::at(&floats, block, cursor_y, (line_left, line_avail), cursor_x));
                 }
                 child.layout_on_line(&cb, &mut ib_margin_context, collapse.as_mut().map(|c| &mut *c.1), definite_height);
 
@@ -1620,6 +1615,16 @@ impl LayoutBox {
                     );
                     cb.content.x = self.dimensions.content.x + line_left;
                     cb.content.y = self.dimensions.content.y + cursor_y;
+                    // An inline too long for the new line wraps too.
+                    if inline_flows
+                        && splits_across_lines
+                        && child.style.display == rustkit_css::Display::Inline
+                        // The space it starts with is not on the new line.
+                        && child_width - child.edge_space(false) > line_avail
+                    {
+                        let block = Rect { width: container_width, ..self.dimensions.content };
+                        child.inline_flow = Some(InlineFlow::at(&floats, block, cursor_y, (line_left, line_avail), 0.0));
+                    }
                     child.layout_on_line(&cb, &mut ib_margin_context, collapse.as_mut().map(|c| &mut *c.1), definite_height);
                     // Without the space it would start with, it is narrower.
                     let laid = child.dimensions.margin_box();

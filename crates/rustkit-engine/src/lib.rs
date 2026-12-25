@@ -614,6 +614,9 @@ mod inline_hit_cost_tests;
 #[path = "tests/inline_out_of_flow_tests.rs"]
 mod inline_out_of_flow_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_wrap_tests.rs"]
+mod inline_wrap_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/logical_size_tests.rs"]
 mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
