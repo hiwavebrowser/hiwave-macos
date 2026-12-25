@@ -372,3 +372,163 @@ fn nothing_else_touches_what_is_lent() {
     assert_eq!(scope.set_bytes_length(made, 5), Ok(true));
     assert_eq!(all(&scope, made), [3, 3, 3, 3, 0]);
 }
+
+#[test]
+fn a_shorter_length_gives_memory_back() {
+    let heap = quiet();
+    let scope = heap.scope();
+    let made = scope.alloc_bytes(KIND, 1 << 20, Some(1 << 20)).unwrap();
+    count_up(&scope, made, 9);
+    let empty = heap.old_mapped_bytes() - (1 << 20);
+    let held = |length| {
+        assert_eq!(scope.set_bytes_length(made, length), Ok(true));
+        assert_eq!(all(&scope, made)[..9], [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        heap.old_mapped_bytes() - empty
+    };
+    assert_eq!(held((1 << 19) + 1), 1 << 20, "less than half is kept");
+    assert_eq!(held(1 << 19), 1 << 20, "as is a small step at the half");
+    assert_eq!(held(1 << 18), 1 << 18);
+    assert_eq!(held((1 << 18) + 1), 1 << 19);
+    let taken = heap.counters().allocated_bytes;
+    for _ in 0..50 {
+        held(1 << 18);
+        held((1 << 18) + 1);
+    }
+    assert_eq!(heap.counters().allocated_bytes, taken, "no step up and down copies");
+    assert_eq!(held(100), 100);
+    assert_eq!(scope.set_bytes_length(made, 0), Ok(true));
+    assert_eq!(heap.old_mapped_bytes(), empty);
+    assert_eq!(scope.set_bytes_length(made, 10), Ok(true));
+    assert_eq!(all(&scope, made), [0; 10]);
+}
+
+#[test]
+fn growing_near_the_limit_copies_seldom() {
+    const LIMIT: usize = 1 << 20;
+    let heap: Heap<W> = Heap::new(Config { nursery_bytes: 4096, max_old_bytes: LIMIT, ..Config::default() });
+    let scope = heap.scope();
+    let made = scope.alloc_bytes(KIND, 300_000, Some(1 << 30)).unwrap();
+    let before = heap.counters();
+    let mut length = 300_000;
+    while scope.set_bytes_length(made, length + 100) == Ok(true) {
+        length += 100;
+    }
+    let after = heap.counters();
+    assert!(length > 390_000, "{length}");
+    assert!(after.allocated_bytes - before.allocated_bytes < 2 * LIMIT as u64, "{after:?}");
+    assert!(after.collections_old - before.collections_old < 10, "{after:?}");
+    assert_eq!(heap.bytes_info(scope.get(made)).unwrap().length, length);
+    // There is memory left for others.
+    assert!(scope.alloc_bytes(KIND, 100_000, None).is_ok());
+}
+
+#[test]
+fn all_maximums_together_have_a_limit() {
+    const MOST: u64 = 1 << 40;
+    for stress in [0, 1] {
+        let heap: Heap<W> = Heap::new(Config { nursery_bytes: 4096, stress, ..Config::default() });
+        let scope = heap.scope();
+        let with = |maximum| scope.alloc_bytes(KIND, 8, Some(maximum));
+        assert_eq!(with(MOST + 1).err(), Some(OutOfMemory));
+        let most = with(MOST - 100).unwrap();
+        count_up(&scope, most, 8);
+        let rest = with(100).unwrap();
+        assert_eq!(with(8).err(), Some(OutOfMemory));
+        assert!(scope.alloc_bytes(KIND, 100_000, None).is_ok(), "one without a maximum is not counted");
+        // A transfer needs room only for what its maximum is larger by.
+        assert_eq!(scope.transfer_bytes(rest, 8, Some(101)).err(), Some(OutOfMemory));
+        assert!(!heap.bytes_info(scope.get(rest)).unwrap().detached);
+        let rest = scope.transfer_bytes(rest, 100, Some(100)).unwrap().unwrap();
+        let most = scope.transfer_bytes(most, 8, Some(MOST - 100)).unwrap().unwrap();
+        assert_eq!(all(&scope, most), [1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(with(8).err(), Some(OutOfMemory));
+        // One that is made fixed, detached or dropped no longer counts.
+        let fixed = scope.transfer_bytes(rest, 100, None).unwrap().unwrap();
+        let rest = with(100).unwrap();
+        assert_eq!(with(8).err(), Some(OutOfMemory));
+        assert!(heap.detach_bytes(scope.get(rest)) && heap.detach_bytes(scope.get(fixed)));
+        for _ in 0..5 {
+            assert!(scope.child().alloc_bytes(KIND, 0, Some(100)).is_ok());
+        }
+        assert!(heap.detach_bytes(scope.get(most)));
+        assert!(with(MOST).is_ok());
+    }
+}
+
+/// The same steps on bytes objects and on plain vectors.
+#[test]
+fn random_steps_do_what_they_do_to_vectors() {
+    let steps = if cfg!(miri) { 300 } else { 20_000 };
+    for stress in [0, 1, 7] {
+        let heap: Heap<W> =
+            Heap::new(Config { nursery_bytes: 4096, stress, max_old_bytes: 64 << 20, ..Config::default() });
+        let scope = heap.scope();
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64 + u64::from(stress);
+        let mut next = |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % below
+        };
+        // A slot for each, so that what is replaced is dropped.
+        let table = scope.alloc(1, 8).unwrap();
+        let mut plain: Vec<(Vec<u8>, Option<u64>, bool)> = Vec::new();
+        for i in 0..8 {
+            let each = scope.child();
+            let made = each.alloc_bytes(KIND, 0, None).unwrap();
+            each.store(table, i, made);
+            plain.push((Vec::new(), None, false));
+        }
+        for _ in 0..steps {
+            let each = scope.child();
+            let i = next(8) as usize;
+            let object = each.load(table, i as u32);
+            let small = if next(20) == 0 { 100_000 } else { 200 };
+            let length = next(small);
+            let maximum = (next(2) == 0).then(|| length + next(300));
+            let model = &mut plain[i];
+            match next(6) {
+                0 => {
+                    let made = each.alloc_bytes(KIND, length, maximum).unwrap();
+                    each.store(table, i as u32, made);
+                    *model = (vec![0; length as usize], maximum, false);
+                }
+                1 | 2 => {
+                    let can = !model.2 && model.1.is_some_and(|most| length <= most);
+                    assert_eq!(each.set_bytes_length(object, length), Ok(can));
+                    if can {
+                        model.0.resize(length as usize, 0);
+                    }
+                }
+                3 => match each.transfer_bytes(object, length, maximum).unwrap() {
+                    Some(made) => {
+                        assert!(!model.2);
+                        assert!(heap.bytes_info(each.get(object)).unwrap().detached);
+                        each.store(table, i as u32, made);
+                        model.0.resize(length as usize, 0);
+                        model.1 = maximum;
+                    }
+                    None => assert!(model.2),
+                },
+                4 if next(4) == 0 => {
+                    assert_eq!(heap.detach_bytes(each.get(object)), !model.2);
+                    *model = (Vec::new(), model.1.map(|_| 0), true);
+                }
+                _ => {
+                    let at = next(220);
+                    let value = next(u64::MAX).to_le_bytes();
+                    let there = at + 8 <= model.0.len() as u64;
+                    assert_eq!(heap.write_bytes(each.get(object), at, value), there);
+                    if there {
+                        model.0[at as usize..at as usize + 8].copy_from_slice(&value);
+                    }
+                }
+            }
+            let (bytes, maximum, detached) = &plain[i];
+            let now = each.load(table, i as u32);
+            let info = BytesInfo { length: bytes.len() as u64, maximum: *maximum, detached: *detached };
+            assert_eq!(heap.bytes_info(each.get(now)), Some(info));
+            assert_eq!(&all(&each, now), bytes);
+        }
+    }
+}
