@@ -213,3 +213,12 @@ function false false false [Symbol.hasInstance] 1
 ==== sg-case b355d39896477540
 true false
 # ok
+==== sg-case da2496316e3ed70f
+function values 0 true false true true
+true
+# ok
+==== sg-case 2788ac8d73d638c1
+true false
+true false
+false true true true
+# ok

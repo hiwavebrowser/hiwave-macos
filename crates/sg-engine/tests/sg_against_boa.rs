@@ -637,6 +637,7 @@ const ARGUMENTS: &[&str] = &[
     "function f(a) { 'use strict'; Object.freeze(arguments); return Object.isFrozen(arguments); } function g(a) { Object.defineProperty(arguments, '0', {configurable: false}); try { Object.defineProperty(arguments, '0', {get: function () { return 3; }}); } catch (e) { print(e.name); } a = 7; return a + ':' + arguments[0]; } print(f(1), g(1));",
     "function f(a, b) { var args = arguments; Array.of.call(function () { return args; }, 9); return a + ':' + b + ':' + arguments[0] + ':' + arguments.length; } print(f(1, 2));",
     "function f(a) { var args = arguments; Object.defineProperty(args, '0', {configurable: false}); try { Array.of.call(function () { return args; }, 9, 8); } catch (e) { print(e.name); } return a + ':' + arguments[0] + ':' + arguments[1]; } print(f(1));",
+    "function f() { var d = Object.getOwnPropertyDescriptors(arguments); return Object.keys(d) + ':' + d.length.value; } print(f(1));",
 ];
 
 #[test]
@@ -1451,6 +1452,8 @@ const SYMBOLS: &[&str] = &[
     "var s = Symbol('n'), e = Symbol(); var o = {[s]: function () {}, [e]: function () {}, [Symbol.iterator]: () => 1}; var acc = {get [s]() { return 1; }, set [s](v) {}}; var d = Object.getOwnPropertyDescriptor(acc, s); class C { static [s]() {} [e]() {} } var later = {}; later[s] = function () {}; print(o[s].name, o[e].name === '', o[Symbol.iterator].name, d.get.name, d.set.name, C[s].name, C.prototype[e].name === '', later[s].name === '', o[s].bind().name);",
     "var d = Object.getOwnPropertyDescriptor(Symbol, 'hasInstance'); print(d.writable, d.enumerable, d.configurable, Symbol.iterator.toString(), Symbol.hasInstance.description, Symbol.keyFor(Symbol.iterator), Symbol.for('Symbol.iterator') === Symbol.iterator); var h = Object.getOwnPropertyDescriptor(Function.prototype, Symbol.hasInstance); print(typeof h.value, h.writable, h.enumerable, h.configurable, h.value.name, h.value.length);",
     "function F() {} var b = F; for (var i = 0; i < 100; i++) b = b.bind(); print(new F() instanceof b, ({}) instanceof b);",
+    "(function () { var it = arguments[Symbol.iterator]; var d = Object.getOwnPropertyDescriptor(arguments, Symbol.iterator); print(typeof it, it.name, it.length, d.writable, d.enumerable, d.configurable, d.value === it); (function () { print(arguments[Symbol.iterator] === it); })(); })();",
+    "(function () { 'use strict'; Object.seal(arguments); print(Object.isSealed(arguments), Object.isFrozen(arguments)); Object.freeze(arguments); print(Object.isFrozen(arguments), Object.getOwnPropertyDescriptor(arguments, Symbol.iterator).writable); })(); (function () { delete arguments.length; delete arguments.callee; Object.preventExtensions(arguments); print(Object.isSealed(arguments), delete arguments[Symbol.iterator], Object.isSealed(arguments), Object.isFrozen(arguments)); })();",
 ];
 
 #[test]
@@ -1525,11 +1528,13 @@ const NOT_BUILT: &[&str] = &[
     "print(typeof Error.captureStackTrace);",
     "print(Error.stackTraceLimit);",
     "function f() { 'use strict'; return arguments; } var a = f(1); try { a.callee = 1; print('assigned'); } catch (e) { print('threw'); }",
-    "(function () { print(typeof arguments[Symbol.iterator]); })();",
-    "(function () { print(Object.getOwnPropertyDescriptor(arguments, Symbol.iterator).writable); })();",
     "var a = [1]; a.constructor = {}; a.constructor[Symbol.species] = function () { return {length: 0}; }; print(a.map(function (x) { return x; }).length);",
-    // From ARGUMENTS, where it goes back when `arguments[Symbol.iterator]` is `Array.prototype.values`: its descriptor is read here.
-    "function f() { var d = Object.getOwnPropertyDescriptors(arguments); return Object.keys(d) + ':' + d.length.value; } print(f(1));",
+    // An arguments object's `Symbol.iterator` is a function with the right name that cannot be called yet.
+    "(function () { arguments[Symbol.iterator](); print('called'); })();",
+    "(function () { print(arguments[Symbol.iterator] === Array.prototype.values); })();",
+    // Sealing and freezing change every property, the ones that are not there yet too.
+    "Object.freeze(Array.prototype); var a = []; a.flat = 1; print(a.flat);",
+    "print(Object.isFrozen(Object.seal(String.prototype)));",
 ];
 
 #[test]
