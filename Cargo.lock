@@ -6377,6 +6377,7 @@ version = "0.1.0"
 name = "sg-builtins"
 version = "0.1.0"
 dependencies = [
+ "sg-bigint",
  "sg-vm",
 ]
 
@@ -6429,6 +6430,7 @@ version = "0.1.0"
 name = "sg-vm"
 version = "0.1.0"
 dependencies = [
+ "sg-bigint",
  "sg-bytecode",
 ]
 

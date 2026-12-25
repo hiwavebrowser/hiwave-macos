@@ -17,6 +17,8 @@ const SUM: &str = r#"function sum params 1 length 1 near 6 far 1 feedback 3 stri
 k0: "a\u0022\u005c\ud800z"
 k1: -0.0
 k2: NaN
+k3: 1000000000000000fn
+k4: 0n
 handler 0..6 -> 9 r5
 "#;
 
@@ -30,6 +32,7 @@ fn the_text_form_reads_back_as_written() {
     assert_eq!(s[..], [0x61, 0x22, 0x5C, 0xD800, 0x7A]);
     let Const::Double(zero) = f.consts[1] else { panic!("a double") };
     assert!(zero == 0.0 && zero.is_sign_negative());
+    assert_eq!(f.consts[3..], [Const::BigInt([15, 1].into()), Const::BigInt([].into())]);
 }
 
 #[test]
