@@ -507,3 +507,25 @@ fn a_job_waits_only_once() {
         assert_eq!((twice(false), twice(true)), (false, true), "{queued:?} {again:?}");
     }
 }
+
+#[test]
+fn many_faults() {
+    let tests: [(&str, fn()); 4] = [
+        ("order", the_four_that_take_many_answer_when_they_do_in_chrome),
+        ("reads", the_four_that_take_many_read_what_they_do_in_chrome),
+        ("shape", the_four_that_take_many_look_as_in_chrome),
+        ("most", the_four_take_as_many_elements_as_in_chrome),
+    ];
+    let mut missed = Vec::new();
+    for n in 0..=8 {
+        sg_vm::FAULT.store(n, std::sync::atomic::Ordering::Relaxed);
+        let seen: Vec<&str> = tests.iter().filter(|(_, test)| std::panic::catch_unwind(test).is_err()).map(|(name, _)| *name).collect();
+        eprintln!("FAULT {n}: {seen:?}");
+        if seen.is_empty() != (n == 0) {
+            missed.push(n);
+        }
+    }
+    sg_vm::FAULT.store(0, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(missed, [0u32; 0]);
+    panic!("all noticed: the lines above say by which test");
+}

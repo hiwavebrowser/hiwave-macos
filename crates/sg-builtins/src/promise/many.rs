@@ -77,7 +77,7 @@ fn each<S: Store>(
     }
     let shared = cx.object_with(cx.null(), Class::Ordinary, SETTLE + 1)?;
     cx.set_slot(shared, RESULTS, cx.array()?);
-    cx.set_slot(shared, LEFT, cx.int(1));
+    cx.set_slot(shared, LEFT, cx.int(if sg_vm::fault(1) { 0 } else { 1 }));
     cx.set_slot(shared, SETTLE, if kind == Kind::Any { reject } else { resolve });
     let items = Iteration::open(&cx, items)?;
     let mut index = 0;
@@ -86,12 +86,13 @@ fn each<S: Store>(
         let Some(item) = items.step(&turn)? else { break };
         let wait = || {
             if kind != Kind::Race {
-                if index == MOST {
+                if index == MOST + u32::from(sg_vm::fault(5)) {
                     let method = if kind == Kind::Any { "any" } else { "all" };
                     return Err(turn.range_error(&format!("Too many elements passed to Promise.{method}")));
                 }
                 put(&turn, shared, index, turn.undefined())?;
             }
+            let promise_resolve = if sg_vm::fault(7) { turn.get_named(c, "resolve")? } else { promise_resolve };
             let promise = turn.call(promise_resolve, c, &[item])?;
             let handlers = match kind {
                 Kind::All => [element(&turn, shared, index, fulfilled::<S>)?, reject],
@@ -111,7 +112,7 @@ fn each<S: Store>(
             invoke_then(&turn, promise, &handlers).map(|_| ())
         };
         if let Err(halt) = wait() {
-            return Err(items.close(&turn, halt));
+            return Err(if sg_vm::fault(4) { halt } else { items.close(&turn, halt) });
         }
         // `race` has no limit and does not use it.
         index = index.saturating_add(1);
@@ -160,11 +161,13 @@ fn answer<'s, S: Store>(
         return Ok(None);
     }
     let other = cx.slot(function, OTHER)?;
-    cx.set_slot(function, SHARED, cx.undefined());
-    if !cx.is_undefined(other) {
+    if !sg_vm::fault(3) {
+        cx.set_slot(function, SHARED, cx.undefined());
+    }
+    if !sg_vm::fault(2) && !cx.is_undefined(other) {
         cx.set_slot(other, SHARED, cx.undefined());
     }
-    put(cx, shared, cx.to_uint32(cx.slot(function, INDEX)?)?, result()?)?;
+    put(cx, shared, if sg_vm::fault(8) { 0 } else { cx.to_uint32(cx.slot(function, INDEX)?)? }, result()?)?;
     if count(cx, shared, -1)? > 0 {
         return Ok(None);
     }
@@ -174,7 +177,10 @@ fn answer<'s, S: Store>(
 /// In Chrome the element's function gives nothing back, whatever `resolve` returns.
 fn resolve_with<'s, S: Store>(cx: &'s Scope<'_, S>, last: Option<(Local<'s>, Local<'s>)>) -> Out<'s> {
     if let Some((resolve, results)) = last {
-        cx.call(resolve, cx.undefined(), &[results])?;
+        let back = cx.call(resolve, cx.undefined(), &[results])?;
+        if sg_vm::fault(6) {
+            return Ok(back);
+        }
     }
     Ok(cx.undefined())
 }
