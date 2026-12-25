@@ -287,6 +287,8 @@ classes! {
     Float32Array,
     Float64Array,
     Float16Array,
+    /// Its slots are a typed array's; the buffer is always there.
+    DataView,
 }
 
 impl Class {

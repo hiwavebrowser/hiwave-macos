@@ -14,10 +14,10 @@ a program which reads one stops instead of being told the name does not exist.
 - in `src/lib.rs` one thing only: the `#[allow(dead_code)]` on its register's line in `kept` comes off when the
   part uses the register. Its `mod` line, its `install` call and its two registers are there already.
 
-Everything else has no file yet: `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry`, `Proxy`, `DataView`, the
-typed arrays' methods and those of 64-bit integers, `Atomics`, `Intl`, `Temporal`, the disposable stacks, `WebAssembly`, `console`. Their globals are
-marked as not built by `GLOBALS` in `src/lib.rs`. A part among them
-starts by asking for its file, its `mod` and `install` lines and its registers.
+Everything else has no file yet: `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry`, `Proxy`, the typed arrays'
+methods and those of 64-bit integers, `Intl`, `Temporal`, the disposable stacks, `WebAssembly`, `console`. Their
+globals are marked as not built by `GLOBALS` in `src/lib.rs`. A part among them starts by asking for its file, its `mod`
+and `install` lines and its registers.
 
 ## The order of work
 

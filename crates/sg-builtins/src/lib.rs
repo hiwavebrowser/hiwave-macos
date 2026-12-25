@@ -10,9 +10,11 @@
 #![forbid(unsafe_code)]
 
 mod array;
+mod atomics;
 mod bigint;
 mod boolean;
 mod buffer;
+mod dataview;
 mod date;
 mod error;
 mod fdlibm;
@@ -83,6 +85,7 @@ mod kept {
     pub const ERROR_TO_STRING: usize = LIBRARY + 38;
     pub const AGGREGATE_ERROR_PROTO: usize = LIBRARY + 39;
     pub const BUFFER: usize = LIBRARY + 40;
+    pub const DATA_VIEW: usize = LIBRARY + 42;
     /// The lists of rejected promises, see `promise/rejected.rs`.
     pub const REJECTED: usize = LIBRARY + 45;
     /// `%TypedArray%.prototype.values`, which is its iterator too, and `%ArrayIteratorPrototype%.next`, as the realm made them.
@@ -131,6 +134,8 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     bigint::install(&cx)?;
     buffer::install(&cx)?;
     typed::install(&cx)?;
+    dataview::install(&cx)?;
+    atomics::install(&cx)?;
     date::install(&cx)?;
     global::install(&cx)?;
     json::install(&cx)?;

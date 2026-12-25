@@ -650,6 +650,22 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.save_element(array, self.store().class(array), i, d);
     }
 
+    /// As [`Scope::view`], for a `DataView`: its elements are its bytes.
+    pub fn data_view(&self, view: Local) -> Option<View> {
+        self.vm.typed_view(self.peek(view), 1)
+    }
+
+    /// The number that the bytes from `at` on are, as an element of a typed array of `class`; `little` says that the
+    /// lowest byte is first. `None` if they are not all there.
+    pub fn read_as(&self, class: Class, bytes: Local, at: u64, little: bool) -> R<Option<Local<'_>>> {
+        self.vm.read_as(class, self.peek(bytes), at, little).map(|value| self.root(value)).transpose()
+    }
+
+    /// Stores `d` as [`Scope::read_as`] reads it. `false`, and nothing is stored, if not all of its bytes are there.
+    pub fn write_as(&self, class: Class, bytes: Local, at: u64, d: f64, little: bool) -> bool {
+        self.vm.write_as(class, self.peek(bytes), at, d, little)
+    }
+
     /// Whether `object` is a typed array and `key` stands for one of its elements, there or not.
     pub fn is_element_key(&self, object: Local, key: Key) -> bool {
         self.is_object(object) && self.vm.is_element_key(self.class(object), key)
