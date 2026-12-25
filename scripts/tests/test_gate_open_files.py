@@ -59,7 +59,10 @@ class OpenFiles(unittest.TestCase):
         script.write_text("import socket, time\n"
                           "h = [socket.create_server(('127.0.0.1', 0)) for _ in range(300)]\n"
                           "print('held', len(h), flush=True)\ntime.sleep(1.5)\n")
-        out, log, times = self.gate('exec -a "%s" "%s" "%s"\n' % (prog, sys.executable, script))
+        # The program this Python runs as: macOS's framework Python starts a second one, which would lose the name.
+        python = subprocess.run(["ps", "-o", "comm=", "-p", str(os.getpid())], capture_output=True, text=True).stdout.strip()
+        python = python if os.path.isabs(python) else sys.executable
+        out, log, times = self.gate('exec -a "%s" "%s" "%s"\n' % (prog, python, script))
         self.assertIn("held 300", log)
         self.assertEqual(out.strip(), "0")
         line = next(x for x in times.splitlines() if "most open files at once" in x)
