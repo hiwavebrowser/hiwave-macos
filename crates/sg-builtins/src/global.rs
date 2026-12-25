@@ -1,6 +1,6 @@
 //! The functions of the global object: `parseInt`, `parseFloat`, `isNaN`, `isFinite` and the URI functions.
 use crate::{global, number::radix, Out};
-use sg_vm::{is_space, string_to_number, Args, ErrorKind, Halt, Kind, Local, NativeFn, Scope, Store};
+use sg_vm::{is_space, string_to_number, Args, ErrorKind, Halt, Kind, Local, NativeFn, Scope, Store, MAX_STRING_LENGTH};
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let functions: [(&str, u32, NativeFn<S>); 10] = [
@@ -183,9 +183,6 @@ fn decimal_length(units: &[u16]) -> usize {
 /// How much of a text is worked on between two looks at whether the program must stop.
 const BLOCK: usize = 1 << 16;
 
-/// The longest string there can be.
-const LONGEST: usize = (1 << 29) - 24;
-
 /// Handles the unit at an index the text has: writes what stands for it and returns the index after it, or `None`
 /// for a text that is malformed.
 type Step = fn(&[u16], usize, &mut Vec<u16>) -> Option<usize>;
@@ -218,7 +215,7 @@ fn rewrite<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local<'s>, stays: fn(u16) 
             Some(at)
         });
         at = next.ok_or_else(|| cx.error(ErrorKind::Uri, "URI malformed"))?;
-        if out.as_ref().is_some_and(|out| out.len() > LONGEST) {
+        if out.as_ref().is_some_and(|out| out.len() > MAX_STRING_LENGTH) {
             return Err(cx.range_error("Invalid string length"));
         }
     }

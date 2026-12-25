@@ -35,7 +35,7 @@ def read_plan(repo, base, head):
     # A toolchain of the runner's own: the PR's rust-toolchain.toml would have rustup install one only to read manifests.
     md = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=repo, check=True, text=True,
                                    stdout=subprocess.PIPE, env=dict(os.environ, RUSTUP_TOOLCHAIN="stable")).stdout)
-    p = paths.plan(paths.changed(repo, base, head), repo, metadata=md)
+    p = paths.plan(paths.changed(repo, base, head), repo, metadata=md, revs=paths.span(repo, base, head))
     home = {x["name"]: Path(x["manifest_path"]).parent for x in md["packages"]}
     return select(p, {c for c in home if has_tests(home[c])}, engine_tests(home.get("rustkit-engine")))
 

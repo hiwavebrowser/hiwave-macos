@@ -4,7 +4,7 @@ use crate::iterator::{result, wrong_receiver, Iteration};
 use crate::message::{complain, tell, wrong_value, Part};
 use crate::string::text::{length, work};
 use crate::{built, constructor, create_from, kept, link, members, Out};
-use sg_vm::{names, Args, Attrs, Class, Cursor, ErrorKind, Halt, Key, Kind, Local, Put, Scope, Store};
+use sg_vm::{Args, Attrs, Class, Cursor, ErrorKind, Halt, Key, Kind, Local, Put, Scope, Store};
 
 /// `Map` or `Set`.
 pub(crate) struct Collection {
