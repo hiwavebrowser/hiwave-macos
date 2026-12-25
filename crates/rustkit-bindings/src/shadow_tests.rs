@@ -48,7 +48,8 @@ fn attachshadow_makes_a_shadow_root_and_validates() {
 fn a_closed_root_is_not_reachable_through_shadowroot() {
     let b = bound();
     assert_eq!(
-        ev(&b, "var closed = host.attachShadow({ mode: 'closed' }); [String(host.shadowRoot), closed.mode, closed.host === host].join()"),
+        // Not `var closed`: that is the window's own `closed`, which a page cannot replace.
+        ev(&b, "var root = host.attachShadow({ mode: 'closed' }); [String(host.shadowRoot), root.mode, root.host === host].join()"),
         "null,closed,true"
     );
 }

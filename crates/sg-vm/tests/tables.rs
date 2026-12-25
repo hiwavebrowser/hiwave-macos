@@ -39,7 +39,7 @@ fn key<S: Store>(store: &S, k: usize) -> &Cell<S::V> {
 }
 
 /// `steps` random operations, and after each what every iterator would give next.
-fn against_a_list<S: Store>(store: &S, seed: u64, steps: u32) {
+pub fn against_a_list<S: Store>(store: &S, seed: u64, steps: u32) {
     let registers = store.registers();
     registers[..=SCRATCH + 1].iter().for_each(|cell| cell.set(S::V::undefined()));
     store.set_top(SCRATCH + 2);

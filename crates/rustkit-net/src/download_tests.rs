@@ -313,6 +313,20 @@ async fn leaving_a_navigation_ends_its_request() {
     closed.recv_timeout(SOON).expect("the connection is closed");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_document_may_take_longer_to_answer_than_other_requests() {
+    let late = || ResponseTemplate::new(200).set_body_raw("late", "text/html").set_delay(Duration::from_millis(1_500));
+    let server = serve("/", late()).await;
+    let url = Url::parse(&server.uri()).unwrap();
+    let config = LoaderConfig { default_timeout: Duration::from_millis(500), ..LoaderConfig::default() };
+    let loader = Arc::new(ResourceLoader::new(config).unwrap());
+    let document = Request::unprompted(url.clone()).destination(crate::RequestDestination::Document);
+    let Fetched::Response(answer) = fetch_document(loader.clone(), document, nothing()).await else { panic!("a page") };
+    assert_eq!(answer.expect("answered").text().await.unwrap(), "late");
+    let other = loader.fetch(Request::unprompted(url)).await;
+    assert!(matches!(other, Err(NetError::HttpError(rustkit_http::HttpError::Timeout))), "{other:?}");
+}
+
 /// A film is handed over at its headers, with its redirects; one that cannot be played is a file.
 #[tokio::test(flavor = "multi_thread")]
 async fn media_the_page_plays_is_not_read_first() {

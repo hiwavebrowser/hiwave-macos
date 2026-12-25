@@ -1,5 +1,12 @@
 use super::*;
 
+/// A fetch the page's thread waits for inside a live turn (a frame's document and its scripts). The page does nothing
+/// else meanwhile, so it has a total time.
+async fn fetch_in_turn(loader: &ResourceLoader, request: Request) -> Result<rustkit_net::Response, NetError> {
+    let fetched = tokio::time::timeout(LIVE_REQUEST_TIMEOUT, loader.fetch(request)).await;
+    fetched.unwrap_or(Err(NetError::Timeout(LIVE_REQUEST_TIMEOUT)))
+}
+
 impl Engine {
     /// One turn of the live loop for a loaded page: run the timers that came
     /// due in the `elapsed_ms` since the last turn, answer what the page
@@ -699,7 +706,7 @@ impl Engine {
             } else {
                 let mut asked = referrer.get_for(target.clone(), RequestDestination::Iframe);
                 asked.cache_site = rustkit_http::fetch_site::framed_site(asked.cache_site.as_deref(), &target);
-                let fetched = loader.fetch(asked).await;
+                let fetched = fetch_in_turn(&loader, asked).await;
                 let page_origin = page_url.as_ref().map(|page| page.origin());
                 let ours = |url: &Url| page_origin.as_ref().is_some_and(|origin| *origin == url.origin());
                 match fetched {
@@ -932,7 +939,7 @@ impl Engine {
                         if url.origin() != target.origin() {
                             continue;
                         }
-                        let fetched = loader.fetch(referrer.get_for(url.clone(), RequestDestination::Script)).await;
+                        let fetched = fetch_in_turn(&loader, referrer.get_for(url.clone(), RequestDestination::Script)).await;
                         match fetched {
                             Ok(response) if response.ok() => {
                                 // What its `error` events may say, from where it was served in the end.
@@ -986,7 +993,7 @@ impl Engine {
                         for requested in wanted {
                             let outcome = match Url::parse(&requested.url) {
                                 Ok(u) if u.origin() == target.origin() => {
-                                    match loader.fetch(referrer.get_for(u.clone(), RequestDestination::Script)).await {
+                                    match fetch_in_turn(&loader, referrer.get_for(u.clone(), RequestDestination::Script)).await {
                                         Ok(response) if response.ok() => {
                                             let final_url = response.url.to_string();
                                             let eligible = script_cors::integrity_eligible(Some(&target), &response, false);

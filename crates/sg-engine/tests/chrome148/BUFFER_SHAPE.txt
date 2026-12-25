@@ -1,0 +1,106 @@
+==== sg-case 54d3aeb8172b7e07
+AB length c number
+AB name c string
+AB prototype  object
+AB isView wc isView/1
+AB Symbol(Symbol.species) c get get [Symbol.species]/0 set undefined
+P constructor wc ArrayBuffer/1 new
+P byteLength c get get byteLength/0 set undefined
+P slice wc slice/2
+P maxByteLength c get get maxByteLength/0 set undefined
+P resizable c get get resizable/0 set undefined
+P resize wc resize/1
+P transfer wc transfer/0
+P transferToFixedLength wc transferToFixedLength/0
+P detached c get get detached/0 set undefined
+P Symbol(Symbol.toStringTag) c string
+undefined 0 [object ArrayBuffer] [object ArrayBuffer]
+# ok
+==== sg-case 8bb9aaa924a96ce1
+TypeError: Method get ArrayBuffer.prototype.byteLength called on incompatible receiver #<ArrayBuffer> | byteLength
+TypeError: Method get ArrayBuffer.prototype.byteLength called on incompatible receiver #<Object> | byteLength
+TypeError: Method get ArrayBuffer.prototype.byteLength called on incompatible receiver 1 | byteLength
+TypeError: Method get ArrayBuffer.prototype.byteLength called on incompatible receiver undefined | byteLength
+TypeError: Method get ArrayBuffer.prototype.byteLength called on incompatible receiver null | byteLength
+TypeError: Method get ArrayBuffer.prototype.byteLength called on incompatible receiver s | byteLength
+TypeError: Method get ArrayBuffer.prototype.byteLength called on incompatible receiver [object Array] | byteLength
+TypeError: Method get ArrayBuffer.prototype.maxByteLength called on incompatible receiver #<ArrayBuffer> | maxByteLength
+TypeError: Method get ArrayBuffer.prototype.maxByteLength called on incompatible receiver #<Object> | maxByteLength
+TypeError: Method get ArrayBuffer.prototype.maxByteLength called on incompatible receiver 1 | maxByteLength
+TypeError: Method get ArrayBuffer.prototype.maxByteLength called on incompatible receiver undefined | maxByteLength
+TypeError: Method get ArrayBuffer.prototype.maxByteLength called on incompatible receiver null | maxByteLength
+TypeError: Method get ArrayBuffer.prototype.maxByteLength called on incompatible receiver s | maxByteLength
+TypeError: Method get ArrayBuffer.prototype.maxByteLength called on incompatible receiver [object Array] | maxByteLength
+TypeError: Method get ArrayBuffer.prototype.resizable called on incompatible receiver #<ArrayBuffer> | resizable
+TypeError: Method get ArrayBuffer.prototype.resizable called on incompatible receiver #<Object> | resizable
+TypeError: Method get ArrayBuffer.prototype.resizable called on incompatible receiver 1 | resizable
+TypeError: Method get ArrayBuffer.prototype.resizable called on incompatible receiver undefined | resizable
+TypeError: Method get ArrayBuffer.prototype.resizable called on incompatible receiver null | resizable
+TypeError: Method get ArrayBuffer.prototype.resizable called on incompatible receiver s | resizable
+TypeError: Method get ArrayBuffer.prototype.resizable called on incompatible receiver [object Array] | resizable
+TypeError: Method get ArrayBuffer.prototype.detached called on incompatible receiver #<ArrayBuffer> | detached
+TypeError: Method get ArrayBuffer.prototype.detached called on incompatible receiver #<Object> | detached
+TypeError: Method get ArrayBuffer.prototype.detached called on incompatible receiver 1 | detached
+TypeError: Method get ArrayBuffer.prototype.detached called on incompatible receiver undefined | detached
+TypeError: Method get ArrayBuffer.prototype.detached called on incompatible receiver null | detached
+TypeError: Method get ArrayBuffer.prototype.detached called on incompatible receiver s | detached
+TypeError: Method get ArrayBuffer.prototype.detached called on incompatible receiver [object Array] | detached
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver #<ArrayBuffer> | slice
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver #<Object> | slice
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver 1 | slice
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver undefined | slice
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver null | slice
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver s | slice
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver [object Array] | slice
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | resize
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<Object> | resize
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver 1 | resize
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver undefined | resize
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver null | resize
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver s | resize
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver [object Array] | resize
+TypeError: Method ArrayBuffer.prototype.transfer called on incompatible receiver #<ArrayBuffer> | transfer
+TypeError: Method ArrayBuffer.prototype.transfer called on incompatible receiver #<Object> | transfer
+TypeError: Method ArrayBuffer.prototype.transfer called on incompatible receiver 1 | transfer
+TypeError: Method ArrayBuffer.prototype.transfer called on incompatible receiver undefined | transfer
+TypeError: Method ArrayBuffer.prototype.transfer called on incompatible receiver null | transfer
+TypeError: Method ArrayBuffer.prototype.transfer called on incompatible receiver s | transfer
+TypeError: Method ArrayBuffer.prototype.transfer called on incompatible receiver [object Array] | transfer
+TypeError: Method ArrayBuffer.prototype.transferToFixedLength called on incompatible receiver #<ArrayBuffer> | transferToFixedLength
+TypeError: Method ArrayBuffer.prototype.transferToFixedLength called on incompatible receiver #<Object> | transferToFixedLength
+TypeError: Method ArrayBuffer.prototype.transferToFixedLength called on incompatible receiver 1 | transferToFixedLength
+TypeError: Method ArrayBuffer.prototype.transferToFixedLength called on incompatible receiver undefined | transferToFixedLength
+TypeError: Method ArrayBuffer.prototype.transferToFixedLength called on incompatible receiver null | transferToFixedLength
+TypeError: Method ArrayBuffer.prototype.transferToFixedLength called on incompatible receiver s | transferToFixedLength
+TypeError: Method ArrayBuffer.prototype.transferToFixedLength called on incompatible receiver [object Array] | transferToFixedLength
+TypeError: Method get ArrayBuffer.prototype.byteLength called on incompatible receiver #<ArrayBuffer> | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+# ok
+==== sg-case 8b8f502c5d19af4f
+AB(3) | 
+{} | 
+0 | 
+undefined | 
+5 | 
+true | 
+TypeError: Method get ArrayBuffer.prototype.byteLength called on incompatible receiver #<ArrayBuffer> | 
+[object Number] | 
+true | 
+1 | 
+false | 
+AB(1) | 
+AB(1/5) | 
+AB(1) | 
+true | 
+AB(0) | x
+threw 7 | 
+threw 8 | 
+AB(6) | 
+slice | 
+# ok
