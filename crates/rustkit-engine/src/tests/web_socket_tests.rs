@@ -2,7 +2,6 @@
 //! that speaks raw frames when the test says so. Chrome 148's orders: websocket_cft148.json.
 
 use super::*;
-use crate::error_page_script_tests::engine;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc::{channel, Receiver};
@@ -112,6 +111,10 @@ struct Page {
 
 /// Loads a page that logs what its sockets hear.
 fn page_with(headers: &str, markup: &str, script: &str) -> Page {
+    page_in(true, headers, markup, script)
+}
+
+fn page_in(web_socket: bool, headers: &str, markup: &str, script: &str) -> Page {
     let site = site(
         headers,
         &format!(
@@ -128,7 +131,10 @@ function hear(ws) {{
 </script>"#
         ),
     );
-    let (mut engine, view, rt) = engine();
+    // Said, not the default: these tests are for the feature, whichever way it ships.
+    let mut engine = Engine::new(EngineConfig { web_socket, ..EngineConfig::default() }).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 300, height: 200 }).expect("view");
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let url = Url::parse(&format!("http://127.0.0.1:{}/", site.port)).unwrap();
     rt.block_on(engine.load_url(view, url)).expect("load");
     Page { engine, view, rt, site }
@@ -167,6 +173,12 @@ impl Page {
     fn run(&mut self, script: &str) {
         self.engine.execute_script(self.view, script).unwrap();
     }
+}
+
+#[test]
+fn switched_off_a_page_has_fetch_and_no_websocket() {
+    let mut p = page_in(false, "", "", "log.push(typeof WebSocket, typeof fetch);");
+    assert_eq!(p.log(), "undefined function");
 }
 
 /// The load ends while the socket is still shaking hands; then messages both ways, and an idle socket

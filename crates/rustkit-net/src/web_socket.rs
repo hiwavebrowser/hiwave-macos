@@ -23,6 +23,9 @@ use crate::{mixed_content, InterceptAction, MixedContent, NetError, Request, Req
 /// Sockets one page may have at once, connecting ones included. Each holds a file descriptor of the
 /// process. Chrome's limit is 255.
 const MAX_SOCKETS_PER_PAGE: usize = 64;
+/// Sockets all pages of the process may have at once, unless a quarter of its open files is fewer: they
+/// must leave room for the files and connections of everything else.
+const MAX_SOCKETS: usize = 256;
 /// What all of a page's sockets may have received and script not yet heard.
 const MAX_RECEIVED_PER_PAGE: usize = 256 * 1024 * 1024;
 /// From the lookup to the server's answer (Chrome's limit).
@@ -38,13 +41,37 @@ pub struct WebSocketRequest {
 /// A page's sockets, as its policy counts them.
 pub(crate) struct PageSockets {
     slots: Arc<Semaphore>,
+    /// The places of all pages ([`all_slots`]).
+    all: Arc<Semaphore>,
     received: Arc<Budget>,
 }
 
 impl Default for PageSockets {
     fn default() -> Self {
-        PageSockets { slots: Arc::new(Semaphore::new(MAX_SOCKETS_PER_PAGE)), received: Budget::new(MAX_RECEIVED_PER_PAGE) }
+        PageSockets {
+            slots: Arc::new(Semaphore::new(MAX_SOCKETS_PER_PAGE)),
+            all: all_slots().clone(),
+            received: Budget::new(MAX_RECEIVED_PER_PAGE),
+        }
     }
+}
+
+impl PageSockets {
+    /// A place for one more socket, on its page and in the process, held until it is dropped.
+    fn place(&self) -> Option<[tokio::sync::OwnedSemaphorePermit; 2]> {
+        Some([self.slots.clone().try_acquire_owned().ok()?, self.all.clone().try_acquire_owned().ok()?])
+    }
+}
+
+/// The process's places, counted from the open-file limit at the first page: the app has raised it by then.
+fn all_slots() -> &'static Arc<Semaphore> {
+    static ALL: std::sync::LazyLock<Arc<Semaphore>> =
+        std::sync::LazyLock::new(|| Arc::new(Semaphore::new(places_within(crate::open_file_limit()))));
+    &ALL
+}
+
+fn places_within(open_files: Option<u64>) -> usize {
+    open_files.map_or(MAX_SOCKETS, |n| usize::try_from(n / 4).unwrap_or(MAX_SOCKETS).min(MAX_SOCKETS))
 }
 
 /// The `connect-src` of every policy a page came with (`default-src` where a policy has none).
@@ -201,10 +228,10 @@ impl FetchPolicy {
         opened: impl FnOnce(Result<(), &Denial>) + Send + 'static,
     ) -> (Handle, impl Future<Output = ()> + Send + 'static) {
         let (handle, line) = line(self.sockets.received.clone(), wake);
-        let slot = self.sockets.slots.clone().try_acquire_owned();
+        let place = self.sockets.place();
         let connection = async move {
-            let _slot = slot.as_ref().ok();
-            let full = slot.is_err();
+            let _place = &place;
+            let full = place.is_none();
             line.run(async move {
                 let result = if full { Err(Denial::BudgetExhausted) } else { self.open_web_socket(&loader, &request).await };
                 opened(result.as_ref().map(|_| ()));

@@ -1163,7 +1163,7 @@ impl Engine {
             // answer it, and only if enabled.
             if self.config.script_network_enabled {
                 bindings
-                    .enable_net_bridge()
+                    .enable_net_bridge_with(self.config.web_socket)
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
                 // SYNC-XHR: synchronous requests (this page's and its frames', which share its
                 // runtime) go through the same policy, loader and Inspector, answered while the

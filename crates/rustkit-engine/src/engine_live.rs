@@ -745,7 +745,7 @@ impl Engine {
                 .set_document(document.clone())
                 .and_then(|_| child.set_location(&target))
                 .and_then(|_| child.set_dimensions(width, height))
-                .and_then(|_| child.enable_net_bridge())
+                .and_then(|_| child.enable_net_bridge_with(self.config.web_socket))
                 .and_then(|_| if self.config.nested_contexts { child.enable_frames() } else { Ok(()) })
                 // A frame's realm has WebAssembly too, with the flag on.
                 .and_then(|_| if self.config.webassembly { child.enable_webassembly() } else { Ok(()) });
@@ -1079,7 +1079,7 @@ impl Engine {
         let bound = child
             .set_document(Rc::new(document))
             .and_then(|_| child.set_location(&blank))
-            .and_then(|_| child.enable_net_bridge())
+            .and_then(|_| child.enable_net_bridge_with(self.config.web_socket))
             .and_then(|_| child.enable_frames())
             // As the drain's frames do: a spare becomes a frame's realm.
             .and_then(|_| if self.config.webassembly { child.enable_webassembly() } else { Ok(()) });

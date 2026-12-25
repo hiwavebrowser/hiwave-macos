@@ -284,7 +284,12 @@ async fn a_replayed_page_and_a_csp_refusal_reach_no_server() {
 #[tokio::test]
 async fn a_page_has_so_many_sockets_and_a_closed_one_makes_room() {
     let s = server().await;
-    let policy = Arc::new(FetchPolicy::for_page(u(&format!("http://127.0.0.1:{}/", s.port)), None));
+    let mut policy = FetchPolicy::for_page(u(&format!("http://127.0.0.1:{}/", s.port)), None);
+    // Not the process's places, which the other tests use too; and both ends are files of this process.
+    policy.sockets.all = Arc::new(Semaphore::new(2 * MAX_SOCKETS_PER_PAGE));
+    #[cfg(unix)]
+    crate::raise_open_file_limit().unwrap();
+    let policy = Arc::new(policy);
     let l = loader_with(LoaderConfig::default(), None);
     let mut open = Vec::new();
     for _ in 0..MAX_SOCKETS_PER_PAGE {
@@ -302,6 +307,50 @@ async fn a_page_has_so_many_sockets_and_a_closed_one_makes_room() {
     tokio::time::timeout(GUARD, wait).await.expect("its place is free again");
     let (_handle, _) = start(&policy, &l, s.url());
     s.asked().await;
+}
+
+/// Two pages share what the process has: the refused socket fails as a connection does, whichever page asks.
+#[tokio::test]
+async fn all_pages_together_have_so_many_sockets() {
+    let s = server().await;
+    let all = Arc::new(Semaphore::new(3));
+    let page = || {
+        let mut policy = FetchPolicy::for_page(u(&format!("http://127.0.0.1:{}/", s.port)), None);
+        policy.sockets.all = all.clone();
+        Arc::new(policy)
+    };
+    let (one, two) = (page(), page());
+    let l = loader_with(LoaderConfig::default(), None);
+    let mut open = Vec::new();
+    for policy in [&one, &one, &two] {
+        open.push((start(policy, &l, s.url()).0, s.asked().await));
+    }
+    for policy in [&one, &two] {
+        let (mut over, told) = start(policy, &l, s.url());
+        assert_eq!(first(&mut over).await, Incoming::failure());
+        assert_eq!(*told.lock().unwrap(), Some(Err(Denial::BudgetExhausted)));
+    }
+    assert!(s.nobody().await, "a refused socket makes no connection");
+    // The first page closes one: its place is the second page's to take.
+    open.remove(0);
+    let wait = async {
+        while all.available_permits() == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(GUARD, wait).await.expect("its place is free again");
+    let (_handle, _) = start(&two, &l, s.url());
+    s.asked().await;
+}
+
+#[test]
+fn sockets_leave_most_of_the_open_files() {
+    assert_eq!(places_within(Some(256)), 64);
+    assert_eq!(places_within(Some(10_240)), MAX_SOCKETS);
+    assert_eq!(places_within(Some(u64::MAX)), MAX_SOCKETS);
+    assert_eq!(places_within(None), MAX_SOCKETS);
+    let (one, two) = (PageSockets::default(), PageSockets::default());
+    assert!(Arc::ptr_eq(&one.all, &two.all), "one count for the process");
 }
 
 /// The page's policy is cancelled (a navigation): a handshake still out ends.

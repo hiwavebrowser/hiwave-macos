@@ -3043,6 +3043,9 @@ pub struct EngineConfig {
     /// unless `HIWAVE_WEBASSEMBLY=1`: defining it changes what real pages do
     /// (they take their wasm path), and W1 has stated gaps (no memory grow).
     pub webassembly: bool,
+    /// `WebSocket` in every realm with the script network. On unless `HIWAVE_WEBSOCKET=0`; to ship it off,
+    /// make the default `== Some("1")`, as for `webassembly`.
+    pub web_socket: bool,
     /// With nested contexts on: pre-built spare frames, so a frame inserted
     /// by script has its about:blank document at once (JETSTREAM-IFRAME-SYNC).
     /// On by default; tests can set this to `false` to compare late attach.
@@ -3149,6 +3152,7 @@ impl Default for EngineConfig {
             // frames in a built app or parity-capture before the flip.
             nested_contexts: std::env::var("HIWAVE_NESTED_CONTEXTS").ok().as_deref() == Some("1"),
             webassembly: std::env::var("HIWAVE_WEBASSEMBLY").ok().as_deref() == Some("1"),
+            web_socket: std::env::var("HIWAVE_WEBSOCKET").ok().as_deref() != Some("0"),
             frame_spares: true,
             replay_proxy: None,
             any_loopback_web_socket: false,

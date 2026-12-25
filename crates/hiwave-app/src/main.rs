@@ -3751,6 +3751,12 @@ fn main() {
     );
     #[cfg(target_os = "macos")]
     info!("Chrome: RustKit");
+    // Before the first page: sockets, connections and files share this limit, 256 for an app.
+    #[cfg(target_os = "macos")]
+    match rustkit_net::raise_open_file_limit() {
+        Ok(limit) => info!("Open files: at most {limit}"),
+        Err(e) => warn!(error = %e, "The open-file limit stays as it was"),
+    }
 
     // Initialize application state
     let state = match AppState::with_defaults() {
