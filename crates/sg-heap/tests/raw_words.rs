@@ -6,8 +6,8 @@
 mod common;
 
 use common::{int, NONE, W};
-use sg_heap::{Config, Heap, RootSource, Word, STRING};
-use std::cell::{Cell, RefCell};
+use sg_heap::{Config, Heap, Local, RootSource, Scope, Word, STRING};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::process::Command;
 use std::rc::Rc;
@@ -130,62 +130,94 @@ fn hostile_words_with_a_collection_before_every_allocation() {
     run(Config { nursery_bytes: 512, stress: 1, ..Config::default() }, ROUNDS / 4, 2);
 }
 
-/// What a root source does from inside `visit`, chosen by name, in a child process: the end of each is an abort.
+/// A root source that keeps one register properly until the visit it is armed for, and then does what it was named
+/// to do. A collection visits twice: visit 1 is the scavenge's, visit 2 the mark's. Run in a child process.
 struct Intruder {
-    heap: Rc<Heap<W>>,
+    heap: &'static Heap<W>,
+    scope: &'static Scope<'static, W>,
+    holder: Local<'static>,
+    young: Local<'static>,
+    register: Cell<W>,
     does: String,
-    stray: RefCell<Option<W>>,
+    at: u32,
+    visits: Cell<u32>,
 }
 
 impl RootSource<W> for Intruder {
-    fn visit(&self, _: &mut dyn FnMut(W) -> W) {
+    fn visit(&self, visit: &mut dyn FnMut(W) -> W) {
+        self.visits.set(self.visits.get() + 1);
+        if self.visits.get() != self.at {
+            self.register.set(visit(self.register.get()));
+            return;
+        }
         match self.does.as_str() {
-            "allocate" => drop(self.heap.scope().alloc(1, 1).map(|_| ())),
+            "allocate" => drop(self.scope.alloc(1, 1)),
             "collect" => self.heap.collect(),
-            "read" => drop(self.heap.kind_of(self.stray.borrow().unwrap())),
-            _ => {}
+            "read" => drop(self.heap.kind_of(W::pointer(0, 0x1000))),
+            "get" => drop(self.scope.get(self.holder)),
+            "load" => drop(self.scope.load(self.holder, 0)),
+            // The holder is old and the object stored into it young: the write the barrier has to see.
+            "store" => self.scope.store(self.holder, 0, self.young),
+            "immediate" => drop(self.scope.immediate(int(1))),
+            "stray" => drop(visit(W::pointer(0, 0x1000))),
+            // A real object under the tag of another sort.
+            "tag" => drop(visit(W::pointer(STRING, self.register.get().addr().unwrap()))),
+            other => panic!("no such case: {other}"),
         }
     }
 }
 
-struct Stray;
-
-impl RootSource<W> for Stray {
-    fn visit(&self, visit: &mut dyn FnMut(W) -> W) {
-        visit(W::pointer(0, 0x1000));
-    }
+fn intrude(does: &str, at: u32) {
+    let config = Config { nursery_bytes: 512, stress: u32::MAX, ..Config::default() };
+    let heap: &'static Heap<W> = Box::leak(Box::new(Heap::new(config)));
+    let scope: &'static Scope<'static, W> = Box::leak(Box::new(heap.scope()));
+    let holder = scope.alloc(1, 1).unwrap();
+    heap.scavenge();
+    heap.scavenge();
+    let young = scope.alloc(2, 1).unwrap();
+    let register = Cell::new(scope.get(scope.alloc(1, 1).unwrap()));
+    let does = does.to_string();
+    let visits = Cell::new(0);
+    heap.set_root_source(Rc::new(Intruder { heap, scope, holder, young, register, does, at, visits }));
+    heap.collect();
 }
 
 const CHILD: &str = "SG_HEAP_TEST_INTRUDER";
 
 #[test]
 #[cfg_attr(miri, ignore = "starts processes")]
-fn a_root_source_that_reaches_into_the_heap_ends_the_process() {
-    if let Ok(does) = std::env::var(CHILD) {
-        let heap: Rc<Heap<W>> = Rc::new(Heap::new(Config::default()));
-        if does == "stray" {
-            heap.set_root_source(Rc::new(Stray));
-        } else {
-            let stray = RefCell::new(Some(W::pointer(0, 0x1000)));
-            heap.set_root_source(Rc::new(Intruder { heap: heap.clone(), does, stray }));
-        }
-        heap.collect();
+fn a_root_source_that_reaches_into_the_heap_is_stopped() {
+    if let Ok(case) = std::env::var(CHILD) {
+        let (does, at) = case.split_once(' ').unwrap();
+        intrude(does, at.parse().unwrap());
         return;
     }
     let cases = [
         ("allocate", "allocation during a collection"),
         ("collect", "a collection during a collection"),
         ("read", "the heap read during a collection"),
+        // The handle stack is borrowed for the whole visit, and every handle method goes to it.
+        ("get", "borrowed"),
+        ("load", "borrowed"),
+        ("store", "borrowed"),
+        ("immediate", "borrowed"),
         ("stray", "an outside root points at no object"),
+        ("tag", "an outside root has the wrong tag"),
     ];
+    let mut wrong = Vec::new();
     for (does, message) in cases {
-        let name = "a_root_source_that_reaches_into_the_heap_ends_the_process";
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args([name, "--exact", "--nocapture"])
-            .env(CHILD, does)
-            .output()
-            .unwrap();
-        let errors = String::from_utf8_lossy(&child.stderr);
-        assert!(!child.status.success() && errors.contains(message), "{does}: {errors}");
+        for at in [1, 2] {
+            let name = "a_root_source_that_reaches_into_the_heap_is_stopped";
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args([name, "--exact", "--nocapture"])
+                .env(CHILD, format!("{does} {at}"))
+                .output()
+                .unwrap();
+            let errors = String::from_utf8_lossy(&child.stderr);
+            if child.status.success() || !errors.contains(message) {
+                wrong.push(format!("{does} at visit {at}"));
+            }
+        }
     }
+    assert!(wrong.is_empty(), "not stopped: {wrong:?}");
 }
