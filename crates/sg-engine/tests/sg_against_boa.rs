@@ -1353,6 +1353,19 @@ fn mathematics_is_near_chromes_to_the_last_digits() {
     against_chrome("MATH_DIGITS", MATH_DIGITS.iter().map(|p| (*p).to_owned()).collect(), near);
 }
 
+/// `sin` and `cos` at arguments where a platform's own library gives other last digits than V8's code does: the
+/// engine computes them by the same steps as V8 (`sg-builtins`' `glibc`), so every digit is Chrome's on every
+/// platform, and an engine that called the platform's functions instead fails here.
+const MATH_SIN_COS: &[&str] = &[
+    "var xs = [9.95829482055046e+18, 4073932431.827158, 4.909334896154573e+244, 4.6467417468485984e+30, -0.17515847878530622, 0.21366978529840708, -18.722941633313894, 922.7725472301245, 30.95334582030773, -590.7689612358809, -657.605554908514]; var r = []; for (var i = 0; i < xs.length; i++) r.push(Math.sin(xs[i])); print(r.join(' '));",
+    "var xs = [-6.706166108111805e+156, -8.01523039336288e+106, -1.6199889565120178e+302, 0.30301278037950397, -0.3537727831862867, 2.240519723854959, -8.076714519411325, 1.9797967188060284, 1.0487149562686682, 604.6045329421759]; var r = []; for (var i = 0; i < xs.length; i++) r.push(Math.cos(xs[i])); print(r.join(' '));",
+];
+
+#[test]
+fn sin_and_cos_have_chromes_digits_through_the_engine() {
+    as_chrome("MATH_SIN_COS", MATH_SIN_COS.iter().map(|p| (*p).to_owned()).collect());
+}
+
 /// The fork makes a global here. Chrome for Testing 148.0.7778.216 throws, as strict code must for a name that does
 /// not exist.
 #[test]

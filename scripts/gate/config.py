@@ -103,17 +103,22 @@ AB_INPUTS = ("live", "both", "replay")
 APPROVAL_LINK = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull|issues)/[0-9]+"
                            r"(#(issuecomment-[0-9]+|pullrequestreview-[0-9]+|discussion_r[0-9]+))?$")
 ACCEPTED_KEYS = {"case", "from", "to", "link"}
+ACCEPTED_STATUS_KEYS = {"from_status", "to_status"}   # both or none
+WPT_STATUSES = ("PASS", "FAIL", "UNPROVEN", "SKIP", "ERROR")   # scripts/wpt_tier1.py STATUSES
 
 
 @dataclass
 class AcceptedMove:
     """A WPT case's move away from the reference that an owner accepted for this batch only: the case, its diff
     before and after (percent, as wpt.json records them) and the link to the approval. The WPT stage passes only
-    an exact match (same case, same from -> to within the stage's tolerance) and reports it as accepted."""
+    an exact match (same case, same from -> to within the stage's tolerance) and reports it as accepted. The status
+    stays the same too, unless the entry names both the old and the new one; no entry takes a case out of PASS."""
     case: str
     from_pct: float
     to_pct: float
     link: str
+    from_status: str = ""
+    to_status: str = ""
 
 
 @dataclass
@@ -261,9 +266,9 @@ def parse(text: str, path: Path | None = None) -> Batch:
         where = "accepted_moves[%d]" % i
         if not isinstance(e, dict):
             raise ConfigError("%s: must be a table {case, from, to, link}" % where)
-        extra = sorted(set(e) - ACCEPTED_KEYS)
+        extra = sorted(set(e) - ACCEPTED_KEYS - ACCEPTED_STATUS_KEYS)
         if extra:
-            raise ConfigError("%s: unknown key(s) %s (only case, from, to, link)" % (where, ", ".join(extra)))
+            raise ConfigError("%s: unknown key(s) %s (only case, from, to, link, from_status, to_status)" % (where, ", ".join(extra)))
         case, link = _need(e, "case", str, where), _need(e, "link", str, where)
         if case in {m.case for m in b.accepted_moves}:
             raise ConfigError("%s: case %s is listed twice" % (where, case))
@@ -275,7 +280,12 @@ def parse(text: str, path: Path | None = None) -> Batch:
             nums.append(float(v))
         if not APPROVAL_LINK.match(link):
             raise ConfigError("%s: `link` must be the approval's GitHub PR, issue or comment URL" % where)
-        b.accepted_moves.append(AcceptedMove(case, nums[0], nums[1], link))
+        statuses = []
+        if ACCEPTED_STATUS_KEYS & set(e):
+            statuses = [_need(e, k, str, where) for k in ("from_status", "to_status")]
+            if not set(statuses) <= set(WPT_STATUSES) or statuses[0] == "PASS":
+                raise ConfigError("%s: from_status and to_status are of %s, and never out of PASS" % (where, ", ".join(WPT_STATUSES)))
+        b.accepted_moves.append(AcceptedMove(case, nums[0], nums[1], link, *statuses))
     if "ab_clock" in d:
         if d["ab_clock"] not in AB_CLOCKS:
             raise ConfigError("batch: ab_clock must be one of %s" % (AB_CLOCKS,))

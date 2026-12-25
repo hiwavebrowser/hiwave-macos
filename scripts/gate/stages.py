@@ -1008,8 +1008,17 @@ def stage_wpt(ctx) -> bool:
     if rc or not (ctx.dir / "wpt.json").exists():
         ctx.log("RED wpt: runner rc %d" % rc)
         return False
-    g = parse.wpt_gate(json.loads((ctx.store.bank(ctx.batch.previous) / "wpt.json").read_text()), json.loads((ctx.dir / "wpt.json").read_text()),
-                       accepted=ctx.batch.accepted_moves)
+    return wpt_verdict(ctx)
+
+
+def wpt_compare(ctx) -> dict:
+    """The run's stored wpt.json against the base's, with the batch's accepted list."""
+    return parse.wpt_gate(json.loads((ctx.store.bank(ctx.batch.previous) / "wpt.json").read_text()), json.loads((ctx.dir / "wpt.json").read_text()),
+                          accepted=ctx.batch.accepted_moves)
+
+
+def wpt_verdict(ctx) -> bool:
+    g = wpt_compare(ctx)
     ctx.note("wpt: cases %d; toward %d; away / PASS lost %d; missing %d new %d%s" % (g["cases"], len(g["toward"]), len(g["away"]), len(g["missing"]), len(g["new"]),
              "; accepted %d" % len(g["accepted"]) if ctx.batch.accepted_moves else ""))
     return wpt_judge(ctx, g)
