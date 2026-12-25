@@ -367,6 +367,31 @@ fn an_element_is_put_in_one_step_only_where_nothing_else_can_happen() {
     }
 }
 
+/// Nothing stored under an index is no proof for every class, so the store asks the class of the object and of each one it
+/// inherits from, and leaves a class that is not known to store its indices to the general way.
+#[test]
+fn a_class_that_may_answer_for_its_indices_goes_the_general_way() {
+    use sg_vm::{Attrs, Class, Key};
+    assert!(!Class::String.stores_its_indices() && !Class::Arguments.stores_its_indices());
+    for class in Class::ALL.iter().copied() {
+        let store = Model::new(4, 1);
+        store.put_elements(true);
+        store.lend_elements(true);
+        store.set_top(4);
+        let r = store.registers();
+        r[0].set(Value::null());
+        r[3].set(Value::int32(7));
+        r[1].set(store.new_object(&r[0], class, 4).unwrap());
+        r[2].set(store.new_object(&r[1], Class::Ordinary, 0).unwrap());
+        r[2].set(store.new_object(&r[2], Class::Array, 0).unwrap());
+        let inherits = store.put_element(&r[2], 0, &r[3]).unwrap();
+        assert_eq!(inherits, class.stores_its_indices(), "an array that inherits from {class:?}");
+        store.define_data(&r[1], Key::Index(0), Attrs::DATA, &r[3]).unwrap();
+        assert_eq!(store.put_element(&r[1], 0, &r[3]).unwrap(), class.stores_its_indices(), "an element of {class:?}");
+        assert_eq!(store.with_elements(r[1].get(), |_| ()).is_some(), class.stores_its_indices(), "a row of {class:?}");
+    }
+}
+
 /// The longest string is `MAX_STRING_LENGTH` units: that many fit, one more does not, and neither does a length too
 /// long to count. The program that reaches the limit through the engine needs gigabytes; this is the same question.
 #[test]

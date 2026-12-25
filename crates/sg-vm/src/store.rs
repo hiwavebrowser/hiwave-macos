@@ -286,6 +286,19 @@ impl Class {
 impl Class {
     /// The slots an error is made with.
     pub const ERROR_SLOTS: u8 = 3;
+
+    /// Whether the index properties of such an object are the ones stored with it and no others, so that a store that
+    /// finds none stored knows there is none. The classes it is true of are listed, and a new one is not among them
+    /// until somebody adds it: for a proxy or a typed array, nothing stored proves nothing.
+    pub const fn stores_its_indices(self) -> bool {
+        use Class::*;
+        matches!(
+            self,
+            Ordinary | Array | Function | Error | Boolean | Number | Symbol | BigInt | Global | ArrayIterator
+                | StringIterator | RawJson | Date | Map | Set | MapIterator | SetIterator | IteratorHelper
+                | WrappedIterator | ArrayBuffer
+        )
+    }
 }
 
 /// What calling an object runs.
@@ -517,7 +530,8 @@ pub trait Store {
     ///   property `index` or answers for its indices itself. `index` is less than 2^32 - 1.
     ///
     /// An object that answers for its indices itself always gets `false`: a string wrapper, an arguments object that
-    /// shares its parameters, a typed array, a proxy.
+    /// shares its parameters, a typed array, a proxy. The same goes for an array that inherits from one. Such an object
+    /// may have nothing stored, so each object's class is asked too: [`Class::stores_its_indices`].
     ///
     /// It may collect whatever it answers. None of the program's code runs, and apart from making room for the elements
     /// the work does not depend on how many there are.

@@ -131,10 +131,6 @@ struct Obj {
 }
 
 impl Obj {
-    fn answers_for_indices(&self) -> bool {
-        matches!(self.class, Class::String | Class::Arguments)
-    }
-
     /// Whether an index is kept among the other properties.
     fn lists_an_index(&self) -> bool {
         self.props.iter().any(|p| matches!(p.key, Key::Index(_)))
@@ -555,7 +551,7 @@ impl Heap {
         let mut proto = o.proto;
         while proto.kind() == Kind::Object {
             let p = self.obj(proto);
-            if p.answers_for_indices() || !p.elements.is_empty() || p.lists_an_index() {
+            if !p.class.stores_its_indices() || !p.elements.is_empty() || p.lists_an_index() {
                 return false;
             }
             proto = p.proto;
@@ -859,7 +855,7 @@ impl Store for Model {
         let i = index as usize;
         let o = heap.obj(object.get());
         let there = o.elements.get(i).is_some_and(|v| v.kind() != Kind::Hole);
-        if o.answers_for_indices() || !there && !heap.takes_new_element(o, index) {
+        if !o.class.stores_its_indices() || !there && !heap.takes_new_element(o, index) {
             return Ok(false);
         }
         let o = heap.obj_mut(object.get());
@@ -942,7 +938,7 @@ impl Store for Model {
         }
         let heap = self.heap.borrow();
         let o = heap.obj(object);
-        if o.answers_for_indices() {
+        if !o.class.stores_its_indices() {
             return None;
         }
         self.lent.set(self.lent.get() + 1);
