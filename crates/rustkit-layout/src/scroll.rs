@@ -892,6 +892,7 @@ pub struct BarGeometry {
 
 /// Chrome's `ScrollbarTheme::ThumbLength`: the visible fraction of the
 /// track, rounded, never under `min`.
+// Adapted from Chromium `cc/input/scroll_utils.cc`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 fn thumb_length(visible: f32, total: f32, track: f32, min: f32) -> f32 {
     if total <= 0.0 {
         return track;
@@ -901,6 +902,7 @@ fn thumb_length(visible: f32, total: f32, track: f32, min: f32) -> f32 {
 
 /// Chrome's `ScrollbarTheme::ThumbPosition`: truncated, and a whole pixel
 /// once the box is scrolled at all.
+// Adapted from Blink `core/scroll/scrollbar_theme.cc`, BSD-2-Clause; see THIRD_PARTY_NOTICES.md.
 fn thumb_position(scroll: f32, max: f32, track: f32, thumb: f32) -> f32 {
     if max <= 0.0 {
         return 0.0;

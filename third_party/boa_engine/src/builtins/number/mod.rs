@@ -546,6 +546,7 @@ impl Number {
     }
 
     // https://golang.org/src/math/nextafter.go
+    // Go `src/math/nextafter.go`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
     fn next_after(x: f64, y: f64) -> f64 {
         if x.is_nan() || y.is_nan() {
             f64::NAN
@@ -561,6 +562,7 @@ impl Number {
     }
 
     // https://chromium.googlesource.com/v8/v8/+/refs/heads/master/src/numbers/conversions.cc#1230
+    // V8 `src/numbers/conversions.cc`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
     #[allow(clippy::wrong_self_convention)]
     pub(crate) fn to_js_string_radix(mut value: f64, radix: u8) -> JsString {
         assert!(radix >= 2);
