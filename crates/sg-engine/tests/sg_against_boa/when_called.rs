@@ -1,7 +1,7 @@
 //! A function whose body has something that is not built is made all the same, and stops the program when it is
 //! called. Before a call a program sees it as Chrome shows it.
 
-use super::{as_chrome, must_stop};
+use super::{as_chrome, must_stop, on_script_thread, BoaEngine, Engine, SgEngine};
 
 /// Each has functions with something not built that are never called.
 const WHEN_CALLED: &[&str] = &[
@@ -47,4 +47,29 @@ const MUST_STOP: &[&str] = &[
 #[test]
 fn calling_a_function_with_something_not_built_stops_the_program() {
     must_stop(MUST_STOP);
+}
+
+/// The name of what a program threw is read after the program ended, and that runs the program's code too.
+const NAMED_AFTER: &[&str] = &[
+    "throw { get name() { with (this) { return 'n'; } } };",
+    "function N() {} Object.defineProperty(N.prototype, 'name', { get() { function* g() {} return 'n'; } }); print(1); throw new N();",
+];
+
+#[test]
+fn a_stop_while_naming_what_was_thrown_stops_the_program() {
+    let answered = on_script_thread(|| {
+        let mut answered = Vec::new();
+        for source in NAMED_AFTER {
+            // The fork runs it and ends with what was thrown, so it is a fair example.
+            let fork = BoaEngine::new().expect("engine").run(source).render();
+            assert!(fork.ends_with("# throw n\n"), "{source}\n{fork}");
+            for stress in [0, 1] {
+                if let Ok(outcome) = SgEngine::with_stress(stress).try_run(source) {
+                    answered.push(format!("--- stress {stress}\n{source}\n{}", outcome.render()));
+                }
+            }
+        }
+        answered
+    });
+    assert!(answered.is_empty(), "{} answered:\n{}", answered.len(), answered.join("\n"));
 }
