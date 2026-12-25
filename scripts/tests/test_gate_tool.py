@@ -376,6 +376,34 @@ class Readers(unittest.TestCase):
             g = parse.wpt_gate(self.WPT_BASE, head, accepted=self.ACCEPT)
             self.assertEqual((g["bad"], [x[0] for x in g["away"]], g["accepted"]), (1, ["x/007b"], []), d)
 
+    def test_an_accepted_change_of_status_passes_only_with_both_statuses_and_both_values(self):
+        link = "https://github.com/o/r/pull/1#issuecomment-2"
+        wpt = lambda status, pct: {"cases": [{"id": "p", "status": status, "diff_pct": pct}]}
+        entry = config.AcceptedMove("p", 0.0, 0.034, link, "UNPROVEN", "SKIP")
+        g = parse.wpt_gate(wpt("UNPROVEN", 0.0), wpt("SKIP", 0.034), accepted=[entry])
+        self.assertEqual((g["bad"], g["accepted"]), (0, [("p", "UNPROVEN", "SKIP", 0.0, 0.034, link)]))
+        for old, new in ((("UNPROVEN", 0.0), ("FAIL", 0.034)), (("UNPROVEN", 0.0), ("UNPROVEN", 0.034)), (("UNPROVEN", 0.0), ("ERROR", None)),
+                         (("UNPROVEN", 0.0), ("SKIP", 0.04)), (("UNPROVEN", 0.01), ("SKIP", 0.034)), (("FAIL", 0.0), ("SKIP", 0.034)),
+                         (("SKIP", 0.0), ("SKIP", 0.034)), (("PASS", 0.0), ("SKIP", 0.034))):
+            g = parse.wpt_gate(wpt(*old), wpt(*new), accepted=[entry])
+            self.assertEqual((g["bad"], g["accepted"]), (1, []), (old, new))
+        plain = config.AcceptedMove("p", 0.0, 0.034, link)   # names no status: none may change
+        self.assertEqual(parse.wpt_gate(wpt("UNPROVEN", 0.0), wpt("SKIP", 0.034), accepted=[plain])["bad"], 1)
+
+    def test_no_entry_takes_a_case_out_of_pass(self):
+        entry = 'case = "p", from = 0.0, to = 0.034, link = "https://github.com/o/r/pull/1"'
+        for status in ("SKIP", "FAIL", "UNPROVEN", "ERROR"):
+            with self.assertRaisesRegex(config.ConfigError, "PASS"):
+                cfg('accepted_moves = [{%s, from_status = "PASS", to_status = "%s"}]' % (entry, status))
+            wpt = lambda s, pct: {"cases": [{"id": "p", "status": s, "diff_pct": pct}]}
+            forced = config.AcceptedMove("p", 0.0, 0.034, "https://github.com/o/r/pull/1", "PASS", status)
+            self.assertEqual(parse.wpt_gate(wpt("PASS", 0.0), wpt(status, 0.034), accepted=[forced])["bad"], 1, status)
+        b = cfg('accepted_moves = [{%s, from_status = "UNPROVEN", to_status = "SKIP"}]' % entry)
+        self.assertEqual((b.accepted_moves[0].from_status, b.accepted_moves[0].to_status), ("UNPROVEN", "SKIP"))
+        for half in ('from_status = "UNPROVEN"', 'to_status = "SKIP"', 'from_status = "UNPROVEN", to_status = "skip"', 'from_status = 1, to_status = "SKIP"'):
+            with self.assertRaises(config.ConfigError, msg=half):
+                cfg("accepted_moves = [{%s, %s}]" % (entry, half))
+
     def judge(self, head, accepted):
         class Ctx:
             def __init__(self):

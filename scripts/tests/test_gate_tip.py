@@ -78,7 +78,23 @@ class Config(unittest.TestCase):
                 self.assertEqual(tip.accepted_words(Path(d)), "; 1 accepted WPT value used" if words == "used" else "")
 
     def test_the_accepted_values_in_the_repository_are_well_formed(self):
-        self.assertIsInstance(tip.accepted_values(GATE.parents[1], "HEAD"), list)
+        got = tip.accepted_values(GATE.parents[1], "HEAD")
+        b = config.parse(tip.config_text(26122122, 265, A, B, C, "/nonexistent/wt", {"engine": 3801}, True, got))
+        self.assertEqual([m.case for m in b.accepted_moves], [v["case"] for v in got])
+
+    def test_an_entry_may_name_a_change_of_status_but_none_out_of_pass(self):
+        both = 'from_status = "UNPROVEN"\nto_status = "SKIP"\n'
+        with tempfile.TemporaryDirectory() as d:
+            git(d, "init", "-q"); f = Path(d) / tip.ACCEPTED; f.parent.mkdir(parents=True)
+            f.write_text(self.ENTRY + both); git(d, "add", tip.ACCEPTED); git(d, "commit", "-q", "-m", "one")
+            got = tip.accepted_values(Path(d), "HEAD")
+            b = config.parse(tip.config_text(26122122, 265, A, B, C, "/nonexistent/wt", {"engine": 3801}, True, got))
+            self.assertEqual(b.accepted_moves, [config.AcceptedMove("x/one", 68.8542, 98.4375, got[0]["why"], "UNPROVEN", "SKIP")])
+            self.assertEqual(tip.move_words(got[0]), "UNPROVEN 68.8542 -> SKIP 98.4375")
+            for bad in (self.ENTRY + 'to_status = "SKIP"\n', self.ENTRY + both.replace("UNPROVEN", "PASS")):
+                f.write_text(bad); git(d, "commit", "-qam", "bad")
+                with self.assertRaisesRegex(RuntimeError, "why"):
+                    tip.accepted_values(Path(d), "HEAD")
 
     def test_the_day_run_leaves_out_the_campaign_and_the_board(self):
         night, day = ([n for n, _, _ in stages.stages(batch(d))] for d in (False, True))
@@ -89,6 +105,82 @@ class Config(unittest.TestCase):
         here = [n for n, _, _ in stages.stages(b)]
         b.members[0].tip = False
         self.assertEqual(sorted(set(here) - {n for n, _, _ in stages.stages(b)} - set(stages.NIGHTLY_ONLY)), sorted(stages.TIP_ONLY))
+
+
+class JudgeAgain(unittest.TestCase):
+    """`tip.py judge N`: a finished run, red only for WPT, read again with develop's accepted list. Nothing runs."""
+    WHY = "https://github.com/hiwavebrowser/hiwave-macos/pull/7#issuecomment-1"
+    ENTRY = '[[value]]\ncase = "x/one"\nfrom = 0.0\nto = 0.034\nfrom_status = "%s"\nto_status = "SKIP"\nmerge = 7\nwhy = "' + WHY + '"\n'
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup)
+        self.d = Path(t.name)
+        self.wt, up, self.store = self.d / "wt", self.d / "up", Store(self.d / "store")
+        up.mkdir(); git(up, "init", "-q", "-b", "develop"); git(up, "commit", "-q", "--allow-empty", "-m", "one")
+        subprocess.run(["git", "clone", "-q", str(up), str(self.wt)], check=True)
+        self.up, self.rd = up, self.store.run_dir(26122122)
+        for p in (self.rd, self.store.bank(265), self.store.config(1).parent, self.d / "state"):
+            p.mkdir(parents=True)
+        self.cfg = self.store.config(26122122)
+        self.cfg.write_text(tip.config_text(26122122, 265, A, B, C, self.wt, {"engine": 3801}, True))
+        self.wpt(self.store.bank(265), "UNPROVEN", 0.0); self.wpt(self.rd, "SKIP", 0.034)
+        self.done = [n for n, _, _ in stages.stages(config.load(self.cfg)) if n != "wpt"]
+        self.put({"red": ["wpt"]})
+        (self.rd / "times.txt").write_text("[00:00:00] GATE START\n[00:00:01] RED wpt: a case moved away / lost PASS / the case set changed\n")
+        (self.store.root / "tip.json").write_text(json.dumps({"good": 265, "good_sha": A}))
+        self.posted = []
+        for m in (mock.patch.object(tip, "Store", lambda: self.store), mock.patch.object(tip, "checkout", lambda: self.wt),
+                  mock.patch.object(tip, "state_dir", lambda: self.d / "state"),
+                  mock.patch.object(tip, "post_status", lambda *a, **k: self.posted.append(a))):
+            m.start(); self.addCleanup(m.stop)
+
+    def wpt(self, where, status, pct):
+        (where / "wpt.json").write_text(json.dumps({"cases": [{"id": "x/one", "status": status, "diff_pct": pct}]}))
+
+    def put(self, state, **info):
+        (self.rd / "state.json").write_text(json.dumps({"config": "old", "done": self.done, "results": {}, **state}))
+        (self.rd / "tip.json").write_text(json.dumps({"number": 26122122, "good": 265, "base": A, "head": C, "day": True, "landings": [], "wall_s": 60,
+                                                      "report_only": False, "accepted": [], "result": "RED", "red": state["red"], "not_run": [], "solo": {}, **info}))
+
+    def entry(self, status="UNPROVEN"):
+        f = self.up / tip.ACCEPTED; f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(self.ENTRY % status); git(self.up, "add", tip.ACCEPTED); git(self.up, "commit", "-q", "-m", "entry")
+
+    def files(self):
+        return {p: p.read_bytes() for p in (*self.rd.glob("*.*"), self.cfg)}
+
+    def test_with_the_entry_on_develop_the_run_is_green_and_the_normal_accept_can_bank_it(self):
+        self.entry()
+        self.assertEqual(tip.judge(26122122), 0)
+        info, st = json.loads((self.rd / "tip.json").read_text()), json.loads((self.rd / "state.json").read_text())
+        self.assertEqual((info["result"], info["red"], info["was_red"]), ("GREEN", [], ["wpt"]))
+        self.assertEqual((st["red"], sorted(st["done"])), ([], sorted([*self.done, "wpt"])))
+        self.assertEqual(st["config"], config.load(self.cfg).digest)
+        sha = git(self.up, "rev-parse", "HEAD")
+        self.assertIn("Judged again", (self.rd / "report.md").read_text())
+        self.assertIn(sha[:9], (self.rd / "report.md").read_text())
+        self.assertIn("x/one: UNPROVEN 0.0 -> SKIP 0.034, merge #7, %s: used" % self.WHY, (self.rd / "report.md").read_text())
+        self.assertEqual(self.posted[0][:2], (C, "success"))
+        self.assertEqual(json.loads((self.store.root / "tip.json").read_text())["good"], 265)   # judging banks nothing
+        with mock.patch.object(tip, "bank", lambda store, st, n, head: st.update(good=n) or True):
+            self.assertEqual(tip.accept(26122122, self.WHY), 0)
+
+    def test_what_the_list_does_not_clear_leaves_the_run_as_it_was(self):
+        for name, prepare in (("no entry", lambda: None),
+                              ("another old status", lambda: self.entry("FAIL")),
+                              ("another part red too", lambda: (self.entry(), self.put({"red": ["css", "wpt"]}))),
+                              ("a part that did not run", lambda: self.put({"red": ["wpt"]}, not_run=["realwindow"])),
+                              ("another base by now", lambda: self.put({"red": ["wpt"]}, good=264)),
+                              ("the runner failed", lambda: (self.put({"red": ["wpt"]}), (self.rd / "times.txt").write_text("GATE START\nRED wpt: runner rc 3\n"))),
+                              ("a green run", lambda: self.put({"red": []}, result="GREEN"))):
+            prepare(); before = self.files()
+            with self.subTest(name):
+                self.assertEqual(tip.judge(26122122), 1)
+                self.assertEqual((self.files(), self.posted), (before, []))
+
+    def test_a_pass_that_was_lost_stays_red_whatever_the_list_says(self):
+        self.wpt(self.store.bank(265), "PASS", 0.0); self.entry(); before = self.files()
+        self.assertEqual((tip.judge(26122122), self.files()), (1, before))
 
 
 def setUpModule():
