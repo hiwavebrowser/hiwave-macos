@@ -33,6 +33,7 @@ members = [
     "crates/sg-value",
     "crates/sg-heap",
     "crates/sg-object",
+    "crates/sg-store",
     "crates/sg-bytecode",
     "crates/sg-vm",
     "crates/sg-builtins",

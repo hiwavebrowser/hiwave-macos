@@ -9,7 +9,12 @@ pub enum Const {
     Double(f64),
     /// UTF-16 code units; lone surrogates are allowed.
     Str(Rc<[u16]>),
+    /// A literal's value, which is never below zero: 64-bit limbs, the least significant first and the last not zero.
+    BigInt(Rc<[u64]>),
 }
+
+/// The most limbs a [`Const::BigInt`] has: `sg_bigint::MAX_LIMBS`, which `sg-vm` checks it to be.
+pub const MAX_BIGINT_LIMBS: usize = (1 << 24) - 1;
 
 /// A protected range. When something throws at `start <= pc < end`, the exception goes to register `value` and
 /// control to `target`. Two ranges are apart, or one is inside the other and comes first in the list; `verify`
