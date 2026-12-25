@@ -25,6 +25,7 @@ const DESTRUCTURING: &[&str] = &[
     "function f({a = 1, b = [], c = {k: -1}, ['d']: d = 'dd', e = !0, g = void 0, h = (null)}, i) { return [a, b.length, c.k, d, e, g, h, i, f.length].join(); } print(f({}, 2), f({a: 0, b: [1], d: undefined}, 3)); function g([a = 'x', [b = null] = [], ...c], d) { return [a, b, c.length, d, g.length].join(); } print(g([], 1), g([1, [2], 3, 4]));",
     "function f({a = 1}, b) {} function g({a}, [b], c = 1, d) {} function h({a = 1} = {}, b) {} var k = ({a = 1}, b) => a; print(f.length, g.length, h.length, k.length, k({}), k({a: 5}));",
     "function f({}, a = function () {}) { return a.name; } function g({a, b}, c = function () {}, [d] = [], e = class {}, h = () => 1) { return [c.name, e.name, h.name, a, b, d].join(); } print(f({}), g({a: 1, b: 2}));",
+    "var a, b; ({0: a, 1: b} = 'xy'); var {0: c, [1]: d, ...r} = [7, 8, 9, 10]; var o = {}; ({k: o.p, 0: o.q} = {k: 1, 0: 2}); try { var {0: e} = null; } catch (err) { print(err instanceof TypeError); } var big = {}; for (var i = 0; i < 300; i++) big['k' + i] = i; var {k0, k1, k2, k3, k4, k5, k6, k7, k8, k9, ...rest} = big; print(a, b, c, d, Object.keys(r), o.p, o.q, Object.keys(rest).length, rest.k10, rest.k299, 'k9' in rest);",
 ];
 
 #[test]
@@ -51,4 +52,17 @@ const PARAMETER_PATTERNS: &[&str] = &[
 #[test]
 fn an_expression_that_reads_a_name_inside_a_parameters_pattern_stops() {
     must_stop(PARAMETER_PATTERNS);
+}
+
+/// A number as a pattern's first key may have been written `0` or `[0]`: the parser gives both as one, and Chrome
+/// asks whether there is an object at different moments for the two. With a property as the target, which is worked
+/// out between those moments, the program stops.
+const NUMBER_FIRST: &[&str] = &[
+    "var log = []; function t() { log.push('t'); return {}; } try { ({0: t().x} = null); } catch (e) { print(e.name, log.join()); }",
+    "var o = {}; ({0: o.a, 1: o.b} = [1, 2]); print(o.a, o.b);",
+];
+
+#[test]
+fn a_number_as_first_key_with_a_property_as_target_stops() {
+    must_stop(NUMBER_FIRST);
 }
