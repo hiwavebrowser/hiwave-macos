@@ -81,6 +81,20 @@ impl LayoutBox {
         }
     }
 
+    /// An inline-level box at its place on a line: the pen is in `line`, whose height is 0.
+    fn layout_on_line(
+        &mut self,
+        line: &Dimensions,
+        margins: &mut MarginCollapseContext,
+        floats: Option<&mut FloatContext>,
+        percent_height_base: Option<f32>,
+    ) {
+        match floats {
+            Some(floats) => self.layout_with_collapse_in(line, margins, floats, percent_height_base),
+            None => self.layout_with_percent_base(line, percent_height_base),
+        }
+    }
+
     /// `layout_with_collapse`, plus the containing block's DEFINITE content
     /// height for percentage resolution (see
     /// `definite_content_height_for_children`). `None` keeps the historical
@@ -1494,6 +1508,11 @@ impl LayoutBox {
             // (the whole content width when there are none).
             let (mut line_left, mut line_avail) =
                 floats.line_band(cursor_y, empty_line_height, container_width);
+            // What starts a line inside an inline box may start the line of the box around it:
+            // that one's loop has said so.
+            if cursor_x > 0.0 || !matches!(self.box_type, BoxType::Inline) {
+                child.set_starts_wrapped_line(false);
+            }
             let flows_inline = is_inline_block
                 || (child.style.display == rustkit_css::Display::Inline
                     && matches!(
@@ -1546,22 +1565,10 @@ impl LayoutBox {
                         pen: cursor_x,
                     });
                 }
-                if let Some((_, float_context, _)) = collapse.as_mut() {
-                    child.layout_with_collapse_in(
-                        &cb,
-                        &mut ib_margin_context,
-                        float_context,
-                        definite_height,
-                    );
-                } else {
-                    child.layout_with_percent_base(
-                        &cb,
-                        definite_height.or((cb.content.height > 0.0).then_some(cb.content.height)),
-                    );
-                }
+                child.layout_on_line(&cb, &mut ib_margin_context, collapse.as_mut().map(|c| &mut *c.1), definite_height);
 
-                let child_width = child.dimensions.margin_box().width;
-                let child_height = child.dimensions.margin_box().height;
+                let crate::Rect { width: mut child_width, height: mut child_height, .. } =
+                    child.dimensions.margin_box();
                 let splits_across_lines = matches!(child.box_type, BoxType::Inline);
                 // The width that must fit beside the floats before the box
                 // may sit on a line (none for an inline, which splits).
@@ -1577,6 +1584,7 @@ impl LayoutBox {
                 if container_allows_wrap
                     && cursor_x > 0.0
                     && cursor_x + child_width > line_avail
+                    && cursor_x + child_width - child.edge_space(true) > line_avail
                     && child.inline_flow_end.is_none()
                 {
                     // Record completed line for text-align
@@ -1599,6 +1607,7 @@ impl LayoutBox {
                     line_width = 0.0;
 
                     // Re-layout at new position
+                    child.set_starts_wrapped_line(true);
                     // The next line may be narrowed by floats too: move down
                     // until the box fits beside them or none remain. A
                     // non-atomic inline splits instead (it keeps the band).
@@ -1611,20 +1620,10 @@ impl LayoutBox {
                     );
                     cb.content.x = self.dimensions.content.x + line_left;
                     cb.content.y = self.dimensions.content.y + cursor_y;
-                    if let Some((_, float_context, _)) = collapse.as_mut() {
-                        child.layout_with_collapse_in(
-                            &cb,
-                            &mut ib_margin_context,
-                            float_context,
-                            definite_height,
-                        );
-                    } else {
-                        child.layout_with_percent_base(
-                            &cb,
-                            definite_height
-                                .or((cb.content.height > 0.0).then_some(cb.content.height)),
-                        );
-                    }
+                    child.layout_on_line(&cb, &mut ib_margin_context, collapse.as_mut().map(|c| &mut *c.1), definite_height);
+                    // Without the space it would start with, it is narrower.
+                    let laid = child.dimensions.margin_box();
+                    (child_width, child_height) = (laid.width, laid.height);
                 }
 
                 // At the start of a line beside floats, a box too wide for
@@ -1646,20 +1645,7 @@ impl LayoutBox {
                     if cursor_y != y0 {
                         cb.content.x = self.dimensions.content.x + line_left;
                         cb.content.y = self.dimensions.content.y + cursor_y;
-                        if let Some((_, float_context, _)) = collapse.as_mut() {
-                            child.layout_with_collapse_in(
-                                &cb,
-                                &mut ib_margin_context,
-                                float_context,
-                                definite_height,
-                            );
-                        } else {
-                            child.layout_with_percent_base(
-                                &cb,
-                                definite_height
-                                    .or((cb.content.height > 0.0).then_some(cb.content.height)),
-                            );
-                        }
+                        child.layout_on_line(&cb, &mut ib_margin_context, collapse.as_mut().map(|c| &mut *c.1), definite_height);
                     }
                 }
 
@@ -2051,9 +2037,13 @@ impl LayoutBox {
         let aligned = Self::align_wrapped_inline_records(&mut self.children, &records, text_align);
         for (r, (start, end, width, (_, band_width))) in lines.into_iter().enumerate() {
             if !aligned[r] {
+                let hanging = match text_align {
+                    TextAlign::Right | TextAlign::Center => Self::line_end_space(&self.children[start..end]),
+                    TextAlign::Left | TextAlign::Justify => 0.0,
+                };
                 Self::apply_text_align_offset(
                     &mut self.children[start..end],
-                    width,
+                    width - hanging,
                     band_width,
                     text_align,
                 );

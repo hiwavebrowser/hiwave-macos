@@ -160,6 +160,7 @@ mod incremental_layout;
 mod forced_reuse;
 mod background_patch;
 mod root_restyle;
+mod edge_spaces;
 #[cfg(test)]
 #[path = "tests/restyle_invalidation_tests.rs"]
 mod restyle_invalidation_tests;
@@ -1648,6 +1649,9 @@ mod grid_flexible_row_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/grid_order_tests.rs"]
 mod grid_order_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_edge_space_tests.rs"]
+mod inline_edge_space_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/place_shorthand_tests.rs"]
 mod place_shorthand_tests;

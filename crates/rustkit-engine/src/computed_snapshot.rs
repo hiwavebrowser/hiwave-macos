@@ -689,24 +689,29 @@ impl layout_ctx::LayoutCtx {
     /// `note_boxless_style`, marking the note as a hidden subtree's
     /// (`BoxlessStyle::hidden`) when `hidden`.
     pub(crate) fn note_boxless_style_as(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>, hidden: bool, svg: bool) {
+        self.with_building_lay(|lay| lay.note_boxless_style(box_, parent, hidden, svg));
+    }
+}
+
+impl layout_ctx::ViewLayout {
+    /// `LayoutCtx::note_boxless_style_as` for this view, in or out of a build.
+    pub(crate) fn note_boxless_style(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>, hidden: bool, svg: bool) {
         let Some(node) = box_.node_id else {
             return;
         };
-        self.with_building_lay(|lay| {
-            let own_vars = parent.is_none_or(|p| {
-                !Arc::ptr_eq(&p.custom_properties, &box_.style.custom_properties)
-            });
-            let mut noted = LayoutBox::new(BoxType::Block, box_.style.clone());
-            noted.node_id = Some(node);
-            lay.boxless_styles
-                .borrow_mut()
-                .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars, hidden, svg });
-            if hidden {
-                lay.hidden_styles.held.set(true);
-            }
-        });
+        let own_vars = parent.is_none_or(|p| !Arc::ptr_eq(&p.custom_properties, &box_.style.custom_properties));
+        let mut noted = LayoutBox::new(BoxType::Block, box_.style.clone());
+        noted.node_id = Some(node);
+        self.boxless_styles
+            .borrow_mut()
+            .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars, hidden, svg });
+        if hidden {
+            self.hidden_styles.held.set(true);
+        }
     }
+}
 
+impl layout_ctx::LayoutCtx {
     /// `<head>`'s computed style (`display: none` whatever is declared:
     /// it never generates a box here) and its subtree's, for script
     /// (YAHOO-Y1). `root_ancestor` is `<html>`'s chain entry.

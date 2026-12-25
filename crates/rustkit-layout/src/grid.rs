@@ -4913,7 +4913,9 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
     let collapses_to_one_space = matches!(style.white_space, WhiteSpace::Nowrap);
     let mut max_contribution = 0.0f32;
     let mut inline_run = 0.0f32;
-    let mut run_has_content = false;
+    // An inline box's own edge spaces are beside what is around it.
+    let is_inline = matches!(layout_box.box_type, BoxType::Inline) && style.display == Display::Inline;
+    let mut run_has_content = is_inline;
     // A collapsed space is only rendered between two inline contributions.
     // Held here until the next one arrives; dropped if the run ends first,
     // which is how white space at a line's edges is removed.
@@ -4952,6 +4954,9 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
                 pending_space = 0.0;
             }
         }
+    }
+    if is_inline {
+        inline_run += pending_space;
     }
     max_contribution = max_contribution.max(inline_run);
 
@@ -5108,7 +5113,8 @@ pub(crate) fn wrapped_line_count(text: &str, style: &ComputedStyle, avail: f32) 
 
 /// Max-content width of a text run: the full single-line measure.
 fn text_max_content_width(text: &str, style: &ComputedStyle) -> f32 {
-    if text.trim().is_empty() {
+    // A run of only a space stands between two things: the build takes the others away.
+    if text.is_empty() {
         return 0.0;
     }
     spaced_text_width(text, style)

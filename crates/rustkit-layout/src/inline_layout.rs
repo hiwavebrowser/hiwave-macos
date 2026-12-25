@@ -305,6 +305,7 @@ impl LayoutBox {
         containing_block: &Dimensions,
         container_is_definite_zero: bool,
     ) {
+        let text = self.text_on_the_line(text);
         let font_size = self.font_size_px();
         // CSS "normal" keyword (Auto/Zero) maps to 0.0 via style_spacing_px
         let (letter_spacing, word_spacing) = style_spacing_px(&self.style, font_size);
@@ -431,6 +432,10 @@ impl LayoutBox {
         } else {
             text_width // Don't clamp if containing block has no width yet
         };
+        // The line is not the run's whole text here: paint and selection read it from the line.
+        if self.starts_wrapped_line {
+            self.text_lines = Some(vec![TextLine { text, width: text_width, x_offset: 0.0, justify_space: 0.0 }]);
+        }
         self.dimensions.content.height = run_line_height(&self.style, font_size, &metrics);
     }
 
@@ -655,7 +660,7 @@ impl LayoutBox {
         let BoxType::Text(ref text) = self.box_type else {
             return (0, 0.0);
         };
-        let text = text.clone();
+        let text = self.text_on_the_line(text.clone());
         let container_width = containing_block.content.width;
         let (first_left, first_band_width) = first_band;
         let first_line_width = (first_band_width - first_line_offset).max(0.0);
@@ -1393,7 +1398,12 @@ impl LayoutBox {
         };
         let (left0, width0) = band(0);
         let flow0 = text_lines[0].x_offset;
-        let line0_width = flow0 - left0 + text_lines[0].width;
+        // A first line that took none of this run ends with what stands before the run.
+        let hanging = match text_lines[0].text.trim().is_empty() {
+            true => Self::line_end_space(&children[line_start..text_index]),
+            false => 0.0,
+        };
+        let line0_width = flow0 - left0 + text_lines[0].width - hanging;
         let align_in = |avail: f32, w: f32| match text_align {
             TextAlign::Right => (avail - w).max(0.0),
             TextAlign::Center => ((avail - w) / 2.0).max(0.0),
