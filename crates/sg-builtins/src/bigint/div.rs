@@ -98,7 +98,7 @@ pub fn div_rem(a: &[u64], b: &[u64], meter: &mut Meter) -> Result<(Vec<u64>, Vec
 /// Leaves `a % b` in `a` and writes `a / b` to `q`. `a` is as long as `b` and `q` together, `q` no longer than `b`,
 /// `b` has its highest bit set, and `a < b * 2^(64 * q.len())`. `by` is of the last limb of `b`.
 ///
-/// The recursive division of Burnikel and Ziegler, "Fast recursive division" (1998).
+/// Recursive division as in Brent and Zimmermann, "Modern computer arithmetic" (2010), 1.4.3, algorithm RecursiveDivRem.
 fn divide(a: &mut [u64], b: &[u64], by: Reciprocal, q: &mut [u64], meter: &mut Meter) -> Result<(), Error> {
     if q.len() < RECURSIVE {
         return schoolbook(a, b, by, q, meter);

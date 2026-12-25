@@ -1,8 +1,9 @@
 //! The bit operators, the shifts, and `BigInt.asIntN` and `asUintN`.
 use super::{charge, limbs, BigInt, Error, Meter, Ref, MAX_BITS, MAX_LIMBS};
 
-/// `x & y`. As in Chrome, two negative values are too big together when the longer one has [`MAX_LIMBS`] already;
-/// so are two values of different signs for `^`, unless one is zero.
+/// `x & y`. Two negative values are too big together when the longer one has [`MAX_LIMBS`] already; so are two values
+/// of different signs for `^`, unless one is zero. Measured in Chrome 148 with `t = 1n << 1073741759n`: refused are
+/// `-t & -1n`, `t ^ -1n` and `-t ^ 2n`; taken are `-t & 3n`, `-t ^ 0n`, `-t ^ -1n`, `-t | 1n` and `t | -2n`.
 pub fn bit_and(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
     combine(x, y, |a, b| a & b, |a, b| a & b, x.negative && y.negative, meter)
 }
@@ -133,7 +134,8 @@ fn shift_right(x: Ref, by: u64, meter: &mut Meter) -> Result<BigInt, Error> {
     Ok(BigInt::from_vec(x.negative, out))
 }
 
-/// `BigInt.asUintN(bits, x)`; the engine has made an index of `bits`.
+/// `BigInt.asUintN(bits, x)`; the engine has made an index of `bits`. A negative `x` has as many bits as are asked
+/// for: Chrome 148 takes 1073741760 with `-5n` and refuses 1073741761.
 pub fn as_uint_n(bits: u64, x: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
     if !x.negative && x.bit_length() <= bits {
         return x.copy(meter);

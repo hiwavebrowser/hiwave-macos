@@ -2,9 +2,6 @@
 use super::{charge, div, limbs, mul, BigInt, Error, Meter, Ref, MAX_LIMBS};
 use std::cmp::Ordering;
 
-/// The longest string Chrome 148 makes.
-const MAX_STRING: u64 = (1 << 29) - 24;
-
 /// A radix, with the largest power of it below 2^64.
 #[derive(Clone, Copy)]
 struct Radix {
@@ -101,8 +98,9 @@ fn read<T: Copy + Into<u32>>(negative: bool, text: &[T], radix: u32, meter: &mut
         return Ok(None);
     }
     let radix = Radix::new(radix);
-    // Chrome's limit is on the chunks of digits, not on the value: 16 of them in hexadecimal, but 21 in octal, which
-    // are 63 bits, and 19 in decimal.
+    // The limit is on the chunks of digits and not on the value. Measured in Chrome 148, leading zeros apart: it takes
+    // 268435440 hexadecimal digits, 16 to a limb, 352321515 octal ones, 21 to a limb, and 318767085 decimal ones, 19
+    // to a limb, and refuses one more of each.
     let bits = radix.bits();
     let per_limb = bits.map_or(radix.digits, |bits| (64 / bits) as usize);
     if text.len().div_ceil(per_limb) > MAX_LIMBS {
@@ -256,20 +254,27 @@ fn ascii(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
-/// The characters to make room for, the sign included: as many as there will be or a few more. Refused where Chrome
-/// refuses, which goes by an estimate too. Only radix 2 and 3 get that far.
+/// At least as many characters as there will be, the sign included, and at most two more. Refused where Chrome 148
+/// says that the string is too long.
 fn checked_length(x: Ref, radix: Radix) -> Result<usize, Error> {
-    let (digits, slack) = match radix.bits() {
-        // Chrome counts one more for a negative value: `(-1n << 536870886n).toString(2)` is refused.
-        Some(bits) => (x.bit_length().div_ceil(u64::from(bits)), u64::from(x.negative)),
-        // Bits to a digit in 32nds, rounded down: 50 in radix 3, where log2(3) is 50.7 of them.
-        None => (x.bit_length() * 32 / (32.0 * (radix.radix as f64).log2()) as u64 + 1, 0),
+    let bits = x.bit_length();
+    // The longest values it was seen to write, in bits; one bit more was refused. From radix 4 on the longest BigInt
+    // there is can be written.
+    let limit = match (radix.radix, x.negative) {
+        (2, false) => 536_870_888,
+        (2, true) => 536_870_886,
+        (3, false) => 838_860_762,
+        (3, true) => 838_860_760,
+        _ => u64::MAX,
     };
-    let length = digits + u64::from(x.negative);
-    if length + slack > MAX_STRING {
+    if bits > limit {
         return Err(Error::StringTooLong);
     }
-    Ok(length as usize)
+    let digits = match radix.bits() {
+        Some(per_digit) => bits.div_ceil(u64::from(per_digit)) as usize,
+        None => (bits as f64 / (radix.radix as f64).log2()) as usize + 2,
+    };
+    Ok(digits + usize::from(x.negative))
 }
 
 fn write_bits(x: Ref, bits: u32, out: &mut Vec<u8>) {

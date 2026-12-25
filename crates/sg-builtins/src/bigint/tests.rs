@@ -340,6 +340,8 @@ fn limits() {
             "2n ** G" => pow(i(2).as_ref(), big.as_ref(), m),
             "(-2n) ** (G - 1n)" => pow(i(-2).as_ref(), i(g as i64 - 1).as_ref(), m),
             "3n ** G" => pow(i(3).as_ref(), big.as_ref(), m),
+            "top ** 1n" => pow(top, i(1).as_ref(), m),
+            "max ** 1n" => pow(max, i(1).as_ref(), m),
             "max + 0n" => add(max, i(0).as_ref(), m),
             "max + 1n" => add(max, i(1).as_ref(), m),
             "max - 1n" => sub(max, i(1).as_ref(), m),

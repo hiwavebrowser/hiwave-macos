@@ -177,7 +177,7 @@ function record() {
   for (const text of [
     '1n << (G - 1n)', '1n << G', '-1n << (G - 1n)', '-1n << G', '1n >> (1n - G)', '1n >> -G', '1n << (1n << 64n)', '0n << (1n << 64n)', 'top << 1n', 'w << 64n', '((1n << 64n) - 1n) << (G - 64n)', '((1n << 64n) - 1n) << (G - 63n)',
     '2n ** (G - 1n)', '2n ** G', '(-2n) ** (G - 1n)', '3n ** G',
-    'max + 0n', 'max + 1n', 'max - 1n', 'top + 1n', 'top - -1n', '-top - 1n', '0n - top', 'top - top', 'u + 1n', 'w + 1n', 'max + top',
+    'top ** 1n', 'max ** 1n', 'max + 0n', 'max + 1n', 'max - 1n', 'top + 1n', 'top - -1n', '-top - 1n', '0n - top', 'top - top', 'u + 1n', 'w + 1n', 'max + top',
     '++top', '--top', '++max', 'neg --max', '~top', '~max', '~-max', '-max',
     'top * 0n', 'top * 1n', 'u * 1n', 'w * 2n', 'w * (1n << 64n)', 'w * (1n << 63n)',
     'max / max', '1n / max', 'max % max',

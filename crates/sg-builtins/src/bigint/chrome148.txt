@@ -2661,6 +2661,8 @@ w << 64n	1073741760:0
 2n ** G	!TooBig
 (-2n) ** (G - 1n)	-1073741760:0
 3n ** G	!TooBig
+top ** 1n	1073741760:0
+max ** 1n	1073741760:ffffffffffffffff
 max + 0n	1073741760:ffffffffffffffff
 max + 1n	!TooBig
 max - 1n	1073741760:fffffffffffffffe

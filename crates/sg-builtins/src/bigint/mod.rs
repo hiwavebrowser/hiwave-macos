@@ -237,8 +237,9 @@ impl PartialEq for BigInt {
 
 impl Eq for BigInt {}
 
-/// `x + y`. As in Chrome, two values of one sign are too big together when the longer one has [`MAX_LIMBS`] already,
-/// whether or not there is a carry; only zero can be added to it.
+/// `x + y`. Two values of one sign are too big together when the longer one has [`MAX_LIMBS`] already, whether or not
+/// there is a carry; only zero can be added to it. Measured in Chrome 148 with `t = 1n << 1073741759n`: refused are
+/// `t + 1n`, `t - -1n`, `-t - 1n` and `(t >> 63n) + 1n`; taken are `t + 0n`, `0n - t`, `t - 1n` and `(t >> 64n) + 1n`.
 pub fn add(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
     sum(x, y, false, meter)
 }
@@ -248,7 +249,8 @@ pub fn sub(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
     sum(x, y.with_sign(!y.negative), false, meter)
 }
 
-/// `x++`. Unlike `x + 1n` this is refused only when the result itself does not fit.
+/// `x++`. Unlike `x + 1n` this is refused only when the result itself does not fit. Measured in Chrome 148 with `++`
+/// and `--` on the shortest and the longest value of [`MAX_LIMBS`].
 pub fn inc(x: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
     sum(x, Ref::new(false, &[1]), true, meter)
 }
@@ -297,8 +299,9 @@ fn sum(x: Ref, y: Ref, exact: bool, meter: &mut Meter) -> Result<BigInt, Error> 
     Ok(BigInt::from_vec(x.negative, out))
 }
 
-/// `x * y`. As in Chrome, the product is too big when the operands have more than [`MAX_LIMBS`] together, even where
-/// it would fit, as in `x * 1n` for the longest `x`.
+/// `x * y`. The product is too big when the operands have more than [`MAX_LIMBS`] together, even where it would fit.
+/// Measured in Chrome 148 with `t = 1n << 1073741759n`: refused are `t * 1n`, `(t >> 63n) * 1n` and
+/// `(t >> 64n) * (1n << 64n)`; taken are `t * 0n`, `(t >> 64n) * 2n` and `(t >> 64n) * (1n << 63n)`.
 pub fn mul(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
     let negative = x.negative != y.negative;
     if let (Some(a), Some(b)) = (x.small(), y.small()) {
@@ -344,8 +347,15 @@ pub fn rem(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
     Ok(BigInt::from_vec(x.negative, div::div_rem(x.limbs, y.limbs, meter)?.1))
 }
 
-/// `x ** y`. The products on the way have the limit of [`mul`], in the order Chrome makes them (the squares of `x`
-/// from the lowest bit of `y` up), so `16n ** ((1n << 28n) - 17n)` is refused, though it would fit.
+/// `x ** y`, by squaring and multiplying from the lowest bit of `y` up: Knuth, "The art of computer programming",
+/// volume 2, 4.6.3, algorithm A.
+///
+/// The products on the way have the limit of [`mul`], which matters only for results of exactly [`MAX_LIMBS`]: some of
+/// those are refused though they would fit. Measured in Chrome 148 on both sides of where that starts, with the same
+/// answers as here: taken are `3n ** 677455588n`, `5n ** 462435386n`, `7n ** 382474531n`, `10n ** 323228463n`,
+/// `11n ** 310380973n` and `(2n ** 64n - 1n) ** 16777215n`; refused are the first five with 1 more in the exponent,
+/// `4n ** 536870879n`, `16n ** 268435439n`, `(2n ** 63n) ** 17043519n`, `(2n ** 64n) ** 16777214n` and
+/// `(2n ** 64n + 1n) ** 16777214n`. `2n` and `-2n` are taken to every power that fits, `1073741759n` the last.
 pub fn pow(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
     if y.negative {
         return Err(Error::NegativeExponent);
@@ -357,26 +367,26 @@ pub fn pow(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
     if x.is_zero() {
         return Ok(BigInt::ZERO);
     }
+    if y.limbs == [1] {
+        return x.copy(meter);
+    }
     // |x| is 2 or more, so the result has more than `y` bits, and at least `y` times one less than those of `x`.
-    let mut left = y.small().filter(|&n| n < MAX_BITS).ok_or(Error::TooBig)?;
-    if left.saturating_mul(x.bit_length() - 1) >= MAX_BITS {
+    let mut n = y.small().filter(|&n| n < MAX_BITS).ok_or(Error::TooBig)?;
+    if n.saturating_mul(x.bit_length() - 1) >= MAX_BITS {
         return Err(Error::TooBig);
     }
     if x.limbs == [2] {
-        return bits::shift_left(Ref::new(x.negative && odd, &[1]), left, meter);
+        return bits::shift_left(Ref::new(x.negative && odd, &[1]), n, meter);
     }
+    let mut result = BigInt::from(1_u64);
     let mut square = x.copy(meter)?;
-    let mut out: Option<BigInt> = None;
     loop {
-        if left & 1 == 1 {
-            out = Some(match &out {
-                None => square.clone(),
-                Some(so_far) => mul(so_far.as_ref(), square.as_ref(), meter)?,
-            });
+        if n % 2 == 1 {
+            result = mul(result.as_ref(), square.as_ref(), meter)?;
         }
-        left >>= 1;
-        if left == 0 {
-            return Ok(out.unwrap_or(square));
+        n /= 2;
+        if n == 0 {
+            return Ok(result);
         }
         square = mul(square.as_ref(), square.as_ref(), meter)?;
     }
