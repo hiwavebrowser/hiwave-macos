@@ -1,0 +1,57 @@
+//! Programs run on the heap store and on the stand-in, which must print the same lines and end the same way.
+
+use sg_bytecode::compile;
+use sg_store::HeapStore;
+use sg_vm::model::Model;
+use sg_vm::{Store, Vm};
+use std::time::Instant;
+
+fn run<S: Store>(store: S, source: &str) -> String {
+    let mut vm = Vm::new(store).expect("an empty heap has room");
+    assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
+    vm.set_native_stack(1 << 20);
+    let main = compile(source, 1 << 20).unwrap_or_else(|e| panic!("{e:?}: {source}"));
+    let program = vm.load(&main).expect("good bytecode");
+    let end = vm.run(program).map(|_| ()).map_err(|_| vm.thrown_name());
+    format!("{:?} {end:?}", vm.output())
+}
+
+const PROGRAMS: &[&str] = &[
+    // Strings, atoms and environments that closures keep.
+    "var f = []; for (let i = 0; i < 40; i++) f.push(function () { return 'n' + i; }); var s = ''; \
+     for (var j = 0; j < f.length; j += 7) s += f[j](); print(s);",
+    // Named properties past the inline slots and past a shared shape, then deletion.
+    "var o = {}; for (var i = 0; i < 1100; i++) o['k' + i] = i; delete o.k3; print(Object.keys(o).length, o.k4, o.k1099, o.k3);",
+    // Elements: holes, a far index, a shorter length.
+    "var a = [1, 2, 3]; a[10] = 4; a[5000] = 5; print(a.length, a.join('.').length, Object.keys(a)); a.length = 2; \
+     print(a, a.length, Object.keys(a));",
+    // Accessors, frozen objects and arrays.
+    "var o = { _v: 1, get v() { return this._v; }, set v(x) { this._v = x; } }; o.v = 7; var a = [1, 2]; \
+     Object.freeze(o); Object.freeze(a); o._v = 9; a[0] = 9; print(o.v, a, Object.isFrozen(o), Object.isFrozen(a));",
+    // Prototypes and classes with private members.
+    "class A { #x = 1; get x() { return this.#x; } bump() { this.#x++; } } class B extends A {} var b = new B(); \
+     b.bump(); print(b.x, b instanceof A, Object.getPrototypeOf(B) === A);",
+    // Globals: defined, redefined, deleted and listed.
+    "var g = 1; h = 2; globalThis.i = 3; print(g + h + i, delete globalThis.h, delete globalThis.g, typeof h, globalThis.g, Object.keys(globalThis));",
+    // A throw that nothing catches.
+    "var o = null; o.x;",
+    "var keep = []; for (var i = 0; i < 300; i++) keep.push({ n: i, s: 'item ' + i }); print(keep[299].s);",
+];
+
+#[test]
+fn programs_end_as_on_the_stand_in() {
+    for source in PROGRAMS {
+        let expected = run(Model::new(1 << 14, 0), source);
+        assert_eq!(run(HeapStore::new(1 << 14, 0), source), expected, "{source}");
+    }
+}
+
+#[test]
+fn programs_end_the_same_with_a_collection_at_every_allocation() {
+    for source in PROGRAMS {
+        let expected = run(Model::new(1 << 14, 0), source);
+        let clock = Instant::now();
+        assert_eq!(run(HeapStore::new(1 << 14, 1), source), expected, "{source}");
+        println!("{:?} {}", clock.elapsed(), &source[..source.len().min(60)]);
+    }
+}
