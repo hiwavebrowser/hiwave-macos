@@ -39,13 +39,20 @@ pub(crate) fn complain_after<S: Store>(cx: &Scope<'_, S>, before: Vec<u16>, valu
     }
 }
 
-/// `Symbol(description)`.
+/// `Symbol(description)`, where a description of more than 128 units has lost its middle, as in V8's messages.
 fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<Vec<u16>, Halt> {
     let scope = cx.child();
     let description = scope.symbol_description(symbol)?;
     let mut text: Vec<u16> = "Symbol(".encode_utf16().collect();
     if !scope.is_undefined(description) {
-        text.extend(scope.units(description));
+        let units = scope.units(description);
+        if units.len() > 128 {
+            text.extend(&units[..56]);
+            text.extend("...<omitted>...".encode_utf16());
+            text.extend(&units[units.len() - 56..]);
+        } else {
+            text.extend(units);
+        }
     }
     text.push(u16::from(b')'));
     Ok(text)
@@ -128,7 +135,8 @@ fn plain_text<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<Ve
 }
 
 /// Throws the `TypeError` for a value that something else was expected of, as V8 words it where a built-in function
-/// asks: the value's type, and the value when it is a primitive that is not the only one of its type.
+/// asks: the value's type, and the value when it is a primitive that is not the only one of its type. Of a string it
+/// gives the first 100 units.
 pub(crate) fn wrong_value<S: Store>(cx: &Scope<'_, S>, value: Local, what: &str) -> Halt {
     let mut text: Vec<u16> = cx.type_of(value).encode_utf16().collect();
     let quote = match cx.kind(value) {
@@ -140,6 +148,10 @@ pub(crate) fn wrong_value<S: Store>(cx: &Scope<'_, S>, value: Local, what: &str)
         text.push(u16::from(b' '));
         text.extend(quote.encode_utf16());
         match cx.to_units(value) {
+            Ok(units) if units.len() > 100 && cx.is_string(value) => {
+                text.extend(&units[..100]);
+                text.extend("<...>".encode_utf16());
+            }
             Ok(units) => text.extend(units),
             Err(halt) => return halt,
         }
