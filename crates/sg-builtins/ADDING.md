@@ -1,8 +1,7 @@
 # Adding a part of the library
 
 A part of the library has one file in `src/`, named after it. These parts are not built yet and have their files
-already: `bigint`, `date`, `global` (the functions of the global object), `json`, `map`, `number`, `promise`,
-`reflect`, `regexp`, `set`, `string`. Each has an `install` that marks the standard names that are missing, so that
+already: `bigint`, `promise`, `regexp`. Each has an `install` that marks the standard names that are missing, so that
 a program which reads one stops instead of being told the name does not exist.
 
 ## What a part touches
@@ -49,6 +48,28 @@ starts by asking for its file, its `mod` and `install` lines and its registers.
 - **Our own code.** Chrome is the source of right answers, not of code: a part is written from the measured
   behaviour and the specification. Adapting a piece of another project is asked for first, and comes with its
   licence notice and its entry in the project's list of such pieces, in the same pull request.
+
+## What is there to use
+
+- **Going through an iterable**: `iterator::Iteration`. `open` it, call `step` with a scope of its own for each turn
+  until that gives `None`, and give an error that came from anything but the iterator itself (a callback, an entry of
+  the wrong kind) to `close`, which returns what to throw. `Object.fromEntries` closes after a step that failed as well,
+  and is alone in that: `Object.groupBy`, `Array.from`, `AggregateError`, `Map`, `Set`, `WeakSet`, `Map.groupBy`,
+  `Math.sumPrecise`, the typed arrays and `Promise`'s `all`, `race`, `any` and `allSettled` do not in Chrome 148. The
+  messages are the ones Chrome's library gives; the language's own (`for`-`of`, spread) are worded differently and
+  are the interpreter's.
+- **A message that names a value**: `message::complain(cx, before, value, after)`. It finds the text Chrome shows for
+  the value without running the program's code. Where that cannot be told yet (a function's source) the error is
+  thrown without its message, and a program that reads the message stops.
+  `message::tell` is the same for an error of any kind, and for more than one value.
+- **A change that was refused** (read-only, only a getter, not extensible, a fixed `length`): `object::refused_assignment`
+  finds what to throw after `Scope::set_as` answered `false`.
+- **`number 5 is not a function`**, the other way Chrome names a value: `message::wrong_value`. Which of the two a
+  function uses is measured, not guessed.
+- **A map or set**: `Scope::table_put` and its neighbours, on an object of class `Map` or `Set`. `table_next` walks it
+  with a `Cursor`, which stays right whatever the program does to the entries meanwhile. A key is looked up anew after
+  any code of the program has run.
+- **A property without running a getter**: `message::nearest` finds it on the object or what it inherits from.
 
 ## What runs the tests
 

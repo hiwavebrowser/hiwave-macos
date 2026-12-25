@@ -6,6 +6,7 @@
 //! A call from JavaScript to JavaScript pushes a frame record and stays in the loop. Native code that calls back in
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
 use crate::convert::{number_to_string, string_to_number, to_int32};
+use crate::host::{Around, Host};
 use crate::scope::{Args, Local, Scope};
 use crate::store::{names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
 use sg_bytecode::{verify, Const, Function, Imm, Op, VerifyError, NEAR};
@@ -42,7 +43,8 @@ pub mod intrinsic {
     pub const THROW_TYPE_ERROR: usize = 16;
     /// Where a call keeps `new.target` while it makes the frame's objects.
     pub const SCRATCH: usize = 17;
-    /// The getter and the setter of the `stack` every error has: one pair for the realm.
+    /// The getter and the setter of the `stack` every error has: one pair for the realm. The library puts its
+    /// functions here ([`crate::Scope::keep`]); in a realm without the library each stops the program.
     pub const STACK_GETTER: usize = 18;
     pub const STACK_SETTER: usize = 19;
     /// The getter of every property that stands for a built-in that is not there yet: reading one stops the program
@@ -58,10 +60,6 @@ pub mod intrinsic {
     /// Where the first frame starts.
     pub const FLOOR: usize = 64;
 }
-
-/// An error's own values: the `stack` a program assigned it, and whether it has assigned one.
-pub(crate) const ERROR_STACK: u8 = 0;
-pub(crate) const ERROR_HAS_STACK: u8 = 1;
 
 /// Why a run ended early.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,6 +197,7 @@ pub struct Vm<S: Store> {
     native_stack: usize,
     /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
     pub(crate) has_instance: Cell<u32>,
+    pub(crate) around: Around,
 }
 
 impl<S: Store> Vm<S> {
@@ -220,6 +219,7 @@ impl<S: Store> Vm<S> {
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
+            around: Around::default(),
         };
         vm.realm().map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -249,9 +249,9 @@ impl<S: Store> Vm<S> {
         cx.define(thrower, names::NAME, cx.key_value(names::EMPTY)?, Attrs::NONE)?;
         cx.prevent_extensions(thrower);
         registers[THROW_TYPE_ERROR].set(cx.peek(thrower));
-        let getter = cx.function_with("", 0, stack_of::<S>, false, cx.at(FUNCTION_PROTO))?;
+        let getter = cx.function_with("", 0, stack_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
         registers[STACK_GETTER].set(cx.peek(getter));
-        let setter = cx.function_with("", 1, set_stack_of::<S>, false, cx.at(FUNCTION_PROTO))?;
+        let setter = cx.function_with("", 1, stack_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
         registers[STACK_SETTER].set(cx.peek(setter));
         let absent = cx.function_with("", 0, not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
         registers[NOT_BUILT].set(cx.peek(absent));
@@ -294,6 +294,17 @@ impl<S: Store> Vm<S> {
     /// [`Vm::run`] is first called. Past it such a call is a `RangeError`. The host leaves room for what runs on top.
     pub fn set_native_stack(&mut self, bytes: usize) {
         self.native_stack = bytes;
+    }
+
+    /// What the clock and the time zone are asked of. Without one, a program that asks stops as unsupported.
+    pub fn set_host(&mut self, host: Box<dyn Host>) {
+        self.around.host = Some(host);
+        self.zone_changed();
+    }
+
+    /// The host calls this when the system's time zone has changed.
+    pub fn zone_changed(&self) {
+        self.around.forget();
     }
 
     /// Verifies `main` and everything in it, makes its constants and returns its number. `Err(None)` is out of memory.
@@ -1348,6 +1359,10 @@ fn values_not_built<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Result<Lo
     Err(Halt::Unsupported("Array.prototype.values"))
 }
 
+fn stack_not_built<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>, Halt> {
+    Err(Halt::Unsupported("an error's stack"))
+}
+
 fn not_built<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>, Halt> {
     Err(Halt::Unsupported("a built-in that is not there yet"))
 }
@@ -1360,47 +1375,6 @@ fn throw_type_error<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Resul
         return Err(Halt::Unsupported("assigning to a strict function's arguments.callee"));
     }
     Err(cx.type_error("'caller', 'callee' and 'arguments' may not be used here"))
-}
-
-/// The error a read or an assignment of `stack` through `value` is about: the nearest one, `value` itself or what it
-/// inherits from.
-fn error_behind<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local<'s>) -> Result<Option<Local<'s>>, Halt> {
-    if !cx.is_object(value) {
-        return Ok(None);
-    }
-    let at = cx.root(cx.peek(value))?;
-    loop {
-        if cx.class(at) == Class::Error {
-            return Ok(Some(at));
-        }
-        let each = cx.child();
-        let proto = each.proto(at)?;
-        if !each.is_object(proto) {
-            return Ok(None);
-        }
-        cx.assign(at, proto);
-    }
-}
-
-/// The getter of every error's own `stack`. V8 answers with the calls that were under way when the error was made,
-/// as text, which nothing here records: the program stops, unless it has assigned that error a `stack` of its own,
-/// which is then the answer. Asked of what is no error and inherits from none, the answer is `undefined`.
-fn stack_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(error) = error_behind(cx, args.this())? else { return Ok(cx.undefined()) };
-    if cx.to_boolean(cx.slot(error, ERROR_HAS_STACK)?) {
-        cx.slot(error, ERROR_STACK)
-    } else {
-        Err(Halt::Unsupported("an error's stack"))
-    }
-}
-
-/// The setter that goes with [`stack_of`]: the error keeps the value, whatever has become of its property.
-fn set_stack_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    if let Some(error) = error_behind(cx, args.this())? {
-        cx.set_slot(error, ERROR_STACK, args.get(0));
-        cx.set_slot(error, ERROR_HAS_STACK, cx.boolean(true));
-    }
-    Ok(cx.undefined())
 }
 
 /// `print(...args)` of the engine contract.

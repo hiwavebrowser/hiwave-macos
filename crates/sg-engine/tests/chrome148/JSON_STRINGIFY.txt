@@ -1,0 +1,583 @@
+==== sg-case 40a917f912f70c0f
+1
+0
+0
+null
+null
+null
+1.5
+1e+21
+1e-7
+123456789012345680000
+"a"
+""
+true
+false
+null
+undefined
+undefined
+undefined
+undefined
+[]
+{}
+[[]]
+[{}]
+{"a":[]}
+{"a":{}}
+# ok
+==== sg-case f87f9470aa8c1d5e
+[null,null,null,null,null,0]
+{"d":null,"e":null,"f":0}
+{}
+[null]
+[null]
+[1,null,3]
+[null,null,null]
+[null,null,null,null,null,1]
+[null,null,null,null,null,1]
+[[null],{"a":[null]}]
+# ok
+==== sg-case eb20b9864a2db112
+"\""
+"\\"
+"/"
+"\b\f\n\r\t"
+"\u0000\u0001\u001f ÿĀ  ﻿￿"
+"😀"
+"\ud83d"
+"\ude00"
+"\ude00\ud83d"
+"a\ud83db"
+"\ud83d😀\ude00"
+"\ud800􏰀\udfff"
+"퟿"
+{"\"\n\ud800":1}
+{"😀":"😀"}
+{"é":"ü","日":"本"}
+"it's"
+"</script>"
+# ok
+==== sg-case f0227e4875d9a116
+"\u0000""\u0001""\u0002""\u0003""\u0004""\u0005""\u0006""\u0007""\b""\t""\n""\u000b""\f""\r""\u000e""\u000f""\u0010""\u0011""\u0012""\u0013""\u0014""\u0015""\u0016""\u0017""\u0018""\u0019""\u001a""\u001b""\u001c""\u001d""\u001e""\u001f"
+{"k\u0000":"\u0000x","k\u0001":"\u0001x","k\u0002":"\u0002x","k\u0003":"\u0003x","k\u0004":"\u0004x","k\u0005":"\u0005x","k\u0006":"\u0006x","k\u0007":"\u0007x","k\b":"\bx","k\t":"\tx","k\n":"\nx","k\u000b":"\u000bx","k\f":"\fx","k\r":"\rx","k\u000e":"\u000ex","k\u000f":"\u000fx","k\u0010":"\u0010x","k\u0011":"\u0011x","k\u0012":"\u0012x","k\u0013":"\u0013x","k\u0014":"\u0014x","k\u0015":"\u0015x","k\u0016":"\u0016x","k\u0017":"\u0017x","k\u0018":"\u0018x","k\u0019":"\u0019x","k\u001a":"\u001ax","k\u001b":"\u001bx","k\u001c":"\u001cx","k\u001d":"\u001dx","k\u001e":"\u001ex","k\u001f":"\u001fx"}
+[
+"\u0000",
+"\u0001",
+"\u0002",
+"\u0003",
+"\u0004",
+"\u0005",
+"\u0006",
+"\u0007",
+"\b",
+"\t",
+"\n",
+"\u000b",
+"\f",
+"\r",
+"\u000e",
+"\u000f",
+"\u0010",
+"\u0011",
+"\u0012",
+"\u0013",
+"\u0014",
+"\u0015",
+"\u0016",
+"\u0017",
+"\u0018",
+"\u0019",
+"\u001a",
+"\u001b",
+"\u001c",
+"\u001d",
+"\u001e",
+"\u001f"
+]
+[
+
+"\u0000",
+
+"\u0001",
+
+"\u0002"
+]
+"[\n\r\"\\1\n]"
+# ok
+==== sg-case 0382420a2e49a575
+{"0":4,"1":3,"2":7,"10":6,"b":1,"a":2,"-1":5}
+{"5":4,"4294967294":1,"4294967295":2,"x":3}
+{"a":1,"z":4}
+{"own":2}
+{}
+{"a":1,"b":[1]}
+{"x":1}
+{"x":1,"z":4}
+undefined
+[null]
+{}
+# ok
+==== sg-case 232d49aa4907eb6e
+{"a":[1,{"b":2}],"c":{},"d":[],"e":[[]],"f":{"g":{}}}
+{"a":[1,{"b":2}],"c":{},"d":[],"e":[[]],"f":{"g":{}}}
+{
+ "a": [
+  1,
+  {
+   "b": 2
+  }
+ ],
+ "c": {},
+ "d": [],
+ "e": [
+  []
+ ],
+ "f": {
+  "g": {}
+ }
+}
+{
+  "a": [
+    1,
+    {
+      "b": 2
+    }
+  ],
+  "c": {},
+  "d": [],
+  "e": [
+    []
+  ],
+  "f": {
+    "g": {}
+  }
+}
+{
+   "a": [
+      1,
+      {
+         "b": 2
+      }
+   ],
+   "c": {},
+   "d": [],
+   "e": [
+      []
+   ],
+   "f": {
+      "g": {}
+   }
+}
+[
+          1
+]
+[
+          1
+]
+[
+          1
+]
+[
+ 1
+]
+[
+1
+]
+[1]
+[
+          1
+]
+[1]
+[
+--1,
+--[
+----2
+--]
+]
+[1,[2]]
+[
+01234567891
+]
+[
+01234567891
+]
+[
+日本1
+]
+[1]
+[1]
+[1]
+[1]
+[1]
+[1]
+[1]
+[
+	1
+]
+# ok
+==== sg-case 8e96ae385c583417
+1
+"a"
+[]
+{}
+[
+  [],
+  {}
+]
+[
+  null,
+  null
+]
+{}
+{
+  "b": 1
+}
+{
+  "a": 1
+}
+{
+ "1": true,
+ "a": 1,
+ "b": "x"
+}
+[
+ null
+]
+{
+ | "a": {
+ |  | "b": {
+ |  |  | "c": [
+ |  |  |  | 1,
+ |  |  |  | 2
+ |  |  | ]
+ |  | }
+ | }
+}
+# ok
+==== sg-case 24051d08360c7377
+string::O2 string:1:O2 string:a:O2 string:b:O2 string:0:A2 string:1:A2 string:c:O2
+{"1":4,"a":1,"b":[2,{"c":3}]}
+[] 5 1 5 true
+true true true
+# ok
+==== sg-case 85cfef424f8c0c5c
+{"b":2}
+[null,2]
+undefined
+1
+{"b":2,"c":{"d":3}}
+{"a":{"x":"deep"}}
+[[]]
+"was undefined"
+{"f":"fn"}
+{"s":"Symbol(q)"}
+{}
+# ok
+==== sg-case e27990001c8efc84
+{"a":1,"b":20}
+=[object Object],a=1,b=20,c=undefined
+[1,null,null]
+=1,2,3,0=1,1=undefined,2=undefined
+[1,2]
+=1,2,0=1,1=2
+{"a":1,"b":2}
+{"a":1,"b":"got"}
+# ok
+==== sg-case fcb463ac0ac35445
+{"b":2,"a":1}
+{"1":3,"a":1}
+{}
+[1,{"a":1}]
+{"b":2}
+{"a":1}
+{"0":2,"1.5":3,"NaN":4,"Infinity":5}
+{"a":[1,2]}
+{
+ "a": {
+  "b": {}
+ }
+}
+{"a":1,"b":2}
+{"a":1}
+{"a":1,"b":2}
+# ok
+==== sg-case afcdbcf43cb62c92
+read 0
+{"a":1,"b":2}
+{"":2,"a":1}
+{"up":1,"a":2}
+{"hid":3}
+{}
+"str"
+{
+  "a": 1,
+  "b": 1
+}
+{"\ud800":1}
+{"4294967295":1,"3":2}
+# ok
+==== sg-case 4a5f5296825462e7
+"j[]1"
+{"a":"j[a]"}
+["string0"]
+{"toJSON":1,"a":2}
+{"toJSON":null}
+undefined
+[null]
+{}
+{"a":{"b":1}}
+{"a":false}
+"r1"
+# ok
+==== sg-case 83705781c1c87f3d
+"O"
+"O"
+"O"
+1
+"s"
+"O"
+"A2"
+{"a":"A1a"}
+{"a":{}}
+[1,2]
+true
+[true]
+"B"
+"F"
+{"f":"F"}
+undefined
+"Y"
+# ok
+==== sg-case bccbb47c66db6283
+[{"a":1},{"a":1}]
+2
+{"a":{"b":[1,{}]}}
+4
+{"a":1,"b":{"c":1},"d":"late","e":"late"}
+{}
+# ok
+==== sg-case 568599c4e930af80
+true
+false
+[true]
+{"a":false}
+{}
+[{}]
+true
+6
+[6]
+7
+null
+"own"
+{"s":"own"}
+"12"
+no
+# ok
+==== sg-case d280674a75c04956
+[
+  1
+]
+[
+>>1
+]
+[1]
+{"b":2}
+{"c":3}
+{"a":1}
+# ok
+==== sg-case a2074267a32d84fb
+{
+ "a": 1
+}
+list,space,toJSON,a
+space,a,x
+# ok
+==== sg-case de210c3b9ed56e3d
+{"a":1,"b":2}
+a,c
+{"a":1,"c":3}
+{"a":1,"b":2,"c":"new"}
+{"a":1,"b":2,"c":3}
+{"a":1,"b":2,"c":"v"}
+{"c":2,"a0":0}
+{"b":1,"c":2,"a0":0}
+{"5":0,"6":1,"x":1,"y":9}
+# ok
+==== sg-case 303907183ca39ca5
+["g","c",null]
+[1,"g",3]
+[1,"g",3,4]
+[1,{"x":0},"late"]
+{"a":{"x":0},"b":"late","d":3}
+# ok
+==== sg-case d2a8be637b9b1662
+[1,"up",3]
+[1]
+[0,"up","O",null]
+{}
+{"0":1}
+[1,2]
+"p"
+[1,2]
+{"a":1}
+# ok
+==== sg-case d0bf5326ba223d90
+{}
+{"code":5}
+{}
+{}
+{"0":1,"1":"b"}
+[{"0":9}]
+{}
+undefined
+{"a":[1]}
+{"b":2,"a":3}
+{"a":1,"b":1}
+{"a1":1,"a b":2,"é\"":3}
+# ok
+==== sg-case 352025f273a58735
+2
+["z"]
+r
+t
+g
+none
+# ok
+==== sg-case 1c426602db23bead
+1276 {"k0":[0,"v0"],"k1":1,"k2":[2,"v2"],"k3":3,"k4":[4,"v4"],"k5":5,"k6":[6,"v6"],"k7":7,"k8":[8,"v8"],"k9":9,"k10":[10,"v10"],"k11":11,"k12":[12,"v12"],"k13":13,"k14":[14,"v14"],"k15":15,"k16":[16,"v16"],"k17":17,"k18":[18,"v18"],"k19":19,"k20":[20,"v20"],"k21":21,"k22":[22,"v22"],"k23":23,"k24":[24,"v24"],"k25":25,"k26":[26,"v26"],"k27":27,"k28":[28,"v28"],"k29":29,"k30":[30,"v30"],"k31":31,"k32":[32,"v32"],"k33":33,"k34":[34,"v34"],"k35":35,"k36":[36,"v36"],"k37":37,"k38":[38,"v38"],"k39":39,"k40":[40,"v40"],"k41":41,"k42":[42,"v42"],"k43":43,"k44":[44,"v44"],"k45":45,"k46":[46,"v46"],"k47":47,"k48":[48,"v48"],"k49":49,"k50":[50,"v50"],"k51":51,"k52":[52,"v52"],"k53":53,"k54":[54,"v54"],"k55":55,"k56":[56,"v56"],"k57":57,"k58":[58,"v58"],"k59":59,"k60":[60,"v60"],"k61":61,"k62":[62,"v62"],"k63":63,"k64":[64,"v64"],"k65":65,"k66":[66,"v66"],"k67":67,"k68":[68,"v68"],"k69":69,"k70":[70,"v70"],"k71":71,"k72":[72,"v72"],"k73":73,"k74":[74,"v74"],"k75":75,"k76":[76,"v76"],"k77":77,"k78":[78,"v78"],"k79":79,"k80":[80,"v80"],"k81":81,"k82":[82,"v82"],"k83":83,"k84":[84,"v84"],"k85":85,"k86":[86,"v86"],"k87":87,"k88":[88,"v88"],"k89":89,"k90":[90,"v90"],"k91":91,"k92":[92,"v92"],"k93":93,"k94":[94,"v94"],"k95":95,"k96":[96,"v96"],"k97":97,"k98":[98,"v98"],"k99":99}
+1280
+1976
+[{"x":1},{"x":1},{"a":{"x":1},"b":{"x":1}}]
+# ok
+==== sg-case 03117639db8a7e1f
+[1] {"a":1}
+TypeError
+undefined undefined undefined undefined
+# ok
+==== sg-case e4587457049ef472
+[0.1,0.30000000000000004,0.3333333333333333,1e+300,1e-300,5e-324,1.7976931348623157e+308,100,100000000000000000000,1e+21,1.23e-18,4294967296,2147483647,-2147483648,-1e-7,0.000001]
+{"a":-1.5,"b":1e+21}
+[
+  1e+21
+]
+# ok
+==== sg-case 5eecb9d69e323c78
+TypeError true
+TypeError true
+TypeError true
+TypeError true
+TypeError true
+TypeError true
+{"x":{}}
+TypeError true
+TypeError true
+TypeError true
+{"b":[1]}
+[{"v":1},{"v":1},{"s":{"v":1},"t":[{"v":1}]}]
+TypeError true
+TypeError true
+{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
+TypeError true
+TypeError true
+{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"n":{"v":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
+TypeError true
+g
+[{"v":1},{"v":1}]
+# ok
+==== sg-case 57fe0ce21e1a78a8
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 2 -> object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 2 -> object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 0 -> object with constructor 'Array'
+    |     index 0 -> object with constructor 'Array'
+    |     ...
+    |     index 0 -> object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 0 -> object with constructor 'Array'
+    |     index 0 -> object with constructor 'Array'
+    |     index 0 -> object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 0 -> object with constructor 'Array'
+    |     index 0 -> object with constructor 'Array'
+    |     ...
+    |     index 0 -> object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 0 -> object with constructor 'Array'
+    |     index 0 -> object with constructor 'Array'
+    |     ...
+    |     index 0 -> object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 0 -> object with constructor 'Array'
+    |     index 0 -> object with constructor 'Array'
+    |     ...
+    |     index 0 -> object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 10 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Arguments'
+    --- property '0' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Arguments'
+    --- property '0' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Arguments'
+    |     property '1' -> object with constructor 'Array'
+    --- index 0 closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Arguments'
+    --- property 'name' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Arguments'
+    --- <anonymous> closes the circle
+# ok
+==== sg-case 8198043843908a76
+{
+"a": 1,
+"b": [],
+"c": {
+"d": [
+2
+]
+}
+}
+{
+"a": 1
+}
+{"a":1}
+{
+ "a": 1
+}
+{
+"a": 1
+}
+[
+[
+1
+],
+{}
+]
+[]
+[
+[]
+]
+# ok

@@ -6370,6 +6370,10 @@ name = "sg-bench"
 version = "0.1.0"
 
 [[package]]
+name = "sg-bigint"
+version = "0.1.0"
+
+[[package]]
 name = "sg-builtins"
 version = "0.1.0"
 dependencies = [

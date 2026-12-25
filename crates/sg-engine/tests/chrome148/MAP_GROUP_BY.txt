@@ -1,0 +1,45 @@
+==== sg-case bb2b78ce3ed22ba0
+TypeError: Map.groupBy called on null or undefined
+TypeError: undefined is not a function
+TypeError: Map.groupBy called on null or undefined
+TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: 5 is not a function
+TypeError: #<Object> is not a function
+'[[1, [1]], [0, [-0, 0]], [NaN, [NaN, NaN]], ['1', ['1']]]'
+1
+true
+{value: 0, done: false}
+['a', 'a']
+# ok
+==== sg-case 32bbbc2e6bd7870e
+[1, 3]
+closed
+thrown 'cb 2'
+3 0 undefined 2
+4 1 undefined 2
+5 2 undefined 2
+[4, 5]
+[[1, 2, 3], [10, 20]]
+# ok
+==== sg-case 12390680c56bba7b
+{a: 1, b: 2}
+{}
+{x: 1}
+null{1: [1], 2: [2]}
+null{a: [['a', 1]]}
+[1, 2]
+{}
+[]
+'[{},{}]'
+# ok
+==== sg-case 0abf5b135944d14b
+[[1, 2], [3, 4]]
+[2, 4]
+[1]
+2
+[true, true, true]
+['d', undefined, 'n']
+TypeError: Method Map.prototype.get called on incompatible receiver [object Date]
+3
+[2, 4, 1, 3]
+# ok

@@ -29,6 +29,7 @@ members = [
     "crates/rustkit-js",
     "crates/sg-engine",
     "crates/sg-engine-api",
+    "crates/sg-bigint",
     "crates/sg-value",
     "crates/sg-heap",
     "crates/sg-object",

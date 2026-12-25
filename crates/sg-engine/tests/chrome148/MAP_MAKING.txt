@@ -1,0 +1,53 @@
+==== sg-case e15710169d6a62d5
+2 set 1,set 3 true true true [object Map]
+v 0,1
+{x: 1}
+# ok
+==== sg-case 0c83ed5ed7cf0afb
+closed
+TypeError: Iterator value 5 is not an entry object
+closed
+thrown 'no'
+closed
+thrown 'zero'
+closed
+thrown 'one'
+thrown 'next'
+TypeError: Iterator result 5 is not an object
+# ok
+==== sg-case 2017ef184cf2dd4f
+iterator,next
+set,called,called
+true
+true
+'b'
+'y'
+1
+2
+2
+'[['a', 1], ['b', 2]]'
+# ok
+==== sg-case 88e4690e434d094f
+true true false undefined 0 false 1 undefined true
+2 1 true me 3
+undefined
+true
+undefined
+{value: [1, 2], done: false} {value: 2, done: false} {value: [1, 2], done: false}
+thrown 'cb'
+# ok
+==== sg-case 16c2d5a99634ce30
+2 9 7 7 Infinity undefined true Infinity
+[[1, 2], [5, 9], [6, 7], [0, Infinity], [7, undefined]]
+'x'
+['one', [2, 1]]
+['made', [29, 'k']]
+['cb', 'kept']
+[undefined, 1]
+# ok
+==== sg-case f46baea16ae88b1c
+undefined
+true
+1
+2,6 2 1 2
+# ok

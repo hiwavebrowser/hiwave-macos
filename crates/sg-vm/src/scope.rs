@@ -3,9 +3,10 @@
 //! A [`Local`] names a register above the running frames, so the collector keeps what it holds current. A [`Scope`]
 //! gives them out and takes them all back when it ends. Nothing here hands out a heap value that outlives the next
 //! allocation: [`Scope::peek`] is for tests of kind and for numbers.
+use crate::host::{Side, Zone};
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, RESERVE};
 use crate::runtime::Descriptor;
-use crate::store::{Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
+use crate::store::{Attrs, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
 use std::cell::Cell;
 use std::marker::PhantomData;
 
@@ -160,10 +161,12 @@ impl<'v, S: Store> Scope<'v, S> {
         Local::new(Repr::Slot(intrinsic as u32))
     }
 
-    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..FLOOR`), for the life of
-    /// the realm: where the library holds an object it must find again without a property lookup.
+    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..FLOOR`, and the two
+    /// functions behind an error's `stack`), for the life of the realm: where the library holds an object it must
+    /// find again without a property lookup.
     pub fn keep(&self, intrinsic: usize, value: Local) {
-        assert!((intrinsic::ARRAY_VALUES..intrinsic::FLOOR).contains(&intrinsic), "not one of the library's registers");
+        let the_library_s = (intrinsic::ARRAY_VALUES..intrinsic::FLOOR).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
+        assert!(the_library_s, "not one of the library's registers");
         self.store().registers()[intrinsic].set(self.peek(value));
     }
 
@@ -321,9 +324,9 @@ impl<'v, S: Store> Scope<'v, S> {
     }
 
     /// A new error whose prototype is `proto`: an object of the class of errors, with the `stack` every error has
-    /// in V8 as its first own name.
+    /// in V8 as its first own name. It has [`Class::ERROR_SLOTS`] slots of `undefined`, whose meaning is the library's.
     pub fn error_object(&self, proto: Local) -> R<Local<'_>> {
-        let error = self.object_with(proto, Class::Error, 2)?;
+        let error = self.object_with(proto, Class::Error, Class::ERROR_SLOTS)?;
         self.define_accessor(error, crate::names::STACK, self.at(intrinsic::STACK_GETTER), self.at(intrinsic::STACK_SETTER), Attrs::CONFIGURABLE)?;
         Ok(error)
     }
@@ -401,6 +404,12 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(v)
     }
 
+    /// `[[Get]]` of an object, with `receiver` as the `this` of a getter.
+    pub fn get_as(&self, object: Local, key: Key, receiver: Local) -> R<Local<'_>> {
+        let v = self.vm.get_from(self.peek(object), key, self.cell(receiver)?)?;
+        self.root(v)
+    }
+
     pub fn get_named(&self, object: Local, name: &str) -> R<Local<'_>> {
         self.get(object, self.key(name)?)
     }
@@ -408,6 +417,11 @@ impl<'v, S: Store> Scope<'v, S> {
     /// `Set(object, key, value, true)`: an assignment that throws when it cannot be made.
     pub fn set(&self, object: Local, key: Key, value: Local) -> R<()> {
         self.vm.assign(self.cell(object)?, key, self.cell(value)?, true)
+    }
+
+    /// `[[Set]]` of an object, for `receiver`: `false` when the assignment cannot be made.
+    pub fn set_as(&self, object: Local, key: Key, value: Local, receiver: Local) -> R<bool> {
+        self.vm.set(self.cell(object)?, key, self.cell(value)?, self.cell(receiver)?)
     }
 
     /// Makes `key` an own data property with these attributes, replacing what was there. For objects the library
@@ -488,6 +502,54 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.own_keys(self.cell(object)?)
     }
 
+    // ---- the table of a map or set: see `Store` ----
+
+    /// How many entries it has.
+    pub fn table_len(&self, table: Local) -> u32 {
+        self.store().table_len(self.peek(table))
+    }
+
+    /// Every key on its way to a table comes through here. No store compares bigints by value yet, so one stops the
+    /// program.
+    fn table_key<'k>(&self, key: Local<'k>) -> R<Local<'k>> {
+        match self.kind(key) {
+            Kind::BigInt => Err(Halt::Unsupported("a bigint as the key of a map or set")),
+            _ => Ok(key),
+        }
+    }
+
+    /// The value stored with a key.
+    pub fn table_get(&self, table: Local, key: Local) -> R<Option<Local<'_>>> {
+        let key = self.peek(self.table_key(key)?);
+        self.store().table_get(self.peek(table), key).map(|value| self.root(value)).transpose()
+    }
+
+    pub fn table_has(&self, table: Local, key: Local) -> R<bool> {
+        let key = self.peek(self.table_key(key)?);
+        Ok(self.store().table_get(self.peek(table), key).is_some())
+    }
+
+    /// Stores `value` with `key`, in the entry that has the key or a new last one.
+    pub fn table_put(&self, table: Local, key: Local, value: Local) -> R<Put> {
+        self.store().table_put(self.cell(table)?, self.cell(self.table_key(key)?)?, self.cell(value)?).map_err(OutOfMemory::halt)
+    }
+
+    /// Deletes the entry with this key: whether there was one.
+    pub fn table_remove(&self, table: Local, key: Local) -> R<bool> {
+        Ok(self.store().table_remove(self.cell(table)?, self.cell(self.table_key(key)?)?))
+    }
+
+    pub fn table_clear(&self, table: Local) {
+        self.store().table_clear(self.peek(table));
+    }
+
+    /// The next entry from the cursor on, as its key and value, and the cursor for the one after it.
+    pub fn table_next(&self, table: Local, from: Cursor) -> R<Option<(Local<'_>, Local<'_>, Cursor)>> {
+        let Some((key, value, after)) = self.store().table_next(self.peek(table), from) else { return Ok(None) };
+        // Both are read before either is rooted, and rooting does not allocate.
+        Ok(Some((self.root(key)?, self.root(value)?, after)))
+    }
+
     // ---- functions ----
 
     /// A function in native code, not a constructor.
@@ -524,6 +586,44 @@ impl<'v, S: Store> Scope<'v, S> {
     /// for a program's function.
     pub fn native_name(&self, value: Local) -> Option<String> {
         self.vm.native_name(self.peek(value))
+    }
+
+    /// The name a function was made with, a string, found without running any of the program's code or reading `name`:
+    /// - a program's function: the one the source gives it, also by what an anonymous function is the value of;
+    /// - one in native code: the one it was installed under;
+    /// - a bound function: `bound ` and its target's, which can be none.
+    ///
+    /// A function whose key is a number stops the program: `5` names it and `[5]` does not, and the parser gives both as
+    /// one. `None` for no function, and for one without such a name: with a computed key, only `name` has it. Where
+    /// Chrome's messages call an object `#<Name>` this is its constructor's name, and an object whose constructor has
+    /// none is called as one without a constructor. (The message of `JSON.stringify` on a cycle has rules of its own.)
+    pub fn made_name(&self, function: Local) -> R<Option<Local<'_>>> {
+        let (store, mut at, mut bound) = (self.store(), self.peek(function), 0);
+        // Nothing here allocates, so `at` stays good.
+        while let Some(target) = self.vm.stands_for(at) {
+            self.vm.charge(1)?;
+            at = target;
+            bound += 1;
+        }
+        let name = match store.callable(at) {
+            None => return Ok(None),
+            Some(Callable::Script { code, .. }) => {
+                let loaded = self.vm.loaded(code);
+                if loaded.f.flags.number_key {
+                    return Err(Halt::Unsupported("the name of a function whose key is a number"));
+                }
+                let name = store.atom(loaded.name);
+                if bound == 0 {
+                    return Ok(if store.with_string(name, <[u16]>::is_empty) { None } else { Some(self.root(name)?) });
+                }
+                store.with_string(name, <[u16]>::to_vec)
+            }
+            Some(Callable::Native(_)) => utf16(&self.vm.native_name(at).unwrap_or_default()),
+        };
+        if bound == 0 && name.is_empty() {
+            return Ok(None);
+        }
+        self.string_units(&[utf16("bound ").repeat(bound), name].concat()).map(Some)
     }
 
     /// `IsConstructor`.
@@ -614,6 +714,18 @@ impl<'v, S: Store> Scope<'v, S> {
     /// the browser can stop it.
     pub fn charge(&self, units: u32) -> R<()> {
         self.vm.charge(units)
+    }
+
+    // ---- the world around ----
+
+    /// Whole milliseconds since 1970 began in UTC, by the host's clock.
+    pub fn now(&self) -> R<f64> {
+        self.vm.around.now()
+    }
+
+    /// Hands `read` the local time zone at `at`, a time on `side`'s clock.
+    pub fn zone<T>(&self, at: i64, side: Side, read: impl FnOnce(&Zone) -> T) -> R<T> {
+        self.vm.around.zone(at, side, read)
     }
 
     // ---- conversions ----

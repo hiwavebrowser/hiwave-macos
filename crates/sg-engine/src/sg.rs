@@ -2,11 +2,25 @@
 use sg_bytecode::{compile, CompileError};
 use sg_engine_api::{End, Outcome};
 use sg_vm::model::Model;
-use sg_vm::{Halt, Vm};
+use sg_vm::{intrinsic, Attrs, Halt, Host, NativeFn, Side, Vm, Zone};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Runs on a script thread (`rustkit_js::spawn_script_thread`), whose stack the parser counts on. It does not implement [`crate::Engine`] yet, because that cannot say "not built": see [`SgEngine::try_run`].
 pub struct SgEngine {
     vm: Vm<Model>,
+}
+
+/// The system's clock and no time zone: a program that asks for local time stops. [`SgEngine::set_host`] brings a zone.
+struct SystemClock;
+
+impl Host for SystemClock {
+    fn now(&self) -> f64 {
+        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_millis() as f64)
+    }
+
+    fn zone(&self, _: i64, _: Side) -> Option<Zone> {
+        None
+    }
 }
 
 const REGISTERS: usize = 1 << 17;
@@ -24,11 +38,33 @@ impl SgEngine {
 
     /// Moves every object before each `stress`th allocation.
     pub fn with_stress(stress: u32) -> Self {
-        let mut vm = Vm::new(Model::new(REGISTERS, stress)).expect("an empty heap has room");
+        Self::on(Model::new(REGISTERS, stress))
+    }
+
+    /// As [`SgEngine::with_stress`], where no map or set takes more than `most` entries (a power of two).
+    pub fn with_table_most(stress: u32, most: u32) -> Self {
+        Self::on(Model::new(REGISTERS, stress).with_table_most(most))
+    }
+
+    fn on(store: Model) -> Self {
+        let mut vm = Vm::new(store).expect("an empty heap has room");
         // The rest is for the frames of whatever is running when the limit is met, and for the collector.
         vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
+        vm.set_host(Box::new(SystemClock));
         assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
         SgEngine { vm }
+    }
+
+    /// Takes the clock and the time zone from `host` instead.
+    pub fn set_host(&mut self, host: Box<dyn Host>) {
+        self.vm.set_host(host);
+    }
+
+    /// Gives programs `function` as a global.
+    pub fn add_function(&mut self, name: &str, length: u32, function: NativeFn<Model>) {
+        let cx = self.vm.scope();
+        let add = || cx.define(cx.at(intrinsic::GLOBAL), cx.key(name)?, cx.function(name, length, function)?, Attrs::HIDDEN);
+        assert!(add().is_ok(), "there is room before a program runs");
     }
 
     /// As `Engine::run`, or what the program needs that is not built yet.
