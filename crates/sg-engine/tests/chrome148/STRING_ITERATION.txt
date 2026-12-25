@@ -1,0 +1,32 @@
+==== sg-case 70f32581b6f7f536
+[Symbol.iterator] 0 true false true false
+0 next String Iterator [object String Iterator] 0 next 1 true true
+false false true
+true false true
+# ok
+==== sg-case cc05711daf14508e
+'a' false 'value,done'
+'<55357><56832>' false 'value,done'
+'<55357>' false 'value,done'
+undefined true 'value,done'
+undefined true 'value,done'
+undefined true 'value,done'
+TypeError TypeError TypeError TypeError 1 threw now
+# ok
+==== sg-case d2733c17647df98a
+'a'
+'<55357><56832>'
+'<56832>'
+'<233>'
+'<26085>'
+['h' '<55357><56832>' 'i'] [] ['x' 'y'] 9
+'p'
+'q'
+'a'
+'b'
+'c'
+# ok
+==== sg-case cc18c35619fa6a59
+[3 4]
+2,3
+# ok

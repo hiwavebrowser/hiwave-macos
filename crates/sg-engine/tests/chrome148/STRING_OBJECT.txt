@@ -159,3 +159,12 @@ threw
 ==== sg-case 3892188ec12f4f3e
 kept going
 # ok
+==== sg-case df20e91f17972ad3
+anchor:1wclength+name at:1wclength+name big:0wclength+name blink:0wclength+name bold:0wclength+name charAt:1wclength+name charCodeAt:1wclength+name codePointAt:1wclength+name concat:1wclength+name endsWith:1wclength+name fontcolor:1wclength+name fontsize:1wclength+name fixed:0wclength+name includes:1wclength+name indexOf:1wclength+name isWellFormed:0wclength+name italics:0wclength+name lastIndexOf:1wclength+name link:1wclength+name localeCompare:1wclength+name match:1wclength+name matchAll:1wclength+name normalize:0wclength+name padEnd:1wclength+name padStart:1wclength+name repeat:1wclength+name replace:2wclength+name replaceAll:2wclength+name search:1wclength+name slice:2wclength+name small:0wclength+name split:2wclength+name strike:0wclength+name sub:0wclength+name substr:2wclength+name substring:2wclength+name sup:0wclength+name startsWith:1wclength+name toString:0wclength+name toWellFormed:0wclength+name trim:0wclength+name trimStart:0wclength+name trimLeft:0=trimStartwclength+name trimEnd:0wclength+name trimRight:0=trimEndwclength+name toLocaleLowerCase:0wclength+name toLocaleUpperCase:0wclength+name toLowerCase:0wclength+name toUpperCase:0wclength+name valueOf:0wclength+name
+# ok
+==== sg-case e34f9fe54ddb9ba1
+ABC
+# ok
+==== sg-case 24c987d06d068d07
+false
+# ok

@@ -52,6 +52,9 @@ const STRING_OBJECT: &[&str] = &[
     r#"print('' + Object('s'));"#,
     r#"(function () { 'use strict'; try { 'str'.trim = 1; print('assigned'); } catch (e) { print('threw'); } })();"#,
     r#"var s = 'str'; s.trim = 1; print('kept going');"#,
+    r#"var skip = {length: 1, constructor: 1}, names = Object.getOwnPropertyNames(String.prototype), r = []; for (var i = 0; i < names.length; i++) { var n = names[i]; if (skip[n] === 1) continue; var d = Object.getOwnPropertyDescriptor(String.prototype, n), f = d.value; r.push(n + ':' + f.length + (f.name === n ? '' : '=' + f.name) + (d.writable ? 'w' : '') + (d.enumerable ? 'e' : '') + (d.configurable ? 'c' : '') + ('prototype' in f ? 'P' : '') + (Object.getPrototypeOf(f) === Function.prototype ? '' : '?') + Object.getOwnPropertyNames(f).join('+')); } print(r.join(' '));"#,
+    r#"print('abc'.toUpperCase());"#,
+    r#"print(Object.isFrozen(Object.seal(String.prototype)));"#,
 ];
 
 /// Functions that read characters or cut a string, over positions of every kind. A position is an integer, truncated,
@@ -73,6 +76,8 @@ const STRING_READ: &[&str] = &[
     r#"var p = String.prototype; S(p.slice.call(12345, 1, 3), p.trim.call(true), p.concat.call([1, 2], 3), p.charAt.call({toString: function () { return 'obj'; }}, 1), p.padStart.call(7, 3, '0'), p.repeat.call(false, 2), p.at.call(-1.5, 0), p.charCodeAt.call([], 0), p.codePointAt.call([[]], 0), p.substring.call({}, 1, 4), p.substr.call(function f() {}.name, 0), p.trim.call(new String(' q ')), p.concat.call(Object('x'), Object('y')), p.slice.call({toString: function () { return {}; }, valueOf: function () { return 'vo'; }}, 0), p.slice.call({[Symbol.toPrimitive]: function (h) { return h; }}, 0)); var names = ['at', 'charAt', 'charCodeAt', 'codePointAt', 'concat', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'padEnd', 'padStart', 'repeat', 'replace', 'replaceAll', 'slice', 'split', 'substr', 'substring', 'startsWith', 'trim', 'trimStart', 'trimLeft', 'trimEnd', 'trimRight'], r = []; for (var i = 0; i < names.length; i++) { r.push(names[i] + ':' + T(function () { return p[names[i]].call(null); }) + ',' + T(function () { return p[names[i]].call(undefined); }) + ',' + T(function () { return p[names[i]].call(Symbol('t')); }) + ',' + T(function () { return p[names[i]].call(Object.create(null)); }) + ',' + T(function () { return p[names[i]].call(-12.5); })); } print(r.join(' '));"#,
     // One byte or two for each unit is not something a program can see.
     r#"var one = 'ab\u00e9\u00ff', two = one + '\u0100', cut = two.slice(0, 4); print(one === cut, cut.length, cut === 'abéÿ', {[one]: 1}[cut], cut.indexOf('\u00ff'), one.indexOf(two.slice(2, 4)), cut.split('b')[1] === one.slice(2), one < cut, one + cut === cut + one, [cut].indexOf(one), cut.trim() === one.trim(), cut.replace('b', '') === one.replace('b', ''), cut.concat(one) === one.concat(cut), cut.padEnd(5, '\u0100') === two, two.replace('\u0100', '') === one, two.startsWith(one), two.lastIndexOf(cut), (cut + '1').slice(4) === '1');"#,
+    r#"S('a\ud800b'.isWellFormed(), 'ab'.isWellFormed(), ''.isWellFormed(), 'é日'.isWellFormed(), '\ud83d\ude00'.isWellFormed(), '\ude00\ud83d'.isWellFormed(), '\ud83d'.isWellFormed(), '\ud83d\ud83d\ude00'.isWellFormed(), '\ud83d\ude00\ude00'.isWellFormed(), String.prototype.isWellFormed.call(12), String.prototype.isWellFormed.call(['\ud800'])); S('a\ud800b'.toWellFormed(), 'ab'.toWellFormed(), ''.toWellFormed(), 'é日'.toWellFormed(), '\ud83d\ude00'.toWellFormed(), '\ude00\ud83d'.toWellFormed(), '\ud83d'.toWellFormed(), '\ud83d\ud83d\ude00'.toWellFormed(), '\ud83d\ude00\ude00x'.toWellFormed(), '\ufffd'.toWellFormed(), String.prototype.toWellFormed.call(12));"#,
+    r#"var p = String.prototype; var names = ['anchor', 'big', 'blink', 'bold', 'fontcolor', 'fontsize', 'fixed', 'isWellFormed', 'italics', 'link', 'small', 'strike', 'sub', 'sup', 'toWellFormed', 'toLowerCase', 'toUpperCase'], r = []; for (var i = 0; i < names.length; i++) { r.push(names[i] + ':' + T(function () { return p[names[i]].call(null); }) + ',' + T(function () { return p[names[i]].call(undefined); }) + ',' + T(function () { return p[names[i]].call(Symbol('t')); }) + ',' + T(function () { return p[names[i]].call(Object.create(null)); }) + ',' + T(function () { return p[names[i]].call(-12.5); })); } print(r.join(' '));"#,
 ];
 
 /// Looking for a string in another.
@@ -122,6 +127,9 @@ const STRING_ORDER: &[&str] = &[
     r#"var p = String.prototype; function bad(n) { return {toString: function () { log.push(n); throw n; }, valueOf: function () { log.push(n); throw n; }}; } var names = ['at', 'charAt', 'charCodeAt', 'codePointAt', 'concat', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'padEnd', 'padStart', 'repeat', 'replace', 'replaceAll', 'slice', 'split', 'startsWith', 'substr', 'substring']; for (var i = 0; i < names.length; i++) { var f = p[names[i]], r = []; log = []; r.push(T(function () { return f.call(null, bad('a'), bad('b')); }), T(function () { return f.call(bad('t'), bad('a'), bad('b')); }), T(function () { return f.call('abc', bad('a'), bad('b')); }), T(function () { return f.call('abc', 1, bad('b')); }), T(function () { return f.call(Symbol(), bad('a'), bad('b')); })); print(names[i], r.join(' '), '/', log.join(' ')); }"#,
     r#"function R(m) { return {get [Symbol.match]() { log.push('match'); return m; }, get [Symbol.replace]() { log.push('replace'); }, get [Symbol.split]() { log.push('split'); }, get [Symbol.search]() { log.push('search'); return function () { return 'searched'; }; }, get [Symbol.matchAll]() { log.push('matchAll'); return function () { return 'all'; }; }, get flags() { log.push('flags'); return 'g'; }, toString: function () { log.push('a.s'); return 'c'; }}; } var p = String.prototype, t = L('this', 'abc'), names = ['includes', 'startsWith', 'endsWith', 'indexOf', 'replace', 'replaceAll', 'split', 'search', 'matchAll']; for (var i = 0; i < names.length; i++) for (var j = 0; j < 2; j++) { log = []; var r = T(function () { return p[names[i]].call(t, R(j === 1), L('b', 1)); }); print(names[i], j, r, log.join(' ')); }"#,
     r#"function N(v) { return {[Symbol.toPrimitive]: function (h) { log.push(h); return v; }}; } var p = String.prototype; p.slice.call(N('abc'), N(1), N(2)); p.indexOf.call(N('abc'), N('b'), N(0)); p.padEnd.call(N('abc'), N(5), N('x')); p.split.call(N('abc'), N('b'), N(2)); p.replace.call(N('abc'), N('b'), N('x')); String(N('x')); new String(N('x')); String.fromCharCode(N(65)); String.fromCodePoint(N(65)); p.at.call(N('abc'), N(1)); p.concat.call(N('a'), N('b')); p.repeat.call(N('a'), N(1)); print(log.join(' '));"#,
+    r#"var p = String.prototype, t = L('this', 'abcdef'); function O(f) { log = []; var r = T(f); print(r, log.join(' ')); } O(function () { return p.anchor.call(t, L('a', 1), L('b', 1)); }); O(function () { return p.big.call(t, L('a', 1)); }); O(function () { return p.toUpperCase.call(t, L('a', 1)); });"#,
+    r#"var p = String.prototype; function bad(n) { return {toString: function () { log.push(n); throw n; }, valueOf: function () { log.push(n); throw n; }}; } var names = ['anchor', 'fontsize', 'localeCompare', 'normalize']; for (var i = 0; i < names.length; i++) { var f = p[names[i]], r = []; log = []; r.push(T(function () { return f.call(null, bad('a'), bad('b')); }), T(function () { return f.call(bad('t'), bad('a'), bad('b')); }), T(function () { return f.call('abc', bad('a'), bad('b')); }), i === 2 ? 'stops' : T(function () { return f.call('abc', 1, bad('b')); }), T(function () { return f.call(Symbol(), bad('a'), bad('b')); })); print(names[i], r.join(' '), '/', log.join(' ')); }"#,
+    r#"function N(v) { return {[Symbol.toPrimitive]: function (h) { log.push(h); return v; }}; } var p = String.prototype; p.link.call(N('a'), N('b')); p.toUpperCase.call(N('a')); p.localeCompare.call(N('1'), N('2')); p.normalize.call(N('a'), N('NFC')); p[Symbol.iterator].call(N('a')); print(log.join(' '));"#,
 ];
 
 /// What the errors say, where nothing of the program is quoted in it.
@@ -133,6 +141,8 @@ const STRING_ERRORS: &[&str] = &[
     r#"E(function () { return 'a'.repeat([-1]); }); E(function () { return 'a'.repeat({valueOf: function () { return -1; }}); }); E(function () { return 'a'.repeat(' -1 '); }); E(function () { return 'a'.repeat(-1e21); }); var vs = [5, -0, 1.5, 'f', '', true, {}, [], Symbol('d')], ks = ['replace', 'split', 'matchAll'], qs = [5, 1.5, 'f', '', false, {}, [1]], ls = ['match', 'search']; for (var i = 0; i < 9; i++) for (var j = 0; j < 3; j++) { var o = {flags: 'g'}; o[Symbol[ks[j]]] = vs[i]; E(function () { return 'a'[ks[j]](o, 1); }); } for (i = 0; i < 7; i++) for (j = 0; j < 2; j++) { o = {}; o[Symbol[ls[j]]] = qs[i]; E(function () { return 'a'[ls[j]](o); }); } E(function () { return 'a'.replaceAll({[Symbol.replace]: 5}, 1); });"#,
     // One of the two texts has at most 100 units of a string.
     r#"var ns = [100, 101, 3000]; for (var i = 0; i < 3; i++) { var v = 'y'.repeat(ns[i]), s = {[Symbol.split]: v}, r = {[Symbol.replace]: v}; E(function () { return 'x'.split(s); }); E(function () { return 'x'.replace(r, ''); }); E(function () { return 'x'.replaceAll(r, ''); }); } E(function () { return 'x'.split({[Symbol.split]: 'é日'.repeat(60)}); });"#,
+    r#"var p = String.prototype, names = ['anchor', 'big', 'blink', 'bold', 'fontcolor', 'fontsize', 'fixed', 'isWellFormed', 'italics', 'link', 'localeCompare', 'normalize', 'small', 'strike', 'sub', 'sup', 'toWellFormed', 'toLocaleLowerCase', 'toLocaleUpperCase', 'toLowerCase', 'toUpperCase']; for (var i = 0; i < names.length; i++) { E(function () { return p[names[i]].call(null); }); E(function () { return p[names[i]].call(undefined, 'x'); }); }"#,
+    r#"var next = 'a'[Symbol.iterator]().next, rs = [undefined, null, 5, 'x', true, {}, []]; for (i = 0; i < 7; i++) E(function () { return next.call(rs[i]); }); E(function () { return String.prototype[Symbol.iterator].call(null); }); E(function () { return 'a'.normalize('nfc'); }); E(function () { return 'a'.normalize(null); });"#,
 ];
 
 /// Long texts: what is too long, and work that must not grow with the square of the length. Nothing here is itself
@@ -147,9 +157,45 @@ const STRING_LARGE: &[&str] = &[
     r#"var sp = ' '.repeat(50000); print((sp + 'x' + sp).trim().length, (sp + 'x' + sp).trimStart().length, (sp + 'x' + sp).trimEnd().length, sp.trim().length, ('x' + sp + 'x').trim().length); var d = '\ud83d\ude00'.repeat(20000); print(d.codePointAt(39998), d.split('\ude00').length); var many = []; for (var i = 0; i < 3000; i++) many.push('part' + i); print(''.concat.apply('', many).length, many.join('').length);"#,
     // What is too long is so before the next argument is looked at.
     r#"var M = 'k'.repeat(1048576), ms = []; for (var i = 0; i < 510; i++) ms.push(M); print(M.concat.apply(M, ['a', L('x', 'b')]).length, log.join(' ')); log = []; ms.push(L('y', M), L('z', ''), {toString: function () { throw new TypeError('mine'); }}); E(function () { return M.concat.apply(M, ms); }); print(log.join(' '));"#,
+    r#"var d = '\ud83d\ude00'.repeat(20000), big = 'ab'.repeat(5000); print(d.isWellFormed(), (d + '\ud83d').isWellFormed(), (d + '\ud83d').toWellFormed().charCodeAt(40000), d.toWellFormed() === d, big.toUpperCase().charAt(9999), big.toUpperCase().toLowerCase() === big);"#,
 ];
 
-/// What needs `RegExp`, a locale's rules or Unicode's data, and the methods that are not built yet.
+/// The functions that put a string in a tag.
+const STRING_HTML: &[&str] = &[
+    r#"var fs = ['anchor', 'big', 'blink', 'bold', 'fixed', 'fontcolor', 'fontsize', 'italics', 'link', 'small', 'strike', 'sub', 'sup'], vs = ['v', '"', 'a"b"c', "'<&>", '&quot;', undefined, null, 5, '', 'é日', '\ud83d', [1, 2]]; for (var i = 0; i < fs.length; i++) { var f = String.prototype[fs[i]]; S('text'[fs[i]](), ''[fs[i]]('x'), '<"&'[fs[i]]('x', 'y'), f.call(12, 1)); if (f.length) for (var j = 0; j < vs.length; j++) S('t'[fs[i]](vs[j])); print(f.length, T(function () { return f.call(null); }), T(function () { return 'a'[fs[i]](Symbol()); }), T(function () { return f.call(Symbol()); })); }"#,
+];
+
+/// Changing case, which is the same everywhere but for a locale's own rules.
+const STRING_CASE: &[&str] = &[
+    r#"S('Hello World 123'.toLowerCase(), 'Hello World 123'.toUpperCase(), ''.toUpperCase(), ''.toLowerCase(), 'àéîõüÿ'.toUpperCase(), 'ÀÉÎÕÜŸ'.toLowerCase(), 'ß'.toUpperCase(), 'straße'.toUpperCase(), 'ẞ'.toLowerCase(), 'µ'.toUpperCase(), '×÷'.toUpperCase(), '×÷'.toLowerCase(), 'ı'.toUpperCase(), 'İ'.toLowerCase(), 'Iİ'.toLowerCase(), 'i'.toUpperCase(), 'ŉ'.toUpperCase(), 'ǰ'.toUpperCase(), 'ΐ'.toUpperCase(), 'ﬁﬂﬀﬃﬄﬅﬆ'.toUpperCase(), 'ǆǅǄ'.toUpperCase(), 'ǆǅǄ'.toLowerCase(), 'K'.toLowerCase(), 'Å'.toLowerCase(), 'Ω'.toLowerCase(), 'ᾳ'.toUpperCase(), 'ᾼ'.toLowerCase(), 'ᾼ'.toUpperCase(), 'ᾷ'.toUpperCase(), 'ა'.toUpperCase(), 'Ა'.toLowerCase(), 'Ⴀ'.toLowerCase(), 'ꭰ'.toUpperCase(), 'Ꭰ'.toLowerCase(), 'ᏸ'.toUpperCase());"#,
+    r#"S('\ud801\udc00'.toLowerCase(), '\ud801\udc28'.toUpperCase(), '\ud801'.toLowerCase(), '\udc00\ud801'.toLowerCase(), 'a\ud800b'.toUpperCase(), 'A\udc00B'.toLowerCase(), '\ud83d\ude00a'.toUpperCase(), '\ud83aé'.toUpperCase(), '\ud83a\udd22'.toUpperCase(), '\ud83a\udd00'.toLowerCase(), 'ab\ud83d'.toUpperCase(), 'ß\ud800ß'.toUpperCase());"#,
+    // A capital sigma at the end of a word, and what is a word.
+    r#"var w = ['Σ', 'ΑΣ', 'ΣΑ', 'ΑΣΑ', 'ΑΣ ', ' Σ', 'ΑΣ Α', 'Α ΣΑ', 'ΑΣΣ', 'ΣΣ', 'ΟΔΥΣΣΕΎΣ ΟΔΟΣ', 'AΣ', 'aΣb', 'aΣ1', '1Σ', "ΑΣ'", "ΑΣ'Α", 'ΑΣ.Α', 'ΑΣ.', 'Α.Σ', 'Α:Σ', '.Σ', 'ΑΣ-Α', 'Α\u0301Σ', 'ΑΣ\u0301', 'ΑΣ\u0301Α', '\u0301Σ', 'Α\u00adΣ', 'ΑΣ\u00adΑ', 'Α\u200dΣ', '日Σ', 'ΑΣ日', 'ʰΣ', 'ΑʰΣ', 'ªΣ', 'ΑΣª', 'Σς', 'ςΣ', 'Α\ud800Σ', 'ΑΣ\ud800', 'ΑΣ\ud800Α', '\ud801\udc00Σ', 'ΑΣ\ud801\udc00', 'Α\ud83d\ude00Σ', '\ud834\udd67Σ', 'Α\ud834\udd67Σ', 'ΑΣ\ud834\udd67Α', 'ǅΣ', 'ⅠΣ', 'ⓐΣ', 'ΑΣⓐ', 'ʔΣ', 'ʕΣ', 'ΑΣʕ', 'ΑΣʔ']; for (var i = 0; i < w.length; i++) S(w[i], w[i].toLowerCase());"#,
+    r#"var a = 'a'.repeat(3000), m = a + 'Σ' + '\u0301'.repeat(500); S(m.toLowerCase().charCodeAt(3000), (m + 'a').toLowerCase().charCodeAt(3000), ('\u0301'.repeat(300) + 'Σ').toLowerCase().charCodeAt(300), ('Σ'.repeat(200)).toLowerCase().charCodeAt(199), ('Σ'.repeat(200)).toLowerCase().charCodeAt(198), ('a' + '.Σ'.repeat(100)).toLowerCase().charCodeAt(200), ('a' + '.Σ'.repeat(100)).toLowerCase().charCodeAt(198));"#,
+    r#"var a = 'abcdefghijklmnopqrstuvwxyz', A = a.toUpperCase(); print(A, A.toLowerCase() === a); var r = []; for (var n = 0; n < 40; n++) { var s = (a + a).slice(0, n); r.push((s + 'É').toLowerCase().length, (s.toUpperCase() + 'é').toUpperCase().slice(-2), (s + 'ß').toUpperCase().length, (s + 'ÿ').toUpperCase().charCodeAt(n), (s + '日').toUpperCase().slice(-2)); } print(r.join(' ')); S('@[`{'.toLowerCase(), '@[`{'.toUpperCase(), 'AZ'.toLowerCase(), 'az'.toUpperCase(), '\u0000\u007f\u0080'.toUpperCase(), new String('Ab').toUpperCase(), String.prototype.toLowerCase.call(['A', 'B']));"#,
+    // Every code point, in runs: what the lengths and the units of the results add up to.
+    r#"var from = [0, 0x100, 0x200, 0x300, 0x400, 0x500, 0x1000, 0x1300, 0x1c00, 0x1d00, 0x1e00, 0x1f00, 0x2000, 0x2100, 0x2400, 0x2c00, 0x2d00, 0xa600, 0xa700, 0xab00, 0xfb00, 0xff00, 0x10400, 0x10500, 0x10c00, 0x10d00, 0x11800, 0x16e00, 0x1e900]; for (var i = 0; i < from.length; i++) { var a = []; for (var c = from[i]; c < from[i] + 256; c++) a.push(c); var s = String.fromCodePoint.apply(null, a), u = s.toUpperCase(), l = s.toLowerCase(), x = 0, y = 0; for (var k = 0; k < u.length; k++) x = (x * 31 + u.charCodeAt(k)) % 1000000007; for (k = 0; k < l.length; k++) y = (y * 31 + l.charCodeAt(k)) % 1000000007; print(from[i], u.length, x, l.length, y); }"#,
+    // The letters of Unicode 17.
+    r#"var c = [0xa7ce, 0xa7d2, 0xa7d4]; for (var i = 0; i < 3; i++) S(String.fromCharCode(c[i]).toLowerCase(), String.fromCharCode(c[i] + 1).toUpperCase(), String.fromCharCode(c[i]).toUpperCase(), String.fromCharCode(c[i] + 1).toLowerCase(), ('a' + String.fromCharCode(c[i])).toLowerCase()); for (c = 0x16ea0; c < 0x16eba; c++) S(c, String.fromCodePoint(c).toLowerCase(), String.fromCodePoint(c + 27).toUpperCase(), String.fromCodePoint(c + 27).toLowerCase()); function sigma(c) { var x = String.fromCodePoint(c); return +(('aΣ' + x).toLowerCase().charCodeAt(1) === 0x3c3) + '' + +(('aΣ' + x + 'a').toLowerCase().charCodeAt(1) === 0x3c3) + +((x + 'Σ').toLowerCase().slice(-1) === 'ς') + +(('a' + x + 'Σ').toLowerCase().slice(-1) === 'ς'); } var t = [0x295, 0x294, 0x296, 0x1ace, 0x1acf, 0x1add, 0x1ade, 0x1adf, 0x1ae0, 0x1aeb, 0x1aec, 0xa7ce, 0xa7cf, 0xa7d0, 0xa7d2, 0xa7d3, 0xa7d4, 0xa7d5, 0xa7f0, 0xa7f1, 0xa7f2, 0x10ec4, 0x10ec5, 0x10ec6, 0x10ef9, 0x10efa, 0x10efb, 0x10efc, 0x11b5f, 0x11b60, 0x11b61, 0x11b62, 0x11b64, 0x11b65, 0x11b66, 0x11b67, 0x11dd8, 0x11dd9, 0x11dda, 0x16e9f, 0x16ea0, 0x16eb8, 0x16eb9, 0x16eba, 0x16ebb, 0x16ed3, 0x16ed4, 0x16ff1, 0x16ff2, 0x16ff3, 0x16ff4, 0x1e6e2, 0x1e6e3, 0x1e6e4, 0x1e6e5, 0x1e6e6, 0x1e6e7, 0x1e6ed, 0x1e6ee, 0x1e6ef, 0x1e6f0, 0x1e6f4, 0x1e6f5, 0x1e6f6, 0x1e6fe, 0x1e6ff, 0x1e700], r = []; for (i = 0; i < t.length; i++) r.push(sigma(t[i])); print(r.join(' '));"#,
+    r#"var one = 'ab\u00e9\u00ff', cut = (one + '\u0100').slice(0, 4); print(cut.toUpperCase() === one.toUpperCase(), cut.toLowerCase() === one, cut.toUpperCase().length);"#,
+];
+
+/// Iteration by characters, and what goes through it.
+const STRING_ITERATION: &[&str] = &[
+    r#"var p = String.prototype, d = Object.getOwnPropertyDescriptor(p, Symbol.iterator); print(d.value.name, d.value.length, d.writable, d.enumerable, d.configurable, 'prototype' in d.value); var it = 'a'[Symbol.iterator](), P = Object.getPrototypeOf(it); print(Object.getOwnPropertyNames(it).length, Object.getOwnPropertyNames(P).join(' '), P[Symbol.toStringTag], Object.prototype.toString.call(it), P.next.length, P.next.name, Object.getOwnPropertySymbols(P).length, it[Symbol.iterator]() === it, Object.getPrototypeOf(P) === Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()))); d = Object.getOwnPropertyDescriptor(P, Symbol.toStringTag); print(d.writable, d.enumerable, d.configurable); d = Object.getOwnPropertyDescriptor(P, 'next'); print(d.writable, d.enumerable, d.configurable);"#,
+    r#"var it = 'a\ud83d\ude00\ud83d'[Symbol.iterator](), r; for (var i = 0; i < 6; i++) { r = it.next(); S(r.value, r.done, Object.getOwnPropertyNames(r).join()); } var P = Object.getPrototypeOf(it); print(T(function () { return P.next.call({}); }), T(function () { return P.next.call('a'); }), T(function () { return String.prototype[Symbol.iterator].call(null); }), T(function () { return String.prototype[Symbol.iterator].call(Symbol()); }), String.prototype[Symbol.iterator].call(12).next().value, T(function () { return String.prototype[Symbol.iterator].call({toString: function () { throw 'now'; }}); }));"#,
+    r#"for (var c of 'a\ud83d\ude00\ude00é日') S(c); S([...'h\ud83d\ude00i'], [...''], [...new String('xy')], Math.max(...'1392')); for (var k of new String('pq')) S(k); var s = 'abc'; for (var ch of s) { s = 'changed'; S(ch); }"#,
+    r#"String.prototype[Symbol.iterator] = function () { var n = 0, t = this; return {next: function () { return {value: t.length + n, done: n++ > 1}; }}; }; S([...'abc']); var out = []; for (var x of 'zz') out.push(x); print(out.join());"#,
+];
+
+/// What depends on a locale or on Unicode's data, where neither can change the answer.
+const STRING_LOCALE: &[&str] = &[
+    r#"var d = ['2026-12-24', '2025-01-31', '2026-02-01', '2026-02-01', '1999-12-31', '2026-11-30']; print(d.slice().sort(function (a, b) { return a.localeCompare(b); }).join(' ')); print(d.slice().sort(function (a, b) { return b.localeCompare(a); }).join(' ')); var ps = [['a', 'a'], ['', ''], ['1', '2'], ['2', '1'], ['12:30', '12:29'], ['2026-12-24T10:00:00.000Z', '2026-12-24T09:59:59.999Z'], ['24/12/2026', '25/12/2025'], ['1 000', '2 000'], ['日é', '日é'], ['#1', '#2'], ['00', '01']], r = []; for (var i = 0; i < ps.length; i++) r.push(ps[i][0].localeCompare(ps[i][1])); print(r.join(' '), 'undefined'.localeCompare(), '5'.localeCompare(5), '4'.localeCompare(5), 'a'.localeCompare('a', undefined, undefined), Object.is('a'.localeCompare('a'), 0)); String.prototype.localeCompare.call(L('this', '1'), L('that', '2')); print(log.join(' '), T(function () { return 'a'.localeCompare(Symbol()); }));"#,
+    r#"S('Hello World'.toLocaleLowerCase(), 'HELLO WORLD'.toLocaleUpperCase(), 'abc'.toLocaleUpperCase(undefined), 'abC'.toLocaleLowerCase(), ''.toLocaleLowerCase(), 'xyz-1'.toLocaleUpperCase(), String.prototype.toLocaleLowerCase.call(12), String.prototype.toLocaleUpperCase.call(['a', 'b']));"#,
+    r#"var one = String.fromCharCode.apply(null, Array.apply(null, {length: 256}).map(function (x, i) { return i; })); print(one.length, one.normalize() === one, one.normalize('NFC') === one, one.slice(0, 192).normalize('NFD') === one.slice(0, 192), one.slice(0, 160).normalize('NFKC') === one.slice(0, 160), one.slice(0, 160).normalize('NFKD') === one.slice(0, 160)); S('abc'.normalize(), ''.normalize(), 'é'.normalize(undefined), ''.normalize('NFKD'), 'a'.normalize(['NFD'])); var fs = ['nfc', '', null, 'NFX', 'NFC ', 1, Symbol()], r = []; for (var i = 0; i < fs.length; i++) r.push(T(function () { return 'a'.normalize(fs[i]); }), T(function () { return 'e\u0301'.normalize(fs[i]); })); print(r.join(' ')); String.prototype.normalize.call(L('this', 'a'), L('form', 'NFC')); print(log.join(' '));"#,
+];
+
+/// What needs `RegExp`, a locale's rules or Unicode's data.
 const MUST_STOP: &[&str] = &[
     r#"print('abc'.match('b'));"#,
     r#"print('abc'.match());"#,
@@ -176,14 +222,6 @@ const MUST_STOP: &[&str] = &[
     r#"print('i'.toLocaleUpperCase('tr'));"#,
     r#"print('abc'.replace(/b/, 'x'));"#,
     r#"print(String.raw`a\n`);"#,
-    r#"print('abc'.toUpperCase());"#,
-    r#"print('ABC'.toLowerCase());"#,
-    r#"print('a'.big());"#,
-    r#"print('a'.link('b'));"#,
-    r#"print('a'.isWellFormed());"#,
-    r#"print('a'.toWellFormed());"#,
-    r#"print(typeof 'a'[Symbol.iterator]);"#,
-    r#"print(Object.isFrozen(Object.seal(String.prototype)));"#,
     r#"try { 'x'.split({[Symbol.split]: 'q'.repeat(99) + '\ud83d\ude00'}); } catch (e) { print(e.message.length); }"#,
     // V8 names an array by its string tag, or by its constructor.
     r#"var a = [-1]; a[Symbol.toStringTag] = 'T'; try { 'a'.repeat(a); } catch (e) { print(e.message); }"#,
@@ -235,6 +273,26 @@ fn the_errors_say_what_they_do_in_chrome() {
 #[test]
 fn long_strings_answer_as_in_chrome() {
     as_chrome_unmoved("STRING_LARGE", with_help(STRING_LARGE));
+}
+
+#[test]
+fn the_html_functions_answer_as_in_chrome() {
+    as_chrome("STRING_HTML", with_help(STRING_HTML));
+}
+
+#[test]
+fn changing_case_answers_as_in_chrome() {
+    as_chrome("STRING_CASE", with_help(STRING_CASE));
+}
+
+#[test]
+fn iteration_answers_as_in_chrome() {
+    as_chrome("STRING_ITERATION", with_help(STRING_ITERATION));
+}
+
+#[test]
+fn what_no_locale_changes_answers_as_in_chrome() {
+    as_chrome("STRING_LOCALE", with_help(STRING_LOCALE));
 }
 
 #[test]
