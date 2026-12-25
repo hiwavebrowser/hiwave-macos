@@ -310,6 +310,7 @@ fn known_divergence_a_transition_started_in_a_task_is_not_pending() {
         "#c{width:10px;height:10px;opacity:0;transition:opacity 10s linear}#c.go{opacity:1}",
         "window.got = ''; function state() { var t = cEl.getAnimations()[0]; return t ? t.pending + ' ' + (t.startTime === null) : 'none'; }\
          setTimeout(function () { cEl.classList.add('go'); getComputedStyle(cEl).opacity; var atOnce = state();\
+           for (var end = Date.now() + 20; Date.now() < end;) {}\
            requestAnimationFrame(function () { got = atOnce + ',' + state(); }); }, 30);",
     );
     assert!(pump_until(&mut engine, view, "got !== ''", 20, 20), "the task did not run");
