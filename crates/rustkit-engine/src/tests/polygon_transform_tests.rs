@@ -151,8 +151,8 @@ fn an_inline_svg_path_scrolls_with_its_page() {
 
     let list = engine.views[&view].display_list.as_ref().expect("display list").commands.to_vec();
     assert!(
-        list.iter().any(|c| matches!(c, DisplayCommand::FillPolygon { .. })),
-        "the path is filled as a polygon"
+        list.iter().any(|c| matches!(c, DisplayCommand::FillPath { .. })),
+        "the path is filled as one shape"
     );
 
     let at_top = capture(&mut engine, view, &list, "page-top");

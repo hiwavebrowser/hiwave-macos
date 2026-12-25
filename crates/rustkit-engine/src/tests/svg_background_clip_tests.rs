@@ -48,51 +48,26 @@ fn what_lies_outside_the_box_is_not_emitted() {
     );
 }
 
-#[test]
-fn a_polygon_across_the_edge_is_cut_at_it() {
-    // In the sheet the triangle runs to x = 40, twice the box's width.
-    let commands = lower_icon(r##"<polygon points="0,20 40,20 0,40" fill="#0000ff"/>"##);
-    let points: Vec<(f32, f32)> = commands
-        .iter()
-        .filter_map(|c| match c {
-            DisplayCommand::FillPolygon { points, .. } => Some(points.clone()),
-            _ => None,
-        })
-        .flatten()
-        .collect();
-    assert!(points.len() >= 3, "the part inside the box is painted: {commands:?}");
-    assert!(
-        points
-            .iter()
-            .all(|(x, y)| (100.0..=120.0).contains(x) && (100.0..=120.0).contains(y)),
-        "no point outside the box: {points:?}"
-    );
-    let has = |x: f32, y: f32| points.iter().any(|p| (p.0 - x).abs() < 0.01 && (p.1 - y).abs() < 0.01);
-    assert!(
-        has(100.0, 100.0) && has(120.0, 100.0) && has(120.0, 110.0) && has(100.0, 120.0),
-        "cut along x = 120: {points:?}"
-    );
+/// The commands between the box's own clip: a shape across the edge keeps its outline (its coverage is kept by
+/// outline) and is painted inside a clip to the box.
+fn clipped_shape(commands: &[DisplayCommand]) -> Rect {
+    match &commands[1..commands.len() - 1] {
+        [DisplayCommand::PushClip(clip), DisplayCommand::FillPath { shape, .. }, DisplayCommand::PopClip] => {
+            assert_eq!(*clip, Rect::new(100.0, 100.0, 20.0, 20.0));
+            shape.bounds()
+        }
+        other => panic!("one shape in a clip: {other:?}"),
+    }
 }
 
 #[test]
-fn a_circle_across_the_edge_does_not_paint_past_it() {
+fn a_shape_across_the_edge_is_painted_in_a_clip() {
+    // In the sheet the triangle runs to x = 40, twice the box's width.
+    let triangle = clipped_shape(&lower_icon(r##"<polygon points="0,20 40,20 0,40" fill="#0000ff"/>"##));
+    assert_eq!(triangle, Rect::new(100.0, 100.0, 40.0, 20.0));
     // Centre on the box's right edge: half of it is outside.
-    let commands = lower_icon(r##"<circle cx="20" cy="30" r="8" fill="#0000ff"/>"##);
-    let mut painted = 0;
-    for command in &commands {
-        match command {
-            DisplayCommand::FillPolygon { points, .. } => {
-                painted += 1;
-                assert!(points.iter().all(|(x, _)| *x <= 120.0), "{points:?}");
-            }
-            DisplayCommand::FillCircle { cx, radius, .. } => {
-                painted += 1;
-                assert!(cx + radius <= 120.0, "a whole circle is kept only inside the box");
-            }
-            _ => {}
-        }
-    }
-    assert!(painted > 0, "the half inside the box is painted: {commands:?}");
+    let circle = clipped_shape(&lower_icon(r##"<circle cx="20" cy="30" r="8" fill="#0000ff"/>"##));
+    assert!((circle.x - 112.0).abs() < 0.01 && (circle.width - 16.0).abs() < 0.01, "{circle:?}");
 }
 
 /// The furthest right any command paints, strokes at their full width.
@@ -101,7 +76,8 @@ fn right_edge(commands: &[DisplayCommand]) -> f32 {
     commands
         .iter()
         .map(|command| match command {
-            DisplayCommand::FillPolygon { points, .. } => reach(points, 0.0),
+            // Across the edge it is in a clip (`clipped_shape`).
+            DisplayCommand::FillPath { shape, .. } => (shape.bounds().x + shape.bounds().width).min(120.0),
             DisplayCommand::Polyline { points, width, .. } | DisplayCommand::StrokePolygon { points, width, .. } => {
                 reach(points, width * 0.5)
             }

@@ -645,6 +645,11 @@ pub enum DisplayCommand {
         points: Vec<(f32, f32)>,
         colors: Vec<Color>,
     },
+    /// Fill a vector outline, its edges antialiased as one shape (an SVG fill).
+    FillPath {
+        shape: std::sync::Arc<super::PathShape>,
+        paint: super::PathPaint,
+    },
     /// Stroke a polygon.
     StrokePolygon {
         points: Vec<(f32, f32)>,
@@ -979,6 +984,7 @@ pub fn tint_mask_commands(commands: &mut [DisplayCommand], color: Color) {
                     tint(c);
                 }
             }
+            DisplayCommand::FillPath { paint, .. } => paint.for_each_color(tint),
             _ => {}
         }
     }

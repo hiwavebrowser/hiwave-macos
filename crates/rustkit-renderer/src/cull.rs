@@ -185,6 +185,7 @@ pub(crate) fn paint_bounds(cmd: &DisplayCommand) -> Option<Rect> {
         DisplayCommand::FillPolygon { points, .. } | DisplayCommand::GradientPolygon { points, .. } => {
             points_box(points)?
         }
+        DisplayCommand::FillPath { shape, .. } => shape.bounds(),
         _ => return None,
     };
     let finite = rect.x.is_finite()
@@ -221,7 +222,7 @@ fn points_box(points: &[(f32, f32)]) -> Option<Rect> {
 
 /// What the fast path's paint-order check needs to know about `cmd`
 /// (`Renderer::occludes_batched`). A flush draws the color batch, then
-/// images, then glyphs, then color glyphs, so a command is drawn under
+/// paths, then images, then glyphs, then color glyphs, so a command is drawn under
 /// anything batched before it in a later batch than its own. The probe
 /// gives the first such batch and the rect, before the current transform,
 /// that holds the command's pixels; `None` for the rect means unbounded
@@ -256,11 +257,11 @@ pub(crate) fn order_probe(cmd: &DisplayCommand) -> Option<(Batch, Option<Rect>)>
             if color.a <= 0.0 {
                 return None;
             }
-            (Batch::Image, Some(*rect))
+            (Batch::Path, Some(*rect))
         }
         // A decoration that follows its text is probed when the text comes
         // up, not here (`Renderer::order_flush_needed`).
-        C::TextDecoration { .. } => (Batch::Image, paint_bounds(cmd)),
+        C::TextDecoration { .. } => (Batch::Path, paint_bounds(cmd)),
         C::Text { .. } => (Batch::ColorGlyph, paint_bounds(cmd)),
         C::Image { content_box, .. } => (Batch::Glyph, Some(*content_box)),
         C::BackgroundImage { rect, .. } => (Batch::Glyph, Some(grown(rect, FRINGE))),
@@ -277,7 +278,7 @@ pub(crate) fn order_probe(cmd: &DisplayCommand) -> Option<(Batch, Option<Rect>)>
                 + spread_radius.abs()
                 + 2.0 * blur_radius.abs()
                 + FRINGE;
-            (Batch::Image, Some(grown(rect, reach)))
+            (Batch::Path, Some(grown(rect, reach)))
         }
         C::FocusRing {
             rect,
@@ -285,24 +286,26 @@ pub(crate) fn order_probe(cmd: &DisplayCommand) -> Option<(Batch, Option<Rect>)>
             offset,
             ..
         } => (
-            Batch::Image,
+            Batch::Path,
             Some(grown(rect, width.abs() + offset.abs() + FRINGE)),
         ),
         C::Caret { x, y, height, .. } => (
-            Batch::Image,
+            Batch::Path,
             Some(grown(
                 &Rect::new(*x, *y, 0.0, height.max(0.0)),
                 2.0 + FRINGE,
             )),
         ),
         C::MaskedColor { rect, .. } | C::BackdropFilter { rect, .. } => {
-            (Batch::Image, Some(grown(rect, FRINGE)))
+            (Batch::Path, Some(grown(rect, FRINGE)))
         }
         // Baked (`gradient_bake`) and drawn in the image batch, in list order.
         C::LinearGradient { rect, .. }
         | C::RadialGradient { rect, .. }
         | C::ConicGradient { rect, .. } => (Batch::Glyph, Some(grown(rect, FRINGE))),
-        // The vector shapes keep counting everything batched above them, as
+        C::FillPath { .. } => (Batch::Image, paint_bounds(cmd)),
+        // The vector shapes join the path batch when it holds any (`Renderer::process_command_inner`).
+        // They keep counting everything batched above them, as
         // before they had cull bounds (SCROLL-LAG-2 A1 changes what is
         // culled, not when a frame flushes).
         C::FillRect { .. }
@@ -318,7 +321,7 @@ pub(crate) fn order_probe(cmd: &DisplayCommand) -> Option<(Batch, Option<Rect>)>
         | C::StrokePolygon { .. } => (Batch::Image, None),
         // Borders are bounded; form controls, canvas shapes and gradient
         // text are not.
-        _ => (Batch::Image, paint_bounds(cmd)),
+        _ => (Batch::Path, paint_bounds(cmd)),
     })
 }
 
@@ -555,7 +558,7 @@ mod tests {
         let red = Color::new(255, 0, 0, 1.0);
         let fill = DisplayCommand::SolidColor(red, Rect::new(0.0, 0.0, 10.0, 10.0));
         let probe = order_probe(&fill).map(|(b, r)| (b, r.map(|r| (r.x, r.y, r.width, r.height))));
-        assert_eq!(probe, Some((Batch::Image, Some((0.0, 0.0, 10.0, 10.0)))));
+        assert_eq!(probe, Some((Batch::Path, Some((0.0, 0.0, 10.0, 10.0)))));
         let clear =
             DisplayCommand::SolidColor(Color::new(0, 0, 0, 0.0), Rect::new(0.0, 0.0, 10.0, 10.0));
         assert!(order_probe(&clear).is_none());
