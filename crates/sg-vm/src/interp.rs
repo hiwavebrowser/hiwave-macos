@@ -765,9 +765,6 @@ impl<S: Store> Vm<S> {
                 let n = store.length(get!(o));
                 ok!(store.define_data(&r[usize::from(o)], Key::Index(n), Attrs::DATA, &r[usize::from(a)]));
             }
-            Op::Spread { o, a } => ok!(self.spread(&r[usize::from(o)], &r[usize::from(a)])),
-            Op::CopyProps { o, a } => ok!(self.copy_properties(&r[usize::from(o)], &r[usize::from(a)])),
-            Op::CallList { d, f, this, list } => set!(d, ok!(self.call_list(&r[usize::from(f)], &r[usize::from(this)], &r[usize::from(list)]))),
             Op::PushHole { o } => {
                 let array = get!(o);
                 store.set_length(array, store.length(array) + 1);
@@ -796,8 +793,6 @@ impl<S: Store> Vm<S> {
                 let v = get!(a);
                 set!(d, if v.is_object() { ok!(self.to_primitive(&r[usize::from(a)], Hint::String)) } else { v });
             }
-            Op::GetIterator { d, n, a } => ok!(self.get_iterator(&r[usize::from(a)], &r[usize::from(d)], &r[usize::from(n)])),
-            Op::IteratorClose { i, quiet } => ok!(self.iterator_close(&r[usize::from(i)], quiet != 0)),
             Op::ForInStart { d, a } => set!(d, ok!(self.for_in_start(&r[usize::from(a)]))),
             Op::MapArgument { a, env, index, slot } => {
                 let key = Key::Index(u32::from(index));
@@ -819,7 +814,7 @@ impl<S: Store> Vm<S> {
                     return Err(self.error(ErrorKind::Type, message));
                 }
             }
-            _ => unreachable!("an instruction the loop runs itself"),
+            _ => return self.iteration_op(op, r),
         }
         Ok(())
     }
@@ -1236,7 +1231,8 @@ impl<S: Store> Vm<S> {
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
                     | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }
-                    | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
+                    | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
+                    | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
                     | Op::IteratorClose { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
