@@ -54,6 +54,12 @@ impl ContentWebViewOps for ContentWebView {
         }
     }
 
+    fn new_tab_shown(&self) {
+        match self {
+            ContentWebView::RustKit(v) => v.new_tab_shown(),
+        }
+    }
+
     fn take_keyboard(&self) {
         match self {
             ContentWebView::RustKit(v) => v.grab_keyboard(),

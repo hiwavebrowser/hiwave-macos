@@ -25,6 +25,9 @@ pub trait ContentWebViewOps {
     /// An error line in the page's console from the browser itself (not
     /// run as the page's script). A view without a console drops it.
     fn report_console_error(&self, _message: &str) {}
+    /// WINDOW-CLOSE-NTP: the New Tab page is shown here, which a tab with no history yet keeps as its
+    /// first entry. A view that is not RustKit: nothing.
+    fn new_tab_shown(&self) {}
     /// Route the keyboard to the page (the window's first responder), as a
     /// click on it does. A view that is not RustKit: nothing.
     fn take_keyboard(&self) {}
@@ -67,6 +70,10 @@ impl ContentWebViewOps for super::webview_rustkit::RustKitView {
         super::webview_rustkit::RustKitView::report_console_error(self, message)
     }
 
+    fn new_tab_shown(&self) {
+        super::webview_rustkit::RustKitView::new_tab_shown(self)
+    }
+
     fn take_keyboard(&self) {
         self.grab_keyboard()
     }
@@ -107,6 +114,10 @@ impl ContentWebViewOps for Arc<super::webview_rustkit::RustKitView> {
         super::webview_rustkit::RustKitView::report_console_error(self, message)
     }
 
+    fn new_tab_shown(&self) {
+        super::webview_rustkit::RustKitView::new_tab_shown(self)
+    }
+
     fn take_keyboard(&self) {
         self.grab_keyboard()
     }
@@ -145,6 +156,10 @@ impl ContentWebViewOps for Arc<super::content_webview_enum::ContentWebView> {
 
     fn report_console_error(&self, message: &str) {
         (**self).report_console_error(message)
+    }
+
+    fn new_tab_shown(&self) {
+        (**self).new_tab_shown()
     }
 
     fn take_keyboard(&self) {

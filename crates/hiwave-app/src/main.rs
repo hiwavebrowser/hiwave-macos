@@ -2492,6 +2492,7 @@ pub(crate) fn tab_storage_closed(tab: u64) {
 
 fn load_new_tab(content: &impl ContentWebViewOps) {
     let _ = content.load_html(about_html());
+    content.new_tab_shown();
 }
 
 fn load_about_page(content: &impl ContentWebViewOps) {

@@ -1710,6 +1710,11 @@ impl RustKitView {
             .unwrap_or_default()
     }
 
+    /// WINDOW-CLOSE-NTP: the New Tab page is shown, the first entry of a tab with no history yet.
+    pub fn new_tab_shown(&self) {
+        self.history.borrow_mut().shown.new_tab_shown();
+    }
+
     /// WINDOW-CLOSE: what the page may do with its tab's `window.close()`: `opened_by_page`, and
     /// whether the tab has been on one document only (its history here). Sent when it changes.
     pub fn set_close_rights(&self, opened_by_page: bool) -> rustkit_engine::CloseRights {

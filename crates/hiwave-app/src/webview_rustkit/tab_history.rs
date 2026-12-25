@@ -35,6 +35,8 @@ pub(super) struct TabHistory {
     coming: Option<(u64, Entry, Url)>,
     /// The entries and the current one before [`Self::apply_unseen`].
     before: Option<(Vec<Visit>, usize)>,
+    /// WINDOW-CLOSE-NTP: the tab began on the New Tab page, which Chrome 148 keeps as its first entry.
+    after_new_tab: bool,
 }
 
 impl TabHistory {
@@ -146,9 +148,14 @@ impl TabHistory {
         true
     }
 
+    /// The New Tab page is on screen. As the tab's first page it counts as an entry, as in Chrome 148.
+    pub(super) fn new_tab_shown(&mut self) {
+        self.after_new_tab |= self.entries.is_empty();
+    }
+
     /// How many entries the tab has (WINDOW-CLOSE: one, and its page may close it).
     pub(super) fn len(&self) -> usize {
-        self.entries.len()
+        self.entries.len() + usize::from(self.after_new_tab)
     }
 
     /// The path of every entry, and which one is on screen.
@@ -317,6 +324,19 @@ mod tests {
         assert_eq!(history.load_again(&url("x")), Some(4), "the page on screen");
         assert!(history.broke(&url("z")));
         assert_eq!(history.load_again(&url("z")), Some(5), "the page that broke");
+    }
+
+    #[test]
+    fn the_new_tab_page_counts_as_a_tabs_first_entry_only() {
+        // Chrome 148: New Tab, then an address typed, is 2 entries (window_close_cases.json).
+        let mut history = TabHistory::default();
+        history.new_tab_shown();
+        history.apply(Entry::Add, url("a"));
+        assert_eq!(history.len(), 2);
+        let mut later = visited(&["a"]);
+        later.new_tab_shown();
+        assert_eq!(later.len(), 1, "not shown first, it is not counted here");
+        assert_eq!(visited(&["a"]).len(), 1);
     }
 
     #[test]
