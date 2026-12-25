@@ -60,7 +60,7 @@ fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<Vec<u16>, H
 
 /// How V8 names a value in a message, found without running any of the program's code. `None` where it cannot be told
 /// here: a function of the program is its source text, which the engine does not keep, and an object is named after
-/// its constructor by the name that function was made with, which only a built-in one gives.
+/// its constructor by the name that function was made with, which [`Scope::made_name`] does not always know.
 pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<Vec<u16>>, Halt> {
     let scope = cx.child();
     if scope.kind(value) == Kind::Symbol {
@@ -88,11 +88,16 @@ pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<
     if scope.same(to_string, scope.at(kept::OBJECT_TO_STRING)) {
         let maker = plain(&scope, value, names::CONSTRUCTOR)?;
         if scope.is_callable(maker) {
-            match scope.native_name(maker) {
-                Some(name) if !name.is_empty() => return Ok(Some(units(format!("#<{name}>")))),
-                // The one function of the realm that has no name. Another without one is a bound function.
-                Some(_) if scope.same(maker, scope.at(intrinsic::FUNCTION_PROTO)) => {}
-                _ => return Ok(None),
+            match scope.made_name(maker) {
+                Ok(Some(name)) => {
+                    let mut text = units("#<".to_owned());
+                    text.extend(scope.units(name));
+                    text.push(u16::from(b'>'));
+                    return Ok(Some(text));
+                }
+                Ok(None) => {}
+                Err(Halt::Unsupported(_)) => return Ok(None),
+                Err(halt) => return Err(halt),
             }
         }
     }
@@ -114,6 +119,7 @@ fn class_name(class: Class) -> &'static str {
         Class::Symbol => "Symbol",
         Class::BigInt => "BigInt",
         Class::Arguments => "Arguments",
+        Class::Date => "Date",
         _ => "Object",
     }
 }

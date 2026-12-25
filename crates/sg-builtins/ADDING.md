@@ -61,7 +61,7 @@ starts by asking for its file, its `mod` and `install` lines and its registers.
   interpreter's.
 - **A message that names a value**: `message::complain(cx, before, value, after)`. It finds the text Chrome shows for
   the value without running the program's code. Where that cannot be told yet (a function's source, an object named
-  after a class of the program) the error is thrown without its message, and a program that reads the message stops.
+  after the function of a key that is a number) the error is thrown without its message, and a program that reads the message stops.
 - **`number 5 is not a function`**, the other way Chrome names a value: `message::wrong_value`. Which of the two a
   function uses is measured, not guessed.
 - **A property without running a getter**: `message::nearest` finds it on the object or what it inherits from.

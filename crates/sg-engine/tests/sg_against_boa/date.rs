@@ -22,8 +22,8 @@ const MUST_STOP: &[&str] = &[
     "print(new Date(0).getTimezoneOffset());",
     // Chrome's message quotes the function's source.
     "try { Date.prototype.toString.call(function () {}); } catch (e) { print(e.message); }",
-    // Chrome shortens this in the middle of a pair, and an error's text here has no half of one.
-    "var s = 'b'; for (var i = 0; i < 100; i++) s += String.fromCharCode(0xd83d, 0xde00); try { Date.prototype.toString.call(Symbol(s)); } catch (e) { print(e.message); }",
+    // `5` names a function and `[5]` does not, and the parser gives both as one.
+    "var o = {}; Object.defineProperty(o, 'constructor', {value: {5: function () {}}[5]}); try { Date.prototype.toString.call(o); } catch (e) { print(e.message); }",
 ];
 
 /// The objects: names, their order, `length` and `name`, what a `this` of another kind gives, subclasses, the clock.
@@ -79,6 +79,7 @@ const STRINGS: &[&str] = &[
     "var d = new Date(0); d.toISOString = function () { return 'mine'; }; print(d.toJSON()); d = new Date(0); d[Symbol.toPrimitive] = function (h) { print(h); return NaN; }; print(d.toJSON()); class D extends Date { toISOString() { return 'sub'; } } print(new D(0).toJSON(), new D(NaN).toJSON());",
     "function T(f) { try { return f(); } catch (e) { return e.name + ': ' + e.message; } } var on = [Object(1), Object(-0), Object('s'), Object(''), Object(false), Object(Symbol('q')), new String('a b'), Number.prototype, String.prototype, Boolean.prototype]; var plain = Object('t'); plain.toString = Object.prototype.toString; on.push(plain); for (var i = 0; i < on.length; i++) print(i, T(function () { return Date.prototype.toUTCString.call(on[i]); }), T(function () { return new Date(0)[Symbol.toPrimitive](on[i]); })); var j = Date.prototype.toJSON; print(T(function () { return j.call(5); }), T(function () { return j.call('s'); }), T(function () { return j.call(true); }), j.call(Object(NaN)), T(function () { return j.call(Object(1)); })); print(String(new Date(NaN)), String(new Date(0)), new Date(Object('2020')).getTime(), new Date(Object(5)).getTime(), Date.parse(Object('2020-02')), new Date('2020').toString().length, Number(new Date(7)), new Date(0).toISOString().slice(0, 10).split('-').join());",
     r#"function T(f) { try { return f(); } catch (e) { return e.name + ': ' + e.message; } } function R(n, c) { var s = ''; for (var i = 0; i < n; i++) s += c || String.fromCharCode(97 + i % 26); return s; } var on = [R(127), R(128), R(129), R(130), R(400), R(300, '\u4e00'), R(64, '\ud83d\ude00')]; for (var i = 0; i < on.length; i++) print(i, T(function () { return Date.prototype.toUTCString.call(Symbol(on[i])); }), T(function () { return new Date(0)[Symbol.toPrimitive](Symbol(on[i])); }), T(function () { return new Date(0)[Symbol.toPrimitive](on[i]); }));"#,
+    "var s = 'b'; for (var i = 0; i < 100; i++) s += String.fromCharCode(0xd83d, 0xde00); try { Date.prototype.toString.call(Symbol(s)); } catch (e) { var m = e.message, units = []; for (var i = 60; i < m.length; i++) units.push(m.charCodeAt(i).toString(16)); print(m.length, units.join()); } function F() {} try { Date.prototype.toString.call(new F()); } catch (e) { print(e.message); } try { Date.prototype.toString.call(Date.now); } catch (e) { print(e.message); }",
 ];
 
 /// Days, months and years against each other over all of time, by a generator with fixed seeds.

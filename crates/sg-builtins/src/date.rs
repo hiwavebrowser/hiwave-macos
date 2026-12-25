@@ -6,7 +6,9 @@
 mod calendar;
 mod parse;
 
-use crate::{built, constructor, create_from, is_absent, kept, lacking, link, members, Out};
+use crate::iterator::wrong_receiver;
+use crate::message::complain;
+use crate::{built, constructor, create_from, kept, lacking, link, members, Out};
 use calendar::{day_number, is_leap, weekday, year_month_day, DAY};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, Halt, Hint, Key, Kind, Local, Scope, Side, Store};
 
@@ -281,7 +283,7 @@ fn this_time<S: Store>(cx: &Scope<'_, S>, args: &Args) -> Result<f64, Halt> {
 fn this_time_of<S: Store>(cx: &Scope<'_, S>, args: &Args, method: &str) -> Result<f64, Halt> {
     match held(cx, args.this())? {
         Some(time) => Ok(time),
-        None => Err(incompatible(cx, args.this(), &format!("Date.prototype.{method}"))),
+        None => Err(wrong_receiver(cx, args.this(), &format!("Date.prototype.{method}"))),
     }
 }
 
@@ -321,7 +323,7 @@ fn set<'s, const FIRST: usize, const COUNT: usize, const LOCAL: bool, S: Store>(
     let Some(mut time) = held(cx, args.this())? else {
         // The message wants the method's name, which is on the function.
         let name = cx.native_name(args.callee()).unwrap_or_default();
-        return Err(incompatible(cx, args.this(), &format!("Date.prototype.{name}")));
+        return Err(wrong_receiver(cx, args.this(), &format!("Date.prototype.{name}")));
     };
     let mut values = [0.0; COUNT];
     let count = args.len().clamp(1, COUNT);
@@ -478,13 +480,13 @@ fn to_json<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 fn to_primitive<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let (object, hint) = (args.this(), args.get(0));
     if !cx.is_object(object) {
-        return Err(incompatible(cx, object, "Date.prototype [ @@toPrimitive ]"));
+        return Err(wrong_receiver(cx, object, "Date.prototype [ @@toPrimitive ]"));
     }
     let known = if cx.is_string(hint) { String::from_utf16(&cx.units(hint)).unwrap_or_default() } else { String::new() };
     let order = match known.as_str() {
         "number" => [names::VALUE_OF, names::TO_STRING],
         "string" | "default" => [names::TO_STRING, names::VALUE_OF],
-        _ => return Err(message(cx, "Invalid hint: ", hint)),
+        _ => return Err(complain(cx, "Invalid hint: ", hint, "")),
     };
     for name in order {
         let method = cx.get(object, name)?;
@@ -496,103 +498,4 @@ fn to_primitive<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         }
     }
     Err(cx.type_error("Cannot convert object to primitive value"))
-}
-
-// ---- what a message calls a value ----
-
-fn incompatible<S: Store>(cx: &Scope<'_, S>, receiver: Local, method: &str) -> Halt {
-    message(cx, &format!("Method {method} called on incompatible receiver "), receiver)
-}
-
-/// A `TypeError` that ends in what Chrome calls `value`, or what stops the program when that is not known.
-fn message<S: Store>(cx: &Scope<'_, S>, before: &str, value: Local) -> Halt {
-    match called(cx, value) {
-        Ok(name) => cx.type_error(&format!("{before}{name}")),
-        Err(halt) => halt,
-    }
-}
-
-const UNKNOWN: Halt = Halt::Unsupported("what a message calls this object");
-
-/// What Chrome calls a value in a message: found without running any of the program's code.
-fn called<S: Store>(outer: &Scope<'_, S>, value: Local) -> Result<String, Halt> {
-    let cx = outer.child();
-    let plain = |units: Vec<u16>| String::from_utf16(&units).map_err(|_| UNKNOWN);
-    if cx.kind(value) == Kind::Symbol {
-        let description = cx.symbol_description(value)?;
-        let mut text: Vec<u16> = "Symbol(".encode_utf16().collect();
-        if !cx.is_undefined(description) {
-            text.extend(cx.units(description));
-        }
-        text.push(u16::from(b')'));
-        // Of a long one Chrome shows the start and the end.
-        if text.len() > 136 {
-            text.splice(63..text.len() - 57, "...<omitted>...".encode_utf16());
-        }
-        return plain(text);
-    }
-    if !cx.is_object(value) {
-        return plain(cx.to_units(value)?);
-    }
-    if cx.is_callable(value) || cx.class(value) == Class::Global {
-        // A function is its source text, which is not kept.
-        return Err(UNKNOWN);
-    }
-    let to_string = seen(&cx, value, names::TO_STRING)?;
-    let of_errors = seen(&cx, cx.at(intrinsic::ERROR_PROTO), names::TO_STRING)?;
-    let same = |f: Option<Local>| matches!((to_string, f), (Some(own), Some(f)) if cx.same(own, f));
-    if cx.class(value) == Class::Error || same(of_errors) {
-        let mut both = [String::new(), String::new()];
-        for (text, key) in both.iter_mut().zip([names::NAME, names::MESSAGE]) {
-            match seen(&cx, value, key)? {
-                Some(found) if cx.is_string(found) => *text = plain(cx.units(found))?,
-                _ => return Err(UNKNOWN),
-            }
-        }
-        let [name, message] = both;
-        return Ok(if message.is_empty() {
-            name
-        } else if name.is_empty() {
-            message
-        } else {
-            format!("{name}: {message}")
-        });
-    }
-    // An object that has `Object`'s own `toString` goes by its constructor's name.
-    if same(Some(cx.at(kept::OBJECT_TO_STRING))) {
-        if let Some(constructor) = seen(&cx, value, names::CONSTRUCTOR)?.filter(|f| cx.is_callable(*f)) {
-            if let Some(name) = cx.made_name(constructor)? {
-                return Ok(format!("#<{}>", plain(cx.units(name))?));
-            }
-        }
-    }
-    if let Some(tag) = seen(&cx, value, Key::TO_STRING_TAG)?.filter(|tag| cx.is_string(*tag)) {
-        return Ok(format!("[object {}]", plain(cx.units(tag))?));
-    }
-    let tag = match cx.class(value) {
-        Class::Array => "Array",
-        Class::Boolean => "Boolean",
-        Class::Number => "Number",
-        Class::String => "String",
-        Class::Date => "Date",
-        Class::Ordinary => "Object",
-        _ => return Err(UNKNOWN),
-    };
-    Ok(format!("[object {tag}]"))
-}
-
-/// The value of a data property of `object` or of what it inherits from. A property with a getter counts as none; one
-/// that is not built yet stops the program.
-fn seen<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key) -> Result<Option<Local<'s>>, Halt> {
-    let mut at = object;
-    while cx.is_object(at) {
-        if is_absent(cx, at, key)? {
-            return Err(UNKNOWN);
-        }
-        if let Some((attrs, value, _)) = cx.own(at, key)? {
-            return Ok((!attrs.accessor()).then_some(value));
-        }
-        at = cx.proto(at)?;
-    }
-    Ok(None)
 }
