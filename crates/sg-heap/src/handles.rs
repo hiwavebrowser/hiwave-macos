@@ -1,7 +1,8 @@
 //! Scopes and handles: the only way code outside this crate refers to a heap object.
 //!
-//! A raw word can be read out of a handle but never turned back into one unless it is an immediate, so a stale
-//! pointer cannot re-enter the heap from safe code.
+//! A raw word read out of a handle comes back only through [`Scope::checked`] and the other checked methods, which
+//! refuse it unless an object of its sort starts at its address. [`Scope::immediate`] and
+//! [`Scope::store_immediate`] take no pointer at all.
 
 use crate::{header_kind, header_slots, Heap, OutOfMemory, Word};
 use std::marker::PhantomData;

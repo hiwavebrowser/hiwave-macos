@@ -10,7 +10,9 @@ use std::rc::Rc;
 /// Roots the heap does not own.
 pub trait RootSource<W: Word> {
     /// Calls `visit` with every value that must be kept, and stores what it returns in that value's place: a
-    /// collection moves objects. A pointer at no object ends the process. `visit` is all this may call on the heap.
+    /// collection moves objects. `visit` is all this may use of the heap or its scopes: allocating, collecting and
+    /// reading panic. So does `visit` itself for a pointer at no object or one with the wrong tag, and that panic,
+    /// inside the collector, ends the process.
     fn visit(&self, visit: &mut dyn FnMut(W) -> W);
 }
 

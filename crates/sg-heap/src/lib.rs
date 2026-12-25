@@ -1,8 +1,9 @@
 //! sg-heap: the managed heap (SG1, see docs/design/SG1-VALUES-HEAP.md sections 4 to 6 and 8).
 //!
-//! A copying nursery in front of an old space. Objects move, so nothing outside this crate ever holds an
-//! address: callers hold a [`Local`], an index into a stack of root slots that the collector rewrites. The
-//! old space is collected by mark-sweep; objects in it stay where they are.
+//! A copying nursery in front of an old space. Objects move, so callers hold a [`Local`], an index into a stack of
+//! root slots that the collector rewrites. A caller that keeps values of its own, addresses included, hands them
+//! over as a [`RootSource`] and reaches objects through checked methods that take any bits (`raw.rs`). The old
+//! space is collected by mark-sweep; objects in it stay where they are.
 //!
 //! This crate and the executable-memory module are the only places unsafe code is allowed; each use carries a
 //! SAFETY comment and runs under the collector's stress mode.
@@ -252,10 +253,10 @@ impl<W: Word> Heap<W> {
         addr.map_or_else(|| self.old.borrow_mut().alloc(words), Ok)
     }
 
-    /// The header of a live object.
+    /// The header of an object that no collection has freed.
     fn header_of(&self, addr: u64) -> u64 {
-        // SAFETY: `addr` comes from a root slot, or from the collector while it visits live objects, and the
-        // collector keeps every root slot pointing at a live object.
+        // SAFETY: `addr` comes from a handle's root slot, which the collector keeps pointing at a live object; from
+        // the collector while it visits objects; or from `object_at`, which has found an object's start there.
         let header = unsafe { space::read(addr) };
         debug_assert_eq!(header & FORWARDED, 0, "a root slot points at an object that has moved");
         header
@@ -318,7 +319,9 @@ impl<W: Word> Heap<W> {
     fn mark(&self) -> u64 {
         let mut found: Vec<u64> = Vec::new();
         let mut bytes = 0;
-        for root in self.roots.borrow().iter() {
+        // Borrowed for writing although nothing is written: a shared borrow would let `Scope::get` through.
+        let roots = self.roots.borrow_mut();
+        for root in roots.iter() {
             bytes += mark_target(*root, &mut found);
         }
         if let Some(outside) = self.outside.borrow().as_ref() {
@@ -326,6 +329,7 @@ impl<W: Word> Heap<W> {
                 if let Some(object) = value.addr() {
                     let known = self.active.borrow().is_start(object) || self.old.borrow().is_start(object);
                     assert!(known, "an outside root points at no object");
+                    assert_tag(value, object, self.header_of(object));
                     bytes += mark_target(value, &mut found);
                 }
                 value
@@ -376,14 +380,20 @@ impl<W: Word> Heap<W> {
             *root = pass.forward(*root);
         }
         if let Some(outside) = self.outside.borrow().as_ref() {
+            // Held so that every handle method fails on its own borrow while the source has control: a store
+            // made now would be measured against the semispace that is being left, and miss the write barrier.
+            let _handles = self.roots.borrow_mut();
             outside.visit(&mut |value| {
-                if let Some(object) = value.addr() {
-                    // In `to` or the old space: this pass has moved it, or it never moves.
-                    let known =
-                        pass.from.is_start(object) || pass.to.is_start(object) || self.old.borrow().is_start(object);
-                    assert!(known, "an outside root points at no object");
-                }
-                pass.forward(value)
+                let Some(object) = value.addr() else { return value };
+                // In `to` or the old space: this pass has moved it, or it never moves.
+                let known =
+                    pass.from.is_start(object) || pass.to.is_start(object) || self.old.borrow().is_start(object);
+                assert!(known, "an outside root points at no object");
+                let moved = pass.forward(value);
+                // The tag is checked after the move: before it, the old header may be a forwarding word.
+                let new = moved.addr().expect("a pointer stays one");
+                assert_tag(value, object, self.header_of(new));
+                moved
             });
         }
         let mut remembered = self.remembered.take();
@@ -422,10 +432,18 @@ impl<W: Word> Heap<W> {
     }
 }
 
+/// An outside root must carry the tag its object's kind gives, as a value passed to `object_at` must. `address` is
+/// where the value pointed, and `header` is the object's, wherever it is now.
+fn assert_tag<W: Word>(value: W, address: u64, header: u64) {
+    assert!(W::pointer(header_kind(header), address).bits() == value.bits(), "an outside root has the wrong tag");
+}
+
 /// Marks the object `value` points at and adds it to `found`; its bytes, or 0 if there was nothing to do.
 fn mark_target<W: Word>(value: W, found: &mut Vec<u64>) -> u64 {
     let Some(object) = value.addr() else { return 0 };
-    // SAFETY: a pointer in a root or a live object's slot is to a live object, which starts with its header.
+    // SAFETY: a pointer in a handle's slot or a live object's slot is to a live object, which starts with its
+    // header. An outside root may be to a dead object that is not swept yet: it and all it points at are intact
+    // until the sweep, which comes after the marking.
     let header = unsafe { space::read(object) };
     if header & MARKED != 0 {
         return 0;
@@ -465,8 +483,9 @@ impl<W: Word> Scavenge<'_, W> {
         if !self.from.contains(old) {
             return value;
         }
-        // SAFETY: a pointer in a root or a live object's slot is to an object that was live when this scavenge
-        // began, so `old` is its header or the forwarding word this scavenge wrote over it.
+        // SAFETY: a pointer in a handle's slot or a live object's slot is to an object that was live when this
+        // scavenge began, and an outside root has been checked to be at an object's start, a dead one at most,
+        // which is intact until this pass ends. So `old` is its header or the forwarding word written over it.
         let word = unsafe { space::read(old) };
         if word & FORWARDED != 0 {
             let new = word & !FORWARDED;
