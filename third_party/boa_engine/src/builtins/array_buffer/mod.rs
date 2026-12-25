@@ -202,7 +202,7 @@ impl BufferObject {
 pub struct ArrayBuffer {
     /// The `[[ArrayBufferData]]` internal slot.
     #[unsafe_ignore_trace]
-    data: Option<AlignedVec<u8>>,
+    data: Option<ChargedBytes>,
 
     // HIWAVE PATCH (arraybuffer-external-bytes)
     /// Bytes the host owns, in place of `data` (a `WebAssembly.Memory`'s linear memory).
@@ -214,6 +214,39 @@ pub struct ArrayBuffer {
 
     /// The `[[ArrayBufferDetachKey]]` internal slot.
     detach_key: JsValue,
+}
+
+/// HIWAVE PATCH (gc-buffer-bytes): a buffer's bytes with their charge to the collector, in one
+/// value: detaching, transferring or sweeping the buffer cannot part them.
+///
+/// The charge is the longest the buffer has been: a resizable buffer's unused reserve is not in
+/// memory yet, and shrinking it gives no memory back.
+#[derive(Debug, Clone)]
+struct ChargedBytes {
+    bytes: AlignedVec<u8>,
+    charge: boa_gc::ExternalBytes,
+}
+
+impl ChargedBytes {
+    fn new(bytes: AlignedVec<u8>) -> Self {
+        let charge = boa_gc::ExternalBytes::new(bytes.len());
+        Self { bytes, charge }
+    }
+
+    fn resize(&mut self, len: usize) {
+        self.bytes.resize(len, 0);
+        if len > self.charge.bytes() {
+            self.charge = boa_gc::ExternalBytes::new(len);
+        }
+    }
+
+    /// Resized to `len`, with no memory kept beyond it.
+    fn into_exact(self, len: usize) -> Self {
+        let mut bytes = self.bytes;
+        bytes.resize(len, 0);
+        bytes.shrink_to_fit();
+        Self::new(bytes)
+    }
 }
 
 /// Bytes owned by the host, which an `ArrayBuffer` views without owning (HIWAVE PATCH
@@ -264,7 +297,7 @@ impl ArrayBuffer {
 
     pub(crate) fn from_data(data: AlignedVec<u8>, detach_key: JsValue) -> Self {
         Self {
-            data: Some(data),
+            data: Some(ChargedBytes::new(data)),
             external: None,
             max_byte_len: None,
             detach_key,
@@ -274,7 +307,7 @@ impl ArrayBuffer {
     pub(crate) fn len(&self) -> usize {
         match self.live_external() {
             Some(e) => e.len,
-            None => self.data.as_ref().map_or(0, AlignedVec::len),
+            None => self.data.as_ref().map_or(0, |d| d.bytes.len()),
         }
     }
 
@@ -283,7 +316,7 @@ impl ArrayBuffer {
             // SAFETY: `ExternalBytes::new`'s contract: valid for `len` bytes while `live`.
             return Some(unsafe { std::slice::from_raw_parts(e.ptr.as_ptr(), e.len) });
         }
-        self.data.as_deref()
+        self.data.as_ref().map(|d| &*d.bytes)
     }
 
     pub(crate) fn bytes_mut(&mut self) -> Option<&mut [u8]> {
@@ -291,11 +324,7 @@ impl ArrayBuffer {
             // SAFETY: as in `bytes`; the slice lives only as long as this borrow.
             return Some(unsafe { std::slice::from_raw_parts_mut(e.ptr.as_ptr(), e.len) });
         }
-        self.data.as_deref_mut()
-    }
-
-    pub(crate) fn vec_mut(&mut self) -> Option<&mut AlignedVec<u8>> {
-        self.data.as_mut()
+        self.data.as_mut().map(|d| &mut *d.bytes)
     }
 
     /// Sets the maximum byte length of the buffer, returning the previous value if present.
@@ -337,7 +366,7 @@ impl ArrayBuffer {
                 .into());
         };
 
-        let Some(buf) = self.vec_mut() else {
+        let Some(buf) = self.data.as_mut() else {
             return Err(JsNativeError::typ()
                 .with_message("ArrayBuffer.resize: cannot resize a detached buffer")
                 .into());
@@ -351,7 +380,7 @@ impl ArrayBuffer {
                 .into());
         }
 
-        buf.resize(new_byte_length as usize, 0);
+        buf.resize(new_byte_length as usize);
         Ok(())
     }
 
@@ -370,7 +399,7 @@ impl ArrayBuffer {
 
         // An external buffer has no vector to hand back: the host's key detaches it for good.
         self.external = None;
-        Ok(self.data.take())
+        Ok(self.data.take().map(|d| d.bytes))
     }
 
     /// `IsDetachedBuffer ( arrayBuffer )`
@@ -902,12 +931,10 @@ impl ArrayBuffer {
                     .into());
             }
             // Should only truncate without reallocating.
-            bytes.resize(new_len as usize, 0);
+            bytes.resize(new_len as usize);
         } else {
-            bytes.resize(new_len as usize, 0);
-
             // Realloc the vec to fit onto the new exact length.
-            bytes.shrink_to_fit();
+            bytes = bytes.into_exact(new_len as usize);
         }
 
         let prototype = context
@@ -974,7 +1001,7 @@ impl ArrayBuffer {
             Self {
                 // 6. Set obj.[[ArrayBufferData]] to block.
                 // 7. Set obj.[[ArrayBufferByteLength]] to byteLength.
-                data: Some(block),
+                data: Some(ChargedBytes::new(block)),
                 external: None,
                 // 8. If allocatingResizableBuffer is true, then
                 //    c. Set obj.[[ArrayBufferMaxByteLength]] to maxByteLength.

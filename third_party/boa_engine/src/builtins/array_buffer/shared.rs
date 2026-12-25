@@ -27,11 +27,27 @@ use super::{get_max_byte_len, utils::copy_shared_to_shared};
 ///
 /// This struct implements `Send` and `Sync`, meaning it can be shared between threads
 /// running different JS code at the same time.
-#[derive(Debug, Clone, Trace, Finalize, JsData)]
+#[derive(Debug, Trace, Finalize, JsData)]
 pub struct SharedArrayBuffer {
     // Shared buffers cannot be detached.
     #[unsafe_ignore_trace]
     data: Arc<Inner>,
+
+    /// HIWAVE PATCH (gc-buffer-bytes): the block's charge to the collector of the thread whose
+    /// object holds it. Every object on the block charges it whole: any of them can keep it alive.
+    #[unsafe_ignore_trace]
+    charge: boa_gc::ExternalBytes,
+}
+
+impl Clone for SharedArrayBuffer {
+    /// The same block, not charged: a clone is what travels to another thread, and a charge must
+    /// be given back on the thread that made it. The object made from it there charges it.
+    fn clone(&self) -> Self {
+        Self {
+            data: self.data.clone(),
+            charge: boa_gc::ExternalBytes::default(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -63,7 +79,14 @@ impl SharedArrayBuffer {
     pub fn empty() -> Self {
         Self {
             data: Arc::default(),
+            charge: boa_gc::ExternalBytes::default(),
         }
+    }
+
+    /// HIWAVE PATCH (gc-buffer-bytes): this buffer, charged to this thread's collector.
+    pub(crate) fn charged(mut self) -> Self {
+        self.charge = boa_gc::ExternalBytes::new(self.data.buffer.len());
+        self
     }
 
     /// Gets the length of this `SharedArrayBuffer`.
@@ -544,7 +567,9 @@ impl SharedArrayBuffer {
                     buffer: block,
                     current_len,
                 }),
-            },
+                charge: boa_gc::ExternalBytes::default(),
+            }
+            .charged(),
         );
 
         // 11. Return obj.

@@ -96,7 +96,7 @@ boxes' bytes plus the external bytes pass the threshold, and both policies set t
 threshold from that sum. The count is a `Cell` apart from the collector's `RefCell`, so a charge can be
 dropped during a sweep. `heap_threshold()` still reports the boxes' bytes alone. Marked
 `HIWAVE PATCH (gc-external-bytes)`. Charged by boa_engine's code blocks and source text (see
-`third_party/boa_engine/patches/gc-external-bytes.md`).
+`third_party/boa_engine/patches/gc-external-bytes.md`) and its buffers (`gc-buffer-bytes.md` there).
 
 **Tests.** `crates/rustkit-js/tests/eval_unique_bounded.rs`.
 
