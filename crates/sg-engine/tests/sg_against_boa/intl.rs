@@ -56,11 +56,30 @@ const NUMBER_FORMAT_HERE: &[&str] = &[
     "print((1234.5).toLocaleString(), (-0).toLocaleString(), (1e21).toLocaleString(undefined), NaN.toLocaleString([]), (0.12345).toLocaleString({}, {style: 'percent'}), (123456789012345678901n).toLocaleString(), Object(5n).toLocaleString(), new Number(1e6).toLocaleString()); print([1234.5, 1e6, 'x', null, 7n, [1000]].toLocaleString()); print(new Intl.NumberFormat().resolvedOptions().locale, Intl.NumberFormat(5).format(1234), new Intl.NumberFormat(Symbol()).resolvedOptions().locale, new Intl.NumberFormat(undefined, {notation: 'compact'}).format(1234567)); t(() => [1].toLocaleString('e'));",
 ];
 
+/// The plural rules: the form for many numbers, by the options, and how the constructor and the methods behave.
+const PLURAL_RULES: &[&str] = &[
+    "[{}, {type: 'ordinal'}, {type: 'cardinal', notation: 'standard'}, {notation: 'compact'}, {notation: 'compact', type: 'ordinal'}, {notation: 'compact', compactDisplay: 'long'}, {compactDisplay: 'long'}, {maximumFractionDigits: 0}, {maximumFractionDigits: 0, type: 'ordinal'}, {minimumFractionDigits: 1}, {minimumFractionDigits: 2, type: 'ordinal'}, {minimumFractionDigits: 1, notation: 'compact', type: 'ordinal'}, {minimumIntegerDigits: 3}, {maximumSignificantDigits: 1}, {maximumSignificantDigits: 2, type: 'ordinal'}, {minimumSignificantDigits: 2}, {minimumSignificantDigits: 3, type: 'ordinal', notation: 'compact'}, {style: 'percent'}].forEach((o) => { var r = new Intl.PluralRules('en', o); print(JSON.stringify(r.resolvedOptions())); print([0, -0, 1, 1.4, 1.5, 0.6, 2, 3, 4, -1, -1.2, -2, NaN, Infinity, -Infinity, 0.9999, 0.99951, 1.0001, 1.0005, 10, 11, 12, 13, 21, 22, 23, 24, 100, 101, 111, 112, 113, 121, 122, 1000, 1001, 1002, 1011, 21000, 21500, 1e6, 1000001, 999999, 1e21, 1e21 + 2e6, 1e300, 5e-324, '1', '1.0', ' 2 ', '', 'x', true, null, undefined, [3], {}, {valueOf() { return 1; }}].map((x) => r.select(x)[0]).join('')); });",
+    "print(w(Intl, 'PluralRules'), Object.getOwnPropertyNames(Intl.PluralRules).join(' '), w(Intl.PluralRules, 'prototype'), Intl.PluralRules.length, Intl.PluralRules.name); var p = Intl.PluralRules.prototype; print(Object.getOwnPropertyNames(p).join(' '), a(p, Symbol.toStringTag), Object.prototype.toString.call(p)); ['constructor', 'resolvedOptions', 'select'].forEach((k) => print(k, w(p, k), p[k].length, p[k].name)); var r = new Intl.PluralRules('en-US'); print(Object.getOwnPropertyNames(r).length, String(r), r.select(1)); class X extends Intl.PluralRules { constructor() { super('en'); } } print(new X() instanceof X, new X().select(2)); function P() {} P.prototype = {k: 1}; print(Object.getPrototypeOf(Reflect.construct(Intl.PluralRules, ['en'], P)).k); t(() => r.select(5n)); t(() => r.select(Symbol())); t(() => r.select({valueOf() { throw new RangeError('mine'); }}));",
+    "var r = new Intl.PluralRules('en'); [undefined, null, 5, 'x', {}, [1, 2], Object.create(r), Intl.PluralRules.prototype, new Intl.NumberFormat('en')].forEach((v) => { t(() => r.select.call(v, 1)); t(() => r.resolvedOptions.call(v)); }); t(() => Intl.PluralRules('en')); t(() => Intl.PluralRules.call(r, 'xx-')); t(() => new Intl.PluralRules('e')); t(() => new Intl.PluralRules(null)); [null, {type: 'x'}, {type: null}, {notation: 'x'}, {compactDisplay: 'x'}, {localeMatcher: 'x'}, {minimumIntegerDigits: 0}, {minimumFractionDigits: 101}, {maximumFractionDigits: 200}, {minimumFractionDigits: 5, maximumFractionDigits: 2}, {minimumSignificantDigits: 5, maximumSignificantDigits: 3}, {roundingIncrement: 3}, {roundingMode: 'x'}, {roundingPriority: 'x'}, {trailingZeroDisplay: 'x'}].forEach((o) => t(() => new Intl.PluralRules('en', o).select(1)));",
+    "[{}, {type: 'ordinal', notation: 'compact', compactDisplay: 'long'}, {minimumIntegerDigits: 1, minimumFractionDigits: 1, maximumFractionDigits: 2, roundingIncrement: 1, roundingMode: 'halfExpand', roundingPriority: 'auto', trailingZeroDisplay: 'auto'}].forEach((v) => { var log = [], o = {}; ['trailingZeroDisplay', 'roundingPriority', 'roundingMode', 'roundingIncrement', 'maximumSignificantDigits', 'minimumSignificantDigits', 'maximumFractionDigits', 'minimumFractionDigits', 'minimumIntegerDigits', 'compactDisplay', 'notation', 'type', 'localeMatcher'].forEach((k) => Object.defineProperty(o, k, {get() { log.push(k); return k in v ? {valueOf() { log.push('= ' + k); return v[k]; }, toString() { log.push('= ' + k); return v[k]; }} : undefined; }})); new Intl.PluralRules('en', o); print(log.join(' ')); }); var log = [], F = function () {}.bind(); Object.defineProperty(F, 'prototype', {get() { log.push('prototype'); return null; }}); Reflect.construct(Intl.PluralRules, [{get length() { log.push('length'); return 1; }, get 0() { log.push('0'); return 'en'; }}, {get type() { log.push('type'); }}], F); print(log.join(' '));",
+];
+
+/// Random numbers and digits: 1, 2 and 3 with something before or after them, often a zero or a nine.
+const PLURAL_RULES_MANY: &str = "var seed = SEED; function rnd(n) { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; }
+function pick(o, k, v) { if (!rnd(3)) o[k] = v; }
+for (var i = 0; i < 100; i++) { var o = {}, a = rnd(4), b = rnd(3), c = 1 + rnd(4), d = rnd(3); pick(o, 'minimumFractionDigits', a); pick(o, 'maximumFractionDigits', a + b); if (!('minimumFractionDigits' in o) && !('maximumFractionDigits' in o)) { pick(o, 'minimumSignificantDigits', c); pick(o, 'maximumSignificantDigits', c + d); }
+pick(o, 'type', 'ordinal'); pick(o, 'notation', 'compact');
+var p = new Intl.PluralRules('en', o), r = []; for (var j = 0; j < 12; j++) { var x = +((rnd(5) ? '' : '-') + (rnd(2) ? '' : rnd(2000)) + rnd(4) + (rnd(3) ? '' : '.' + ['0', '9', '5', '4'][rnd(4)].repeat(rnd(5)) + rnd(10)) + (rnd(5) ? '' : 'e' + rnd(15))); r.push(x + ' ' + p.select(x)); } print(JSON.stringify(o), r.join(' | ')); }";
+
 /// What is not built.
 const MUST_STOP: &[&str] = &[
     "print(typeof Intl.DateTimeFormat);",
     "print(typeof Intl.NumberFormat.supportedLocalesOf);",
     "print(typeof Intl.NumberFormat.prototype.formatRange);",
+    "print(typeof Intl.PluralRules.supportedLocalesOf);",
+    "print(typeof Intl.PluralRules.prototype.selectRange);",
+    "new Intl.PluralRules('de');",
+    "new Intl.PluralRules('en', {notation: 'scientific'});",
     "print(new Intl.NumberFormat().format(5));",
     "print((5).toLocaleString('de'));",
     "print((5).toLocaleString('en-GB'));",
@@ -95,6 +114,15 @@ fn what_a_number_format_takes_for_a_number_is_as_in_chrome() {
 #[test]
 fn a_number_format_is_made_as_in_chrome() {
     as_chrome("NUMBER_FORMAT_SHAPE", showing(NUMBER_FORMAT_SHAPE));
+}
+
+#[test]
+fn plural_forms_are_as_in_chrome() {
+    as_chrome("PLURAL_RULES", showing(PLURAL_RULES));
+    as_chrome_unmoved(
+        "PLURAL_RULES_MANY",
+        (1..=4).map(|seed| PLURAL_RULES_MANY.replace("SEED", &seed.to_string())).collect(),
+    );
 }
 
 #[test]
