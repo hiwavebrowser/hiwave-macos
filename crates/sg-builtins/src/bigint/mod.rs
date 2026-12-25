@@ -15,10 +15,18 @@
 //!
 //! The recorded answers in `chrome148.txt` are written by `chrome148.mjs`, which says how to run it.
 
+mod bits;
+mod div;
 mod limbs;
+mod mul;
+mod number;
 #[cfg(test)]
 mod tests;
+mod text;
 
+pub use bits::{as_int_n, as_uint_n, bit_and, bit_not, bit_or, bit_xor, shl, shr};
+pub use number::{cmp_f64, from_f64, to_f64};
+pub use text::{parse, parse_literal, to_string};
 
 use std::cmp::Ordering;
 
@@ -229,95 +237,147 @@ impl PartialEq for BigInt {
 
 impl Eq for BigInt {}
 
-// Not built yet.
-pub fn add(_x: Ref, _y: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
+/// `x + y`. As in Chrome, two values of one sign are too big together when the longer one has [`MAX_LIMBS`] already,
+/// whether or not there is a carry; only zero can be added to it.
+pub fn add(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
+    sum(x, y, false, meter)
 }
 
-pub fn sub(_x: Ref, _y: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
+/// `x - y`, with the limit of [`add`].
+pub fn sub(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
+    sum(x, y.with_sign(!y.negative), false, meter)
 }
 
-pub fn mul(_x: Ref, _y: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
+/// `x++`. Unlike `x + 1n` this is refused only when the result itself does not fit.
+pub fn inc(x: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
+    sum(x, Ref::new(false, &[1]), true, meter)
 }
 
-pub fn div(_x: Ref, _y: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
+/// `x--`, with the limit of [`inc`].
+pub fn dec(x: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
+    sum(x, Ref::new(true, &[1]), true, meter)
 }
 
-pub fn rem(_x: Ref, _y: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
+/// `-x`
+pub fn neg(x: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
+    x.with_sign(!x.negative).copy(meter)
 }
 
-pub fn pow(_x: Ref, _y: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
+/// `exact`: the limit is on the result, and not on the operands' length.
+fn sum(x: Ref, y: Ref, exact: bool, meter: &mut Meter) -> Result<BigInt, Error> {
+    if let (Some(a), Some(b)) = (x.small_signed(), y.small_signed()) {
+        return Ok(BigInt::from_i128(a + b));
+    }
+    if y.is_zero() {
+        return x.copy(meter);
+    }
+    if x.is_zero() {
+        return y.copy(meter);
+    }
+    let (long, short) = if limbs::cmp(x.limbs, y.limbs).is_lt() { (y, x) } else { (x, y) };
+    let len = long.limbs.len();
+    if x.negative != y.negative {
+        charge(meter, len)?;
+        let mut out = long.limbs.to_vec();
+        limbs::sub(&mut out, short.limbs);
+        return Ok(BigInt::from_vec(long.negative, out));
+    }
+    if !exact && len >= MAX_LIMBS {
+        return Err(Error::TooBig);
+    }
+    charge(meter, len)?;
+    let mut out = Vec::with_capacity(len + 1);
+    out.extend_from_slice(long.limbs);
+    if limbs::add(&mut out, short.limbs) {
+        if len >= MAX_LIMBS {
+            return Err(Error::TooBig);
+        }
+        out.push(1);
+    }
+    Ok(BigInt::from_vec(x.negative, out))
 }
 
-pub fn bit_and(_x: Ref, _y: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
+/// `x * y`. As in Chrome, the product is too big when the operands have more than [`MAX_LIMBS`] together, even where
+/// it would fit, as in `x * 1n` for the longest `x`.
+pub fn mul(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
+    let negative = x.negative != y.negative;
+    if let (Some(a), Some(b)) = (x.small(), y.small()) {
+        return Ok(BigInt::from_u128(negative, u128::from(a) * u128::from(b)));
+    }
+    if x.is_zero() || y.is_zero() {
+        return Ok(BigInt::ZERO);
+    }
+    if x.limbs.len() + y.limbs.len() > MAX_LIMBS {
+        return Err(Error::TooBig);
+    }
+    Ok(BigInt::from_vec(negative, mul::mul(x.limbs, y.limbs, meter)?))
 }
 
-pub fn bit_or(_x: Ref, _y: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
+/// `x / y`, rounded towards zero.
+pub fn div(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
+    let negative = x.negative != y.negative;
+    if let (Some(a), Some(b)) = (x.small(), y.small()) {
+        let quotient = a.checked_div(b).ok_or(Error::DivisionByZero)?;
+        return Ok(BigInt::from_u128(negative, u128::from(quotient)));
+    }
+    if y.is_zero() {
+        return Err(Error::DivisionByZero);
+    }
+    if limbs::cmp(x.limbs, y.limbs).is_lt() {
+        return Ok(BigInt::ZERO);
+    }
+    Ok(BigInt::from_vec(negative, div::div_rem(x.limbs, y.limbs, meter)?.0))
 }
 
-pub fn bit_xor(_x: Ref, _y: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
+/// `x % y`; the sign is that of `x`.
+pub fn rem(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
+    if let (Some(a), Some(b)) = (x.small(), y.small()) {
+        let rest = a.checked_rem(b).ok_or(Error::DivisionByZero)?;
+        return Ok(BigInt::from_u128(x.negative, u128::from(rest)));
+    }
+    if y.is_zero() {
+        return Err(Error::DivisionByZero);
+    }
+    if limbs::cmp(x.limbs, y.limbs).is_lt() {
+        return x.copy(meter);
+    }
+    Ok(BigInt::from_vec(x.negative, div::div_rem(x.limbs, y.limbs, meter)?.1))
 }
 
-pub fn shl(_x: Ref, _y: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
-}
-
-pub fn shr(_x: Ref, _y: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
-}
-
-pub fn neg(_x: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
-}
-
-pub fn inc(_x: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
-}
-
-pub fn dec(_x: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
-}
-
-pub fn bit_not(_x: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
-}
-
-pub fn as_uint_n(_bits: u64, _x: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
-}
-
-pub fn as_int_n(_bits: u64, _x: Ref, _meter: &mut Meter) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
-}
-
-pub fn parse<T: Copy + Into<u32>>(_text: &[T], _meter: &mut Meter) -> Result<Option<BigInt>, Error> {
-    Err(Error::Stopped)
-}
-
-pub fn parse_literal<T: Copy + Into<u32>>(_text: &[T], _meter: &mut Meter) -> Result<Option<BigInt>, Error> {
-    Err(Error::Stopped)
-}
-
-pub fn to_string(_x: Ref, _radix: u32, _meter: &mut Meter) -> Result<String, Error> {
-    Err(Error::Stopped)
-}
-
-pub fn from_f64(_d: f64) -> Result<BigInt, Error> {
-    Err(Error::Stopped)
-}
-
-pub fn to_f64(_x: Ref) -> f64 {
-    0.0
-}
-
-pub fn cmp_f64(_x: Ref, _d: f64) -> Option<Ordering> {
-    None
+/// `x ** y`. The products on the way have the limit of [`mul`], in the order Chrome makes them (the squares of `x`
+/// from the lowest bit of `y` up), so `16n ** ((1n << 28n) - 17n)` is refused, though it would fit.
+pub fn pow(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
+    if y.negative {
+        return Err(Error::NegativeExponent);
+    }
+    let odd = y.limbs.first().is_some_and(|low| low & 1 == 1);
+    if y.is_zero() || x.limbs == [1] {
+        return Ok(BigInt::from_u128(x.negative && odd, 1));
+    }
+    if x.is_zero() {
+        return Ok(BigInt::ZERO);
+    }
+    // |x| is 2 or more, so the result has more than `y` bits, and at least `y` times one less than those of `x`.
+    let mut left = y.small().filter(|&n| n < MAX_BITS).ok_or(Error::TooBig)?;
+    if left.saturating_mul(x.bit_length() - 1) >= MAX_BITS {
+        return Err(Error::TooBig);
+    }
+    if x.limbs == [2] {
+        return bits::shift_left(Ref::new(x.negative && odd, &[1]), left, meter);
+    }
+    let mut square = x.copy(meter)?;
+    let mut out: Option<BigInt> = None;
+    loop {
+        if left & 1 == 1 {
+            out = Some(match &out {
+                None => square.clone(),
+                Some(so_far) => mul(so_far.as_ref(), square.as_ref(), meter)?,
+            });
+        }
+        left >>= 1;
+        if left == 0 {
+            return Ok(out.unwrap_or(square));
+        }
+        square = mul(square.as_ref(), square.as_ref(), meter)?;
+    }
 }
