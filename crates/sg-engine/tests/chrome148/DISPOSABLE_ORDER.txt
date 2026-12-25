@@ -10,6 +10,17 @@ RangeError: g |
 false
 ok undefined | 
 # ok
+==== sg-case 2b0467bfbe436fab
+ok undefined | 
+true false
+ok undefined | a true 0
+ok undefined | 
+ok undefined | b true 0
+true
+ok undefined | 
+ReferenceError: Cannot call DisposableStack.prototype.move on an already-disposed DisposableStack | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+# ok
 ==== sg-case ca7981ea1d890911
 true
 ok undefined | return 1 p true 0 f true

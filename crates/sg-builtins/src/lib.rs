@@ -14,6 +14,7 @@ mod bigint;
 mod boolean;
 mod buffer;
 mod date;
+mod disposable;
 mod error;
 mod fdlibm;
 mod function;
@@ -54,9 +55,11 @@ mod kept {
     /// `Symbol.for`'s registry: an object with a symbol by each key, and one with the key by each symbol.
     pub const SYMBOL_BY_KEY: usize = LIBRARY + 12;
     pub const KEY_BY_SYMBOL: usize = LIBRARY + 13;
+    pub const SUPPRESSED_ERROR_PROTO: usize = LIBRARY + 14;
+    pub const DISPOSABLE_STACK_PROTO: usize = LIBRARY + 15;
     /// Two registers for each part of the library that is not built yet, to use as its file sees fit: this one and
     /// the next. The last of them is `LIBRARY + 35`, and the realm has registers up to `intrinsic::FLOOR`. A part that uses
-    /// its registers takes the `allow` off its line. `BigInt` needed none: `LIBRARY + 14` and the next are free.
+    /// its registers takes the `allow` off its line.
     pub const DATE: usize = LIBRARY + 16;
     #[allow(dead_code)]
     pub const GLOBAL: usize = LIBRARY + 18;
@@ -122,6 +125,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     bigint::install(&cx)?;
     buffer::install(&cx)?;
     date::install(&cx)?;
+    disposable::install(&cx)?;
     global::install(&cx)?;
     json::install(&cx)?;
     map::install(&cx)?;

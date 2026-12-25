@@ -54,6 +54,13 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     link(&cx, proto, f)?;
     cx.define(proto, names::NAME, cx.string("AggregateError")?, Attrs::HIDDEN)?;
     cx.define(proto, names::MESSAGE, cx.key_value(names::EMPTY)?, Attrs::HIDDEN)?;
+    let proto = cx.object_with(cx.at(intrinsic::ERROR_PROTO), Class::Ordinary, 0)?;
+    cx.keep(kept::SUPPRESSED_ERROR_PROTO, proto);
+    let f = constructor(&cx, "SuppressedError", 3, suppressed::<S>, proto, &[])?;
+    cx.set_proto(f, cx.at(kept::ERROR));
+    link(&cx, proto, f)?;
+    cx.define(proto, names::NAME, cx.string("SuppressedError")?, Attrs::HIDDEN)?;
+    cx.define(proto, names::MESSAGE, cx.key_value(names::EMPTY)?, Attrs::HIDDEN)?;
     cx.keep(intrinsic::STACK_GETTER, cx.function("", 0, stack::<S>)?);
     cx.keep(intrinsic::STACK_SETTER, cx.function("", 1, set_stack::<S>)?);
     Ok(())
@@ -108,6 +115,30 @@ fn aggregate<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     cx.define(error, cx.key("errors")?, list, Attrs::HIDDEN)?;
     Ok(error)
+}
+
+/// `SuppressedError(error, suppressed, message)`. It takes no options, so it has no `cause`.
+fn suppressed<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let made = make(cx, &args, kept::SUPPRESSED_ERROR_PROTO, args.get(2), cx.undefined())?;
+    hide(cx, made, args.get(0), args.get(1))?;
+    Ok(made)
+}
+
+/// Gives a `SuppressedError` the error it was made for and the one that hides.
+fn hide<S: Store>(cx: &Scope<'_, S>, made: Local, error: Local, hidden: Local) -> Result<(), Halt> {
+    cx.define(made, cx.key("error")?, error, Attrs::HIDDEN)?;
+    cx.define(made, cx.key("suppressed")?, hidden, Attrs::HIDDEN)
+}
+
+/// The `SuppressedError` for `error`, thrown while something was disposed of because of `hidden` or after it.
+pub(crate) fn suppress<'s, S: Store>(cx: &'s Scope<'_, S>, error: Local, hidden: Local) -> Out<'s> {
+    let made = cx.error_object(cx.at(kept::SUPPRESSED_ERROR_PROTO))?;
+    let text = cx.string("An error was suppressed during disposal")?;
+    cx.define(made, names::MESSAGE, text, Attrs::HIDDEN)?;
+    cx.set_slot(made, MESSAGE, text);
+    capture(cx, made)?;
+    hide(cx, made, error, hidden)?;
+    Ok(made)
 }
 
 /// The property as text, or `missing` when it is `undefined`.

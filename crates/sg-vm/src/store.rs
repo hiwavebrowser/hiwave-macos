@@ -274,6 +274,8 @@ classes! {
     WrappedIterator,
     /// Slot 0 is its bytes, see `Store::new_bytes`.
     ArrayBuffer,
+    /// Slot 0 is what it will dispose of, as `disposable.rs` in sg-builtins describes, `undefined` once it is disposed.
+    DisposableStack,
 }
 
 impl Class {
