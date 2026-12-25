@@ -7,6 +7,7 @@ use crate::host::{Side, Zone};
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, RESERVE};
 use crate::runtime::Descriptor;
 use crate::store::{Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
+use crate::typed::{slots, View};
 use std::cell::Cell;
 use std::marker::PhantomData;
 
@@ -383,9 +384,14 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().extensible(self.peek(object))
     }
 
-    /// `[[PreventExtensions]]` of an ordinary object, which never refuses.
-    pub fn prevent_extensions(&self, object: Local) {
-        self.store().prevent_extensions(self.peek(object));
+    /// `[[PreventExtensions]]`. `false`, and nothing changes, for a typed array whose length can change with its buffer.
+    pub fn prevent_extensions(&self, object: Local) -> bool {
+        let (store, o) = (self.store(), self.peek(object));
+        if store.class(o).element_size().is_some() && store.bytes_info(store.slot(o, slots::BYTES)).maximum.is_some() {
+            return false;
+        }
+        store.prevent_extensions(o);
+        true
     }
 
     /// `IsArray`.
@@ -574,6 +580,25 @@ impl<'v, S: Store> Scope<'v, S> {
 
     pub fn copy_bytes(&self, from: (Local, u64), to: (Local, u64), count: u64) -> bool {
         self.store().copy_bytes((self.peek(from.0), from.1), (self.peek(to.0), to.1), count)
+    }
+
+    // ---- typed arrays: see `typed` ----
+
+    /// Where the elements of a typed array are now. `None` if its buffer is detached, or too short now for the array.
+    pub fn view(&self, array: Local) -> Option<View> {
+        let array = self.peek(array);
+        self.vm.typed_view(array, self.store().class(array).element_size()?)
+    }
+
+    /// Stores `d` as element `i` of a typed array, if there is one: nothing of the program runs.
+    pub fn put_number(&self, array: Local, i: u32, d: f64) {
+        let array = self.peek(array);
+        self.vm.save_element(array, self.store().class(array), i, d);
+    }
+
+    /// Whether `object` is a typed array and `key` stands for one of its elements, there or not.
+    pub fn is_element_key(&self, object: Local, key: Key) -> bool {
+        self.is_object(object) && self.vm.is_element_key(self.class(object), key)
     }
 
     // ---- functions ----

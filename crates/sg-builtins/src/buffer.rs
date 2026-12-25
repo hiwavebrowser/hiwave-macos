@@ -86,9 +86,10 @@ fn fill<S: Store>(cx: &Scope<'_, S>, buffer: Local, length: u64, maximum: Option
     cx.charge(work(length as usize))
 }
 
-/// A view is a typed array or a `DataView`, and none of these is built.
-fn is_view<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
-    Ok(cx.boolean(false))
+/// A view is a typed array or a `DataView`, which is not built.
+fn is_view<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let value = args.get(0);
+    Ok(cx.boolean(cx.is_object(value) && cx.class(value).element_size().is_some()))
 }
 
 /// The bytes of `value`, which must be a buffer. `method` is the name an error gives the method.

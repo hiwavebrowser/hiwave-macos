@@ -33,6 +33,7 @@ mod set;
 mod sort;
 mod string;
 mod symbol;
+mod typed;
 
 use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
@@ -83,6 +84,8 @@ mod kept {
     pub const ERROR_TO_STRING: usize = LIBRARY + 38;
     pub const AGGREGATE_ERROR_PROTO: usize = LIBRARY + 39;
     pub const BUFFER: usize = LIBRARY + 40;
+    /// The prototypes of the ten typed arrays, in the order of `typed::KINDS`.
+    pub const TYPED: usize = LIBRARY + 41;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
@@ -123,6 +126,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     // The rest have no order among themselves.
     bigint::install(&cx)?;
     buffer::install(&cx)?;
+    typed::install(&cx)?;
     date::install(&cx)?;
     global::install(&cx)?;
     json::install(&cx)?;

@@ -11,9 +11,9 @@ const ITERATED: u8 = 0;
 const NEXT: u8 = 1;
 const GIVES: u8 = 2;
 
-const KEYS: i32 = 0;
-const VALUES: i32 = 1;
-const ENTRIES: i32 = 2;
+pub(crate) const KEYS: i32 = 0;
+pub(crate) const VALUES: i32 = 1;
+pub(crate) const ENTRIES: i32 = 2;
 
 /// After `Array.prototype` has its other methods: `keys`, `entries` and `values` are V8's next three.
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
@@ -35,7 +35,11 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
 }
 
 fn make<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, gives: i32) -> Out<'s> {
-    let iterated = cx.to_object(args.this())?;
+    iterate(cx, cx.to_object(args.this())?, gives)
+}
+
+/// `CreateArrayIterator`.
+pub(crate) fn iterate<'s, S: Store>(cx: &'s Scope<'_, S>, iterated: Local, gives: i32) -> Out<'s> {
     let iterator = cx.object_with(cx.at(kept::ARRAY_ITERATOR_PROTO), Class::ArrayIterator, 3)?;
     cx.set_slot(iterator, ITERATED, iterated);
     cx.set_slot(iterator, NEXT, cx.int(0));
@@ -75,7 +79,16 @@ fn next<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     // The index is below 2^53: a number holds it exactly.
     let index = cx.to_number(cx.slot(this, NEXT)?)? as u64;
-    if index >= length_of(cx, iterated)? {
+    let length = if cx.class(iterated).element_size().is_some() {
+        // Its own length, whatever a `length` property says.
+        let Some(view) = cx.view(iterated) else {
+            return Err(cx.type_error("Cannot perform Array Iterator.prototype.next on a detached or out-of-bounds ArrayBuffer"));
+        };
+        view.length
+    } else {
+        length_of(cx, iterated)?
+    };
+    if index >= length {
         cx.set_slot(this, ITERATED, cx.undefined());
         return result(cx, cx.undefined(), true);
     }
