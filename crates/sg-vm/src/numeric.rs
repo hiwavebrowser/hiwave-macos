@@ -2,7 +2,7 @@
 //! else: an operand is converted, once, and then both are numbers, both are BigInts, or the program made a mistake.
 //!
 //! The arithmetic is `sg_bigint`'s. It works on what the store lends, so an error object is made only after the loan.
-use crate::interp::{primitive_number, utf16, Halt, Hint, Relation, Vm};
+use crate::interp::{primitive_number, utf16, Failure, Halt, Hint, Relation, Vm};
 use crate::scope::Scope;
 use crate::store::{ErrorKind, Kind, OutOfMemory, Store, Word};
 use sg_bigint::{BigInt, Error, Meter, Ref};
