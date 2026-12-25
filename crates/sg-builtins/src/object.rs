@@ -1,4 +1,6 @@
 //! `Object` and `Object.prototype`.
+use crate::iterator::Iteration;
+use crate::message::complain;
 use crate::{built, constructor, create_from, is_absent, kept, lacking, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, Halt, Key, Kind, Local, Property, Scope, Store};
 
@@ -26,7 +28,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         built("isSealed", 1, is_sealed::<S>),
         built("keys", 1, keys::<S>),
         built("entries", 1, entries::<S>),
-        lacking("fromEntries"),
+        built("fromEntries", 1, from_entries::<S>),
         built("values", 1, values::<S>),
         lacking("groupBy"),
     ];
@@ -259,6 +261,32 @@ fn enumerable_own<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local<'s>, listed: 
 
 fn entries<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     enumerable_own(cx, args.get(0), Listed::Entries)
+}
+
+/// `Object.fromEntries`. V8 closes the iterator here whatever goes wrong, also when it is the iterator that failed;
+/// its other functions leave an iterator that failed alone.
+fn from_entries<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    if cx.is_nullish(args.get(0)) {
+        return Err(cx.type_error("undefined is not iterable"));
+    }
+    let entries = Iteration::open(cx, args.get(0))?;
+    let object = cx.object()?;
+    loop {
+        let each = cx.child();
+        let add = || -> Result<bool, Halt> {
+            let Some(entry) = entries.step(&each)? else { return Ok(false) };
+            if !each.is_object(entry) {
+                return Err(complain(&each, "Iterator value ", entry, " is not an entry object"));
+            }
+            let (name, value) = (each.get(entry, Key::Index(0))?, each.get(entry, Key::Index(1))?);
+            each.create(object, each.to_key(name)?, value)
+        };
+        match add() {
+            Ok(true) => {}
+            Ok(false) => return Ok(object),
+            Err(halt) => return Err(entries.close(&each, halt)),
+        }
+    }
 }
 
 fn keys<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
