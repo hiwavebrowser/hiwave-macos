@@ -18,6 +18,10 @@ pub const CURATED_SCRIPT_FILTERS: &str = r#"! HiWave curated script filters (hiw
 ! blocks fails to load, leaving a blank page. The text is its storage key as the running script
 ! has it, with real quotes, so the page's own data that only quotes it (escaped) still runs.
 yahoo.com##^script:has-text("benji_as_bfa")
+! weather.com: the Admiral anti-adblock bootstrap tries its loader script four times; when the
+! shield blocks them, it covers the page with a "disable your adblocker" overlay. The text is a
+! name the running script has with real quotes; the flight data that carries it escaped still runs.
+weather.com##^script:has-text("__apEarlyInstalled")
 "#;
 
 /// One rule: on `site` and its subdomains, a script containing `text` does not run.
