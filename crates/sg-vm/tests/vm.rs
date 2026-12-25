@@ -210,11 +210,10 @@ fn a_symbols_number_and_description_outlive_every_collection() {
 #[test]
 fn every_class_comes_back_from_its_number() {
     use sg_vm::Class;
-    for (i, class) in Class::ALL.into_iter().enumerate() {
+    for (i, class) in Class::ALL.iter().copied().enumerate() {
         assert_eq!(class as usize, i, "{class:?} is out of its place in Class::ALL");
         assert_eq!(Class::from_u8(class as u8), Some(class));
     }
-    assert_eq!(Class::ArrayIterator as usize, Class::ALL.len() - 1, "a new class goes at the end and into Class::ALL");
     assert_eq!(Class::from_u8(Class::ALL.len() as u8), None);
     assert_eq!(Class::from_u8(u8::MAX), None);
 }

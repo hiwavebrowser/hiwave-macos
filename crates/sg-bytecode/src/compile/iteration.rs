@@ -104,8 +104,8 @@ impl<'a> Body<'a, '_> {
 
     /// `for (head of iterable) body`. The iterator is closed whenever the loop is left before the iterator said it
     /// was done: by `break`, by `return`, by a jump to an outer label, and (whatever closing then does) by a throw.
-    /// So the loop is a `try` whose `finally` is the closing, and which `continue` to this loop passes straight
-    /// through.
+    /// So the loop is a `try` whose `finally` is the closing. A `continue` to this loop does not leave it: it goes
+    /// through the same exit, which finds that nothing is to be closed.
     pub(super) fn for_of(&mut self, labels: Vec<Sym>, s: &ForOfLoop) -> R {
         use IterableLoopInitializer as Head;
         if s.r#await() {

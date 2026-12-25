@@ -1,5 +1,5 @@
 //! `%IteratorPrototype%`, and the array iterator with the three methods of `Array.prototype` that make one.
-use crate::{element, kept, length_of, Out};
+use crate::{absent, absent_symbols, element, kept, length_of, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, Halt, Key, Local, Scope, Store};
 
 /// An array iterator's internal slots.
@@ -11,13 +11,20 @@ const KEYS: i32 = 0;
 const VALUES: i32 = 1;
 const ENTRIES: i32 = 2;
 
+/// What `%IteratorPrototype%` has in the language and not here yet, in V8's order.
+const HELPERS: &[&str] = &["reduce", "toArray", "forEach", "some", "every", "find", "map", "filter", "take", "drop", "flatMap"];
+
 /// After `Array.prototype` has its other methods: `keys`, `entries` and `values` are V8's next three.
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let iterator_proto = cx.object()?;
     cx.keep(kept::ITERATOR_PROTO, iterator_proto);
+    // V8's order. `constructor` and the tag are accessors there, so assigning to one is not a plain write either.
+    absent_symbols(&cx, iterator_proto, &[names::CONSTRUCTOR])?;
+    absent(&cx, iterator_proto, HELPERS)?;
     let itself = cx.function("[Symbol.iterator]", 0, this_iterator::<S>)?;
     cx.define(iterator_proto, Key::ITERATOR, itself, Attrs::HIDDEN)?;
+    absent_symbols(&cx, iterator_proto, &[Key::TO_STRING_TAG, Key::DISPOSE])?;
     let proto = cx.object_with(iterator_proto, Class::Ordinary, 0)?;
     cx.keep(kept::ARRAY_ITERATOR_PROTO, proto);
     cx.method(proto, "next", 0, next::<S>)?;

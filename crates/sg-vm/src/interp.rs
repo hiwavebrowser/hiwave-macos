@@ -514,12 +514,14 @@ impl<S: Store> Vm<S> {
             self.receiver(f, from, false)?;
         }
         // Made while every argument is still there: the ones past the parameters are about to go.
-        let (arguments, rest) = {
+        let (arguments, rest) = if f.flags.arguments || f.flags.rest {
             // Making the second may move the first.
             let cx = Scope::open(self);
             let arguments = if f.flags.arguments { Some(cx.root(self.arguments(f, from, argc)?)?) } else { None };
             let rest = if f.flags.rest { Some(self.rest(from, usize::from(f.params) - 1, argc)?) } else { None };
             (arguments.map(|a| cx.peek(a)), rest)
+        } else {
+            (None, None)
         };
         let given = argc.min(usize::from(f.params));
         for cell in &registers[from + given + 2..end] {

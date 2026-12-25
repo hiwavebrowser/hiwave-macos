@@ -303,8 +303,6 @@ impl<S: Store> Vm<S> {
         }
     }
 
-    // ---- iterators ----
-
     // ---- has ----
 
     /// `[[HasProperty]]`.
