@@ -17,8 +17,8 @@ V1.7.1. See the merged pull requests linked above.
 
 V1.7.0 with one fix and the new version number.
 
-- Drawing: a frame with very many render passes, such as many small gradient or
-  canvas pieces, is sent to the graphics card in parts (#2335).
+- Drawing: a frame with very many render passes is sent to the graphics card in
+  parts (#2335).
 - HiWave reports itself to sites as 1.7.1; V1.7.0 still reported 1.6.0.
 
 ## [V1.7.0] - 2026-12-12
