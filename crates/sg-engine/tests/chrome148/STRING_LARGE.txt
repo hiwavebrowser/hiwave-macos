@@ -19,3 +19,8 @@
 128512 20001
 22890 22890
 # ok
+==== sg-case dc5d4dd32d81ec5c
+1048578 x.s
+RangeError: Invalid string length
+y.s
+# ok

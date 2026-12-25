@@ -145,6 +145,8 @@ const STRING_LARGE: &[&str] = &[
     // One character or a short piece at a time, from a long text and into one.
     r#"var s = 'abcdefghij'.repeat(3000), n = 0; for (var i = 0; i < s.length; i++) n = (n * 31 + s.charCodeAt(i)) % 65521; print(n); n = 0; for (i = 0; i < s.length; i += 7) n = (n + s.charAt(i).length + s.slice(i, i + 3).length + s.substring(i, i + 9).length + (s.startsWith('abc', i) ? 1 : 0) + s.at(-i - 1).length) % 65521; print(n); var p = 0; n = 0; while ((p = s.indexOf('j', p)) !== -1) { n++; p++; } print(n); var out = ''; for (i = 0; i < 6000; i++) out += s[i]; print(out.length, out === s.slice(0, 6000)); var rest = s.slice(0, 3000), steps = 0; while (rest.length) { rest = rest.slice(3); steps++; } print(steps);"#,
     r#"var sp = ' '.repeat(50000); print((sp + 'x' + sp).trim().length, (sp + 'x' + sp).trimStart().length, (sp + 'x' + sp).trimEnd().length, sp.trim().length, ('x' + sp + 'x').trim().length); var d = '\ud83d\ude00'.repeat(20000); print(d.codePointAt(39998), d.split('\ude00').length); var many = []; for (var i = 0; i < 3000; i++) many.push('part' + i); print(''.concat.apply('', many).length, many.join('').length);"#,
+    // What is too long is so before the next argument is looked at.
+    r#"var M = 'k'.repeat(1048576), ms = []; for (var i = 0; i < 510; i++) ms.push(M); print(M.concat.apply(M, ['a', L('x', 'b')]).length, log.join(' ')); log = []; ms.push(L('y', M), L('z', ''), {toString: function () { throw new TypeError('mine'); }}); E(function () { return M.concat.apply(M, ms); }); print(log.join(' '));"#,
 ];
 
 /// What needs `RegExp`, a locale's rules or Unicode's data, and the methods that are not built yet.
@@ -183,6 +185,11 @@ const MUST_STOP: &[&str] = &[
     r#"print(typeof 'a'[Symbol.iterator]);"#,
     r#"print(Object.isFrozen(Object.seal(String.prototype)));"#,
     r#"try { 'x'.split({[Symbol.split]: 'q'.repeat(99) + '\ud83d\ude00'}); } catch (e) { print(e.message.length); }"#,
+    // V8 names an array by its string tag, or by its constructor.
+    r#"var a = [-1]; a[Symbol.toStringTag] = 'T'; try { 'a'.repeat(a); } catch (e) { print(e.message); }"#,
+    r#"var a = [-1]; a.toString = Object.prototype.toString; a.valueOf = function () { return -1; }; try { 'a'.repeat(a); } catch (e) { print(e.message); }"#,
+    r#"Array.prototype[Symbol.toStringTag] = 'T'; try { 'a'.repeat([-1]); } catch (e) { print(e.message); }"#,
+    r#"Object.prototype[Symbol.toStringTag] = 'T'; try { 'a'.repeat([-1]); } catch (e) { print(e.message); }"#,
 ];
 
 /// A list's programs with `HELP` before each.
@@ -233,4 +240,31 @@ fn long_strings_answer_as_in_chrome() {
 #[test]
 fn what_string_lacks_stops_the_program() {
     must_stop(MUST_STOP);
+}
+
+/// Work on a long text is work: one call that does much of it comes to the interrupt word by itself.
+#[test]
+fn one_call_on_a_long_string_stops_at_the_interrupt_word() {
+    use sg_vm::{model::Model, Halt, Vm};
+    use std::sync::{atomic::AtomicU64, Arc};
+    for (work, long) in [
+        ("s.length", false),
+        ("s.indexOf(s)", true),
+        ("s.lastIndexOf(s)", true),
+        ("s.indexOf('b')", true),
+        ("s.lastIndexOf('b')", true),
+        ("s.endsWith(s)", true),
+        ("s.split('b')", true),
+        ("s.replaceAll('b', 'c')", true),
+        ("s.repeat(2)", true),
+    ] {
+        let mut vm = Vm::new(Model::new(1 << 17, 0)).unwrap();
+        assert!(sg_builtins::install(&vm).is_ok());
+        let load = |vm: &Vm<Model>, source: &str| vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compiles")).expect("verifies");
+        let make = load(&vm, "var s = 'a'.repeat(400000);");
+        assert!(vm.run(make).is_ok(), "nothing interrupts this one");
+        vm.set_interrupt(Arc::new(AtomicU64::new(7)), 7);
+        let program = load(&vm, work);
+        assert_eq!(matches!(vm.run(program), Err(Halt::Interrupted)), long, "{work}");
+    }
 }
