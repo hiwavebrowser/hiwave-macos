@@ -4457,16 +4457,17 @@ impl DomBindings {
     }
 
     /// Tell the page its window was scrolled by the user: fires `scroll`.
-    pub fn notify_scrolled(&self) {
-        let _ = self.host_turn("return typeof __rk.userScrolled === 'function' && __rk.userScrolled()", &[]);
+    pub fn notify_scrolled(&self) -> Result<(), BindingError> {
+        self.host_turn("return typeof __rk.userScrolled === 'function' && __rk.userScrolled()", &[]).map(drop)
     }
 
     /// Tell the page the user scrolled an element: `scroll` fires at it.
-    pub fn notify_element_scrolled(&self, node: usize) {
-        let _ = self.host_turn_with(
+    pub fn notify_element_scrolled(&self, node: usize) -> Result<(), BindingError> {
+        self.host_turn_with(
             "return typeof __rk.userScrolledElement === 'function' && __rk.userScrolledElement(+__a[0])",
             &[&node],
-        );
+        )
+        .map(drop)
     }
 
     /// Publish the computed style of each laid-out element (raw NodeId to

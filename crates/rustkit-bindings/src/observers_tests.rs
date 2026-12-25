@@ -200,7 +200,7 @@ fn a_callback_that_throws_is_reported_and_does_not_stop_the_others() {
 fn a_user_scroll_fires_the_scroll_event_at_once() {
     let (b, _) = bound();
     b.evaluate("document.addEventListener('scroll', function () { log.push('scroll'); });").unwrap();
-    b.notify_scrolled();
+    b.notify_scrolled().unwrap();
     assert_eq!(ev(&b, "log.join()"), "scroll");
 }
 
