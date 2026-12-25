@@ -28,6 +28,7 @@ pub struct Assembler {
     handlers: Vec<(Label, Label, Label, u8)>,
     strings: HashMap<Rc<[u16]>, u16>,
     doubles: HashMap<u64, u16>,
+    bigints: HashMap<Rc<[u64]>, u16>,
 }
 
 fn index(len: usize) -> Result<u16, AsmError> {
@@ -91,6 +92,17 @@ impl Assembler {
         let k = index(self.function.consts.len())?;
         self.function.consts.push(Const::Double(d));
         self.doubles.insert(d.to_bits(), k);
+        Ok(k)
+    }
+
+    /// The BigInt with these limbs, as [`Const::BigInt`] has them.
+    pub fn bigint(&mut self, limbs: Rc<[u64]>) -> Result<u16, AsmError> {
+        if let Some(&k) = self.bigints.get(&limbs) {
+            return Ok(k);
+        }
+        let k = index(self.function.consts.len())?;
+        self.function.consts.push(Const::BigInt(limbs.clone()));
+        self.bigints.insert(limbs, k);
         Ok(k)
     }
 
