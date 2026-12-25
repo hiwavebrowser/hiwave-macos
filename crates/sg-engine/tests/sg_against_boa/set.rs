@@ -1,13 +1,46 @@
-//! `Set`: its lists, and what must stop while it is not built.
+//! `Set`: its lists.
 use super::*;
 
-/// What this part lacks must stop the program instead of answering. A program leaves the list when the part answers
-/// it, and goes into a recorded list.
-const MUST_STOP: &[&str] = &[
-    "var s = new Set();",
+/// The constructor, the prototype and the iterators' prototype.
+const SET_SHAPE: &[&str] = &[
+    "print(Set.name, Set.length, a(globalThis, 'Set'), Reflect.ownKeys(Set).map(String).join(), a(Set, Symbol.species), w(Set, 'prototype')); Reflect.ownKeys(Set.prototype).forEach(k => { var d = Object.getOwnPropertyDescriptor(Set.prototype, k), f = d.value || d.get; print(String(k), w(Set.prototype, k), typeof f, typeof f === 'function' ? f.name + '|' + f.length + '|' + ('prototype' in f) : f); }); print(Set.prototype.keys === Set.prototype.values, Set.prototype.values === Set.prototype[Symbol.iterator], Object.prototype.toString.call(new Set()));",
+    "var x = new Set().keys(), P = Object.getPrototypeOf(x); print(Reflect.ownKeys(P).map(String).join(), a(P, 'next'), a(P, Symbol.toStringTag), Object.getPrototypeOf(P) === Object.getPrototypeOf(Object.getPrototypeOf([].keys())), '' + x, Object.getPrototypeOf(new Set().entries()) === P); t(() => Set[Symbol.species] === Set); print(Object.getOwnPropertyNames(globalThis).filter(k => k === 'Map' || k === 'Set' || k === 'BigInt' || k === 'DataView').join());",
 ];
 
 #[test]
-fn what_set_lacks_stops_the_program() {
-    must_stop(MUST_STOP);
+fn set_looks_as_it_does_in_chrome() {
+    as_chrome("SET_SHAPE", showing(SET_SHAPE));
+}
+
+/// The methods in ordinary use, the constructor, and what they say when they refuse.
+const SET_USED: &[&str] = &[
+    "var s = new Set([3, 1, 3, 2, -0, 0, NaN, NaN, '1']); print(s.size, q([...s]), s.has(0), s.has(NaN), s.has('3')); print(s.add(1) === s, s.size, s.delete(1), s.delete(1), s.add(1).size, q([...s]), s.clear(), s.size); print(s.add().size, s.has(), q([...s.entries()]), q(s.keys().next()), q(s.entries().next()));",
+    "var s = new Set([1, 2, 3, 4, 5]), i = s.values(); i.next(); i.next(); i.next(); s.delete(1); s.delete(2); s.delete(3); s.add(1); print([...i].join()); var j = s.values(), n = 0; for (var x of j) { if (n++ < 50) { s.delete(x); s.add(x); } } print(n, [...s].join()); s.add(6).forEach(function (v, k, x) { 'use strict'; print(v, k, x === s, this, arguments.length); }); var out = []; s.forEach(v => { out.push(v); if (v < 20) { s.delete(v); s.add(v + 10); } }); print(out.join(), [...s].join());",
+    "t(() => new Set('aab').size); t(() => new Set(undefined).size); t(() => new Set(null).size); t(() => [...new Set(new Set([1, 2]))]); t(() => [...new Set(new Map([[1, 2]]))]); class S extends Set { add(v) { print('add', v); return super.add(v * 2); } } t(() => [...new S([1, 2, 1])]); t(() => { class T extends Set { add() { throw 'no'; } } return new T({ [Symbol.iterator]() { return { next() { return { value: 5 }; }, return() { print('closed'); return {}; } }; } }); }); t(() => { class U extends Set { add() { return 5; } } return new U([1]).size; });",
+    "t(() => Set()); t(() => new Set(5)); t(() => new Set({})); t(() => new Set(Symbol('s'))); t(() => Set.prototype.size); t(() => Reflect.get(Set.prototype, 'size', new Map())); t(() => new Set().forEach(5)); t(() => new Set().keys().next.call(new Map().keys())); ['has', 'add', 'delete', 'clear', 'entries', 'forEach', 'values', 'union', 'intersection', 'difference', 'symmetricDifference', 'isSubsetOf', 'isSupersetOf', 'isDisjointFrom'].forEach(k => { t(() => Set.prototype[k].call({})); t(() => Set.prototype[k].call(new Map())); t(() => Set.prototype[k].call(undefined, 5)); }); var old = Set.prototype.add; Set.prototype.add = 5; t(() => new Set([1])); delete Set.prototype.add; t(() => new Set([])); t(() => new Set().size); Set.prototype.add = old;",
+    // A set as a list without repeats, a common use.
+    "var words = 'the quick the lazy quick dog'.split(' '); print([...new Set(words)].join(' '), new Set(words).size); var seen = new Set(), n = 0; for (var i = 0; i < 300; i++) { var k = 'id-' + i * 7 % 60; if (!seen.has(k)) { seen.add(k); n++; } } print(n, seen.size, [...seen].slice(0, 5).join());",
+];
+
+#[test]
+fn sets_answer_as_chrome_does() {
+    as_chrome("SET_USED", showing(SET_USED));
+}
+
+/// The methods that take another set.
+const SET_METHODS: &[&str] = &[
+    // What each method asks its argument for, in order, with the argument smaller and larger than the set.
+    "var log = [], mk = (size, h, ks) => ({ get size() { log.push('size'); return size; }, get has() { log.push('has'); return h; }, get keys() { log.push('keys'); return ks; } }); var s = new Set([1, 2, 3]); ['union', 'intersection', 'difference', 'symmetricDifference', 'isSubsetOf', 'isSupersetOf', 'isDisjointFrom'].forEach(n => [1, 5].forEach(sz => { log = []; t(() => { var r = s[n](mk(sz, x => { log.push('has ' + x); return x === 2; }, () => { log.push('call keys'); var k = 0; return { get next() { log.push('next'); return () => { log.push('step'); return { get done() { log.push('done'); return k > 2; }, get value() { log.push('value'); return [3, 9, 1][k++]; } }; }; }, return() { log.push('return'); return {}; } }; })); return r instanceof Set ? [...r].join() : r; }); print(n, sz, log.join()); }));",
+    "var s = new Set([1]); ['union', 'isSubsetOf'].forEach(n => { t(() => s[n]()); t(() => s[n](null)); t(() => s[n](5)); t(() => s[n]('ab')); t(() => s[n]([1])); t(() => s[n]({})); t(() => s[n]({size: NaN})); t(() => s[n]({size: 'x', has() {}, keys() {}})); t(() => s[n]({size: -1, has() {}, keys() {}})); t(() => s[n]({size: -Infinity, has() {}, keys() {}})); t(() => s[n]({size: -1e21})); t(() => s[n]({size: Symbol()})); t(() => s[n]({size: {valueOf() { throw 'size'; }}})); t(() => s[n]({size: 1})); t(() => s[n]({size: 1, has: 5})); t(() => s[n]({size: 1, has() {}})); t(() => s[n]({size: 1, has() {}, keys: 'k'})); t(() => s[n]({size: '2', has() { return true; }, keys() { return 5; }})); t(() => s[n]({size: 1, has() { return true; }, keys() { return {}; }})); t(() => s[n]({size: Infinity, has() { return true; }, keys() { return {next() { return 5; }}; }})); t(() => s[n]({size: 1, has() { throw 'has'; }, keys() { throw 'keys'; }})); t(() => s[n]({size: 1, has() { throw 'has'; }, keys() { return {get next() { throw 'next'; }}; }})); });",
+    "var j = x => [...x].join(); print(j(new Set([1, 2, 3, 4]).intersection(new Set([4, 3, 9]))), j(new Set([1, 2, 3]).intersection(new Set([9, 3, 2, 1, 5]))), j(new Set([1, 2, 3]).union(new Map([[7, 1], [1, 1]]))), j(new Set([1, 2, 3]).symmetricDifference(new Set([3, 5, 1]))), j(new Set([1, 2, 3]).difference(new Set([2]))), j(new Set([1, 2, 3]).difference(new Set([2, 8, 9, 10, 1])))); print(new Set([1, 2]).isSubsetOf(new Set([2, 3, 1])), new Set([1, 2]).isSubsetOf(new Set([2])), new Set([1, 2]).isSupersetOf(new Set([2])), new Set([1]).isSupersetOf(new Set([2, 1])), new Set([1]).isDisjointFrom(new Set([2])), new Set([1, 2, 3]).isDisjointFrom(new Set([3])), new Set().isSubsetOf(new Set()), new Set().isDisjointFrom(new Set()), new Set().isSupersetOf(new Set())); class S extends Set {} var r = new S([1]).union(new S([2])); print(r.constructor === Set, r instanceof S); print(j(new Set([0]).union({size: 1, has() {}, keys() { return [-0, 1].values(); }})), 1 / [...new Set().union({size: 1, has() {}, keys() { return [-0].values(); }})][0], j(new Set([0, 1]).intersection({size: 1, has() {}, keys() { return [-0, 0].values(); }})));",
+    // The set changes under way: through `has`, through the iterator, and before either is asked for.
+    "var s = new Set([1, 2, 3, 4]); var r = s.intersection({size: 9, has(x) { if (x === 1) { s.delete(2); s.add(2); s.add(7); } return true; }, keys() {}}); print([...r].join(), [...s].join()); s = new Set([1, 2, 3, 4]); r = s.difference({size: 9, has(x) { if (x === 1) { s.delete(2); s.add(8); } return x === 3; }, keys() {}}); print([...r].join(), [...s].join()); s = new Set([1, 2, 3]); t(() => [...s.symmetricDifference({size: 3, has() {}, keys() { var k = 0; return {next() { k++; if (k === 1) { s.delete(2); return {value: 2}; } if (k === 2) return {value: 2}; if (k === 3) { s.add(9); return {value: 9}; } return {done: true}; }}; }})].join() + '|' + [...s].join()); s = new Set([1, 2, 3]); t(() => [...s.union({size: 3, has() {}, keys() { var k = 0; return {next() { if (k++) return {done: true}; s.add(7); s.delete(1); return {value: 8}; }}; }})].join()); s = new Set([1, 2, 3]); t(() => [...s.intersection({size: 1, has() {}, keys() { var k = 0; return {next() { k++; if (k === 1) { s.delete(3); s.add(5); return {value: 5}; } if (k === 2) return {value: 3}; if (k === 3) return {value: 5}; return {done: true}; }}; }})].join());",
+    "var s = new Set([1, 2, 3]); t(() => s.isSubsetOf({size: 3, has(x) { if (x === 1) { s.clear(); s.add(7); } print('has', x); return true; }, keys() {}})); s = new Set([1, 2, 3]); t(() => s.isDisjointFrom({size: 3, has(x) { print('has', x); s.delete(x + 1); return false; }, keys() {}})); s = new Set([3, 1]); t(() => s.isSupersetOf({size: 1, has() {}, keys() { return [-0, 3].values(); }})); t(() => s.isSupersetOf({size: 1, has() {}, keys() { s.add(0); return [-0, 3].values(); }})); t(() => s.union({size: {valueOf() { s.add(30); return 1; }}, has() {}, keys() { s.add(4); return {get next() { s.add(5); return () => ({done: true}); }}; }}).size); s = new Set([1, 2]); t(() => s.isSubsetOf({get size() { s.delete(1); s.add(6); s.add(8); return 2; }, has() { return true; }, keys() {}})); t(() => s.union({size: 0.9, has() {}, keys() { return [5].values(); }}).size); t(() => s.union({size: -0.9, has() {}, keys() { return [5].values(); }}).size); t(() => s.isSubsetOf({size: 1.5e300, has() { return 1; }, keys() {}})); t(() => s.isSubsetOf({size: 9, has() { return ''; }, keys() {}}));",
+    // An iterator left early is closed, and what that gives counts.
+    "var s = new Set([1, 2]); var it = r => ({size: 0, has() {}, keys() { return {next() { return {value: 9}; }, return: r}; }}); t(() => s.isSupersetOf(it(() => 5))); t(() => s.isSupersetOf(it(undefined))); t(() => s.isSupersetOf(it(null))); t(() => s.isSupersetOf(it(5))); t(() => s.isSupersetOf(it(() => { throw 'ret'; }))); t(() => s.isSupersetOf(it(() => ({})))); t(() => s.isDisjointFrom({size: 0, has() {}, keys() { return {next() { return {value: 2}; }, return() { print('closed', this.next !== undefined, arguments.length); return []; }}; }})); t(() => s.isSupersetOf({size: 0, has() {}, keys() { return {next() { throw 'next'; }, return() { print('never'); }}; }}));",
+];
+
+#[test]
+fn sets_combine_as_in_chrome() {
+    as_chrome("SET_METHODS", showing(SET_METHODS));
 }

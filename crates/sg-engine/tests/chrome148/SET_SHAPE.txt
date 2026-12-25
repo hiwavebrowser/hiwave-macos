@@ -1,0 +1,28 @@
+==== sg-case 3701fd1dead24efb
+Set 0 fn Set w-c length,name,prototype,Symbol(Symbol.species) get fn get [Symbol.species] set undefined --c ---
+constructor w-c function Set|0|true
+has w-c function has|1|false
+add w-c function add|1|false
+delete w-c function delete|1|false
+difference w-c function difference|1|false
+clear w-c function clear|0|false
+entries w-c function entries|0|false
+forEach w-c function forEach|1|false
+intersection w-c function intersection|1|false
+isSubsetOf w-c function isSubsetOf|1|false
+isSupersetOf w-c function isSupersetOf|1|false
+isDisjointFrom w-c function isDisjointFrom|1|false
+size --c function get size|0|false
+symmetricDifference w-c function symmetricDifference|1|false
+union w-c function union|1|false
+values w-c function values|0|false
+keys w-c function values|0|false
+Symbol(Symbol.toStringTag) --c string Set
+Symbol(Symbol.iterator) w-c function values|0|false
+true true [object Set]
+# ok
+==== sg-case 3bce5d62eaa505f9
+next,Symbol(Symbol.toStringTag) fn next w-c 'Set Iterator' --c true [object Set Iterator] true
+true
+DataView,Map,BigInt,Set
+# ok

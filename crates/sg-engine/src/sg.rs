@@ -24,7 +24,16 @@ impl SgEngine {
 
     /// Moves every object before each `stress`th allocation.
     pub fn with_stress(stress: u32) -> Self {
-        let mut vm = Vm::new(Model::new(REGISTERS, stress)).expect("an empty heap has room");
+        Self::on(Model::new(REGISTERS, stress))
+    }
+
+    /// As [`SgEngine::with_stress`], where no map or set takes more than `most` entries (a power of two).
+    pub fn with_table_most(stress: u32, most: u32) -> Self {
+        Self::on(Model::new(REGISTERS, stress).with_table_most(most))
+    }
+
+    fn on(store: Model) -> Self {
+        let mut vm = Vm::new(store).expect("an empty heap has room");
         // The rest is for the frames of whatever is running when the limit is met, and for the collector.
         vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
         assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
