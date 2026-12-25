@@ -50,6 +50,10 @@ pub enum CompileError {
     TooLarge,
 }
 
+/// Test support: a regular expression's literal reads the global `__regexp`.
+#[doc(hidden)]
+pub static REGEXP_AS_GLOBAL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 type R<T = ()> = Result<T, CompileError>;
 
 fn unsupported<T>(what: &'static str) -> R<T> {
@@ -2066,6 +2070,11 @@ impl<'a> Body<'a, '_> {
             Expression::Optional(o) => self.optional(o, d)?,
             Expression::ArrayLiteral(a) => self.array_literal(a, d)?,
             Expression::ObjectLiteral(o) => self.object_literal(o, d)?,
+            Expression::RegExpLiteral(_) if REGEXP_AS_GLOBAL.load(std::sync::atomic::Ordering::Relaxed) => {
+                let name: Vec<u16> = "__regexp".encode_utf16().collect();
+                let (name, fb) = (self.asm.string(&name)?, self.asm.feedback()?);
+                self.asm.emit(Op::LoadGlobal { d, name, fb });
+            }
             Expression::RegExpLiteral(_) => return unsupported("regular expression"),
             Expression::ClassExpression(c) => self.class(&ClassParts::from(&**c), None, d)?,
             Expression::New(n) => {

@@ -6395,11 +6395,14 @@ dependencies = [
 name = "sg-engine"
 version = "0.1.0"
 dependencies = [
+ "rustkit-bindings",
+ "rustkit-dom",
  "rustkit-js",
  "serde_json",
  "sg-builtins",
  "sg-bytecode",
  "sg-engine-api",
+ "sg-store",
  "sg-vm",
 ]
 
