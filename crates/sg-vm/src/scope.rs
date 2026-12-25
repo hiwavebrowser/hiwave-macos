@@ -433,6 +433,16 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(v)
     }
 
+    /// The value of an object's own element `index` with no property lookup, where the store lends it
+    /// ([`Store::with_elements`]). `None` says nothing about the element: it is then asked for the general way.
+    pub fn element(&self, object: Local, index: u32) -> R<Option<Local<'_>>> {
+        let value = self.store().with_elements(self.peek(object), |row| row.get(index as usize).copied()).flatten();
+        match value.filter(|v| v.kind() != Kind::Hole) {
+            Some(value) => self.root(value).map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// `[[Get]]` of an object, with `receiver` as the `this` of a getter.
     pub fn get_as(&self, object: Local, key: Key, receiver: Local) -> R<Local<'_>> {
         let v = self.vm.get_from(self.peek(object), key, self.cell(receiver)?)?;
@@ -498,6 +508,11 @@ impl<'v, S: Store> Scope<'v, S> {
     /// `IsStrictlyEqual`. It can stop, as [`Scope::same_value`] can.
     pub fn strict_equal(&self, a: Local, b: Local) -> R<bool> {
         self.vm.strict_equal(self.peek(a), self.peek(b))
+    }
+
+    /// [`Scope::strict_equal`], for a value of a row the store lends ([`Store::with_elements`]). It can stop too.
+    pub fn strict_equal_to(&self, a: Local, b: S::V) -> R<bool> {
+        self.vm.strict_equal(self.peek(a), b)
     }
 
     /// `CreateDataProperty`: `false` when the object refuses.
