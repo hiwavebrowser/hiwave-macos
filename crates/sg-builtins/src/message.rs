@@ -1,15 +1,34 @@
 //! What the library's errors say: V8's messages, which name a value of the program in a way of their own.
 use crate::{absent, kept, Out};
-use sg_vm::{intrinsic, names, Attrs, Class, Halt, Key, Kind, Local, Scope, Store};
+use sg_vm::{intrinsic, names, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
 
-/// Throws a `TypeError`. Without a message it is one whose `message` this engine cannot tell: the program goes on,
-/// and stops if it reads it.
-pub(crate) fn refuse<S: Store>(cx: &Scope<'_, S>, message: Option<&[u16]>) -> Halt {
+/// The longest string there is, in units.
+const LONGEST: usize = 536_870_888;
+
+/// What copying so many units of a string costs, as a charge.
+fn work(units: usize) -> u32 {
+    u32::try_from(units / 64).unwrap_or(u32::MAX - 1) + 1
+}
+
+/// The text of a string of the program, which may be long.
+fn text_of<S: Store>(cx: &Scope<'_, S>, string: Local) -> Result<Vec<u16>, Halt> {
+    cx.charge(work(cx.store().with_string(cx.peek(string), <[u16]>::len)))?;
+    Ok(cx.units(string))
+}
+
+/// Throws an error of `kind`. Without a message it is one whose `message` this engine cannot tell: the program goes
+/// on, and stops if it reads it. A message longer than a string can be is `<error>`, as in V8.
+pub(crate) fn refuse<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, message: Option<&[u16]>) -> Halt {
     let scope = cx.child();
     let made = (|| {
-        let error = scope.error_object(scope.at(intrinsic::ERROR_PROTO + 1))?;
+        let proto = ErrorKind::ALL.iter().position(|k| *k == kind).unwrap_or(0);
+        let error = scope.error_object(scope.at(intrinsic::ERROR_PROTO + proto))?;
         match message {
-            Some(units) => scope.define(error, names::MESSAGE, scope.string_units(units)?, Attrs::HIDDEN)?,
+            Some(units) if units.len() > LONGEST => scope.define(error, names::MESSAGE, scope.string("<error>")?, Attrs::HIDDEN)?,
+            Some(units) => {
+                scope.charge(work(units.len()))?;
+                scope.define(error, names::MESSAGE, scope.string_units(units)?, Attrs::HIDDEN)?;
+            }
             None => absent(&scope, error, &["message"])?,
         }
         Ok(error)
@@ -32,9 +51,9 @@ pub(crate) fn complain_after<S: Store>(cx: &Scope<'_, S>, before: Vec<u16>, valu
             let mut text = before;
             text.extend(units);
             text.extend(after.encode_utf16());
-            refuse(cx, Some(&text))
+            refuse(cx, ErrorKind::Type, Some(&text))
         }
-        Ok(None) => refuse(cx, None),
+        Ok(None) => refuse(cx, ErrorKind::Type, None),
         Err(halt) => halt,
     }
 }
@@ -46,17 +65,24 @@ pub(crate) fn key_text<S: Store>(cx: &Scope<'_, S>, key: Key) -> Result<Vec<u16>
     if matches!(key, Key::Symbol(_)) {
         symbol_text(&scope, value)
     } else {
-        Ok(scope.units(value))
+        text_of(&scope, value)
     }
 }
 
-/// `Symbol(description)`.
+/// `Symbol(description)`, where a description of more than 128 units has lost its middle, as in V8's messages.
 fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<Vec<u16>, Halt> {
     let scope = cx.child();
     let description = scope.symbol_description(symbol)?;
     let mut text: Vec<u16> = "Symbol(".encode_utf16().collect();
     if !scope.is_undefined(description) {
-        text.extend(scope.units(description));
+        let units = text_of(&scope, description)?;
+        if units.len() > 128 {
+            text.extend(&units[..56]);
+            text.extend("...<omitted>...".encode_utf16());
+            text.extend(&units[units.len() - 56..]);
+        } else {
+            text.extend(units);
+        }
     }
     text.push(u16::from(b')'));
     Ok(text)
@@ -69,6 +95,9 @@ pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<
     let scope = cx.child();
     if scope.kind(value) == Kind::Symbol {
         return symbol_text(&scope, value).map(Some);
+    }
+    if scope.is_string(value) {
+        return text_of(&scope, value).map(Some);
     }
     if !scope.is_object(value) {
         return scope.to_units(value).map(Some);
@@ -101,7 +130,7 @@ pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<
         }
     }
     let tag = plain(&scope, value, Key::TO_STRING_TAG)?;
-    let tag = if scope.is_string(tag) { scope.units(tag) } else { units(class_name(scope.class(value)).to_owned()) };
+    let tag = if scope.is_string(tag) { text_of(&scope, tag)? } else { units(class_name(scope.class(value)).to_owned()) };
     let mut text = units("[object ".to_owned());
     text.extend(tag);
     text.push(u16::from(b']'));
@@ -135,29 +164,39 @@ fn plain<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key) -> Out<'s>
 fn plain_text<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<Vec<u16>, Halt> {
     let scope = cx.child();
     let value = plain(&scope, object, key)?;
-    Ok(if scope.is_string(value) { scope.units(value) } else { Vec::new() })
+    if !scope.is_string(value) {
+        return Ok(Vec::new());
+    }
+    text_of(&scope, value)
 }
 
 /// Throws the `TypeError` for a value that something else was expected of, as V8 words it where a built-in function
-/// asks: the value's type, and the value when it is a primitive that is not the only one of its type.
+/// asks: the value's type, and the value when it is a primitive that is not the only one of its type. Of a string it
+/// gives the first 100 units.
 pub(crate) fn wrong_value<S: Store>(cx: &Scope<'_, S>, value: Local, what: &str) -> Halt {
     let mut text: Vec<u16> = cx.type_of(value).encode_utf16().collect();
-    let quote = match cx.kind(value) {
-        Kind::String => Some("\""),
-        Kind::Null | Kind::Bool | Kind::Int32 | Kind::Double => Some(""),
-        _ => None,
-    };
-    if let Some(quote) = quote {
-        text.push(u16::from(b' '));
-        text.extend(quote.encode_utf16());
-        match cx.to_units(value) {
-            Ok(units) => text.extend(units),
-            Err(halt) => return halt,
+    match cx.kind(value) {
+        Kind::String => {
+            text.extend(" \"".encode_utf16());
+            cx.store().with_string(cx.peek(value), |units| {
+                text.extend(&units[..units.len().min(100)]);
+                if units.len() > 100 {
+                    text.extend("<...>".encode_utf16());
+                }
+            });
+            text.push(u16::from(b'"'));
         }
-        text.extend(quote.encode_utf16());
+        Kind::Null | Kind::Bool | Kind::Int32 | Kind::Double => {
+            text.push(u16::from(b' '));
+            match cx.to_units(value) {
+                Ok(units) => text.extend(units),
+                Err(halt) => return halt,
+            }
+        }
+        _ => {}
     }
     text.extend(what.encode_utf16());
-    refuse(cx, Some(&text))
+    refuse(cx, ErrorKind::Type, Some(&text))
 }
 
 /// `name: message`, or the one of them that is not empty.
