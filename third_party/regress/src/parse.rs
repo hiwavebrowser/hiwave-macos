@@ -885,21 +885,36 @@ where
         }
     }
 
-    /// The set of these strings. `may_contain_strings` is a matter of how it is written.
+    /// HIWAVE PATCH (regex-class-sets): the set of `\p{..}`, or of `\P{..}` if `negate`, with `i` as Chrome has it:
+    /// with `u` the complement takes in other cases (ES2024); with `v` the property does, and then comes the
+    /// complement; and `\p{ASCII}` with `v` has no other cases (`\u212A` is none of its characters).
+    fn property_set(&self, intervals: &[Interval], negate: bool) -> CodePointSet {
+        let cps = CodePointSet::from_sorted_disjoint_intervals(intervals.to_vec());
+        let ascii = matches!(intervals, [iv] if (iv.first, iv.last) == (0, 0x7F));
+        match (self.flags.unicode_sets, negate) {
+            (true, false) if ascii => cps,
+            (true, true) if ascii => cps.inverted(),
+            (false, true) => self.with_case(cps.inverted()),
+            (true, true) => self.with_case(cps).inverted(),
+            (_, false) => self.with_case(cps),
+        }
+    }
+
+    /// The set of these strings. `may_contain_strings` is a matter of how it is written. With `i` a string of one
+    /// character is folded and nothing more, as in Chrome: `[\q{S}]` matches `s` alone.
     fn string_set(&self, strings: impl IntoIterator<Item = Box<[CodePoint]>>) -> ClassSet {
         let mut set = ClassSet::from(CodePointSet::new());
         for mut string in strings {
-            if let [c] = *string {
-                set.codepoints.add_one(c);
-                continue;
-            }
             if self.flags.icase {
                 string.iter_mut().for_each(|c| *c = unicode::fold(*c));
             }
-            set.may_contain_strings = true;
-            set.strings.push(string);
+            if let [c] = *string {
+                set.codepoints.add_one(c);
+            } else {
+                set.may_contain_strings = true;
+                set.strings.push(string);
+            }
         }
-        set.codepoints = self.with_case(set.codepoints);
         set
     }
 
@@ -1024,8 +1039,7 @@ where
             // CharacterClassEscape :: [+UnicodeMode] p{ UnicodePropertyValueExpression }
             ch @ ('p' | 'P') => match self.try_consume_unicode_property_escape()? {
                 PropertyEscapeKind::CharacterClass(intervals) => {
-                    let cps = self.with_case(CodePointSet::from_sorted_disjoint_intervals(intervals.to_vec()));
-                    Ok(Some(if ch == 'P' { cps.inverted() } else { cps }.into()))
+                    Ok(Some(self.property_set(intervals, ch == 'P').into()))
                 }
                 PropertyEscapeKind::StringSet(_) if ch == 'P' => error("Invalid character escape"),
                 PropertyEscapeKind::StringSet(strings) => {
@@ -1374,29 +1388,10 @@ where
                 let negate = c == 'P' as u32;
                 let property_escape = self.try_consume_unicode_property_escape()?;
                 match property_escape {
-                    PropertyEscapeKind::CharacterClass(s) => {
-                        let mut cps = CodePointSet::from_sorted_disjoint_intervals(s.to_vec());
-                        if self.flags.icase {
-                            // Per ES2024: apply SimpleCaseFolding to the property set first.
-                            // For \P (inverted): complement before expansion so that case
-                            // variants of the complement are included (existential quantifier).
-                            // HIWAVE PATCH (regex-class-sets): with `v` the complement is what no
-                            // character of the property has the case of.
-                            if negate && !self.flags.unicode_sets {
-                                cps = cps.inverted();
-                            }
-                            cps = unicode::add_icase_code_points(cps, true);
-                            if negate && self.flags.unicode_sets {
-                                cps = cps.inverted();
-                            }
-                            Ok(ir::Node::Bracket(BracketContents { invert: false, cps }))
-                        } else {
-                            Ok(ir::Node::Bracket(BracketContents {
-                                invert: negate,
-                                cps,
-                            }))
-                        }
-                    }
+                    PropertyEscapeKind::CharacterClass(s) => Ok(ir::Node::Bracket(BracketContents {
+                        invert: false,
+                        cps: self.property_set(s, negate),
+                    })),
                     PropertyEscapeKind::StringSet(_) if negate => error("Invalid character escape"),
                     PropertyEscapeKind::StringSet(strings) => Ok(ir::Node::StringSet {
                         alternatives: strings.iter().map(|s| Box::from(*s)).collect(),

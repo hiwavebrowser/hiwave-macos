@@ -128,3 +128,7 @@ pairs('(?![^*]).')
 = [0,"a"],null,[0,"aaa"],[0,"aab"],[0,"abab"]
 [t(() => new RegExp('x{4294967296,4294967295}').test('x')), t(() => new RegExp('x{2147483647,2147483646}').test('x')), t(() => /^x{0,99999999999999999999}$/.test('xx')), t(() => /^(?:x|y){1,4294967296}$/.test('xy'))]
 = false,SyntaxError,true,true
+[/^[\q{S}]$/iv.test('S'), /^[\q{S}]$/iv.test('s'), /^[\q{\u017f}]$/iv.test('s'), /^[\q{s}--\q{S}]$/iv.test('s'), /^[^\q{S}]$/iv.test('S'), /^[s&&\q{S}]$/iv.test('S'), /^[\q{S}S]$/iv.test('\u017f')]
+= false,true,true,false,true,false,true
+[/^\p{ASCII}$/iv.test('\u212a'), /^\p{ASCII}$/iu.test('\u212a'), /^\P{ASCII}$/iv.test('\u212a'), /^\P{ASCII}$/iv.test('k'), /^[\p{ASCII}]$/iv.test('\u017f'), /^[\p{ASCII}k]$/iv.test('\u212a'), /^[\p{ASCII}--K]$/iv.test('k')]
+= false,true,true,false,false,true,false

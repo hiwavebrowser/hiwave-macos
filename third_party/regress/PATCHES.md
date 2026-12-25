@@ -88,6 +88,8 @@ All of these are pinned by `crates/rustkit-js/tests/regex_chrome148.rs`: express
   alike and, with `i`, without case; an operand keeps its value whatever comes first; `\q{}` strings are tried longest
   first, and right to left in a lookbehind; a negated class of strings is an error; `\W`, `\P{}` and the like are
   inverted after the characters of the same case are added.
+  Two things are Chrome's and not the specification's, both with `i`: a `\q{}` string of one character is folded and
+  matches only that (`[\q{S}]` matches `s` alone), and `\p{ASCII}` has no other cases (U+212A is not in it).
 - **`regex-unicode-sets`** (`src/parse.rs`): `v` has everything `u` has.
 - **`regex-escapes`** (`src/parse.rs`): `\u{...}` is an escape only with `u` or `v`, `\u` takes four digits and no sign,
   and a `\u` after an escaped lead surrogate need not be its trail. Look-ahead is a clone of the input, so
