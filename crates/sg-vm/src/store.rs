@@ -298,7 +298,7 @@ impl Class {
             self,
             Ordinary | Array | Function | Error | Boolean | Number | Symbol | BigInt | Global | ArrayIterator
                 | StringIterator | RawJson | Date | Map | Set | MapIterator | SetIterator | IteratorHelper
-                | WrappedIterator | ArrayBuffer
+                | WrappedIterator | ArrayBuffer | Promise
         )
     }
 }
