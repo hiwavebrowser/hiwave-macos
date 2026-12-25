@@ -426,19 +426,7 @@ impl<S: Store> Vm<S> {
             return Ok(false);
         }
         // Elements go from the top down, and the first that cannot be deleted stops it.
-        let mut keys = Vec::new();
-        self.store.own_keys(a, &mut keys);
-        let mut stop = length;
-        for key in keys.iter().rev() {
-            let Key::Index(i) = *key else { continue };
-            if i < length {
-                break;
-            }
-            if self.store.own(a, *key).is_some_and(|p| !p.attrs.configurable()) {
-                stop = i + 1;
-                break;
-            }
-        }
+        let stop = self.store.last_fixed_index(a, length).map_or(length, |i| i + 1);
         self.store.set_length(a, stop);
         Ok(stop == length)
     }
