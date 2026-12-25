@@ -1474,6 +1474,47 @@ fn symbols_answer_as_chrome_does() {
     as_chrome("SYMBOLS", SYMBOLS.iter().map(|p| (*p).to_owned()).collect());
 }
 
+/// Iteration: the array iterators, `for`-`of` with the closing of an iterator left early, spread in calls and array
+/// literals, rest parameters and the destructuring of arrays. Where V8's message quotes the program's own text
+/// (`v is not iterable`) only the kind of the error is asked: this engine words those in its own way.
+const ITERATION: &[&str] = &[
+    "var it = [1, 2][Symbol.iterator](); var a = it.next(), b = it.next(), c = it.next(), d = it.next(); print(a.value, a.done, b.value, b.done, c.value, c.done, d.value, d.done, Object.keys(a).join());",
+    "print(Array.prototype[Symbol.iterator] === Array.prototype.values, Array.prototype.values.name, Array.prototype.values.length, Array.prototype.keys.name, Array.prototype.keys.length, Array.prototype.entries.name, Array.prototype.entries.length);",
+    "var d = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator); print(typeof d.value, d.writable, d.enumerable, d.configurable); print(Object.getOwnPropertyNames(Array.prototype).join(' '));",
+    "var k = ['a', 'b'].keys(), e = ['a', 'b'].entries(); print(k.next().value, k.next().value, k.next().done); var x = e.next().value; print(Array.isArray(x), x.length, x[0], x[1], e.next().value.join(), e.next().done);",
+    "var AIP = Object.getPrototypeOf([][Symbol.iterator]()); var IP = Object.getPrototypeOf(AIP); print(Object.getOwnPropertyNames(AIP).join(), AIP[Symbol.toStringTag], Object.prototype.toString.call([].values()), typeof AIP.next, AIP.next.name, AIP.next.length, Object.getPrototypeOf(IP) === Object.prototype, IP[Symbol.iterator].name, IP[Symbol.iterator].length);",
+    "var IP = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())); var it = [].values(); print(it[Symbol.iterator]() === it, IP[Symbol.iterator].call(5), Object.getOwnPropertySymbols(Object.getPrototypeOf(it)).length, [].keys().__proto__ === [].entries().__proto__);",
+    "var d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf([].values()), 'next'); print(d.writable, d.enumerable, d.configurable); d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf([].values()), Symbol.toStringTag); print(d.value, d.writable, d.enumerable, d.configurable);",
+    "var a = [1, 2, 3]; var it = a.values(); print(it.next().value); a.push(4); a[1] = 'changed'; print(it.next().value, it.next().value, it.next().value, it.next().done); a.push(5); print(it.next().done, it.next().value);",
+    "var a = [1, , 3]; var seen = []; for (var v of a) seen.push(v); print(seen.join('|'), seen.length); var n = 0; for (var v of a.keys()) n += v; print(n); for (var e of a.entries()) print(e[0], e[1]);",
+    "try { [].values().next.call({}); } catch (e) { print(e instanceof TypeError); } try { [].values().next.call(5); } catch (e) { print(e instanceof TypeError); } var like = {length: 2, 0: 'x', 1: 'y'}; var it = Array.prototype.values.call(like); print(it.next().value, it.next().value, it.next().done); try { Array.prototype.values.call(null); } catch (e) { print(e instanceof TypeError); }",
+    "var out = []; for (var x of [1, 2, 3]) { if (x === 2) continue; out.push(x); } print(out.join(), x); for (let y of [4, 5]) out.push(function () { return y; }); print(out[2](), out[3]()); for (const z of [6]) print(z);",
+    "var out = ''; outer: for (var a of [1, 2, 3]) { for (var b of [10, 20]) { if (b === 20) continue outer; if (a === 3) break outer; out += a + ':' + b + ' '; } } print(out);",
+    "function f() { var s = 0; for (var x of arguments) s += x; return s; } print(f(1, 2, 3), f()); function g() { 'use strict'; var r = []; for (var x of arguments) r.push(x); return r.join(); } print(g('a', 'b'));",
+    "var o = {}; for (o.p of [1, 2]) ; print(o.p); var arr = []; for (arr[arr.length] of [7, 8, 9]) ; print(arr.join()); var i = 0; var t = {}; for (t['k' + i++] of ['a', 'b']) ; print(Object.keys(t).join(), i);",
+    "var log = []; var iterable = {[Symbol.iterator]: function () { log.push('iter'); var n = 0; return {next: function () { log.push('next'); return n < 2 ? {value: n++, done: false} : {value: 'end', done: true}; }, return: function () { log.push('return'); return {}; }}; }}; for (var v of iterable) log.push('v' + v); print(log.join(' '));",
+    "var log = []; function make() { var n = 0; return {[Symbol.iterator]: function () { return {next: function () { return {value: n++, done: false}; }, return: function () { log.push('return'); return {}; }}; }}; } for (var v of make()) { if (v === 1) break; } print(log.join()); (function () { for (var v of make()) { if (v === 2) return; } })(); print(log.join()); try { for (var v of make()) { throw new Error('boom'); } } catch (e) { print(e.message, log.join()); } log = []; var n = 0; lab: for (var v of make()) { if (n++ > 1) break; for (var w of make()) { continue lab; } } print(log.join());",
+    "var log = []; var it = {[Symbol.iterator]: function () { return {next: function () { return {value: 1, done: false}; }, return: function () { log.push('return'); throw new Error('from return'); }}; }}; try { for (var v of it) { break; } } catch (e) { print('break:', e.message); } try { for (var v of it) { throw new Error('from body'); } } catch (e) { print('throw:', e.message); } print(log.length);",
+    "var it = {[Symbol.iterator]: function () { return {next: function () { return {value: 1, done: false}; }, return: function () { return 5; }}; }}; try { for (var v of it) { break; } } catch (e) { print(e instanceof TypeError); } try { for (var v of it) { throw new RangeError('body wins'); } } catch (e) { print(e instanceof RangeError, e.message); }",
+    "function t(v) { try { for (var x of v) { } print('ok'); } catch (e) { print(e instanceof TypeError); } } t(undefined); t(null); t(5); t({}); t({[Symbol.iterator]: 1}); t({[Symbol.iterator]: function () { return 1; }}); t({[Symbol.iterator]: function () { return {}; }}); t({[Symbol.iterator]: function () { return {next: function () { return 1; }}; }}); t(true); t(function () {});",
+    "var gets = []; var res = {get done() { gets.push('done'); return false; }, get value() { gets.push('value'); return 1; }}; var c = 0; var it = {[Symbol.iterator]: function () { return {get next() { gets.push('get next'); return function () { return c++ < 2 ? res : {done: 1}; }; }}; }}; for (var v of it) gets.push('body'); print(gets.join(' '));",
+    "var it = {[Symbol.iterator]: function () { var n = 0; return {next: function () { n++; return {done: n > 3 ? 'yes' : 0, value: n}; }}; }}; var out = []; for (var v of it) out.push(v); print(out.join()); var it2 = {[Symbol.iterator]: function () { return {next: function () { return {done: true, get value() { throw new Error('value is not read'); }}; }}; }}; for (var v of it2) ; print('ok');",
+    "var saved = Array.prototype[Symbol.iterator]; var calls = 0; Array.prototype[Symbol.iterator] = function () { calls++; return saved.call(this); }; var s = 0; for (var v of [1, 2]) s += v; print(s, calls); Array.prototype[Symbol.iterator] = saved; var AIP = Object.getPrototypeOf([].values()); var next = AIP.next; AIP.next = function () { calls++; return next.call(this); }; for (var v of [1, 2]) s += v; print(s, calls); AIP.next = next;",
+    "function f() { return arguments.length + ':' + Array.prototype.join.call(arguments); } var a = [1, 2]; print(f(...a), f(0, ...a, 3), f(...a, ...a), f(...[]), f(...[], 1)); print([...a, 9, ...a].join(), [...[]].length, [...[1, , 3]].length, 1 in [...[1, , 3]], [0, ...a.keys()].join());",
+    "function C(a, b) { this.a = a; this.b = b; this.n = arguments.length; } var c = new C(...[1, 2, 3]); print(c.a, c.b, c.n); var o = {m: function () { return this === o ? arguments.length : -1; }}; print(o.m(...[1, 2]), o['m'](...[], ...[1])); print(Math.max(...[3, 9, 4]), Math.max(...[]));",
+    "var log = []; var it = {[Symbol.iterator]: function () { var n = 0; return {next: function () { log.push('n'); return {done: n++ >= 2, value: n}; }, return: function () { log.push('return'); return {}; }}; }}; print([...it].join(), log.join('')); function f() { return arguments.length; } print(f(...it, ...it)); try { f(...5); } catch (e) { print(e instanceof TypeError); } try { [...undefined]; } catch (e) { print(e instanceof TypeError); } try { f(...{}); } catch (e) { print(e instanceof TypeError); }",
+    "var order = []; function v(x) { order.push(x); return x; } function f() { return arguments.length; } var it = {[Symbol.iterator]: function () { order.push('iter'); return [7][Symbol.iterator](); }}; f(v(1), ...(order.push('spread'), it), v(2)); print(order.join(' ')); var big = []; for (var i = 0; i < 300; i++) big.push(i); print(f(...big), [...big].length, f(...big, ...big));",
+    "class A { constructor(...args) { this.args = args; } } class B extends A { constructor() { super(...arguments); } } class D extends A { } print(new B(1, 2).args.join(), new D(3, 4, 5).args.length, new A().args.length); function r(a, ...rest) { return a + '|' + rest.join() + '|' + rest.length + '|' + Array.isArray(rest); } print(r(1), r(1, 2), r(1, 2, 3), r.length, ((...x) => x.length)(1, 2));",
+    "(function () { arguments[Symbol.iterator](); print('called'); })();",
+    "(function () { print(arguments[Symbol.iterator] === Array.prototype.values); })();",
+    "(function () { var it = arguments[Symbol.iterator](); print(typeof it.next, it.next().value, it.next().value, it.next().done, arguments[Symbol.iterator] === Array.prototype.values, arguments[Symbol.iterator] === [][Symbol.iterator], Array.prototype.values.name); })(7, 8);",
+];
+
+#[test]
+fn iteration_answers_as_chrome_does() {
+    as_chrome("ITERATION", ITERATION.iter().map(|p| (*p).to_owned()).collect());
+}
+
 /// A program's `var`s and functions come onto the global object one at a time, in the order written; one that
 /// cannot be declared leaves the earlier ones there.
 const GLOBAL_ORDER: &[&str] = &[
@@ -1508,7 +1549,6 @@ const NOT_BUILT: &[&str] = &[
     "if (typeof Promise !== 'undefined') print('has promises'); else print('none');",
     "print([1, [2]].flat().length);",
     "print(typeof [].flatMap);",
-    "print('keys' in [] && typeof [].keys);",
     "print(Object.fromEntries([['a', 1]]).a);",
     "print(Array.from('ab').length);",
     "print((5).toFixed(2));",
@@ -1542,9 +1582,6 @@ const NOT_BUILT: &[&str] = &[
     "print(Error.stackTraceLimit);",
     "function f() { 'use strict'; return arguments; } var a = f(1); try { a.callee = 1; print('assigned'); } catch (e) { print('threw'); }",
     "var a = [1]; a.constructor = {}; a.constructor[Symbol.species] = function () { return {length: 0}; }; print(a.map(function (x) { return x; }).length);",
-    // An arguments object's `Symbol.iterator` is a function with the right name that cannot be called yet.
-    "(function () { arguments[Symbol.iterator](); print('called'); })();",
-    "(function () { print(arguments[Symbol.iterator] === Array.prototype.values); })();",
     // Sealing and freezing change every property, the ones that are not there yet too.
     "Object.freeze(Array.prototype); var a = []; a.flat = 1; print(a.flat);",
     "print(Object.isFrozen(Object.seal(String.prototype)));",
