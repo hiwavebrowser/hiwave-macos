@@ -32,15 +32,25 @@
 //! significant half being the second integer of the pair on a little-endian machine, which is the layout the
 //! constants and the table are taken from.
 
+mod branred;
+mod s_sin;
+mod sincostab;
 #[cfg(test)]
 mod tests;
 
-/// Not yet the routine: the platform's.
-pub(crate) fn sin(x: f64) -> f64 {
-    x.sin()
+pub(crate) use s_sin::{cos, sin};
+
+/// The more significant 32 bits of a double, signed as the C's `int4` is.
+fn high(x: f64) -> i32 {
+    (x.to_bits() >> 32) as i32
 }
 
-/// Not yet the routine: the platform's.
-pub(crate) fn cos(x: f64) -> f64 {
-    x.cos()
+/// The less significant 32 bits of a double, signed as the C's `int4` is.
+fn low(x: f64) -> i32 {
+    x.to_bits() as i32
+}
+
+/// `x` with its more significant 32 bits replaced.
+fn with_high(x: f64, high: i32) -> f64 {
+    f64::from_bits(u64::from(high as u32) << 32 | u64::from(x.to_bits() as u32))
 }
