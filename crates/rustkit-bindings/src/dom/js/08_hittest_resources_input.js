@@ -486,7 +486,7 @@
             if (type === 'keypress') {
                 init.keyCode = init.charCode = init.key === 'Enter' ? 13 : (init.key.codePointAt(0) || 0);
             } else {
-                init.keyCode = virtualKey(init.key);
+                init.keyCode = virtualKey(init.key === 'Dead' ? usKey(init.code) : init.key);
                 init.charCode = 0;
             }
             var ev = make('KeyboardEvent', type, init);
@@ -503,6 +503,13 @@
         ';': 186, ':': 186, '=': 187, '+': 187, ',': 188, '<': 188, '-': 189, '_': 189, '.': 190, '>': 190,
         '/': 191, '?': 191, '`': 192, '~': 192, '[': 219, '{': 219, '\\': 220, '|': 220, ']': 221, '}': 221,
         "'": 222, '"': 222 };
+    // What a US keyboard writes at a place that is a dead key here.
+    var US_MARKS = { Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\',
+        Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/' };
+    function usKey(code) {
+        // "KeyE", "Digit6"
+        return hasOwn(US_MARKS, code) ? US_MARKS[code] : code[0] === 'K' ? code[3] : code[0] === 'D' ? code[5] : '';
+    }
     function virtualKey(key) {
         if (hasOwn(VK_NAMED, key)) return VK_NAMED[key];
         if (hasOwn(VK_MARKS, key)) return VK_MARKS[key];

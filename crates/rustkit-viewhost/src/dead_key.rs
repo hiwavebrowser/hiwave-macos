@@ -24,9 +24,15 @@ impl DeadKeys {
     /// the layout calls it dead with the modifiers held (asked only of a writing key with no text). A release is one
     /// only after its press was: a dead key that composed in a field keeps its release to itself.
     pub(crate) fn code(&mut self, keycode: u16, up: bool, text: &str, dead_on_layout: impl FnOnce() -> bool) -> Option<&'static str> {
-        // Not decided yet: as before, no key without text reaches the page.
-        let _ = (keycode, up, text, dead_on_layout, &self.down, &WRITING_KEYS);
-        None
+        let held = self.down.iter().position(|k| *k == keycode).map(|at| self.down.swap_remove(at)).is_some();
+        let code = WRITING_KEYS.iter().find(|(k, _)| *k == keycode).map(|(_, code)| *code)?;
+        if !text.is_empty() || (up && !held) || !dead_on_layout() {
+            return None;
+        }
+        if !up {
+            self.down.push(keycode);
+        }
+        Some(code)
     }
 }
 
