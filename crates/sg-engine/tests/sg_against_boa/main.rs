@@ -4,23 +4,34 @@
 //! Run by `cargo test -p sg-engine --test sg_against_boa`.
 //!
 //! One file per family of lists, each with its programs and tests; a new family adds its file and one `mod` line
-//! here, in alphabetical order. This file has what they share.
+//! here, in alphabetical order. Every part of the library has its file already. This file has what they share.
 use sg_engine::{BoaEngine, Engine, SgEngine};
 
 mod arguments;
+mod bigint;
 mod builtins;
 mod classes;
+mod date;
 mod errors;
 mod for_in;
 mod functions;
 mod generated;
+mod global;
+mod json;
 mod limits;
+mod map;
 mod math;
 mod names;
 mod not_built;
+mod number;
 mod objects;
 mod programs;
+mod promise;
+mod reflect;
+mod regexp;
 mod reviewed;
+mod set;
+mod string;
 mod symbols;
 
 fn on_script_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
@@ -56,7 +67,7 @@ fn fnv64(text: &str) -> u64 {
 /// What Chrome for Testing 148.0.7778.216 printed for each program of `list`, from `tests/chrome148/<list>.txt`, which
 /// `tools/sg/oracle/record.py` writes. An entry is for one source: a program that changed has to be recorded again.
 fn recorded(list: &str) -> Vec<(u64, String)> {
-    let path = format!("{}/tests/chrome148/{list}.txt", env!("CARGO_MANIFEST_DIR"));
+    let path = recorded_path(list);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}; run tools/sg/oracle/record.py"));
     let mut cases: Vec<(u64, String)> = Vec::new();
     for line in text.split_inclusive('\n') {
@@ -66,6 +77,10 @@ fn recorded(list: &str) -> Vec<(u64, String)> {
         }
     }
     cases
+}
+
+fn recorded_path(file: &str) -> String {
+    format!("{}/tests/chrome148/{file}.txt", env!("CARGO_MANIFEST_DIR"))
 }
 
 /// The engine's answer must be Chrome's, with the heap moving never and at every allocation. With `SG_CORPUS_DIR`
@@ -113,12 +128,17 @@ fn near_takes_last_digits_and_nothing_else() {
 
 /// As [`as_chrome`], with `agree` to say whether an answer is as good as the recorded one.
 fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
+    against_recorded(list, list, programs, agree);
+}
+
+/// As [`against_chrome`], with the answers read from `tests/chrome148/<file>.txt`.
+fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
     if let Ok(dir) = std::env::var("SG_CORPUS_DIR") {
         let json = serde_json::to_string(&programs).expect("json");
         std::fs::write(format!("{dir}/{list}.json"), json).expect("the corpus directory");
         return;
     }
-    let cases = recorded(list);
+    let cases = recorded(file);
     assert_eq!(cases.len(), programs.len(), "{list}: programs were added or removed; run tools/sg/oracle/record.py {list}");
     let name = list.to_owned();
     let bad = on_script_thread(move || {
@@ -141,8 +161,7 @@ fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bo
 }
 
 /// Each of `programs` must stop as unsupported, with the heap moving never and at every allocation: an answer is a
-/// failure, whatever it says. The fork must run the program, or it is not a fair example of what is missing. A
-/// family with programs that must stop keeps them in a list of its own and hands it here from a test.
+/// failure, whatever it says. The fork must run the program, or it is not a fair example of what is missing.
 fn must_stop(programs: &'static [&'static str]) {
     let bad = on_script_thread(move || {
         let mut bad = Vec::new();

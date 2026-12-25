@@ -16,6 +16,7 @@ No network is used: every program runs on about:blank.
 import json
 import os
 import pathlib
+import platform
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,19 @@ def render(programs, answers) -> str:
             raise SystemExit(f"Chrome gave no answer for:\n{source[:400]}")
         parts.append(f"==== sg-case {fnv64(source)}\n{answer}")
     return "".join(parts)
+
+
+# Lists whose answers are the platform's: Chrome takes `tanh` and `pow` from the system's library.
+PER_PLATFORM = {"MATH_PLATFORM"}
+
+
+def own_platform(name: str) -> str:
+    """The suffix of a per-platform list's file: `.linux-x86_64`, `.macos-aarch64`, `.windows-x86_64`."""
+    if name not in PER_PLATFORM:
+        return ""
+    system = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}[platform.system()]
+    machine = {"x86_64": "x86_64", "AMD64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}[platform.machine()]
+    return f".{system}-{machine}"
 
 
 def main() -> int:
@@ -66,7 +80,7 @@ def main() -> int:
                 raise SystemExit(f"this is Chrome {reply['chrome']}, not the pinned {PINNED}")
             programs = json.loads(path.read_text(encoding="utf-8"))
             text = render(programs, reply["results"])
-            (OUT / f"{name}.txt").write_bytes(text.encode("utf-8", "surrogatepass"))
+            (OUT / f"{name}{own_platform(name)}.txt").write_bytes(text.encode("utf-8", "surrogatepass"))
             print(f"{name}: {len(programs)} programs")
     return 0
 

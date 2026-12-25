@@ -14,6 +14,7 @@ mod bigint;
 mod boolean;
 mod date;
 mod error;
+mod fdlibm;
 mod function;
 mod glibc;
 mod global;
