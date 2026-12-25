@@ -1,0 +1,2403 @@
+==== sg-case 6fbd608441b05d5a
+# throw SyntaxError
+==== sg-case 629780ef826926d3
+# throw SyntaxError
+==== sg-case 833617fe3923924c
+# throw SyntaxError
+==== sg-case 602fc60ca3e883a9
+# throw SyntaxError
+==== sg-case 7a294eb1d9e7e62c
+# throw SyntaxError
+==== sg-case c30fc8c5db868c96
+# throw SyntaxError
+==== sg-case 14a3780e12ec023e
+# throw SyntaxError
+==== sg-case 4038de4a67aed7be
+# throw SyntaxError
+==== sg-case 351c0919d82b20e3
+# throw SyntaxError
+==== sg-case 62d6c3985c27b6bd
+# throw SyntaxError
+==== sg-case abd47b4832be8dd8
+# throw SyntaxError
+==== sg-case 038d8f94b9e10dd1
+# throw SyntaxError
+==== sg-case 3bbf8bdf5edec1ec
+# throw SyntaxError
+==== sg-case 76774075f11943a7
+# throw SyntaxError
+==== sg-case 3233c3a84649b1f2
+# throw SyntaxError
+==== sg-case 1e4d36141316037e
+ran
+# ok
+==== sg-case fba0cfd9fab59b0a
+ran
+# ok
+==== sg-case d73166a3c9a0911c
+ran
+# ok
+==== sg-case 2ca429e4c95b3855
+ran
+# ok
+==== sg-case 1bb7a03a983f9471
+ran
+# ok
+==== sg-case e63c2ec31e41ef9f
+ran
+# ok
+==== sg-case 3d5f01adffce4714
+ran
+# ok
+==== sg-case a3daed5724f6dfcd
+ran
+# ok
+==== sg-case 12729f4313dfbb64
+ran
+# ok
+==== sg-case 0445cb0d762e3b5b
+ran
+# ok
+==== sg-case 1f4b38c30d3d2e86
+ran
+# ok
+==== sg-case 095b81cfe57d409b
+ran
+# ok
+==== sg-case 41ea7e836ac80b53
+ran
+# ok
+==== sg-case b3289146f65efd44
+ran
+# ok
+==== sg-case 4a54368978c24213
+# throw SyntaxError
+==== sg-case 42de2720fd977044
+ran
+# ok
+==== sg-case 437177e908c6c7b3
+ran
+# ok
+==== sg-case 70aa053e7ac56ec9
+# throw SyntaxError
+==== sg-case 3e49a1b34cda63f6
+# throw SyntaxError
+==== sg-case 8ce5cb0256176c2f
+# throw SyntaxError
+==== sg-case 853c8790bbc5ced5
+ran
+# ok
+==== sg-case 25509969a4e69740
+ran
+# ok
+==== sg-case 41f101009e9c14e6
+ran
+# ok
+==== sg-case c3f142903d2e30e1
+ran
+# ok
+==== sg-case 6f8c1ba3a0542164
+ran
+# ok
+==== sg-case c3a0fb6a21e57a9b
+# throw SyntaxError
+==== sg-case 125ab777c4318741
+# throw SyntaxError
+==== sg-case aac76eb539da63f6
+# throw SyntaxError
+==== sg-case eaeea554e225a120
+# throw SyntaxError
+==== sg-case 5f4ced9b1bcf04cb
+# throw SyntaxError
+==== sg-case a04d5d9e0b228383
+# throw SyntaxError
+==== sg-case 8b741da584131ff4
+ran
+# ok
+==== sg-case 6ee54ef734f0dbad
+ran
+# ok
+==== sg-case 8ac09f61464a93bf
+ran
+# ok
+==== sg-case dcbf15da3f75a6a6
+ran
+# ok
+==== sg-case 71b9750cf66c7386
+ran
+# ok
+==== sg-case 51bb2cceaad6fc7e
+ran
+# ok
+==== sg-case 0567010cd8d41d58
+ran
+# ok
+==== sg-case b734ce9c27d5bea8
+ran
+# ok
+==== sg-case 2f5f1fa10124de96
+ran
+# ok
+==== sg-case 6bf3122619da369a
+ran
+# ok
+==== sg-case 037faa6660b95c19
+ran
+# ok
+==== sg-case 51b5dd7c65c4d75e
+ran
+# ok
+==== sg-case d696c9ef60275438
+ran
+# ok
+==== sg-case 9a00a6eab2f9b7cd
+ran
+# ok
+==== sg-case f875c922786db0a7
+# throw SyntaxError
+==== sg-case 828dc627663472d5
+# throw SyntaxError
+==== sg-case b8882c01d0013d25
+ran
+# ok
+==== sg-case 6b2d90d84c2dcaee
+ran
+# ok
+==== sg-case 3c9be488fb8f0ddc
+# throw SyntaxError
+==== sg-case 28e8cc02f2088794
+# throw SyntaxError
+==== sg-case 0fefb504a56d96ba
+# throw SyntaxError
+==== sg-case ae11845bf00372bb
+# throw SyntaxError
+==== sg-case 23e96917c630715e
+# throw SyntaxError
+==== sg-case 8f9e096e1cfe0340
+# throw SyntaxError
+==== sg-case 8290e46dfee97fa9
+# throw SyntaxError
+==== sg-case 122ffdbbd18dd834
+ran
+# ok
+==== sg-case f25ac0ef0d4c1bc0
+ran
+# ok
+==== sg-case 466899a6989562a6
+ran
+# ok
+==== sg-case ffa3106da8191bbf
+ran
+# ok
+==== sg-case f9543c2273084b99
+ran
+# ok
+==== sg-case 43b91ad6b0275a0b
+# throw SyntaxError
+==== sg-case 10ef5d1e56e35b39
+# throw SyntaxError
+==== sg-case 0637866af0ffddf5
+# throw SyntaxError
+==== sg-case 701ed3e536f0c793
+# throw SyntaxError
+==== sg-case 6378826b59f8a23e
+ran
+# ok
+==== sg-case efb998cdc6f10df8
+ran
+# ok
+==== sg-case 693c7dcf7c146e95
+ran
+# ok
+==== sg-case 4aa5f370c23dbf1a
+# throw SyntaxError
+==== sg-case dc856acbd36755e8
+# throw SyntaxError
+==== sg-case bff8fff61e98a622
+ran
+# ok
+==== sg-case 72e5aeb5684e1e67
+ran
+# ok
+==== sg-case 2bf21a9eb4a4fa83
+ran
+# ok
+==== sg-case e27c2bbad408142d
+ran
+# ok
+==== sg-case d57435728034630e
+ran
+# ok
+==== sg-case 96aa397365b22a0d
+# throw SyntaxError
+==== sg-case a5d5a4bc6657cd2f
+# throw SyntaxError
+==== sg-case 87dc08b26d8e91b3
+# throw SyntaxError
+==== sg-case 07a8651013d8a896
+# throw SyntaxError
+==== sg-case 129150a2f583599c
+# throw SyntaxError
+==== sg-case fd1c134f6e9cfdfc
+# throw SyntaxError
+==== sg-case f1b3bd5af880c39e
+# throw SyntaxError
+==== sg-case 770b10ad0dce976d
+# throw SyntaxError
+==== sg-case 3676270b5887f5a9
+# throw SyntaxError
+==== sg-case 8e286c7f77b2fa90
+ran
+# ok
+==== sg-case 28dad8b09d20863e
+# throw SyntaxError
+==== sg-case 6615cfdda4f71fda
+# throw SyntaxError
+==== sg-case 280c8358d1792de9
+# throw SyntaxError
+==== sg-case fcdc0ec7598d08ad
+# throw SyntaxError
+==== sg-case 97938a2920a85661
+# throw SyntaxError
+==== sg-case 8378282ef762bd4c
+ran
+# ok
+==== sg-case 02133dcafda8b869
+ran
+# ok
+==== sg-case b2f2dfd3733ebd1a
+# throw SyntaxError
+==== sg-case 692150df84e0d751
+ran
+# ok
+==== sg-case d8082a1d2ddf7024
+# throw SyntaxError
+==== sg-case 377a7d0a2f270a67
+# throw SyntaxError
+==== sg-case 2587f9b1074c594e
+# throw SyntaxError
+==== sg-case d58a23bedf6270f7
+# throw SyntaxError
+==== sg-case 28e1502b1dc1f14a
+# throw SyntaxError
+==== sg-case b207eba901fc94eb
+# throw SyntaxError
+==== sg-case 18c7ee9678037b84
+# throw SyntaxError
+==== sg-case 41ea5bb2185884fd
+# throw SyntaxError
+==== sg-case 853d1a094ea8056f
+# throw SyntaxError
+==== sg-case 975d011decbfd763
+ran
+# ok
+==== sg-case e2f7a8e3864c37fa
+ran
+# ok
+==== sg-case 2770cc0e4eb7c7e6
+ran
+# ok
+==== sg-case f4862c33c9039a54
+# throw SyntaxError
+==== sg-case d60c7888ba323a46
+ran
+# ok
+==== sg-case 55c522bae425f285
+ran
+# ok
+==== sg-case d273dc3a5dc178d1
+ran
+# ok
+==== sg-case 0a2284229463a5e7
+ran
+# ok
+==== sg-case e7194b9deac4321b
+ran
+# ok
+==== sg-case c504cab60e4137dc
+ran
+# ok
+==== sg-case a6579f5f019ce64d
+ran
+# ok
+==== sg-case 734935a10dbcf8d1
+# throw SyntaxError
+==== sg-case aa4563ef38f2471f
+# throw SyntaxError
+==== sg-case 1293f56ba94bd93b
+# throw SyntaxError
+==== sg-case 11ec251927d0c4df
+# throw SyntaxError
+==== sg-case 7b7a94d2fb8d63dc
+# throw SyntaxError
+==== sg-case 5d356658e87cc701
+ran
+# ok
+==== sg-case c279828ae7c3ad4b
+ran
+# ok
+==== sg-case f882e509fe00689e
+# throw SyntaxError
+==== sg-case 8bdb2594c0ae75ab
+ran
+# ok
+==== sg-case 572e4aa7f9a430a9
+ran
+# ok
+==== sg-case 0cd111811a19387e
+ran
+# ok
+==== sg-case affe05e9f48dcdcc
+# throw SyntaxError
+==== sg-case 576ce4837716b661
+# throw SyntaxError
+==== sg-case 2edf3ebd3c4e5bed
+# throw SyntaxError
+==== sg-case 5ae77f88fbcea1cc
+ran
+# ok
+==== sg-case 16bb58bd3dcaca1e
+# throw SyntaxError
+==== sg-case 916897dc4f01db2e
+# throw SyntaxError
+==== sg-case dc80e6e00d06a906
+# throw SyntaxError
+==== sg-case e135d8b3139aa778
+# throw SyntaxError
+==== sg-case eed06c57c928d5e6
+# throw SyntaxError
+==== sg-case 0fb624b384bfa361
+# throw SyntaxError
+==== sg-case b05e991a5f16fd7c
+# throw SyntaxError
+==== sg-case abd14a2ef02a2095
+ran
+# ok
+==== sg-case b1ee646895e6d7a4
+ran
+# ok
+==== sg-case fb23dae58678a81c
+ran
+# ok
+==== sg-case e833cd9096bca3c7
+# throw SyntaxError
+==== sg-case 64e50f28f26c1233
+# throw SyntaxError
+==== sg-case a7141be615908ac2
+# throw SyntaxError
+==== sg-case 33f876a3f02c95ce
+# throw SyntaxError
+==== sg-case 9230b8f31a8ce1f2
+# throw SyntaxError
+==== sg-case aac242d0d9a50fb5
+# throw SyntaxError
+==== sg-case 4ea15e4202d63b20
+ran
+# ok
+==== sg-case 6f95a33b951bef60
+# throw SyntaxError
+==== sg-case 7d9d94325129ed5a
+# throw SyntaxError
+==== sg-case 2749a122b6f67079
+# throw SyntaxError
+==== sg-case fd531a9800c42935
+# throw SyntaxError
+==== sg-case f874df5bc907a86b
+# throw SyntaxError
+==== sg-case b29af17160e21e66
+ran
+# ok
+==== sg-case 3c6c4f3bd238aee8
+# throw SyntaxError
+==== sg-case 20c2f9a06ae96714
+# throw SyntaxError
+==== sg-case 0116af5076309184
+# throw SyntaxError
+==== sg-case dfb30e2fb90c7c60
+# throw SyntaxError
+==== sg-case 859d80b80574ce89
+# throw SyntaxError
+==== sg-case 7e075bef4fa26a7a
+# throw SyntaxError
+==== sg-case fe1dd20451d11c5c
+# throw SyntaxError
+==== sg-case 74b7e6a5d8e0ee07
+# throw SyntaxError
+==== sg-case e759254fbbe6ee4e
+# throw SyntaxError
+==== sg-case fe64a26a381d9560
+# throw SyntaxError
+==== sg-case bb4ba79a822ace25
+# throw SyntaxError
+==== sg-case 342cccac3a17630a
+ran
+# ok
+==== sg-case 15d6cfccfcede498
+ran
+# ok
+==== sg-case 262c9a8f35823058
+ran
+# ok
+==== sg-case 3ee7eebace4eb10e
+# throw SyntaxError
+==== sg-case dca85eabd1755319
+# throw SyntaxError
+==== sg-case 019ab7f5ab29fe8f
+ran
+# ok
+==== sg-case 3fbfaf5bbcae2d1a
+# throw SyntaxError
+==== sg-case 5e59c5bb1a8ba25f
+ran
+# ok
+==== sg-case 429cea4f1a5fe468
+# throw SyntaxError
+==== sg-case fb4c6712d19873cc
+# throw SyntaxError
+==== sg-case 69a9fd1ed58ee8b9
+ran
+# ok
+==== sg-case 25828b682392b657
+# throw SyntaxError
+==== sg-case f85da2a8ca7f5368
+# throw SyntaxError
+==== sg-case e5f9c55812711dc2
+# throw SyntaxError
+==== sg-case 6e01276686b2129a
+ran
+# ok
+==== sg-case 4ab2fb209aa0c147
+ran
+# ok
+==== sg-case 2bb6db2f21bb79a5
+# throw SyntaxError
+==== sg-case 9e57653a42084ddc
+# throw SyntaxError
+==== sg-case d9c8cff31e894cef
+# throw SyntaxError
+==== sg-case 1f69f981bf2dde47
+ran
+# ok
+==== sg-case 54a48274c17e530c
+# throw SyntaxError
+==== sg-case 22f1674ef4bff3f3
+# throw SyntaxError
+==== sg-case 7f440b0a8ac7caad
+# throw SyntaxError
+==== sg-case 815be244535e23d8
+# throw SyntaxError
+==== sg-case 5ee94f36c53615f3
+# throw SyntaxError
+==== sg-case e7864a9d1232320d
+# throw SyntaxError
+==== sg-case cbcb8a18ab03fd8f
+# throw SyntaxError
+==== sg-case 950cfaeeb11baa2a
+ran
+# ok
+==== sg-case 7de434e4bd58051b
+# throw SyntaxError
+==== sg-case 4fe2c512ff6adfe7
+# throw SyntaxError
+==== sg-case 8c51a34f923a792c
+ran
+# ok
+==== sg-case e0a4f329f3a9a7fe
+ran
+# ok
+==== sg-case 221d6c6d284b055f
+# throw SyntaxError
+==== sg-case e841f5715f688674
+ran
+# ok
+==== sg-case 753ec53587af645b
+ran
+# ok
+==== sg-case 1dd7a8090f8a2682
+ran
+# ok
+==== sg-case 7ee39ee4555f51a5
+ran
+# ok
+==== sg-case 8ecbf41c17e38e00
+# throw SyntaxError
+==== sg-case 53b1751c6fdcd8a7
+# throw SyntaxError
+==== sg-case 01183a2f023a85c3
+# throw SyntaxError
+==== sg-case fd32fe9f8e7f68af
+# throw SyntaxError
+==== sg-case bde0d39e70daca2c
+ran
+# ok
+==== sg-case 556262e3b1760980
+# throw SyntaxError
+==== sg-case 4c225565936927a1
+# throw SyntaxError
+==== sg-case ca241311d62b674d
+ran
+# ok
+==== sg-case 2edde1ec5f108b9e
+ran
+# ok
+==== sg-case 64ef38a53cc66fc7
+ran
+# ok
+==== sg-case 89779b80818e5d9e
+# throw SyntaxError
+==== sg-case 8b3d533c41f606b1
+# throw SyntaxError
+==== sg-case 25efe3d37422f4bb
+ran
+# ok
+==== sg-case c820ee1147cf557c
+# throw SyntaxError
+==== sg-case 934ca3c063cb3f32
+# throw SyntaxError
+==== sg-case adb39d3e0dfc47c5
+ran
+# ok
+==== sg-case 722cb7cc4157f10a
+# throw SyntaxError
+==== sg-case e7a4748f9a3af350
+# throw SyntaxError
+==== sg-case 69cead788528c5cc
+ran
+# ok
+==== sg-case cab2e59cd4ba4ac6
+ran
+# ok
+==== sg-case 81ca340562228c5f
+# throw SyntaxError
+==== sg-case 23276feb61f6fb82
+# throw SyntaxError
+==== sg-case df1a4d8504c4f737
+# throw SyntaxError
+==== sg-case c068aaf690d3dd18
+# throw SyntaxError
+==== sg-case fcf3feca59ee203c
+# throw SyntaxError
+==== sg-case 862b055d5ab158ed
+ran
+# ok
+==== sg-case a7980b94f5a91921
+ran
+# ok
+==== sg-case 7a4d063abbf2eccb
+ran
+# ok
+==== sg-case 5e7785cd77ad42cf
+# throw SyntaxError
+==== sg-case 65ad0a9a8ced9b3d
+# throw SyntaxError
+==== sg-case 9bcbb6e7d84bbf33
+# throw SyntaxError
+==== sg-case 616518e20e07dc39
+# throw SyntaxError
+==== sg-case c17afceb284384c2
+# throw SyntaxError
+==== sg-case efa755fc0f7975b4
+# throw SyntaxError
+==== sg-case da09b80d45d5b042
+# throw SyntaxError
+==== sg-case a5a16becc58a97e0
+# throw SyntaxError
+==== sg-case 1adb8fb5ad9798be
+ran
+# ok
+==== sg-case f0d976a5c4dc5806
+ran
+# ok
+==== sg-case 1dde89ae37f051a6
+# throw SyntaxError
+==== sg-case 5f2df93dd30e4b5b
+ran
+# ok
+==== sg-case cd87640636ea1eec
+# throw SyntaxError
+==== sg-case 8ca1717f3134b434
+# throw SyntaxError
+==== sg-case bcfcabefb1ed5430
+# throw SyntaxError
+==== sg-case afcb083f8c13bf19
+# throw SyntaxError
+==== sg-case b991e65a13d65dd5
+# throw SyntaxError
+==== sg-case 86c9765da70c4b82
+ran
+# ok
+==== sg-case 3c75beac3f6cab4e
+# throw SyntaxError
+==== sg-case 04c0560e3ed2475b
+# throw SyntaxError
+==== sg-case 157265dc9a56737e
+# throw SyntaxError
+==== sg-case 408a239b33b40993
+# throw SyntaxError
+==== sg-case 38a7dcbc860c0a33
+# throw SyntaxError
+==== sg-case 5ff137a4d04c40fc
+# throw SyntaxError
+==== sg-case 198d6a5b75fe82c5
+# throw SyntaxError
+==== sg-case 8cf8f78fe2f9ceae
+# throw SyntaxError
+==== sg-case 304bf7ba31a88a6c
+# throw SyntaxError
+==== sg-case 6f75ded71d575642
+ran
+# ok
+==== sg-case 8976935827492b29
+# throw SyntaxError
+==== sg-case 7c5cf27c4cf64c75
+ran
+# ok
+==== sg-case 34ccfc78c716769d
+# throw SyntaxError
+==== sg-case ba162d4277244213
+# throw SyntaxError
+==== sg-case 3f026b9bb8c62831
+# throw SyntaxError
+==== sg-case d8512c73b214f1e6
+# throw SyntaxError
+==== sg-case 5cd97a22c1fac496
+# throw SyntaxError
+==== sg-case fc62f2a240d657ac
+# throw SyntaxError
+==== sg-case 87c73e2106ddf65e
+ran
+# ok
+==== sg-case f264cd697b44d477
+ran
+# ok
+==== sg-case 89c574a14462a4d7
+ran
+# ok
+==== sg-case 0a481896a681123d
+# throw SyntaxError
+==== sg-case b22031caf7d2997f
+# throw SyntaxError
+==== sg-case 0aa67b43be41eca5
+# throw SyntaxError
+==== sg-case 840505d0fe25a128
+# throw SyntaxError
+==== sg-case 7e80e41eea11eef2
+# throw SyntaxError
+==== sg-case 7a8526a863a6addd
+ran
+# ok
+==== sg-case 00d0999811d9d372
+ran
+# ok
+==== sg-case 763658693cc7ceac
+# throw SyntaxError
+==== sg-case 8b118aa78c789b5e
+# throw SyntaxError
+==== sg-case 2d009b0b7d23c942
+ran
+# ok
+==== sg-case f7c34cd661112451
+# throw SyntaxError
+==== sg-case 6a79cb81e3e10078
+# throw SyntaxError
+==== sg-case abd7eaa210d40508
+# throw SyntaxError
+==== sg-case 6c27416de9f6ecee
+# throw SyntaxError
+==== sg-case acf1d8528a751ac9
+# throw SyntaxError
+==== sg-case edeea9409d726cae
+# throw SyntaxError
+==== sg-case 40be0dc3ad424c22
+# throw SyntaxError
+==== sg-case 0c0d2456bf0f8107
+# throw SyntaxError
+==== sg-case 6aebde4f0562938c
+# throw SyntaxError
+==== sg-case c6a14283215d9742
+# throw SyntaxError
+==== sg-case 1e98fe3abfa0c9b1
+# throw SyntaxError
+==== sg-case 0cddbb0fd51ec2da
+# throw SyntaxError
+==== sg-case b22747c1c7e505a9
+# throw SyntaxError
+==== sg-case abac5eae76453105
+# throw SyntaxError
+==== sg-case 4c272cab689ee65f
+# throw SyntaxError
+==== sg-case 1627c779806804b6
+ran
+# ok
+==== sg-case 2aa4a2b50b6666f1
+# throw SyntaxError
+==== sg-case 12847e57c1b48c03
+ran
+# ok
+==== sg-case 18022e9942c501e3
+ran
+# ok
+==== sg-case 1290a1ac6412143d
+# throw SyntaxError
+==== sg-case 9afd5790dd107473
+ran
+# ok
+==== sg-case 45eef8c84dda601a
+ran
+# ok
+==== sg-case 117c5091495fdeb0
+ran
+# ok
+==== sg-case 0890d42a5789bf7a
+ran
+# ok
+==== sg-case 16538b7752224b82
+# throw SyntaxError
+==== sg-case 3b272118a1b40424
+# throw SyntaxError
+==== sg-case 8e0c7c3f91ccfbc2
+# throw SyntaxError
+==== sg-case 1113fa584d57b467
+# throw SyntaxError
+==== sg-case edb9dea1cbcde9bc
+ran
+# ok
+==== sg-case 57ca80b114ee43ce
+# throw SyntaxError
+==== sg-case f1f8da5ea7498a26
+# throw SyntaxError
+==== sg-case b80d076d4fb7c99f
+ran
+# ok
+==== sg-case a67198604a968429
+ran
+# ok
+==== sg-case a98e05948f610d41
+ran
+# ok
+==== sg-case 94e50392ee1dfeb0
+# throw SyntaxError
+==== sg-case f293c2292bbead69
+# throw SyntaxError
+==== sg-case 344e030d8bb6c2e4
+ran
+# ok
+==== sg-case ca1a502230343e9b
+# throw SyntaxError
+==== sg-case f2ed120c43d1981a
+# throw SyntaxError
+==== sg-case 63b4918ef6b4c249
+ran
+# ok
+==== sg-case 1fdcb3f0e195b18b
+ran
+# ok
+==== sg-case 02ed9aa62f0212ed
+ran
+# ok
+==== sg-case 5f8888c5daa062db
+# throw SyntaxError
+==== sg-case 6d4e8e177a35c13c
+# throw SyntaxError
+==== sg-case d83a103f84db33a8
+ran
+# ok
+==== sg-case e44e21075ecbec22
+# throw SyntaxError
+==== sg-case aa889d9ce37dc6e5
+# throw SyntaxError
+==== sg-case 778467e1c6890eff
+ran
+# ok
+==== sg-case d98008f134413fbb
+# throw SyntaxError
+==== sg-case cfd627c0591a6616
+ran
+# ok
+==== sg-case 060b893d29e00428
+ran
+# ok
+==== sg-case 7454be4da1645e70
+ran
+# ok
+==== sg-case ffa4bb335c6c697f
+ran
+# ok
+==== sg-case 64817879e2b0e9da
+# throw SyntaxError
+==== sg-case a01b8f1c69d0ca00
+# throw SyntaxError
+==== sg-case d73a682c64643b15
+# throw SyntaxError
+==== sg-case be310443462e4b03
+# throw SyntaxError
+==== sg-case 8cf5d1b561349b0f
+# throw SyntaxError
+==== sg-case 997d4ea45fb4e3fb
+# throw SyntaxError
+==== sg-case 406cc91f1f1d5f4b
+# throw SyntaxError
+==== sg-case b3469be25d8cf6a9
+# throw SyntaxError
+==== sg-case d4f5354a9d73b01e
+# throw SyntaxError
+==== sg-case 482abe5626380b22
+# throw SyntaxError
+==== sg-case a0e2d5a75cfb434d
+# throw SyntaxError
+==== sg-case babf222de2e1caa9
+# throw SyntaxError
+==== sg-case b82daea67c3b5c5d
+# throw SyntaxError
+==== sg-case 104788d5c807473e
+# throw SyntaxError
+==== sg-case 024d117943d95f87
+# throw SyntaxError
+==== sg-case 49309d2dd70d340c
+# throw SyntaxError
+==== sg-case 89693224c9a4ce69
+# throw SyntaxError
+==== sg-case 87d7ee9c515485c1
+# throw SyntaxError
+==== sg-case 585c9b81bb79b333
+# throw SyntaxError
+==== sg-case 892e5804eeeedb80
+# throw SyntaxError
+==== sg-case b645c27c65379e50
+# throw SyntaxError
+==== sg-case 6db9a3d1cd02ae02
+# throw SyntaxError
+==== sg-case 4b55cca91e7089f1
+# throw SyntaxError
+==== sg-case 28b830d324394ed8
+ran
+# ok
+==== sg-case 083b15ad74adb900
+ran
+# ok
+==== sg-case 698819ddbb2b8e59
+ran
+# ok
+==== sg-case 8819871e0cd8f2c1
+ran
+# ok
+==== sg-case f018ba2825a6e220
+ran
+# ok
+==== sg-case 51dc4a02562de257
+# throw SyntaxError
+==== sg-case 50c6c374de452f9a
+# throw SyntaxError
+==== sg-case 6044ab27911be332
+# throw SyntaxError
+==== sg-case 20857b0fe9ba48ff
+# throw SyntaxError
+==== sg-case 51666a4d9fe494a1
+# throw SyntaxError
+==== sg-case 6091f9695daaa983
+# throw SyntaxError
+==== sg-case 1df6b5a72e7ee2c9
+# throw SyntaxError
+==== sg-case 0e84b2f849ebf035
+ran
+# ok
+==== sg-case 9b6960c0389df5b8
+# throw SyntaxError
+==== sg-case 5aa2d06d244717e4
+ran
+# ok
+==== sg-case 73ca4bbd1c831c46
+# throw SyntaxError
+==== sg-case cbb6e041ce807b5a
+# throw SyntaxError
+==== sg-case 4645e2252c262b3e
+# throw SyntaxError
+==== sg-case 978bfb632bb9fd38
+# throw SyntaxError
+==== sg-case 347e1943271e3d5f
+# throw SyntaxError
+==== sg-case 8a2a9127cab4c726
+# throw SyntaxError
+==== sg-case 28dfcb70078f960f
+# throw SyntaxError
+==== sg-case 0c2e9eb6e8e4d153
+# throw SyntaxError
+==== sg-case d054e40489f2d232
+# throw SyntaxError
+==== sg-case f188af29f6cf3b0f
+# throw SyntaxError
+==== sg-case 84dbbed086733d99
+# throw SyntaxError
+==== sg-case af461945294831d7
+# throw SyntaxError
+==== sg-case ffe684d43612442d
+# throw SyntaxError
+==== sg-case 3858d3b6b6170f60
+# throw SyntaxError
+==== sg-case 44a76a82a51bb9c2
+# throw SyntaxError
+==== sg-case 7f1dc02a5bbb1ee6
+# throw SyntaxError
+==== sg-case 6a5081d0d36bdeef
+# throw SyntaxError
+==== sg-case 8907fe88b90cbcea
+ran
+# ok
+==== sg-case 6770603308814253
+ran
+# ok
+==== sg-case ba38f7d72b75ddfd
+ran
+# ok
+==== sg-case f445675f64946d76
+# throw SyntaxError
+==== sg-case 69e748f6c48c5174
+ran
+# ok
+==== sg-case 1feceaa22ee81351
+# throw SyntaxError
+==== sg-case 37e235a1ebe3cea4
+# throw SyntaxError
+==== sg-case ccf804c9d788c0fb
+ran
+# ok
+==== sg-case edb5ad1a15633fbe
+# throw SyntaxError
+==== sg-case ea525e3f8f667b1d
+# throw SyntaxError
+==== sg-case d075e218bc1366e3
+ran
+# ok
+==== sg-case 0ffef1760eb9ae15
+# throw SyntaxError
+==== sg-case 261e2f96a1682513
+# throw SyntaxError
+==== sg-case f214fbc6360fe161
+# throw SyntaxError
+==== sg-case bb9e37af4adf229d
+# throw SyntaxError
+==== sg-case f26dcc6d3d1539c2
+# throw SyntaxError
+==== sg-case cb5faadb1da60fb8
+# throw SyntaxError
+==== sg-case ce79d7f1023091e8
+# throw SyntaxError
+==== sg-case 411700cea2a14536
+# throw SyntaxError
+==== sg-case 71f667ac8eb8ad74
+# throw SyntaxError
+==== sg-case 0731e6bdb95d0600
+# throw SyntaxError
+==== sg-case 505a7a2d0417445c
+# throw SyntaxError
+==== sg-case 7ef9a7eb472c3d37
+# throw SyntaxError
+==== sg-case 44c443e696fcfb58
+ran
+# ok
+==== sg-case 71e192758c8331b6
+# throw SyntaxError
+==== sg-case f218ddab0268a8cc
+# throw SyntaxError
+==== sg-case ebeaad3bb78b3004
+# throw SyntaxError
+==== sg-case edd2d2e800f0b760
+ran
+# ok
+==== sg-case 46cf67bed3a74920
+# throw SyntaxError
+==== sg-case 0d69934fe0e4b413
+# throw SyntaxError
+==== sg-case 7594acece253015f
+# throw SyntaxError
+==== sg-case 62418a9d4fe615db
+# throw SyntaxError
+==== sg-case da29f62bf306075e
+# throw SyntaxError
+==== sg-case 55742c4a41df1a56
+ran
+# ok
+==== sg-case cda560146ecbc58d
+# throw SyntaxError
+==== sg-case f306880a89acad0b
+# throw SyntaxError
+==== sg-case a2a45caf6e3bbcc0
+# throw SyntaxError
+==== sg-case 7d0029ed1537f997
+ran
+# ok
+==== sg-case 08fe0e8d8a8c13d5
+# throw SyntaxError
+==== sg-case c0f6e66bfa9f5859
+# throw SyntaxError
+==== sg-case 0c68a02fd131a305
+ran
+# ok
+==== sg-case 9d53a62854d7ca67
+# throw SyntaxError
+==== sg-case ff536c1a33074f91
+# throw SyntaxError
+==== sg-case 20b0e85201f264e0
+ran
+# ok
+==== sg-case 3d3b968060783a36
+ran
+# ok
+==== sg-case ec1667861ede67eb
+# throw SyntaxError
+==== sg-case c5bbe9f600171791
+# throw SyntaxError
+==== sg-case d7137eb8cb169909
+ran
+# ok
+==== sg-case ec8a3b51fdd46637
+ran
+# ok
+==== sg-case 011e7310b08a11ba
+ran
+# ok
+==== sg-case 4aaf4f548211222d
+ran
+# ok
+==== sg-case d525af361d4bd5f9
+# throw SyntaxError
+==== sg-case 5d68dc67bfba0f6d
+# throw SyntaxError
+==== sg-case f4b05d39b16c3caa
+# throw SyntaxError
+==== sg-case 84ae4e8238466148
+# throw SyntaxError
+==== sg-case 0fe96eb4532f0c55
+# throw SyntaxError
+==== sg-case 134e1c2f6c3e04e5
+ran
+# ok
+==== sg-case a5c38ebe2304d8c7
+# throw SyntaxError
+==== sg-case c0bbf7adc469a873
+# throw SyntaxError
+==== sg-case c39afb4b50adab81
+ran
+# ok
+==== sg-case 043e38cc83c1c49e
+ran
+# ok
+==== sg-case 4f5c7830894100fa
+# throw SyntaxError
+==== sg-case 2f5bc26a122c43f4
+# throw SyntaxError
+==== sg-case 64f5937a4e26d3c3
+ran
+# ok
+==== sg-case 831bb75d20f242b4
+# throw SyntaxError
+==== sg-case 230471fc857f377d
+# throw SyntaxError
+==== sg-case acde5b5f4f802b2c
+ran
+# ok
+==== sg-case 468e6704c3f6cd9b
+# throw SyntaxError
+==== sg-case 63b077e41c60a7bb
+# throw SyntaxError
+==== sg-case a8e02d4f7c303ffd
+# throw SyntaxError
+==== sg-case f088e28bc090cbd9
+ran
+# ok
+==== sg-case d15e505e17a7f779
+# throw SyntaxError
+==== sg-case c1782a757a8cebb1
+# throw SyntaxError
+==== sg-case 89d38c4a621c50db
+# throw SyntaxError
+==== sg-case cca8462fc5eb8973
+ran
+# ok
+==== sg-case 748566dabc969aa2
+# throw SyntaxError
+==== sg-case 3445e517402c60ed
+# throw SyntaxError
+==== sg-case c7f6afd263a92830
+ran
+# ok
+==== sg-case a517e3b94ea9ad6d
+ran
+# ok
+==== sg-case 113b587943b245af
+ran
+# ok
+==== sg-case f764fbdac5f4abd9
+# throw SyntaxError
+==== sg-case 8845fd2610217851
+# throw SyntaxError
+==== sg-case 8f952390df2afe5c
+# throw SyntaxError
+==== sg-case 6e42b7d9121cd85c
+# throw SyntaxError
+==== sg-case cc81777a571bd8dd
+# throw SyntaxError
+==== sg-case 326fcce483627193
+# throw SyntaxError
+==== sg-case d443e36bcc035303
+# throw SyntaxError
+==== sg-case 4baee462fe97ad1d
+# throw SyntaxError
+==== sg-case ba72a9ac863ab41d
+# throw SyntaxError
+==== sg-case 8023c65c2c1a0f2b
+# throw SyntaxError
+==== sg-case c25d73796a0abe05
+# throw SyntaxError
+==== sg-case 267a67a8885946ac
+# throw SyntaxError
+==== sg-case da0ccf65be4248bf
+ran
+# ok
+==== sg-case 128a61fcf7667fa7
+ran
+# ok
+==== sg-case e9f56a4a823741c8
+ran
+# ok
+==== sg-case 51bc19d1b388acb7
+# throw SyntaxError
+==== sg-case 8ea50bb78287b190
+# throw SyntaxError
+==== sg-case cab005b480134776
+# throw SyntaxError
+==== sg-case b7ae4570e434dd29
+# throw SyntaxError
+==== sg-case 0b0981812a52f588
+# throw SyntaxError
+==== sg-case e416cf5dc18ad20d
+# throw SyntaxError
+==== sg-case ce3f94301852b492
+# throw SyntaxError
+==== sg-case 91dc905101f11b73
+# throw SyntaxError
+==== sg-case 689dd8fab00969eb
+# throw SyntaxError
+==== sg-case 9c2c7fd374dd1075
+# throw SyntaxError
+==== sg-case 45c112c4b077feb0
+ran
+# ok
+==== sg-case b0f1a2aa61d74e3d
+# throw SyntaxError
+==== sg-case 753cda0daebb44cb
+ran
+# ok
+==== sg-case cfb7de12e726ee59
+# throw SyntaxError
+==== sg-case bf716c379b9d01b3
+# throw SyntaxError
+==== sg-case 364b13fabdf18d2f
+ran
+# ok
+==== sg-case 5011e591869ce3ed
+# throw SyntaxError
+==== sg-case ccf81d22fcd51307
+# throw SyntaxError
+==== sg-case 61e04c0ffdac0270
+# throw SyntaxError
+==== sg-case 2bd87c2628032b35
+# throw SyntaxError
+==== sg-case 7190f35dc2715556
+ran
+# ok
+==== sg-case 70f4e8ba53e19ac1
+# throw SyntaxError
+==== sg-case 8c3f9de37987b5e1
+# throw SyntaxError
+==== sg-case cc69642a133c16d7
+ran
+# ok
+==== sg-case 752f592831806918
+# throw SyntaxError
+==== sg-case 7303c8208499f6d1
+# throw SyntaxError
+==== sg-case 9d81c8d2892e936f
+# throw SyntaxError
+==== sg-case 07a84b93b6e52776
+ran
+# ok
+==== sg-case a62610fb6aed9f84
+# throw SyntaxError
+==== sg-case e3326d748a9046c3
+ran
+# ok
+==== sg-case 7e8dd7ecfdfbef26
+ran
+# ok
+==== sg-case 2f44a382931b879b
+# throw SyntaxError
+==== sg-case 173ca9fbc02218e2
+ran
+# ok
+==== sg-case c4752273b9de33ea
+ran
+# ok
+==== sg-case 2be413ca94f20542
+# throw SyntaxError
+==== sg-case 37db27566084a27d
+# throw SyntaxError
+==== sg-case adb104c70302059b
+ran
+# ok
+==== sg-case a27a109ec0fa3041
+# throw SyntaxError
+==== sg-case 973adb03cd001adf
+# throw SyntaxError
+==== sg-case ad07598da7cf11b2
+# throw SyntaxError
+==== sg-case aee6a2478016390d
+# throw SyntaxError
+==== sg-case 7af8c7d66983e9ca
+# throw SyntaxError
+==== sg-case c77a59b133b9a574
+# throw SyntaxError
+==== sg-case 3fc18fca6346f969
+# throw SyntaxError
+==== sg-case e7c05b3f0a80a8ee
+ran
+# ok
+==== sg-case 40dbec9ee28c1ef0
+# throw SyntaxError
+==== sg-case 071eb5c5972048a0
+# throw SyntaxError
+==== sg-case 806fec5e1a337f45
+# throw SyntaxError
+==== sg-case 0d119af9bb7c2acb
+# throw SyntaxError
+==== sg-case 8d8154867bd79de9
+# throw SyntaxError
+==== sg-case e4904d8bcdf2cec8
+# throw SyntaxError
+==== sg-case d07fdd80991859a2
+# throw SyntaxError
+==== sg-case e900e5d330760f71
+# throw SyntaxError
+==== sg-case e4cb500c5d8fd6f6
+# throw SyntaxError
+==== sg-case b758c6e8c1017ce0
+# throw SyntaxError
+==== sg-case ac6e212858e0cb87
+# throw SyntaxError
+==== sg-case 2e4e21fbf990198b
+# throw SyntaxError
+==== sg-case 62ffbc64b50bf31f
+# throw SyntaxError
+==== sg-case 94adac6b3d79d815
+# throw SyntaxError
+==== sg-case 5f7f70b97e77087d
+# throw SyntaxError
+==== sg-case 0d5571ac72badb41
+ran
+# ok
+==== sg-case 41d69115c21059d2
+ran
+# ok
+==== sg-case 2587e72c036cd8c7
+# throw SyntaxError
+==== sg-case 715e1920f5b4f9e8
+# throw SyntaxError
+==== sg-case 11b7bd98cd7b86bd
+ran
+# ok
+==== sg-case 3600b94d240fd129
+# throw SyntaxError
+==== sg-case 2c59f244e0d29354
+ran
+# ok
+==== sg-case 79947000c2aad5c7
+ran
+# ok
+==== sg-case a4ea3b5066c39544
+# throw SyntaxError
+==== sg-case c3327799e794bb1b
+# throw SyntaxError
+==== sg-case 75d0954861e602ef
+ran
+# ok
+==== sg-case b3f1c23fadc10306
+# throw SyntaxError
+==== sg-case 44c81a8f6d786048
+# throw SyntaxError
+==== sg-case 3f23984a194856a8
+# throw SyntaxError
+==== sg-case a90624ecb5c23d42
+ran
+# ok
+==== sg-case 66ac2f8cc547c61a
+# throw SyntaxError
+==== sg-case 82e2832d3a9e0c14
+# throw SyntaxError
+==== sg-case 90154a8c37885da5
+# throw SyntaxError
+==== sg-case dfed522d8a160b20
+# throw SyntaxError
+==== sg-case 0d644804bdeb121b
+# throw SyntaxError
+==== sg-case f80d67076b107236
+ran
+# ok
+==== sg-case fe2d79796dc1bd20
+# throw SyntaxError
+==== sg-case f8dd0f79f3b6f06b
+# throw SyntaxError
+==== sg-case 31e34e9250ee3501
+# throw SyntaxError
+==== sg-case b58e0d43327ccd58
+# throw SyntaxError
+==== sg-case 2ddc01cf95d7fa66
+# throw SyntaxError
+==== sg-case 80cb2506bb5ad822
+# throw SyntaxError
+==== sg-case 4831cf20f1dc45ce
+# throw SyntaxError
+==== sg-case 6e1cef3cdd1ec867
+# throw SyntaxError
+==== sg-case 1e080941235ec51c
+# throw SyntaxError
+==== sg-case 2d5f623caf89c6f0
+# throw SyntaxError
+==== sg-case 98c61a7b85705d4e
+# throw SyntaxError
+==== sg-case 4c451ef5a15006ca
+# throw SyntaxError
+==== sg-case 4c47d975438a1c60
+ran
+# ok
+==== sg-case 41879b81ca9eca40
+# throw SyntaxError
+==== sg-case ff4e0afe1e56b731
+ran
+# ok
+==== sg-case 972264e118d3a8f1
+ran
+# ok
+==== sg-case e7deaca83096ec02
+# throw SyntaxError
+==== sg-case 7b07a71340dfaeb0
+# throw SyntaxError
+==== sg-case 90c4c6549cede70b
+# throw SyntaxError
+==== sg-case 37084b97dde7ef7a
+ran
+# ok
+==== sg-case be5ab9d794e51457
+# throw SyntaxError
+==== sg-case 73db8cfd4d52c247
+# throw SyntaxError
+==== sg-case f7ba5e978847951e
+# throw SyntaxError
+==== sg-case 7346acfd1f885410
+# throw SyntaxError
+==== sg-case 5889eea3f12ecb52
+# throw SyntaxError
+==== sg-case ab343c48262ed851
+# throw SyntaxError
+==== sg-case 2e581157f8a5d302
+# throw SyntaxError
+==== sg-case e8af54b9332757ae
+# throw SyntaxError
+==== sg-case 5bf58951978850ee
+# throw SyntaxError
+==== sg-case bf06af1987d51055
+# throw SyntaxError
+==== sg-case 978b5172105d2d61
+# throw SyntaxError
+==== sg-case ffc18764f9dc955e
+# throw SyntaxError
+==== sg-case 7615110f0e13ec4a
+# throw SyntaxError
+==== sg-case 9de929241d95ecd5
+# throw SyntaxError
+==== sg-case ec8cf998f8eb808d
+# throw SyntaxError
+==== sg-case c20b4e4e09ea39c6
+ran
+# ok
+==== sg-case 3b7c3c672f0bd313
+ran
+# ok
+==== sg-case bc60f14a3943ab47
+ran
+# ok
+==== sg-case 8cb96134c7f53b75
+ran
+# ok
+==== sg-case 3a6f0a8250d176ec
+ran
+# ok
+==== sg-case 272ef7bc0d4db03a
+ran
+# ok
+==== sg-case f2a449a9b5789de5
+ran
+# ok
+==== sg-case af9a51687b1ba6c8
+ran
+# ok
+==== sg-case 560ac795c7d5a433
+ran
+# ok
+==== sg-case f0477cdaa46f7ff9
+# throw SyntaxError
+==== sg-case 3d93b4bebee5c891
+# throw SyntaxError
+==== sg-case df93718b7c0709e2
+# throw SyntaxError
+==== sg-case 1ab90de0905e6b7a
+# throw SyntaxError
+==== sg-case a65915272067522b
+ran
+# ok
+==== sg-case 2997ab55dc84d2b0
+ran
+# ok
+==== sg-case 3ef6b150198f6c74
+# throw SyntaxError
+==== sg-case 70903bb3c9c80d8e
+ran
+# ok
+==== sg-case 64982d9aac1093dd
+# throw SyntaxError
+==== sg-case 0e17a9051bc98da9
+# throw SyntaxError
+==== sg-case d96152fc15f37283
+ran
+# ok
+==== sg-case 125d1049c89e8d27
+# throw SyntaxError
+==== sg-case b32d977fbf1b624f
+ran
+# ok
+==== sg-case d8a6de2d38ff0ad5
+# throw SyntaxError
+==== sg-case ce23db1383d22dcb
+ran
+# ok
+==== sg-case 961ef094e9f4fb19
+# throw SyntaxError
+==== sg-case 5fa77cb4f60647c1
+ran
+# ok
+==== sg-case bec11b94ddd32388
+ran
+# ok
+==== sg-case 5b9d451f963ee1e7
+# throw SyntaxError
+==== sg-case 24a8d732fec103ed
+# throw SyntaxError
+==== sg-case e9d9e84350aff69d
+# throw SyntaxError
+==== sg-case 1b5973d358f628c5
+# throw SyntaxError
+==== sg-case 6935752313ee66ad
+# throw SyntaxError
+==== sg-case 90c6f5ee1e8969e8
+# throw SyntaxError
+==== sg-case 46b56e24952545e4
+# throw SyntaxError
+==== sg-case da46ce3bfb66b1c0
+# throw SyntaxError
+==== sg-case 6aa29f3590a83d5c
+# throw SyntaxError
+==== sg-case 6fc3847cdf4649ce
+# throw SyntaxError
+==== sg-case b9e45c27ba7e8a02
+# throw SyntaxError
+==== sg-case dc621010d21206e8
+# throw SyntaxError
+==== sg-case b5aebe22686c6c2e
+# throw SyntaxError
+==== sg-case 8953e3508857563d
+# throw SyntaxError
+==== sg-case b2f2455db635fc92
+# throw SyntaxError
+==== sg-case c1ac861cf2b0c3a9
+# throw SyntaxError
+==== sg-case 890bdc1b7380ee2f
+# throw SyntaxError
+==== sg-case 1d9464ce24e44569
+# throw SyntaxError
+==== sg-case 7c55034793331a10
+# throw SyntaxError
+==== sg-case 959874c5d0484da9
+# throw SyntaxError
+==== sg-case fc37f364fd645115
+# throw SyntaxError
+==== sg-case b44c2b8de3d3e4f7
+ran
+# ok
+==== sg-case 779211ba60a37ca1
+# throw SyntaxError
+==== sg-case 7a398e4e44573300
+# throw SyntaxError
+==== sg-case cf3bf0f79b764684
+# throw SyntaxError
+==== sg-case c6bdca3d2ede3b2e
+ran
+# ok
+==== sg-case 675745c9c4824e31
+# throw SyntaxError
+==== sg-case c5f7e93e3cffc68a
+# throw SyntaxError
+==== sg-case f9f4d3fb943e2446
+# throw SyntaxError
+==== sg-case e5eee06e22d85311
+# throw SyntaxError
+==== sg-case 5a383225ffd56863
+# throw SyntaxError
+==== sg-case edf0f668dfc0286f
+# throw SyntaxError
+==== sg-case 08f11594a006daad
+ran
+# ok
+==== sg-case 1e6532f13e3984c9
+# throw SyntaxError
+==== sg-case 4119a5999506f5bd
+ran
+# ok
+==== sg-case d8ab96444ed5b9fd
+# throw SyntaxError
+==== sg-case 5a9c7f26f195b82e
+ran
+# ok
+==== sg-case 168634895f2abd85
+# throw SyntaxError
+==== sg-case 5db4e4dc831d6584
+# throw SyntaxError
+==== sg-case 08b282332bfe5200
+ran
+# ok
+==== sg-case dfca523099f108ec
+# throw SyntaxError
+==== sg-case 3acc70f92483d465
+# throw SyntaxError
+==== sg-case 41694c9c6e01776d
+# throw SyntaxError
+==== sg-case 5fedfd0ecdbbd9af
+ran
+# ok
+==== sg-case 4c43ea7d503c853d
+# throw SyntaxError
+==== sg-case ef9c5509f8a84c29
+ran
+# ok
+==== sg-case f3bc98dbfc212d9c
+ran
+# ok
+==== sg-case 2abb724c634e8a6b
+ran
+# ok
+==== sg-case bcdde593a5c47efe
+ran
+# ok
+==== sg-case eba00c687f209a11
+# throw SyntaxError
+==== sg-case fe0f01c0e10c43f4
+# throw SyntaxError
+==== sg-case c1af665df1328c1d
+# throw SyntaxError
+==== sg-case bfb6ed6448b4632e
+# throw SyntaxError
+==== sg-case aff2c4229c92fd1e
+ran
+# ok
+==== sg-case 353669bb5487da90
+# throw SyntaxError
+==== sg-case 43c6dd86edc28610
+# throw SyntaxError
+==== sg-case 9f3978e5b880a1a3
+# throw SyntaxError
+==== sg-case da6439d3729d290e
+ran
+# ok
+==== sg-case 3e7e594af31f293b
+# throw SyntaxError
+==== sg-case a961909f7a2f43e3
+# throw SyntaxError
+==== sg-case 36a325d33a26ec1f
+ran
+# ok
+==== sg-case db57485066103613
+# throw SyntaxError
+==== sg-case 044b049e61b0df99
+# throw SyntaxError
+==== sg-case 203b6c19d97eab7d
+# throw SyntaxError
+==== sg-case b0abc033a7d690cc
+# throw SyntaxError
+==== sg-case a0976c38a6868b56
+# throw SyntaxError
+==== sg-case 185a3b5eb6818620
+# throw SyntaxError
+==== sg-case 71ef88ca06fdf676
+# throw SyntaxError
+==== sg-case 34baf6fea3f7639d
+# throw SyntaxError
+==== sg-case 414bce3f15069306
+# throw SyntaxError
+==== sg-case 0d8409e879aa3507
+# throw SyntaxError
+==== sg-case c7f8d525fd953620
+# throw SyntaxError
+==== sg-case e9f508b9700b94a0
+ran
+# ok
+==== sg-case a829e168cb1e2ab4
+# throw SyntaxError
+==== sg-case 8cda16afdba1e82e
+ran
+# ok
+==== sg-case 51920a16fc387fa7
+# throw SyntaxError
+==== sg-case 31ce6fc4319c4db9
+# throw SyntaxError
+==== sg-case 06a1819b1b4648e6
+# throw SyntaxError
+==== sg-case 9b5d75e4c1a5690c
+ran
+# ok
+==== sg-case 5fd5480b818aca9f
+ran
+# ok
+==== sg-case 6f5261c0aeb5f6f8
+ran
+# ok
+==== sg-case ecf2bf868fa85f0e
+ran
+# ok
+==== sg-case d880c1316ef02ec7
+ran
+# ok
+==== sg-case fbf405a468a51f28
+# throw SyntaxError
+==== sg-case f82f2a3c43c30c3c
+ran
+# ok
+==== sg-case f505a954f00f7e83
+ran
+# ok
+==== sg-case 5134919a58a0bc72
+# throw SyntaxError
+==== sg-case 15845a378d9f82ef
+# throw SyntaxError
+==== sg-case 2dd97b4b09a62f21
+# throw SyntaxError
+==== sg-case cfa06155fe9d9d2c
+# throw SyntaxError
+==== sg-case c69d182d8d31b93f
+# throw SyntaxError
+==== sg-case 1a033ae181c0da18
+ran
+# ok
+==== sg-case 58d1367113f501ce
+ran
+# ok
+==== sg-case d26123ccda6e6149
+# throw SyntaxError
+==== sg-case d97a136d5a2c20ab
+ran
+# ok
+==== sg-case 1078d3d957b0afe0
+# throw SyntaxError
+==== sg-case 4be68c2506e8e29f
+ran
+# ok
+==== sg-case 5cda46bbda3788f0
+ran
+# ok
+==== sg-case 3daef1bbe946bc06
+# throw SyntaxError
+==== sg-case 238918f8d523dd7b
+# throw SyntaxError
+==== sg-case 2e1d2aed971fdb51
+ran
+# ok
+==== sg-case c806db2991ec785b
+# throw SyntaxError
+==== sg-case 6a13d82ff45b5378
+# throw SyntaxError
+==== sg-case 370b402f13553182
+# throw SyntaxError
+==== sg-case b38e4e3fc9d6d1dd
+ran
+# ok
+==== sg-case 259af31c3d11014b
+ran
+# ok
+==== sg-case 4f8fcc7370a8d33c
+ran
+# ok
+==== sg-case 2a7283f8853bd9e0
+# throw SyntaxError
+==== sg-case 2d15068a8308c4bc
+# throw SyntaxError
+==== sg-case d2e92658faccced5
+ran
+# ok
+==== sg-case db7c7f1a7165fafe
+# throw SyntaxError
+==== sg-case 7ae525c354bfe3de
+ran
+# ok
+==== sg-case f16ea87c4fc1812c
+# throw SyntaxError
+==== sg-case 6c4827f77efba72b
+# throw SyntaxError
+==== sg-case 315c2d1be89483d7
+# throw SyntaxError
+==== sg-case cb57239dea8503ec
+ran
+# ok
+==== sg-case b441c31145b43548
+ran
+# ok
+==== sg-case 19c95bf238d6b8b3
+ran
+# ok
+==== sg-case d109be5bc969583f
+ran
+# ok
+==== sg-case 3438c490ce926c67
+# throw SyntaxError
+==== sg-case 5daf70e49370dcaf
+# throw SyntaxError
+==== sg-case a332994d1c261612
+ran
+# ok
+==== sg-case 8cf07ba7d5218cc3
+# throw SyntaxError
+==== sg-case c60d4012ad03bf94
+# throw SyntaxError
+==== sg-case 720730b9847b0f00
+ran
+# ok
+==== sg-case 5f83b9bfe8c88f79
+# throw SyntaxError
+==== sg-case 069f386032580a99
+# throw SyntaxError
+==== sg-case 6d57f18241f90a02
+# throw SyntaxError
+==== sg-case a886f28eee79003d
+# throw SyntaxError
+==== sg-case 234626e775dc5130
+ran
+# ok
+==== sg-case 8c5138c3c58bdfc1
+ran
+# ok
+==== sg-case 6e50a2c45b33fc6a
+# throw SyntaxError
+==== sg-case 6018dc923ac1ee52
+# throw SyntaxError
+==== sg-case e485035b7356b34f
+# throw SyntaxError
+==== sg-case d4ce2b0acdecb792
+# throw SyntaxError
+==== sg-case 95be7a639c63d030
+# throw SyntaxError
+==== sg-case cf928e0766ce9475
+ran
+# ok
+==== sg-case 6db35eb003d8057d
+# throw SyntaxError
+==== sg-case 587def33c0a23a23
+# throw SyntaxError
+==== sg-case 818ab6fd37208911
+# throw SyntaxError
+==== sg-case 371ac331cfe58bf6
+# throw SyntaxError
+==== sg-case 71b919df7645f088
+# throw SyntaxError
+==== sg-case 97697c0f0b1ed9fc
+# throw SyntaxError
+==== sg-case f570712b6d8a12bf
+# throw SyntaxError
+==== sg-case d723d008dc1ae78b
+# throw SyntaxError
+==== sg-case c5409ee46719f227
+ran
+# ok
+==== sg-case b040c9ce4a123b36
+# throw SyntaxError
+==== sg-case 6eaf300964b0186f
+# throw SyntaxError
+==== sg-case 0a7a6a1d804a0835
+# throw SyntaxError
+==== sg-case 789c1c9cd3ea8af9
+# throw SyntaxError
+==== sg-case b5535eb62d7da1d1
+# throw SyntaxError
+==== sg-case 6a0904c20124d46f
+# throw SyntaxError
+==== sg-case 323ee895237ce3ca
+ran
+# ok
+==== sg-case 798aefa9f1a6dc69
+# throw SyntaxError
+==== sg-case dca056dbaf126c39
+# throw SyntaxError
+==== sg-case 044ede2395692dbe
+# throw SyntaxError
+==== sg-case dfb7c8f737e182da
+# throw SyntaxError
+==== sg-case 4a73e83cf81d4599
+# throw SyntaxError
+==== sg-case 75feb405f01a2412
+# throw SyntaxError
+==== sg-case c8357d448bf40672
+# throw SyntaxError
+==== sg-case fef8cabb336b6842
+# throw SyntaxError
+==== sg-case c53882e51872b456
+# throw SyntaxError
+==== sg-case 52dcc8de5f2c4e9e
+# throw SyntaxError
+==== sg-case 0c0a2b41e0c78646
+# throw SyntaxError
+==== sg-case 09e60a851c4020f2
+# throw SyntaxError
+==== sg-case 0927da133d8cf5ae
+# throw SyntaxError
+==== sg-case 789efb65eda3b482
+# throw SyntaxError
+==== sg-case c0e40bbd94d00a91
+# throw SyntaxError
+==== sg-case 551cb93ca53c0205
+# throw SyntaxError
+==== sg-case 5bbe055d0bbd43ad
+# throw SyntaxError
+==== sg-case 084af6e2802f4619
+# throw SyntaxError
+==== sg-case c49143686a461bfa
+# throw SyntaxError
+==== sg-case 8c5d25a78f034201
+# throw SyntaxError
+==== sg-case 9cbd58faa190640e
+# throw SyntaxError
+==== sg-case b9f7f30a37c0a8d7
+# throw SyntaxError
+==== sg-case 40c735e3695c2def
+# throw SyntaxError
+==== sg-case 4989a9ae411e3ffa
+ran
+# ok
+==== sg-case 8c03aa85bc56b27c
+ran
+# ok
+==== sg-case 848b6494f07da640
+ran
+# ok
+==== sg-case 68e50a5b6174dc43
+ran
+# ok
+==== sg-case 9d237e6c3bff733d
+ran
+# ok
+==== sg-case b288e5191b46ad19
+ran
+# ok
+==== sg-case 939fbf21727daac1
+ran
+# ok
+==== sg-case 832039fb583522ef
+# throw SyntaxError
+==== sg-case f304ec35380af0bd
+# throw SyntaxError
+==== sg-case a78179caf762cfdb
+# throw SyntaxError
+==== sg-case 69034e88f1b52ac8
+# throw SyntaxError
+==== sg-case 9a1d1b5a83437eaf
+# throw SyntaxError
+==== sg-case d448bca6c4d1f09b
+# throw SyntaxError
+==== sg-case 331903c22d0b1a90
+# throw SyntaxError
+==== sg-case ea3cb4c7517d5148
+# throw SyntaxError
+==== sg-case 8a46aaf8ff47ea79
+# throw SyntaxError
+==== sg-case 79e898a5c84a05f7
+# throw SyntaxError
+==== sg-case e851592188f8ec65
+# throw SyntaxError
+==== sg-case 11e9d57dbd811cb7
+# throw SyntaxError
+==== sg-case e8e8fa9120705483
+# throw SyntaxError
+==== sg-case 1cdcf140fba811c3
+# throw SyntaxError
+==== sg-case aa5837d493a8d02b
+# throw SyntaxError
+==== sg-case 265df3fa644af3fc
+# throw SyntaxError
+==== sg-case c0bcb143b9533eb9
+ran
+# ok
+==== sg-case f2f107e3c0169204
+# throw SyntaxError
+==== sg-case c983880fe947b225
+ran
+# ok
+==== sg-case 5ec3209609db0c59
+ran
+# ok
+==== sg-case 2e636a6fcac9b33e
+ran
+# ok
+==== sg-case 274886ee8c24b31e
+# throw SyntaxError
+==== sg-case a74a648270832f12
+# throw SyntaxError
+==== sg-case 420206b3f60839f3
+# throw SyntaxError
+==== sg-case 3149686192440bff
+# throw SyntaxError
+==== sg-case a5cc5f1bd7dabc05
+# throw SyntaxError
+==== sg-case 19ab94c23275f127
+# throw SyntaxError
+==== sg-case 67c9ce3cc1386d05
+# throw SyntaxError
+==== sg-case b8ee123570e580ac
+# throw SyntaxError
+==== sg-case 3cfafb235f031cef
+# throw SyntaxError
+==== sg-case 6836dbcdeea18ee4
+# throw SyntaxError
+==== sg-case 972299d88ff82f4b
+# throw SyntaxError
+==== sg-case 324342ae29aa0812
+ran
+# ok
+==== sg-case 1c1b8c01284e0b01
+ran
+# ok
+==== sg-case 7a741dfc4d411974
+# throw SyntaxError
+==== sg-case 8637e8e0c29081ee
+# throw SyntaxError
+==== sg-case 4ef74a895d9569d6
+# throw SyntaxError
+==== sg-case 9fc1714e8390a343
+ran
+# ok
+==== sg-case 7b8d4498c26adf50
+ran
+# ok
+==== sg-case 8fa73bfdf7f5b6fa
+ran
+# ok
+==== sg-case bffdf2c801463a8b
+ran
+# ok
+==== sg-case 2995cfac7d248fef
+ran
+# ok
+==== sg-case a723091676f791c9
+ran
+# ok
+==== sg-case bbef7545c724ae09
+ran
+# ok
+==== sg-case e59c743e3b514d3c
+ran
+# ok
+==== sg-case b63b416f05311548
+ran
+# ok
+==== sg-case 9882db0dc6027278
+ran
+# ok
+==== sg-case 5071e5abd484aaeb
+ran
+# ok
+==== sg-case 06d53c115b04e774
+ran
+# ok
+==== sg-case 7330c3fc493ea148
+ran
+# ok
+==== sg-case 31c5383abee86e8d
+ran
+# ok
+==== sg-case e8e0b91115d3ce31
+ran
+# ok
+==== sg-case 3bd2884281ff4d36
+ran
+# ok
+==== sg-case e3f4dc02d26e250e
+ran
+# ok
+==== sg-case 644d3bdf6ad85e9e
+ran
+# ok
+==== sg-case f801d99fcd22f1f0
+ran
+# ok
+==== sg-case 4fab7672c947a810
+ran
+# ok
+==== sg-case 2ec8041eb543b58c
+ran
+# ok
+==== sg-case f6755c72e10abf9d
+ran
+# ok
+==== sg-case 1ff54cfb3e9ef532
+ran
+# ok
+==== sg-case 2e80da01bc62dfe6
+ran
+# ok
+==== sg-case 63b2b7a1e239bafc
+# throw SyntaxError
+==== sg-case 76d2c04ee856930b
+ran
+# ok
+==== sg-case a5038663634f55de
+ran
+# ok
+==== sg-case 745eb42bff6870be
+ran
+# ok
+==== sg-case ee4476791593aff9
+# throw SyntaxError
+==== sg-case 0322db92bc4485a7
+ran
+# ok
+==== sg-case c04126a27de4b59a
+# throw SyntaxError
+==== sg-case ffcd40831aadeeee
+# throw SyntaxError
+==== sg-case ddfac1f84c201b37
+ran
+# ok
+==== sg-case b28beee071e98f89
+ran
+# ok
+==== sg-case 9d7c805142f518e5
+# throw SyntaxError
+==== sg-case 99f5651eaa2225ff
+ran
+# ok
+==== sg-case ad9880c4a6ed2524
+ran
+# ok
+==== sg-case e982bbe2534642e6
+ran
+# ok
+==== sg-case 134c4fc9d48e7a65
+ran
+# ok
+==== sg-case 44b0dc7c2aafa2b6
+ran
+# ok
+==== sg-case f68c3b67319ae331
+ran
+# ok
+==== sg-case 4f0b115e316e58a6
+# throw SyntaxError
+==== sg-case 869d6a221feefeff
+ran
+# ok
+==== sg-case af038b63d500379c
+# throw SyntaxError
+==== sg-case 39a407b018c06d64
+# throw SyntaxError
+==== sg-case 5d1a15a557f89abd
+# throw SyntaxError
+==== sg-case 3343bd16c46722bc
+ran
+# ok
+==== sg-case c88e839b76f4e13e
+# throw SyntaxError
+==== sg-case 1ab001cf49841987
+ran
+# ok
+==== sg-case 266915ca9e32f99b
+# throw SyntaxError
+==== sg-case b293a6d9d41d02d5
+ran
+# ok
+==== sg-case 2549c212d746c227
+ran
+# ok
+==== sg-case 10a4fdfd5cd764c1
+# throw SyntaxError
+==== sg-case 0dcb48a1b7c94c5f
+ran
+# ok
+==== sg-case b14c905350689a64
+ran
+# ok
+==== sg-case 666c4a2b14fc576c
+# throw SyntaxError
+==== sg-case 6d66cb442a094548
+# throw SyntaxError
+==== sg-case afea0a3e9d14a886
+# throw SyntaxError
+==== sg-case c3d8bc85b6ab730f
+# throw SyntaxError
+==== sg-case dd7fc85bab8e2e56
+ran
+# ok
+==== sg-case 359479669f3f2546
+ran
+# ok
+==== sg-case 8cda2d03907d5cd1
+ran
+# ok
+==== sg-case f13fdc3901bf47c1
+ran
+# ok
+==== sg-case cab79303bfa61f49
+ran
+# ok
+==== sg-case 00edc2f7ed131f44
+ran
+# ok
+==== sg-case 93788db6c96892d1
+ran
+# ok
+==== sg-case 4c87e28fa22b6a6a
+ran
+# ok
+==== sg-case 2d39989a792db10d
+ran
+# ok
+==== sg-case 3eb24869bda67e62
+ran
+# ok
+==== sg-case c7acd91d55bf785b
+ran
+# ok
+==== sg-case bd82e4628767d89a
+ran
+# ok
+==== sg-case f8344e20a005b89e
+ran
+# ok
+==== sg-case 3db6a4b54e26ee93
+ran
+# ok
+==== sg-case 2bf33661946a0094
+ran
+# ok
+==== sg-case 3a97327c0e363738
+ran
+# ok
+==== sg-case bb2d1a1537945aa5
+ran
+# ok
+==== sg-case 4c2385881e3259c6
+# throw SyntaxError
+==== sg-case 14cb7d5cc0e7409c
+# throw SyntaxError
+==== sg-case 4fc2df686fe98c49
+ran
+# ok
+==== sg-case 1697e4aeecbdc7f7
+# throw SyntaxError
+==== sg-case 611fdbde1884ccec
+ran
+# ok
+==== sg-case 48bb1674b82669f0
+ran
+# ok
+==== sg-case 8a7cdecba15345dd
+ran
+# ok
+==== sg-case 2d364e77ec7bf1de
+ran
+# ok
+==== sg-case 6a52cb78d8538169
+ran
+# ok
+==== sg-case b8851e091bedd934
+ran
+# ok
+==== sg-case 97bdf00075f191c1
+ran
+# ok
+==== sg-case 08ab717d49c5fb25
+ran
+# ok
+==== sg-case 6c0a4741712f84f3
+# throw SyntaxError
+==== sg-case 3e1037c958014c4a
+ran
+# ok
+==== sg-case 5ea47e4dfdb19f06
+ran
+# ok
+==== sg-case 89c09d50be763969
+ran
+# ok
+==== sg-case f2f6cf36fb83fc4c
+ran
+# ok
+==== sg-case 45e31ff3bd8948b1
+ran
+# ok
+==== sg-case a0865dbf1e87f94d
+ran
+# ok
+==== sg-case 8be0f5096158af5f
+# throw SyntaxError
+==== sg-case afa195b519eeee56
+ran
+# ok
+==== sg-case a120b80590bad41d
+ran
+# ok
+==== sg-case a97375d81ea44cc6
+ran
+# ok
+==== sg-case efc1086f3373ee0f
+ran
+# ok
+==== sg-case 57eef8dd57edd63c
+ran
+# ok
+==== sg-case 5d77442cd3cad515
+ran
+# ok
+==== sg-case d9f50e91c5d69015
+ran
+# ok
+==== sg-case 7f008d095a7d0e7d
+ran
+# ok
+==== sg-case 19b9259583c29455
+ran
+# ok
+==== sg-case c54cf20e6e47a073
+# throw SyntaxError
+==== sg-case 277e503e9d4dcb58
+# throw SyntaxError
+==== sg-case 4a45ce304ea32b4c
+# throw SyntaxError
+==== sg-case 2059bc0bccbf672f
+# throw SyntaxError
+==== sg-case e1b12e549d0f0a5f
+# throw SyntaxError
+==== sg-case ad09a69a3b8bdd9c
+# throw SyntaxError
+==== sg-case 911dbd6bff8c8197
+# throw SyntaxError
+==== sg-case a820de0a58140993
+# throw SyntaxError
+==== sg-case a75717876d0cd2f5
+# throw SyntaxError
+==== sg-case 867d5f986d5ace40
+# throw SyntaxError
+==== sg-case 4bed1303a4440b8d
+# throw SyntaxError
+==== sg-case 28e8de47c0004517
+# throw SyntaxError
+==== sg-case 60dfb6a7e61d62dc
+ran
+# ok
+==== sg-case 79469a16998f835f
+# throw SyntaxError
+==== sg-case d8f15e71ff781989
+# throw SyntaxError
+==== sg-case 1c209977ccefe087
+# throw SyntaxError
+==== sg-case 24efeddf0550935e
+# throw SyntaxError
+==== sg-case 493e49433c5e59d6
+# throw SyntaxError
+==== sg-case 611a493be8430737
+# throw SyntaxError
+==== sg-case dc3a41415e768bb7
+# throw SyntaxError
+==== sg-case 3dc9948663734da3
+# throw SyntaxError
+==== sg-case 117bfa5b39a813c5
+# throw SyntaxError
+==== sg-case 870fdd6bc365d53e
+# throw SyntaxError
+==== sg-case 0709e7edf5df53da
+# throw SyntaxError
+==== sg-case d7fcff8fb01c9967
+ran
+# ok
+==== sg-case 556b496d40d24952
+ran
+# ok
+==== sg-case 0e75c6a892c1a2e1
+ran
+# ok
+==== sg-case f455c4feeacf7e41
+ran
+# ok
+==== sg-case 7f79feff7bda1e4d
+ran
+# ok
+==== sg-case 081dec9665a5c452
+ran
+# ok
+==== sg-case 03f718234c090431
+ran
+# ok
+==== sg-case 987bfb2f2579d65c
+ran
+# ok
+==== sg-case 23b163bd2cbee835
+ran
+# ok
+==== sg-case 39cd392d2c823319
+ran
+# ok
+==== sg-case 9bf6c659d334fa0c
+ran
+# ok
+==== sg-case 61e97b84d0186b07
+ran
+# ok
+==== sg-case b6f46d289fdc0d37
+ran
+# ok
+==== sg-case 27c2ee139a166f76
+ran
+# ok
+==== sg-case bdf92762b169b034
+ran
+# ok
+==== sg-case 0de4bc3304de6039
+ran
+# ok
+==== sg-case cea8b05d363a7027
+ran
+# ok
+==== sg-case 128145c787040469
+ran
+# ok
+==== sg-case fccba90687efd53d
+ran
+# ok
+==== sg-case ab2cb21a4cca6b8f
+ran
+# ok
+==== sg-case ed0fdfb5579d88b5
+ran
+# ok
+==== sg-case 79042cad48921d42
+# throw SyntaxError
+==== sg-case b0f1dd8f6a5d8894
+# throw SyntaxError
+==== sg-case 4b48a8537663e503
+ran
+# ok
+==== sg-case c6e0fff00011a4ca
+ran
+# ok
