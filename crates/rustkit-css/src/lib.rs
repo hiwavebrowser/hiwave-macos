@@ -10,7 +10,9 @@
 //! 4. **Computed values**: Resolve relative units and keywords
 
 use rustkit_cssparser::parse_stylesheet;
-pub use rustkit_cssparser::split_declaration_list;
+pub use rustkit_cssparser::{
+    alias_value, canonical_property, split_declaration_list, RENAMED_ALIASES, WEBKIT_ALIASES,
+};
 use thiserror::Error;
 use tracing::debug;
 
@@ -1513,6 +1515,15 @@ pub enum JustifyContent {
     SpaceBetween,
     SpaceAround,
     SpaceEvenly,
+}
+
+/// The flex container properties [`ComputedStyle::apply_webkit_box_display`] writes over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AuthoredFlex {
+    pub direction: FlexDirection,
+    pub wrap: FlexWrap,
+    pub align_items: AlignItems,
+    pub justify_content: JustifyContent,
 }
 
 /// Align items property (cross axis alignment for all items).
@@ -3360,6 +3371,9 @@ impl ComputedStyle {
     /// `-webkit-inline-box` put back.
     pub fn display_keyword(&self) -> &'static str {
         if let Some(inline) = self.webkit_box {
+            if self.line_clamp().is_some() {
+                return if inline { "inline-block" } else { "flow-root" };
+            }
             return if inline { "-webkit-inline-box" } else { "-webkit-box" };
         }
         match (self.display, self.display_modifier) {
@@ -3599,6 +3613,26 @@ pub struct ComputedStyle {
     pub letter_spacing: Length,
     pub word_spacing: Length,
     pub text_indent: Length,
+    /// `list-style-type`; inherited.
+    pub list_style_type: lists::ListStyleType,
+    /// `list-style-position: inside`; inherited.
+    pub list_style_inside: bool,
+    /// `list-style-image: url()`; inherited.
+    pub list_style_image: Option<std::sync::Arc<str>>,
+    /// How many lists (`ul`, `ol`, `menu`, `dir`) this is in, itself
+    /// included, up to 3: the UA sheet's bullet by depth. Inherited.
+    pub list_depth: u8,
+    /// css-lists-3 §4: the counters this element resets, increments and
+    /// sets, in that order. Not inherited.
+    pub counter_reset: Option<lists::CounterList>,
+    pub counter_increment: Option<lists::CounterList>,
+    pub counter_set: Option<lists::CounterList>,
+    pub list_hints: lists::ListHints,
+    /// `content: none`, which on a `::marker` is no marker.
+    pub content_none: bool,
+    /// A `content` that names a counter: its text as written, and its
+    /// pieces. The engine numbers it once the boxes are built.
+    pub content_counters: Option<std::sync::Arc<(String, Vec<content::Piece>)>>,
     pub text_decoration_line: TextDecorationLine,
     pub text_decoration_color: Option<Color>,
     pub text_decoration_style: TextDecorationStyle,
@@ -3719,12 +3753,26 @@ pub struct ComputedStyle {
     /// `appearance` / `-webkit-appearance`; see [`Appearance`].
     pub appearance: Appearance,
     /// The cascaded `display` was `-webkit-box` (`Some(false)`) or
-    /// `-webkit-inline-box` (`Some(true)`). `display` keeps its previous
-    /// value: the legacy flexbox is not laid out, except in the line-clamp
-    /// form, see [`ComputedStyle::line_clamp`]. Not inherited.
+    /// `-webkit-inline-box` (`Some(true)`): the 2009 flexbox, laid out as
+    /// Chrome does by [`ComputedStyle::apply_webkit_box_display`]. Not
+    /// inherited.
     pub webkit_box: Option<bool>,
     /// `-webkit-box-orient: vertical` (or `block-axis`). Not inherited.
     pub webkit_box_orient_vertical: bool,
+    /// `-webkit-box-direction: reverse`. Not inherited.
+    pub webkit_box_reverse: bool,
+    /// `-webkit-box-align`. Not inherited.
+    pub webkit_box_align: AlignItems,
+    /// `-webkit-box-pack` (`start` is `Normal`). Not inherited.
+    pub webkit_box_pack: JustifyContent,
+    /// `-webkit-box-flex`: an item's grow and shrink factor in a
+    /// `-webkit-box`; negative is 0 there. Not inherited.
+    pub webkit_box_flex: f32,
+    /// `-webkit-box-ordinal-group`, less its initial 1. Not inherited.
+    pub webkit_box_ordinal: u32,
+    /// The author's own flex properties, which a laid-out `-webkit-box`
+    /// does not use and `getComputedStyle` still reads.
+    pub webkit_box_authored: Option<Box<AuthoredFlex>>,
     /// `-webkit-line-clamp: <integer>`; `None` is `none`. Not inherited.
     pub webkit_line_clamp: Option<u32>,
     /// css-contain-3 §6.1 `container-type`. Not inherited.
@@ -3916,15 +3964,55 @@ impl ComputedStyle {
     /// Run once the cascade is done: a line-clamped `-webkit-box` is laid
     /// out as a block container (Chrome computes its display to
     /// `flow-root`), so the clamp has line boxes to count. Every other
-    /// `-webkit-box` is left alone.
-    pub fn apply_line_clamp_display(&mut self) {
-        if let (Some(inline), Some(_)) = (self.webkit_box, self.line_clamp()) {
-            self.display = if inline {
-                Display::InlineBlock
-            } else {
-                Display::Block
-            };
+    /// `-webkit-box` is a single-line flex container that takes its
+    /// direction and alignment from the `-webkit-box-*` properties alone
+    /// (its items: `flex::create_flex_item`).
+    pub fn apply_webkit_box_display(&mut self) {
+        let Some(inline) = self.webkit_box else { return };
+        if self.line_clamp().is_some() {
+            self.display = if inline { Display::InlineBlock } else { Display::Block };
+            return;
         }
+        self.display = if inline { Display::InlineFlex } else { Display::Flex };
+        self.webkit_box_authored = Some(Box::new(AuthoredFlex {
+            direction: self.flex_direction,
+            wrap: self.flex_wrap,
+            align_items: self.align_items,
+            justify_content: self.justify_content,
+        }));
+        self.flex_direction = match (self.webkit_box_orient_vertical, self.webkit_box_reverse) {
+            (false, false) => FlexDirection::Row,
+            (false, true) => FlexDirection::RowReverse,
+            (true, false) => FlexDirection::Column,
+            (true, true) => FlexDirection::ColumnReverse,
+        };
+        self.flex_wrap = FlexWrap::NoWrap;
+        self.align_items = self.webkit_box_align;
+        self.justify_content = self.webkit_box_pack;
+    }
+
+    /// Whether children of this box are blockified: a flex or grid container's items. A
+    /// `-webkit-box` leaves its inline children inline, in anonymous items (Chrome 148).
+    pub fn blockifies_children(&self) -> bool {
+        self.display.is_grid() || self.display.is_flex() && !self.is_webkit_flexbox()
+    }
+
+    /// Whether this is a `-webkit-box` laid out as a flex container.
+    pub fn is_webkit_flexbox(&self) -> bool {
+        self.webkit_box.is_some() && self.line_clamp().is_none()
+    }
+
+    /// This style with the flex properties the author gave, for reads.
+    pub fn with_authored_flex(&self) -> std::borrow::Cow<'_, ComputedStyle> {
+        let Some(a) = self.webkit_box_authored.as_deref() else {
+            return std::borrow::Cow::Borrowed(self);
+        };
+        let mut s = self.clone();
+        s.flex_direction = a.direction;
+        s.flex_wrap = a.wrap;
+        s.align_items = a.align_items;
+        s.justify_content = a.justify_content;
+        std::borrow::Cow::Owned(s)
     }
 
     /// Whether this text is drawn with dilated (smoothed) glyph masks, as
@@ -4095,6 +4183,10 @@ impl ComputedStyle {
             letter_spacing: parent.letter_spacing.clone(),
             word_spacing: parent.word_spacing.clone(),
             text_indent: parent.text_indent.clone(),
+            list_style_type: parent.list_style_type.clone(),
+            list_style_inside: parent.list_style_inside,
+            list_style_image: parent.list_style_image.clone(),
+            list_depth: parent.list_depth,
             text_transform: parent.text_transform,
             white_space: parent.white_space,
             word_break: parent.word_break,
@@ -4308,6 +4400,9 @@ pub struct Stylesheet {
     /// CSSOM builds the link's `cssRules` from it. `None` for every other
     /// sheet.
     pub cssom_text: Option<std::sync::Arc<str>>,
+    /// Whether a rule may style a `::marker`: a list item in a document
+    /// without one needs no pseudo-element cascade.
+    pub styles_markers: bool,
 }
 
 impl ComputedStyle {
@@ -4422,6 +4517,7 @@ impl Stylesheet {
 
         debug!(rule_count = rules.len(), "CSS parsed");
         Ok(Stylesheet {
+            styles_markers: rules.iter().any(|r| r.selector.contains("::marker")),
             rules,
             layer_statements,
             keyframes: ast.keyframes,
@@ -4472,6 +4568,7 @@ mod outline_parse_tests;
 #[cfg(test)]
 mod cq_unit_parse_tests;
 pub mod content;
+pub mod lists;
 pub mod scrollbar;
 pub use scrollbar::{parse_scrollbar_color, parse_scrollbar_width, ScrollbarPart, WebkitScrollbar};
 pub mod selector_escape;
@@ -5838,7 +5935,7 @@ pub fn parse_webkit_line_clamp(value: &str) -> Option<Option<u32>> {
 /// `inline flex`, `block flow list-item`, ...), which were dropped before, so
 /// the element kept its previous display. `flow-root` lays out as a block
 /// (its new formatting context only matters for floats and margin collapse);
-/// `list-item` lays out as its outer display, with no marker. The CSS 2.1
+/// `list-item` lays out as its outer display, with a marker. The CSS 2.1
 /// table keywords (and `block table` / `inline table`) map to the table
 /// variants. `ruby` stays unsupported (`None`).
 pub fn parse_display(value: &str) -> Option<Display> {
@@ -5853,8 +5950,8 @@ pub fn parse_display_modifier(value: &str) -> Option<(Display, DisplayModifier)>
         "block" => Some(Display::Block),
         "inline" => Some(Display::Inline),
         "inline-block" => Some(Display::InlineBlock),
-        "flex" => Some(Display::Flex),
-        "inline-flex" => Some(Display::InlineFlex),
+        "flex" | "-webkit-flex" => Some(Display::Flex),
+        "inline-flex" | "-webkit-inline-flex" => Some(Display::InlineFlex),
         "grid" => Some(Display::Grid),
         "inline-grid" => Some(Display::InlineGrid),
         "none" => Some(Display::None),
@@ -6079,17 +6176,18 @@ mod tests {
         s.webkit_line_clamp = Some(2);
         assert_eq!(s.line_clamp(), Some(2));
         s.display = Display::Flex;
-        s.apply_line_clamp_display();
+        s.apply_webkit_box_display();
         assert_eq!(
             s.display,
             Display::Block,
             "a clamped -webkit-box is a block container"
         );
         s.webkit_box = Some(true);
-        s.apply_line_clamp_display();
+        s.apply_webkit_box_display();
         assert_eq!(s.display, Display::InlineBlock);
 
-        // Any one of the three missing: no clamp, display untouched.
+        // Any one of the three missing: no clamp. Without `-webkit-box` the display is untouched;
+        // with it the box is the old flexbox (Chrome 148, css_alias_cases.json).
         for (webkit_box, vertical, count) in [
             (None, true, Some(2)),
             (Some(false), false, Some(2)),
@@ -6103,8 +6201,8 @@ mod tests {
                 s.webkit_line_clamp,
             ) = (webkit_box, vertical, count);
             assert_eq!(s.line_clamp(), None);
-            s.apply_line_clamp_display();
-            assert_eq!(s.display, Display::Inline);
+            s.apply_webkit_box_display();
+            assert_eq!(s.display, if webkit_box.is_none() { Display::Inline } else { Display::Flex });
         }
     }
 

@@ -200,7 +200,7 @@ impl layout_ctx::LayoutCtx {
                 if out_of_flow {
                     style.float = rustkit_css::Float::None;
                 }
-                let is_item = parent_style.is_some_and(|p| p.display.is_flex() || p.display.is_grid());
+                let is_item = parent_style.is_some_and(ComputedStyle::blockifies_children);
                 let floated = style.float != rustkit_css::Float::None;
                 // The root is blockified where `<html>`'s style is computed
                 // (layout starts at body). A document with no body builds
@@ -977,6 +977,20 @@ impl layout_ctx::LayoutCtx {
                     );
                 }
 
+                if layout_box.style.display_modifier == rustkit_css::DisplayModifier::ListItem {
+                    let own = stylesheets
+                        .iter()
+                        .any(|s| s.styles_markers)
+                        .then(|| {
+                            self.pseudo_element_style(
+                                &tag_lower, attributes, stylesheets, ancestors, siblings_before, sib, "::marker",
+                                Some(&layout_box.style),
+                            )
+                        })
+                        .flatten();
+                    Self::add_list_marker(&mut layout_box, own);
+                }
+
                 // Check for ::before pseudo-element
                 let mut before_style = memoized_pseudo_style(node.id, Pseudo::Before, || {
                     self.pseudo_element_style(
@@ -1485,6 +1499,9 @@ impl layout_ctx::LayoutCtx {
                 // misparented table boxes among this element's children
                 // (theirs are already fixed).
                 rustkit_layout::table::fixup_table_children(&mut layout_box);
+                if layout_box.style.is_webkit_flexbox() {
+                    Engine::wrap_inline_runs(&mut layout_box);
+                }
 
                 layout_box
             }
@@ -1950,7 +1967,9 @@ impl layout_ctx::LayoutCtx {
                     && matches!(d.value, rustkit_css::PropertyValue::Specified(_))
             })
         });
-        if !declares_content {
+        // A list item's marker is there whether or not a rule gives it content.
+        let marker = pseudo == "::marker";
+        if !declares_content && !(marker && !matching_rules.is_empty()) {
             return None;
         }
 
@@ -2074,7 +2093,7 @@ impl layout_ctx::LayoutCtx {
         if pseudo_out_of_flow {
             pseudo_style.float = rustkit_css::Float::None;
         }
-        if parent.is_some_and(|p| p.display.is_flex() || p.display.is_grid())
+        if parent.is_some_and(ComputedStyle::blockifies_children)
             || pseudo_out_of_flow
             || pseudo_style.float != rustkit_css::Float::None
         {
@@ -2130,7 +2149,7 @@ impl layout_ctx::LayoutCtx {
 
         // Without `content` there is no box, so there is nothing to keep:
         // `*::before, *::after { box-sizing: … }` matches on every element.
-        pseudo_style.content.is_some().then_some(pseudo_style)
+        (marker || pseudo_style.content.is_some()).then_some(pseudo_style)
     }
 }
 

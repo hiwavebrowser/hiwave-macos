@@ -1724,6 +1724,7 @@ pub(crate) fn adopt_build_ids(fresh: &mut LayoutBox, kept: &LayoutBox) {
     if let Some(k) = kept.identity() {
         fresh.renumber(k.element_id);
     }
+    lists::adopt_number(fresh, kept);
     if fresh.children.len() == kept.children.len() {
         for (f, k) in fresh.children.iter_mut().zip(&kept.children) {
             adopt_build_ids(f, k);
@@ -1793,6 +1794,7 @@ pub(crate) fn built_alike_with(a: &LayoutBox, b: &LayoutBox, identity_exact: boo
         // The caret and selection of a focused control are painted, not
         // laid out (CH2.E22): `copy_changed_paint` takes them.
         && a.text_sources == b.text_sources
+        && a.list_marker == b.list_marker
         && rest(a) == rest(b)
 }
 

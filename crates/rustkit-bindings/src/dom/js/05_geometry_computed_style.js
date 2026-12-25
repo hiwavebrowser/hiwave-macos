@@ -89,7 +89,9 @@
     // What a property reads when the engine published no row for it: Chromium's
     // serialized initial value (`computed_read.rs` publishes only what differs).
     var COMPUTED_INITIAL = {
-        '-webkit-box-orient': 'horizontal', '-webkit-clip-path': 'none', '-webkit-filter': 'none',
+        '-webkit-box-align': 'stretch', '-webkit-box-direction': 'normal', '-webkit-box-flex': '0',
+        '-webkit-box-ordinal-group': '1', '-webkit-box-orient': 'horizontal', '-webkit-box-pack': 'start',
+        '-webkit-clip-path': 'none', '-webkit-filter': 'none',
         '-webkit-line-clamp': 'none', '-webkit-mask': 'none', '-webkit-mask-clip': 'border-box',
         '-webkit-mask-image': 'none', '-webkit-mask-origin': 'border-box',
         '-webkit-mask-position': '0% 0%', '-webkit-mask-repeat': 'repeat',
@@ -120,7 +122,8 @@
         'border-top': '0px none rgb(0, 0, 0)', 'border-top-color': 'rgb(0, 0, 0)',
         'border-top-style': 'none', 'border-width': '0px', 'box-shadow': 'none', 'clear': 'none',
         'clip-path': 'none', 'column-count': 'auto', 'column-gap': 'normal', 'container': 'none',
-        'container-name': 'none', 'container-type': 'normal', 'cursor': 'auto', 'filter': 'none', 'flex': '0 1 auto',
+        'container-name': 'none', 'container-type': 'normal', 'counter-increment': 'none',
+        'counter-reset': 'none', 'counter-set': 'none', 'cursor': 'auto', 'filter': 'none', 'flex': '0 1 auto',
         'flex-basis': 'auto', 'flex-flow': 'row nowrap', 'flex-grow': '0', 'flex-shrink': '1',
         'flex-wrap': 'nowrap', 'font': '16px Times', 'font-optical-sizing': 'auto', 'font-stretch': '100%',
         'font-variation-settings': 'normal', 'gap': 'normal', 'grid-area': 'auto',
@@ -131,7 +134,8 @@
         'grid-template-rows': 'none', 'inset': 'auto', 'inset-block': 'auto',
         'inset-block-end': 'auto', 'inset-block-start': 'auto', 'inset-inline': 'auto',
         'inset-inline-end': 'auto', 'inset-inline-start': 'auto', 'justify-content': 'normal',
-        'justify-items': 'normal', 'justify-self': 'auto', 'line-break': 'auto', 'margin': '0px',
+        'justify-items': 'normal', 'justify-self': 'auto', 'line-break': 'auto', 'list-style': 'outside none disc',
+        'list-style-image': 'none', 'list-style-position': 'outside', 'list-style-type': 'disc', 'margin': '0px',
         'margin-block': '0px', 'margin-block-end': '0px', 'margin-block-start': '0px',
         'margin-inline': '0px', 'margin-inline-end': '0px', 'margin-inline-start': '0px',
         'mask': 'none', 'mask-clip': 'border-box', 'mask-image': 'none',
@@ -156,7 +160,7 @@
     ('animation background border border-block border-block-end border-block-start border-bottom ' +
      'border-color border-inline border-inline-end border-inline-start border-left border-radius ' +
      'border-right border-style border-top border-width container flex flex-flow font gap grid-area ' +
-     'grid-column grid-row grid-template inset inset-block inset-inline margin margin-block ' +
+     'grid-column grid-row grid-template inset inset-block inset-inline list-style margin margin-block ' +
      'margin-inline mask -webkit-mask outline overflow padding padding-block padding-inline place-content ' +
      'place-items place-self text-decoration transition').split(' ').forEach(function (n) {
         COMPUTED_SHORTHANDS[n] = true;
@@ -455,7 +459,7 @@
             if (sorted) return sorted;
             var seen = Object.create(null), list = [];
             var add = function (n) {
-                if (seen[n] || hasOwn(COMPUTED_SHORTHANDS, n)) return;
+                if (seen[n] || hasOwn(COMPUTED_SHORTHANDS, n) || canonicalName(n) !== n) return;
                 seen[n] = true;
                 list.push(n);
             };
@@ -481,6 +485,9 @@
         function read(n, vars) {
             var v = cache[n];
             if (v !== undefined) return v;
+            // An alias reads its property (`-webkit-transform`), under the name it asked by.
+            var real = canonicalName(n);
+            if (real !== n) return (cache[n] = read(real, vars));
             // A flow-relative size reads its physical property (horizontal-tb; LOGICAL-SIZE).
             var name = hasOwn(LOGICAL_SIZES, n) ? LOGICAL_SIZES[n] : n;
             v = computedValue(mapFor(name), name);

@@ -612,6 +612,40 @@ impl layout_ctx::LayoutCtx {
                 "horizontal" | "inline-axis" => style.webkit_box_orient_vertical = false,
                 _ => {}
             },
+            "-webkit-box-direction" => match value.to_ascii_lowercase().as_str() {
+                "normal" => style.webkit_box_reverse = false,
+                "reverse" => style.webkit_box_reverse = true,
+                _ => {}
+            },
+            "-webkit-box-align" => {
+                style.webkit_box_align = match value.to_ascii_lowercase().as_str() {
+                    "stretch" => rustkit_css::AlignItems::Stretch,
+                    "start" => rustkit_css::AlignItems::FlexStart,
+                    "end" => rustkit_css::AlignItems::FlexEnd,
+                    "center" => rustkit_css::AlignItems::Center,
+                    "baseline" => rustkit_css::AlignItems::Baseline,
+                    _ => return,
+                };
+            }
+            "-webkit-box-pack" => {
+                style.webkit_box_pack = match value.to_ascii_lowercase().as_str() {
+                    "start" => rustkit_css::JustifyContent::Normal,
+                    "end" => rustkit_css::JustifyContent::FlexEnd,
+                    "center" => rustkit_css::JustifyContent::Center,
+                    "justify" => rustkit_css::JustifyContent::SpaceBetween,
+                    _ => return,
+                };
+            }
+            "-webkit-box-flex" => {
+                if let Some(flex) = value.parse::<f32>().ok().filter(|f| f.is_finite()) {
+                    style.webkit_box_flex = flex;
+                }
+            }
+            "-webkit-box-ordinal-group" => {
+                if let Some(group) = value.parse::<u32>().ok().filter(|g| *g > 0) {
+                    style.webkit_box_ordinal = group - 1;
+                }
+            }
             "-webkit-line-clamp" => {
                 if let Some(clamp) = rustkit_css::parse_webkit_line_clamp(value) {
                     style.webkit_line_clamp = clamp;
@@ -1665,8 +1699,62 @@ impl layout_ctx::LayoutCtx {
                 };
             }
             // ==================== Pseudo-element content ====================
+            "list-style" => {
+                if let Some((kind, inside, image)) = lists::parse_list_style(value) {
+                    style.list_style_type = kind;
+                    style.list_style_inside = inside;
+                    style.list_style_image = image;
+                }
+            }
+            "list-style-type" => {
+                if let Some(kind) = rustkit_css::lists::ListStyleType::parse(value) {
+                    style.list_style_type = kind;
+                }
+            }
+            "list-style-position" => match value.to_ascii_lowercase().as_str() {
+                "inside" => style.list_style_inside = true,
+                "outside" => style.list_style_inside = false,
+                _ => {}
+            },
+            "list-style-image" => {
+                if value.eq_ignore_ascii_case("none") {
+                    style.list_style_image = None;
+                } else if let Some(image) = lists::parse_list_image(value) {
+                    style.list_style_image = image;
+                }
+            }
+            "counter-reset" => {
+                if let Some(list) = rustkit_css::lists::parse_counters(value, 0) {
+                    style.counter_reset = list;
+                }
+            }
+            "counter-increment" => {
+                if let Some(list) = rustkit_css::lists::parse_counters(value, 1) {
+                    style.counter_increment = list;
+                }
+            }
+            "counter-set" => {
+                if let Some(list) = rustkit_css::lists::parse_counters(value, 0) {
+                    style.counter_set = list;
+                }
+            }
             "content" => {
                 let v = value.trim();
+                let names_counter = v.to_ascii_lowercase().contains("counter");
+                let counters = names_counter.then(|| rustkit_css::content::counter_pieces(v)).flatten();
+                // A counter that does not parse: the declaration is dropped.
+                if names_counter && counters.is_none() && rustkit_css::content::names_counter(v) {
+                    return;
+                }
+                style.content_none = v == "none";
+                style.content_counters = None;
+                if let Some(pieces) = counters {
+                    // Numbered once the boxes are built (`lists::number_tree`); not empty, so
+                    // the box has its text run.
+                    style.content = Some(" ".to_string());
+                    style.content_counters = Some(Arc::new((v.to_string(), pieces)));
+                    return;
+                }
                 if v == "none" || v == "normal" {
                     style.content = None;
                 } else if let Some(text) = rustkit_css::content::content_string(v) {

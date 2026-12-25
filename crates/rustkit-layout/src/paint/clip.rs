@@ -959,7 +959,7 @@ impl DisplayList {
     /// and neither does `body` while the root's overflow is `visible`, because
     /// then body's is what propagates (CSS 2.1 §11.1.1). Clipping either to its
     /// own padding box would cut the page at the first screen of content.
-    pub(super) fn overflow_clip(&self, layout_box: &LayoutBox) -> Option<(Rect, BorderRadius)> {
+    pub(crate) fn overflow_clip(&self, layout_box: &LayoutBox) -> Option<(Rect, BorderRadius)> {
         let s = &layout_box.style;
         let clips = s.overflow_x != rustkit_css::Overflow::Visible
             || s.overflow_y != rustkit_css::Overflow::Visible;

@@ -460,7 +460,8 @@ impl LayoutBox {
                     && !matches!(&c.box_type, BoxType::Text(t) if t.trim().is_empty())
             })
             .collect();
-        items.sort_by_key(|c| c.style.order);
+        let webkit_box = self.style.is_webkit_flexbox();
+        items.sort_by_key(|c| if webkit_box { c.style.webkit_box_ordinal as i64 } else { c.style.order as i64 });
         let row = self.style.flex_direction.is_row();
         let main_reversed = self.style.flex_direction.is_reverse();
         let span = |c: &LayoutBox| {

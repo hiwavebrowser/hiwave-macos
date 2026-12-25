@@ -752,8 +752,7 @@ fn a_written_culled_inline_matches_a_full_build() {
 
 /// #1247 R1 item 1: a list item that is shown or hidden renumbers the items after it, and the dirty
 /// set never marks them (a counter is not a selector). A box that comes or goes among list items is
-/// not spliced. (RustKit draws no list markers and no `counter()` yet, so the display lists agree
-/// either way; the refusal is what keeps them agreeing once it does.)
+/// not spliced.
 #[test]
 fn a_list_item_shown_and_hidden_builds_in_full() {
     assert_same_as_a_full_build(
@@ -784,9 +783,8 @@ fn an_insert_among_list_items_rebuilds_the_list() {
 }
 
 /// #1247 R1 item 1, counters: block siblings that number themselves with `counter-increment` and
-/// show the count in `::before`. The counter properties and `counter()` generate nothing in RustKit
-/// yet (`rustkit_css::content::content_string`), so this pins that a splice still agrees with a full
-/// build here; `spliced_build` says what must refuse it once counters are drawn.
+/// show the count in `::before`. A spliced tree is numbered whole (`lists::number_tree`), so it agrees
+/// with a full build.
 #[test]
 fn an_insert_among_counted_siblings_matches_a_full_build() {
     assert_same_as_a_full_build(

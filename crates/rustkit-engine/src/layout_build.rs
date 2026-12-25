@@ -114,6 +114,44 @@ impl Engine {
             || b.style.display.is_atomic_inline()
     }
 
+    /// Put each run of inline-level children in one anonymous block: the items of a `-webkit-box`
+    /// (text, spans and `<br>`s together, where `display: flex` makes each element an item). A text
+    /// alone is an item as it is.
+    pub(crate) fn wrap_inline_runs(parent: &mut LayoutBox) {
+        fn close(run: &mut Vec<LayoutBox>, out: &mut Vec<LayoutBox>, style: &ComputedStyle) {
+            if run.len() == 1 && matches!(run[0].box_type, BoxType::Text(_)) {
+                out.append(run);
+            } else if !run.is_empty() {
+                let mut item = LayoutBox::new(BoxType::Block, ComputedStyle::inherit_from(style));
+                item.children = std::mem::take(run);
+                out.push(item);
+            }
+        }
+        let inline = |b: &LayoutBox| {
+            b.style.float == rustkit_css::Float::None
+                && !matches!(b.style.position, rustkit_css::Position::Absolute | rustkit_css::Position::Fixed)
+                && (matches!(b.box_type, BoxType::LineBreak) || Self::is_inline_level_box(b))
+        };
+        if !parent.children.iter().any(|b| inline(b) && !matches!(b.box_type, BoxType::Text(_))) {
+            return;
+        }
+        let (mut out, mut run) = (Vec::new(), Vec::new());
+        for child in std::mem::take(&mut parent.children) {
+            // White space alone makes no box in a flexbox, so none between two spans here.
+            if matches!(&child.box_type, BoxType::Text(t) if t.trim_matches([' ', '\t', '\n', '\r']).is_empty()) {
+                continue;
+            }
+            if inline(&child) {
+                run.push(child);
+            } else {
+                close(&mut run, &mut out, &parent.style);
+                out.push(child);
+            }
+        }
+        close(&mut run, &mut out, &parent.style);
+        parent.children = out;
+    }
+
     /// Push a built child, hoisting any `<br>` out of an INLINE child into
     /// this box's child list (the continuation split of CSS 2.1 §9.2.1.1).
     ///
@@ -290,8 +328,9 @@ impl Engine {
     pub(crate) fn default_details_summary(details: &ComputedStyle) -> LayoutBox {
         let mut style = ComputedStyle::inherit_from(details);
         style.display = rustkit_css::Display::Block;
-        style.display_modifier = rustkit_css::DisplayModifier::ListItem;
+        lists::summary_style(&mut style, details.list_hints.details_open == Some(true));
         let mut summary = LayoutBox::new(BoxType::Block, style.clone());
+        layout_ctx::LayoutCtx::add_list_marker(&mut summary, None);
         summary
             .children
             .push(LayoutBox::new(BoxType::Text("Details".to_string()), style));
@@ -778,12 +817,8 @@ impl layout_ctx::LayoutCtx {
         // them a list item: a list item that comes or goes renumbers the ones after it, which no
         // write reached (#1247 R1 item 1).
         //
-        // CSS counters (`counter-reset`/`-increment`/`-set`, `counter()` in `content`) number
-        // later boxes the same way, and anywhere in the document. RustKit computes and draws none
-        // of them yet (`rustkit_css::content::content_string`); when it does, a box that comes or
-        // goes, or a written box whose counter properties changed, must refuse the splice the same
-        // way when the kept tree uses counters. `counters_do_not_compute_yet_so_the_splice_need_not_refuse_them`
-        // (mm_count_change_tests) fails when `counter()` starts to compute, to send you here.
+        // CSS counters number later boxes the same way, and anywhere in the document: the caller
+        // numbers the whole spliced tree again (`lists::number_tree`).
         let plain_parent = |b: &LayoutBox| {
             matches!(b.box_type, BoxType::Block)
                 && block_level(b)
@@ -960,7 +995,11 @@ impl layout_ctx::LayoutCtx {
             self.with_building(building, || {
                 let spliced = match (splice, lay.as_ref()) {
                     (Some(written), Some(lay)) => {
-                        self.spliced_build(lay, document, external_stylesheets, javascript_enabled, &written)
+                        let mut tree = self.spliced_build(lay, document, external_stylesheets, javascript_enabled, &written);
+                        if let Some(tree) = tree.as_mut() {
+                            lists::number_tree(tree);
+                        }
+                        tree
                     }
                     _ => None,
                 };
@@ -2023,6 +2062,10 @@ impl layout_ctx::LayoutCtx {
                 walk_ms = ms(walk.elapsed()),
                 "Cascade timing"
             );
+        }
+        // A restyle's build is a part of the tree; the splice is numbered whole.
+        if RESTYLE_BUILD.with(|build| build.borrow().is_none()) {
+            lists::number_tree(&mut root_box);
         }
         if let Some(build) = &style_memo {
             self.snapshot_tree(build, &root_box);

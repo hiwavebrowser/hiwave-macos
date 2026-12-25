@@ -1202,7 +1202,7 @@ fn style_record(
                     format!("matrix({})", m6.iter().map(|v| six(*v)).collect::<Vec<_>>().join(", "))
                 }
             }),
-            "flex-wrap" => Some(kw(&s.flex_wrap)),
+            "flex-wrap" => Some(kw(&s.with_authored_flex().flex_wrap)),
             "flex-grow" => Some(num(s.flex_grow)),
             "flex-shrink" => Some(num(s.flex_shrink)),
             "flex-basis" => Some(match s.flex_basis {
@@ -1215,9 +1215,9 @@ fn style_record(
                     crate::computed_read::length(&l, font_px).unwrap_or_else(|| len(&l, false))
                 }
             }),
-            "align-items" => Some(kw(&s.align_items)),
+            "align-items" => Some(kw(&s.with_authored_flex().align_items)),
             "align-self" => Some(kw(&s.align_self)),
-            "justify-content" => Some(kw(&s.justify_content)),
+            "justify-content" => Some(kw(&s.with_authored_flex().justify_content)),
             "justify-self" => Some(kw(&s.justify_self)),
             "order" => Some(s.order.to_string()),
             "row-gap" => Some(len(&s.row_gap, false)),
