@@ -260,6 +260,90 @@
    "height": 80,
    "x": 20,
    "y": 63
+  },
+  {
+   "name": "no float: a link of two words that starts the next line",
+   "body": "<p id=p>xxxx xxxx xxxx xxx <a id=t>xxxx xx</a> xx</p>",
+   "height": 40,
+   "x": 0,
+   "y": 25
+  },
+  {
+   "name": "no float: the same with padding",
+   "body": "<p id=p>xxxx xxxx xxxx xxx <a id=t style=\"padding:0 10px\">xxxx xx</a> xx</p>",
+   "height": 40,
+   "x": 0,
+   "y": 25
+  },
+  {
+   "name": "no float: the same in a span",
+   "body": "<p id=p><span>xxxx xxxx xxxx xxx <a id=t>xxxx xx</a> xx</span></p>",
+   "height": 40,
+   "x": 0,
+   "y": 25
+  },
+  {
+   "name": "no float: the same, all of the span",
+   "body": "<p id=p>xxxx xxxx xxxx xxx <span><a id=t>xxxx xx</a> xx</span></p>",
+   "height": 40,
+   "x": 0,
+   "y": 25
+  },
+  {
+   "name": "a float beside every line: a link of two words that starts the next line",
+   "body": "<div style=\"float:right;width:60px;height:200px\"></div><p id=p>xxxx xxxx xxx <a id=t>xxxx xx</a> xx</p>",
+   "height": 40,
+   "x": 0,
+   "y": 25
+  },
+  {
+   "name": "a float beside the first line: the same",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p>xxxx xxxx xxx <a id=t>xxxx xx</a> xx</p>",
+   "height": 40,
+   "x": 0,
+   "y": 25
+  },
+  {
+   "name": "a left float beside the first line: the same",
+   "body": "<div style=\"float:left;width:60px;height:20px\"></div><p id=p>xxxx xxxx xxx <a id=t>xxxx xx</a> xx</p>",
+   "height": 40,
+   "x": 0,
+   "y": 25
+  },
+  {
+   "name": "a left float beside the first line: the same in a span",
+   "body": "<div style=\"float:left;width:60px;height:20px\"></div><p id=p><span>xxxx xxxx xxx <a id=t>xxxx xx</a> xx</span></p>",
+   "height": 40,
+   "x": 0,
+   "y": 25
+  },
+  {
+   "name": "a float beside two lines: spans with a space at their start and end",
+   "body": "<div style=\"float:right;width:60px;height:40px\"></div><p id=p style=\"\">xxxx<span> xxx xxxxx xx </span><i>xxxxxx xxx xxxx </i>xxxxx <span>xx xxx </span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 180,
+   "y": 43
+  },
+  {
+   "name": "a left float beside two lines: the same",
+   "body": "<div style=\"float:left;width:60px;height:40px\"></div><p id=p style=\"\">xxxx<span> xxx xxxxx xx </span><i>xxxxxx xxx xxxx </i>xxxxx <span>xx xxx </span><b class=t id=t></b></p>",
+   "height": 60,
+   "x": 180,
+   "y": 43
+  },
+  {
+   "name": "a float beside the first line: a link that starts the next line with its space",
+   "body": "<div style=\"float:right;width:60px;height:20px\"></div><p id=p>xxxx xxxx xxx<a id=t> xxxx xx</a> xx</p>",
+   "height": 40,
+   "x": 0,
+   "y": 25
+  },
+  {
+   "name": "a float beside two lines: the same in a span",
+   "body": "<div style=\"float:right;width:60px;height:40px\"></div><p id=p><span>xxxx xxxx xxx<a id=t> xxxx xx </a>xx</span></p>",
+   "height": 40,
+   "x": 0,
+   "y": 25
   }
  ]
 }
