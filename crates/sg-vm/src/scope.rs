@@ -531,7 +531,8 @@ impl<'v, S: Store> Scope<'v, S> {
     /// - one in native code: the one it was installed under;
     /// - a bound function: `bound ` and its target's, which can be none.
     ///
-    /// `None` for no function, and for one without such a name: with a computed key, only `name` has it. Where
+    /// A function whose key is a number stops the program: `5` names it and `[5]` does not, and the parser gives both as
+    /// one. `None` for no function, and for one without such a name: with a computed key, only `name` has it. Where
     /// Chrome's messages call an object `#<Name>` this is its constructor's name, and an object whose constructor has
     /// none is called as one without a constructor. (The message of `JSON.stringify` on a cycle has rules of its own.)
     pub fn made_name(&self, function: Local) -> R<Option<Local<'_>>> {
@@ -545,7 +546,11 @@ impl<'v, S: Store> Scope<'v, S> {
         let name = match store.callable(at) {
             None => return Ok(None),
             Some(Callable::Script { code, .. }) => {
-                let name = store.atom(self.vm.loaded(code).name);
+                let loaded = self.vm.loaded(code);
+                if loaded.f.flags.number_key {
+                    return Err(Halt::Unsupported("the name of a function whose key is a number"));
+                }
+                let name = store.atom(loaded.name);
                 if bound == 0 {
                     return Ok(if store.with_string(name, <[u16]>::is_empty) { None } else { Some(self.root(name)?) });
                 }

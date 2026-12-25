@@ -1,15 +1,16 @@
-==== sg-case 1973e2aa84d3d924
+==== sg-case 0bf52d1f818efa1c
 #<decl> #<ne> [object Object] [object Object]
 #<va> #<aa> #<la> #<pa> #<own>
 #<asg>
 #<asg>
 #<lo>
 #<lo>
-#<q> #<r>
+#<q> #<r> #<s> #<t> #<own> #<q>
+q r s t own q
 #<w>
 # ok
-==== sg-case e25ccabb3dbf8df0
-#<p> #<a> #<m> #<5> #<6> #<1000> #<0.5> #<x y> #<q r> [object Object] #<C> #<own> #<b>
+==== sg-case efcbc3782089556e
+#<p> #<a> #<m> #<x y> #<q r> [object Object] #<C> #<own> #<b>
 #<get g> #<set g>
 [object Object]
 # ok
@@ -27,13 +28,13 @@ c1 d1 e1 [s] h
 #<KE> #<KD> #<In> #<KX>
 #<KS> #<KT> #<KV> zz
 # ok
-==== sg-case 56ba2aa438577d88
-#<m> #<im> #<get g> #<#p> [object Object] #<q w> #<7>
+==== sg-case 3c319882fa88b717
+#<m> #<im> #<get g> #<#p> [object Object] #<q w>
 # ok
-==== sg-case fbfefa5f417a2f5c
-#<f> #<a> #<C> #<D> #<p> #<own> #<G> #<q w> #<7> [object Object] [object Object]
-#<f> #<a> #<C> [object Object] #<8>
-f a C n p own q w 7 y1 Z f i1 8
+==== sg-case 4f383f142e258c37
+#<f> #<a> #<C> #<D> #<p> #<own> #<G> #<q w> [object Object] [object Object]
+#<f> #<a> #<C> [object Object]
+f a C n p own q w y1 Z f i1
 length,name,prototype length,name,prototype length,name,prototype
 # ok
 ==== sg-case 55e6011ed37d9d99

@@ -271,6 +271,31 @@ struct Unit<'a> {
     own: Own,
 }
 
+/// How the source writes the key, or the variable, that a function without a name is the value of.
+#[derive(Clone, Copy)]
+enum Written<'k> {
+    /// The function is made with this name, and what goes before it.
+    Name(Sym, &'k str),
+    /// `5` and `[5]`, which the parser does not tell apart: only the first names the function when it is made. The key
+    /// is in this register, for `name`.
+    Number(u8),
+    /// The key is in this register. It gives only the property `name`, when the code runs.
+    Computed(u8),
+}
+
+impl Written<'_> {
+    /// `k` has the key when the code runs.
+    fn key(name: &PropertyName, k: u8) -> Self {
+        match name {
+            PropertyName::Literal(id) => Written::Name(id.sym(), ""),
+            PropertyName::Computed(Expression::Literal(l)) if matches!(l.kind(), LiteralKind::Num(_) | LiteralKind::Int(_) | LiteralKind::BigInt(_)) => {
+                Written::Number(k)
+            }
+            PropertyName::Computed(_) => Written::Computed(k),
+        }
+    }
+}
+
 /// A class declaration or expression.
 struct ClassParts<'c> {
     name: Option<Sym>,
@@ -332,6 +357,8 @@ struct Body<'a, 'b> {
     ctx: Context,
     /// The constructor of a class that extends, itself: what it returns is checked.
     derived: bool,
+    /// Set for the function or class compiled next: [`Flags::number_key`].
+    number_key: bool,
 }
 
 /// A property of an object: both in registers, or the name a constant.
@@ -364,7 +391,7 @@ impl<'a> Unit<'a> {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
                 jumped_over: false, uses_this: false, fields_first: false,
-                ctx: Context::default(), derived: false,
+                ctx: Context::default(), derived: false, number_key: false,
             };
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
@@ -616,14 +643,6 @@ impl<'a> Body<'a, '_> {
         if self.unit.text(name).starts_with('#') { "" } else { "#" }
     }
 
-    /// `#name` as a string in `d`: what a function or class with no name of its own is named after.
-    fn private_text(&mut self, name: Sym, d: u8) -> R {
-        let text = format!("{}{}", self.hash(name), self.unit.text(name));
-        let k = self.asm.string(&text.encode_utf16().collect::<Vec<u16>>())?;
-        self.asm.emit(Op::LoadConst { d, k });
-        Ok(())
-    }
-
     /// The register and depth that reach scope `i`'s environment from here.
     fn reach(&self, i: usize) -> R<(u8, u8)> {
         let s = &self.chain[i];
@@ -793,6 +812,7 @@ impl<'a> Body<'a, '_> {
         &mut self, ctx: Context, name: Option<Sym>, prefix: &str, named: bool, flags: Flags, params: &FormalParameterList, body: &FunctionBody,
         scopes: &FunctionScopes, name_scope: Option<&Scope>, d: u8,
     ) -> R {
+        let flags = Flags { number_key: std::mem::take(&mut self.number_key), ..flags };
         let f = self.nest(|unit, chain| {
             let text = name.map(|n| format!("{prefix}{}", unit.text(n))).unwrap_or_default();
             let self_name = name.filter(|_| named);
@@ -822,6 +842,7 @@ impl<'a> Body<'a, '_> {
 
     /// Evaluates a class into `d`. `given` is a register with the key that a class with no name is named after.
     fn class(&mut self, c: &ClassParts, given: Option<u8>, d: u8) -> R {
+        let number_key = std::mem::take(&mut self.number_key);
         let (mut has_fields, mut keyed) = (false, false);
         // The private names the class declares, and whether an object it makes is given private methods.
         let (mut private, mut private_methods): (Vec<Sym>, bool) = (Vec::new(), false);
@@ -904,7 +925,7 @@ impl<'a> Body<'a, '_> {
         };
         let (proto, f) = (self.temp()?, self.temp()?);
         self.asm.emit(Op::NewObject { d: proto });
-        let flags = Flags { strict: true, class: true, derived, ..Flags::default() };
+        let flags = Flags { strict: true, class: true, derived, number_key, ..Flags::default() };
         let in_constructor = Context { home: Home::Prototype, bound_this: derived, fields: has_fields };
         let text = c.name.map(|n| self.unit.text(n)).or_else(|| c.given.clone()).unwrap_or_default();
         let constructor = match c.constructor {
@@ -1048,6 +1069,7 @@ impl<'a> Body<'a, '_> {
                     };
                     let ctx = Context { home: if m.is_static() { Home::Class } else { Home::Prototype }, ..Context::default() };
                     let method = Flags { strict: true, method: true, ..Flags::default() };
+                    self.number_key = matches!(Written::key(key, k), Written::Number(_));
                     self.function_in(ctx, literal, prefix, false, method, m.parameters(), m.body(), m.scopes(), None, a)?;
                     if literal.is_none() {
                         self.asm.emit(Op::NameFunction { f: a, k, kind });
@@ -1109,14 +1131,14 @@ impl<'a> Body<'a, '_> {
                     match field.initializer() {
                         None => self.undefined(w),
                         Some(init) => {
-                            let written = field.name().literal().map(|id| (id.sym(), ""));
+                            let written = Written::key(field.name(), 2);
                             // The key is its argument: a function or class with no name is named after it.
                             let value = self.nest(|unit, chain| {
                                 unit.function(chain, String::new(), method, 1, 0, |b| {
                                     b.ctx = Context { home: Home::Class, ..Context::default() };
                                     let t = b.temp()?;
                                     b.no_new_target(contains(init, ContainsSymbol::NewTarget))?;
-                                    b.named_value(init, 2, written, t)?;
+                                    b.named_value(init, written, t)?;
                                     b.asm.emit(Op::Return { a: t });
                                     Ok(())
                                 })
@@ -1133,17 +1155,17 @@ impl<'a> Body<'a, '_> {
                 }
                 ClassElement::PrivateStaticFieldDefinition(field) => {
                     let name = field.name().description();
-                    let (k, w, this, key) = (self.temp()?, self.temp()?, self.temp()?, self.temp()?);
+                    let (k, w, this) = (self.temp()?, self.temp()?, self.temp()?);
                     match field.initializer() {
                         None => self.undefined(w),
                         Some(init) => {
                             let hash = self.hash(name);
                             let value = self.nest(|unit, chain| {
-                                unit.function(chain, String::new(), method, 1, 0, |b| {
+                                unit.function(chain, String::new(), method, 0, 0, |b| {
                                     b.ctx = Context { home: Home::Class, ..Context::default() };
                                     let t = b.temp()?;
                                     b.no_new_target(contains(init, ContainsSymbol::NewTarget))?;
-                                    b.named_value(init, 2, Some((name, hash)), t)?;
+                                    b.named_value(init, Written::Name(name, hash), t)?;
                                     b.asm.emit(Op::Return { a: t });
                                     Ok(())
                                 })
@@ -1151,9 +1173,8 @@ impl<'a> Body<'a, '_> {
                             let env = self.env();
                             self.asm.emit(Op::Closure { d: w, f: value, env });
                             self.asm.emit(Op::Move { d: this, a: f });
-                            self.private_text(name, key)?;
                             let fb = self.asm.feedback()?;
-                            self.asm.emit(Op::Call { d: w, w, argc: 1, fb });
+                            self.asm.emit(Op::Call { d: w, w, argc: 0, fb });
                         }
                     }
                     self.private_name(name, k)?;
@@ -1218,8 +1239,7 @@ impl<'a> Body<'a, '_> {
                 match field.initializer() {
                     None => self.undefined(v),
                     Some(init) => {
-                        self.private_text(name, k)?;
-                        self.named_value(init, k, Some((name, self.hash(name))), v)?;
+                        self.named_value(init, Written::Name(name, self.hash(name)), v)?;
                     }
                 }
                 self.private_name(name, k)?;
@@ -1254,7 +1274,7 @@ impl<'a> Body<'a, '_> {
             if !is_static {
                 match field.initializer() {
                     None => self.undefined(v),
-                    Some(init) => self.named_value(init, k, field.name().literal().map(|id| (id.sym(), "")), v)?,
+                    Some(init) => self.named_value(init, Written::key(field.name(), k), v)?,
                 }
                 self.asm.emit(Op::DefineMember { o: 1, k, a: v, kind: 3 });
             }
@@ -1391,30 +1411,35 @@ impl<'a> Body<'a, '_> {
         Ok(())
     }
 
-    /// Evaluates `e`, a value given to the key in register `k`: a function or class with no name of its own takes
-    /// the key as its name. `written` is the key when the source has it, with what goes before it: the function is
-    /// then made with that name. A computed key gives only the property `name`, when the code runs.
-    fn named_value(&mut self, e: &Expression, k: u8, written: Option<(Sym, &str)>, d: u8) -> R {
+    /// Evaluates `e`, a value given to a key or a variable: a function or class with no name of its own takes its name.
+    fn named_value(&mut self, e: &Expression, written: Written, d: u8) -> R {
         let mut inner = e;
         while let Expression::Parenthesized(p) = inner {
             inner = p.expression();
         }
+        let nameless = nameless_function(inner) || matches!(inner, Expression::ClassExpression(c) if c.name().is_none());
+        if !nameless {
+            return self.expr_to(e, d);
+        }
+        let (name, key) = match written {
+            Written::Name(name, prefix) => (Some((name, prefix)), None),
+            Written::Number(k) | Written::Computed(k) => (None, Some(k)),
+        };
+        self.number_key = matches!(written, Written::Number(_));
         match inner {
             // A class has its name before its static members are made, and one of them may be a `name`.
-            Expression::ClassExpression(c) if c.name().is_none() => {
-                let given = written.map(|(name, prefix)| format!("{prefix}{}", self.unit.text(name)));
-                self.class(&ClassParts { given, ..ClassParts::from(&**c) }, Some(k), d)
+            Expression::ClassExpression(c) => {
+                let given = name.map(|(name, prefix)| format!("{prefix}{}", self.unit.text(name)));
+                return self.class(&ClassParts { given, ..ClassParts::from(&**c) }, key, d);
             }
-            Expression::FunctionExpression(f) if written.is_some() && !f.has_binding_identifier() => self.function_expression(f, written, d),
-            Expression::ArrowFunction(f) if written.is_some() => self.arrow_function(f, written, d),
-            _ => {
-                self.expr_to(e, d)?;
-                if nameless_function(e) {
-                    self.asm.emit(Op::NameFunction { f: d, k, kind: 0 });
-                }
-                Ok(())
-            }
+            Expression::FunctionExpression(f) => self.function_expression(f, name, d)?,
+            Expression::ArrowFunction(f) => self.arrow_function(f, name, d)?,
+            _ => self.expr_to(e, d)?,
         }
+        if let Some(k) = key {
+            self.asm.emit(Op::NameFunction { f: d, k, kind: 0 });
+        }
+        Ok(())
     }
 
     /// `written` is a name from outside the expression, as in [`Body::named_value`].
@@ -1530,7 +1555,7 @@ impl<'a> Body<'a, '_> {
                 if let Some(init) = p.init() {
                     let given = self.asm.label();
                     self.asm.jump(Op::JumpNotUndefined { a: r, to: 0 }, given);
-                    self.expr_to(init, r)?;
+                    self.named_value(init, Written::Name(in_turn[i], ""), r)?;
                     self.asm.bind(given);
                 }
                 self.initialise(in_turn[i], r)?;
@@ -2603,11 +2628,11 @@ impl<'a> Body<'a, '_> {
                     let (name, fb) = (self.name(id.sym())?, self.asm.feedback()?);
                     self.asm.emit(Op::DefineProp { o: d, name, a, fb });
                 }
-                PropertyDefinition::Property(PropertyName::Computed(key), e) => {
+                PropertyDefinition::Property(name @ PropertyName::Computed(key), e) => {
                     let (k, a) = (self.temp()?, self.temp()?);
                     self.expr_to(key, k)?;
                     self.asm.emit(Op::ToKey { d: k, a: k });
-                    self.named_value(e, k, None, a)?;
+                    self.named_value(e, Written::key(name, k), a)?;
                     self.asm.emit(Op::DefineElem { o: d, k, a });
                 }
                 PropertyDefinition::MethodDefinition(m) => {
@@ -2636,6 +2661,7 @@ impl<'a> Body<'a, '_> {
                         _ => ("", 0),
                     };
                     let literal = m.name().literal().map(|id| id.sym());
+                    self.number_key = matches!(Written::key(m.name(), k), Written::Number(_));
                     self.closure(literal, prefix, false, false, true, m.parameters(), m.body(), m.scopes(), None, a)?;
                     if literal.is_none() {
                         self.asm.emit(Op::NameFunction { f: a, k, kind });
