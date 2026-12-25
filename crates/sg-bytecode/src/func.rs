@@ -63,6 +63,8 @@ pub struct Flags {
     /// The value of a key that is a number, and without a name. It may have been written `5: ..`, which names it, or
     /// `[5]: ..`, which does not.
     pub number_key: bool,
+    /// A generator function: a call makes a generator, and it cannot be constructed.
+    pub generator: bool,
 }
 
 /// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses

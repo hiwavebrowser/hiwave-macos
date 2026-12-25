@@ -344,6 +344,17 @@ ops! {
     /// Throws the `TypeError` of a property read from `undefined` or `null`, before such a key is converted.
     CheckObject { a: R }
 
+    /// The first instruction of a generator function's body, after its parameters and declarations: makes the
+    /// generator object into `d` and keeps this frame's registers in it, to go on at `to`. The next instruction
+    /// returns `d` to the caller.
+    Generator { d: W, to: To }
+    /// Keeps this frame's registers in the generator `g`, to go on at `to`. The next instruction returns what is
+    /// yielded.
+    Suspend { g: R, to: To }
+    /// Where a generator goes on. `d` gets the value it was resumed with and `m` whether that was by `return`; if it
+    /// was by `throw`, the value is thrown here.
+    Resumed { d: W, m: R, g: R }
+
     /// `debugger;`
     Debugger { }
 }

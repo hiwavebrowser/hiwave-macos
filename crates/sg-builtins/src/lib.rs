@@ -17,6 +17,7 @@ mod date;
 mod error;
 mod fdlibm;
 mod function;
+mod generator;
 mod iterator;
 mod glibc;
 mod global;
@@ -57,7 +58,8 @@ mod kept {
     pub const KEY_BY_SYMBOL: usize = LIBRARY + 13;
     /// Two registers for each part of the library that is not built yet, to use as its file sees fit: this one and
     /// the next. The last of them is `LIBRARY + 35`, and the realm has registers up to `intrinsic::FIRST_JOB`. A part that uses
-    /// its registers takes the `allow` off its line. `BigInt` needed none: `LIBRARY + 14` and the next are free.
+    /// its registers takes the `allow` off its line. `BigInt` needed none: `LIBRARY + 14` and the next are the
+    /// interpreter's, for the two prototypes of generators (`intrinsic::GENERATOR_FUNCTION_PROTO`).
     pub const DATE: usize = LIBRARY + 16;
     #[allow(dead_code)]
     pub const GLOBAL: usize = LIBRARY + 18;
@@ -125,6 +127,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     bigint::install(&cx)?;
     buffer::install(&cx)?;
     date::install(&cx)?;
+    generator::install(&cx)?;
     global::install(&cx)?;
     json::install(&cx)?;
     map::install(&cx)?;

@@ -33,7 +33,9 @@ use boa_parser::{Parser, Source};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod generator;
 mod iteration;
+use generator::Hoisted;
 use iteration::Bind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,8 +95,8 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
         if strict {
             for d in &last_functions(var_scoped_declarations(&script))? {
                 let r = f.temp()?;
-                f.closure_of(d, r)?;
-                f.initialise(d.name().sym(), r)?;
+                f.hoisted(d, r)?;
+                f.initialise(d.name(), r)?;
                 f.free(r);
             }
         } else {
@@ -112,15 +114,19 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
                             }
                         }
                     }
-                    VarScopedDeclaration::FunctionDeclaration(d) => {
-                        declared.insert(d.name().sym());
+                    VarScopedDeclaration::FunctionDeclaration(_) | VarScopedDeclaration::GeneratorDeclaration(_) => {
+                        let d = match d {
+                            VarScopedDeclaration::FunctionDeclaration(d) => Hoisted::Function(d),
+                            VarScopedDeclaration::GeneratorDeclaration(d) => Hoisted::Generator(d),
+                            _ => unreachable!("matched above"),
+                        };
+                        declared.insert(d.name());
                         let r = f.temp()?;
-                        f.closure_of(&d, r)?;
-                        let name = f.name(d.name().sym())?;
+                        f.hoisted(&d, r)?;
+                        let name = f.name(d.name())?;
                         f.asm.emit(Op::DeclareFunction { name, a: r });
                         f.free(r);
                     }
-                    VarScopedDeclaration::GeneratorDeclaration(_) => return unsupported("generator"),
                     _ => return unsupported("async function"),
                 }
             }
@@ -130,19 +136,18 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
 }
 
 /// The functions to create on entry: for each name, the last declaration.
-fn last_functions(declarations: Vec<VarScopedDeclaration>) -> R<Vec<FunctionDeclaration>> {
+fn last_functions(declarations: Vec<VarScopedDeclaration>) -> R<Vec<Hoisted>> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for d in declarations.into_iter().rev() {
-        match d {
-            VarScopedDeclaration::VariableDeclaration(_) => {}
-            VarScopedDeclaration::FunctionDeclaration(f) => {
-                if seen.insert(f.name().sym()) {
-                    out.push(f);
-                }
-            }
-            VarScopedDeclaration::GeneratorDeclaration(_) => return unsupported("generator"),
+        let f = match d {
+            VarScopedDeclaration::VariableDeclaration(_) => continue,
+            VarScopedDeclaration::FunctionDeclaration(f) => Hoisted::Function(f),
+            VarScopedDeclaration::GeneratorDeclaration(g) => Hoisted::Generator(g),
             _ => return unsupported("async function"),
+        };
+        if seen.insert(f.name()) {
+            out.push(f);
         }
     }
     out.reverse();
@@ -329,6 +334,8 @@ struct Body<'a, 'b> {
     uses_this: bool,
     /// A class's constructor, which starts by giving the new object the class's fields.
     fields_first: bool,
+    /// The register a generator function keeps its generator in.
+    generator: Option<u8>,
     ctx: Context,
     /// The constructor of a class that extends, itself: what it returns is checked.
     derived: bool,
@@ -365,7 +372,7 @@ impl<'a> Unit<'a> {
             let mut f = Body {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
-                jumped_over: false, uses_this: false, fields_first: false,
+                jumped_over: false, uses_this: false, fields_first: false, generator: None,
                 ctx: Context::default(), derived: false, number_key: false,
             };
             let done = body(&mut f);
@@ -1428,6 +1435,7 @@ impl<'a> Body<'a, '_> {
             Expression::ClassExpression(c) if c.name().is_none() => self.class(&ClassParts { name: Some(name), ..ClassParts::from(&**c) }, None, d),
             Expression::FunctionExpression(f) if !f.has_binding_identifier() => self.function_expression(f, Some(name), d),
             Expression::ArrowFunction(f) => self.arrow_function(f, Some(name), d),
+            Expression::GeneratorExpression(g) if !g.has_binding_identifier() => self.generator_expression(g, Some(name), d),
             _ => self.expr_to(e, d),
         }
     }
@@ -1462,7 +1470,7 @@ impl<'a> Body<'a, '_> {
         // or a `let`'s in the body; an arrow function reads the one outside it.
         let named = |n: Sym| n == Sym::ARGUMENTS;
         let hidden = params.as_ref().iter().any(|p| bound_names(p.variable()).into_iter().any(named))
-            || (!split && (functions.iter().any(|d| named(d.name().sym())) || lexically_declared_names(body).into_iter().any(named)));
+            || (!split && (functions.iter().any(|d| named(d.name())) || lexically_declared_names(body).into_iter().any(named)));
         // Beside default expressions a body `var arguments` is a new variable that starts as the object, so the
         // object is wanted even when no code names the parameters' own `arguments`.
         let wanted = scopes.arguments_object_accessed() || (split && vars.iter().copied().any(named));
@@ -1583,9 +1591,12 @@ impl<'a> Body<'a, '_> {
         }
         for d in functions {
             let t = self.temp()?;
-            self.closure_of(&d, t)?;
-            self.initialise(d.name().sym(), t)?;
+            self.hoisted(&d, t)?;
+            self.initialise(d.name(), t)?;
             self.free(t);
+        }
+        if self.flags.generator {
+            self.generator_start()?;
         }
         self.statements(body.statement_list())
     }
@@ -1606,7 +1617,8 @@ impl<'a> Body<'a, '_> {
                     self.free(t);
                     Ok(())
                 }
-                Declaration::GeneratorDeclaration(_) => unsupported("generator"),
+                // Created on entry to the function; in a block it is refused before this.
+                Declaration::GeneratorDeclaration(_) => Ok(()),
                 _ => unsupported("async function"),
             },
         })
@@ -1680,6 +1692,9 @@ impl<'a> Body<'a, '_> {
             .collect();
         if !functions.is_empty() && !self.flags.strict {
             return unsupported("a function in a block of sloppy code");
+        }
+        if list.statements().iter().any(|i| matches!(i, StatementListItem::Declaration(d) if matches!(&**d, Declaration::GeneratorDeclaration(_)))) {
+            return unsupported("a generator declared in a block");
         }
         let analysed: Vec<&Scope> = scope.into_iter().collect();
         self.enter(&analysed, |f, s| {
@@ -2066,7 +2081,8 @@ impl<'a> Body<'a, '_> {
                 let Some((i, b)) = self.find(self.unit.own.new_target) else { return unsupported("new.target") };
                 self.get(i, b.place, d)?;
             }
-            Expression::GeneratorExpression(_) | Expression::Yield(_) => return unsupported("generator"),
+            Expression::GeneratorExpression(g) => return self.generator_expression(g, g.name().map(Identifier::sym), d),
+            Expression::Yield(y) => return self.yield_(y, d),
             _ => return unsupported("expression"),
         }
         self.top = top;

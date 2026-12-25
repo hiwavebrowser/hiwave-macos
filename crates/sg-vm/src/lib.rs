@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod convert;
+mod generator;
 mod host;
 mod interp;
 mod iterate;
@@ -17,6 +18,7 @@ mod scope;
 mod store;
 mod text_add;
 
+pub use generator::Sent;
 pub use convert::{is_space, number_to_string, string_fits, string_to_number, to_int32, with_number_text, MAX_STRING_LENGTH};
 pub use host::{Host, Side, Zone};
 pub use interp::{intrinsic, Counts, Halt, Hint, NativeFn, Seen, Vm, FUEL};

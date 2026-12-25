@@ -276,6 +276,8 @@ classes! {
     ArrayBuffer,
     /// Three slots, which `promise/state.rs` in sg-builtins describes.
     Promise,
+    /// What a call of a generator function makes: five slots, which `generator.rs` describes.
+    Generator,
 }
 
 impl Class {
