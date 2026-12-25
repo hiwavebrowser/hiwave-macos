@@ -7159,9 +7159,13 @@ mod tests {
             ),
             "HierarchyRequestError"
         );
+        // The comment `c.replaceWith` took out stays out when the call throws
+        // (#805: the nodes are checked as one fragment): the doctype and the
+        // first comment remain. Chrome for Testing 148.0.7778.216 on the same
+        // calls: ",2".
         assert_eq!(
             eval_string(&b, "[document.documentElement, document.childNodes.length].join()"),
-            ",3"
+            ",2"
         );
     }
 
