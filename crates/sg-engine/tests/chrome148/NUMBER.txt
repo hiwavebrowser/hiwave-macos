@@ -1,0 +1,498 @@
+==== sg-case 25f82f23954522da
+length name prototype isFinite isInteger isNaN isSafeInteger parseFloat parseInt MAX_VALUE MIN_VALUE NaN NEGATIVE_INFINITY POSITIVE_INFINITY MAX_SAFE_INTEGER MIN_SAFE_INTEGER EPSILON
+constructor toExponential toFixed toPrecision toString valueOf toLocaleString
+0 0 0 0
+# ok
+==== sg-case e5b148ccd4bff805
+isFinite isFinite 1 function undefined true false true true length name
+TypeError
+isInteger isInteger 1 function undefined true false true true length name
+TypeError
+isNaN isNaN 1 function undefined true false true true length name
+TypeError
+isSafeInteger isSafeInteger 1 function undefined true false true true length name
+TypeError
+parseFloat parseFloat 1 function undefined true false true true length name
+TypeError
+parseInt parseInt 2 function undefined true false true true length name
+TypeError
+# ok
+==== sg-case 1d57b0cef8568dba
+constructor Number 1 function object true false true true
+toExponential toExponential 1 function undefined true false true true
+TypeError
+toFixed toFixed 1 function undefined true false true true
+TypeError
+toPrecision toPrecision 1 function undefined true false true true
+TypeError
+toString toString 1 function undefined true false true true
+TypeError
+valueOf valueOf 0 function undefined true false true true
+TypeError
+# ok
+==== sg-case 418778f591d63ab8
+MAX_VALUE 1.7976931348623157e+308 false false false
+MIN_VALUE 5e-324 false false false
+NaN NaN false false false
+NEGATIVE_INFINITY -Infinity false false false
+POSITIVE_INFINITY Infinity false false false
+MAX_SAFE_INTEGER 9007199254740991 false false false
+MIN_SAFE_INTEGER -9007199254740991 false false false
+EPSILON 2.220446049250313e-16 false false false
+2.220446049250313e-16 false
+TypeError
+TypeError
+# ok
+==== sg-case 6e310649b9b1392e
+true true false false 1 Number function true true [object Number] 17
+false false false
+true false true true
+0 0 0.00 1
+true true
+# ok
+==== sg-case d003f213f31d6d3e
+0 NaN 0 1 0 0 12 NaN 0 7 NaN NaN -0 -0 NaN 1 5 1
+object number 6 true false 5 5 true [object Number] 0 true
+0 NaN 31 -0 -Infinity
+# ok
+==== sg-case ce6d8584cda28988
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+RangeError: mine
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert object to primitive value
+3
+8
+42
+42
+TypeError
+# ok
+==== sg-case 7328ae155e7acde2
+42 1 true true 21.0 object [object Number] y
+0 4 true
+number number 9
+# ok
+==== sg-case de014349932c79a3
+TypeError: Number.prototype.toExponential requires that 'this' be a Number
+TypeError: Number.prototype.toExponential requires that 'this' be a Number
+TypeError: Number.prototype.toExponential requires that 'this' be a Number
+TypeError: Number.prototype.toExponential requires that 'this' be a Number
+TypeError: Number.prototype.toExponential requires that 'this' be a Number
+TypeError: Number.prototype.toExponential requires that 'this' be a Number
+TypeError: Number.prototype.toExponential requires that 'this' be a Number
+TypeError: Number.prototype.toExponential requires that 'this' be a Number
+TypeError: Number.prototype.toExponential requires that 'this' be a Number
+TypeError: Number.prototype.toExponential requires that 'this' be a Number
+TypeError: Number.prototype.toExponential requires that 'this' be a Number
+TypeError: Number.prototype.toExponential requires that 'this' be a Number
+TypeError: Number.prototype.toFixed requires that 'this' be a Number
+TypeError: Number.prototype.toFixed requires that 'this' be a Number
+TypeError: Number.prototype.toFixed requires that 'this' be a Number
+TypeError: Number.prototype.toFixed requires that 'this' be a Number
+TypeError: Number.prototype.toFixed requires that 'this' be a Number
+TypeError: Number.prototype.toFixed requires that 'this' be a Number
+TypeError: Number.prototype.toFixed requires that 'this' be a Number
+TypeError: Number.prototype.toFixed requires that 'this' be a Number
+TypeError: Number.prototype.toFixed requires that 'this' be a Number
+TypeError: Number.prototype.toFixed requires that 'this' be a Number
+TypeError: Number.prototype.toFixed requires that 'this' be a Number
+TypeError: Number.prototype.toFixed requires that 'this' be a Number
+TypeError: Number.prototype.toPrecision requires that 'this' be a Number
+TypeError: Number.prototype.toPrecision requires that 'this' be a Number
+TypeError: Number.prototype.toPrecision requires that 'this' be a Number
+TypeError: Number.prototype.toPrecision requires that 'this' be a Number
+TypeError: Number.prototype.toPrecision requires that 'this' be a Number
+TypeError: Number.prototype.toPrecision requires that 'this' be a Number
+TypeError: Number.prototype.toPrecision requires that 'this' be a Number
+TypeError: Number.prototype.toPrecision requires that 'this' be a Number
+TypeError: Number.prototype.toPrecision requires that 'this' be a Number
+TypeError: Number.prototype.toPrecision requires that 'this' be a Number
+TypeError: Number.prototype.toPrecision requires that 'this' be a Number
+TypeError: Number.prototype.toPrecision requires that 'this' be a Number
+TypeError: Number.prototype.toString requires that 'this' be a Number
+TypeError: Number.prototype.toString requires that 'this' be a Number
+TypeError: Number.prototype.toString requires that 'this' be a Number
+TypeError: Number.prototype.toString requires that 'this' be a Number
+TypeError: Number.prototype.toString requires that 'this' be a Number
+TypeError: Number.prototype.toString requires that 'this' be a Number
+TypeError: Number.prototype.toString requires that 'this' be a Number
+TypeError: Number.prototype.toString requires that 'this' be a Number
+TypeError: Number.prototype.toString requires that 'this' be a Number
+TypeError: Number.prototype.toString requires that 'this' be a Number
+TypeError: Number.prototype.toString requires that 'this' be a Number
+TypeError: Number.prototype.toString requires that 'this' be a Number
+TypeError: Number.prototype.valueOf requires that 'this' be a Number
+TypeError: Number.prototype.valueOf requires that 'this' be a Number
+TypeError: Number.prototype.valueOf requires that 'this' be a Number
+TypeError: Number.prototype.valueOf requires that 'this' be a Number
+TypeError: Number.prototype.valueOf requires that 'this' be a Number
+TypeError: Number.prototype.valueOf requires that 'this' be a Number
+TypeError: Number.prototype.valueOf requires that 'this' be a Number
+TypeError: Number.prototype.valueOf requires that 'this' be a Number
+TypeError: Number.prototype.valueOf requires that 'this' be a Number
+TypeError: Number.prototype.valueOf requires that 'this' be a Number
+TypeError: Number.prototype.valueOf requires that 'this' be a Number
+TypeError: Number.prototype.valueOf requires that 'this' be a Number
+0
+# ok
+==== sg-case e1e6bfc7fa3641e9
+ff.8 255.5 256 2.6e+2 2.6e+2 11111111.1
+111 7.00
+255.5 2 1
+v1 3.0
+v 3 t 3,4
+# ok
+==== sg-case 23681b4470b50a09
+1.3 1.3e+0 1.3 101 NaN NaN NaN NaN
+RangeError: toFixed() digits argument must be between 0 and 100
+RangeError: toString() radix argument must be between 2 and 36
+TypeError: mine
+TypeError: mine
+TypeError: mine
+abcdefghij
+# ok
+==== sg-case e1b87927af0fc229
+1 -1 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1 0 1e+0 | 1 | RangeError: toPrecision() argument must be between 1 and 100
+1 1 1.0e+0 | 1.0 | 1
+1 100 1.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e+0 | 1.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 | 1.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+1 101 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1 NaN 1e+0 | 1 | RangeError: toPrecision() argument must be between 1 and 100
+1 Infinity RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1 -Infinity RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1 -0.9 1e+0 | 1 | RangeError: toPrecision() argument must be between 1 and 100
+1 100.9 1.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e+0 | 1.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 | 1.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+1 0.9 1e+0 | 1 | RangeError: toPrecision() argument must be between 1 and 100
+1 4294967296 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1 4294967297 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1 -4294967295 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1 1e+300 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+NaN -1 NaN | RangeError: toFixed() digits argument must be between 0 and 100 | NaN
+NaN 0 NaN | NaN | NaN
+NaN 1 NaN | NaN | NaN
+NaN 100 NaN | NaN | NaN
+NaN 101 NaN | RangeError: toFixed() digits argument must be between 0 and 100 | NaN
+NaN NaN NaN | NaN | NaN
+NaN Infinity NaN | RangeError: toFixed() digits argument must be between 0 and 100 | NaN
+NaN -Infinity NaN | RangeError: toFixed() digits argument must be between 0 and 100 | NaN
+NaN -0.9 NaN | NaN | NaN
+NaN 100.9 NaN | NaN | NaN
+NaN 0.9 NaN | NaN | NaN
+NaN 4294967296 NaN | RangeError: toFixed() digits argument must be between 0 and 100 | NaN
+NaN 4294967297 NaN | RangeError: toFixed() digits argument must be between 0 and 100 | NaN
+NaN -4294967295 NaN | RangeError: toFixed() digits argument must be between 0 and 100 | NaN
+NaN 1e+300 NaN | RangeError: toFixed() digits argument must be between 0 and 100 | NaN
+Infinity -1 Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | Infinity
+Infinity 0 Infinity | Infinity | Infinity
+Infinity 1 Infinity | Infinity | Infinity
+Infinity 100 Infinity | Infinity | Infinity
+Infinity 101 Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | Infinity
+Infinity NaN Infinity | Infinity | Infinity
+Infinity Infinity Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | Infinity
+Infinity -Infinity Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | Infinity
+Infinity -0.9 Infinity | Infinity | Infinity
+Infinity 100.9 Infinity | Infinity | Infinity
+Infinity 0.9 Infinity | Infinity | Infinity
+Infinity 4294967296 Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | Infinity
+Infinity 4294967297 Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | Infinity
+Infinity -4294967295 Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | Infinity
+Infinity 1e+300 Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | Infinity
+-Infinity -1 -Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | -Infinity
+-Infinity 0 -Infinity | -Infinity | -Infinity
+-Infinity 1 -Infinity | -Infinity | -Infinity
+-Infinity 100 -Infinity | -Infinity | -Infinity
+-Infinity 101 -Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | -Infinity
+-Infinity NaN -Infinity | -Infinity | -Infinity
+-Infinity Infinity -Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | -Infinity
+-Infinity -Infinity -Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | -Infinity
+-Infinity -0.9 -Infinity | -Infinity | -Infinity
+-Infinity 100.9 -Infinity | -Infinity | -Infinity
+-Infinity 0.9 -Infinity | -Infinity | -Infinity
+-Infinity 4294967296 -Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | -Infinity
+-Infinity 4294967297 -Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | -Infinity
+-Infinity -4294967295 -Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | -Infinity
+-Infinity 1e+300 -Infinity | RangeError: toFixed() digits argument must be between 0 and 100 | -Infinity
+1e+21 -1 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1e+21 0 1e+21 | 1e+21 | RangeError: toPrecision() argument must be between 1 and 100
+1e+21 1 1.0e+21 | 1e+21 | 1e+21
+1e+21 100 1.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e+21 | 1e+21 | 1000000000000000000000.000000000000000000000000000000000000000000000000000000000000000000000000000000
+1e+21 101 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1e+21 NaN 1e+21 | 1e+21 | RangeError: toPrecision() argument must be between 1 and 100
+1e+21 Infinity RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1e+21 -Infinity RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1e+21 -0.9 1e+21 | 1e+21 | RangeError: toPrecision() argument must be between 1 and 100
+1e+21 100.9 1.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e+21 | 1e+21 | 1000000000000000000000.000000000000000000000000000000000000000000000000000000000000000000000000000000
+1e+21 0.9 1e+21 | 1e+21 | RangeError: toPrecision() argument must be between 1 and 100
+1e+21 4294967296 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1e+21 4294967297 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1e+21 -4294967295 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+1e+21 1e+300 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+0 -1 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+0 0 0e+0 | 0 | RangeError: toPrecision() argument must be between 1 and 100
+0 1 0.0e+0 | 0.0 | 0
+0 100 0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e+0 | 0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 | 0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+0 101 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+0 NaN 0e+0 | 0 | RangeError: toPrecision() argument must be between 1 and 100
+0 Infinity RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+0 -Infinity RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+0 -0.9 0e+0 | 0 | RangeError: toPrecision() argument must be between 1 and 100
+0 100.9 0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e+0 | 0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 | 0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+0 0.9 0e+0 | 0 | RangeError: toPrecision() argument must be between 1 and 100
+0 4294967296 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+0 4294967297 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+0 -4294967295 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+0 1e+300 RangeError: toExponential() argument must be between 0 and 100 | RangeError: toFixed() digits argument must be between 0 and 100 | RangeError: toPrecision() argument must be between 1 and 100
+# ok
+==== sg-case e23928605fb2ab52
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+11111111
+73
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+11111111
+73
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+ff
+ff
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+377
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+NaN
+NaN
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+NaN
+NaN
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+NaN
+NaN
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+NaN
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+Infinity
+Infinity
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+Infinity
+Infinity
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+Infinity
+Infinity
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+Infinity
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+0
+0
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+0
+0
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+0
+0
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+0
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+255 255 255 255
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+# ok
+==== sg-case c8e164511494e71b
+1.2345678e+3
+1.2345678e+3
+1e+3
+1e+3
+1.23e+3
+1.235e+3
+1e+3
+1.2e+3
+1e+3
+1e+3
+1.23e+3
+1e+3
+1.23457e+3
+1.23e+3
+1e+3
+1235
+1235
+1235
+1235
+1234.57
+1234.568
+1235
+1234.6
+1235
+1235
+1234.57
+1235
+1234.56780
+1234.57
+1235
+1234.5678
+1234.5678
+RangeError: toPrecision() argument must be between 1 and 100
+RangeError: toPrecision() argument must be between 1 and 100
+1.2e+3
+1.23e+3
+RangeError: toPrecision() argument must be between 1 and 100
+1e+3
+RangeError: toPrecision() argument must be between 1 and 100
+RangeError: toPrecision() argument must be between 1 and 100
+1.2e+3
+RangeError: toPrecision() argument must be between 1 and 100
+1234.6
+1.2e+3
+RangeError: toPrecision() argument must be between 1 and 100
+# ok
+==== sg-case c80841cd0f3a4780
+isFinite 1111110001111111000000000000 false true
+isInteger 1110010001111011000000000000 false true
+isNaN 0000001000000000000000000000 false false
+isSafeInteger 1110000001010001000000000000 false true
+0
+# ok
+==== sg-case fc6a711f11b79818
+0 0 0
+1 -0 -0
+2 0 0
+3 0 0
+4 10 10
+5 -10 -10
+6 1 1
+7 0.1 0.1
+8 NaN NaN
+9 -0.5 -0.5
+10 5 5
+11 1000 1000
+12 1000 1000
+13 1000 1000
+14 0.001 0.001
+15 NaN NaN
+16 NaN NaN
+17 NaN NaN
+18 NaN NaN
+19 NaN NaN
+20 NaN NaN
+21 NaN NaN
+22 NaN NaN
+23 NaN NaN
+24 16 16
+25 31 31
+26 NaN NaN
+27 NaN NaN
+28 NaN NaN
+29 NaN NaN
+30 NaN NaN
+31 5 5
+32 NaN NaN
+33 NaN NaN
+34 15 15
+35 NaN NaN
+36 NaN NaN
+37 NaN NaN
+38 Infinity Infinity
+39 -Infinity -Infinity
+40 Infinity Infinity
+41 NaN NaN
+42 NaN NaN
+43 NaN NaN
+44 NaN NaN
+45 NaN NaN
+46 NaN NaN
+47 NaN NaN
+48 NaN NaN
+49 NaN NaN
+50 NaN NaN
+51 1e-7 1e-7
+52 Infinity Infinity
+53 -Infinity -Infinity
+54 0 0
+55 -0 -0
+56 Infinity Infinity
+57 0 0
+58 0 0
+59 5e-324 5e-324
+60 0 0
+61 5e-324 5e-324
+62 1.7976931348623157e+308 1.7976931348623157e+308
+63 1.7976931348623157e+308 1.7976931348623157e+308
+64 Infinity Infinity
+65 9007199254740992 9007199254740992
+66 9007199254740994 9007199254740994
+67 1 1
+68 1.2345678901234568e+29 1.2345678901234568e+29
+69 NaN NaN
+70 NaN NaN
+71 NaN NaN
+72 NaN NaN
+73 NaN NaN
+74 0 0
+75 NaN NaN
+76 NaN NaN
+77 NaN NaN
+78 NaN NaN
+# ok
+==== sg-case 50dd2ac4be3d7aec
+1/0/NaN 1/0/NaN 1/0/NaN 1/0/NaN 1/0/NaN 1/0/NaN 1/0/NaN 1/0/NaN 1/0/NaN 1/0/NaN 1/0/NaN 1/0/NaN 1/0/NaN 1/0/NaN 1/0/NaN 1/0/NaN NaN/NaN/NaN NaN/NaN/NaN NaN/NaN/NaN NaN/NaN/NaN NaN/NaN/NaN NaN/NaN/NaN
+# ok
+==== sg-case 188a9bfc76d56a4d
+9007199254740992 9007199254740994 9007199254740996 144115188075855870 144115188075855900 144115188075855940 1.0889035741470031e+40 1.0889035741470033e+40 9007199254740992 9007199254740996 9007199254740992 9007199254740996 144115188075855870 1
+1.1235582092889474e+307 Infinity Infinity 7.922816251426433e+28
+Infinity
+1.7976931348623157e+308
+1.7976931348623157e+308
+# ok
+==== sg-case 0d298fdd0c5ff9f5
+Infinity 0 1 1 5 9007199254740992 9007199254740994 9007199254740992 2.225073858507201e-308 2.2250738585072014e-308 6929495644600920 35184372088832.016 0.5000000000000002 1 1 1.0000000000000002
+# ok
+==== sg-case 995ee8054dd3ede3
+1e+21 100000000000000000000 123456789012345680000 999999999999999900000 1.5e+21 0.000001 1e-7 1.5e-7 0.000001234 1.7976931348623157e+308 5e-324 2.2250738585072014e-308 2.225073858507201e-308 0.30000000000000004 100 1 0.5 -1.5 1e+23 1.0000000000000002 4.35 0.000035 9007199254740992 9007199254740992 4503599627370496 4503599627370498 1639358935785925.2 5e-7 1.23e-18 -1e-7 -1e+21 4294967295 4294967296 2147483648 -2147483648
+0 1e+21 1e-7 1.5 1e+21 0
+# ok
