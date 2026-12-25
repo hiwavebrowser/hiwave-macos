@@ -26,6 +26,7 @@ use crate::{
         ClassElementName, ClassExpression, FormalParameterList, FunctionBody, FunctionDeclaration,
         FunctionExpression, GeneratorDeclaration, GeneratorExpression, PrivateFieldDefinition,
     },
+    name_set::NameSet,
     statement::{
         LabelledItem, With,
         iteration::{ForLoopInitializer, IterableLoopInitializer},
@@ -2379,6 +2380,21 @@ impl AnnexBFunctionDeclarationNamesVisitor<'_> {
         let inside = self.0.split_off(start);
         self.0.extend(inside.into_iter().filter(|name| !declared(*name)));
     }
+
+    /// HIWAVE PATCH (declaration-lists): `shadow` by what `node` declares with `let`, `const` or `class`.
+    fn shadow_by_declarations<'a, N>(&mut self, start: usize, node: &'a N)
+    where
+        &'a N: Into<NodeRef<'a>>,
+    {
+        if self.0.len() == start {
+            return;
+        }
+        let declared: NameSet = lexically_declared_names_legacy(node)
+            .into_iter()
+            .filter_map(|(name, function)| (!function).then_some(name))
+            .collect();
+        self.shadow(start, |name| declared.contains(&name));
+    }
 }
 
 impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
@@ -2423,9 +2439,7 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
             }
         }
 
-        let lexically_declared_names = lexically_declared_names_legacy(node.statement_list());
-
-        self.shadow(start, |name| lexically_declared_names.contains(&(name, false)));
+        self.shadow_by_declarations(start, node.statement_list());
 
         ControlFlow::Continue(())
     }
@@ -2445,9 +2459,7 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
             }
         }
 
-        let lexically_declared_names = lexically_declared_names_legacy(node);
-
-        self.shadow(start, |name| lexically_declared_names.contains(&(name, false)));
+        self.shadow_by_declarations(start, node);
 
         ControlFlow::Continue(())
     }
