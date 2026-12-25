@@ -41,21 +41,27 @@ impl<S: Store> Vm<S> {
     }
 
     /// Takes the pending exception and says what it calls itself: its `name`, when it is an object that is not a
-    /// function and the name is a string.
-    pub fn thrown_name(&self) -> Option<String> {
+    /// function and the name is a string. Reading the name runs the program's code: what that throws leaves the
+    /// exception without a name, and a stop there is the program's stop.
+    pub fn name_of_thrown(&self) -> Result<Option<String>, Halt> {
         let cx = Scope::open(self);
-        let thrown = cx.root(self.store.take_pending()).ok()?;
+        let thrown = cx.root(self.store.take_pending())?;
         if !cx.is_object(thrown) || cx.is_callable(thrown) {
-            return None;
+            return Ok(None);
         }
         match cx.get(thrown, names::NAME) {
-            Ok(name) if cx.is_string(name) => Some(String::from_utf16_lossy(&cx.units(name))),
-            Ok(_) => None,
-            Err(_) => {
+            Ok(name) => Ok(cx.is_string(name).then(|| String::from_utf16_lossy(&cx.units(name)))),
+            Err(Halt::Throw) => {
                 self.store.take_pending();
-                None
+                Ok(None)
             }
+            Err(stop) => Err(stop),
         }
+    }
+
+    /// As [`Vm::name_of_thrown`] for a caller that has nothing to do with a stop.
+    pub fn thrown_name(&self) -> Option<String> {
+        self.name_of_thrown().ok().flatten()
     }
 
     // ---- calls ----
