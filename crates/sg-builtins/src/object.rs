@@ -505,6 +505,7 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
                     Class::Number => "Number",
                     Class::String => "String",
                     Class::Arguments => "Arguments",
+                    Class::Date => "Date",
                     _ => "Object",
                 }
             }

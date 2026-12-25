@@ -57,7 +57,6 @@ mod kept {
     /// its registers takes the `allow` off its line.
     #[allow(dead_code)]
     pub const BIGINT: usize = LIBRARY + 14;
-    #[allow(dead_code)]
     pub const DATE: usize = LIBRARY + 16;
     #[allow(dead_code)]
     pub const GLOBAL: usize = LIBRARY + 18;
