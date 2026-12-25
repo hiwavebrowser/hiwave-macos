@@ -4,7 +4,9 @@
 //! buffer, which code of the program can shorten or give away while an argument is converted. So nothing here takes a
 //! length from its caller: each access asks the bytes anew, and the store checks the place once more.
 use crate::convert::{number_to_string, string_to_number, to_int32};
-use crate::interp::{Halt, Vm};
+use crate::interp::{primitive_number, Halt, Vm};
+use crate::runtime::Descriptor;
+use crate::scope::Scope;
 use crate::store::{Class, Key, Store, Word};
 use std::cell::Cell;
 
@@ -176,6 +178,74 @@ impl<S: Store> Vm<S> {
         if let Key::Index(i) = key {
             self.save_element(array.get(), self.store.class(array.get()), i, d);
         }
+        Ok(())
+    }
+
+    // ---- for the interpreter ----
+
+    /// `object[key]` where that is an element of `object`'s own, or known not to be there. `None` where it must be looked
+    /// for.
+    #[inline]
+    pub(crate) fn own_element(&self, object: S::V, key: S::V) -> Option<S::V> {
+        let i = key.as_int32().filter(|&i| i >= 0 && object.is_object())? as u32;
+        match self.store.class(object) {
+            // Its element may be a parameter, which the stored value does not follow.
+            Class::Arguments => None,
+            // What is not there is `undefined`, whatever the prototype has.
+            class if class.element_size().is_some() => Some(self.load_element(object, class, i).unwrap_or(S::V::undefined())),
+            _ => self.store.own(object, Key::Index(i)).filter(|p| !p.attrs.accessor()).map(|p| p.value),
+        }
+    }
+
+    /// `object[key] = value` for a primitive into a typed array: converting it runs no code, and a place that is not there
+    /// is no error. `false`, and nothing is done, where it is something else.
+    #[inline]
+    pub(crate) fn save_primitive(&self, object: S::V, key: S::V, value: S::V) -> bool {
+        let Some(i) = key.as_int32().filter(|&i| i >= 0 && object.is_object()) else { return false };
+        let class = self.store.class(object);
+        if class.element_size().is_none() {
+            return false;
+        }
+        let Some(d) = primitive_number(&self.store, value) else { return false };
+        self.save_element(object, class, i as u32, d);
+        true
+    }
+
+    // ---- for the operations on properties: the key is one that [`Vm::is_element_key`] ----
+
+    /// `[[Set]]` that has come to the typed array `o`. `true` if that was all; if not, it goes on at the receiver.
+    pub(crate) fn set_element_on_way(&self, o: S::V, receiver: &Cell<S::V>, key: Key, value: &Cell<S::V>) -> Result<bool, Halt> {
+        if o.bits() == receiver.get().bits() {
+            self.put_element_at(receiver, key, value)?;
+            return Ok(true);
+        }
+        Ok(self.element_at(o, key).is_none())
+    }
+
+    /// `[[DefineOwnProperty]]`.
+    pub(crate) fn define_element(&self, array: &Cell<S::V>, key: Key, desc: &Descriptor<'_, S::V>) -> Result<bool, Halt> {
+        let refused = [desc.configurable, desc.enumerable, desc.writable].contains(&Some(false));
+        if self.element_at(array.get(), key).is_none() || refused || desc.is_accessor() {
+            return Ok(false);
+        }
+        if let Some(value) = desc.value {
+            self.put_element_at(array, key, value)?;
+        }
+        Ok(true)
+    }
+
+    /// `[[OwnPropertyKeys]]`: the elements, and then what else there is.
+    pub(crate) fn typed_keys(&self, array: S::V, size: u32, keys: &mut Vec<Key>) -> Result<(), Halt> {
+        let length = self.typed_view(array, size).map_or(0, |view| view.length);
+        // A list of this many takes gigabytes: far more than the bytes themselves.
+        if length > 1 << 26 {
+            return Err(Halt::Unsupported("listing the elements of so long a typed array"));
+        }
+        Scope::open(self).charge(length as u32)?;
+        keys.extend((0..length as u32).map(Key::Index));
+        let mut stored = Vec::new();
+        self.store.own_keys(array, &mut stored);
+        keys.extend(stored);
         Ok(())
     }
 }
