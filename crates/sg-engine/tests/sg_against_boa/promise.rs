@@ -54,7 +54,7 @@ const PROMISE_SHAPE: &[&str] = &[
     "t(() => Promise()); t(() => Promise(() => {})); t(() => new Promise()); t(() => new Promise(5)); t(() => new Promise({})); t(() => new Promise('ab')); t(() => new Promise(Symbol('s'))); t(() => new Promise(null)); t(() => new Promise([1])); t(() => { new Promise(() => { throw 1; }).catch(() => {}); return 'fine'; }); t(() => Promise.call(Promise.resolve(1), () => {}));",
     "[undefined, null, 1, 'a', {}, []].forEach((v) => { t(() => Promise.prototype.then.call(v)); t(() => Promise.prototype.catch.call(v)); t(() => Promise.prototype.finally.call(v)); });",
     "[undefined, null, 1, 'a', {}].forEach((v) => { ['resolve', 'reject', 'withResolvers', 'try'].forEach((n) => t(() => { Promise[n].call(v, [])}));});",
-    "t(() => { Promise.try().catch((e) => print(q(e))); }); t(() => { Promise.try(5).catch((e) => print(q(e))); }); t(() => { Promise.try({}).catch((e) => print(q(e))); }); print(q(Promise.resolve(1)), String(Promise.reject(1).catch(() => {}))); print(Object.keys(Promise.withResolvers()).join(), a(Promise.withResolvers(), 'resolve').replace(/^fn /, ''));",
+    "t(() => { Promise.try().catch((e) => print(q(e))); }); t(() => { Promise.try(5).catch((e) => print(q(e))); }); t(() => { Promise.try({}).catch((e) => print(q(e))); }); print(q(Promise.resolve(1)), String(Promise.reject(1).catch(() => {}))); print(Object.keys(Promise.withResolvers()).join(), a(Promise.withResolvers(), 'resolve').slice(3));",
     // What `Promise.try` was given is called directly when nothing goes with it, and applied otherwise.
     "[undefined, null, true, 5, -0, 1.5, NaN, 'a', '', Symbol('s'), {}, [], [1, 2], new Map()].forEach((v) => { Promise.try(v).catch((e) => print(e.name, e.message)); Promise.try(v, 1).catch((e) => print(e.name, e.message)); }); Promise.try().catch((e) => print(e.message)); Promise.try((...x) => x.length, 1, 2).then(print);",
 ];
@@ -260,21 +260,26 @@ fn text(cx: &Scope<'_, Model>, value: Local) -> String {
     String::from_utf16_lossy(&cx.to_units(value).expect("a text"))
 }
 
-/// An endless row of jobs is stopped, and does not go on at the next turn. What is queued then runs.
+/// Endless rows of jobs are stopped, and do not go on at the next turn. What is queued then runs.
 #[test]
 fn the_interrupt_drops_the_jobs_that_wait() {
     on_script_thread(|| {
         let mut vm = realm(0);
-        run(&vm, "var n = 0, on = true; (function more() { n++; if (on) Promise.resolve().then(more); })(); Promise.resolve().then(() => Promise.resolve()).then(more => 0);").unwrap();
+        // Two rows: the job that is stopped has left the queue, and that of the other row waits in it.
+        run(
+            &vm,
+            "var n = 0, on = true; function more() { n++; if (on) Promise.resolve().then(more); } more(); more();",
+        )
+        .unwrap();
         let word = Arc::new(AtomicU64::new(7));
         vm.set_interrupt(word.clone(), 7);
         assert_eq!(vm.run_jobs(), Err(Halt::Interrupted));
         vm.set_interrupt(word, 8);
-        assert_eq!(vm.run_jobs(), Ok(()), "a queue without jobs");
-        run(&vm, "print(n > 100); n = 0; on = false; Promise.resolve('next').then(print);").unwrap();
+        run(&vm, "print(n > 100); n = 0; on = false;").unwrap();
         assert_eq!(vm.run_jobs(), Ok(()));
-        run(&vm, "print(n);").unwrap();
-        assert_eq!(vm.output(), ["true", "next", "0"]);
+        run(&vm, "print(n); Promise.resolve('next').then(print);").unwrap();
+        assert_eq!(vm.run_jobs(), Ok(()));
+        assert_eq!(vm.output(), ["true", "0", "next"]);
         // Jobs that call nothing come to the interrupt word as well.
         run(&vm, "for (var i = 0; i < 10000; i++) Promise.resolve(1).then();").unwrap();
         vm.set_interrupt(Arc::new(AtomicU64::new(9)), 9);
