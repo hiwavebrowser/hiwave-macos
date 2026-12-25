@@ -1,0 +1,61 @@
+==== sg-case dc5b5a0e5ffab2b5
+79:b 95:b 99:b 100:ab 102:ab 105:ab 111:b 115:ab
+# ok
+==== sg-case cb1969e28c806b57
+log undefined | 
+log undefined | a.s
+log undefined | a.s
+log undefined | a.s
+log undefined | a.s
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.s
+log undefined | a.s b.tag
+log undefined | b.tag
+log undefined | b.s
+log undefined | b.s c.s
+log undefined | c.tag
+log undefined | b.s c.s d.s e.tag
+log undefined | b.tag
+log undefined | b.s a.tag
+log undefined | b.s c.tag
+log undefined | c.s b.tag d.tag
+log undefined | a.tag
+log undefined | a.s b.s c.tag
+log undefined | a.s
+log undefined | a.tag
+log undefined | b.s a.tag
+log undefined | b.s
+log undefined | a.tag
+log undefined | a.s b.s c.s
+# ok
+==== sg-case d4c3fd0a05da55d2
+log undefined | %s.tag b.tag
+log undefined | b.tag
+log undefined | %s%s.s a.s b.s c.tag
+log undefined | a.s
+log undefined | a.s
+log TypeError: Cannot convert a Symbol value to a string | 
+log TypeError: Cannot convert object to primitive value | 
+log TypeError: Cannot convert object to primitive value | 
+log undefined | a.tag
+log undefined | a.s
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | 
+log undefined | a.s
+log undefined | a.tag
+log undefined | 
+log undefined | 
+# ok
+==== sg-case a4461d6cd3aae25e
+replaced f f last
+# ok

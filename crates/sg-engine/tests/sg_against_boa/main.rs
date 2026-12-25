@@ -13,6 +13,7 @@ mod bigint;
 mod buffer;
 mod builtins;
 mod classes;
+mod console;
 mod date;
 mod destructuring;
 mod errors;
