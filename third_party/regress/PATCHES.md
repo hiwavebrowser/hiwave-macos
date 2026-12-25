@@ -60,7 +60,7 @@ the input. Marked `HIWAVE PATCH (regex-steps)`.
 **Why.** `/\u+041/u` matched an `A`: `from_str_radix` takes a leading `+`. And when a high surrogate's escape was
 followed by a `\u` that is no low surrogate, the pattern went on behind that `\u`: `/\uD83D\u0041/` looked for `0041`.
 
-**What.** `src/parse.rs`: `hex_value` checks the digits; the position to go back to is taken before the `\u`. Marked
+**What.** `src/parse.rs`: `hex_value` checks the digits; the position to go back to is taken before the `\u`; a wrong `\u` is an error with `v` too. Marked
 `HIWAVE PATCH (digits-without-sign)`; the whole of it is in `third_party/boa_engine/patches/digits-without-sign.md`.
 
 **Tests.** `crates/rustkit-js/tests/digits_without_sign.rs`.

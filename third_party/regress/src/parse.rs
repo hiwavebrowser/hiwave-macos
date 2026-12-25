@@ -1548,7 +1548,8 @@ where
             'u' => {
                 if let Some(c) = self.try_escape_unicode_sequence() {
                     Ok(c)
-                } else if !self.flags.unicode {
+                } else if !self.flags.unicode && !self.flags.unicode_sets {
+                    // HIWAVE PATCH (digits-without-sign): the letter only without `v` too.
                     // CharacterEscape :: IdentityEscape :: SourceCharacterIdentityEscape
                     Ok(c)
                 } else {

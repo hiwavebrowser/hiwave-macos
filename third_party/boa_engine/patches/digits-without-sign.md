@@ -11,6 +11,7 @@ them (an escape in a tagged template is `undefined`, in a regular expression wit
 - `boa_parser/src/lexer/string.rs`: `hex_value`, used for `\x`, `\u` and `\u{}` in strings and names, and by
   `template.rs` for the same three.
 - `regress/src/parse.rs`: `hex_value` for `\u`, `\u{}` and the second half of a surrogate pair, group names included.
+  A `\u` that is no escape is an error with `v` as it is with `u`.
   When no low surrogate follows a high one, the pattern goes on at the `\u` and not behind it: `/\uD83D\u0041/` was
   read as `\uD83D` and the text `0041`.
 - `boa_string/src/str.rs`: `to_number` after `0x`, `0o` and `0b`. A signed `inf` is NaN there, as an unsigned one was:
