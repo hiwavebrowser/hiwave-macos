@@ -738,6 +738,9 @@ pub struct AppState {
     /// For each tab a page or another app opened: the tab shown before it, to go back to if its URL turns
     /// out to be a file.
     pub(crate) opened_from: HashMap<TabId, TabId>,
+    /// WINDOW-CLOSE: the tabs a page opened, whose page may close them (`window.close()`).
+    /// Not saved: a restored tab was opened by nobody (Chrome 148).
+    pub(crate) opened_by_page: std::collections::HashSet<TabId>,
 
     /// Monotonic visit identifier generator
     pub next_visit_id: u64,
@@ -865,6 +868,7 @@ impl AppState {
             next_download_id: 1,
             running_downloads: HashMap::new(),
             opened_from: HashMap::new(),
+            opened_by_page: std::collections::HashSet::new(),
             next_visit_id: 1,
             user_blocklist,
             recent_popups: Vec::new(),
@@ -1464,6 +1468,7 @@ impl AppState {
         self.shell.close_tab(id)?;
         self.pending_urls.remove(&id);
         self.opened_from.remove(&id);
+        self.opened_by_page.remove(&id);
         crate::tab_storage_closed(id.0);
         Ok(())
     }

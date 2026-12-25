@@ -834,7 +834,7 @@ fn pump_background_tab(
     };
     // WINDOW-CLOSE: a background page may close its own tab too (an inline one only on its turn).
     if turned {
-        if let Some(script) = page_close::turn(view, Some(tab.0), views, state) {
+        if let Some(script) = page_close::turn(view, Some(tab.0), state) {
             let _ = proxy.send_event(UserEvent::EvaluateScript(script));
         }
     }
@@ -3151,8 +3151,11 @@ fn open_page_tab(state: &Arc<Mutex<AppState>>, url: &str) -> Option<hiwave_core:
             .map(hiwave_core::types::TabId),
         _ => None,
     }?;
-    if let (Some(before), Ok(mut s)) = (before, state.lock()) {
-        s.opened_from.insert(tab, before);
+    if let Ok(mut s) = state.lock() {
+        s.opened_by_page.insert(tab);
+        if let Some(before) = before {
+            s.opened_from.insert(tab, before);
+        }
     }
     Some(tab)
 }
@@ -4891,7 +4894,7 @@ fn main() {
                             }
                         }
                         // WINDOW-CLOSE: the page's window.close().
-                        if let Some(script) = page_close::turn(view, view.page_tab(), &tab_views, &state_for_events) {
+                        if let Some(script) = page_close::turn(view, view.page_tab(), &state_for_events) {
                             let _ = click_proxy.send_event(UserEvent::EvaluateScript(script));
                         }
                         if let Some((url, from_user)) = view.take_script_navigation() {

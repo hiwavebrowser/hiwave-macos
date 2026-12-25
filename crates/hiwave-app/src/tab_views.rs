@@ -90,9 +90,6 @@ pub(crate) struct TabViews {
     /// that tab's first load ([`Self::note_open_request`], [`Self::arm_open_post_for`]).
     /// With each, the page that opened the tab; a tab opened without a POST waits here too.
     open_posts: Vec<(TabId, String, Option<rustkit_engine::OpenPost>, Option<url::Url>)>,
-    /// WINDOW-CLOSE: the tabs a page opened, whose page may close them (`window.close()`).
-    /// Not saved: a restored tab was opened by nobody (Chrome 148).
-    opened_by_page: std::collections::HashSet<TabId>,
 }
 
 impl TabViews {
@@ -113,7 +110,6 @@ impl TabViews {
             find: HashMap::new(),
             finding: Vec::new(),
             open_posts: Vec::new(),
-            opened_by_page: std::collections::HashSet::new(),
         }
     }
 
@@ -283,14 +279,8 @@ impl TabViews {
         let Some(tab) = tab else {
             return;
         };
-        self.opened_by_page.insert(tab);
         self.open_posts.retain(|(owner, ..)| *owner != tab);
         self.open_posts.push((tab, open.url.clone(), open.post.clone(), open.from.clone()));
-    }
-
-    /// WINDOW-CLOSE: whether a page opened `tab` ([`Self::note_open_request`]).
-    pub(crate) fn opened_by_page(&self, tab: TabId) -> bool {
-        self.opened_by_page.contains(&tab)
     }
 
     /// The shown view, `tab`'s, is about to load `url`. A POST waiting for `tab` is taken: its first load is the one it was made for, which sends it with its body when the
@@ -355,7 +345,6 @@ impl TabViews {
         }
         // A POST waiting for a tab closed before it loaded goes with the tab.
         self.open_posts.retain(|(owner, ..)| Some(*owner) == active || open(*owner));
-        self.opened_by_page.retain(|tab| Some(*tab) == active || open(*tab));
         gone
     }
 
@@ -363,7 +352,6 @@ impl TabViews {
     /// this is all `retain` has to do.
     pub(crate) fn retain_posts(&mut self, open: impl Fn(TabId) -> bool) {
         self.open_posts.retain(|(owner, ..)| open(*owner));
-        self.opened_by_page.retain(|tab| open(*tab));
     }
 
     /// The live views that are not shown.
