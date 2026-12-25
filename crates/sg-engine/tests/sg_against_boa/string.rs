@@ -184,10 +184,6 @@ const MUST_STOP: &[&str] = &[
     r#"print('a'.toWellFormed());"#,
     r#"print(typeof 'a'[Symbol.iterator]);"#,
     r#"print(Object.isFrozen(Object.seal(String.prototype)));"#,
-]; a[Symbol.toStringTag] = 'T'; try { 'a'.repeat(a); } catch (e) { print(e.message); }"#,
-    r#"var a = [-1]; a.toString = Object.prototype.toString; a.valueOf = function () { return -1; }; try { 'a'.repeat(a); } catch (e) { print(e.message); }"#,
-    r#"Array.prototype[Symbol.toStringTag] = 'T'; try { 'a'.repeat([-1]); } catch (e) { print(e.message); }"#,
-    r#"Object.prototype[Symbol.toStringTag] = 'T'; try { 'a'.repeat([-1]); } catch (e) { print(e.message); }"#,
 ];
 
 /// A list's programs with `HELP` before each.
