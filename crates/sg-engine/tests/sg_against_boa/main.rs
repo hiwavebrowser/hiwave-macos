@@ -15,6 +15,7 @@ mod classes;
 mod date;
 mod destructuring;
 mod errors;
+mod escapes;
 mod for_in;
 mod functions;
 mod generated;
