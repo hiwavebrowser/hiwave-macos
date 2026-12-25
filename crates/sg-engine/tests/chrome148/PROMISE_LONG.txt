@@ -1,0 +1,25 @@
+==== sg-case ba61b21ec07936fe
+200000
+# ok
+==== sg-case 9dde6bcb49fb0d39
+200000
+# ok
+==== sg-case c763e02eaafed475
+0
+# ok
+==== sg-case b36010ea86dd418e
+5
+# ok
+==== sg-case 46a035846114a6d9
+7
+# ok
+==== sg-case 84a52d319b42c579
+200000
+# ok
+==== sg-case ca9c78588381cc04
+200000
+# ok
+==== sg-case 9dee14dd24ecc864
+undefined
+0
+# ok
