@@ -688,7 +688,7 @@ impl<S: Store> Vm<S> {
                 });
             }
             Op::SetElem { o, k, a, fb: _ } => {
-                ok!(self.set_element(&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)], at.f.flags.strict));
+                ok!(self.write_element(&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)], at.f.flags.strict));
             }
             Op::DefineProp { o, name, a, fb: _ } => {
                 let key = at.consts[usize::from(name)].key;

@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod convert;
+mod elements;
 mod host;
 mod interp;
 mod iterate;
