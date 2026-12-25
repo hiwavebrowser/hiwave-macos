@@ -1551,7 +1551,27 @@ impl Engine {
                 inspector_glue::drain_errors(bindings, &view.inspector, "media");
             }
         }
+        self.sync_tab_audible(id);
         tick
+    }
+
+    /// VT2: a tab playing sound keeps full-rate timers while hidden, as Chrome's does, whichever of
+    /// its documents plays it (an embedded player's sound is the tab's): every view of the frame
+    /// tree hears whether any of them is audible.
+    fn sync_tab_audible(&mut self, id: EngineViewId) {
+        let tree = self.script_tree(id);
+        let audible = tree.iter().any(|v| self.views.get(v).is_some_and(|v| v.media.audible()));
+        for vid in tree {
+            let Some(view) = self.views.get_mut(&vid) else { continue };
+            if view.page_audible == audible {
+                continue;
+            }
+            if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
+                if bindings.set_page_audible(audible).is_ok() {
+                    view.page_audible = audible;
+                }
+            }
+        }
     }
 
     /// MEDIA-AVF §3.3: present view `id` again for a new video frame. The display list

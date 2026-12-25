@@ -131,7 +131,7 @@ impl Vault {
         }
 
         let domain = Self::normalize_domain(url)?;
-        log::info!("Saving credential for {}", domain);
+        log::info!("Saving a credential");
 
         let master_key = self.master_key.as_ref().unwrap();
 

@@ -46,7 +46,7 @@ fn recording_server() -> (u16, Seen) {
 /// [`recording_server`] serving `page`; `/green.svg` and `/blue.svg`
 /// are squares of that color.
 fn recording_server_for(page: &'static str) -> (u16, Seen) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = Arc::default();
     let log = seen.clone();
@@ -207,7 +207,7 @@ document.getElementById('box').setAttribute('class', 'late');
 /// `image/avif`, PNG to any other. Records each request's path and
 /// `Accept`.
 fn negotiating_server(page: &'static str) -> (u16, Seen) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = Arc::default();
     let log = seen.clone();
@@ -439,13 +439,18 @@ fn the_mask_image_repro_paints_a_red_circle_not_a_square() {
         .commands
         .iter()
         .filter_map(|c| match c {
-            rustkit_layout::DisplayCommand::FillCircle { cx, cy, radius, color } if red(color) => {
-                Some((*cx, *cy, *radius))
+            rustkit_layout::DisplayCommand::FillPath { shape, paint: rustkit_layout::PathPaint::Color(color) }
+                if red(color) =>
+            {
+                let b = shape.bounds();
+                Some((b.x + b.width / 2.0, b.y + b.height / 2.0, b.width / 2.0))
             }
             _ => None,
         })
         .collect();
-    assert_eq!(circles, vec![(33.0, 33.0, 25.0)], "{:?}", dl.commands);
+    assert_eq!(circles.len(), 1, "{:?}", dl.commands);
+    let (cx, cy, r) = circles[0];
+    assert!((cx - 33.0).abs() < 0.01 && (cy - 33.0).abs() < 0.01 && (r - 25.0).abs() < 0.01, "{circles:?}");
     assert!(
         dl.commands.iter().any(|c| matches!(c,
             rustkit_layout::DisplayCommand::PushClip(r)

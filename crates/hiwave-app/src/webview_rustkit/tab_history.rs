@@ -75,6 +75,15 @@ impl TabHistory {
         true
     }
 
+    /// The load of `url` broke before its page was there, and the page that
+    /// says so is on screen in its place: an entry like any page.
+    /// Whether that load was one of this history's.
+    pub(super) fn broke(&mut self, url: &Url) -> bool {
+        let Some((_, entry, url)) = self.coming.take_if(|(.., asked)| asked == url) else { return false };
+        self.apply(entry, url);
+        true
+    }
+
     /// The path of every entry, and which one is on screen.
     #[cfg(test)]
     pub(super) fn paths(&self) -> (Vec<&str>, usize) {
@@ -192,6 +201,18 @@ mod tests {
         history.apply(entry, url("d"));
         assert_eq!((at(&history, 1, false), at(&history, -1, false).as_deref()), (None, Some("a")));
         assert_eq!(TabHistory::default().entry_for(&url("a"), true), Entry::Add);
+    }
+
+    #[test]
+    fn a_load_that_broke_is_an_entry_and_one_that_only_ended_is_not() {
+        let mut history = visited(&["a", "b"]);
+        history.expect(7, Entry::Add, url("c"));
+        assert!(!history.broke(&url("b")), "the page on screen broke, not the one asked for");
+        assert!(history.broke(&url("c")) && !history.broke(&url("c")), "once");
+        assert_eq!(at(&history, -1, false).as_deref(), Some("b"));
+        history.expect(8, Entry::At(0), url("a"));
+        assert!(history.broke(&url("a")));
+        assert_eq!((at(&history, -1, false), at(&history, 2, false).as_deref()), (None, Some("c")));
     }
 
     #[test]

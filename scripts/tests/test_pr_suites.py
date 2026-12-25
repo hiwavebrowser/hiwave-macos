@@ -34,24 +34,26 @@ class Choice(unittest.TestCase):
     def test_an_engine_change(self):
         s = select(ENGINE, ["rustkit-engine"])
         self.assertEqual(crates(s["linux"]), ["hiwave-mcp", "parity-capture"] + ["rustkit-engine"] * (1 + ps.rs.PARTS))
-        self.assertEqual((s["mac"], s["later"], s["testless"]), ([], ["hiwave-app"], []))
+        self.assertEqual((s["aftermath"], s["later"], s["testless"]), ([], ["hiwave-app"], []))
         self.assertIn("--test indexeddb_profile", s["linux"][0]["suites"][-1]["args"])
 
-    def test_a_mac_only_crate_runs_when_the_pr_changes_it(self):
-        s = select(ENGINE, ["rustkit-engine", "hiwave-app"])
-        self.assertEqual((crates(s["mac"]), s["later"]), (["hiwave-app"], []))
+    def test_a_mac_only_crate_is_left_to_aftermath_and_never_asked_of_a_hosted_machine(self):
+        for edited in ["rustkit-engine"], ["rustkit-engine", "hiwave-app"], ["hiwave-app", "rustkit-viewhost"]:
+            s = select(ENGINE + ["rustkit-viewhost"], edited)
+            self.assertEqual((s["aftermath"], s["later"]), (sorted(set(edited) & ps.MAC_ONLY), sorted(ps.MAC_ONLY - set(edited))))
+            self.assertNotIn("mac", s)
+            self.assertFalse(ps.MAC_ONLY & set(crates(s["linux"])))
+            self.assertFalse([x for j in s["linux"] for x in j["suites"] if x["id"].endswith("@mac")])
 
-    def test_text_and_media_run_on_linux_unless_the_pr_changes_them(self):
-        both = ["rustkit-text", "rustkit-media"]
-        s = select(both + ["rustkit-css"], ["rustkit-css"], engine=())
-        self.assertEqual((sorted(crates(s["linux"])), s["mac"], s["part"]), (sorted(both + ["rustkit-css"]), [], sorted(both)))
-        s = select(both + ["rustkit-css"], ["rustkit-text"], engine=())
-        self.assertEqual((sorted(crates(s["linux"])), crates(s["mac"]), s["part"]),
-                         (["rustkit-css", "rustkit-media"], ["rustkit-text"], ["rustkit-media"]))
+    def test_text_and_media_run_on_linux_and_their_mac_half_is_named(self):
+        both = ["rustkit-media", "rustkit-text"]
+        for edited, here, part in (["rustkit-css"], [], both), (["rustkit-text"], ["rustkit-text"], ["rustkit-media"]):
+            s = select(both + ["rustkit-css"], edited, engine=())
+            self.assertEqual((sorted(crates(s["linux"])), s["aftermath_part"], s["part"]), (["rustkit-css"] + both, here, part))
 
     def test_an_edited_crate_without_a_test_is_named(self):
         s = select(["hiwave-smoke"], ["hiwave-smoke"])
-        self.assertEqual((s["linux"], s["mac"], s["testless"]), ([], [], ["hiwave-smoke"]))
+        self.assertEqual((s["linux"], s["aftermath"], s["testless"]), ([], [], ["hiwave-smoke"]))
 
     def test_every_crate_is_in_one_job_or_named(self):
         many = ["c%02d" % i for i in range(45)] + ENGINE + ["rustkit-viewhost"]
@@ -104,7 +106,7 @@ class Asked(unittest.TestCase):
     def choose(self, checks, attempt="1", repo=ps.rs.REPO):
         out = tempfile.NamedTemporaryFile("r", suffix=".out")
         env = {"HEAD_REPO": repo, "HEAD_SHA": HEAD, "PR": "1", "GITHUB_RUN_ATTEMPT": attempt, "TREE": "/t", "BASE_SHA": OLD, "GITHUB_OUTPUT": out.name}
-        plan = {"linux": [], "mac": [], "edited": [], "later": [], "part": [], "testless": [], "window": [], "node": False}
+        plan = {"linux": [], "aftermath": [], "aftermath_part": [], "edited": [], "later": [], "part": [], "testless": [], "window": [], "node": False}
         with mock.patch.dict(ps.os.environ, env), mock.patch.object(ps, "read_plan", return_value=plan), mock.patch.object(
                 ps, "pages", side_effect=lambda p, key="": checks if "check-runs" in p else [review("R2 PASS @ " + HEAD)]), \
                 contextlib.redirect_stdout(io.StringIO()):
@@ -122,7 +124,7 @@ class Asked(unittest.TestCase):
 
 
 class Verdict(unittest.TestCase):
-    PLAN = {"edited": ["rustkit-css"], "later": ["hiwave-app"], "part": [], "testless": [], "window": [], "node": False}
+    PLAN = {"edited": ["rustkit-css"], "aftermath": [], "aftermath_part": [], "later": ["hiwave-app"], "part": [], "testless": [], "window": [], "node": False}
 
     def verdict(self, logs, crates_=("rustkit-css",), **plan):
         jobs = ps.rs.plan([c + "@linux" for c in crates_])["linux"]
@@ -130,7 +132,7 @@ class Verdict(unittest.TestCase):
             for i, text in enumerate(logs):
                 (Path(d) / ("log-%d" % i)).mkdir()
                 (Path(d) / ("log-%d" % i) / "x.txt").write_text(text)
-            return ps.verdict(d, dict(self.PLAN, **plan), jobs, [], "777", HEAD)
+            return ps.verdict(d, dict(self.PLAN, **plan), jobs, "777", HEAD)
 
     def one(self, *failing, crate="rustkit-css", head=HEAD, run="777", ran=("t",)):
         return log((head, failing), job=crate + "@linux", crate=crate, run=run, ran=ran)
@@ -148,9 +150,21 @@ class Verdict(unittest.TestCase):
         ok, line, more = self.verdict([], (), later=[], testless=["hiwave-smoke"])
         self.assertEqual((ok, line, more), (True, "green: no suite needed", ["No test in hiwave-smoke."]))
 
+    def test_the_line_names_what_runs_on_aftermath_and_the_linux_suites_alone_give_the_colour(self):
+        app = " | hiwave-app: runs on aftermath, not here"
+        self.assertEqual(self.verdict([], (), aftermath=["hiwave-app"], later=[])[:2], (True, "green: no suite needed here" + app))
+        for logs, green in ([self.one()], True), ([self.one("t")], False), ([], False):
+            ok, line, _ = self.verdict(logs, aftermath=["hiwave-app"], later=[])
+            self.assertEqual((ok, line.startswith("green ")), (green, green), line)
+            self.assertTrue(line.endswith(app), line)
+        self.assertTrue(self.verdict([], aftermath=["hiwave-app"])[1].startswith("NO RESULT rustkit-css@linux"))  # a lost machine is no pass
+        self.assertTrue(self.verdict([self.one()], aftermath=["hiwave-app", "rustkit-viewhost"], aftermath_part=["rustkit-text"])[1].endswith(
+            " | hiwave-app, rustkit-viewhost, rustkit-text's macOS-only tests: run on aftermath, not here"))
+        self.assertNotIn("aftermath", self.verdict([self.one()])[1])
+
     def test_an_earlier_result_is_repeated(self):
-        self.assertTrue(ps.verdict("", {"before": "success", "url": "u"}, [], [], "777", HEAD)[0])
-        self.assertFalse(ps.verdict("", {"before": "failure", "url": "u"}, [], [], "777", HEAD)[0])
+        self.assertTrue(ps.verdict("", {"before": "success", "url": "u"}, [], "777", HEAD)[0])
+        self.assertFalse(ps.verdict("", {"before": "failure", "url": "u"}, [], "777", HEAD)[0])
 
     def test_what_linux_cannot_judge_is_counted_and_named_for_the_crates_of_the_pr(self):
         with mock.patch.object(ps.rs, "not_judged", return_value={"rustkit-css": {"font": True}, "rustkit-dom": {"other": True}}):
@@ -211,7 +225,7 @@ class Reuse(unittest.TestCase):
 
     def test_the_verdict_names_what_was_not_run_again(self):
         plan = dict(Verdict.PLAN, done={"rustkit-css@linux": {"run": 5, "left": ["font"]}}, crates={"rustkit-css@linux": "rustkit-css"})
-        ok, line, more = ps.verdict(self.folder(), plan, [], [], "777", HEAD)
+        ok, line, more = ps.verdict(self.folder(), plan, [], "777", HEAD)
         self.assertTrue(ok)
         self.assertIn("1 suites were green at this head before | 1 tests not judged on Linux", line)
         self.assertIn("- rustkit-css (1): font", more)

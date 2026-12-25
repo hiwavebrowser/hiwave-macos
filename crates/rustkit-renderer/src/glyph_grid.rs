@@ -1,4 +1,4 @@
-//! A uniform grid over the image, glyph and color-glyph quads batched since
+//! A uniform grid over the path, image, glyph and color-glyph quads batched since
 //! the last flush, so the fast path's "would this command be drawn under
 //! something batched before it?" check (`Renderer::occludes_batched`)
 //! looks at the quads near the command instead of every quad batched so
@@ -24,20 +24,21 @@ const MAX_KEPT_CELLS: usize = 4096;
 type Box2 = [f32; 4];
 
 /// The batches a flush draws after the color batch, in draw order:
-/// colors, then `Image`, then `Glyph`, then `ColorGlyph`.
+/// colors, then `Path`, then `Image`, then `Glyph`, then `ColorGlyph`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Batch {
-    Image = 0,
-    Glyph = 1,
-    ColorGlyph = 2,
+    Path = 0,
+    Image = 1,
+    Glyph = 2,
+    ColorGlyph = 3,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct GlyphGrid {
     /// Vertices of each batch filed so far, by `Batch`.
-    filed: [usize; 3],
+    filed: [usize; 4],
     /// Boxes filed from each batch.
-    count: [usize; 3],
+    count: [usize; 4],
     /// Every filed box and its batch, in filing order.
     boxes: Vec<(Box2, Batch)>,
     /// Tests: answer every query by scanning `boxes` in order.
@@ -74,8 +75,8 @@ impl GlyphGrid {
     /// them, unless a transform has spread them over more cells than a
     /// screen holds.
     pub(crate) fn clear(&mut self) {
-        self.filed = [0, 0, 0];
-        self.count = [0, 0, 0];
+        self.filed = [0; 4];
+        self.count = [0; 4];
         self.boxes.clear();
         if self.cells.len() > MAX_KEPT_CELLS {
             self.cells.clear();

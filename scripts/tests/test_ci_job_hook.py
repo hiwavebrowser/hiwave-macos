@@ -35,7 +35,7 @@ def gate_side(markers_dir, body):
     """Source gate_busy.sh against `markers_dir` and run `body` (no host file, no CI account)."""
     env = dict(os.environ)
     env.pop("GATE_BUSY_CI_USER", None)
-    env.update(GATE_BUSY_ENV=os.devnull, GATE_BUSY_DIR=str(markers_dir), HOME=str(markers_dir))
+    env.update(GATE_BUSY_ENV=os.devnull, GATE_TIMED_FIXED="", GATE_BUSY_DIR=str(markers_dir), HOME=str(markers_dir))
     return subprocess.run(["bash", "-c", '. "%s" >/dev/null 2>&1; %s' % (GATE_BUSY, body)], env=env,
                           capture_output=True, text=True, timeout=30)
 
@@ -346,7 +346,7 @@ class GateSide(unittest.TestCase):
     def sh(self, body):
         env = dict(os.environ)
         env.pop("GATE_BUSY_CI_USER", None)
-        env.update(GATE_BUSY_ENV=str(self.dir / "gate_busy.env"), GATE_BUSY_DIR=str(self.dir), HOME=str(self.dir))
+        env.update(GATE_BUSY_ENV=str(self.dir / "gate_busy.env"), GATE_TIMED_FIXED="", GATE_BUSY_DIR=str(self.dir), HOME=str(self.dir))
         script = '. "%s" >/dev/null 2>&1; %s' % (GATE_BUSY, body)
         return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=30)
 

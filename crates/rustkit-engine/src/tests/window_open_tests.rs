@@ -139,7 +139,7 @@ fn a_blocked_popup_is_not_queued() {
 /// `<pre id=landed>METHOD path body</pre>`, as the Chrome probe's server does.
 fn serve_post_case(page: &'static str) -> u16 {
     use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for stream in listener.incoming() {

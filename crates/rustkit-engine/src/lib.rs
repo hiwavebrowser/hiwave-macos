@@ -81,13 +81,13 @@ pub(crate) fn test_compositor() -> Result<Compositor, rustkit_compositor::Compos
 /// itself, so a test must not keep a GPU engine alive on its own thread while
 /// waiting for such a helper; that would wait on itself.
 ///
-/// Waiting is bounded per holder: when one test has held the guard for
-/// [`test_gpu::MAX_WAIT`] the waiter panics and names it, so a test that
-/// hangs while holding the GPU fails the tests queued behind it loudly
-/// instead of stalling the binary silently. The limit used to be on the
-/// waiter's whole time in the queue: in a full run on a loaded machine the
-/// queue of GPU tests is longer than that, and tests failed naming whichever
-/// test happened to hold the GPU at the time.
+/// The limit is on the holder: a test that has held the guard for
+/// [`test_gpu::HOLD_LIMIT`] is taken to be hung, and the test run ends with
+/// its name, red, instead of stalling the binary silently. A waiter has no
+/// limit of its own. It used to have one (120 s), and on a loaded machine one
+/// slow test that then passed (181 s) failed the 17 queued behind it; before
+/// that the limit was on the waiter's whole time in the queue, and tests
+/// failed naming whichever test happened to hold the GPU at the time.
 #[cfg(test)]
 #[path = "tests/test_gpu.rs"]
 pub(crate) mod test_gpu;
@@ -359,6 +359,9 @@ mod module_prefetch;
 mod layout_ctx;
 mod svg_prepass;
 #[cfg(test)]
+#[path = "tests/test_server.rs"]
+mod test_server;
+#[cfg(test)]
 #[path = "tests/script_net_tests.rs"]
 mod script_net_tests;
 #[cfg(test)]
@@ -451,6 +454,8 @@ mod data_attr_write_tests;
 #[path = "tests/decode_pool_tests.rs"]
 mod decode_pool_tests;
 mod nav_cancel;
+mod page_health;
+pub use page_health::PageFailure;
 pub use nav_cancel::NavCanceller;
 use nav_cancel::{load_phase, LoadInProgress, NavWatch};
 #[cfg(all(test, feature = "headless"))]
@@ -1146,6 +1151,9 @@ mod svg_custom_props_memo_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/svg_gradient_fill_tests.rs"]
 mod svg_gradient_fill_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_edges_tests.rs"]
+mod svg_edges_tests;
 #[cfg(test)]
 #[path = "tests/block_in_inline_tests.rs"]
 mod block_in_inline_tests;
@@ -2048,41 +2056,34 @@ impl SubresourceReferrer {
     }
 }
 
-/// The SVG sweep breaks a non-convex fill into consecutive trapezoids.
-/// Pack them once, so moving this list into a containing frame shares the
-/// points and the renderer can process a run with one transform and clip.
-/// Limit each run to keep batch growth and clipping at the edges bounded.
-fn append_svg_paint(out: &mut Vec<rustkit_layout::DisplayCommand>, paint: Vec<rustkit_layout::DisplayCommand>) {
-    use rustkit_layout::DisplayCommand as Cmd;
-    let mut iter = paint.into_iter();
-    while let Some(cmd) = iter.next() {
-        if let Cmd::FillPolygon { points, color } = &cmd {
-            if let Ok(first) = <[(f32, f32); 4]>::try_from(points.as_slice()) {
-                let rest = iter.as_slice().iter().take(127).take_while(|c| {
-                    matches!(c, Cmd::FillPolygon { points, color: next } if points.len() == 4 && color == next)
-                }).count();
-                if rest >= 7 {
-                    let mut quads = Vec::with_capacity(rest + 1);
-                    quads.push(first);
-                    for piece in iter.by_ref().take(rest) {
-                        if let Cmd::FillPolygon { points, .. } = piece {
-                            quads.push(points.as_slice().try_into().expect("four points"));
-                        }
-                    }
-                    out.push(Cmd::FillQuads { quads: quads.into(), color: *color });
-                    continue;
-                }
-            }
-        }
-        out.push(cmd);
-    }
-}
-
 /// Tiles one SVG background may paint before the rest are dropped: each
 /// tile is the document's whole command list again, so a 1px pattern
 /// repeated across a page would otherwise multiply into millions. The
 /// gradient lane caps at 50 per axis; this is the same total.
 const MAX_SVG_BACKGROUND_TILES: usize = 2500;
+
+/// The nearest whole pixel, a half going up. Chrome's are the screen's; here a CSS px is one when this runs.
+fn whole_px(v: f32) -> f32 {
+    (v + 0.5).floor()
+}
+
+/// `rect` with its sides at whole pixels: where Chrome paints an image, a background or a mask.
+fn whole_px_rect(rect: rustkit_layout::Rect) -> rustkit_layout::Rect {
+    let (x, y) = (whole_px(rect.x), whole_px(rect.y));
+    let (width, height) = (whole_px(rect.x + rect.width) - x, whole_px(rect.y + rect.height) - y);
+    rustkit_layout::Rect { x, y, width, height }
+}
+
+/// Where the SVG that an `Image` command names is drawn. Chrome moves an inline `<svg>`'s box to a whole
+/// pixel and keeps its size, and the drawing moves along; an SVG file is an image ([`whole_px_rect`]).
+fn svg_image_rect(url: &str, dest: rustkit_layout::Rect, content_box: rustkit_layout::Rect) -> rustkit_layout::Rect {
+    if !url.starts_with("inline-svg:") {
+        return whole_px_rect(dest);
+    }
+    let x = dest.x + whole_px(content_box.x) - content_box.x;
+    let y = dest.y + whole_px(content_box.y) - content_box.y;
+    rustkit_layout::Rect { x, y, ..dest }
+}
 
 /// The vector commands that paint `svg` as a CSS background of the box
 /// `rect`: the document rendered once per tile the raster lane would draw
@@ -2101,6 +2102,7 @@ fn svg_background_commands(
     offset: (f32, f32),
     repeat: rustkit_layout::BackgroundRepeat,
 ) -> Vec<rustkit_layout::DisplayCommand> {
+    let rect = whole_px_rect(rect);
     let (width, height) = match (&svg.width, &svg.height, &svg.view_box) {
         (Some(_), Some(_), _) => svg.get_size(rect.width, rect.height),
         (_, _, Some(vb)) if vb.width > 0.0 && vb.height > 0.0 => {
@@ -2119,8 +2121,10 @@ fn svg_background_commands(
     }
     let mut commands = vec![rustkit_layout::DisplayCommand::PushClip(rect)];
     for tile in tiles {
+        // A tile under a pixel would round away.
+        let to = if tile.width < 1.0 || tile.height < 1.0 { tile } else { whole_px_rect(tile) };
         // A standalone SVG document: `currentColor` is the initial black.
-        for command in svg.render(tile.x, tile.y, tile.width, tile.height) {
+        for command in svg.render_onto((tile.width, tile.height), to, rustkit_css::Color::BLACK) {
             rustkit_layout::clip_vector_command(command, rect, &mut commands);
         }
     }
@@ -2557,6 +2561,11 @@ struct ViewState {
     /// it came back: `document.hasFocus()` is false. A view that was never
     /// told either way (a headless one) reads as focused.
     view_blurred: bool,
+    /// VIEW-PER-TAB VT2: the view's tab is behind another one, or its window is minimised
+    /// (`PageCmd::SetVisible`): `document.hidden`, and every new document starts so.
+    page_hidden: bool,
+    /// VT2: what the page's bindings last heard of its sound (`set_page_audible`).
+    page_audible: bool,
     /// Headless bounds (only set for headless views, None for window-based views).
     headless_bounds: Option<Bounds>,
     /// Bounds the view was given since its last layout (`set_view_bounds`):
@@ -4504,6 +4513,8 @@ impl Engine {
             select_drag: None,
             view_focused: false,
             view_blurred: false,
+            page_hidden: false,
+            page_audible: false,
             headless_bounds,
             pending_resize: None,
             announced_viewport: None,
@@ -5116,6 +5127,7 @@ impl Engine {
 }
 
 /// Builder for Engine.
+#[derive(Clone)]
 pub struct EngineBuilder {
     config: EngineConfig,
     interceptor: Option<rustkit_net::RequestInterceptor>,

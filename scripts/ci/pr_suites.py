@@ -2,7 +2,7 @@
 """The check `pr-suites`: which crate suites a pull request needs on hosted machines, and whether they all passed.
 
   pr_suites.py choose            in .github/workflows/pr-suites.yml: is this head asked for, and which suites (outputs)
-  pr_suites.py verdict <logs>    there too: exit 0 only when every chosen suite ran and passed
+  pr_suites.py verdict <logs>    there too: exit 0 only when every chosen suite ran and passed; the line names what it did not ask for
   pr_suites.py plan <base> <head> [--repo DIR]     the same choice for any two commits, to look at
 
 The crates are the pre-merge smoke's: those the diff touches and every crate that depends on one (scripts/gate/paths.py).
@@ -23,15 +23,15 @@ import paths  # noqa: E402
 import remote_suites as rs  # noqa: E402
 
 CHECK = "pr-suites"
-# Hosted Macs are few: a suite goes there only when the PR changes a crate that needs macOS. MAC_ONLY: nothing of it runs
-# on Linux. MAC_PART: some of its tests exist only on macOS, and Linux runs the others when the PR changes only a crate below.
+# No hosted Mac is asked: on 2026-12-24 five of twelve such jobs never got a machine. What needs macOS runs on aftermath.
+# MAC_ONLY: nothing of it runs on Linux. MAC_PART: some of its tests exist only on macOS, Linux runs the others.
 MAC_ONLY = {"hiwave-app", "rustkit-viewhost"}
 MAC_PART = {"rustkit-media", "rustkit-text"}
 JOB_CRATES = 14  # suites that share one ubuntu machine and its build
 
 
 def read_plan(repo, base, head):
-    """paths.py's plan for the diff, with `linux` and `mac` (jobs for remote-suites.yml) and what they leave out."""
+    """paths.py's plan for the diff, with `linux` (jobs for remote-suites.yml) and what they leave out."""
     # A toolchain of the runner's own: the PR's rust-toolchain.toml would have rustup install one only to read manifests.
     md = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--no-deps"], cwd=repo, check=True, text=True,
                                    stdout=subprocess.PIPE, env=dict(os.environ, RUSTUP_TOOLCHAIN="stable")).stdout)
@@ -54,8 +54,7 @@ def select(p, tested, engine):
     crates = {s["crate"] for s in p["suites"]}
     edited = set(p["edited"])
     run = crates & tested
-    mac = sorted(run & (MAC_ONLY | MAC_PART) & edited)
-    small = sorted(run - MAC_ONLY - set(mac) - {"rustkit-engine"})
+    small = sorted(run - MAC_ONLY - {"rustkit-engine"})
     groups = [small[i::-(-len(small) // JOB_CRATES)] for i in range(-(-len(small) // JOB_CRATES))]
     if "rustkit-engine" in run and not groups:
         groups = [[]]
@@ -71,7 +70,7 @@ def select(p, tested, engine):
             linux.append(dict(j, id="small-%d" % (n + 1), log="small-%d" % (n + 1)))
     if "rustkit-engine" in run:
         linux += rs.plan(["rustkit-engine@linux"])["linux"]
-    return {"linux": linux, "mac": rs.plan([c + "@mac" for c in mac])["mac"], "edited": sorted(edited),
+    return {"linux": linux, "edited": sorted(edited), "aftermath": sorted(run & MAC_ONLY & edited), "aftermath_part": sorted(run & MAC_PART & edited),
             "later": sorted((run & MAC_ONLY) - edited), "part": sorted((run & MAC_PART) - edited), "testless": sorted((crates & edited) - tested),
             "node": "css-census" in run,
             "window": sorted(edited & {"rustkit-engine", "rustkit-viewhost"})}
@@ -160,17 +159,24 @@ def choose():
     if before and e["GITHUB_RUN_ATTEMPT"] == "1":
         last = max(before, key=lambda c: c["started_at"])
         print("already judged at this head: %s %s" % (last["conclusion"], last["html_url"]))
-        return output(go="true", linux="[]", mac="[]", plan=json.dumps({"before": last["conclusion"], "url": last["html_url"]}))
+        return output(go="true", linux="[]", plan=json.dumps({"before": last["conclusion"], "url": last["html_url"]}))
     p = read_plan(Path(e["TREE"]), e["BASE_SHA"], head)
-    asked = {rs.suite_of(s["id"]): dict(s, id=rs.suite_of(s["id"])) for j in p["linux"] + p["mac"] for s in j["suites"]}
+    asked = {rs.suite_of(s["id"]): dict(s, id=rs.suite_of(s["id"])) for j in p["linux"] for s in j["suites"]}
     p["done"] = already_green(head, asked.values()) if asked else {}
     p["crates"] = {n: s["crate"] for n, s in asked.items() if n in p["done"]}
-    p["linux"], p["mac"] = without(p["linux"], p["done"]), without(p["mac"], p["done"])
+    p["linux"] = without(p["linux"], p["done"])
     print(json.dumps(p, indent=1))
-    output(go="true", linux=json.dumps(p.pop("linux")), mac=json.dumps(p.pop("mac")), plan=json.dumps(p))
+    output(go="true", linux=json.dumps(p.pop("linux")), plan=json.dumps(p))
 
 
-def verdict(folder, plan, linux, mac, run, head):
+def elsewhere(plan):
+    """What of the PR's own crates only aftermath can run: the end of the line, "" when nothing."""
+    names = plan["aftermath"] + ["%s's macOS-only tests" % c for c in plan["aftermath_part"]]
+    runs = "runs" if len(names) == 1 and plan["aftermath"] else "run"
+    return " | %s: %s on aftermath, not here" % (", ".join(names), runs) if names else ""
+
+
+def verdict(folder, plan, linux, run, head):
     """(green?, the line, the summary's other lines)"""
     if "before" in plan:
         return plan["before"] == "success", "%s: judged before at this head, %s" % (plan["before"], plan["url"]), []
@@ -184,9 +190,9 @@ def verdict(folder, plan, linux, mac, run, head):
     if plan["window"]:
         more.append("Only in the full check of develop: the window tests of %s." % ", ".join(plan["window"]))
     done = plan.get("done", {})
-    if not linux and not mac and not done:
-        return True, "green: no suite needed", more
-    line = rs.judge(folder, linux, mac, run, [head]) if linux or mac else "green nothing left to run"
+    if not linux and not done:
+        return True, "green: no suite needed" + (" here" + elsewhere(plan) if elsewhere(plan) else ""), more
+    line = rs.judge(folder, linux, [], run, [head]) if linux else "green nothing left to run"
     if done:
         line += " | %d suites were green at this head before" % len(done)
         more.append("Not run again, green at this head before: %s." % ", ".join("%s (run %s)" % (n, d["run"]) for n, d in sorted(done.items())))
@@ -205,7 +211,7 @@ def verdict(folder, plan, linux, mac, run, head):
         more.append("Linux cannot judge %d tests of these suites: only the full check of develop does. %d belong to crates "
                     "this PR changes:" % (count, count - others))
         more += ["- %s (%d): %s" % (c, len(t), " ".join(t)) for c, t in sorted(own.items()) if t]
-    return line.startswith("green "), line + (" | %d tests not judged on Linux" % count if count else ""), more
+    return line.startswith("green "), line + (" | %d tests not judged on Linux" % count if count else "") + elsewhere(plan), more
 
 
 def main():
@@ -215,13 +221,12 @@ def main():
         return 0
     if what == ["verdict"]:
         e = os.environ
-        ok, line, more = verdict(sys.argv[2], json.loads(e["PLAN"]), json.loads(e["LINUX"]), json.loads(e["MAC"]),
-                                 e["GITHUB_RUN_ID"], e["HEAD_SHA"])
+        ok, line, more = verdict(sys.argv[2], json.loads(e["PLAN"]), json.loads(e["LINUX"]), e["GITHUB_RUN_ID"], e["HEAD_SHA"])
         with open(e["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
             f.write("\n\n".join([("**%s**" % line)] + [m for m in more if not m.startswith("- ")]
                                 + ["\n".join(m for m in more if m.startswith("- "))]) + "\n")
         print("\n".join(more))
-        print(line if ok else "::error::" + line)
+        print(("::notice::" if ok else "::error::") + line)  # shown on the check's page
         return 0 if ok else 1
     if what == ["plan"] and len(sys.argv) in (4, 6):
         print(json.dumps(read_plan(Path(sys.argv[5] if len(sys.argv) == 6 else "."), *sys.argv[2:4]), indent=1))

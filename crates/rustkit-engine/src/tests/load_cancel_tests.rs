@@ -57,7 +57,7 @@ impl Drop for Server {
 }
 
 fn serve(pages: Vec<(&'static str, String)>) -> Server {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let gate = Arc::new(Gate::default());
     let held_requested = Arc::new(AtomicUsize::new(0));

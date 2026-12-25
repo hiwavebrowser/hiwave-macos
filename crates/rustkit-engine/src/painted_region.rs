@@ -174,6 +174,7 @@ fn surface_box(cmd: &DisplayCommand) -> Option<Rect> {
         }
         C::FillPolygon { points, color } => visible(color.a).then(|| points_box(points, 0.0))??,
         C::FillQuads { .. } => return None, // multiple boxes, handled individually below
+        C::FillPath { shape, paint } => paint.visible().then(|| shape.bounds())?,
         C::GradientPolygon { points, colors } => {
             colors.iter().any(|c| visible(c.a)).then(|| points_box(points, 0.0))??
         }

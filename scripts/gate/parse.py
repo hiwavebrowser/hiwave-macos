@@ -24,6 +24,17 @@ def results(text: str) -> list[tuple[str, int, int, int]]:
             for m in map(RESULT.match, text.splitlines()) if m]
 
 
+def empty_files(text: str) -> list[str]:
+    """Test files (`tests/<name>.rs`) whose program held no test at all: compiled away, not filtered out or ignored."""
+    out, at = [], None
+    for l in text.splitlines():
+        if m := re.match(r"\s+(Running|Doc-tests) (?:(tests/\S+\.rs) )?", l):
+            at = m.group(2)
+        elif at and re.match(r"test result: ok\. 0 passed; 0 failed; 0 ignored; .*\b0 filtered out", l):
+            out.append(at)
+    return out
+
+
 def failed_tests(text: str) -> list[str]:
     return sorted({l[5:-len(" ... FAILED")] for l in text.splitlines() if l.startswith("test ") and l.endswith(" ... FAILED")})
 

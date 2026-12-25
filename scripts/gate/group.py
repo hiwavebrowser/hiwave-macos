@@ -51,7 +51,7 @@ TESTS = re.compile(r"(^|/)tests?/|_tests?\.(rs|py)$|(^|/)test_[^/]*\.py$|^docs/"
 NEED = ["script-guards (%d)" % i for i in range(4)] + ["f1-test-compile"]
 HOSTED = "hosted "   # how the names of remote_suites.py's statuses begin
 FIELDS = """state isDraft isCrossRepository baseRefName headRefOid labels(first:50){nodes{name}} reviews(last:100){nodes{author{login} state body}} commits(last:1){nodes{commit{statusCheckRollup{
- contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name conclusion} ... on StatusContext{context state}}}}}}}"""
+ contexts(first:100){pageInfo{hasNextPage} nodes{__typename ... on CheckRun{name conclusion status startedAt checkSuite{workflowRun{workflow{name}}}} ... on StatusContext{context state}}}}}}}"""
 
 
 def folder() -> Path:
@@ -77,10 +77,27 @@ def our_r2(p: dict) -> str:
 
 
 def hosted_red(p: dict) -> list[str]:
-    """The suites that scripts/ci/remote_suites.py found red on Linux or a hosted Mac at this head (its statuses are "hosted <suite>")."""
+    """What is red on Linux or a hosted Mac at this head: scripts/ci/remote_suites.py's suites (statuses "hosted <suite>") and `pr-suites`."""
     roll = (p["commits"]["nodes"][0]["commit"] or {}).get("statusCheckRollup") or {"contexts": {"nodes": []}}
     return sorted(c["context"][len(HOSTED):] for c in roll["contexts"]["nodes"]
-                  if (c.get("context") or "").startswith(HOSTED) and c.get("state") in ("FAILURE", "ERROR"))
+                  if (c.get("context") or "").startswith(HOSTED) and c.get("state") in ("FAILURE", "ERROR")) + \
+        ["pr-suites"] * (pr_suites(roll["contexts"]["nodes"]) == "FAILURE")
+
+
+def of_pr_suites(c: dict) -> bool:
+    return (((c.get("checkSuite") or {}).get("workflowRun") or {}).get("workflow") or {}).get("name") == "PR suites"
+
+
+def pr_suites(checks: list) -> str:
+    """The word of the newest `pr-suites` check at this head, "" when there is none: an older one, red or green, counts no more.
+    A run nobody asked anything of leaves skipped jobs only. As pr_suites() in the merge tool."""
+    mine = [c for c in checks if of_pr_suites(c) and (c["name"] == "pr-suites" or c.get("conclusion") != "SKIPPED")]
+    if any(c.get("status") != "COMPLETED" or not c.get("startedAt") for c in mine):
+        return "PENDING"
+    last = max(mine, key=lambda c: (c["startedAt"], c["name"] != "pr-suites"), default=None)
+    if last and last["name"] != "pr-suites":   # its verdict is still to come, or never comes
+        return "CANCELLED" if last["conclusion"] == "CANCELLED" else "PENDING"
+    return (last["conclusion"] or "PENDING") if last else ""
 
 
 def unfinished(p: dict, kind: str, taken: list = ()) -> str:
@@ -101,12 +118,15 @@ def unfinished(p: dict, kind: str, taken: list = ()) -> str:
     for c in roll["contexts"]["nodes"]:
         name = c.get("name") or c.get("context")
         # not "draft:", a draft's placeholder (the real checks have their own names); "hosted" ones are looked at below
-        if not name.startswith(("draft:", HOSTED)):
+        if not name.startswith(("draft:", HOSTED)) and not of_pr_suites(c):
             by.setdefault(name, set()).add(c.get("conclusion") or c.get("state") or "PENDING")
     if "SUCCESS" in by.pop(smoke.CONTEXT, set()):
         return "has a green check already"
     by = {n: (v - {"SKIPPED", "CANCELLED"} or v) for n, v in by.items()}
     open_ = sorted(n for n, v in by.items() if v - {"SUCCESS", "NEUTRAL", "SKIPPED"}) + [n for n in NEED if "SUCCESS" not in by.get(n, set())]
+    suites = pr_suites(roll["contexts"]["nodes"])
+    if suites not in ("", "SUCCESS", "FAILURE"):   # a red one is among hosted_red
+        open_.append("pr-suites (%s)" % suites)
     if open_:
         return "CI not green: %s" % ", ".join(dict.fromkeys(open_))
     red_ = [s for s in hosted_red(p) if s not in taken]
@@ -661,6 +681,10 @@ def post(spec: dict, state: str, desc: str, enabled: bool) -> None:
     if state == "success":
         green = {"group": spec["name"], **{k: spec[k] for k in ("base", "tree", "commit", "members", "files", "dropped", "on", "after", "shared", "subject") if k not in ("on", "after", "shared", "subject") or spec.get(k)},
                  "said": desc, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        over = {c: n for c, n in ((spec.get("after") or {}).get("suites") or {}).items() if n and c not in spec.get("ran", {})}
+        green["suites"] = {**over, **spec.get("ran", {})}   # crate: tests, all green; a crate not here did not run
+        if over:
+            green["suites_from"] = {c: spec["after"]["name"] for c in over}
         f = folder() / ("green" if enabled else "trial") / (spec["name"] + ".json")
         write(f, green)
         if not enabled:   # a trial decides nothing

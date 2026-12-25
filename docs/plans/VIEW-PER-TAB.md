@@ -359,7 +359,7 @@ which now goes through `TabViews`.
 | `document.visibilityState` / `hidden` | `'hidden'` / `true` | same |
 | `visibilitychange` | fired on each change, before the first hidden turn and before the first shown frame | same |
 | `setTimeout` / `setInterval` | still run; each due timer is clamped so that the page's timers fire at most once per 1000 ms per page (aligned wake); missed `setInterval` periods are not caught up: one callback per period that passed while clamped, at most one per wake | Chrome: aligned to 1 s for hidden pages; intensive throttling to 1/min after 5 min is out of scope here |
-| Timers in an audible tab | not clamped while the tab plays audio (`tab_audio_playing`) or did within the last few seconds; the oracle fixture measures the window | Chrome exempts audible pages |
+| Timers in an audible tab | not clamped while a media element plays with its sound on (`__rk.pageAudible`, from `MediaElements::audible`); clamped again once it stops. Whether Chrome keeps a short window after the sound stops is not measured yet | Chrome 148 on a real window (`docs/diagnostics/2026-12-21/hidden_tab_cft148.json`): a tab playing a WebAudio tone ran its 10 ms interval 100 times a second while hidden; silent, 1-3 times |
 | `requestAnimationFrame` | not run while hidden; callbacks queue and run on the first frame after it is shown | same |
 | Paint, layout for paint | none: `render()` is not called, no commit is presented | same |
 | Network, fetch, WebSocket | unthrottled on the content thread (the app default). Inline mode: see below | same |

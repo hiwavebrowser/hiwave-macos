@@ -14,6 +14,7 @@
 //! `@font-face` set it was built with (`FrameCommit::web_fonts`, E56) is
 //! installed on the window thread before it is drawn.
 
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -26,6 +27,7 @@ use tokio::sync::oneshot;
 use url::Url;
 
 use crate::nav_cancel::NavCanceller;
+use crate::page_health::{PageFailure, Progress};
 use crate::page_protocol::adopt;
 #[cfg(test)]
 use crate::page_protocol::{coalesce, runs_mid_load};
@@ -89,33 +91,58 @@ struct Boot {
 /// thread: a caller that is the window must not wait out page work.
 pub struct ContentThread {
     cmd: CmdSender,
-    events: Receiver<PageEvent>,
+    events: RefCell<Receiver<PageEvent>>,
     boot_rx: Mutex<Option<Receiver<Result<Boot, String>>>>,
     boot: Mutex<Option<Result<Boot, String>>>,
     nav_seq: Arc<AtomicU64>,
     join: Mutex<Option<JoinHandle<()>>>,
-    exited: Arc<AtomicBool>,
+    /// The running thread's state; a new one after [`Self::restart`].
+    state: RefCell<Arc<ThreadState>>,
+    /// What a replacement thread's engine is built from.
+    builder: EngineBuilder,
     stack_bytes: usize,
     /// CH3.A8: the page's accessibility generation (the endpoint moves it).
     accessibility_generation: Arc<AtomicU64>,
+}
+
+/// What the window reads about the thread without asking it.
+#[derive(Default)]
+struct ThreadState {
+    exited: AtomicBool,
+    /// It ended in a panic.
+    crashed: AtomicBool,
+    progress: Arc<Progress>,
+}
+
+/// One started thread: its ends of the channels.
+struct Started {
+    tx: Sender<PageCmd>,
+    wake: Arc<tokio::sync::Notify>,
+    events: Receiver<PageEvent>,
+    boot: Receiver<Result<Boot, String>>,
+    join: JoinHandle<()>,
+    state: Arc<ThreadState>,
 }
 
 /// The window's end of the page's command channel. Every command also
 /// wakes the content thread, which otherwise sleeps until its page's next
 /// timer (up to 50 ms) before it looks at the channel again (CH3.A9: the
 /// RustKit chrome's Cmd+T waited out that sleep).
+///
+/// Every clone sends to the thread that runs now: [`ContentThread::restart`]
+/// puts the new thread's channel in.
 #[derive(Clone)]
 struct CmdSender {
-    tx: Sender<PageCmd>,
-    wake: Arc<tokio::sync::Notify>,
+    to: Arc<Mutex<(Sender<PageCmd>, Arc<tokio::sync::Notify>)>>,
 }
 
 impl CmdSender {
     fn send(&self, cmd: PageCmd) -> Result<(), mpsc::SendError<PageCmd>> {
-        let sent = self.tx.send(cmd);
+        let to = self.to.lock().unwrap_or_else(|e| e.into_inner());
+        let sent = to.0.send(cmd);
         // A permit is kept when the thread is not waiting yet, so a
         // command sent during a turn still ends the sleep after it.
-        self.wake.notify_one();
+        to.1.notify_one();
         sent
     }
 }
@@ -164,17 +191,6 @@ impl ContentThread {
         bounds: Bounds,
         stack_bytes: usize,
     ) -> Result<Self, ContentThreadError> {
-        let (cmd_tx, cmd_rx) = mpsc::channel();
-        let cmd_wake = Arc::new(tokio::sync::Notify::new());
-        let cmd_wake_for_thread = Arc::clone(&cmd_wake);
-        let (ev_tx, ev_rx) = mpsc::channel();
-        let (boot_tx, boot_rx) = mpsc::channel();
-        let nav_seq = Arc::new(AtomicU64::new(0));
-        let nav_for_thread = Arc::clone(&nav_seq);
-        let exited = Arc::new(AtomicBool::new(false));
-        let exited_for_thread = Arc::clone(&exited);
-        let accessibility_generation = Arc::new(AtomicU64::new(1));
-        let generation_for_thread = Arc::clone(&accessibility_generation);
         // pthread on Linux accepts a 1-byte request and the thread then
         // aborts the process. Refuse anything under the usual minimum
         // before spawn, and still surface a real spawn error.
@@ -183,6 +199,40 @@ impl ContentThread {
                 "stack of {stack_bytes} bytes is below the 16 KiB minimum"
             )));
         }
+        let nav_seq = Arc::new(AtomicU64::new(0));
+        let accessibility_generation = Arc::new(AtomicU64::new(1));
+        let started = Self::start(&builder, bounds, stack_bytes, &nav_seq, &accessibility_generation)?;
+        Ok(Self {
+            cmd: CmdSender { to: Arc::new(Mutex::new((started.tx, started.wake))) },
+            events: RefCell::new(started.events),
+            boot_rx: Mutex::new(Some(started.boot)),
+            boot: Mutex::new(None),
+            nav_seq,
+            join: Mutex::new(Some(started.join)),
+            state: RefCell::new(started.state),
+            builder,
+            stack_bytes,
+            accessibility_generation,
+        })
+    }
+
+    fn start(
+        builder: &EngineBuilder,
+        bounds: Bounds,
+        stack_bytes: usize,
+        nav_seq: &Arc<AtomicU64>,
+        accessibility_generation: &Arc<AtomicU64>,
+    ) -> Result<Started, ContentThreadError> {
+        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let cmd_wake = Arc::new(tokio::sync::Notify::new());
+        let cmd_wake_for_thread = Arc::clone(&cmd_wake);
+        let (ev_tx, ev_rx) = mpsc::channel();
+        let (boot_tx, boot_rx) = mpsc::channel();
+        let nav_for_thread = Arc::clone(nav_seq);
+        let generation_for_thread = Arc::clone(accessibility_generation);
+        let state = Arc::new(ThreadState::default());
+        let state_for_thread = Arc::clone(&state);
+        let builder = builder.clone();
         #[cfg(test)]
         let idle_wait = crate::page_protocol::IDLE_WAIT.get();
         let join = std::thread::Builder::new()
@@ -193,7 +243,9 @@ impl ContentThread {
                 crate::page_protocol::IDLE_WAIT.set(idle_wait);
                 // Half the stack is the native-recursion budget (JSON, parser, proxy chains).
                 rustkit_js::set_thread_native_stack_budget(Some(stack_bytes / 2));
-                let built = (|| -> Result<(), String> {
+                let progress = Arc::clone(&state_for_thread.progress);
+                progress.moved();
+                let built = || -> Result<(), String> {
                     let mut engine = builder
                         .build_page(nav_for_thread)
                         .map_err(|e| e.to_string())?;
@@ -210,6 +262,7 @@ impl ContentThread {
                     let mut endpoint = adopt(engine, view, cmd_rx, ev_tx);
                     endpoint.set_settle_keys(true);
                     endpoint.set_wake_window(true);
+                    endpoint.set_progress(Arc::clone(&progress));
                     endpoint.enable_dialogs();
                     endpoint.set_command_wake(cmd_wake_for_thread);
                     endpoint.set_accessibility_generation(generation_for_thread);
@@ -221,30 +274,64 @@ impl ContentThread {
                         view,
                         thread: std::thread::current().id(),
                     }));
+                    let (parked, unparked) = (Arc::clone(&progress), Arc::clone(&progress));
                     let runtime = tokio::runtime::Builder::new_current_thread()
                         .enable_all()
+                        .on_thread_park(move || parked.idle(true))
+                        .on_thread_unpark(move || unparked.idle(false))
                         .build()
                         .map_err(|e| e.to_string())?;
                     runtime.block_on(endpoint.run());
                     Ok(())
-                })();
-                if let Err(error) = built {
-                    let _ = boot_tx.send(Err(error));
+                };
+                // A panic in page code ends this page, not the browser: the
+                // window sees `crashed` and starts the view's next thread.
+                match std::panic::catch_unwind(std::panic::AssertUnwindSafe(built)) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        let _ = boot_tx.send(Err(error));
+                    }
+                    Err(payload) => {
+                        // Its drop may panic too; the thread must still report.
+                        std::mem::forget(payload);
+                        tracing::error!("The page thread panicked");
+                        state_for_thread.crashed.store(true, Ordering::Release);
+                    }
                 }
-                exited_for_thread.store(true, Ordering::Release);
+                state_for_thread.exited.store(true, Ordering::Release);
+                crate::script_net::poke_live_turn();
             })
             .map_err(|e| ContentThreadError::Spawn(e.to_string()))?;
-        Ok(Self {
-            cmd: CmdSender { tx: cmd_tx, wake: cmd_wake },
-            events: ev_rx,
-            boot_rx: Mutex::new(Some(boot_rx)),
-            boot: Mutex::new(None),
-            nav_seq,
-            join: Mutex::new(Some(join)),
-            exited,
-            stack_bytes,
-            accessibility_generation,
-        })
+        Ok(Started { tx: cmd_tx, wake: cmd_wake, events: ev_rx, boot: boot_rx, join, state })
+    }
+
+    /// Why this page will not answer any more, if so: its thread panicked,
+    /// or has been busy in one piece of work for longer than any script
+    /// budget allows ([`crate::page_health::hang_limit`]).
+    pub fn failure(&self) -> Option<PageFailure> {
+        let state = self.state.borrow();
+        if state.crashed.load(Ordering::Acquire) {
+            return Some(PageFailure::Crashed);
+        }
+        let running = !state.exited.load(Ordering::Acquire);
+        (running && state.progress.stuck_for() >= crate::page_health::hang_limit()).then_some(PageFailure::Hung)
+    }
+
+    /// Give this view a new thread with an empty page, in place of one that
+    /// has failed. A thread cannot be killed: a hung one is told to stop and
+    /// left behind, and ends if it ever comes back. Navigation ids go on, so
+    /// what the old page had queued is stale.
+    pub fn restart(&self, bounds: Bounds) -> Result<(), ContentThreadError> {
+        self.shutdown();
+        let started = Self::start(&self.builder, bounds, self.stack_bytes, &self.nav_seq, &self.accessibility_generation)?;
+        *self.cmd.to.lock().unwrap_or_else(|e| e.into_inner()) = (started.tx, started.wake);
+        *self.events.borrow_mut() = started.events;
+        *self.boot.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.boot_rx.lock().unwrap_or_else(|e| e.into_inner()) = Some(started.boot);
+        *self.join.lock().unwrap_or_else(|e| e.into_inner()) = Some(started.join);
+        *self.state.borrow_mut() = started.state;
+        self.accessibility_generation.fetch_add(1, Ordering::AcqRel);
+        Ok(())
     }
 
     pub fn stack_bytes(&self) -> usize {
@@ -252,7 +339,7 @@ impl ContentThread {
     }
 
     pub fn exited(&self) -> bool {
-        self.exited.load(Ordering::Acquire)
+        self.state.borrow().exited.load(Ordering::Acquire)
     }
 
     /// The thread the page was constructed on, once that construction has
@@ -330,7 +417,8 @@ impl ContentThread {
 
     pub fn poll(&self) -> Vec<PageEvent> {
         let mut out = Vec::new();
-        while let Ok(event) = self.events.try_recv() {
+        let events = self.events.borrow();
+        while let Ok(event) = events.try_recv() {
             out.push(event);
         }
         out
@@ -931,6 +1019,59 @@ mod tests {
         assert!(ran.contains("undefined"), "the cancelled eval ran anyway: {ran}");
     }
 
+    /// The window asks right after it starts a thread, before that thread has run.
+    #[test]
+    fn a_thread_that_has_not_run_yet_has_not_failed() {
+        for _ in 0..5 {
+            let page = page();
+            assert_eq!(page.failure(), None, "just started");
+            page.restart(Bounds::new(0, 0, 300, 200)).expect("restart");
+            assert_eq!(page.failure(), None, "just restarted");
+        }
+    }
+
+    #[test]
+    fn a_page_that_panics_is_replaced_and_its_view_loads_again() {
+        let page = page();
+        let mut loaded = page.load_html("<p>x</p>");
+        assert!(wait_recv(&mut loaded, Duration::from_secs(10)).unwrap().is_ok());
+        let old_nav = page.last_nav_id();
+        assert_eq!(page.failure(), None);
+        page.enqueue(PageCmd::Panic);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while page.failure().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(page.failure(), Some(PageFailure::Crashed));
+        page.restart(Bounds::new(0, 0, 300, 200)).expect("restart");
+        assert_eq!(page.failure(), None);
+        let mut loaded = page.load_html("<title>back</title>");
+        assert!(wait_recv(&mut loaded, Duration::from_secs(10)).unwrap().is_ok());
+        assert!(page.last_nav_id() > old_nav, "navigation ids go on: the old page's are stale");
+        let mut title = page.eval("document.title + innerWidth");
+        let title = wait_recv(&mut title, Duration::from_secs(5)).expect("an answer").expect("eval");
+        assert!(title.contains("back300"), "{title}");
+    }
+
+    #[test]
+    fn a_page_stuck_in_native_code_is_seen_and_can_be_left_behind() {
+        let page = page();
+        let mut loaded = page.load_html("<p>x</p>");
+        assert!(wait_recv(&mut loaded, Duration::from_secs(10)).unwrap().is_ok());
+        let stuck = || page.state.borrow().progress.stuck_for();
+        std::thread::sleep(Duration::from_millis(1_000));
+        assert!(stuck() < Duration::from_millis(500), "an idle page is not stuck: {:?}", stuck());
+        page.enqueue(PageCmd::Block(4_000));
+        std::thread::sleep(Duration::from_millis(1_500));
+        assert!(stuck() >= Duration::from_millis(1_000), "{:?}", stuck());
+        let asked = Instant::now();
+        page.restart(Bounds::new(0, 0, 300, 200)).expect("restart");
+        let _ = page.load_html("<p>new</p>");
+        let mut answer = page.eval("6 * 7");
+        assert!(wait_recv(&mut answer, Duration::from_secs(10)).expect("an answer").expect("eval").contains("42"));
+        assert!(asked.elapsed() < Duration::from_millis(2_400), "the new page did not wait for the old one");
+    }
+
     #[test]
     fn a_page_thread_panic_holding_the_inspector_lock_does_not_blank_the_panel() {
         // T6 R1 condition 2: the page thread panics while it holds the
@@ -1278,7 +1419,7 @@ mod tests {
     /// A local server answering every request with `head` and an empty body.
     fn serve_empty(head: &'static str) -> u16 {
         use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
             for stream in listener.incoming().take(8) {
@@ -2599,7 +2740,7 @@ mod tests {
         handler: impl Fn(&str, &AtomicBool) -> (u16, &'static str, Vec<u8>) + Send + Sync + 'static,
     ) -> (u16, Arc<AtomicBool>, Arc<Mutex<Vec<String>>>) {
         use std::io::{Read, Write};
-        use std::net::TcpListener;
+        use crate::test_server::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let release = Arc::new(AtomicBool::new(false));
@@ -3149,7 +3290,7 @@ mod tests {
         // aborted task drops its connection, so the server reads EOF within
         // the T7a C4 bound (about 1 s) of the navigation.
         use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let hang_seen = Arc::new(AtomicBool::new(false));
         let closed: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
