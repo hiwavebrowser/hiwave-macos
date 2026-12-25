@@ -419,3 +419,31 @@ fn jobs_do_not_run_inside_a_job() {
         assert_eq!(vm.output(), ["1", "2", "3"]);
     });
 }
+
+/// A job that waits cannot be put in the queue again: a debug build refuses it, wherever in the queue it is.
+#[test]
+#[cfg(debug_assertions)]
+fn a_job_waits_only_once() {
+    for (queued, again) in
+        [(&[0][..], &[0][..]), (&[0, 1], &[0]), (&[0, 1], &[1]), (&[0, 1, 2], &[1]), (&[0, 1], &[2, 0])]
+    {
+        let twice = move |refused: bool| {
+            rustkit_js::spawn_script_thread("jobs", move || {
+                let vm = realm(0);
+                let cx = vm.scope();
+                let jobs = [(); 4].map(|()| cx.object_with(cx.null(), sg_vm::Class::Ordinary, 5).unwrap());
+                queued.iter().for_each(|&i| cx.enqueue(jobs[i], jobs[i]));
+                if refused {
+                    again.windows(2).for_each(|two| cx.set_slot(jobs[two[0]], 0, jobs[two[1]]));
+                    cx.enqueue(jobs[again[0]], jobs[again[again.len() - 1]]);
+                } else {
+                    cx.enqueue(jobs[3], jobs[3]);
+                }
+            })
+            .expect("thread")
+            .join()
+            .is_err()
+        };
+        assert_eq!((twice(false), twice(true)), (false, true), "{queued:?} {again:?}");
+    }
+}

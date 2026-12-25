@@ -131,8 +131,13 @@ impl<S: Store> Vm<S> {
 
 impl<S: Store> Scope<'_, S> {
     /// Puts jobs at the end of the queue: `first`, those that follow it by their slot 0, and `last`. It takes the same
-    /// time for one and for a million, and neither allocates nor fails.
+    /// time for one and for a million, and neither allocates nor fails. None of them may wait in the queue already: the
+    /// list would lose what comes after it. A debug build looks at each.
     pub fn enqueue(&self, first: Local, last: Local) {
+        debug_assert!(
+            self.is_new_list(first, last),
+            "a job that waits already, or a list that does not end with its last"
+        );
         let registers = self.store().registers();
         let end = registers[intrinsic::LAST_JOB].get();
         if end.is_undefined() {
@@ -141,6 +146,24 @@ impl<S: Store> Scope<'_, S> {
             self.store().set_slot(end, NEXT, self.peek(first));
         }
         registers[intrinsic::LAST_JOB].set(self.peek(last));
+    }
+
+    /// Whether the jobs from `first` on end with `last` and none of them is in the queue. From one that is, the way leads
+    /// to the queue's last.
+    fn is_new_list(&self, first: Local, last: Local) -> bool {
+        let (store, end) = (self.store(), self.store().registers()[intrinsic::LAST_JOB].get());
+        let same = |a: S::V, b: S::V| a.bits() == b.bits();
+        let mut job = self.peek(first);
+        loop {
+            if !end.is_undefined() && same(job, end) {
+                return false;
+            }
+            let next = store.slot(job, NEXT);
+            if next.is_undefined() {
+                return same(job, self.peek(last));
+            }
+            job = next;
+        }
     }
 
     /// Goes on with a suspended function, for the job that waited for it.
