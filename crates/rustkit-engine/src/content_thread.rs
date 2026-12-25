@@ -1616,6 +1616,47 @@ mod tests {
         }
     }
 
+    /// The time is simulated: the page's record is made older than the hang limit, again and again while it waits.
+    #[test]
+    fn a_page_that_waits_past_the_hang_limit_for_a_document_is_not_hung_and_stops() {
+        let past = crate::page_health::hang_limit() + Duration::from_secs(10);
+        let (port, release, seen) = serve(|path, release| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while path == "/slow" && !release.load(Ordering::Acquire) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            (200, "text/html", b"<p id=t>shown</p>".to_vec())
+        });
+        let page = page();
+        let first = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        wait_complete(&page, first);
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/slow")).unwrap());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !seen.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == "/slow") {
+            assert!(Instant::now() < end, "the document was never asked for");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..20 {
+            page.state.borrow().progress.age(past);
+            // The page notes that it moves each time it looks for the answer.
+            std::thread::sleep(Duration::from_millis(50));
+            assert_eq!(page.failure(), None);
+        }
+        page.state.borrow().progress.age(past);
+        page.stop();
+        let events = events_for(&page, nav_id, Duration::from_secs(3));
+        assert_eq!(failed_count(&events), 1, "{events:?}");
+        let mut text = page.eval("document.getElementById('t').textContent");
+        assert!(wait_recv(&mut text, Duration::from_secs(5)).expect("an answer").expect("eval").contains("shown"));
+
+        // The same record does mean hung for a page that is busy.
+        page.enqueue(PageCmd::Block(2_000));
+        std::thread::sleep(Duration::from_millis(500));
+        page.state.borrow().progress.age(past);
+        assert_eq!(page.failure(), Some(PageFailure::Hung));
+        release.store(true, Ordering::Release);
+    }
+
     #[test]
     fn a_failed_navigation_is_reported_failed_once() {
         // #730 follow-up (e): an empty error response failed in the engine
