@@ -1,6 +1,6 @@
 //! Classical backtracking execution engine
 
-use crate::api::Match;
+use crate::api::{Match, Stopped};
 use crate::bytesearch;
 use crate::cursor;
 use crate::cursor::{Backward, Direction, Forward};
@@ -10,6 +10,8 @@ use crate::insn::StartPredicate;
 use crate::insn::{CompiledRegex, Insn, LoopFields};
 use crate::matchers;
 use crate::matchers::CharProperties;
+#[cfg(feature = "utf16")]
+use crate::position::IndexPosition;
 use crate::position::PositionType;
 use crate::scm;
 use crate::scm::SingleCharMatcher;
@@ -19,52 +21,115 @@ use crate::util::DebugCheckIndex;
 use alloc::vec::Vec;
 use core::ops::Range;
 
+/// What to put back when an attempt fails.
+/// HIWAVE PATCH (regex-memory): 16 bytes with an `IndexPosition` (upstream: 40). Indices of instructions are 32 bits, a
+/// loop is named by its number, and the way out of a greedy loop and the state before it are one entry.
 #[derive(Clone, Debug)]
-enum BacktrackInsn<Input: InputIndexer> {
+enum BacktrackInsn<Position: PositionType> {
     /// Nothing more to backtrack.
-    /// This "backstops" our stack.
+    /// This "backstops" our stack, and the part of it a lookaround uses.
     Exhausted,
 
     /// Restore the IP and position.
-    SetPosition { ip: IP, pos: Input::Position },
+    SetPosition { ip: u32, pos: Position },
 
     SetLoopData {
         id: LoopID,
-        data: LoopData<Input::Position>,
+        data: LoopData<Position>,
     },
 
     SetCaptureGroup {
         id: CaptureGroupID,
-        data: GroupData<Input::Position>,
+        data: GroupData<Position>,
+    },
+
+    /// Leave a greedy loop at `pos` instead of the turn that began there. `data` is its state before that turn.
+    ExitGreedyLoop {
+        id: LoopID,
+        pos: Position,
+        data: LoopData<Position>,
     },
 
     EnterNonGreedyLoop {
-        // The IP of the loop.
-        // This is guaranteed to point to an EnterLoopInsn.
-        ip: IP,
+        id: LoopID,
         // The input position of the loop before entering it.
         // This is used to set up backtracking that restores this position.
-        orig_pos: Input::Position,
-        data: LoopData<Input::Position>,
+        orig_pos: Position,
+        data: LoopData<Position>,
     },
 
     GreedyLoop1Char {
-        continuation: IP,
-        min: Input::Position,
-        max: Input::Position,
+        continuation: u32,
+        min: Position,
+        max: Position,
     },
 
     NonGreedyLoop1Char {
-        continuation: IP,
-        min: Input::Position,
-        max: Input::Position,
+        continuation: u32,
+        min: Position,
+        max: Position,
     },
 }
+
+#[cfg(feature = "utf16")]
+const _: () = assert!(core::mem::size_of::<BacktrackInsn<IndexPosition<'static>>>() == 16);
 
 #[derive(Debug, Default)]
 struct State<Position: PositionType> {
     loops: Vec<LoopData<Position>>,
     groups: Vec<GroupData<Position>>,
+}
+
+/// HIWAVE PATCH (regex-memory): what a match works in, kept from one to the next so that a short one allocates
+/// nothing. After a match it holds the captures.
+#[cfg(feature = "utf16")]
+#[derive(Debug)]
+pub struct Memory {
+    bts: Vec<BacktrackInsn<IndexPosition<'static>>>,
+    s: State<IndexPosition<'static>>,
+    limit: usize,
+}
+
+#[cfg(feature = "utf16")]
+impl Default for Memory {
+    fn default() -> Self {
+        Self::with_limit(Self::LIMIT)
+    }
+}
+
+#[cfg(feature = "utf16")]
+impl Memory {
+    /// The most bytes the way back of one match takes.
+    pub const LIMIT: usize = 512 << 20;
+    /// What is kept for the next match.
+    const KEPT: usize = 1 << 20;
+
+    /// A match that needs more than `limit` bytes to remember its way back ends with `Stopped::OutOfMemory`.
+    pub fn with_limit(limit: usize) -> Self {
+        Self {
+            bts: Vec::new(),
+            s: State { loops: Vec::new(), groups: Vec::new() },
+            limit,
+        }
+    }
+
+    /// The limit of the next match.
+    pub fn set_limit(&mut self, limit: usize) {
+        self.limit = limit;
+    }
+
+    /// The bytes it holds now.
+    pub fn held(&self) -> usize {
+        self.bts.capacity() * core::mem::size_of::<BacktrackInsn<IndexPosition<'static>>>()
+            + self.s.loops.capacity() * core::mem::size_of::<LoopData<IndexPosition<'static>>>()
+            + self.s.groups.capacity() * core::mem::size_of::<GroupData<IndexPosition<'static>>>()
+    }
+
+    /// The captures of the last match, if it was one: the first group first, None for a group that took no part.
+    pub fn captures(&self) -> impl ExactSizeIterator<Item = Option<Range<usize>>> + '_ {
+        let start = IndexPosition::new(0);
+        self.s.groups.iter().map(move |group| group.as_range().map(|r| r.start - start..r.end - start))
+    }
 }
 
 /// HIWAVE PATCH (regex-steps): steps between two calls of the caller's `poll`. A step is a backtrack or a
@@ -86,13 +151,15 @@ impl core::fmt::Debug for Poll<'_> {
 #[derive(Debug)]
 pub(crate) struct MatchAttempter<'a, Input: InputIndexer> {
     re: &'a CompiledRegex,
-    bts: Vec<BacktrackInsn<Input>>,
+    bts: Vec<BacktrackInsn<Input::Position>>,
     s: State<Input::Position>,
     /// HIWAVE PATCH (regex-steps): steps left before the next poll.
     steps: usize,
     poll: Option<Poll<'a>>,
-    /// The poll said to end: every attempt from here on fails at once, and that is not "no match".
-    interrupted: bool,
+    /// Why the match ended early: every attempt from here on fails at once, and that is not "no match".
+    stopped: Option<Stopped>,
+    /// HIWAVE PATCH (regex-memory): the most entries `bts` may hold; None in upstream's entry points.
+    limit: Option<usize>,
 }
 
 impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
@@ -101,12 +168,13 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
             re,
             bts: vec![BacktrackInsn::Exhausted],
             s: State {
-                loops: vec![LoopData::new(entry); re.loops as usize],
+                loops: vec![LoopData::new(entry); re.loops.len()],
                 groups: vec![GroupData::new(); re.groups as usize],
             },
             steps: usize::MAX,
             poll: None,
-            interrupted: false,
+            stopped: None,
+            limit: None,
         }
     }
 
@@ -125,24 +193,54 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
     #[inline(never)]
     fn poll_now(&mut self) -> bool {
         match self.poll {
-            _ if self.interrupted => return false,
+            _ if self.stopped.is_some() => return false,
             #[cfg(feature = "utf16")]
             Some(Poll(poll)) => {
                 self.steps = POLL_EVERY;
-                self.interrupted = poll();
-                if self.interrupted {
-                    // The next step asks again, and is told the same.
-                    self.steps = 0;
+                if poll() {
+                    self.stop(Stopped::Interrupted);
                 }
             }
             _ => self.steps = usize::MAX,
         }
-        !self.interrupted
+        self.stopped.is_none()
     }
 
+    #[cfg(feature = "utf16")]
+    fn stop(&mut self, why: Stopped) {
+        self.stopped = Some(why);
+        // The next step asks, and is told so.
+        self.steps = 0;
+    }
+
+    /// HIWAVE PATCH (regex-memory): without room the entry is dropped and the match has stopped; what it finds until
+    /// its next step does not count.
     #[inline(always)]
-    fn push_backtrack(&mut self, bt: BacktrackInsn<Input>) {
-        self.bts.push(bt)
+    fn push_backtrack(&mut self, bt: BacktrackInsn<Input::Position>) {
+        if self.bts.len() < self.bts.capacity() || self.grow() {
+            self.bts.push(bt)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self) -> bool {
+        let len = self.bts.len();
+        let more = len.max(32);
+        match self.limit {
+            None => self.bts.reserve(more),
+            #[cfg(feature = "utf16")]
+            Some(limit) => {
+                let more = more.min(limit.saturating_sub(len));
+                if more == 0 || self.bts.try_reserve_exact(more).is_err() {
+                    self.stop(Stopped::OutOfMemory);
+                    return false;
+                }
+            }
+            #[cfg(not(feature = "utf16"))]
+            Some(_) => return false,
+        }
+        true
     }
 
     #[inline(always)]
@@ -156,28 +254,20 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         }
     }
 
-    fn prepare_to_enter_loop(
-        bts: &mut Vec<BacktrackInsn<Input>>,
-        pos: Input::Position,
-        loop_fields: &LoopFields,
-        loop_data: &mut LoopData<Input::Position>,
-    ) {
-        bts.push(BacktrackInsn::SetLoopData {
-            id: loop_fields.loop_id,
-            data: *loop_data,
-        });
-        loop_data.iters += 1;
-        loop_data.entry = pos;
-    }
-
     fn run_loop(
         &mut self,
         loop_fields: &'a LoopFields,
         pos: Input::Position,
         ip: IP,
     ) -> Option<IP> {
-        let loop_data = &mut self.s.loops[loop_fields.loop_id as usize];
+        let id = loop_fields.loop_id;
+        let loop_data = self.s.loops[id as usize];
         let iteration = loop_data.iters;
+        // The state in the next turn. There is one only below `max_iters`, so the count fits.
+        let next = LoopData {
+            iters: iteration.wrapping_add(1),
+            entry: pos,
+        };
 
         let do_taken = iteration < loop_fields.max_iters;
         let do_not_taken = iteration >= loop_fields.min_iters;
@@ -204,28 +294,33 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
             }
             (true, false) => {
                 // Only entering is viable.
-                MatchAttempter::prepare_to_enter_loop(&mut self.bts, pos, loop_fields, loop_data);
+                self.push_backtrack(BacktrackInsn::SetLoopData { id, data: loop_data });
+                self.s.loops[id as usize] = next;
                 Some(loop_taken_ip)
             }
             (true, true) if !loop_fields.greedy => {
                 // Both arms are viable; backtrack into the loop.
-                let orig_pos = loop_data.entry;
-                loop_data.entry = pos;
-                self.bts.push(BacktrackInsn::EnterNonGreedyLoop {
-                    ip,
-                    orig_pos,
-                    data: *loop_data,
+                let data = LoopData {
+                    iters: iteration,
+                    entry: pos,
+                };
+                self.push_backtrack(BacktrackInsn::EnterNonGreedyLoop {
+                    id,
+                    orig_pos: loop_data.entry,
+                    data,
                 });
+                self.s.loops[id as usize] = data;
                 Some(loop_not_taken_ip)
             }
             (true, true) => {
                 debug_assert!(loop_fields.greedy, "Should be greedy");
                 // Both arms are viable; backtrack out of the loop.
-                self.bts.push(BacktrackInsn::SetPosition {
-                    ip: loop_not_taken_ip,
+                self.push_backtrack(BacktrackInsn::ExitGreedyLoop {
+                    id,
                     pos,
+                    data: loop_data,
                 });
-                MatchAttempter::prepare_to_enter_loop(&mut self.bts, pos, loop_fields, loop_data);
+                self.s.loops[id as usize] = next;
                 Some(loop_taken_ip)
             }
         }
@@ -494,22 +589,23 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         // Oh no where is the continuation? It's one past the loop body, which is one
         // past the loop. Strap in!
         let continuation = ip + 2;
+        let continuation32 = continuation as u32;
         if min_pos != max_pos {
             // Backtracking is possible.
             let bti = if greedy {
                 BacktrackInsn::GreedyLoop1Char {
-                    continuation,
+                    continuation: continuation32,
                     min: min_pos,
                     max: max_pos,
                 }
             } else {
                 BacktrackInsn::NonGreedyLoop1Char {
-                    continuation,
+                    continuation: continuation32,
                     min: min_pos,
                     max: max_pos,
                 }
             };
-            self.bts.push(bti);
+            self.push_backtrack(bti);
         }
 
         // Start at the max (min) if greedy (nongreedy).
@@ -538,16 +634,17 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         // Temporarily defeat backtracking.
         let saved_groups = self.s.groups.iat(range.clone()).to_vec();
 
-        // Start with an "empty" backtrack stack.
-        // TODO: consider using a stack-allocated array.
-        let mut saved_bts = vec![BacktrackInsn::Exhausted];
-        core::mem::swap(&mut self.bts, &mut saved_bts);
+        // Start with an "empty" backtrack stack: a part of the same one, above its own backstop.
+        // HIWAVE PATCH (regex-memory): upstream took a new one each time.
+        let base = self.bts.len();
+        self.push_backtrack(BacktrackInsn::Exhausted);
+        if self.stopped.is_some() {
+            return false;
+        }
 
         // Enter into the lookaround's instruction stream.
         let matched = self.try_at_pos(*input, ip, pos, Dir::new()).is_some();
-
-        // Put back our bts.
-        core::mem::swap(&mut self.bts, &mut saved_bts);
+        self.bts.truncate(base);
 
         // If we are a positive lookahead that successfully matched, retain the
         // capture groups (but we need to set up backtracking). Otherwise restore
@@ -564,7 +661,17 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
             self.s.groups.splice(range, saved_groups);
         }
         // HIWAVE PATCH (regex-steps): an ended match is not a failed one, which `negate` would turn into a success.
-        matched != negate && !self.interrupted
+        matched != negate && self.stopped.is_none()
+    }
+
+    /// The loop with this number, and where it begins.
+    #[inline(always)]
+    fn loop_fields(re: &CompiledRegex, id: LoopID) -> (IP, &LoopFields) {
+        let ip = *re.loops.iat(id as usize) as IP;
+        match re.insns.iat(ip) {
+            Insn::EnterLoop(fields) => (ip, fields),
+            _ => rs_unreachable!("a loop begins at its EnterLoop"),
+        }
     }
 
     /// Attempt to backtrack.
@@ -591,7 +698,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                     ip: saved_ip,
                     pos: saved_pos,
                 } => {
-                    *ip = *saved_ip;
+                    *ip = *saved_ip as IP;
                     *pos = *saved_pos;
                     self.pop_backtrack();
                     return true;
@@ -600,38 +707,38 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                     *self.s.loops.mat(*id as usize) = *data;
                     self.pop_backtrack();
                 }
+                BacktrackInsn::ExitGreedyLoop {
+                    id,
+                    pos: exit_pos,
+                    data,
+                } => {
+                    *self.s.loops.mat(*id as usize) = *data;
+                    *pos = *exit_pos;
+                    *ip = Self::loop_fields(self.re, *id).1.exit as IP;
+                    self.pop_backtrack();
+                    return true;
+                }
                 BacktrackInsn::SetCaptureGroup { id, data } => {
                     *self.s.groups.mat(*id as usize) = *data;
                     self.pop_backtrack();
                 }
 
-                &mut BacktrackInsn::EnterNonGreedyLoop {
-                    ip: loop_ip,
-                    orig_pos,
-                    data,
-                } => {
-                    *ip = loop_ip + 1;
+                &mut BacktrackInsn::EnterNonGreedyLoop { id, orig_pos, data } => {
+                    *ip = Self::loop_fields(self.re, id).0 + 1;
                     *pos = data.entry;
-                    let loop_fields = match &self.re.insns.iat(loop_ip) {
-                        Insn::EnterLoop(loop_fields) => loop_fields,
-                        _ => rs_unreachable!("EnterNonGreedyLoop must point at a loop instruction"),
-                    };
-                    let loop_data = self.s.loops.mat(loop_fields.loop_id as usize);
                     // Need to restore the position should we backtrack out of the loop (#131).
+                    // This is the state before the turn too, so nothing else is needed to undo it.
                     *bt = BacktrackInsn::SetLoopData {
-                        id: loop_fields.loop_id,
+                        id,
                         data: LoopData {
                             entry: orig_pos,
                             ..data
                         },
                     };
-                    *loop_data = data;
-                    MatchAttempter::prepare_to_enter_loop(
-                        &mut self.bts,
-                        *pos,
-                        loop_fields,
-                        loop_data,
-                    );
+                    *self.s.loops.mat(id as usize) = LoopData {
+                        iters: data.iters.wrapping_add(1),
+                        entry: *pos,
+                    };
                     return true;
                 }
 
@@ -663,7 +770,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                     } else {
                         rs_unreachable!("Should always be able to advance since min != max")
                     }
-                    *ip = *continuation;
+                    *ip = *continuation as IP;
                     return true;
                 }
 
@@ -694,7 +801,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                     } else {
                         rs_unreachable!("Should always be able to advance since min != max")
                     }
-                    *ip = *continuation;
+                    *ip = *continuation as IP;
                     return true;
                 }
             }
@@ -709,10 +816,12 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         mut pos: Input::Position,
         dir: Dir,
     ) -> Option<Input::Position> {
+        // The backstop of this attempt; below it is what a lookaround was entered with.
         debug_assert!(
-            self.bts.len() == 1,
-            "Should be only initial exhausted backtrack insn"
+            matches!(self.bts.last(), Some(BacktrackInsn::Exhausted)),
+            "Should have only the exhausted backtrack insn"
         );
+        let base = self.bts.len();
         // TODO: we are inconsistent about passing Input by reference or value.
         let input = &inp;
         let re = self.re;
@@ -878,11 +987,9 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                     }
 
                     &Insn::BeginCaptureGroup(cg_idx) => {
+                        let data = *self.s.groups.iat(cg_idx as usize);
+                        self.push_backtrack(BacktrackInsn::SetCaptureGroup { id: cg_idx, data });
                         let cg = self.s.groups.mat(cg_idx as usize);
-                        self.bts.push(BacktrackInsn::SetCaptureGroup {
-                            id: cg_idx,
-                            data: *cg,
-                        });
                         if Dir::FORWARD {
                             cg.start = Some(pos);
                             debug_assert!(
@@ -918,25 +1025,30 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                     }
 
                     &Insn::ResetCaptureGroup(cg_idx) => {
+                        let data = *self.s.groups.iat(cg_idx as usize);
+                        self.push_backtrack(BacktrackInsn::SetCaptureGroup { id: cg_idx, data });
                         let cg = self.s.groups.mat(cg_idx as usize);
-                        self.bts.push(BacktrackInsn::SetCaptureGroup {
-                            id: cg_idx,
-                            data: *cg,
-                        });
                         cg.reset();
                         next_or_bt!(true)
                     }
 
-                    &Insn::BackRef {
-                        group: cg_idx,
-                        icase,
-                    } => {
-                        let cg = self.s.groups.mat(cg_idx as usize);
+                    insn @ (Insn::BackRef { .. } | Insn::BackRefAny { .. }) => {
+                        let (range, icase) = match insn {
+                            &Insn::BackRef { group, icase } => {
+                                (self.s.groups.iat(group as usize).as_range(), icase)
+                            }
+                            // HIWAVE PATCH (regex-duplicate-names)
+                            Insn::BackRefAny { groups, icase } => (
+                                groups.iter().find_map(|&group| self.s.groups.iat(group as usize).as_range()),
+                                *icase,
+                            ),
+                            _ => rs_unreachable!("matched above"),
+                        };
                         // Backreferences to a capture group that did not match always succeed (ES5
                         // 15.10.2.9).
                         // Note we may be in the capture group we are examining, e.g. /(abc\1)/.
                         let matched;
-                        if let Some(orig_range) = cg.as_range() {
+                        if let Some(orig_range) = range {
                             // HIWAVE PATCH (regex-steps)
                             let len = orig_range.end - orig_range.start;
                             if len >= UNITS_PER_STEP && !self.step(len / UNITS_PER_STEP) {
@@ -999,7 +1111,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
 
                     &Insn::Alt { secondary } => {
                         self.push_backtrack(BacktrackInsn::SetPosition {
-                            ip: secondary as IP,
+                            ip: secondary,
                             pos,
                         });
                         next_or_bt!(true);
@@ -1054,7 +1166,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
 
                     Insn::Goal => {
                         // Keep all but the initial give-up bts.
-                        self.bts.truncate(1);
+                        self.bts.truncate(base);
                         return Some(pos);
                     }
 
@@ -1068,14 +1180,14 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
             // A break 'backtrack will jump here.
             // HIWAVE PATCH (regex-steps): every failed attempt passes here too, so each start position is a step.
             if !self.step(1) {
-                self.bts.truncate(1);
+                self.bts.truncate(base);
                 return None;
             }
             if self.try_backtrack(input, &mut ip, &mut pos, dir) {
                 continue 'nextinsn;
             } else {
                 // We have exhausted the backtracking stack.
-                debug_assert!(self.bts.len() == 1, "Should have exhausted backtrack stack");
+                debug_assert!(self.bts.len() == base, "Should have exhausted backtrack stack");
                 return None;
             }
         }
@@ -1101,27 +1213,65 @@ impl<'r, Input: InputIndexer> BacktrackExecutor<'r, Input> {
     pub(crate) fn new(input: Input, matcher: MatchAttempter<'r, Input>) -> Self {
         Self { input, matcher }
     }
+}
 
-    /// HIWAVE PATCH (regex-steps): the first match from code unit `start` on, or the one exactly there when
-    /// `sticky`. Every few thousand steps `poll` is asked whether to end; `Err` when it said so.
-    pub(crate) fn find_polled(
+#[cfg(feature = "utf16")]
+impl<'r, Input: InputIndexer<Position = IndexPosition<'static>>> BacktrackExecutor<'r, Input> {
+    /// HIWAVE PATCH (regex-steps, regex-memory): the first match from element `start` of the input on, or the one
+    /// exactly there when `sticky`. Every few thousand steps `poll` is asked whether to end. The captures stay in
+    /// `memory`.
+    pub(crate) fn find_in(
         input: Input,
         re: &'r CompiledRegex,
         start: usize,
         sticky: bool,
+        memory: &mut Memory,
         poll: &'r dyn Fn() -> bool,
-    ) -> Result<Option<Match>, crate::api::Interrupted> {
-        let mut matcher = MatchAttempter::new(re, input.left_end());
-        matcher.steps = POLL_EVERY;
-        matcher.poll = Some(Poll(poll));
-        let mut this = Self { input, matcher };
-        let found = if sticky {
-            this.match_at(start)
-        } else {
-            exec::MatchProducer::initial_position(&this, start)
-                .and_then(|pos| exec::MatchProducer::next_match(&mut this, pos, &mut None))
+    ) -> Result<Option<Range<usize>>, Stopped> {
+        let Some(mut pos) = input.try_move_right(input.left_end(), start) else {
+            return Ok(None);
         };
-        if this.matcher.interrupted { Err(crate::api::Interrupted) } else { Ok(found) }
+        let mut matcher = MatchAttempter {
+            re,
+            bts: core::mem::take(&mut memory.bts),
+            s: State {
+                loops: core::mem::take(&mut memory.s.loops),
+                groups: core::mem::take(&mut memory.s.groups),
+            },
+            steps: POLL_EVERY,
+            poll: Some(Poll(poll)),
+            stopped: None,
+            limit: Some(memory.limit / core::mem::size_of::<BacktrackInsn<Input::Position>>()),
+        };
+        matcher.bts.clear();
+        matcher.push_backtrack(BacktrackInsn::Exhausted);
+        matcher.s.loops.clear();
+        matcher.s.loops.resize(re.loops.len(), LoopData::new(pos));
+        matcher.s.groups.clear();
+        matcher.s.groups.resize(re.groups as usize, GroupData::new());
+        let once = sticky || matches!(re.start_pred, StartPredicate::StartAnchored);
+        let found = loop {
+            if matcher.stopped.is_some() {
+                break None;
+            }
+            if let Some(end) = matcher.try_at_pos(input, 0, pos, Forward::new()) {
+                break Some(input.pos_to_offset(pos)..input.pos_to_offset(end));
+            }
+            match input.next_right_pos(pos) {
+                Some(next) if !once => pos = next,
+                _ => break None,
+            }
+        };
+        let stopped = matcher.stopped;
+        memory.bts = matcher.bts;
+        memory.s = matcher.s;
+        if memory.held() > Memory::KEPT {
+            memory.bts = Vec::new();
+        }
+        match stopped {
+            Some(why) => Err(why),
+            None => Ok(found),
+        }
     }
 }
 
@@ -1175,17 +1325,6 @@ impl<Input: InputIndexer> BacktrackExecutor<'_, Input> {
         }
     }
 
-    /// HIWAVE PATCH (regex-sticky): a match that starts exactly at code unit `offset`, or None.
-    /// One attempt at that position and no search: what a sticky (`y`) regex asks for. A failed
-    /// sticky match used to search the rest of the string and then reject what it found.
-    #[cfg(feature = "utf16")]
-    pub(crate) fn match_at(&mut self, offset: usize) -> Option<Match> {
-        let inp = self.input;
-        let pos = inp.try_move_right(inp.left_end(), offset)?;
-        let end = self.matcher.try_at_pos(inp, 0, pos, Forward::new())?;
-        Some(self.successful_match(pos, end))
-    }
-
     /// \return the next match, searching the remaining bytes using the given
     /// prefix searcher to quickly find the first potential match location.
     fn next_match_with_prefix_search<PrefixSearch: bytesearch::ByteSearcher>(
@@ -1210,10 +1349,6 @@ impl<Input: InputIndexer> BacktrackExecutor<'_, Input> {
                     *next_start = inp.next_right_pos(end);
                 }
                 return Some(self.successful_match(pos, end));
-            }
-            // HIWAVE PATCH (regex-steps): not a failure to match here.
-            if self.matcher.interrupted {
-                return None;
             }
             // Didn't find it at this position, try the next one.
             pos = inp.next_right_pos(pos)?;

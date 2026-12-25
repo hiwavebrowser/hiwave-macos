@@ -133,9 +133,29 @@ impl fmt::Display for Flags {
 /// string.
 pub type Range = core::ops::Range<usize>;
 
-/// HIWAVE PATCH (regex-steps): `Regex::find_polled` was told to end before it knew the answer.
+/// HIWAVE PATCH (regex-steps, regex-memory): why a match ended before it knew the answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Interrupted;
+pub enum Stopped {
+    /// `poll` said so.
+    Interrupted,
+    /// Its way back needs more than the limit, or there is no memory.
+    OutOfMemory,
+}
+
+#[cfg(feature = "utf16")]
+pub use crate::classicalbacktrack::Memory;
+
+/// HIWAVE PATCH (regex-one-byte): what `Regex::find_in` reads, in place.
+#[cfg(feature = "utf16")]
+#[derive(Debug, Clone, Copy)]
+pub enum Text<'t> {
+    /// Characters below U+0100, one byte each. The answer is the same as for `Units` of the same text.
+    OneByte(&'t [u8]),
+    /// UTF-16, every code unit a character: a regex without `u` or `v`.
+    Units(&'t [u16]),
+    /// UTF-16, a surrogate pair one character: a regex with `u` or `v`.
+    CodePoints(&'t [u16]),
+}
 
 /// An iterator type which yields `Match`es found in a string.
 pub type Matches<'r, 't> = exec::Matches<backends::DefaultExecutor<'r, 't>>;
@@ -537,51 +557,57 @@ impl Regex {
         )
     }
 
-    /// HIWAVE PATCH (regex-sticky): the match that starts exactly at index `start` of `text`
-    /// (UTF-16, surrogate pairs decoded when the regex is unicode), or None. Tries that one
-    /// position only, as a sticky (`y`) regex requires; `find_from_utf16` would search on.
+    /// HIWAVE PATCH (regex-memory, regex-one-byte, regex-steps, regex-sticky): the extent of the first match in `text`
+    /// from index `start` on, or of the one that starts exactly there when `sticky`; the captures are in `memory`,
+    /// which any regex can use again. `poll` is called every few thousand steps, and the match ends with
+    /// `Err(Stopped::Interrupted)` once it returns true.
     #[cfg(feature = "utf16")]
-    pub fn find_at_utf16(&self, text: &[u16], start: usize) -> Option<Match> {
-        let input = Utf16Input::new(text, self.cr.flags.unicode);
-        super::classicalbacktrack::BacktrackExecutor::new(
-            input,
-            MatchAttempter::new(&self.cr, input.left_end()),
-        )
-        .match_at(start)
+    pub fn find_in(
+        &self,
+        text: Text<'_>,
+        start: usize,
+        sticky: bool,
+        memory: &mut Memory,
+        poll: &dyn Fn() -> bool,
+    ) -> Result<Option<Range>, Stopped> {
+        use super::classicalbacktrack::BacktrackExecutor;
+        let unicode = self.cr.flags.unicode;
+        let length = match text {
+            Text::OneByte(text) => text.len(),
+            Text::Units(text) | Text::CodePoints(text) => text.len(),
+        };
+        if length > crate::position::MAX_LENGTH {
+            return Err(Stopped::OutOfMemory);
+        }
+        match text {
+            Text::OneByte(text) => {
+                BacktrackExecutor::find_in(Ucs2Input::new(text, unicode), &self.cr, start, sticky, memory, poll)
+            }
+            Text::Units(text) => {
+                BacktrackExecutor::find_in(Ucs2Input::new(text, unicode), &self.cr, start, sticky, memory, poll)
+            }
+            Text::CodePoints(text) => {
+                BacktrackExecutor::find_in(Utf16Input::new(text, unicode), &self.cr, start, sticky, memory, poll)
+            }
+        }
     }
 
-    /// HIWAVE PATCH (regex-sticky): `find_at_utf16` for UCS-2 input (every code unit is one
-    /// character).
-    #[cfg(feature = "utf16")]
-    pub fn find_at_ucs2(&self, text: &[u16], start: usize) -> Option<Match> {
-        let input = Ucs2Input::new(text, self.cr.flags.unicode);
-        super::classicalbacktrack::BacktrackExecutor::new(
-            input,
-            MatchAttempter::new(&self.cr, input.left_end()),
-        )
-        .match_at(start)
-    }
-
-    /// HIWAVE PATCH (regex-steps): the first match in `text` from index `start` on, or the one that starts exactly
-    /// there when `sticky`. `code_points` decodes surrogate pairs (`find_from_utf16`); without it every code unit is a
-    /// character (`find_from_ucs2`). `poll` is called every few thousand steps, and the match ends with
-    /// `Err(Interrupted)` once it returns true.
+    /// `find_in` with the match and its captures as one value.
     #[cfg(feature = "utf16")]
     pub fn find_polled(
         &self,
-        text: &[u16],
+        text: Text<'_>,
         start: usize,
         sticky: bool,
-        code_points: bool,
+        memory: &mut Memory,
         poll: &dyn Fn() -> bool,
-    ) -> Result<Option<Match>, Interrupted> {
-        use super::classicalbacktrack::BacktrackExecutor;
-        let unicode = self.cr.flags.unicode;
-        if code_points {
-            BacktrackExecutor::find_polled(Utf16Input::new(text, unicode), &self.cr, start, sticky, poll)
-        } else {
-            BacktrackExecutor::find_polled(Ucs2Input::new(text, unicode), &self.cr, start, sticky, poll)
-        }
+    ) -> Result<Option<Match>, Stopped> {
+        let range = self.find_in(text, start, sticky, memory, poll)?;
+        Ok(range.map(|range| Match {
+            range,
+            captures: memory.captures().collect(),
+            group_names: self.cr.group_names.clone(),
+        }))
     }
 
     /// Replaces the first match of the regex in `text` with the replacement string.

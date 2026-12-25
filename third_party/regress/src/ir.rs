@@ -87,6 +87,9 @@ pub enum Node {
     /// are emitted through alternations of backreferences.
     BackRef { group: u32, icase: bool },
 
+    /// HIWAVE PATCH (regex-duplicate-names): a backreference to the one of these groups that took part in the match.
+    BackRefAny { groups: Box<[u32]>, icase: bool },
+
     /// A bracket.
     Bracket(BracketContents),
 
@@ -246,6 +249,10 @@ impl Node {
                 unicode_icase,
             },
             &Node::BackRef { group, icase } => Node::BackRef { group, icase },
+            Node::BackRefAny { groups, icase } => Node::BackRefAny {
+                groups: groups.clone(),
+                icase: *icase,
+            },
             Node::Bracket(bc) => Node::Bracket(bc.clone()),
             // Do not reverse into lookarounds, they already have the right sense.
             Node::LookaroundAssertion {
@@ -323,6 +330,7 @@ where
             | Node::StringSet { .. }
             | Node::WordBoundary { .. }
             | Node::BackRef { .. }
+            | Node::BackRefAny { .. }
             | Node::Bracket { .. }
             | Node::MatchAny
             | Node::MatchAnyExceptLineTerminator
@@ -397,6 +405,7 @@ where
             | Node::Anchor { .. }
             | Node::WordBoundary { .. }
             | Node::BackRef { .. }
+            | Node::BackRefAny { .. }
             | Node::Bracket { .. } => {}
             Node::Cat(nodes) => {
                 nodes.iter_mut().for_each(|node| self.process(node));
@@ -573,6 +582,9 @@ fn display_node(node: &Node, depth: usize, f: &mut fmt::Formatter) -> fmt::Resul
         }
         &Node::BackRef { group, .. } => {
             writeln!(f, "BackRef {:?} ", group)?;
+        }
+        Node::BackRefAny { groups, .. } => {
+            writeln!(f, "BackRefAny {:?} ", groups)?;
         }
         Node::Bracket(contents) => {
             writeln!(f, "Bracket {:?}", contents)?;

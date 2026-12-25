@@ -105,7 +105,11 @@ impl Emitter {
     // Emit a sequence of code points, lowering to literal bytes (UTF-8).
     #[cfg(not(feature = "utf16"))]
     fn emit_code_point_sequence(&mut self, cps: &[u32], icase: bool) {
-        let pieces = lower_code_point_sequence(cps, icase, self.result.flags.unicode);
+        let mut pieces = lower_code_point_sequence(cps, icase, self.result.flags.unicode);
+        // HIWAVE PATCH (regex-class-sets): a lookbehind reads from right to left.
+        if self.in_lookbehind {
+            pieces.reverse();
+        }
         for piece in pieces {
             self.emit_node(&Node::from(piece));
         }
@@ -115,7 +119,12 @@ impl Emitter {
     #[cfg(feature = "utf16")]
     fn emit_code_point_sequence(&mut self, cps: &[u32], icase: bool) {
         let unicode = self.result.flags.unicode;
-        for &cp in cps {
+        // HIWAVE PATCH (regex-class-sets): a lookbehind reads from right to left.
+        let mut cps = cps.to_vec();
+        if self.in_lookbehind {
+            cps.reverse();
+        }
+        for cp in cps {
             let chars = unicode::expand_code_point(cp, icase, unicode);
             let node = match chars.len() {
                 0 => panic!("Char should always unfold to at least itself"),
@@ -319,16 +328,19 @@ impl Emitter {
                     } => {
                         let loop_id = self.next_loop_id;
                         self.next_loop_id += 1;
+                        // HIWAVE PATCH (regex-memory): a turn is counted in 32 bits, and no text has more
+                        // characters than that.
+                        let turns = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
                         let loop_insn = self.emit_insn_offset(Insn::EnterLoop(LoopFields {
                             loop_id,
-                            min_iters: quant.min,
-                            // If the loop is unbounded, just emit usize::MAX,
+                            min_iters: turns(quant.min),
+                            // If the loop is unbounded, just emit the largest number,
                             // as we cannot match more characters than that.
-                            max_iters: quant.max.unwrap_or(usize::MAX),
+                            max_iters: quant.max.map_or(u32::MAX, turns),
                             greedy: quant.greedy,
                             exit: 0,
                         }));
-                        self.result.loops += 1;
+                        self.result.loops.push(loop_insn);
                         // Emit a sequence of ResetCaptureGroup for any contained groups.
                         for gid in enclosed_groups.start..enclosed_groups.end {
                             self.emit_insn(Insn::ResetCaptureGroup(gid))
@@ -403,6 +415,11 @@ impl Emitter {
                         })
                     }
 
+                    Node::BackRefAny { groups, icase } => self.emit_insn(Insn::BackRefAny {
+                        groups: groups.iter().map(|group| group - 1).collect(),
+                        icase: *icase,
+                    }),
+
                     Node::ByteSet(bytes) => self.emit_byte_set_insn(bytes),
 
                     Node::CharSet(chars) => {
@@ -449,7 +466,7 @@ pub fn emit(n: &ir::Regex) -> CompiledRegex {
         result: CompiledRegex {
             insns: Vec::new(),
             brackets: Vec::new(),
-            loops: 0,
+            loops: Vec::new(),
             groups: 0,
             group_names: Box::new([]),
             flags: n.flags,

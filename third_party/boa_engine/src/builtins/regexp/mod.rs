@@ -27,7 +27,7 @@ use crate::{
 use boa_gc::{Finalize, Trace};
 use boa_macros::{js_str, utf16};
 use boa_parser::lexer::regex::RegExpFlags;
-use regress::{Flags, Regex};
+use regress::{Flags, Regex, Stopped, Text};
 use std::{cell::RefCell, rc::Rc};
 use thin_vec::ThinVec;
 use std::str::FromStr;
@@ -1731,15 +1731,24 @@ impl RegExp {
         code_points: bool,
         context: &Context,
     ) -> JsResult<Option<regress::Match>> {
-        let stop = std::cell::RefCell::new(None);
+        let stop = RefCell::new(None);
         let poll = || {
             crate::vm::stats::count_regexp_poll();
             *stop.borrow_mut() = context.check_interrupt_uncounted().err();
             stop.borrow().is_some()
         };
-        match matcher.find_polled(units, start, sticky, code_points, &poll) {
+        let text = if code_points { Text::CodePoints(units) } else { Text::Units(units) };
+        let mut memory = context.regexp_memory.take();
+        memory.set_limit(context.runtime_limits().regexp_memory());
+        let found = matcher.find_polled(text, start, sticky, &mut memory, &poll);
+        context.regexp_memory.set(memory);
+        match found {
             Ok(found) => Ok(found),
-            Err(regress::Interrupted) => Err(stop.take().expect("the poll that ended the match kept its error")),
+            Err(Stopped::Interrupted) => Err(stop.take().expect("the poll that ended the match kept its error")),
+            // HIWAVE PATCH (regex-memory): as Chrome 148.
+            Err(Stopped::OutOfMemory) => {
+                Err(JsNativeError::range().with_message("Maximum call stack size exceeded").into())
+            }
         }
     }
 

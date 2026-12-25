@@ -29,9 +29,7 @@ started later: a failing sticky match was linear in the rest of the string, and
 `RegExp.prototype[Symbol.split]` (whose splitter is sticky and is tried at every position) was
 quadratic in the distance between separators.
 
-**What.** `src/api.rs`: `Regex::find_at_utf16` and `Regex::find_at_ucs2` (`utf16` feature) return
-the match that starts exactly at the given code-unit index, or None.
-`src/classicalbacktrack.rs`: `BacktrackExecutor::match_at`, one `try_at_pos` at that position.
+**What.** `Regex::find_in` and `Regex::find_polled` (below) take `sticky`: one `try_at_pos` at the given index.
 Lookbehind still sees the text before the position (the input is the whole string). Marked
 `HIWAVE PATCH (regex-sticky)`.
 
@@ -48,29 +46,57 @@ end it.
 **What.** `src/classicalbacktrack.rs`: `MatchAttempter` counts steps down and calls the caller's `poll` when 4,096 have
 passed. A step is a backtrack (every failed start position is one) or a loop turn; 32 characters of a single-character
 run or of a backreference are also one, whether or not the run reaches its minimum. No clock is read. When `poll` returns true every attempt fails at once and
-`interrupted` is set, which a negative lookaround must not turn into a success. `src/api.rs`: `Regex::find_polled` is
-`find_from_utf16`, `find_from_ucs2`, `find_at_utf16` or `find_at_ucs2` with a `poll`, and returns `Err(Interrupted)`
-apart from "no match". The older entry points never poll. One single-character run is not cut short: it is linear in
+`stopped` is set, which a negative lookaround must not turn into a success. `src/api.rs`: `Regex::find_in` and
+`Regex::find_polled` take the `poll` and return `Err(Stopped::Interrupted)` apart from "no match". Upstream's entry
+points never poll. One single-character run is not cut short: it is linear in
 the input. Marked `HIWAVE PATCH (regex-steps)`.
 
 **Tests.** `crates/rustkit-js/tests/regex_steps.rs`.
 
-## Patch: an escape's digits have no sign (`digits-without-sign`)
+## Patch: a match remembers its way back in less memory, up to a limit (`regex-memory`)
 
-**Why.** `/\u+041/u` matched an `A`: `from_str_radix` takes a leading `+`. And when a high surrogate's escape was
-followed by a `\u` that is no low surrogate, the pattern went on behind that `\u`: `/\uD83D\u0041/` looked for `0041`.
+**Why.** `/^(?:a|b)*$/` is an ordinary pattern, and a long text must neither fail before Chrome does nor take memory
+without end. Upstream spends 120 bytes on each turn of that loop and allocates anew for every match and lookaround.
 
-**What.** `src/parse.rs`: `hex_value` checks the digits; the position to go back to is taken before the `\u`; a wrong `\u` is an error with `v` too. Marked
-`HIWAVE PATCH (digits-without-sign)`; the whole of it is in `third_party/boa_engine/patches/digits-without-sign.md`.
+**What.** `src/position.rs`: an `IndexPosition` is four bytes (so is its `Option`), and a text has at most `MAX_LENGTH`
+units. `src/classicalbacktrack.rs`: an entry is 16 bytes instead of 40; leaving a greedy loop and restoring its state
+is one entry (`ExitGreedyLoop`); loop turns are counted in 32 bits (`src/types.rs`, `src/insn.rs`, `src/emit.rs`), and
+`CompiledRegex::loops` holds where each loop begins. A turn of the loop above takes 32 bytes, one with a capture 64.
+`Memory` is what a match works in, reused by the next; above 1 MiB it is given back. A match that needs more than its
+limit ends with `Err(Stopped::OutOfMemory)`, which Boa throws as Chrome 148 does (`RangeError: Maximum call stack size
+exceeded`). A lookaround uses a part of the same stack. `src/api.rs`: `Regex::find_in` with a `Memory` and
+`Regex::find_polled`, which returns the match as one value; `find_at_utf16` and `find_at_ucs2`, which nothing uses now, are gone.
 
-**Tests.** `crates/rustkit-js/tests/digits_without_sign.rs`.
+**Tests.** `crates/rustkit-js/tests/regex_memory.rs`, with small limits.
 
-## Patch: a pattern without `u` is code units (`code-units`)
+## Patch: a text of one-byte characters is read in place (`regex-one-byte`)
 
-**Why.** `/\uD83D\uDE00/` never matched the character it is written for: the two escapes were joined to one code point
-though the text is matched by code units. And `/\u{2}/` matched U+0002 where it means two `u`.
+**What.** `src/indexing.rs`: `Ucs2Input` over `u8` as well as `u16` (`CodeUnit`). `src/api.rs`: `Text` says which of the
+three a text is. Boa still hands over two-byte units.
 
-**What.** `src/parse.rs`: `try_escape_unicode_sequence` joins a pair and reads `\u{...}` only with `u` or `v` and in a
-group's name. Marked `HIWAVE PATCH (code-units)`.
+**Tests.** `a_text_of_one_byte_characters_is_read_in_place` in `crates/rustkit-js/tests/regex_memory.rs`.
 
-**Tests.** `crates/rustkit-js/tests/digits_without_sign.rs`.
+## Patches: what a pattern means, as Chrome 148 answers
+
+All of these are pinned by `crates/rustkit-js/tests/regex_chrome148.rs`: expressions and Chrome's recorded answers in
+`regex_chrome148.txt`. The rules are ECMA-262's.
+
+- **`regex-case`** (`src/unicode.rs`): without `u`, a character whose upper case is several characters, or is ASCII when
+  the character is not, has no other case (`/\u1fb3/i`, `/\u017f/i`); a class takes in the characters with the same upper
+  case, where upstream folded as with `u`.
+- **`regex-class-sets`** (`src/parse.rs`, `src/emit.rs`): with `v`, `&&` and `--` work on single characters and strings
+  alike and, with `i`, without case; an operand keeps its value whatever comes first; `\q{}` strings are tried longest
+  first, and right to left in a lookbehind; a negated class of strings is an error; `\W`, `\P{}` and the like are
+  inverted after the characters of the same case are added.
+  Two things are Chrome's and not the specification's, both with `i`: a `\q{}` string of one character is folded and
+  matches only that (`[\q{S}]` matches `s` alone), and `\p{ASCII}` has no other cases (U+212A is not in it).
+- **`regex-unicode-sets`** (`src/parse.rs`): `v` has everything `u` has.
+- **`regex-escapes`** (`src/parse.rs`): `\u{...}` is an escape only with `u` or `v`, `\u` takes four digits and no sign,
+  a `\u` after an escaped lead surrogate need not be its trail, and without either flag two escapes of a pair are two
+  characters (also `crates/rustkit-js/tests/digits_without_sign.rs`). Look-ahead is a clone of the input, so
+  `boa_parser` passes an iterator that clones cheaply.
+- **`regex-names`** (`src/parse.rs`): a group name may hold characters beyond U+FFFF without `u`.
+- **`regex-duplicate-names`** (`Node::BackRefAny`, `Insn::BackRefAny`): `\k<name>` with several groups of that name
+  refers to the one that took part; upstream tried each, and one that took no part always matches.
+- **`regex-surrogates`** (`src/indexing.rs`): with `u`, a back reference does not end inside a surrogate pair.
+- **`regex-syntax`** (`src/parse.rs`): `\b` and `\B` take no quantifier, and `{n,m}` counts to 2^31 - 1.

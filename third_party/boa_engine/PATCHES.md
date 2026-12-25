@@ -86,6 +86,7 @@ on a stale index or a `## Patch` section here.
 - [regex-input-copy](patches/regex-input-copy.md): native string loops cost what the string is long, and the turn budget stops them (`regex-input-copy`, `string-search`, `native-loop-interrupt`)
 - [regex-literal-cache](patches/regex-literal-cache.md): a regex literal compiles once per code block (`regex-literal-cache`)
 - [regex-match-fast](patches/regex-match-fast.md): a global match runs the matcher in one loop; a substring reuses the kept input copy (`regex-match-fast`, `regex-input-slice`)
+- [regex-memory](patches/regex-memory.md): a match that needs too much memory throws, as in Chrome (`regex-memory`)
 - [regex-steps](patches/regex-steps.md): a regular expression reads the interrupt word as it matches (`regex-steps`)
 - [regex-sticky](patches/regex-sticky.md): a sticky regex tries one position (`regex-sticky`)
 - [regexp-legacy-statics](patches/regexp-legacy-statics.md): the legacy RegExp statics (`regexp-legacy-statics`)
