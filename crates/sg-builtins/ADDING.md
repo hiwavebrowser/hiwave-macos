@@ -1,0 +1,55 @@
+# Adding a part of the library
+
+A part of the library has one file in `src/`, named after it. These parts are not built yet and have their files
+already: `bigint`, `date`, `global` (the functions of the global object), `json`, `map`, `number`, `promise`,
+`reflect`, `regexp`, `set`, `string`. Each has an `install` that marks the standard names that are missing, so that
+a program which reads one stops instead of being told the name does not exist.
+
+## What a part touches
+
+- its file in `src/`;
+- its file of the same name in `crates/sg-engine/tests/sg_against_boa/`: its lists of programs, and `MUST_STOP`,
+  the programs that stop while the part is not built. A program leaves `MUST_STOP` when the part answers it and
+  goes into a recorded list;
+- its recorded answers, `crates/sg-engine/tests/chrome148/LIST.txt`;
+- in `src/lib.rs` one thing only: the `#[allow(dead_code)]` on its register's line in `kept` comes off when the
+  part uses the register. Its `mod` line, its `install` call and its two registers are there already.
+
+Everything else has no file yet: `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry`, `Proxy`, `Iterator` and
+its helpers, `ArrayBuffer`, `DataView`, the typed arrays, `Atomics`, `Intl`, `Temporal`, the disposable stacks,
+`WebAssembly`, `console`. Their globals are marked as not built by `GLOBALS` in `src/lib.rs`. A part among them
+starts by asking for its file, its `mod` and `install` lines and its registers.
+
+## The order of work
+
+1. **Programs first.** Write the programs that show the behaviour, as lists in the part's file under
+   `crates/sg-engine/tests/sg_against_boa/`. A program prints with `print`; one program, one realm.
+2. **Record Chrome's answers.** `tools/sg/oracle/record.py LIST` runs the list in Chrome for Testing 148.0.7778.216
+   and writes `crates/sg-engine/tests/chrome148/LIST.txt`. The expected text is always Chrome's: never the
+   specification read alone, another engine, or what this engine prints today.
+3. **Commit the list while it is red**, then the code that makes it green.
+4. **Show that the list can fail.** Break the new code in one place and see the count of programs that differ; say
+   so in the pull request.
+
+## The rules
+
+- **Never a wrong answer.** A program gets Chrome's answer or it stops as unsupported (`Halt::Unsupported`). Where a
+  method needs something that is not built, it stops; it does not answer without it.
+- **A missing name stays a marker.** `lacking("name")` in a list of members, or `absent(...)`, until the method is
+  there. Code may pass over such a marker only where the answer is provably the same as with the real property;
+  otherwise the program stops. Programs that must stop are in the part's `MUST_STOP`.
+- **Names in V8's order.** A program can list an object's names, so members are given in the order Chrome has them.
+- **Error messages** are Chrome's text: pages read them. Where Chrome's message quotes the program's source text,
+  which this engine does not keep, the list asks only what kind of error it is.
+- **Roots.** A native function takes its arguments as `Local`s and roots what it makes in the `Scope` it is handed.
+  `Scope::store` is for passes that only read.
+- **Cost.** A loop over program data calls `cx.charge` so that a long one can be stopped.
+- No `unsafe`, no new dependency, and nothing outside what a part touches (above). A new method on the store, a
+  new class of object or a new instruction is asked for, not added.
+- **Our own code.** Chrome is the source of right answers, not of code: a part is written from the measured
+  behaviour and the specification. Adapting a piece of another project is asked for first, and comes with its
+  licence notice and its entry in the project's list of such pieces, in the same pull request.
+
+## What runs the tests
+
+`cargo test -p sg-engine --test sg_against_boa` runs every list; `cargo test -p sg-builtins` the crate's own tests.

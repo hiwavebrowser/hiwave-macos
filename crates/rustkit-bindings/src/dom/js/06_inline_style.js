@@ -96,6 +96,7 @@
         'transform-origin transform-style transition transition-delay transition-duration ' +
         'transition-property transition-timing-function user-select').split(' ');
     for (cssAt = 0; cssAt < cssAliasList.length; cssAt++) CSS_ALIASES['-webkit-' + cssAliasList[cssAt]] = cssAliasList[cssAt];
+    // The names are those in Blink `core/css/css_properties.json5`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
     cssAliasList = ('-epub-caption-side caption-side -epub-text-combine -webkit-text-combine -epub-text-emphasis ' +
         'text-emphasis -epub-text-emphasis-color text-emphasis-color -epub-text-emphasis-style ' +
         'text-emphasis-style -epub-text-orientation -webkit-text-orientation -epub-text-transform ' +

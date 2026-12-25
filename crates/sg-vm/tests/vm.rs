@@ -204,3 +204,16 @@ fn a_symbols_number_and_description_outlive_every_collection() {
     r[6].set(store.new_symbol(&r[2]).unwrap());
     assert_eq!(store.symbol_key(r[6].get()), Key::Symbol(3));
 }
+
+/// A store keeps an object's class as its number and answers through `Class::from_u8`: every class is at its own
+/// number in `Class::ALL`, and the number after the last is none.
+#[test]
+fn every_class_comes_back_from_its_number() {
+    use sg_vm::Class;
+    for (i, class) in Class::ALL.iter().copied().enumerate() {
+        assert_eq!(class as usize, i, "{class:?} is out of its place in Class::ALL");
+        assert_eq!(Class::from_u8(class as u8), Some(class));
+    }
+    assert_eq!(Class::from_u8(Class::ALL.len() as u8), None);
+    assert_eq!(Class::from_u8(u8::MAX), None);
+}

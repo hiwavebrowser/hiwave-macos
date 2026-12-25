@@ -24,7 +24,7 @@ use boa_ast::operations::{
     bound_names, contains, lexically_declared_names, var_declared_names, var_scoped_declarations, ContainsSymbol, VarScopedDeclaration,
 };
 use boa_ast::scope::{FunctionScopes, Scope};
-use boa_ast::statement::iteration::{ForInLoop, ForLoopInitializer, IterableLoopInitializer};
+use boa_ast::statement::iteration::{ForInLoop, ForLoopInitializer, ForOfLoop, IterableLoopInitializer};
 use boa_ast::statement::{Block, ForLoop, LabelledItem, Switch, Try};
 use boa_ast::{Declaration, Expression, Spanned, Statement, StatementList, StatementListItem};
 use boa_interner::{Interner, Sym};
@@ -44,6 +44,8 @@ pub enum CompileError {
     /// One function needs more registers, constants or feedback slots than the format has.
     TooLarge,
 }
+
+mod iteration;
 
 type R<T = ()> = Result<T, CompileError>;
 
@@ -365,7 +367,7 @@ impl<'a> Unit<'a> {
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
             let Body { asm, near, far, try_, retry, uses_this, flags: set, .. } = f;
-            let flags = Flags { this: uses_this, arguments: set.arguments, mapped: set.mapped, new_target: set.new_target, ..flags };
+            let flags = Flags { this: uses_this, arguments: set.arguments, mapped: set.mapped, new_target: set.new_target, rest: set.rest, ..flags };
             chain.truncate(scopes);
             attempt = try_;
             done?;
@@ -1335,9 +1337,14 @@ impl<'a> Body<'a, '_> {
         let (w, target) = (self.temp()?, self.temp()?);
         self.parent_constructor(w)?;
         self.get(i, b.place, target)?;
-        let argc = self.arguments(args)?;
-        let fb = self.asm.feedback()?;
-        self.asm.emit(Op::ConstructAs { d: w, w, argc, fb });
+        if Self::spreads(args) {
+            let list = self.argument_list(args)?;
+            self.asm.emit(Op::ConstructList { d: w, f: w, t: target, list });
+        } else {
+            let argc = self.arguments(args)?;
+            let fb = self.asm.feedback()?;
+            self.asm.emit(Op::ConstructAs { d: w, w, argc, fb });
+        }
         self.bind_this(w)?;
         self.asm.emit(Op::Move { d, a: w });
         self.top = top;
@@ -1442,10 +1449,9 @@ impl<'a> Body<'a, '_> {
         let outer = if split { analysed.split_off(usize::from(scopes.lexical_scope().is_some()) + usize::from(scopes.parameters_scope().is_some())) } else { Vec::new() };
         let mut param_names = Vec::new();
         for (i, p) in params.as_ref().iter().enumerate() {
-            if p.is_rest_param() {
-                return unsupported("rest parameter");
-            }
             let Binding::Identifier(id) = p.variable().binding() else { return unsupported("destructuring") };
+            // The frame starts with the rest of the arguments, as an array, in this parameter's register.
+            self.flags.rest |= p.is_rest_param();
             // Where a parameter has a default value, each one holds nothing until its turn comes, as a `let` does: a
             // default, or a function made in one, that asks for a later parameter finds that out when it runs.
             param_names.push(if split {
@@ -1706,7 +1712,7 @@ impl<'a> Body<'a, '_> {
             }
             Statement::Try(t) => self.labelled(labels, |f| f.try_statement(t)),
             Statement::ForInLoop(s) => self.for_in(labels, s),
-            Statement::ForOfLoop(_) => unsupported("for-of"),
+            Statement::ForOfLoop(s) => self.for_of(labels, s),
             Statement::With(_) => unsupported("with"),
         };
         self.top = top;
@@ -1735,106 +1741,6 @@ impl<'a> Body<'a, '_> {
         self.asm.jump(Op::Loop { to: 0 }, top);
         self.asm.bind(end);
         Ok(())
-    }
-
-    fn for_loop(&mut self, labels: Vec<Sym>, s: &ForLoop) -> R {
-        let mut fresh = None;
-        let mut scoped = false;
-        match s.init() {
-            None => {}
-            Some(ForLoopInitializer::Expression(e)) => self.effect(e)?,
-            Some(ForLoopInitializer::Var(v)) => self.variables(v.0.as_ref(), false)?,
-            Some(ForLoopInitializer::Lexical(l)) => {
-                let d = l.declaration();
-                let kind = if d.is_const() { Kind::Const } else { Kind::Let };
-                self.enter(&[l.scope()], |_, s| s.extend(bound_names(d).into_iter().map(|name| Decl { name, kind, value: None })))?;
-                scoped = true;
-                self.lexical(d)?;
-                // Each turn has its own bindings, which matters only when something captured them.
-                fresh = self.chain.last().and_then(|s| s.env).filter(|_| kind == Kind::Let);
-            }
-        }
-        if let Some(env) = fresh {
-            self.asm.emit(Op::CopyEnv { d: env, a: env });
-        }
-        self.looped(labels, |f, top, end, next| {
-            f.asm.bind(top);
-            if let Some(e) = s.condition() {
-                f.branch(e, end, false)?;
-            }
-            f.statement(s.body())?;
-            f.asm.bind(next);
-            if let Some(env) = fresh {
-                f.asm.emit(Op::CopyEnv { d: env, a: env });
-            }
-            s.final_expr().map_or(Ok(()), |e| f.effect(e))
-        })?;
-        if scoped {
-            self.leave();
-        }
-        Ok(())
-    }
-
-    fn for_in(&mut self, labels: Vec<Sym>, s: &ForInLoop) -> R {
-        use IterableLoopInitializer as Head;
-        // A `let` or `const` in the head is a new variable every turn.
-        let lexical = match s.initializer() {
-            Head::Let(Binding::Identifier(id)) => Some((id.sym(), Kind::Let)),
-            Head::Const(Binding::Identifier(id)) => Some((id.sym(), Kind::Const)),
-            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_)) => None,
-            Head::Var(v) => {
-                let Binding::Identifier(id) = v.binding() else { return unsupported("destructuring") };
-                // `for (var k = v in o)`, which sloppy code may still write.
-                if let Some(init) = v.init() {
-                    let t = self.temp()?;
-                    self.expr_to(init, t)?;
-                    self.initialise(id.sym(), t)?;
-                    self.free(t);
-                }
-                None
-            }
-            Head::Access(_) => return unsupported("class"),
-            Head::Let(_) | Head::Const(_) | Head::Pattern(_) => return unsupported("destructuring"),
-            Head::Using(_) | Head::AwaitUsing(_) => return unsupported("using"),
-        };
-        // The object is read where the head's name exists and holds nothing yet.
-        let state = self.temp()?;
-        let before: Vec<&Scope> = s.target_scope().into_iter().collect();
-        if let Some((name, _)) = lexical {
-            self.enter(&before, |_, d| d.push(Decl { name, kind: Kind::Let, value: None }))?;
-        }
-        let object = self.temp()?;
-        self.expr_to(s.target(), object)?;
-        self.asm.emit(Op::ForInStart { d: state, a: object });
-        self.free(object);
-        if lexical.is_some() {
-            self.leave();
-        }
-        self.looped(labels, |f, top, end, next| {
-            f.asm.bind(top);
-            let key = f.temp()?;
-            f.asm.jump(Op::ForInNext { d: key, a: state, to: 0 }, end);
-            let turn: Vec<&Scope> = s.scope().into_iter().collect();
-            match s.initializer() {
-                Head::Identifier(id) => f.write(id.sym(), key)?,
-                Head::Var(v) => f.write(bound_names(v)[0], key)?,
-                Head::Access(PropertyAccess::Simple(p)) => {
-                    let r = f.reference(p, false, false)?;
-                    f.store(r, key)?;
-                }
-                _ => {}
-            }
-            if let Some((name, kind)) = lexical {
-                f.enter(&turn, |_, d| d.push(Decl { name, kind, value: None }))?;
-                f.initialise(name, key)?;
-            }
-            f.statement(s.body())?;
-            if lexical.is_some() {
-                f.leave();
-            }
-            f.asm.bind(next);
-            Ok(())
-        })
     }
 
     fn switch(&mut self, labels: Vec<Sym>, s: &Switch) -> R {
@@ -2070,11 +1976,17 @@ impl<'a> Body<'a, '_> {
                 self.expr_to(n.constructor(), w)?;
                 // The window's `this`, which the call fills in.
                 self.temp()?;
-                let argc = self.arguments(n.arguments())?;
                 let at = n.call().span().start();
-                self.asm.position(at.line_number(), at.column_number());
-                let fb = self.asm.feedback()?;
-                self.asm.emit(Op::Construct { d, w, argc, fb });
+                if Self::spreads(n.arguments()) {
+                    let list = self.argument_list(n.arguments())?;
+                    self.asm.position(at.line_number(), at.column_number());
+                    self.asm.emit(Op::ConstructList { d, f: w, t: w, list });
+                } else {
+                    let argc = self.arguments(n.arguments())?;
+                    self.asm.position(at.line_number(), at.column_number());
+                    let fb = self.asm.feedback()?;
+                    self.asm.emit(Op::Construct { d, w, argc, fb });
+                }
             }
             Expression::NewTarget(_) => {
                 // The function's own, or that of the function an arrow function is in.
@@ -2422,8 +2334,14 @@ impl<'a> Body<'a, '_> {
                 self.undefined(this);
             }
         }
-        let argc = self.arguments(c.args())?;
         let at = c.span().start();
+        if Self::spreads(c.args()) {
+            let list = self.argument_list(c.args())?;
+            self.asm.position(at.line_number(), at.column_number());
+            self.asm.emit(Op::CallList { d, f: w, this, list });
+            return Ok(());
+        }
+        let argc = self.arguments(c.args())?;
         self.asm.position(at.line_number(), at.column_number());
         let fb = self.asm.feedback()?;
         self.asm.emit(Op::Call { d, w, argc, fb });
@@ -2449,9 +2367,6 @@ impl<'a> Body<'a, '_> {
     /// Evaluates a call's arguments into the registers after its window's `this`, and returns how many.
     fn arguments(&mut self, args: &[Expression]) -> R<u8> {
         for e in args {
-            if matches!(e, Expression::Spread(_)) {
-                return unsupported("spread");
-            }
             let r = self.temp()?;
             self.expr_to(e, r)?;
         }
@@ -2642,13 +2557,7 @@ impl<'a> Body<'a, '_> {
         for element in a.as_ref() {
             match element {
                 None => self.asm.emit(Op::PushHole { o: d }),
-                Some(Expression::Spread(_)) => return unsupported("spread"),
-                Some(e) => {
-                    let top = self.top;
-                    let v = self.expr(e)?;
-                    self.asm.emit(Op::Push { o: d, a: v });
-                    self.top = top;
-                }
+                Some(e) => self.element(e, d)?,
             }
         }
         Ok(())
@@ -2717,7 +2626,12 @@ impl<'a> Body<'a, '_> {
                         _ => Op::DefineElem { o: d, k, a },
                     });
                 }
-                PropertyDefinition::SpreadObject(_) => return unsupported("spread"),
+                PropertyDefinition::SpreadObject(e) => {
+                    let top = self.top;
+                    let a = self.expr(e)?;
+                    self.asm.emit(Op::CopyProps { o: d, a });
+                    self.top = top;
+                }
                 PropertyDefinition::CoverInitializedName(..) => return unsupported("expression"),
             }
             self.top = top;

@@ -249,6 +249,7 @@ pub fn coverage_for(rgb: [u8; 3], undilated: bool) -> u8 {
 /// - `Subpixel`: the same, with the luminance colour at 3/4 instead of 1/2
 ///   ("goes from a gamma of 2.0 for black foreground to a gamma of ~1.4?").
 #[cfg(target_os = "macos")]
+// Adapted from Skia `src/ports/SkTypeface_mac_ct.cpp` and `src/core/SkPaintPriv.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 pub fn coverage_for_behavior(
     rgb: [u8; 3],
     undilated: bool,
@@ -273,6 +274,7 @@ pub fn coverage_for_behavior(
 
 /// The luminance colour Skia uses for a paint that is not a plain colour
 /// (a gradient): `SkPaintPriv::ComputeLuminanceColor`'s 0x7F807F.
+// Adapted from Skia `src/core/SkPaintPriv.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 pub const GRADIENT_TEXT_LUMINANCE: [u8; 3] = [0x7F, 0x80, 0x7F];
 
 fn srgb_to_linear(x: f32) -> f32 {
@@ -296,6 +298,7 @@ fn linear_to_srgb(x: f32) -> f32 {
 /// with contrast 0 (onFilterRec sets it; CoreGraphics dilates for
 /// contrast), sRGB luma (SK_GAMMA_SRGB) and the bucket's canonical colour
 /// `sk_t_scale255<3>(bucket)`.
+// Adapted from Skia `src/core/SkMaskGamma.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 pub fn mask_preblend(coverage: u8) -> Option<[u8; 256]> {
     if coverage == 0 {
         return None;

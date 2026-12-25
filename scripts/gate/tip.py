@@ -149,6 +149,12 @@ def slot_times(now: float) -> list[tuple[float, str]]:
     return sorted((time.mktime(time.strptime(day + hm, "%Y-%m-%d %H:%M")), kind) for day in days for hm, kind in SLOTS.items())
 
 
+def soon(minutes: int, now: float | None = None) -> bool:
+    """A fixed run is due within so many minutes."""
+    now = time.time() if now is None else now
+    return any(0 <= t - now < minutes * 60 for t, _ in slot_times(now))
+
+
 def tip_head() -> str | None:
     """develop's commit on GitHub, None when it cannot be asked."""
     try:
@@ -789,9 +795,12 @@ def main(argv=None) -> int:
     w.add_argument("slot")
     w.add_argument("--by", required=True)
     sub.add_parser("report").add_argument("run_dir")
+    sub.add_parser("soon", help="exit 0 when a fixed run is due within so many minutes").add_argument("minutes", type=int)
     a = ap.parse_args(argv)
     if a.cmd == "poll":
         return poll(a.slot)
+    if a.cmd == "soon":
+        return 0 if soon(a.minutes) else 1
     if a.cmd == "accept":
         return accept(a.number, a.by)
     if a.cmd == "judge":

@@ -47,7 +47,7 @@ on a stale index or a `## Patch` section here.
 - [eval-var-per-call](patches/eval-var-per-call.md): a var declared by one call's direct eval belongs to that call (`eval-var-per-call`)
 - [expression-depth](patches/expression-depth.md): one bound for total expression depth (`expression-depth`)
 - [func-env-alloc](patches/func-env-alloc.md): a function environment holds its eval-added lists only when a direct eval added a slot (`func-env-alloc`)
-- [function-caller](patches/function-caller.md): sloppy `Function.prototype.caller` returns the calling function (`function-caller`)
+- [function-caller](patches/function-caller.md): `caller` and `arguments` of a sloppy function, as Chrome has them (`function-caller`)
 - [gc-buffer-bytes](patches/gc-buffer-bytes.md): an ArrayBuffer's bytes are charged to the collector (`gc-buffer-bytes`)
 - [gc-external-bytes](patches/gc-external-bytes.md): compiled code and source text are charged to the collector (`gc-external-bytes`)
 - [global-lexical-scope-across-scripts](patches/global-lexical-scope-across-scripts.md): global lexical scope across scripts
