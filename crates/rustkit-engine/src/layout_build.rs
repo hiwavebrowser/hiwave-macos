@@ -802,6 +802,7 @@ impl layout_ctx::LayoutCtx {
                 return miss("an inline the kept tree split around a block or a line break");
             }
         }
+        let mut moved_lines = Vec::new();
         let mut numbering = lay.forced_numbering.borrow_mut();
         if let Some(target) = numbering.as_ref().and_then(|numbers| numbers.resize) {
             if plan.roots.as_slice() != [target] {
@@ -846,6 +847,12 @@ impl layout_ctx::LayoutCtx {
                         || kept.style.display == rustkit_css::Display::Contents
                     {
                         return miss("a box changed level");
+                    }
+                    if !self.settle_spliced(&mut fresh, kept) {
+                        return miss("a space at an inline's edge");
+                    }
+                    if edge_spaces::left_or_joined_a_line(kept, &fresh) {
+                        moved_lines.push(*root);
                     }
                     if list_item(kept) != list_item(&fresh) {
                         return miss("a box became or stopped being a list item");
@@ -909,6 +916,9 @@ impl layout_ctx::LayoutCtx {
                     parent_box.children.insert(at, fresh);
                 }
             }
+        }
+        if moved_lines.iter().any(|root| edge_spaces::beside_a_line(&tree, document, *root)) {
+            return miss("a box left or joined a line");
         }
         // Cluster B: the kept boxes' identity selectors under a class, id or child-list write.
         refresh_identities(&mut tree, document, &lay.splice_identity.borrow());
@@ -2353,7 +2363,10 @@ impl Engine {
                     || Engine::empty_block_affects_layout(child, parent_style)
             }
             BoxType::Inline => {
-                Engine::has_content_children(child) || Engine::has_visible_styling(&child.style) || child.only_anchors()
+                Engine::has_content_children(child)
+                    || Engine::has_visible_styling(&child.style)
+                    || edge_spaces::holds_a_space(child)
+                    || child.only_anchors()
             }
             BoxType::Text(_)
             | BoxType::Image { .. }
