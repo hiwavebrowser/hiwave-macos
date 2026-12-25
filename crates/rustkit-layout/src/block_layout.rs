@@ -2043,8 +2043,8 @@ impl LayoutBox {
         for (r, (start, end, width, (_, band_width))) in lines.into_iter().enumerate() {
             if !aligned[r] {
                 let hanging = match text_align {
-                    TextAlign::Right | TextAlign::Center => Self::line_end_space(&self.children[start..end]),
-                    TextAlign::Left | TextAlign::Justify => 0.0,
+                    TextAlign::End | TextAlign::Right | TextAlign::Center => Self::line_end_space(&self.children[start..end]),
+                    TextAlign::Start | TextAlign::Left | TextAlign::Justify => 0.0,
                 };
                 Self::apply_text_align_offset(
                     &mut self.children[start..end],
