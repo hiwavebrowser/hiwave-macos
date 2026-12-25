@@ -1380,6 +1380,22 @@ fn titled_server() -> String {
     format!("http://127.0.0.1:{port}")
 }
 
+/// Steps `shown`'s load (an inline page loads only when stepped), passing its reports to
+/// `report`, until its load is over and its title is `path`.
+fn titled(shown: &UnifiedContentWebView, path: &str, what: &str, report: &dyn Fn(&UnifiedContentWebView)) {
+    let deadline = Instant::now() + EVENT_LIMIT;
+    loop {
+        let busy = rk(shown).step_load() | rk(shown).page_loading();
+        report(shown);
+        let title = read(shown, "document.title");
+        if !busy && title == path {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what}: {path} did not load (title {title:?})");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// WINDOW-CLOSE (`tools/parity_oracle/window_close_cases.json`, Chrome for Testing
 /// 148.0.7778.216): a page's `window.close()` closes a tab a page opened, with two history
 /// entries too, and the opener is shown again; a tab the person opened closes only with one
@@ -1409,17 +1425,11 @@ fn a_page_closes_only_the_tabs_chrome_lets_it() {
                     crate::address_bar::on_tab_page_update(&state, &chrome, tab, &updates);
                 }
             };
-            // The shown page once it is `path`, its load over and in the tab's history.
+            // The shown page once it is `path`, its load over and in the tab's history. The load is
+            // stepped while waiting: an inline page loads only when stepped.
             let at = |path: &str| {
                 let shown = turn();
-                assert_eq!(read_until(&shown, "document.title", |t| t == path), path, "{what}");
-                let deadline = Instant::now() + EVENT_LIMIT;
-                while rk(&shown).step_load() || rk(&shown).page_loading() {
-                    report(&shown);
-                    assert!(Instant::now() < deadline, "{what}: {path} did not load");
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                report(&shown);
+                titled(&shown, path, &what, &report);
                 shown
             };
             let go = |path: &str| {
@@ -1481,7 +1491,7 @@ fn a_page_closes_only_the_tabs_chrome_lets_it() {
             let shown = go("/b2");
             assert_eq!(close(&shown), ("true".into(), true), "{what}: tab b");
             assert_eq!((tabs(), active()), (1, a), "{what}: tab b is gone and tab a is shown");
-            assert_eq!(read_until(&turn(), "document.title", |t| t == "/a2"), "/a2", "{what}: tab a's page");
+            titled(&turn(), "/a2", &format!("{what}: tab a's page"), &report);
 
             // The window's last tab, with one entry of its own: it stays, and its page hears so.
             let (state1, _dir1) = crate::internal_nav_tests::state_with_tab(&format!("{base}/one"));
@@ -1489,7 +1499,7 @@ fn a_page_closes_only_the_tabs_chrome_lets_it() {
             let views1 = std::cell::RefCell::new(TabViews::new(per_tab, Some(one), make(mode)));
             let shown = crate::reconcile_tab_views(&views1, &state1, || Some(make(mode)), &chrome);
             crate::on_navigate(&views1, format!("{base}/one"), NavInitiator::Page, &state1, &*shown, &chrome);
-            assert_eq!(read_until(&shown, "document.title", |t| t == "/one"), "/one", "{what}");
+            titled(&shown, "/one", &what, &|_: &UnifiedContentWebView| {});
             let tab = rk(&shown).page_tab();
             let _ = crate::page_close::turn(rk(&shown), tab, &views1, &state1);
             assert_eq!(read(&shown, "(window.close(), window.closed)"), "true", "{what}: one entry may close");
