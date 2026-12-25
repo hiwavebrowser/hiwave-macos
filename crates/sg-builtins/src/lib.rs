@@ -22,6 +22,7 @@ mod global;
 mod json;
 mod map;
 mod math;
+mod message;
 mod number;
 mod object;
 mod promise;
@@ -75,11 +76,12 @@ mod kept {
     pub const REGEXP: usize = LIBRARY + 30;
     #[allow(dead_code)]
     pub const SET: usize = LIBRARY + 32;
-    #[allow(dead_code)]
     pub const STRING: usize = LIBRARY + 34;
     /// `%IteratorPrototype%` and `%ArrayIteratorPrototype%`.
     pub const ITERATOR_PROTO: usize = LIBRARY + 36;
     pub const ARRAY_ITERATOR_PROTO: usize = LIBRARY + 37;
+    /// `Error.prototype.toString` as the realm made it, whatever the property holds later.
+    pub const ERROR_TO_STRING: usize = LIBRARY + 38;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
