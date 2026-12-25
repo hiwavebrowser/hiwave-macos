@@ -165,8 +165,10 @@ fn construct<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
         return Ok(array);
     }
     if cx.class(first).element_size().is_some() {
+        // The length is the one from before the constructor's `prototype` is read, which can run code of the program.
+        let length = cx.view(first).map_or(0, |view| view.length);
         let array = create()?;
-        copy_of(cx, array, first)?;
+        copy_of(cx, array, first, length)?;
         return Ok(array);
     }
     let iterator = cx.get(first, Key::ITERATOR)?;
@@ -295,23 +297,29 @@ fn on_buffer<S: Store>(cx: &Scope<'_, S>, array: Local, name: &str, args: &Args)
     Ok(())
 }
 
-/// `InitializeTypedArrayFromTypedArray`.
-fn copy_of<S: Store>(cx: &Scope<'_, S>, array: Local, source: Local) -> Result<(), Halt> {
+/// `InitializeTypedArrayFromTypedArray`. The new array gets `length` elements; those `source` no longer has are
+/// `undefined`, made a number.
+fn copy_of<S: Store>(cx: &Scope<'_, S>, array: Local, source: Local, length: u64) -> Result<(), Halt> {
     let Some(view) = cx.view(source) else { return Err(detached_error(cx, "Construct")) };
-    allocate(cx, array, view.length, cx.number(view.length as f64))?;
+    allocate(cx, array, length, cx.number(length as f64))?;
+    let there = view.length.min(length);
+    // Elements are numbers: nothing of the program runs.
     if cx.class(source) == cx.class(array) {
-        let count = view.length * u64::from(size_of(cx.class(array)));
+        let count = there * u64::from(size_of(cx.class(array)));
         if !cx.copy_bytes((cx.slot(source, BYTES)?, view.offset), (cx.slot(array, BYTES)?, 0), count) {
             return Err(Halt::Unsupported("a copy of a typed array that does not fit"));
         }
-        return Ok(());
+    } else {
+        for i in 0..there {
+            let each = cx.child();
+            each.charge(1)?;
+            let value = each.get(source, element(&each, i)?)?;
+            each.put_number(array, i as u32, each.to_number(value)?);
+        }
     }
-    // Elements are numbers: nothing of the program runs.
-    for i in 0..view.length {
-        let each = cx.child();
-        each.charge(1)?;
-        let value = each.get(source, element(&each, i)?)?;
-        each.put_number(array, i as u32, each.to_number(value)?);
+    for i in there..length {
+        cx.charge(1)?;
+        cx.put_number(array, i as u32, f64::NAN);
     }
     Ok(())
 }
