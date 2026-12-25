@@ -136,7 +136,8 @@ def ab_rows(text: str) -> list[dict]:
         try:
             wa, wb, ac = float(wa), float(wb), [float(x) for x in ac]
         except ValueError:
-            rows.append({"site": site, "scored": False, "failed": int(failed)})
+            # "within" has a number when both of an arm's captures ran, "across" when one of each did
+            rows.append({"site": site, "scored": False, "failed": int(failed), "a_ok": wa != "n/a", "b_any": any(x != "n/a" for x in ac)})
             continue
         rows.append({"site": site, "scored": True, "within_a": wa, "within_b": wb, "across": ac, "failed": int(failed),
                      # a real mover: both arms stable and all four across-arm pairs apart (BATCH-METHOD)

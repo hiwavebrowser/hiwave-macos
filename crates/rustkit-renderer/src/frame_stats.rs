@@ -58,6 +58,9 @@ pub struct FrameStats {
     pub path_masks_rasterized: u64,
     pub path_masks_rough: u64,
     pub path_mask_texels: u64,
+    /// Writes to the outline masks' texture, and their bytes, by every walk of the frame.
+    pub path_mask_writes: u64,
+    pub path_mask_bytes: u64,
     /// Gradient bands gone through to draw outlines: for each outline its own, and for each piece those looked at.
     pub path_band_tests: u64,
     /// Of those, quads with no pixel inside the viewport (measure mode only).

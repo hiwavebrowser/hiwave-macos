@@ -529,6 +529,132 @@
    "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}ol{list-style:inside decimal}li::marker{content:\"xyz\"}</style><ol><li><b class=m>T</b></li></ol>",
    "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().x.toFixed(1)}).join(' ')})()",
    "chrome": "24.0"
+  },
+  {
+   "name": "number a reset does not reach the next sibling past the parent's counter",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}.m{counter-increment:c}.m::before{content:counters(c,\".\",upper-roman)}</style><div style=\"counter-reset:c\"><i class=m style=\"counter-reset:c\"></i><i class=m></i><i class=m></i><i class=m style=\"counter-reset:c 48\"></i><i class=m></i></div><u>0.I</u><u>I</u><u>II</u><u>II.XLIX</u><u>III</u>",
+   "js": "(function(){var u=document.querySelectorAll('u');return Array.prototype.map.call(document.querySelectorAll('.m'),function(e,i){return Math.abs(e.getBoundingClientRect().width-u[i].getBoundingClientRect().width)<0.2}).join(' ')})()",
+   "chrome": "true true true true true"
+  },
+  {
+   "name": "number a reset reaches the next siblings where no ancestor has one",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}.m{counter-increment:c}.m::before{content:counters(c,\".\",upper-roman)}</style><div><i class=m style=\"counter-reset:c\"></i><i class=m></i><i class=m></i></div><u>I</u><u>II</u><u>III</u>",
+   "js": "(function(){var u=document.querySelectorAll('u');return Array.prototype.map.call(document.querySelectorAll('.m'),function(e,i){return Math.abs(e.getBoundingClientRect().width-u[i].getBoundingClientRect().width)<0.2}).join(' ')})()",
+   "chrome": "true true true"
+  },
+  {
+   "name": "number a reset on a sibling's child stays there",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}.m{counter-increment:c}.m::before{content:counters(c,\".\",upper-roman)}</style><section><div style=\"counter-reset:c\"><b style=\"counter-reset:c 7\"><s style=\"counter-reset:c 9\"></s></b><i class=m></i></div></section><section><div><b><s style=\"counter-reset:c 9\"></s></b><i class=m></i></div></section><u>I</u><u>I</u>",
+   "js": "(function(){var u=document.querySelectorAll('u');return Array.prototype.map.call(document.querySelectorAll('.m'),function(e,i){return Math.abs(e.getBoundingClientRect().width-u[i].getBoundingClientRect().width)<0.2}).join(' ')})()",
+   "chrome": "true true"
+  },
+  {
+   "name": "number a reset in a sibling's ::before stays there",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}.m{counter-increment:c}.m::before{content:counters(c,\".\",upper-roman)}.r::before{content:\"\";counter-reset:c 9}</style><section><div style=\"counter-reset:c\"><p class=r><i class=m></i></p><i class=m></i></div></section><section><div><p class=r><i class=m></i></p><i class=m></i></div></section><u>I</u><u>II</u><u>X</u><u>I</u>",
+   "js": "(function(){var u=document.querySelectorAll('u');return Array.prototype.map.call(document.querySelectorAll('.m'),function(e,i){return Math.abs(e.getBoundingClientRect().width-u[i].getBoundingClientRect().width)<0.2}).join(' ')})()",
+   "chrome": "true true true true"
+  },
+  {
+   "name": "number an anonymous block does not end the sibling rule",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}.m{counter-increment:c}.m::before{content:counters(c,\".\",upper-roman)}</style><section><div style=\"counter-reset:c\"><b style=\"counter-reset:c 7\">x</b><p>y</p><i class=m></i></div></section><section><div><b style=\"counter-reset:c 7\">x</b><p>y</p><i class=m></i></div></section><u>I</u><u>VIII</u>",
+   "js": "(function(){var u=document.querySelectorAll('u');return Array.prototype.map.call(document.querySelectorAll('.m'),function(e,i){return Math.abs(e.getBoundingClientRect().width-u[i].getBoundingClientRect().width)<0.2}).join(' ')})()",
+   "chrome": "true true"
+  },
+  {
+   "name": "number nested lists by list-item",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}.m::before{content:counters(list-item,\".\",upper-roman)}ol{list-style:none}</style><ol><li><i class=m></i></li><li><ol><li><i class=m></i></li><li><i class=m></i></li></ol><i class=m></i><ol><li><i class=m></i></li></ol></li><li><i class=m></i></li></ol><u>I</u><u>II.I</u><u>II.II</u><u>II</u><u>II.I</u><u>III</u>",
+   "js": "(function(){var u=document.querySelectorAll('u');return Array.prototype.map.call(document.querySelectorAll('.m'),function(e,i){return Math.abs(e.getBoundingClientRect().width-u[i].getBoundingClientRect().width)<0.2}).join(' ')})()",
+   "chrome": "true true true true true true"
+  },
+  {
+   "name": "number nested lists by their own counter",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}.m::before{content:counters(s,\".\",upper-roman)}ol{list-style:none;counter-reset:s}li{counter-increment:s}</style><ol><li><i class=m></i></li><li><ol><li><i class=m></i></li><li><i class=m></i></li></ol><i class=m></i><ol><li><i class=m></i></li></ol></li><li><i class=m></i></li></ol><u>I</u><u>II.I</u><u>II.II</u><u>II</u><u>II.I</u><u>III</u>",
+   "js": "(function(){var u=document.querySelectorAll('u');return Array.prototype.map.call(document.querySelectorAll('.m'),function(e,i){return Math.abs(e.getBoundingClientRect().width-u[i].getBoundingClientRect().width)<0.2}).join(' ')})()",
+   "chrome": "true true true true true true"
+  },
+  {
+   "name": "number headings that reset for the next ones",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}h2,h3{margin:0;font:inherit}h1{counter-reset:a}h2{counter-reset:b;counter-increment:a}h3{counter-increment:b}h3::before{content:counter(a,upper-roman) \".\" counter(b,upper-roman);float:left;clear:left}h3{float:left;clear:left}</style><h1></h1><h2></h2><h3 class=m></h3><h3 class=m></h3><h2></h2><h3 class=m></h3><u>I.I</u><u>I.II</u><u>II.I</u>",
+   "js": "(function(){var u=document.querySelectorAll('u');return Array.prototype.map.call(document.querySelectorAll('.m'),function(e,i){return Math.abs(e.getBoundingClientRect().width-u[i].getBoundingClientRect().width)<0.2}).join(' ')})()",
+   "chrome": "true true true"
+  },
+  {
+   "name": "number set on a sibling past the parent's counter",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}.m{counter-increment:c}.m::before{content:counters(c,\".\",upper-roman)}</style><div style=\"counter-reset:c\"><i class=m style=\"counter-reset:c\"></i><i class=m style=\"counter-set:c 5\"></i><i class=m></i></div><u>0.I</u><u>V</u><u>VI</u>",
+   "js": "(function(){var u=document.querySelectorAll('u');return Array.prototype.map.call(document.querySelectorAll('.m'),function(e,i){return Math.abs(e.getBoundingClientRect().width-u[i].getBoundingClientRect().width)<0.2}).join(' ')})()",
+   "chrome": "true true true"
+  },
+  {
+   "name": "number a content on an element is not shown",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}p{counter-increment:c;float:left;clear:left;content:counter(c)}</style><p class=m>text</p><u>text</u>",
+   "js": "(function(){var u=document.querySelectorAll('u');return Array.prototype.map.call(document.querySelectorAll('.m'),function(e,i){return Math.abs(e.getBoundingClientRect().width-u[i].getBoundingClientRect().width)<0.2}).join(' ')})()",
+   "chrome": "true"
+  },
+  {
+   "name": "number the wpt page counters-003",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}body,#test span:first-child{counter-reset:c}#test span{counter-increment:c;float:left;clear:left}#test span::before{content:counters(c,\".\",upper-roman)}</style><div id=test><span class=m></span><span class=m></span><span class=m></span><span class=m></span><span class=m style=\"counter-reset:c 48\"></span><span class=m></span></div><u>0.I</u><u>I</u><u>II</u><u>III</u><u>III.XLIX</u><u>IV</u>",
+   "js": "(function(){var u=document.querySelectorAll('u');return Array.prototype.map.call(document.querySelectorAll('.m'),function(e,i){return Math.abs(e.getBoundingClientRect().width-u[i].getBoundingClientRect().width)<0.2}).join(' ')})()",
+   "chrome": "true true true true true true"
+  },
+  {
+   "name": "box quotes in a marker",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}li::marker{content:open-quote counter(list-item) close-quote \" \"}ol{list-style:inside}ol{quotes:\"\\2018\" \"\\2019\"}li:nth-child(2)::marker{quotes:\"<<<<\" \">>>>\"}li:nth-child(3){quotes:\"[[[\" \"]]]\"}</style><ol><li><b class=x>T</b></li><li><b class=x>T</b></li><li><b class=x>T</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.x'),function(e){return e.getBoundingClientRect().x.toFixed(1)}).join(' ')})()",
+   "chrome": "19.9 19.9 40.0"
+  },
+  {
+   "name": "box quotes in a marker by default",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}li::marker{content:open-quote counter(list-item) close-quote \" \"}ol{list-style:inside}</style><ol><li><b class=x>T</b></li><li><b class=x>T</b></li><li><b class=x>T</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.x'),function(e){return e.getBoundingClientRect().x.toFixed(1)}).join(' ')})()",
+   "chrome": "24.0 24.0 24.0"
+  },
+  {
+   "name": "box quotes in a marker, none",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}li::marker{content:open-quote counter(list-item) close-quote \" \"}ol{list-style:inside}ol{quotes:none}</style><ol><li><b class=x>T</b></li><li><b class=x>T</b></li><li><b class=x>T</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.x'),function(e){return e.getBoundingClientRect().x.toFixed(1)}).join(' ')})()",
+   "chrome": "13.4 13.4 13.4"
+  },
+  {
+   "name": "box quotes in a marker that stay open",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}li::marker{content:open-quote}ol{list-style:inside;quotes:\"a\" \"b\" \"aaa\" \"bbb\"}</style><ol><li><b class=x>T</b></li><li><b class=x>T</b></li><li><b class=x>T</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.x'),function(e){return e.getBoundingClientRect().x.toFixed(1)}).join(' ')})()",
+   "chrome": "8.9 26.7 26.7"
+  },
+  {
+   "name": "quotes nest",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}.m::before{content:open-quote}.m::after{content:close-quote}</style><i class=m>x<i class=m style=\"float:none\">y<i class=m style=\"float:none\">z</i></i></i><i class=m>x</i>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')})()",
+   "chrome": "48.6 30.0 14.8 18.7"
+  },
+  {
+   "name": "quotes with counters nest",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}div{quotes:\"a\" \"b\" \"aaa\" \"bbb\"}.m{counter-increment:c}.m::before{content:open-quote counter(c)}.m::after{content:counter(c) close-quote}</style><div><i class=m>x<i class=m style=\"float:none\">y</i></i><i class=m>x</i></div>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')})()",
+   "chrome": "122.8 79.2 43.6"
+  },
+  {
+   "name": "quotes no-open and no-close",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}div{quotes:\"a\" \"b\" \"aaa\" \"bbb\"}.m::before{content:no-open-quote}.m::after{content:no-close-quote}.n::before{content:open-quote}</style><div><i class=m>x<i class=\"m n\" style=\"float:none\">y</i></i><i class=\"m n\">x</i></div>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')})()",
+   "chrome": "42.7 34.7 16.9"
+  },
+  {
+   "name": "quotes close more than open",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}div{quotes:\"a\" \"b\"}.m::before{content:close-quote close-quote \".\" open-quote}</style><div><i class=m>x</i><i class=m>x</i></div>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')})()",
+   "chrome": "21.4 30.3"
+  },
+  {
+   "name": "style quotes",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}.odd{quotes:\"a\"}</style><ol style='quotes:\"a\" \"b\"'><li></li></ol><p></p><p style=\"quotes:none\"></p><p style=\"quotes:auto\"></p><p class=odd></p><p style='quotes:\"a\" \"b\" \"c\" \"d\"'></p>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('li,p'),function(e){return getComputedStyle(e).quotes}).join('|')+'|'+CSS.supports('quotes','\"a\" \"b\"')+CSS.supports('quotes','auto')})()",
+   "chrome": "\"a\" \"b\"|auto|none|auto|auto|\"a\" \"b\" \"c\" \"d\"|truetrue"
+  },
+  {
+   "name": "style content with quotes",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}p::before{content:open-quote \"x\" no-close-quote close-quote}</style><p></p>",
+   "js": "getComputedStyle(document.querySelector('p'),'::before').content",
+   "chrome": "open-quote \"x\" no-close-quote close-quote"
   }
  ]
 }

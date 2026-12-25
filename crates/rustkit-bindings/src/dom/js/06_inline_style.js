@@ -609,7 +609,7 @@
         'order outline outline-color outline-offset outline-style outline-width overflow overflow-wrap ' +
         'overflow-x overflow-y padding padding-block padding-block-end padding-block-start padding-bottom ' +
         'padding-inline padding-inline-end padding-inline-start padding-left padding-right padding-top ' +
-        'place-content place-items place-self pointer-events position right rotate row-gap scale ' +
+        'place-content place-items place-self pointer-events position quotes right rotate row-gap scale ' +
         'scrollbar-color scrollbar-width stop-color stop-opacity stroke stroke-linecap stroke-linejoin ' +
         'stroke-opacity stroke-width text-align text-decoration text-decoration-color text-decoration-line ' +
         'text-decoration-style text-overflow text-rendering text-transform top transform transform-origin ' +

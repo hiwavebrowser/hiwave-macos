@@ -357,6 +357,26 @@ fn switch_releases_held_input() {
     }
 }
 
+/// A dead key the window hands over (`dispatch_view_input`) reaches the page by name, with and without a content thread.
+#[test]
+fn a_dead_key_reaches_the_page() {
+    const PAGE: &str = "<title>A</title><body><script>window.log = [];\
+         ['keydown', 'keypress', 'keyup'].forEach(function (t) {\
+           document.addEventListener(t, function (e) { log.push([t, e.key, e.code, e.altKey].join(':')); }, true);\
+         });</script></body>";
+    for mode in MODES {
+        let mut views = TabViews::new(true, Some(TabId(9171)), make(mode));
+        load(&views.active_content(), PAGE);
+        views.mark_loaded(TabId(9171));
+        let content = views.active_content();
+        for up in [false, true] {
+            rk(&content).handle_dead_key("KeyE", up, (false, false, true));
+        }
+        let log = read_until(&content, "log.join(' ')", |l| l.contains("keyup"));
+        assert_eq!(log, "keydown:Dead:KeyE:true keyup:Dead:KeyE:true", "{mode:?}");
+    }
+}
+
 /// VT2 (section 5): a tab hidden behind another reads `document.hidden` and hears
 /// `visibilitychange`, once per change; shown again, the same back. A document loaded while its
 /// tab is hidden starts hidden, with no event.

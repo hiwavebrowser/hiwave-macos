@@ -263,7 +263,7 @@ fn per_op(op: &str) -> f64 {
 /// 117.8 / 117.8, s.getPropertyValue 120.0 / 120.0, c.color 252.8 / 252.8, c.backgroundColor 94.9 / 94.9,
 /// c.getPropertyValue 264.8 / 267.8, `'transform' in s` 5.0 (always false) / 41.0 (the `has` trap).
 /// `Object.keys(getComputedStyle(el))`: 339 on develop, 29,993 with STYLE-IN (5eda78251: every name
-/// gets its accessor) for 242 names; the budget is that per name for the 326 there are with the aliases,
+/// gets its accessor) for 242 names; the budget is that per name for the 327 there are with the aliases,
 /// plus 10%.
 const READS: &[(&str, &str, f64)] = &[
     ("x = s.left", "x = s.left", 130.0),
