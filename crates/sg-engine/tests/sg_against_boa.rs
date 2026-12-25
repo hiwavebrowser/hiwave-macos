@@ -37,7 +37,7 @@ fn fnv64(text: &str) -> u64 {
 /// What Chrome for Testing 148.0.7778.216 printed for each program of `list`, from `tests/chrome148/<list>.txt`, which
 /// `tools/sg/oracle/record.py` writes. An entry is for one source: a program that changed has to be recorded again.
 fn recorded(list: &str) -> Vec<(u64, String)> {
-    let path = format!("{}/tests/chrome148/{list}.txt", env!("CARGO_MANIFEST_DIR"));
+    let path = recorded_path(list);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}; run tools/sg/oracle/record.py"));
     let mut cases: Vec<(u64, String)> = Vec::new();
     for line in text.split_inclusive('\n') {
@@ -47,6 +47,10 @@ fn recorded(list: &str) -> Vec<(u64, String)> {
         }
     }
     cases
+}
+
+fn recorded_path(file: &str) -> String {
+    format!("{}/tests/chrome148/{file}.txt", env!("CARGO_MANIFEST_DIR"))
 }
 
 /// The engine's answer must be Chrome's, with the heap moving never and at every allocation. With `SG_CORPUS_DIR`
@@ -94,12 +98,17 @@ fn near_takes_last_digits_and_nothing_else() {
 
 /// As [`as_chrome`], with `agree` to say whether an answer is as good as the recorded one.
 fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
+    against_recorded(list, list, programs, agree);
+}
+
+/// As [`against_chrome`], with the answers read from `tests/chrome148/<file>.txt`.
+fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
     if let Ok(dir) = std::env::var("SG_CORPUS_DIR") {
         let json = serde_json::to_string(&programs).expect("json");
         std::fs::write(format!("{dir}/{list}.json"), json).expect("the corpus directory");
         return;
     }
-    let cases = recorded(list);
+    let cases = recorded(file);
     assert_eq!(cases.len(), programs.len(), "{list}: programs were added or removed; run tools/sg/oracle/record.py {list}");
     let name = list.to_owned();
     let bad = on_script_thread(move || {
@@ -611,7 +620,6 @@ const ARGUMENTS: &[&str] = &[
     "try { arguments; } catch (e) { print(e.name); } print(typeof arguments); var k = () => typeof arguments; print(k());",
     "function f() { return function () { return arguments[0]; }; } print(f(1)(2)); function g(a) { arguments[0] = 2; return function () { return a; }; } print(g(1)());",
     "function f(a) { 'use strict'; return () => { a = 5; return arguments[0]; }; } print(f(1)()); function g(a) { return () => { a = 5; return arguments[0]; }; } print(g(1)());",
-    "function f() { var d = Object.getOwnPropertyDescriptors(arguments); return Object.keys(d) + ':' + d.length.value; } print(f(1));",
     // Through the library, and through other syntax.
     "print((function arguments() { return typeof arguments + arguments.length; })(1));",
     "var f = function g(a) { g = 1; arguments[0] = 2; return a + typeof g; }; print(f(1));",
@@ -638,6 +646,7 @@ const ARGUMENTS: &[&str] = &[
     "function f(a) { 'use strict'; Object.freeze(arguments); return Object.isFrozen(arguments); } function g(a) { Object.defineProperty(arguments, '0', {configurable: false}); try { Object.defineProperty(arguments, '0', {get: function () { return 3; }}); } catch (e) { print(e.name); } a = 7; return a + ':' + arguments[0]; } print(f(1), g(1));",
     "function f(a, b) { var args = arguments; Array.of.call(function () { return args; }, 9); return a + ':' + b + ':' + arguments[0] + ':' + arguments.length; } print(f(1, 2));",
     "function f(a) { var args = arguments; Object.defineProperty(args, '0', {configurable: false}); try { Array.of.call(function () { return args; }, 9, 8); } catch (e) { print(e.name); } return a + ':' + arguments[0] + ':' + arguments[1]; } print(f(1));",
+    "function f() { var d = Object.getOwnPropertyDescriptors(arguments); return Object.keys(d) + ':' + d.length.value; } print(f(1));",
 ];
 
 #[test]
@@ -1339,18 +1348,62 @@ fn the_exact_functions_of_math_answer_as_chrome_does() {
 }
 
 /// The functions of `Math` the language asks only an approximation of, over a table of numbers. V8 has its own code
-/// for them where this engine calls the platform's: the last digits differ, here and there, and differently on each
-/// platform. A known difference from Chrome until the engine has the same code; until then the answers must be
-/// Chrome's to within a few units in the last place, with the sign of every zero.
+/// for them and the engine takes the same steps (`sg-builtins`' `fdlibm` and `glibc`), so every digit is Chrome's, on
+/// every platform.
 const MATH_DIGITS: &[&str] = &[
     "var fs = ['acos', 'acosh', 'asin', 'asinh', 'atan', 'atanh', 'cbrt', 'cos', 'cosh', 'exp', 'expm1']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 67108865, -67108865, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
-    "var fs = ['log', 'log1p', 'log10', 'log2', 'sin', 'sinh', 'tan', 'tanh']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, -0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 4503599627370497, -4503599627370497, 9007199254740991, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789, 16777217, 3.4e38, 3.5e38, 1e-46]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
-    "var fs = ['atan2', 'pow', 'hypot']; var vs = [0, -0, 1, -1, 2, -2, 0.5, 3, 1e308, 5e-324, 4294967295, 2147483647, -2147483648, 65537, Infinity, -Infinity, NaN]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { for (var k = 0; k < vs.length; k++) { var v = Math[fs[i]](vs[j], vs[k]); r.push(1 / v === -Infinity ? '-0' : v); } } print(fs[i], r.join(' ')); }",
+    "var fs = ['log', 'log1p', 'log10', 'log2', 'sin', 'sinh', 'tan']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, -0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 4503599627370497, -4503599627370497, 9007199254740991, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789, 16777217, 3.4e38, 3.5e38, 1e-46]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
+    "var fs = ['atan2', 'hypot']; var vs = [0, -0, 1, -1, 2, -2, 0.5, 3, 1e308, 5e-324, 4294967295, 2147483647, -2147483648, 65537, Infinity, -Infinity, NaN]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { for (var k = 0; k < vs.length; k++) { var v = Math[fs[i]](vs[j], vs[k]); r.push(1 / v === -Infinity ? '-0' : v); } } print(fs[i], r.join(' ')); }",
 ];
 
 #[test]
-fn mathematics_is_near_chromes_to_the_last_digits() {
-    against_chrome("MATH_DIGITS", MATH_DIGITS.iter().map(|p| (*p).to_owned()).collect(), near);
+fn the_approximated_functions_of_math_have_chromes_digits() {
+    as_chrome("MATH_DIGITS", MATH_DIGITS.iter().map(|p| (*p).to_owned()).collect());
+}
+
+/// `tanh` and `pow`, which V8 takes from the platform's library, as this engine does: Chrome's last digits are that
+/// platform's. Chrome's answers are recorded for each platform apart, in `MATH_PLATFORM.<platform>.txt`, and a
+/// platform compares exactly with its own. One that has no record yet compares with another's to within a few
+/// units in the last place, and says so.
+const MATH_PLATFORM: &[&str] = &[
+    "var fs = ['tanh']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, -0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 4503599627370497, -4503599627370497, 9007199254740991, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789, 16777217, 3.4e38, 3.5e38, 1e-46]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
+    "var fs = ['pow']; var vs = [0, -0, 1, -1, 2, -2, 0.5, 3, 1e308, 5e-324, 4294967295, 2147483647, -2147483648, 65537, Infinity, -Infinity, NaN]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { for (var k = 0; k < vs.length; k++) { var v = Math[fs[i]](vs[j], vs[k]); r.push(1 / v === -Infinity ? '-0' : v); } } print(fs[i], r.join(' ')); }",
+];
+
+/// The platforms Chrome's `tanh` and `pow` are recorded for, as `record.py` names them.
+const PLATFORM: &str = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    "linux-x86_64"
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    "macos-aarch64"
+} else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+    "windows-x86_64"
+} else {
+    "other"
+};
+
+#[test]
+fn tanh_and_pow_have_the_digits_chrome_has_on_this_platform() {
+    let programs: Vec<String> = MATH_PLATFORM.iter().map(|p| (*p).to_owned()).collect();
+    let own = format!("MATH_PLATFORM.{PLATFORM}");
+    if std::env::var("SG_CORPUS_DIR").is_ok() || std::path::Path::new(&recorded_path(&own)).exists() {
+        against_recorded("MATH_PLATFORM", &own, programs, |want, got| want == got);
+    } else {
+        eprintln!("no record of Chrome's tanh and pow on {PLATFORM}: compared with Linux x86_64's, to the last digits");
+        against_recorded("MATH_PLATFORM", "MATH_PLATFORM.linux-x86_64", programs, near);
+    }
+}
+
+/// `sin` and `cos` at arguments where a platform's own library gives other last digits than V8's code does: the
+/// engine computes them by the same steps as V8 (`sg-builtins`' `glibc`), so every digit is Chrome's on every
+/// platform, and an engine that called the platform's functions instead fails here.
+const MATH_SIN_COS: &[&str] = &[
+    "var xs = [9.95829482055046e+18, 4073932431.827158, 4.909334896154573e+244, 4.6467417468485984e+30, -0.17515847878530622, 0.21366978529840708, -18.722941633313894, 922.7725472301245, 30.95334582030773, -590.7689612358809, -657.605554908514]; var r = []; for (var i = 0; i < xs.length; i++) r.push(Math.sin(xs[i])); print(r.join(' '));",
+    "var xs = [-6.706166108111805e+156, -8.01523039336288e+106, -1.6199889565120178e+302, 0.30301278037950397, -0.3537727831862867, 2.240519723854959, -8.076714519411325, 1.9797967188060284, 1.0487149562686682, 604.6045329421759]; var r = []; for (var i = 0; i < xs.length; i++) r.push(Math.cos(xs[i])); print(r.join(' '));",
+];
+
+#[test]
+fn sin_and_cos_have_chromes_digits_through_the_engine() {
+    as_chrome("MATH_SIN_COS", MATH_SIN_COS.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// The fork makes a global here. Chrome for Testing 148.0.7778.216 throws, as strict code must for a name that does
@@ -1397,6 +1450,70 @@ fn errors_answer_as_chrome_does() {
     as_chrome("ERRORS", ERRORS.iter().map(|p| (*p).to_owned()).collect());
 }
 
+/// Symbols: the values, the `Symbol` function and its registry, symbols as property keys, and the well-known ones the
+/// engine consults (`toStringTag`, `hasInstance`, `toPrimitive`).
+const SYMBOLS: &[&str] = &[
+    "var s = Symbol('a'); print(typeof s, typeof Symbol(), typeof Symbol, s === s, s === Symbol('a'), s == s, s != Symbol('a'));",
+    "print(Symbol('a').toString(), Symbol().toString(), Symbol('').toString(), Symbol(undefined).toString(), Symbol(null).toString(), Symbol(12).toString());",
+    "print(Symbol('a').description, Symbol().description, Symbol('').description === '', Symbol(undefined).description, Symbol({toString: function () { return 'obj'; }}).description);",
+    "print(Symbol.length, Symbol.name, Object.getOwnPropertyNames(Symbol).join(' '));",
+    "print(Object.getOwnPropertyNames(Symbol.prototype).join(' '), Object.getOwnPropertySymbols(Symbol.prototype).length, Symbol.prototype[Symbol.toStringTag]);",
+    "var d = Object.getOwnPropertyDescriptor(Symbol, 'iterator'); print(typeof d.value, d.writable, d.enumerable, d.configurable); d = Object.getOwnPropertyDescriptor(Symbol.prototype, 'description'); print(typeof d.get, d.set, d.enumerable, d.configurable); d = Object.getOwnPropertyDescriptor(Symbol.prototype, Symbol.toStringTag); print(d.value, d.writable, d.enumerable, d.configurable);",
+    "var names = ['asyncIterator', 'hasInstance', 'isConcatSpreadable', 'iterator', 'match', 'matchAll', 'replace', 'search', 'species', 'split', 'toPrimitive', 'toStringTag', 'unscopables']; for (var i = 0; i < names.length; i++) print(names[i], typeof Symbol[names[i]], Symbol[names[i]].toString(), Symbol[names[i]].description);",
+    "try { new Symbol(); } catch (e) { print(e instanceof TypeError, e.message); } try { new Symbol('a'); } catch (e) { print(e instanceof TypeError); }",
+    "var s = Symbol('a'); try { print(s + ''); } catch (e) { print(e instanceof TypeError, e.message); } try { print('' + s); } catch (e) { print(e instanceof TypeError); } try { print(+s); } catch (e) { print(e instanceof TypeError, e.message); } try { print(s * 2); } catch (e) { print(e instanceof TypeError); } try { print(s < 1); } catch (e) { print(e instanceof TypeError); }",
+    "var s = Symbol('a'); print(!s, !!s, s ? 1 : 2, s && 3, s || 4, s === Object(s), s == Object(s), Object(s) == s, typeof Object(s), Object(s) instanceof Symbol, s instanceof Symbol);",
+    "var s = Symbol('k'); var o = {}; o[s] = 1; print(o[s], s in o, Object.keys(o).length, Object.getOwnPropertyNames(o).length, Object.getOwnPropertySymbols(o).length, Object.getOwnPropertySymbols(o)[0] === s, o.hasOwnProperty(s), o.propertyIsEnumerable(s)); print(delete o[s], s in o, o[s]);",
+    "var a = Symbol('a'), b = Symbol('b'); var o = {x: 1, [b]: 2, y: 3, [a]: 4, 1: 5}; var syms = Object.getOwnPropertySymbols(o); print(syms.length, syms[0] === b, syms[1] === a, Object.keys(o).join(' ')); var n = 0; for (var k in o) n++; print(n);",
+    "var s = Symbol('m'), t = Symbol(), u = Symbol(''); var f = {[s]: function () {}, [t]: () => 1, [u]: class {}}; print('[' + f[s].name + ']', '[' + f[t].name + ']', '[' + f[u].name + ']'); var o = {[s]() {}, [t]() {}}; print(o[s].name, '<' + o[t].name + '>'); var d = Object.getOwnPropertyDescriptor({get [s]() { return 1; }}, s); print(d.get.name);",
+    "var s = Symbol('c'); class A { [s]() { return 1; } static [s]() { return 2; } get [Symbol.toStringTag]() { return 'AA'; } } print(new A()[s](), A[s](), A.prototype[s].name, Object.prototype.toString.call(new A()), Object.getOwnPropertySymbols(A.prototype).length, Object.getOwnPropertySymbols(A).length);",
+    "var s = Symbol('d'); var o = {}; Object.defineProperty(o, s, {value: 1, enumerable: false}); var d = Object.getOwnPropertyDescriptor(o, s); print(d.value, d.writable, d.enumerable, d.configurable, Object.getOwnPropertySymbols(o).length, o.propertyIsEnumerable(s)); Object.defineProperty(o, s, {get: function () { return 7; }, configurable: true});",
+    "var s = Symbol('d'); var o = {}; Object.defineProperty(o, s, {get: function () { return 7; }, set: function (v) { this.v = v; }, configurable: true}); o[s] = 9; print(o[s], o.v, typeof Object.getOwnPropertyDescriptor(o, s).get);",
+    "var a = Symbol('a'), b = Symbol('b'); var src = {x: 1, [a]: 2}; Object.defineProperty(src, b, {value: 3, enumerable: false}); var to = Object.assign({}, src); print(to.x, to[a], to[b], Object.getOwnPropertySymbols(to).length);",
+    "var a = Symbol('a'); var o = Object.freeze({[a]: 1}); print(Object.isFrozen(o), delete o[a], o[a]); o[a] = 2; print(o[a]); var p = Object.create({[a]: 'up'}); print(p[a], a in p, p.hasOwnProperty(a));",
+    "print(Symbol.for('x') === Symbol.for('x'), Symbol.for('x') === Symbol('x'), Symbol.for('x').toString(), Symbol.keyFor(Symbol.for('x')), Symbol.keyFor(Symbol('x')), Symbol.keyFor(Symbol.iterator), Symbol.for().description, Symbol.for(1) === Symbol.for('1'));",
+    "try { Symbol.keyFor('x'); } catch (e) { print(e instanceof TypeError, e.message); } try { Symbol.for(Symbol('a')); } catch (e) { print(e instanceof TypeError); } try { Symbol(Symbol('a')); } catch (e) { print(e instanceof TypeError); }",
+    "var s = Symbol('w'); var w = Object(s); print(w.toString(), w.valueOf() === s, w.description, Object.prototype.toString.call(s), Object.prototype.toString.call(w), typeof w.valueOf(), w[Symbol.toPrimitive]('number') === s);",
+    "try { Symbol.prototype.toString.call({}); } catch (e) { print(e instanceof TypeError, e.message); } try { Symbol.prototype.valueOf.call(1); } catch (e) { print(e instanceof TypeError); } try { Object.getOwnPropertyDescriptor(Symbol.prototype, 'description').get.call('x'); } catch (e) { print(e instanceof TypeError); } print(Symbol.prototype.toString.name, Symbol.prototype.valueOf.length, Symbol.prototype[Symbol.toPrimitive].name, Symbol.prototype[Symbol.toPrimitive].length);",
+    "var s = Symbol('p'); s.x = 1; print(s.x, s.toString === Symbol.prototype.toString, s.constructor === Symbol); (function () { 'use strict'; try { s.x = 1; } catch (e) { print(e instanceof TypeError); } })();",
+    "var o = {[Symbol.toStringTag]: 'Tag'}; print(Object.prototype.toString.call(o), Object.prototype.toString.call({[Symbol.toStringTag]: 1}), Object.prototype.toString.call(Symbol.prototype), Object.prototype.toString.call(Math), Math[Symbol.toStringTag]);",
+    "function F() {} Object.defineProperty(F, Symbol.hasInstance, {value: function (v) { return v === 1; }}); print(1 instanceof F, 2 instanceof F, ({}) instanceof F); print(typeof Function.prototype[Symbol.hasInstance], Function.prototype[Symbol.hasInstance].name, Function.prototype[Symbol.hasInstance].call(F, new F())); var d = Object.getOwnPropertyDescriptor(Function.prototype, Symbol.hasInstance); print(d.writable, d.enumerable, d.configurable);",
+    "var o = {[Symbol.toPrimitive]: function (hint) { return hint === 'number' ? 7 : hint; }}; print(+o, o + '', o * 2, o == 'default', o < 8); var bad = {[Symbol.toPrimitive]: function () { return {}; }}; try { +bad; } catch (e) { print(e instanceof TypeError, e.message); } var not = {[Symbol.toPrimitive]: 1}; try { +not; } catch (e) { print(e instanceof TypeError); } var und = {[Symbol.toPrimitive]: undefined, valueOf: function () { return 3; }}; print(+und);",
+    "var s = Symbol('e'); var e = new Error('m'); e[s] = 1; print(e[s], Object.getOwnPropertySymbols(e).length); var a = [1, 2]; a[s] = 3; print(a.length, a[s], Object.getOwnPropertySymbols(a).length);",
+    "var s = Symbol('same'); var o = {}; o[s] = 1; o[Symbol('same')] = 2; o['Symbol(same)'] = 3; print(Object.getOwnPropertySymbols(o).length, Object.keys(o).join(), o[s]); print([s].indexOf(s), [s].includes(s), [Symbol('same')].indexOf(s));",
+    "var s = Symbol('sw'); switch (s) { case Symbol('sw'): print('no'); break; case s: print('yes'); break; } var m = {}; m[s] = 'v'; var k = s; print(m[k], typeof k, k.description.length); print(Object.is(s, s), Object.is(s, Symbol('sw')));",
+    "print(Object.getOwnPropertySymbols(Symbol).length, Object.getOwnPropertySymbols(Function.prototype).length, Object.getOwnPropertySymbols(Array.prototype).length, Object.getOwnPropertySymbols(Math).length, Object.getOwnPropertySymbols(Object.prototype).length, Object.getOwnPropertySymbols(Error.prototype).length, Object.getOwnPropertySymbols(globalThis).length, Object.getOwnPropertySymbols(Array).length, Object.getOwnPropertySymbols(''.__proto__).length, Object.getOwnPropertySymbols(Boolean.prototype).length);",
+    // Every place a well-known symbol can be seen from: concat, instanceof through bound functions, arguments,
+    // Object.prototype.toString, ToPrimitive, and symbols where a string or a number is wanted.
+    "var o = {length: 2, 0: 'a', 1: 'b'}; o[Symbol.isConcatSpreadable] = true; var a = [1, 2]; a[Symbol.isConcatSpreadable] = false; var r = [0].concat(o, a, [3]); print(r.length, r[1], r[2], Array.isArray(r[3]), r[3].length, r[4]);",
+    "var log = []; var o = {length: 1, 0: 'x', get [Symbol.isConcatSpreadable]() { log.push('read'); return 1; }}; print([].concat(o).join(), log.join()); var f = function () {}; f[Symbol.isConcatSpreadable] = true; f[0] = 'f'; print([].concat(f).length); print([].concat('ab', 1).length); var t = []; t[Symbol.isConcatSpreadable] = undefined; print([].concat(t).length); t[Symbol.isConcatSpreadable] = null; print([].concat(t).length); t[Symbol.isConcatSpreadable] = 0; print([].concat(t).length); var q = {length: 1, 0: 'q'}; q[Symbol.isConcatSpreadable] = true; print(Array.prototype.concat.call(q, 1).join());",
+    "var o = {get [Symbol.isConcatSpreadable]() { throw new RangeError('x'); }}; try { [].concat(o); } catch (e) { print(e instanceof RangeError); } var h = {length: 3, 1: 'm'}; h[Symbol.isConcatSpreadable] = true; var r = [].concat(h); print(r.length, 0 in r, 1 in r, r[1]);",
+    "class E { static [Symbol.hasInstance](v) { return v === 1; } } var b = E.bind(); print(1 instanceof b, ({}) instanceof b, 1 instanceof b.bind().bind(), Function.prototype[Symbol.hasInstance].call(b, 1), Function.prototype[Symbol.hasInstance].call(b, 2));",
+    "function F() {} var b = F.bind(); var log = []; Object.defineProperty(F, Symbol.hasInstance, {get: function () { log.push('get'); return undefined; }}); print(new F() instanceof b, ({}) instanceof b, log.join());",
+    "var f = function () {}; var b = f.bind(); f.prototype = 1; try { ({}) instanceof b; } catch (e) { print(e instanceof TypeError); } print(1 instanceof b); function G() {} var c = G.bind(); Object.defineProperty(c, Symbol.hasInstance, {value: null}); print(new G() instanceof c, new G() instanceof c.bind(1).bind(2));",
+    "var o = {}; o[Symbol.hasInstance] = 5; try { 1 instanceof o; } catch (e) { print(e instanceof TypeError); } var p = {}; p[Symbol.hasInstance] = function () { return 'yes'; }; print(1 instanceof p); try { 1 instanceof {}; } catch (e) { print(e instanceof TypeError); } print(Function.prototype[Symbol.hasInstance].call({}, 1), Function.prototype[Symbol.hasInstance].call(1, 1));",
+    "(function () { print(Object.getOwnPropertySymbols(arguments).length, arguments.hasOwnProperty(Symbol.iterator), Symbol.iterator in arguments, Object.getOwnPropertyNames(arguments).join()); })(1); (function () { 'use strict'; print(Object.getOwnPropertySymbols(arguments).length, Object.getOwnPropertySymbols(arguments)[0] === Symbol.iterator); })();",
+    "var log = []; var o = {toString: function () { log.push('called'); return 'x'; }}; try { Symbol.keyFor(o); } catch (e) { print(e instanceof TypeError, log.length); } try { Symbol.keyFor('a'); } catch (e) { print(e instanceof TypeError); } try { Symbol.keyFor(); } catch (e) { print(e instanceof TypeError); } try { Symbol.keyFor(Object(Symbol.for('w'))); } catch (e) { print(e instanceof TypeError); }",
+    "var t = Object.prototype.toString; var o = {}; o[Symbol.toStringTag] = 'X'; var f = function () {}; f[Symbol.toStringTag] = 'F'; var n = {}; n[Symbol.toStringTag] = 5; var a = []; a[Symbol.toStringTag] = 'A'; print(t.call(o), t.call(f), t.call(n), t.call(a), t.call(Symbol()), t.call(Object(Symbol())), t.call(Math), t.call(Symbol.prototype));",
+    "var t = Object.prototype.toString; Object.defineProperty(Boolean.prototype, Symbol.toStringTag, {get: function () { return typeof this; }, configurable: true}); print(t.call(true), t.call(Object(false))); (function () { var d = arguments; d[Symbol.toStringTag] = 'Args'; print(t.call(d), t.call(new Error('x')), t.call(null), t.call(undefined)); })();",
+    "var log = []; var o = {}; o[Symbol.toPrimitive] = function (hint) { log.push(hint); return 7; }; var k = {}; k[o] = 1; print(+o, o + '', `${o}`, o == 7, o < 8, o * 2, Object.keys(k).join(), log.join());",
+    "var o = {valueOf: function () { return 1; }}; o[Symbol.toPrimitive] = undefined; print(o + 1); o[Symbol.toPrimitive] = null; print(o + 1); o[Symbol.toPrimitive] = 5; try { o + 1; } catch (e) { print(e instanceof TypeError); } o[Symbol.toPrimitive] = function () { return {}; }; try { o + 1; } catch (e) { print(e instanceof TypeError); } o[Symbol.toPrimitive] = function () { return Symbol.iterator; }; var z = {}; z[o] = 3; print(z[Symbol.iterator]);",
+    "var s = Symbol('w'); var w = Object(s); print(typeof w, w == s, w === s, w instanceof Symbol, s instanceof Symbol, w.valueOf() === s, w[Symbol.toPrimitive]('default') === s, w.description, Object.getPrototypeOf(w) === Symbol.prototype); var o = {}; o[w] = 4; print(o[s]);",
+    "var s = Symbol('c'); var tests = [function () { return s + ''; }, function () { return +s; }, function () { return `${s}`; }, function () { return s * 2; }, function () { return [s].join(); }, function () { return s < 1; }, function () { return new Error(s); }, function () { return '' + Object(s); }]; var r = []; for (var i = 0; i < tests.length; i++) { try { tests[i](); r.push('ok'); } catch (e) { r.push(e instanceof TypeError); } } print(r.join(' '), !s, s ? 1 : 2, s == Object(s), [s].indexOf(s), [s].includes(s));",
+    "var a = Symbol('a'), b = Symbol('b'); var o = {}; o[b] = 1; o.x = 2; o[a] = 3; o[1] = 4; Object.defineProperty(o, Symbol('h'), {value: 5, enumerable: false}); var syms = Object.getOwnPropertySymbols(o); var r = []; for (var i = 0; i < syms.length; i++) r.push(syms[i].toString()); var seen = []; for (var k in o) seen.push(k); print(r.join(), Object.keys(o).join(), Object.getOwnPropertyNames(o).join(), seen.join(), a in o, delete o[a], a in o, Object.prototype.hasOwnProperty.call(o, b), Object.prototype.propertyIsEnumerable.call(o, syms[2]));",
+    "var a = Symbol('a'); var src = {}; src[a] = 1; Object.defineProperty(src, Symbol('hidden'), {value: 2}); var dst = Object.assign({}, src); print(Object.getOwnPropertySymbols(dst).length, dst[a]); var f = Object.freeze(src); var d = Object.getOwnPropertyDescriptor(f, a); print(d.writable, d.configurable, Object.isFrozen(f)); var props = {}; props[a] = {value: 9, enumerable: true}; var made = Object.create(null, props); print(made[a], Object.getOwnPropertySymbols(made).length);",
+    "var s = Symbol('n'), e = Symbol(); var o = {[s]: function () {}, [e]: function () {}, [Symbol.iterator]: () => 1}; var acc = {get [s]() { return 1; }, set [s](v) {}}; var d = Object.getOwnPropertyDescriptor(acc, s); class C { static [s]() {} [e]() {} } var later = {}; later[s] = function () {}; print(o[s].name, o[e].name === '', o[Symbol.iterator].name, d.get.name, d.set.name, C[s].name, C.prototype[e].name === '', later[s].name === '', o[s].bind().name);",
+    "var d = Object.getOwnPropertyDescriptor(Symbol, 'hasInstance'); print(d.writable, d.enumerable, d.configurable, Symbol.iterator.toString(), Symbol.hasInstance.description, Symbol.keyFor(Symbol.iterator), Symbol.for('Symbol.iterator') === Symbol.iterator); var h = Object.getOwnPropertyDescriptor(Function.prototype, Symbol.hasInstance); print(typeof h.value, h.writable, h.enumerable, h.configurable, h.value.name, h.value.length);",
+    "function F() {} var b = F; for (var i = 0; i < 100; i++) b = b.bind(); print(new F() instanceof b, ({}) instanceof b);",
+    "(function () { var it = arguments[Symbol.iterator]; var d = Object.getOwnPropertyDescriptor(arguments, Symbol.iterator); print(typeof it, it.name, it.length, d.writable, d.enumerable, d.configurable, d.value === it); (function () { print(arguments[Symbol.iterator] === it); })(); })();",
+    "(function () { 'use strict'; Object.seal(arguments); print(Object.isSealed(arguments), Object.isFrozen(arguments)); Object.freeze(arguments); print(Object.isFrozen(arguments), Object.getOwnPropertyDescriptor(arguments, Symbol.iterator).writable); })(); (function () { delete arguments.length; delete arguments.callee; Object.preventExtensions(arguments); print(Object.isSealed(arguments), delete arguments[Symbol.iterator], Object.isSealed(arguments), Object.isFrozen(arguments)); })();",
+];
+
+#[test]
+fn symbols_answer_as_chrome_does() {
+    as_chrome("SYMBOLS", SYMBOLS.iter().map(|p| (*p).to_owned()).collect());
+}
+
 /// A program's `var`s and functions come onto the global object one at a time, in the order written; one that
 /// cannot be declared leaves the earlier ones there.
 const GLOBAL_ORDER: &[&str] = &[
@@ -1424,7 +1541,6 @@ const NOT_BUILT: &[&str] = &[
     // The fork's list has the entry points of its own shell in it, which are not the program's business.
     "print(Object.getOwnPropertyNames(globalThis).length);",
     "print(typeof Object.getOwnPropertyDescriptors(globalThis));",
-    "print(typeof Symbol === 'function');",
     "var s = new Set();",
     "print(Math.sumPrecise([1, 2]));",
     "print(JSON.stringify({}));",
@@ -1465,6 +1581,13 @@ const NOT_BUILT: &[&str] = &[
     "print(typeof Error.captureStackTrace);",
     "print(Error.stackTraceLimit);",
     "function f() { 'use strict'; return arguments; } var a = f(1); try { a.callee = 1; print('assigned'); } catch (e) { print('threw'); }",
+    "var a = [1]; a.constructor = {}; a.constructor[Symbol.species] = function () { return {length: 0}; }; print(a.map(function (x) { return x; }).length);",
+    // An arguments object's `Symbol.iterator` is a function with the right name that cannot be called yet.
+    "(function () { arguments[Symbol.iterator](); print('called'); })();",
+    "(function () { print(arguments[Symbol.iterator] === Array.prototype.values); })();",
+    // Sealing and freezing change every property, the ones that are not there yet too.
+    "Object.freeze(Array.prototype); var a = []; a.flat = 1; print(a.flat);",
+    "print(Object.isFrozen(Object.seal(String.prototype)));",
 ];
 
 #[test]

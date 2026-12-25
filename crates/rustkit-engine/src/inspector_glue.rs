@@ -120,6 +120,15 @@ fn console_record(
     sink.console_with_stacks(level, message, location, stacks);
 }
 
+/// An error of the engine's own on the page's console, where a `console.error` of the page's goes. The page's script is
+/// not asked, so one that replaced `console.error` changes nothing.
+pub(crate) fn console_error(bindings: &DomBindings, inspector: &Inspector, message: &str) {
+    let (view, level) = (inspector.view_id(), rustkit_js::LogLevel::Error);
+    crate::console_log::console_message(view, level, message, None);
+    crate::console_file::console(&crate::console_file::Page::new(view, &bindings.location().href), level, message, None);
+    inspector.console(ConsoleLevel::Error, message, None);
+}
+
 /// Push `record` onto a script log. A page exception in it reaches the
 /// Inspector from the runtime's report at the next drain; only the engine's
 /// own failures (a panic inside the JS engine, an import map it refused),

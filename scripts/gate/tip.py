@@ -37,6 +37,7 @@ import config  # noqa: E402
 import flaky  # noqa: E402
 import limits  # noqa: E402
 import parse  # noqa: E402
+import runner  # noqa: E402
 import stages  # noqa: E402
 from store import Store  # noqa: E402
 
@@ -146,6 +147,12 @@ def slot_times(now: float) -> list[tuple[float, str]]:
     """[(when, kind)] of SLOTS yesterday, today and tomorrow, in order."""
     days = [time.strftime("%Y-%m-%d ", time.localtime(now + d * 86400)) for d in (-1, 0, 1)]
     return sorted((time.mktime(time.strptime(day + hm, "%Y-%m-%d %H:%M")), kind) for day in days for hm, kind in SLOTS.items())
+
+
+def soon(minutes: int, now: float | None = None) -> bool:
+    """A fixed run is due within so many minutes."""
+    now = time.time() if now is None else now
+    return any(0 <= t - now < minutes * 60 for t, _ in slot_times(now))
 
 
 def tip_head() -> str | None:
@@ -315,18 +322,31 @@ def accepted_values(wt: Path, head: str) -> list[dict]:
     if not git(wt, "ls-tree", "--name-only", head, ACCEPTED):
         return []
     out = tomllib.loads(git(wt, "show", "%s:%s" % (head, ACCEPTED))).get("value", [])
+    keys, statuses = {"case", "from", "to", "merge", "why"}, {"from_status", "to_status"}
     for v in out:
-        if set(v) != {"case", "from", "to", "merge", "why"} or not re.search(r"#issuecomment-\d+$", str(v["why"])):
-            raise RuntimeError("%s: an entry is {case, from, to, merge, why}, `why` the GitHub comment with the reason: %s" % (ACCEPTED, v))
+        if set(v) not in (keys, keys | statuses) or not re.search(r"#issuecomment-\d+$", str(v["why"])) or v.get("from_status") == "PASS":
+            raise RuntimeError("%s: an entry is {case, from, to, merge, why}, `why` the GitHub comment with the reason, and for a change of "
+                               "status from_status (never PASS) and to_status: %s" % (ACCEPTED, v))
     return out
+
+
+def move_words(v: dict) -> str:
+    return "%s -> %s" % tuple(" ".join(str(v[k]) for k in (end + "_status", end) if k in v) for end in ("from", "to"))
+
+
+def accepted_line(accepted) -> str:
+    """The batch config's line for the entries of accepted_values, "" for none."""
+    if not accepted:
+        return ""
+    return "accepted_moves = [%s]\n" % ", ".join("{case = %s, from = %s, to = %s, link = %s%s}" % (
+        json.dumps(v["case"]), v["from"], v["to"], json.dumps(v["why"]),
+        "".join(", %s = %s" % (k, json.dumps(v[k])) for k in ("from_status", "to_status") if k in v)) for v in accepted)
 
 
 def config_text(number: int, good: int, base: str, base_tree: str, head: str, wt: Path, floors: dict, day: bool, accepted=()) -> str:
     """The batch config of a tip run: one member, develop's tip, on the last green base."""
     skip = "stages_skip = %s\n" % json.dumps(list(DAY_SKIP)) if day else ""
-    if accepted:
-        skip += "accepted_moves = [%s]\n" % ", ".join("{case = %s, from = %s, to = %s, link = %s}" % (
-            json.dumps(v["case"]), v["from"], v["to"], json.dumps(v["why"])) for v in accepted)
+    skip += accepted_line(accepted)
     return ('number = %d\nprevious = %d\ntier = "full"\nbase = "%s"\nbase_tree = "%s"\nworktree = "%s"\n'
             'gate0_warnings = 36\nrenderer_warnings = 0\nrw_set = "smoke"\nrs_pair = "never"\n%s\n[floors]\n%s\n'
             '[[member]]\npr = 0\ntip = true\nhead = "%s"\ntier = "full"\nmovers = "toward-chrome"\n'
@@ -422,6 +442,9 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
              "develop %s against %s (bank %d), %d landings, %s set, %d min" % (
                  info["head"][:9], info["base"][:9], info["good"], len(info["landings"]), "day" if info["day"] else "night",
                  info["wall_s"] // 60), ""]
+    if info.get("judged_again"):
+        lines += ["**Judged again** from its stored results with the accepted list of develop %s; nothing ran again. It was RED: %s." % (
+            info["judged_again"][:9], ", ".join(info["was_red"])), ""]
     note = window_note(times, red)
     if not done and not red and not_run != ["realwindow"]:
         lines += ["The gate stopped before its stages ran:", ""] + \
@@ -456,7 +479,7 @@ def report(run: Path, wt, info: dict, solo: dict) -> str:
         lines += ["  - left: " + s for res in info["search"].values() for r in res.values() if len(r.get("left", ())) <= 12 for s in r.get("left", ())] + [""]
     if info.get("accepted"):
         used = accepted_used(run)
-        lines += ["## Accepted WPT values", ""] + ["- %s: %s -> %s, merge #%s, %s: %s" % (v["case"], v["from"], v["to"], v["merge"], v["why"],
+        lines += ["## Accepted WPT values", ""] + ["- %s: %s, merge #%s, %s: %s" % (v["case"], move_words(v), v["merge"], v["why"],
                   "used" if v["case"] in used else "not used by this run") for v in info["accepted"]] + [""]
     judge = judge_lines(times)
     if judge:
@@ -642,6 +665,58 @@ def accept(number: int, by: str) -> int:
     return 0
 
 
+def judge(number: int, post: bool = True) -> int:
+    """A finished run that is red only because WPT values moved, read again with the accepted list of develop as it is now: no
+    test runs. Every move has its entry: the run is what it would have been with that list, and `accept` treats it as any other.
+    Anything else: nothing is written."""
+    with open(state_dir() / "tip.lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            say("NOT JUDGED: a tip run holds the checkout")
+            return 1
+        return judge_locked(number, post)
+
+
+def judge_locked(number: int, post: bool) -> int:
+    store, wt = Store(), checkout()
+    rd, cfg = store.run_dir(number), store.config(number)
+    info, good = json.loads((rd / "tip.json").read_text()), json.loads((store.root / "tip.json").read_text())["good"]
+    if info["red"] != ["wpt"] or info["not_run"] or info["good"] != good or "RED wpt: a case moved away" not in last_run_text((rd / "times.txt").read_text()):
+        say("not judged: only a finished run against the present base %d, red for moved WPT values alone (run %d is %s, red %s, did not run %s, base %d)"
+            % (good, number, info["result"], info["red"], info["not_run"], info["good"]))
+        return 1
+    git(wt, "fetch", "-q", "origin", "develop")
+    sha = git(wt, "rev-parse", "FETCH_HEAD")
+    accepted = accepted_values(wt, sha)
+    text = re.sub(r"^accepted_moves = .*\n", "", cfg.read_text(), flags=re.M).replace("\n[floors]\n", accepted_line(accepted) + "\n[floors]\n", 1)
+    ctx = runner.Ctx(config.parse(text, cfg), store, rd)
+    g = stages.wpt_compare(ctx)
+    if g["bad"]:
+        say("still RED wpt with the accepted list of %s: away %s; missing %s; new %s" % (sha[:9], [x[0] for x in g["away"]], g["missing"], g["new"]))
+        return 1
+    ctx.log("JUDGED AGAIN wpt with the accepted list of develop %s; nothing ran again" % sha)
+    if not stages.wpt_verdict(ctx):
+        return 1
+    cfg.write_text(text)
+    st = ctx.state()
+    st.update(red=[], config=ctx.batch.digest)
+    ctx.mark_done(st, "wpt")
+    times = last_run_text((rd / "times.txt").read_text())
+    info.update(accepted=accepted, judged_again=sha, was_red=info["red"])
+    info["result"], info["red"], info["not_run"] = verdict(0, times, [], [])
+    (rd / "tip.json").write_text(json.dumps(info, indent=1))
+    text = report(rd, wt, info, info["solo"])
+    (rd / "report.md").write_text(text)
+    latest = state_dir() / "tip-latest.md"
+    if latest.exists() and latest.read_text().startswith("# Tip gate %d:" % number):
+        latest.write_text(text)
+    say("run %d: %s; `tip.py accept %d --by <the comment's URL>` makes it the next base" % (number, info["result"], number))
+    if post:
+        post_status(info["head"], STATES[info["result"]], "%s, WPT judged again with develop %s%s" % (info["result"], sha[:9], accepted_words(rd)))
+    return 0
+
+
 def window_result(slot_dir: Path, floor: list[str] | None) -> tuple[str, str, list[str]]:
     """(GitHub state, description, check names) of the 02:00 nightly's two full real-window passes. A pass counts when its
     seat was awake and everything ran; every FAIL with no known blocker is a failure; checks gone since the last accepted
@@ -712,16 +787,24 @@ def main(argv=None) -> int:
     c = sub.add_parser("accept")
     c.add_argument("number", type=int)
     c.add_argument("--by", required=True)
+    j = sub.add_parser("judge", help="a finished run, red only for WPT, again with the accepted list of develop")
+    j.add_argument("number", type=int)
+    j.add_argument("--no-post", action="store_true")
     sub.add_parser("window").add_argument("slot")
     w = sub.add_parser("accept-window")
     w.add_argument("slot")
     w.add_argument("--by", required=True)
     sub.add_parser("report").add_argument("run_dir")
+    sub.add_parser("soon", help="exit 0 when a fixed run is due within so many minutes").add_argument("minutes", type=int)
     a = ap.parse_args(argv)
     if a.cmd == "poll":
         return poll(a.slot)
+    if a.cmd == "soon":
+        return 0 if soon(a.minutes) else 1
     if a.cmd == "accept":
         return accept(a.number, a.by)
+    if a.cmd == "judge":
+        return judge(a.number, not a.no_post)
     if a.cmd in ("window", "accept-window"):
         return window(a.slot, getattr(a, "by", None))
     if a.cmd == "report":

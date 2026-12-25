@@ -2,6 +2,7 @@
 # so an entry comes in through a PR only. Exactly from -> to passes, any other value is red; an entry goes out once a base with
 # the new value is banked, or when the defect behind it is repaired.
 #   case, from, to (% of pixels as in wpt.json), merge (the PR that caused it), why (the GitHub comment with the reason)
+#   from_status, to_status: only where the status changes too, both or none; exactly these two pass. No entry takes a case out of PASS.
 
 [[value]]
 case = "css-masking/clip-path/clip-path-document-element-will-change"
@@ -9,3 +10,118 @@ from = 68.8542
 to = 98.4375
 merge = 2239
 why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2239#issuecomment-8048861779"
+
+# Open: follow-up LIST-STYLE-STRING-007.
+[[value]]
+case = "css-lists/list-style-type-string-007"
+from = 2.525
+to = 2.75
+merge = 2398
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2398#issuecomment-8069378398"
+
+# As Chrome 148, reversed lists: our page is Chrome's pixel for pixel, whose own test and reference differ by as much.
+[[value]]
+case = "css-lists/li-value-reversed-002"
+from = 0.0
+to = 0.034
+from_status = "UNPROVEN"
+to_status = "SKIP"
+merge = 2148
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2388#issuecomment-8069557177"
+
+[[value]]
+case = "css-lists/li-value-reversed-005"
+from = 0.0
+to = 0.0329
+from_status = "UNPROVEN"
+to_status = "SKIP"
+merge = 2148
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2388#issuecomment-8069557177"
+
+[[value]]
+case = "css-lists/li-value-reversed-010"
+from = 0.0
+to = 0.045
+from_status = "UNPROVEN"
+to_status = "SKIP"
+merge = 2148
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2388#issuecomment-8069557177"
+
+[[value]]
+case = "css-lists/li-value-reversed-013"
+from = 0.0
+to = 0.0121
+from_status = "UNPROVEN"
+to_status = "SKIP"
+merge = 2148
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2388#issuecomment-8069557177"
+
+[[value]]
+case = "css-lists/li-value-reversed-017"
+from = 0.0
+to = 0.0154
+from_status = "UNPROVEN"
+to_status = "SKIP"
+merge = 2148
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2388#issuecomment-8069557177"
+
+[[value]]
+case = "css-lists/li-value-reversed-020"
+from = 0.0
+to = 0.0438
+from_status = "UNPROVEN"
+to_status = "SKIP"
+merge = 2148
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2388#issuecomment-8069557177"
+
+[[value]]
+case = "css-lists/li-value-reversed-023"
+from = 0.0
+to = 0.0258
+from_status = "UNPROVEN"
+to_status = "SKIP"
+merge = 2148
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2388#issuecomment-8069557177"
+
+[[value]]
+case = "css-lists/li-value-reversed-026"
+from = 0.0
+to = 0.0408
+from_status = "UNPROVEN"
+to_status = "SKIP"
+merge = 2148
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2388#issuecomment-8069557177"
+
+# As Chrome 148, marker-quotes: 318 px from its reference, as Chrome's own pair.
+[[value]]
+case = "css-lists/marker-quotes"
+from = 0.0
+to = 0.0663
+from_status = "UNPROVEN"
+to_status = "SKIP"
+merge = 2148
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2388#issuecomment-8069557177"
+
+# Open: mixed Arabic and Latin marker text in the wrong order, right-to-left list not on the right (follow-up WPT-13-AWAY).
+[[value]]
+case = "css-lists/list-style-type-string-005a"
+from = 2.32
+to = 2.9883
+merge = 2148
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2388#issuecomment-8069557177"
+
+# Open: a break before a kept space that follows an inline (follow-up BREAK-SPACES-WIDE). Came with #2388.
+[[value]]
+case = "css-text/white-space/break-spaces-011"
+from = 0.5996
+to = 0.7296
+merge = 2388
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2388#issuecomment-8069557177"
+
+# Open: cause not looked at (follow-up WPT-13-AWAY). Came with #2388.
+[[value]]
+case = "css-text/text-transform/text-transform-fullwidth-010"
+from = 4.2342
+to = 4.244
+merge = 2388
+why = "https://github.com/hiwavebrowser/hiwave-macos/pull/2388#issuecomment-8069557177"

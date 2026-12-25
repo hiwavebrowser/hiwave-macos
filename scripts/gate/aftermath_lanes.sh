@@ -86,6 +86,13 @@ export_limits() {   # the shared limits (limits.env) into every job's environmen
   [ "$err" = "${LIMITS_SAID:-}" ] || { [ -z "$err" ] || log "$err"; LIMITS_SAID=$err; }
 }
 
+guard() {   # job_guard.py: ends a job that holds too much memory, names a silent one; a complaint of its own is logged once
+  local line err
+  while IFS= read -r line; do log "$line"; done < <(python3 "$HERE/job_guard.py" "$R" "$D" 2>"$Q/guard.err")
+  err=$(tail -1 "$Q/guard.err" 2>/dev/null)
+  [ "$err" = "${GUARD_SAID:-}" ] || { [ -z "$err" ] || log "guard: $err"; GUARD_SAID=$err; }
+}
+
 timed_holds() {   # 0 if a live timed run holds or waits for the machine, or an exclusive smoke window (gate.smoke)
   local m p
   for m in busy handed smoke; do
@@ -156,7 +163,7 @@ ADOPTED=()   # slot -> 1 when the job was started by an earlier runner (no exit 
 
 finish() {   # slot rc: write the EXIT line, move the .cmd to done/, free the slot
   local s=$1 rc=$2 n=${NAME_OF[$1]}
-  rm -f "$R/$n.rc" "$R/$n.cut" "$R/$n.requeued"
+  rm -f "$R/$n.rc" "$R/$n.cut" "$R/$n.requeued" "$R/$n.quiet"
   local began; began=$(date -r "$R/$n.pid" +%s 2>/dev/null || date +%s)
   echo "EXIT $rc $(date '+%F %T')" >> "$D/$n.log"
   mv -f "$R/$n.cmd" "$D/$n.cmd"; rm -f "$R/$n.pid"
@@ -200,7 +207,7 @@ requeue() {   # name: a job the machine's restart ended runs again from the star
   log "requeued $1: the machine restarted while it ran"
   mv -f "$D/$1.log" "$D/$1.before-restart.log" 2>/dev/null
   : > "$R/$1.requeued"
-  rm -f "$R/$1.pid" "$R/$1.rc" "$R/$1.cut"; mv -f "$R/$1.cmd" "$Q/$1.cmd"
+  rm -f "$R/$1.pid" "$R/$1.rc" "$R/$1.cut" "$R/$1.quiet"; mv -f "$R/$1.cmd" "$Q/$1.cmd"
 }
 
 adopt() {   # after a restart: keep the slot of a job an earlier runner started, or close it out if it is gone
@@ -244,18 +251,30 @@ builds() {   # file: a worker job that builds, or may
   grep -qE '^# no-build([^[:alnum:]_-]|$)' "$1" 2>/dev/null || return 0
   grep -vE '^[[:space:]]*#' "$1" | grep -qE '(^|[^[:alnum:]_.-])(cargo|rustc|xcodebuild)([[:space:]"'"'"',]|$)'
 }
-builds_high() {   # as many worker jobs that build run as may
-  local n k=0
-  for n in ${NAME_OF[@]+"${NAME_OF[@]}"}; do builds "$R/$n.cmd" && k=$((k + 1)); done
-  [ "$k" -ge "${LANES_BUILDS_MAX:-1}" ]
+builds_running() { local n k=0; for n in ${NAME_OF[@]+"${NAME_OF[@]}"}; do builds "$R/$n.cmd" && k=$((k + 1)); done; echo "$k"; }
+BUILDS_MAX=1
+builds_max() {   # sets BUILDS_MAX, once a look: LANES_BUILDS_MAX, but one with a full check that runs, waits or is due soon (owner 2026-12-25)
+  local n
+  BUILDS_MAX=${LANES_BUILDS_MAX:-1}
+  [ "$BUILDS_MAX" -gt 1 ] || return 0
+  for n in ${NAME_OF[@]+"${NAME_OF[@]}"}; do is_full "$n" && BUILDS_MAX=1; done
+  if full_waiting || tip_due >/dev/null || python3 "$HERE/tip.py" soon "${LANES_FULL_SOON_MIN:-20}" 2>/dev/null; then BUILDS_MAX=1; fi
+}
+builds_high() { [ "$(builds_running)" -ge "$BUILDS_MAX" ]; }   # as many worker jobs that build run as may
+shared_of() { sed -nE 's/^[^#]*shared_build\.sh"? +(engine|app).*/\1/p' "$1" 2>/dev/null | head -1; }   # file: the shared build folder it takes
+shared_held() {   # file: a running job has that folder until it ends, also when it only measures by now
+  local k n; k=$(shared_of "$1")
+  [ -n "$k" ] || return 1
+  for n in ${NAME_OF[@]+"${NAME_OF[@]}"}; do [ "$(shared_of "$R/$n.cmd")" = "$k" ] && return 0; done
+  return 1
 }
 full_waiting() { local f; for f in "$Q"/*.cmd; do is_full "$(basename "$f" .cmd)" && return 0; done; return 1; }
 worker_waiting() { local f; for f in "$Q"/*.cmd; do [ -e "$f" ] && ! is_full "$(basename "$f" .cmd)" && return 0; done; return 1; }
 all_wait() {   # why no waiting job may start, when none may
   local why=""
   full_waiting && full_high && why="${LANES_FULL_CHECKS_MAX:-1} full checks run"
-  worker_waiting && builds_high && why="$why${why:+, }${LANES_BUILDS_MAX:-1} worker builds run"
-  echo "$why"
+  worker_waiting && builds_high && why="$why${why:+, }$BUILDS_MAX worker builds run"
+  echo "${why:-no waiting job may run beside those that run}"
 }
 mark_full() {   # gate.full names the full check that runs: CI starts one job at a time meanwhile (ci_job_started.sh)
   local s now="" f="$SHARE/gate.full"
@@ -281,7 +300,7 @@ just_started() {   # the last job (shards apart) started a moment ago; a file, s
 }
 next_job() {   # the oldest queued shard, else the oldest job that may run beside what runs
   local f first="" full="" build=""
-  full_high && full=1
+  { full_high || [ "$(builds_running)" -gt 1 ]; } && full=1   # it starts beside one build, not two
   builds_high && build=1
   while IFS= read -r f; do
     [ -n "$f" ] || continue
@@ -289,6 +308,7 @@ next_job() {   # the oldest queued shard, else the oldest job that may run besid
     [ -z "$first" ] || continue
     [ -n "$full" ] && is_full "$(basename "$f" .cmd)" && continue
     [ -n "$build" ] && builds "$f" && continue
+    shared_held "$f" && continue
     first=$f
   done < <(ls -tr "$Q"/*.cmd 2>/dev/null)
   [ -n "$first" ] && echo "$first"
@@ -315,9 +335,11 @@ while :; do
   legacy_queue_check
   reap
   export_limits
+  guard
   mark_full
+  builds_max
   next=$(next_job)
-  [ -z "$next" ] && why=$(all_wait) && [ -n "$why" ] && [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
+  [ -z "$next" ] && ls "$Q"/*.cmd >/dev/null 2>&1 && why=$(all_wait) && [ -n "$why" ] && [ "$why" != "$said" ] && { log "holding: $why"; said=$why; }
   if [ -n "$next" ] && slot=$(free_slot); then
     why=""
     timed_holds && why="a timed run or a job that needs a quiet machine holds or waits for it"

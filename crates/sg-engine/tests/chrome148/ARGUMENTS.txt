@@ -152,9 +152,6 @@ undefined
 1
 5
 # ok
-==== sg-case 3bb6f39d0de505fb
-0,length,callee:1
-# ok
 ==== sg-case 28a41f68e46c5fbb
 object1
 # ok
@@ -225,4 +222,7 @@ true 7:7
 ==== sg-case a9b08009ae62659a
 TypeError
 1:1:undefined
+# ok
+==== sg-case 3bb6f39d0de505fb
+0,length,callee:1
 # ok
