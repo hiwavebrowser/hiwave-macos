@@ -20,6 +20,7 @@ mod for_in;
 mod functions;
 mod generated;
 mod global;
+mod intl;
 mod iteration;
 mod iterator;
 mod json;

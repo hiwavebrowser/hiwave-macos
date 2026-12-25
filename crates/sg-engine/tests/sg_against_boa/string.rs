@@ -258,7 +258,7 @@ fn texts_are_in_the_order_of_chromes_english() {
 }
 
 /// Knows its locale and nothing else.
-struct English;
+pub(crate) struct English;
 
 impl Host for English {
     fn now(&self) -> f64 {

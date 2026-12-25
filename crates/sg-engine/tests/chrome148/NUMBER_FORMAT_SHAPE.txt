@@ -1,0 +1,154 @@
+==== sg-case e9bfd99258a7a751
+w-c 'Intl' --c [object Intl] getCanonicalLocales supportedValuesOf DateTimeFormat NumberFormat Collator v8BreakIterator PluralRules RelativeTimeFormat ListFormat Locale DisplayNames Segmenter DurationFormat 1
+w-c length name prototype supportedLocalesOf --- 0 NumberFormat
+constructor resolvedOptions formatToParts format formatRange formatRangeToParts 'Intl.NumberFormat' --c [object Intl.NumberFormat]
+constructor w-c 0 NumberFormat
+resolvedOptions w-c 0 resolvedOptions
+formatToParts w-c 1 formatToParts
+get format 0 undefined false true
+# ok
+==== sg-case 839c6fa97690bfdc
+true '' 1 false true 0 true true [object Intl.NumberFormat]
+1,234.5 1 1,000 1,000,000
+true 1,234 1
+1
+# ok
+==== sg-case be88fbc7f6fc7e9a
+TypeError: Method get Intl.NumberFormat.prototype.format called on incompatible receiver undefined
+TypeError: Method Intl.NumberFormat.prototype.resolvedOptions called on incompatible receiver undefined
+TypeError: Method Intl.NumberFormat.prototype.formatToParts called on incompatible receiver undefined
+TypeError: Method get Intl.NumberFormat.prototype.format called on incompatible receiver null
+TypeError: Method Intl.NumberFormat.prototype.resolvedOptions called on incompatible receiver null
+TypeError: Method Intl.NumberFormat.prototype.formatToParts called on incompatible receiver null
+TypeError: Method get Intl.NumberFormat.prototype.format called on incompatible receiver 5
+TypeError: Method Intl.NumberFormat.prototype.resolvedOptions called on incompatible receiver 5
+TypeError: Method Intl.NumberFormat.prototype.formatToParts called on incompatible receiver 5
+TypeError: Method get Intl.NumberFormat.prototype.format called on incompatible receiver x
+TypeError: Method Intl.NumberFormat.prototype.resolvedOptions called on incompatible receiver x
+TypeError: Method Intl.NumberFormat.prototype.formatToParts called on incompatible receiver x
+TypeError: Method UnwrapNumberFormat called on incompatible receiver undefined
+TypeError: Method UnwrapNumberFormat called on incompatible receiver undefined
+TypeError: Method Intl.NumberFormat.prototype.formatToParts called on incompatible receiver #<Object>
+TypeError: Method UnwrapNumberFormat called on incompatible receiver undefined
+TypeError: Method UnwrapNumberFormat called on incompatible receiver undefined
+TypeError: Method Intl.NumberFormat.prototype.formatToParts called on incompatible receiver [object Array]
+TypeError: Method UnwrapNumberFormat called on incompatible receiver undefined
+TypeError: Method UnwrapNumberFormat called on incompatible receiver undefined
+TypeError: Method Intl.NumberFormat.prototype.formatToParts called on incompatible receiver #<NumberFormat>
+TypeError: Method UnwrapNumberFormat called on incompatible receiver undefined
+TypeError: Method UnwrapNumberFormat called on incompatible receiver undefined
+TypeError: Method Intl.NumberFormat.prototype.formatToParts called on incompatible receiver #<NumberFormat>
+{}
+# ok
+==== sg-case f27d7478bb0bc39a
+localeMatcher numberingSystem style currency currencyDisplay currencySign unit unitDisplay notation minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits roundingIncrement roundingMode roundingPriority trailingZeroDisplay compactDisplay useGrouping signDisplay
+localeMatcher numberingSystem style currency currencyDisplay currencySign unit unitDisplay notation minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits roundingIncrement roundingMode roundingPriority trailingZeroDisplay compactDisplay useGrouping signDisplay
+localeMatcher numberingSystem style currency currencyDisplay currencySign unit unitDisplay notation = notation minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits roundingIncrement roundingMode roundingPriority trailingZeroDisplay compactDisplay = compactDisplay useGrouping = useGrouping signDisplay = signDisplay
+localeMatcher numberingSystem style currency currencyDisplay currencySign unit unitDisplay notation = notation minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits roundingIncrement roundingMode roundingPriority trailingZeroDisplay compactDisplay = compactDisplay useGrouping = useGrouping signDisplay = signDisplay
+localeMatcher numberingSystem style currency currencyDisplay currencySign unit unitDisplay notation minimumIntegerDigits = minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits roundingIncrement = roundingIncrement roundingMode = roundingMode roundingPriority = roundingPriority trailingZeroDisplay = trailingZeroDisplay = minimumFractionDigits = maximumFractionDigits compactDisplay useGrouping signDisplay
+localeMatcher numberingSystem style currency currencyDisplay currencySign unit unitDisplay notation minimumIntegerDigits = minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits roundingIncrement = roundingIncrement roundingMode = roundingMode roundingPriority = roundingPriority trailingZeroDisplay = trailingZeroDisplay = minimumFractionDigits = maximumFractionDigits compactDisplay useGrouping signDisplay
+localeMatcher numberingSystem style currency currencyDisplay currencySign unit unitDisplay notation minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits roundingIncrement roundingMode roundingPriority trailingZeroDisplay = minimumSignificantDigits = maximumSignificantDigits compactDisplay useGrouping signDisplay
+localeMatcher numberingSystem style currency currencyDisplay currencySign unit unitDisplay notation minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits roundingIncrement roundingMode roundingPriority trailingZeroDisplay = minimumSignificantDigits = maximumSignificantDigits compactDisplay useGrouping signDisplay
+localeMatcher = localeMatcher numberingSystem = numberingSystem style = style currency = currency currencyDisplay = currencyDisplay currencySign = currencySign unit unitDisplay = unitDisplay notation minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits roundingIncrement roundingMode roundingPriority trailingZeroDisplay compactDisplay useGrouping signDisplay
+localeMatcher = localeMatcher numberingSystem = numberingSystem style = style currency = currency currencyDisplay = currencyDisplay currencySign = currencySign unit unitDisplay = unitDisplay notation minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits roundingIncrement roundingMode roundingPriority trailingZeroDisplay compactDisplay useGrouping signDisplay
+# ok
+==== sg-case 5aee3f12ab561b13
+RangeError: Value x out of range for Intl.NumberFormat options property style
+RangeError: Value x out of range for Number.prototype.toLocaleString options property style
+RangeError: Value x out of range for BigInt.prototype.toLocaleString options property style
+RangeError: Value null out of range for Intl.NumberFormat options property style
+RangeError: Value null out of range for Number.prototype.toLocaleString options property style
+RangeError: Value null out of range for BigInt.prototype.toLocaleString options property style
+RangeError: Value é� out of range for Intl.NumberFormat options property style
+RangeError: Value é� out of range for Number.prototype.toLocaleString options property style
+RangeError: Value é� out of range for BigInt.prototype.toLocaleString options property style
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a string
+RangeError: Value x out of range for Intl.NumberFormat options property notation
+RangeError: Value x out of range for Number.prototype.toLocaleString options property notation
+RangeError: Value x out of range for BigInt.prototype.toLocaleString options property notation
+RangeError: Value x out of range for Intl.NumberFormat options property localeMatcher
+RangeError: Value x out of range for Number.prototype.toLocaleString options property localeMatcher
+RangeError: Value x out of range for BigInt.prototype.toLocaleString options property localeMatcher
+RangeError: Invalid numberingSystem : x
+RangeError: Invalid numberingSystem : x
+RangeError: Invalid numberingSystem : x
+RangeError: Invalid numberingSystem : 
+RangeError: Invalid numberingSystem : 
+RangeError: Invalid numberingSystem : 
+RangeError: Invalid numberingSystem : abc-
+RangeError: Invalid numberingSystem : abc-
+RangeError: Invalid numberingSystem : abc-
+RangeError: Invalid numberingSystem : ééé
+RangeError: Invalid numberingSystem : ééé
+RangeError: Invalid numberingSystem : ééé
+RangeError: Value x out of range for Intl.NumberFormat options property useGrouping
+RangeError: Value x out of range for Number.prototype.toLocaleString options property useGrouping
+RangeError: Value x out of range for BigInt.prototype.toLocaleString options property useGrouping
+RangeError: Value x out of range for Intl.NumberFormat options property signDisplay
+RangeError: Value x out of range for Number.prototype.toLocaleString options property signDisplay
+RangeError: Value x out of range for BigInt.prototype.toLocaleString options property signDisplay
+RangeError: Value x out of range for Intl.NumberFormat options property compactDisplay
+RangeError: Value x out of range for Number.prototype.toLocaleString options property compactDisplay
+RangeError: Value x out of range for BigInt.prototype.toLocaleString options property compactDisplay
+RangeError: Invalid currency code : x
+RangeError: Invalid currency code : x
+RangeError: Invalid currency code : x
+RangeError: Invalid currency code : 
+RangeError: Invalid currency code : 
+RangeError: Invalid currency code : 
+RangeError: Invalid currency code : us1
+RangeError: Invalid currency code : us1
+RangeError: Invalid currency code : us1
+RangeError: Invalid currency code : usdx
+RangeError: Invalid currency code : usdx
+RangeError: Invalid currency code : usdx
+TypeError: Currency code is required with currency style.
+TypeError: Currency code is required with currency style.
+TypeError: Currency code is required with currency style.
+RangeError: Value x out of range for Intl.NumberFormat options property currencyDisplay
+RangeError: Value x out of range for Number.prototype.toLocaleString options property currencyDisplay
+RangeError: Value x out of range for BigInt.prototype.toLocaleString options property currencyDisplay
+RangeError: Value x out of range for Intl.NumberFormat options property currencySign
+RangeError: Value x out of range for Number.prototype.toLocaleString options property currencySign
+RangeError: Value x out of range for BigInt.prototype.toLocaleString options property currencySign
+RangeError: Value x out of range for Intl.NumberFormat options property unitDisplay
+RangeError: Value x out of range for Number.prototype.toLocaleString options property unitDisplay
+RangeError: Value x out of range for BigInt.prototype.toLocaleString options property unitDisplay
+TypeError: Intl.NumberFormat called on null or undefined
+TypeError: Number.prototype.toLocaleString called on null or undefined
+TypeError: BigInt.prototype.toLocaleString called on null or undefined
+# ok
+==== sg-case b68f7ce354105f76
+RangeError: minimumIntegerDigits value is out of range.
+RangeError: minimumIntegerDigits value is out of range.
+RangeError: minimumFractionDigits value is out of range.
+RangeError: minimumFractionDigits value is out of range.
+RangeError: minimumFractionDigits value is out of range.
+RangeError: maximumFractionDigits value is out of range.
+'0.33'
+'0.333'
+RangeError: minimumFractionDigits value is out of range.
+RangeError: maximumFractionDigits value is out of range.
+RangeError: maximumFractionDigits value is out of range.
+RangeError: minimumSignificantDigits value is out of range.
+RangeError: maximumSignificantDigits value is out of range.
+RangeError: maximumSignificantDigits value is out of range.
+RangeError: roundingIncrement value is out of range.
+RangeError: roundingIncrement value is out of range.
+RangeError: roundingIncrement value is out of range.
+RangeError: Value x out of range for Intl.NumberFormat options property roundingMode
+RangeError: Value x out of range for Intl.NumberFormat options property roundingPriority
+RangeError: Value x out of range for Intl.NumberFormat options property trailingZeroDisplay
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a Symbol value to a number
+'0.333'
+# ok
+==== sg-case 549647e1c82be171
+prototype length 0 text style
+TypeError: Number.prototype.toLocaleString requires that 'this' be a Number
+RangeError: Invalid language tag: e
+TypeError: BigInt.prototype.toLocaleString requires that 'this' be a BigInt
+0 0 fn toLocaleString w-c fn toLocaleString w-c
+# ok

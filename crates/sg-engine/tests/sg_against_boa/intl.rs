@@ -1,0 +1,117 @@
+//! `Intl`, and the numbers' `toLocaleString`. In English, which is all there is.
+use super::string::English;
+use super::*;
+
+/// `s` prints what a format was told and what it makes of some numbers.
+const FORMATS: &str = "function s(o) { var n = new Intl.NumberFormat('en', o); print([0, -0, 1, 9.99, -5.55, 1234.5678, 0.000123456, 0.0005, 99.95, 999.5, 1049, 1050, 9999, 12345, 999499, 999500, 1e6, 1.25e9, 1e15, 1e16, 1e21, NaN, -Infinity].map((x) => n.format(x)).join(' ')); print(JSON.stringify(n.resolvedOptions())); }\n";
+
+/// How a format writes numbers, for each option by itself and some together.
+const NUMBER_FORMAT: &[&str] = &[
+    "s(); s({}); s({style: 'percent'}); s({notation: 'compact'}); s({notation: 'compact', compactDisplay: 'long'}); s({compactDisplay: 'long'});",
+    "s({minimumFractionDigits: 2}); s({minimumFractionDigits: 5}); s({maximumFractionDigits: 0}); s({maximumFractionDigits: 1}); s({minimumFractionDigits: 2, maximumFractionDigits: 2}); s({minimumFractionDigits: 20}); s({minimumFractionDigits: 100}); s({maximumFractionDigits: 100});",
+    "s({maximumSignificantDigits: 1}); s({maximumSignificantDigits: 3}); s({minimumSignificantDigits: 3}); s({minimumSignificantDigits: 3, maximumSignificantDigits: 4}); s({minimumSignificantDigits: 21}); s({minimumSignificantDigits: 2, maximumFractionDigits: 1});",
+    "s({minimumIntegerDigits: 3}); s({minimumIntegerDigits: 5}); s({minimumIntegerDigits: 21}); s({minimumIntegerDigits: 4, useGrouping: 'min2'}); s({minimumIntegerDigits: 5, useGrouping: 'min2'}); s({minimumIntegerDigits: 3, notation: 'compact'});",
+    "s({style: 'percent', minimumFractionDigits: 1}); s({style: 'percent', maximumFractionDigits: 2}); s({style: 'percent', maximumSignificantDigits: 2}); s({style: 'percent', notation: 'compact'}); s({style: 'percent', notation: 'compact', compactDisplay: 'long'}); s({style: 'percent', notation: 'compact', minimumFractionDigits: 2});",
+    "s({notation: 'compact', minimumFractionDigits: 2}); s({notation: 'compact', maximumFractionDigits: 0}); s({notation: 'compact', maximumFractionDigits: 1}); s({notation: 'compact', maximumSignificantDigits: 1}); s({notation: 'compact', maximumSignificantDigits: 3}); s({notation: 'compact', minimumSignificantDigits: 4});",
+    "[true, false, 'always', 'auto', 'min2', 'true', 'false', undefined, '', null, 0, 'x'].forEach((g) => { print(q(g)); t(() => s({useGrouping: g})); t(() => s({useGrouping: g, notation: 'compact'})); });",
+    "['auto', 'never', 'always', 'exceptZero', 'negative'].forEach((g) => { s({signDisplay: g}); s({signDisplay: g, maximumFractionDigits: 0}); s({signDisplay: g, notation: 'compact', style: 'percent'}); });",
+    "s({currency: 'USD', currencyDisplay: 'name', currencySign: 'accounting', unitDisplay: 'long', localeMatcher: 'lookup', numberingSystem: 'latn', roundingIncrement: 1, roundingMode: 'halfExpand', roundingPriority: 'auto', trailingZeroDisplay: 'auto'}); s(5); s('abc'); s([]);",
+    "[{}, {notation: 'compact'}, {notation: 'compact', compactDisplay: 'long'}, {style: 'percent', notation: 'compact'}, {style: 'percent', notation: 'compact', compactDisplay: 'long'}, {style: 'percent', signDisplay: 'always', minimumFractionDigits: 1}, {minimumIntegerDigits: 5}, {signDisplay: 'exceptZero', maximumFractionDigits: 0}].forEach((o) => { var n = new Intl.NumberFormat('en', o); [-1234567.891, 0.5, -0.4, NaN, -Infinity, 12345n, '1e3'].forEach((x) => print(q(n.formatToParts(x)))); });",
+];
+
+/// Random numbers, written in many ways.
+const NUMBER_FORMAT_MANY: &str = "var seed = SEED; function rnd(n) { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; }
+function number() { var d = '', n = 1 + rnd(18); while (n--) d += rnd(3) ? rnd(10) : rnd(2) ? 9 : 0; if (rnd(3)) d += '.' + (rnd(2) ? '9'.repeat(rnd(5)) : '') + rnd(100000); if (!rnd(4)) d += 'e' + (rnd(50) - 25); d = (rnd(3) ? '' : '-') + d; return rnd(2) ? +d : d; }
+function pick(o, k, v) { if (!rnd(4)) o[k] = v; }
+for (var i = 0; i < 100; i++) { var o = {}, a = rnd(9), b = rnd(6), c = 1 + rnd(9), d = rnd(6); pick(o, 'minimumFractionDigits', a); pick(o, 'maximumFractionDigits', a + b); if (!('minimumFractionDigits' in o) && !('maximumFractionDigits' in o)) { pick(o, 'minimumSignificantDigits', c); pick(o, 'maximumSignificantDigits', c + d); }
+pick(o, 'style', 'percent'); pick(o, 'notation', 'compact'); pick(o, 'compactDisplay', 'long'); pick(o, 'minimumIntegerDigits', 1 + rnd(9)); pick(o, 'useGrouping', [true, false, 'min2', 'auto'][rnd(4)]); pick(o, 'signDisplay', ['never', 'always', 'exceptZero', 'negative'][rnd(4)]);
+var n = new Intl.NumberFormat('en', o), r = []; for (var j = 0; j < 6; j++) { var x = number(); r.push(x + ' ' + n.format(x)); } print(JSON.stringify(o), r.join(' | ')); }";
+
+/// What is taken for a number: texts keep all their digits.
+const NUMBER_FORMAT_VALUES: &[&str] = &[
+    "var n = new Intl.NumberFormat('en', {maximumFractionDigits: 40}), m = new Intl.NumberFormat('en', {maximumSignificantDigits: 3}); ['', '  ', '12', '  12.50  ', '-0', '-0.0', '+5', '1e3', '1E+3', '1e-2', '.5', '5.', '.', '0b101', '0o17', '0xff', '0x1e5', '-0xff', 'Infinity', '-Infinity', '+Infinity', 'infinity', '1_000', '1,000', '00012', '12abc', '1e', '\\n7\\t', '\\ufeff5\\u2003', '5\\u0000', '1n', '9007199254740993', '123456789012345678901234567890', '0.1234567890123456789012345', '123.456e2', '123456e-3', '1e-0', '--5', '+-5', '0e5', '0e99999999999999999999'].forEach((x) => t(() => x + ' ' + n.format(x) + ' ' + m.format(x)));",
+    "var n = new Intl.NumberFormat('en', {maximumFractionDigits: 40}), m = new Intl.NumberFormat('en', {maximumSignificantDigits: 3}); ['1e400', '-1e400', '1e5000', '1e99999999999999999999', '1.7976931348623158e308', '1.79769313486231580000001e308', '1.7976931348623159e308', '1e-400', '-1e-400', '2e-324', '1' + '0'.repeat(308), '1' + '0'.repeat(309), '0'.repeat(400) + '7', '0.' + '0'.repeat(330) + '1'].forEach((x) => t(() => n.format(x) + ' ' + m.format(x)));",
+    "var n = new Intl.NumberFormat('en'); [null, undefined, true, [], [5], {}, new Date(5), {valueOf() { return 10n; }}, {valueOf() { return '77.77777'; }}, {[Symbol.toPrimitive](h) { return h; }}, 12345678901234567890n, -5n, 0n, 1n << 200n, 5e-324, 1.7976931348623157e308, 1000000000000000.3, 0.1 + 0.2].forEach((v) => t(() => n.format(v))); print(n.format()); t(() => n.format(Symbol())); t(() => n.format({valueOf() { throw new RangeError('mine'); }})); t(() => n.formatToParts(Symbol()));",
+];
+
+/// The constructor and the methods: names, `this`, the order options are read in, and errors.
+const NUMBER_FORMAT_SHAPE: &[&str] = &[
+    "print(w(globalThis, 'Intl'), a(Intl, Symbol.toStringTag), Object.prototype.toString.call(Intl), Object.getOwnPropertyNames(Intl).join(' '), Object.getOwnPropertySymbols(Intl).length); print(w(Intl, 'NumberFormat'), Object.getOwnPropertyNames(Intl.NumberFormat).join(' '), w(Intl.NumberFormat, 'prototype'), Intl.NumberFormat.length, Intl.NumberFormat.name); var p = Intl.NumberFormat.prototype; print(Object.getOwnPropertyNames(p).join(' '), a(p, Symbol.toStringTag), Object.prototype.toString.call(p)); ['constructor', 'resolvedOptions', 'formatToParts'].forEach((k) => print(k, w(p, k), p[k].length, p[k].name)); var d = Object.getOwnPropertyDescriptor(p, 'format'); print(d.get.name, d.get.length, d.set, d.enumerable, d.configurable);",
+    "var n = new Intl.NumberFormat('en'); print(n.format === n.format, q(n.format.name), n.format.length, 'prototype' in n.format, n.format !== new Intl.NumberFormat('en').format, Object.getOwnPropertyNames(n).length, Object.isExtensible(n), Intl.NumberFormat('en') instanceof Intl.NumberFormat, String(n)); var f = n.format; print(f(1234.5), [1, 1000, 1e6].map(n.format).join(' ')); class X extends Intl.NumberFormat { constructor() { super('en'); this.y = 1; } } var x = new X(); print(x instanceof X, x.format(1234), x.y); function P() {} P.prototype = {k: 1}; print(Object.getPrototypeOf(Reflect.construct(Intl.NumberFormat, ['en'], P)).k);",
+    "var n = new Intl.NumberFormat('en'), g = Object.getOwnPropertyDescriptor(Intl.NumberFormat.prototype, 'format').get; [undefined, null, 5, 'x', {}, [1, 2], Object.create(n), Intl.NumberFormat.prototype].forEach((v) => { t(() => g.call(v)); t(() => n.resolvedOptions.call(v)); t(() => n.formatToParts.call(v, 1)); }); Object.setPrototypeOf(n, null); t(() => new Map([n]));",
+    "function spy(v) { var o = {}, log = []; ['signDisplay', 'useGrouping', 'compactDisplay', 'trailingZeroDisplay', 'roundingPriority', 'roundingMode', 'roundingIncrement', 'maximumSignificantDigits', 'minimumSignificantDigits', 'maximumFractionDigits', 'minimumFractionDigits', 'minimumIntegerDigits', 'notation', 'unitDisplay', 'unit', 'currencySign', 'currencyDisplay', 'currency', 'style', 'numberingSystem', 'localeMatcher'].forEach((k) => Object.defineProperty(o, k, {get() { log.push(k); return k in v ? {valueOf() { log.push('= ' + k); return v[k]; }, toString() { log.push('= ' + k); return v[k]; }} : undefined; }})); return [o, log]; } [{}, {notation: 'compact', compactDisplay: 'long', useGrouping: 'auto', signDisplay: 'auto'}, {minimumIntegerDigits: 1, minimumFractionDigits: 1, maximumFractionDigits: 2, roundingIncrement: 1, roundingMode: 'halfExpand', roundingPriority: 'auto', trailingZeroDisplay: 'auto'}, {minimumFractionDigits: 200, minimumSignificantDigits: 1, maximumSignificantDigits: 2}, {localeMatcher: 'lookup', numberingSystem: 'latn', style: 'percent', currency: 'EUR', currencyDisplay: 'code', currencySign: 'standard', unitDisplay: 'long'}].forEach((v) => { var x = spy(v); new Intl.NumberFormat('en', x[0]); print(x[1].join(' ')); x = spy(v); (5).toLocaleString('en', x[0]); print(x[1].join(' ')); });",
+    "var N = (o) => { t(() => new Intl.NumberFormat('en', o).format(5)); t(() => (5).toLocaleString('en', o)); t(() => (5n).toLocaleString('en', o)); }; [{style: 'x'}, {style: null}, {style: '\\u00e9\\ud800'}, {style: Symbol()}, {notation: 'x'}, {localeMatcher: 'x'}, {numberingSystem: 'x'}, {numberingSystem: ''}, {numberingSystem: 'abc-'}, {numberingSystem: '\\u00e9\\u00e9\\u00e9'}, {useGrouping: 'x'}, {signDisplay: 'x'}, {compactDisplay: 'x'}, {currency: 'x'}, {currency: ''}, {currency: 'us1'}, {style: 'currency', currency: 'usdx'}, {style: 'currency'}, {currencyDisplay: 'x'}, {currencySign: 'x'}, {unitDisplay: 'x'}, null].forEach(N);",
+    "var N = (o) => t(() => new Intl.NumberFormat('en', o).format(1 / 3)); [{minimumIntegerDigits: 0}, {minimumIntegerDigits: 22}, {minimumFractionDigits: -1}, {minimumFractionDigits: NaN}, {minimumFractionDigits: 101}, {maximumFractionDigits: 101}, {maximumFractionDigits: '2'}, {minimumFractionDigits: 1.9, maximumFractionDigits: '3.7'}, {minimumFractionDigits: 100.5}, {minimumFractionDigits: 5, maximumFractionDigits: 2}, {minimumFractionDigits: 50, maximumFractionDigits: 20}, {minimumSignificantDigits: 0}, {maximumSignificantDigits: 22}, {minimumSignificantDigits: 5, maximumSignificantDigits: 3}, {roundingIncrement: 3}, {roundingIncrement: 0}, {roundingIncrement: 5001}, {roundingMode: 'x'}, {roundingPriority: 'x'}, {trailingZeroDisplay: 'x'}, {minimumFractionDigits: 5n}, {minimumFractionDigits: Symbol()}, {minimumFractionDigits: null}].forEach(N);",
+    "var log = [], F = function () {}.bind(); Object.defineProperty(F, 'prototype', {get() { log.push('prototype'); return null; }}); Reflect.construct(Intl.NumberFormat, [{get length() { log.push('length'); return 1; }, get 0() { log.push('0'); return {toString() { log.push('text'); return 'en'; }}; }}, {get style() { log.push('style'); }}], F); print(log.join(' ')); t(() => Number.prototype.toLocaleString.call('5', 'xx-', null)); t(() => (5).toLocaleString('e', null)); t(() => BigInt.prototype.toLocaleString.call(5)); print(Number.prototype.toLocaleString.length, BigInt.prototype.toLocaleString.length, a(Number.prototype, 'toLocaleString'), a(BigInt.prototype, 'toLocaleString'));",
+];
+
+/// Which locales are taken for English, and which are errors.
+const LOCALE_LISTS: &[&str] = &[
+    "var N = (l) => t(() => new Intl.NumberFormat(l).resolvedOptions().locale); ['en', 'EN', 'eN', 'en-US', 'en-us', 'EN-us', ['en'], ['en-us', 'en'], ['en', 'de'], ['en', 'fr-FR', 'qqq'], ['en', 'abcde'], [, 'en'], {length: 1, 0: 'en'}, {length: 2, 1: 'en'}, [{toString() { return 'en'; }}], [new String('en')]].forEach(N);",
+    "var N = (l) => t(() => new Intl.NumberFormat(l).resolvedOptions().locale); [null, '', 'e', 'E', 'en_US', 'de_DE', 'en US', 'root', 'abcd', 'abcdefghi', 'a1', '1a', '-en', 'a-b', 'i-klingon', 'x-foo', 'X-Foo', 'en\\u0131', '\\u00e9n', new String('en'), [5], [null], [undefined], [true], [Symbol()], [['en', 'x']], ['en', 5], ['en', 'x_y'], ['en', ''], ['en', 'a']].forEach(N); t(() => (5).toLocaleString('e')); t(() => (5n).toLocaleString(null));",
+];
+
+/// Without a locale from the program, on a host that has one.
+const NUMBER_FORMAT_HERE: &[&str] = &[
+    "print((1234.5).toLocaleString(), (-0).toLocaleString(), (1e21).toLocaleString(undefined), NaN.toLocaleString([]), (0.12345).toLocaleString({}, {style: 'percent'}), (123456789012345678901n).toLocaleString(), Object(5n).toLocaleString(), new Number(1e6).toLocaleString()); print([1234.5, 1e6, 'x', null, 7n, [1000]].toLocaleString()); print(new Intl.NumberFormat().resolvedOptions().locale, Intl.NumberFormat(5).format(1234), new Intl.NumberFormat(Symbol()).resolvedOptions().locale, new Intl.NumberFormat(undefined, {notation: 'compact'}).format(1234567)); t(() => [1].toLocaleString('e'));",
+];
+
+/// What is not built.
+const MUST_STOP: &[&str] = &[
+    "print(typeof Intl.DateTimeFormat);",
+    "print(typeof Intl.NumberFormat.supportedLocalesOf);",
+    "print(typeof Intl.NumberFormat.prototype.formatRange);",
+    "print(new Intl.NumberFormat().format(5));",
+    "print((5).toLocaleString('de'));",
+    "print((5).toLocaleString('en-GB'));",
+    "print((5).toLocaleString(['de', 'en']));",
+    "print((5).toLocaleString('en-u-nu-latn'));",
+    "print((5).toLocaleString('en', {roundingMode: 'floor'}));",
+    "try { (5).toLocaleString('\\ud800'); } catch (e) { print(e.message); }",
+];
+
+fn formats(programs: &[&str]) -> Vec<String> {
+    programs.iter().map(|p| format!("{SHOW}{FORMATS}{p}")).collect()
+}
+
+#[test]
+fn numbers_are_written_as_in_chrome() {
+    as_chrome("NUMBER_FORMAT", formats(NUMBER_FORMAT));
+}
+
+#[test]
+fn many_numbers_are_written_as_in_chrome() {
+    as_chrome_unmoved(
+        "NUMBER_FORMAT_MANY",
+        (1..=4).map(|seed| NUMBER_FORMAT_MANY.replace("SEED", &seed.to_string())).collect(),
+    );
+}
+
+#[test]
+fn what_a_number_format_takes_for_a_number_is_as_in_chrome() {
+    as_chrome("NUMBER_FORMAT_VALUES", showing(NUMBER_FORMAT_VALUES));
+}
+
+#[test]
+fn a_number_format_is_made_as_in_chrome() {
+    as_chrome("NUMBER_FORMAT_SHAPE", showing(NUMBER_FORMAT_SHAPE));
+}
+
+#[test]
+fn locales_are_chosen_as_in_chrome() {
+    as_chrome("LOCALE_LISTS", showing(LOCALE_LISTS));
+}
+
+#[test]
+fn without_a_locale_the_hosts_is_used() {
+    as_chrome_in("NUMBER_FORMAT_HERE", showing(NUMBER_FORMAT_HERE), |stress| {
+        let mut engine = SgEngine::with_stress(stress);
+        engine.set_host(Box::new(English));
+        engine
+    });
+}
+
+#[test]
+fn what_is_not_built_stops_the_program() {
+    must_stop(MUST_STOP);
+}
