@@ -26,6 +26,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         each.move_last(proto, names::MESSAGE)?;
         if i == 0 {
             members(&each, proto, &[built("toString", 0, to_string::<S>)])?;
+            each.keep(kept::ERROR_TO_STRING, each.get(proto, names::TO_STRING)?);
         } else {
             // The other constructors inherit from `Error` itself.
             each.set_proto(f, each.at(kept::ERROR));
