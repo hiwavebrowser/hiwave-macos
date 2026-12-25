@@ -297,6 +297,32 @@ impl Engine {
             .collect()
     }
 
+    /// WINDOW-CLOSE: what the embedder knows about view `id`'s tab, which decides whether its
+    /// page's `window.close()` may close it. Kept for the view's later documents.
+    pub fn set_close_rights(&mut self, id: EngineViewId, rights: CloseRights) {
+        let Some(view) = self.views.get_mut(&id) else { return };
+        view.close_rights = rights;
+        if let Some(bindings) = view.live_bindings() {
+            bindings.set_close_rights(rights);
+        }
+    }
+
+    /// Whether view `id`'s page asked to close its tab since the last call (`window.close()`,
+    /// where the tab's [`CloseRights`] let it).
+    pub fn take_close_request(&mut self, id: EngineViewId) -> bool {
+        self.views.get(&id).and_then(|v| v.live_bindings()).is_some_and(|b| b.take_close_request())
+    }
+
+    /// The embedder keeps view `id`'s tab open after its page asked to close it: `window.closed`
+    /// is false again and the page's console says `why`.
+    pub fn close_refused(&mut self, id: EngineViewId, why: &str) {
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
+            if let Err(error) = bindings.close_refused(why) {
+                warn!(?id, %error, "The page did not hear that its tab stays open");
+            }
+        }
+    }
+
     /// A submission's URL when it navigates this page. One aimed at another target is
     /// a new tab instead (WINDOW-OPEN): it spends the page's user activation and is
     /// queued for [`Self::take_open_requests`], or is refused without one, as Chrome 148
@@ -1141,6 +1167,7 @@ impl Engine {
             // New bindings have heard no sound yet.
             if let Some(view) = self.views.get_mut(&id) {
                 view.page_audible = false;
+                bindings.set_close_rights(view.close_rights);
             }
             // navigator reports the identity this engine's requests send
             // (docs/NETWORK_IDENTITY.md); the profile is already installed.
