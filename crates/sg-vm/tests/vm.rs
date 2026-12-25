@@ -2,6 +2,7 @@
 use sg_bytecode::{assemble, compile, Function};
 use sg_vm::model::{Model, Value};
 use sg_vm::{number_to_string, string_to_number, to_int32, Halt, Seen, Store, Vm, Word, FUEL};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -216,4 +217,110 @@ fn every_class_comes_back_from_its_number() {
     }
     assert_eq!(Class::from_u8(Class::ALL.len() as u8), None);
     assert_eq!(Class::from_u8(u8::MAX), None);
+}
+
+/// `Store::put_element` by its contract, on an object with the elements 10, a hole and 12, and as an array of length 4.
+/// Every refusal leaves the object as it was.
+#[test]
+fn an_element_is_put_in_one_step_only_where_nothing_else_can_happen() {
+    use sg_vm::{Attrs, Class, Key};
+    type Change = fn(&Model, &[Cell<Value>]);
+    const PROTO: usize = 1;
+    const OBJECT: usize = 2;
+    const VALUE: usize = 3;
+    fn nothing(_: &Model, _: &[Cell<Value>]) {}
+    fn proto_has_1(store: &Model, r: &[Cell<Value>]) {
+        store.define_data(&r[PROTO], Key::Index(1), Attrs::DATA, &r[VALUE]).unwrap();
+    }
+    fn proto_has_0(store: &Model, r: &[Cell<Value>]) {
+        store.define_data(&r[PROTO], Key::Index(0), Attrs::DATA, &r[VALUE]).unwrap();
+    }
+    fn proto_hides_1(store: &Model, r: &[Cell<Value>]) {
+        store.define_data(&r[PROTO], Key::Index(1), Attrs::NONE, &r[VALUE]).unwrap();
+    }
+    fn proto_of_proto_has_1(store: &Model, r: &[Cell<Value>]) {
+        proto_has_1(store, r);
+        let between = store.new_object(&r[PROTO], Class::Ordinary, 0).unwrap();
+        store.set_proto(r[OBJECT].get(), between);
+    }
+    fn proto_is_a_string(store: &Model, r: &[Cell<Value>]) {
+        let text = store.new_object(&r[PROTO], Class::String, 1).unwrap();
+        store.set_proto(r[OBJECT].get(), text);
+    }
+    let closed: Change = |store, r| store.prevent_extensions(r[OBJECT].get());
+    let fixed: Change = |store, r| store.freeze_length(r[OBJECT].get());
+    let read_only: Change = |store, r| store.define_data(&r[OBJECT], Key::Index(0), Attrs::ENUMERABLE, &r[VALUE]).unwrap();
+    let hidden: Change = |store, r| store.define_data(&r[OBJECT], Key::Index(1), Attrs::WRITABLE, &r[VALUE]).unwrap();
+    let accessor: Change =
+        |store, r| store.define_accessor(&r[OBJECT], Key::Index(1), Attrs::ACCESSOR, &r[0], &r[0]).unwrap();
+    let longest: Change = |store, r| store.set_length(r[OBJECT].get(), u32::MAX);
+    let cases: &[(&str, Class, Change, u32, bool)] = &[
+        ("an element", Class::Array, nothing, 0, true),
+        ("a hole", Class::Array, nothing, 1, true),
+        ("a hole after the last element", Class::Array, nothing, 3, true),
+        ("the next index", Class::Array, nothing, 4, true),
+        ("a gap", Class::Array, nothing, 5, false),
+        ("an element of a closed array", Class::Array, closed, 0, true),
+        ("a hole of a closed array", Class::Array, closed, 1, false),
+        ("the next index of a closed array", Class::Array, closed, 4, false),
+        ("a hole below a fixed length", Class::Array, fixed, 1, true),
+        ("the next index at a fixed length", Class::Array, fixed, 4, false),
+        ("a read-only element", Class::Array, read_only, 0, false),
+        ("an element that is not enumerable", Class::Array, hidden, 1, false),
+        ("an accessor", Class::Array, accessor, 1, false),
+        ("the index 2^32 - 1", Class::Array, longest, u32::MAX, false),
+        ("an element the prototype has too", Class::Array, proto_has_0, 0, true),
+        ("a hole over an element of the prototype", Class::Array, proto_has_1, 1, false),
+        ("a hole over a read-only one", Class::Array, proto_hides_1, 1, false),
+        ("a hole over one further up", Class::Array, proto_of_proto_has_1, 1, false),
+        ("a hole over a string's characters", Class::Array, proto_is_a_string, 1, false),
+        ("an element of an ordinary object", Class::Ordinary, nothing, 0, true),
+        ("a new one of an ordinary object", Class::Ordinary, nothing, 1, false),
+        ("an element of a string wrapper", Class::String, nothing, 0, false),
+        ("an element of an arguments object", Class::Arguments, nothing, 0, false),
+    ];
+    for &(name, class, change, index, want) in cases {
+        for puts in [false, true] {
+            let store = Model::new(4, 1);
+            store.put_elements(puts);
+            store.set_top(4);
+            let r = store.registers();
+            r[0].set(Value::null());
+            r[PROTO].set(store.new_object(&r[0], Class::Ordinary, 0).unwrap());
+            r[OBJECT].set(store.new_object(&r[PROTO], class, 1).unwrap());
+            for (i, n) in [(0, 10), (1, 11), (2, 12)] {
+                r[VALUE].set(Value::int32(n));
+                store.define_data(&r[OBJECT], Key::Index(i), Attrs::DATA, &r[VALUE]).unwrap();
+            }
+            store.remove(r[OBJECT].get(), Key::Index(1));
+            if class == Class::Array {
+                store.set_length(r[OBJECT].get(), 4);
+            }
+            change(&store, r);
+            let state = || {
+                let mut keys = Vec::new();
+                store.own_keys(r[OBJECT].get(), &mut keys);
+                keys.into_iter()
+                    .map(|k| (k, store.own(r[OBJECT].get(), k).unwrap()))
+                    .map(|(k, p)| (k, p.attrs, p.value.as_int32()))
+                    .collect::<Vec<_>>()
+            };
+            let mut after = state();
+            r[VALUE].set(Value::int32(7));
+            let done = store.put_element(&r[OBJECT], index, &r[VALUE]).unwrap();
+            assert_eq!(done, want && puts, "{name}");
+            if done {
+                after.retain(|(k, ..)| *k != Key::Index(index));
+                after.insert(
+                    after.iter().filter(|(k, ..)| matches!(k, Key::Index(i) if *i < index)).count(),
+                    (Key::Index(index), Attrs::DATA, Some(7)),
+                );
+                if class == Class::Array {
+                    assert_eq!(store.length(r[OBJECT].get()), 4.max(index + 1), "{name}");
+                    after.last_mut().unwrap().2 = Some(4.max(index as i32 + 1));
+                }
+            }
+            assert_eq!(state(), after, "{name}");
+        }
+    }
 }

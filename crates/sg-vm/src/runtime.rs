@@ -322,20 +322,6 @@ impl<S: Store> Vm<S> {
 
     // ---- set ----
 
-    /// `object[index] = value` as one step of the store, with no property looked up. `false`: nothing has changed, and
-    /// the general way decides. The key and the value are ready before this is asked, and its answer holds for this one
-    /// write: whatever runs next may have changed the array or what it inherits from.
-    #[inline]
-    pub(crate) fn put_element(&self, object: &Cell<S::V>, index: u32, value: &Cell<S::V>) -> R<bool> {
-        // What every array inherits from. An index there changes what a write to any other array means, so it goes the
-        // general way, whatever the store would say.
-        let shared = [intrinsic::ARRAY_PROTO, intrinsic::OBJECT_PROTO];
-        if shared.iter().any(|&proto| self.registers()[proto].get().bits() == object.get().bits()) {
-            return Ok(false);
-        }
-        self.store.put_element(object, index, value).map_err(OutOfMemory::halt)
-    }
-
     /// `[[Set]]` on an object: `false` when the assignment cannot be made.
     pub(crate) fn set(&self, object: &Cell<S::V>, key: Key, value: &Cell<S::V>, receiver: &Cell<S::V>) -> R<bool> {
         let own = object.get().bits() == receiver.get().bits();

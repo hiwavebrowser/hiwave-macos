@@ -71,7 +71,8 @@ fn programs() -> Vec<String> {
 }
 
 fn steps(seeds: std::ops::RangeInclusive<u32>) -> Vec<String> {
-    showing(&[""]).iter().flat_map(|show| seeds.clone().map(move |seed| format!("{show}{WRITES}{STEPS}go({seed}, 40);"))).collect()
+    let show = &showing(&[""])[0];
+    seeds.map(|seed| format!("{show}{WRITES}{STEPS}go({seed}, 40);")).collect()
 }
 
 /// The helpers of [`WRITES`] between those every list here starts with and the program itself.
