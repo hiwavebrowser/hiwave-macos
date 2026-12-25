@@ -131,3 +131,23 @@ true
 ==== sg-case eed69f8cc35c68d9
 function 7 8 true true true values
 # ok
+==== sg-case 28396befa8935e00
+7,z,a,b later 2 3 seven false get b
+undefined 2 true true true
+# ok
+==== sg-case fde561cabb8bec86
+0,1 8 9 undefined
+# ok
+==== sg-case 640c6ceaaca62319
+true true 1 2
+own false
+# ok
+==== sg-case e4ed38b645a3f490
+v true false false
+# ok
+==== sg-case e2be88a979ad72ef
+stop a,b undefined
+# ok
+==== sg-case 2df613023ede060e
+true true true false
+# ok

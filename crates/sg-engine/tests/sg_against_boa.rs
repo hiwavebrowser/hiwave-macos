@@ -1508,11 +1508,36 @@ const ITERATION: &[&str] = &[
     "(function () { arguments[Symbol.iterator](); print('called'); })();",
     "(function () { print(arguments[Symbol.iterator] === Array.prototype.values); })();",
     "(function () { var it = arguments[Symbol.iterator](); print(typeof it.next, it.next().value, it.next().value, it.next().done, arguments[Symbol.iterator] === Array.prototype.values, arguments[Symbol.iterator] === [][Symbol.iterator], Array.prototype.values.name); })(7, 8);",
+    "var log = []; var s = Symbol('s'); var src = {a: 1, get b() { log.push('get b'); return 2; }, [s]: 3, 7: 'seven'}; Object.defineProperty(src, 'hidden', {value: 4, enumerable: false}); var o = {z: 0, ...src, a: 'later'}; print(Object.keys(o).join(), o.a, o.b, o[s], o[7], 'hidden' in o, log.join()); var d = Object.getOwnPropertyDescriptor(o, 'b'); print(typeof d.get, d.value, d.writable, d.enumerable, d.configurable);",
+    "var o = {...null, ...undefined, ...5, ...true, ...'hi', ...[8, 9]}; print(Object.keys(o).join(), o[0], o[1], o.length);",
+    "var src = {['__proto__']: 1, x: 2}; var o = {...src}; print(Object.getPrototypeOf(o) === Object.prototype, Object.prototype.hasOwnProperty.call(o, '__proto__'), o.__proto__, o.x); var p = {__proto__: {inherited: 1}, own: 2}; var q = {...p}; print(Object.keys(q).join(), 'inherited' in q);",
+    "class C { #p = 1; v = 2; static has(o) { return #p in o; } } var c = new C(); var o = {...c}; print(Object.keys(o).join(), C.has(c), C.has(o), o instanceof C);",
+    "var order = []; var src = {get a() { order.push('a'); return 1; }, get b() { order.push('b'); throw new Error('stop'); }, get c() { order.push('c'); return 3; }}; try { var o = {before: 0, ...src}; } catch (e) { print(e.message, order.join(), typeof o); }",
+    "print('toArray' in [].keys(), 'map' in [].values(), 'constructor' in [].entries(), 'nope' in [].keys());",
 ];
 
 #[test]
 fn iteration_answers_as_chrome_does() {
     as_chrome("ITERATION", ITERATION.iter().map(|p| (*p).to_owned()).collect());
+}
+
+/// Numbers as text. Where two shortest decimals are equally near a number, Chrome writes the one whose last digit is
+/// even.
+const NUMBER_TEXT: &[&str] = &[
+    "print(1639358935785925.25, -228328238980056.125, 1127111348760087.25, 18734232626290.0625, 1234567890123456.75);",
+    "print(-2014963079974199.25, 1234629799683152.25, -1337863139463211.25, 1609356490002165.25, -1319435589210328.75);",
+    "print(2067538989246298.75, -1667822000409487.75, 1259002766641702.75, -158153356152233.125, 154693540829716.125);",
+    "print(-202967167523532.125, 178223355041483.125, -258712893904278.375, 169742178719115.375, -193619869816135.375);",
+    "print(168162453975555.375, -35056407655903.0625, 33974540563183.0625, -30315825587248.0625, 26333731981229.0625);",
+    "print(-12245590827889704, 10481765655059452, -14416008656547504, 17926422655092512, -3710315463367.03125);",
+    "print(4173546188064.03125, -2521060654392.03125, 2922373585128.03125);",
+    "var a = [1639358935785925.25, -228328238980056.125, 1127111348760087.25, 18734232626290.0625, 1234567890123456.75, -2014963079974199.25, 1234629799683152.25, -1337863139463211.25, 1609356490002165.25, -1319435589210328.75]; print(a.join(' '), `${a[0]}`, a[1] + '', [a[2]] + '');",
+    "print(0.1 + 0.2, 1e21, 1e-7, 123456789012345680000, 5e-324, 1.7976931348623157e308, 4.35, 0.000001, 9007199254740993, 2.5, 0.5, 1.5, -1.25, 2e-323, 1.5e-323, 4.4501477170144023e-308);",
+];
+
+#[test]
+fn numbers_are_written_as_chrome_writes_them() {
+    as_chrome("NUMBER_TEXT", NUMBER_TEXT.iter().map(|p| (*p).to_owned()).collect());
 }
 
 /// A program's `var`s and functions come onto the global object one at a time, in the order written; one that
@@ -1585,6 +1610,11 @@ const NOT_BUILT: &[&str] = &[
     // Sealing and freezing change every property, the ones that are not there yet too.
     "Object.freeze(Array.prototype); var a = []; a.flat = 1; print(a.flat);",
     "print(Object.isFrozen(Object.seal(String.prototype)));",
+    // `%IteratorPrototype%` has its helpers, a `constructor` and a tag in Chrome; none is built.
+    "print(typeof [].values().map);",
+    "var IP = Object.getPrototypeOf(Object.getPrototypeOf([].values())); print(typeof IP.constructor);",
+    "var IP = Object.getPrototypeOf(Object.getPrototypeOf([].values())); print(Object.prototype.toString.call(Object.create(IP)));",
+    "var IP = Object.getPrototypeOf(Object.getPrototypeOf([].values())); try { IP.constructor = 1; print('assigned'); } catch (e) { print(e.name); }",
 ];
 
 #[test]
