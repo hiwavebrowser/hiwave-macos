@@ -2093,36 +2093,42 @@ class Driver:
         end = [urllib.parse.unquote(p) for p in self.fixture.seen("beacon?e3-a-compositionend", mark)]
         self.expect(c, "compositionend carries é", end[-1:] == ["/beacon?e3-a-compositionend=é"], str(end))
 
+    DEAD_KEYS = (("e", 14, "69-Dead-KeyE-alt"), ("n", 45, "78-Dead-KeyN-alt"), ("u", 32, "85-Dead-KeyU-alt"),
+                 ("i", 34, "73-Dead-KeyI-alt"), ("grave", 50, "192-Dead-Backquote-alt"))
+
     def e3_dead_key_no_field(self):
-        """CH2.E3 (#918 R1): with nothing editable focused, Option+e, e and j are plain keydowns; nothing composes or is inserted."""
+        """CH2.E3 (#918 R1): with nothing editable focused, Option+e, n, u, i and grave (dead on a US layout) are a
+        keydown and a keyup of "Dead", as in Chrome 148, and e and j plain keys; nothing composes or is inserted. On the
+        page as it opened, then after one click on it."""
         c = "e3_dead_key_no_field"
         started = self.e3_start(c, page="e3_no_field.html")
         if not started:
             return
         pid, w, h = started
-        mark = self.fixture.mark()
-        self.hw("key", pid, 14, "alt")  # Option+e: the dead acute on a US layout
-        time.sleep(0.3)
-        self.hw("key", pid, 14)  # e
-        time.sleep(0.3)
-        self.hw("key", pid, 38)  # j, a shortcut key
-        time.sleep(1.0)
-        seen = lambda kind: [urllib.parse.unquote(p).split("=", 1)[1]
-                             for p in self.fixture.seen("beacon?e3n-%s=" % kind, mark)]
-        downs, ups = seen("keydown"), seen("keyup")
-        keys = [d.split("-", 1)[1] for d in downs]
-        # Every key is a keydown the page hears, none swallowed by an input
-        # method. Not pinned (#918 nit 5, no OS-key Chromium oracle on this
-        # seat): Chromium's key values for the dead key itself ("Dead") and
-        # the composed key, and keyCode (the engine reports 0 for character
-        # keys); keyup with nothing focused is not delivered (as before E3).
-        self.expect(c, "the page hears a keydown for each of Option+e, e, j", len(keys) == 3 and keys[-1] == "j",
-                    str(downs))
-        self.note(c, "keyups heard", "INFO", str(ups))
-        composed = sum((seen(k) for k in ("compositionstart", "compositionupdate", "compositionend")), [])
-        self.expect(c, "nothing composes", not composed, str(composed))
-        inserted = seen("beforeinput") + seen("input")
-        self.expect(c, "nothing is inserted", not inserted, str(inserted))
+        for when in ("as opened", "after a click"):
+            if when != "as opened":
+                self.hw("click", pid, w * 0.7, h - 60)
+                time.sleep(0.6)
+            mark = self.fixture.mark()
+            for _, code, _ in self.DEAD_KEYS:
+                self.hw("key", pid, code, "alt")
+                time.sleep(0.3)
+            self.hw("key", pid, 14)  # e
+            time.sleep(0.3)
+            self.hw("key", pid, 38)  # j, a shortcut key
+            time.sleep(1.0)
+            seen = lambda kind: [urllib.parse.unquote(p).split("=", 1)[1]
+                                 for p in self.fixture.seen("beacon?e3n-%s=" % kind, mark)]
+            dead = [want for _, _, want in self.DEAD_KEYS]
+            for kind in ("keydown", "keyup"):
+                got = seen(kind)
+                self.expect(c, "%s: a %s for each dead key, by name, place and Option" % (when, kind), got[:5] == dead, str(got))
+                self.expect(c, "%s: then a %s for e and j" % (when, kind),
+                            [k.split("-")[1] for k in got[5:]] == ["e", "j"], str(got[5:]))
+            composed = sum((seen(k) for k in ("compositionstart", "compositionupdate", "compositionend")), [])
+            self.expect(c, "%s: nothing composes" % when, not composed, str(composed))
+            inserted = seen("beforeinput") + seen("input")
+            self.expect(c, "%s: nothing is inserted" % when, not inserted, str(inserted))
 
     def e3_paste(self):
         """CH2.E3: Cmd+V and Edit > Paste put the pasteboard's text in a content <input>."""

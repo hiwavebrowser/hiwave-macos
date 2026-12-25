@@ -179,7 +179,6 @@ impl Engine {
         text: &str,
         mods: (bool, bool, bool, bool),
     ) -> bool {
-        let (ctrl, shift, alt, meta) = mods;
         let key = match key_code {
             0x08 => "Backspace",
             0x09 => "Tab",
@@ -196,6 +195,22 @@ impl Engine {
             0x2E => "Delete",
             _ => text,
         };
+        // A named key's code is its name; a character's physical key is not known here.
+        let code = if key.chars().count() > 1 { key } else { "" };
+        self.fire_named_key(id, node, event_type, key, code, mods)
+    }
+
+    /// [`Self::fire_key_mods`] with the event's `key` and `code` as they are.
+    pub(crate) fn fire_named_key(
+        &mut self,
+        id: EngineViewId,
+        node: Option<usize>,
+        event_type: &str,
+        key: &str,
+        code: &str,
+        mods: (bool, bool, bool, bool),
+    ) -> bool {
+        let (ctrl, shift, alt, meta) = mods;
         let Some(view) = self.views.get(&id) else {
             return true;
         };
@@ -209,9 +224,7 @@ impl Engine {
         }
         let data = rustkit_bindings::KeyboardEventBindingData {
             key: key.to_string(),
-            // A named key's code is its name; a character's physical key
-            // is not known here.
-            code: if key.chars().count() > 1 { key.to_string() } else { String::new() },
+            code: code.to_string(),
             ctrl_key: ctrl,
             alt_key: alt,
             shift_key: shift,

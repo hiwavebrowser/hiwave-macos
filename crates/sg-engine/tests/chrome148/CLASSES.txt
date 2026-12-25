@@ -1,0 +1,242 @@
+==== sg-case 804e03da5be872c4
+function 3 3 true true true true true A 1
+# ok
+==== sg-case d631758e7789e13a
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+true
+# ok
+==== sg-case 5f0dd4035c4747d2
+length,name,prototype,s | constructor,m,g | 0 0 | 0
+# ok
+==== sg-case b62fcf8a95e3480d
+false,false,false true,false,true true,false,true true,false,true function,,false,true
+# ok
+==== sg-case 015481e2aff3c272
+m get g set g s get t 0 1 undefined undefined length,name
+# ok
+==== sg-case 2146661cbb27a5b1
+7 true function false false
+# ok
+==== sg-case 193bdf3ec0066413
+5 10 k z
+# ok
+==== sg-case 87ed1fd789489cef
+a,b,c,d 1 2 3 4 a b get c d1
+# ok
+==== sg-case 53c79e1be1cf7719
+A Named undefined true 1 true X
+# ok
+==== sg-case 023288739dac40b4
+TypeError
+function Named
+# ok
+==== sg-case a967c1d7bd8396fd
+TypeError
+function
+7
+# ok
+==== sg-case 12ae0c216f28b8f1
+ReferenceError
+function
+ReferenceError
+function
+undefined
+# ok
+==== sg-case b60b93f61a197f7c
+ReferenceError
+1 undefined
+# ok
+==== sg-case 9b47898e657cc071
+undefined undefined object
+# ok
+==== sg-case 933aa823868a7499
+6,a,b,c,d1,e f 1 2 undefined 4 5 6 false 6
+# ok
+==== sg-case 656dea6854fccc7a
+x 2 1 x,order,y
+# ok
+==== sg-case 97defe0065ef4bf0
+1 2 1 2 undefined f g false
+# ok
+==== sg-case a8215522305380b1
+k1,k2,k3,s
+k1,k2,k3,s,v1,v3,v1,v3 4
+# ok
+==== sg-case c0ee4cc607096836
+1 2 3 true undefined length,name,prototype,a,b,c,f,n a,b,c,f,n
+# ok
+==== sg-case 1aa9c1ed6cd8b3a0
+5 function number 6 6 undefined
+# ok
+==== sg-case cce80367dbb22a15
+1 true true
+# ok
+==== sg-case ee70de15668b53e4
+1 false true true
+# ok
+==== sg-case da06f71c595f6403
+2 function 3 4 constructor,m,v
+# ok
+==== sg-case d1eacdb0688c2ddc
+own function 9 got length,name,prototype length,name,prototype true true
+# ok
+==== sg-case db8fde252a68b396
+C Inner E1 mine x true length,name,prototype
+# ok
+==== sg-case 464ff20b8b8402ca
+f a c named k1 s t1
+# ok
+==== sg-case 15596ea5a012354e
+0 2 3 false false
+# ok
+==== sg-case 34b48059dddd2750
+3 2 1,2,1 1,5,2
+# ok
+==== sg-case e42feb2d0a044881
+7 8 1 true
+# ok
+==== sg-case 13d02560d6d43526
+1 2 3 4 5 42 7,42,constructor,quoted name,1.5
+# ok
+==== sg-case 53125a9642a1bc0f
+function,function B false function
+# ok
+==== sg-case 4b8db3285c8ec31b
+true true
+# ok
+==== sg-case cc309d80e8bcc2cd
+ReferenceError
+TypeError
+# ok
+==== sg-case f1ab44c5450cfb82
+# throw TypeError
+==== sg-case 48a2c2db9f40d67e
+# throw TypeError
+==== sg-case 14bb8b34990b7b20
+true false 2 [object Object] [object Function] true
+# ok
+==== sg-case c728073dc520616d
+true inner false
+# ok
+==== sg-case a08b1a405896c092
+undefined 1 1 x,y,z
+# ok
+==== sg-case 08f7e1d47a5548a0
+1 ReferenceError undefined
+# ok
+==== sg-case 6941a69e7ba95606
+1 1 null true
+true
+# ok
+==== sg-case d330ee6259bf2ba9
+ReferenceError
+true false
+# ok
+==== sg-case cdf8a321b494762e
+function method false constructor
+# ok
+==== sg-case 49a71674f357ccc0
+function 8 3 4
+# ok
+==== sg-case 98ddff497540a12a
+4 Inner
+# ok
+==== sg-case b01498d51a81ac03
+t0 t2 1 2 K
+# ok
+==== sg-case 3904babafe2d9a8d
+55 1
+# ok
+==== sg-case 49a83955bd07c7ee
+true function true 1
+# ok
+==== sg-case 8379166abade4bef
+RangeError
+function A undefined
+# ok
+==== sg-case 77623ad2acbd04c6
+true ,,,,true
+# ok
+==== sg-case c231e6fa7c26275a
+constructor,object function object constructor,object function object constructor,object function object
+# ok
+==== sg-case dfaa75a210e0cf54
+own proto true true proto
+# ok
+==== sg-case efc84a5c34b10776
+1 true 11 3 x,args,t,sum
+# ok
+==== sg-case 934dd8cfa7da7057
+function given
+# ok
+==== sg-case 1bdeef24f035e89a
+3 true undefined undefined undefined
+# ok
+==== sg-case c80c242496c771c4
+RangeError
+a
+SyntaxError
+# ok
+==== sg-case 4cd6679a4ac3ddee
+s1,f1,sf,m,s2,init,block
+# ok
+==== sg-case aa0df714a271f12d
+TypeError
+TypeError
+1 true true length,prototype
+# ok
+==== sg-case 5471ce0764e39a0b
+# throw SyntaxError
+==== sg-case 1e9f2efee52f6a34
+# throw SyntaxError
+==== sg-case d118aeb5164f060c
+# throw SyntaxError
+==== sg-case a45f7c441f65da8d
+# throw SyntaxError
+==== sg-case 309347685f1de8a1
+# throw SyntaxError
+==== sg-case 73b8be4a22f4cb6a
+# throw SyntaxError
+==== sg-case 707bd2a5b266164b
+0,1,b,a again zero
+# ok
+==== sg-case 7a71491ae5e10a4d
+2 2 3 true
+# ok
+==== sg-case 5786cec07a486f7f
+true true function
+# ok
+==== sg-case aa3b26a3f0dcebda
+1 2 6
+# ok
+==== sg-case 49a233daa7c1dedf
+true true undefined f
+# ok
+==== sg-case 506ed0d67a7e5cdd
+1 undefined true false
+# ok
+==== sg-case b45900974277d6a4
+3 3 2 false
+# ok
+==== sg-case 3bd99725f8038806
+3 1 1
+# ok
+==== sg-case f672e0d8fe33f734
+TypeError
+constructor,a1 11 11 11 11
+# ok
+==== sg-case b90944556a49a64d
+TypeError
+true
+undefined
+# ok
+==== sg-case ee8758935ab80ff8
+ReferenceError undefined undefined
+# ok
+==== sg-case 695ca4d74ff95058
+undefined string undefined undefined
+# ok

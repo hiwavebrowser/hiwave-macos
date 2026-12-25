@@ -118,6 +118,35 @@ fn main() {
             "escape"
         );
 
+        // A dead key has no text; the layout says that it is dead. US layout, as on the CI machines: Option with e, n,
+        // u, i and the grave key. Volume Up (72 to 74), a Japanese key (93) and 127 have no text and are not dead.
+        const OPTION: u64 = 1 << 19;
+        const CONTROL: u64 = 1 << 18;
+        let dead = |text: &str, keycode: u16, flags: u64| -> Vec<Option<&'static str>> {
+            for (kind, up) in [(KEY_DOWN, false), (KEY_UP, true)] {
+                let event: id = msg_send![class!(NSEvent),
+                    keyEventWithType: kind
+                    location: NSPoint::new(0.0, 0.0)
+                    modifierFlags: flags
+                    timestamp: 0.0f64
+                    windowNumber: window_number
+                    context: nil
+                    characters: NSString::alloc(nil).init_str(text)
+                    charactersIgnoringModifiers: NSString::alloc(nil).init_str(text)
+                    isARepeat: NO
+                    keyCode: keycode];
+                let _: () = if up { msg_send![page, keyUp: event] } else { msg_send![page, keyDown: event] };
+            }
+            drain_pending_keys().iter().map(|k| k.dead).collect()
+        };
+        for (keycode, code) in [(14, "KeyE"), (45, "KeyN"), (32, "KeyU"), (34, "KeyI"), (50, "Backquote")] {
+            assert_eq!(dead("", keycode, OPTION), vec![Some(code); 2], "Option and key {keycode}");
+        }
+        for (keycode, flags) in [(14, 0), (7, OPTION), (14, OPTION | CONTROL), (14, OPTION | SHIFT), (73, 0), (93, OPTION), (127, 0)] {
+            assert_eq!(dead("", keycode, flags), vec![None; 2], "key {keycode} with {flags:#x} is not dead");
+        }
+        assert_eq!(dead("e", 14, OPTION), vec![None; 2], "a key with text is its text");
+
         println!("ok: the content view records key presses and releases");
     }
 }

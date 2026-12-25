@@ -153,6 +153,7 @@ fn sample(property: &str) -> &'static str {
         "list-style-type" => "square",
         "list-style-position" => "inside",
         "list-style-image" => "url(a.png)",
+        "quotes" => "'a' 'b'",
         "counter-reset" | "counter-increment" | "counter-set" => "a 3",
         p if p.ends_with("-duration") || p.ends_with("-delay") => "2s",
         // Every length left: sizes, insets, one side, one corner, spacing.

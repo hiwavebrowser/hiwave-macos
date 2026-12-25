@@ -256,11 +256,12 @@ impl ResourceLoader {
         address_policy: AddressPolicy,
         with_cookies: bool,
     ) -> Result<Opened, NetError> {
-        // A replayed page has no socket servers behind it, and must not reach the real ones.
-        if self.config.replay_proxy.is_some() {
+        let test_server = self.config.any_loopback_web_socket && is_loopback(&request.url);
+        // A replayed page has no socket servers behind it, and must not reach the real ones. A test host's
+        // is on this computer, beside the proxy its pages come from.
+        if self.config.replay_proxy.is_some() && !test_server {
             return Err(NetError::RequestFailed("no WebSocket in a replay".into()));
         }
-        let test_server = self.config.any_loopback_web_socket && is_loopback(&request.url);
         let address_policy = if test_server {
             AddressPolicy::Custom(Arc::new(|a| a.ip().is_loopback()))
         } else {

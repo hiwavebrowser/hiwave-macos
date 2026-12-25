@@ -166,6 +166,8 @@ struct BoxOutputs {
     table_caption_shift: Option<(f32, f32)>,
     percent_height_is_auto: bool,
     context_floats: Option<FloatContext>,
+    /// `ListMarker::float_shift`, which the loop around a list item writes.
+    marker_shift: f32,
     /// LAY1 bookkeeping (the (width, percentage base) the children were last laid out at, and a padding-box
     /// rect in absolute coordinates, so relative here):
     /// set or reset by every layout of the box, so a skipped layout must leave what it would have.
@@ -433,6 +435,7 @@ fn snapshot(b: &LayoutBox) -> Option<Vec<BoxOutputs>> {
                 table_caption_shift: c.table_caption_shift,
                 percent_height_is_auto: c.percent_height_is_auto,
                 context_floats,
+                marker_shift: c.list_marker.as_deref().map_or(0.0, |m| m.float_shift),
                 children_laid_at: c.children_laid_at,
                 abspos_cb_hint: c.abspos_cb_hint.map(|r| Rect { x: r.x - ox, y: r.y - oy, ..r }),
                 awaits_containing_block: c.awaits_containing_block,
@@ -482,6 +485,9 @@ fn restore(b: &mut LayoutBox, outputs: &[BoxOutputs]) -> bool {
             c.table_caption_shift = o.table_caption_shift;
             c.percent_height_is_auto = o.percent_height_is_auto;
             c.context_floats = o.context_floats.as_ref().map(|f| f.translated(ox, oy));
+            if let Some(marker) = c.list_marker.as_deref_mut() {
+                marker.float_shift = o.marker_shift;
+            }
             c.children_laid_at = o.children_laid_at;
             c.abspos_cb_hint = o.abspos_cb_hint.map(|r| Rect { x: r.x + ox, y: r.y + oy, ..r });
             c.text_line_pitch = o.text_line_pitch;
@@ -608,6 +614,7 @@ impl BoxOutputs {
             && self.awaits_containing_block == other.awaits_containing_block
             && self.starts_wrapped_line == other.starts_wrapped_line
             && close_floats(&self.context_floats, &other.context_floats)
+            && close(self.marker_shift, other.marker_shift)
             && match (self.children_laid_at, other.children_laid_at) {
                 (None, None) => true,
                 (Some((w1, b1)), Some((w2, b2))) => close(w1, w2) && close(b1, b2),
