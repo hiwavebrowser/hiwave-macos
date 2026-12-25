@@ -437,6 +437,8 @@ fn values<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 /// `SetIntegrityLevel`.
 fn set_integrity<S: Store>(cx: &Scope<'_, S>, object: Local, frozen: bool) -> Result<(), Halt> {
     cx.prevent_extensions(object);
+    // Chrome refuses to seal a module's namespace where it refuses to freeze it.
+    let frozen = frozen || cx.class(object) == Class::Namespace;
     for key in cx.own_keys(object)? {
         let each = cx.child();
         each.charge(1)?;

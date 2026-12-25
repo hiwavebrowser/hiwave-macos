@@ -271,6 +271,8 @@ struct Unit<'a> {
     own: Own,
     /// In a module: the names of its bindings that something assigns to after their declaration.
     assigned: RefCell<HashSet<Sym>>,
+    /// In a module: the slot of the import that stands for `ns.name`, by `ns` and `name`.
+    members: RefCell<HashMap<(Sym, Sym), u16>>,
 }
 
 /// A class declaration or expression.
@@ -369,7 +371,7 @@ impl<'a> Unit<'a> {
             methods: interner.get_or_intern("%methods"),
             meta: interner.get_or_intern("%meta"),
         };
-        Unit { interner, own, assigned: RefCell::default() }
+        Unit { interner, own, assigned: RefCell::default(), members: RefCell::default() }
     }
 
     fn function(
@@ -2068,8 +2070,10 @@ impl<'a> Body<'a, '_> {
             Expression::Call(c) => self.call(c, d)?,
             Expression::TaggedTemplate(t) => self.tagged_template(t, d)?,
             Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
-                let r = self.reference(p, false, false)?;
-                self.load(r, d)?;
+                if !self.load_member(p, d)? {
+                    let r = self.reference(p, false, false)?;
+                    self.load(r, d)?;
+                }
             }
             Expression::PropertyAccess(PropertyAccess::Super(s)) => {
                 let top = self.top;
@@ -2449,7 +2453,9 @@ impl<'a> Body<'a, '_> {
             // A method: `this` is the object the function was read from.
             Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
                 self.expr_to(p.target(), this)?;
-                self.member(p.field(), this, w)?;
+                if !self.load_member(p, w)? {
+                    self.member(p.field(), this, w)?;
+                }
             }
             // `super.m()`: the method is found above the class, and called on `this`.
             Expression::PropertyAccess(PropertyAccess::Super(s)) => {

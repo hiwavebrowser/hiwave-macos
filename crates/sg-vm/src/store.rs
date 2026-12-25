@@ -276,6 +276,8 @@ classes! {
     ArrayBuffer,
     /// Three slots, which `promise/state.rs` in sg-builtins describes.
     Promise,
+    /// A module's namespace object, which `interp/module/namespace.rs` describes.
+    Namespace,
 }
 
 impl Class {

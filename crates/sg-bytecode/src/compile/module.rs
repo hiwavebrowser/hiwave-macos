@@ -6,7 +6,8 @@ use super::*;
 use crate::module::{Import, Indirect, Local, Module, Name, Wanted};
 use boa_ast::declaration::{ExportDeclaration, ImportAttribute, ImportDeclaration, ImportKind, ReExportKind};
 use boa_ast::visitor::{VisitWith, Visitor};
-use boa_ast::ModuleItem;
+use boa_ast::{ModuleItem, ModuleItemList};
+use std::collections::hash_map::Entry;
 use std::convert::Infallible;
 use std::ops::ControlFlow;
 
@@ -38,6 +39,7 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
         parts.item(item)?;
     }
     parts.export_imports();
+    parts.members(module.items());
     let mut inside = Inside { depth: 0, names: &mut parts.outside };
     let _ = module.items().visit_with(&mut inside);
     parts.compile(module.items().items())
@@ -77,26 +79,51 @@ impl<'a, 't> Parts<'a, 't> {
         Ok(n)
     }
 
-    fn import(&mut self, request: u32, wanted: Sym, local: Sym) -> R {
+    fn import(&mut self, request: u32, wanted: Wanted, local: Sym) -> R {
         let n = self.module.imports.len();
         if n >= usize::from(Module::IMPORTS) {
             return Err(CompileError::TooLarge);
         }
         self.imports.insert(local, n as u16);
-        let import = Import { request, wanted: Wanted::Export(self.name(wanted)), local: self.name(local) };
-        self.module.imports.push(import);
+        let local = self.name(local);
+        self.module.imports.push(Import { request, wanted, local });
         Ok(())
+    }
+
+    /// Makes an import of its own of every `ns.name`, where `ns` is a namespace. One whose `ns` turns out to be another
+    /// variable of that name is there without need. The object still serves those there is no room for.
+    fn members(&mut self, items: &ModuleItemList) {
+        let is_namespace = |n: &&u16| self.module.imports[usize::from(**n)].wanted == Wanted::Namespace;
+        let namespaces = self.imports.iter().filter(|(_, n)| is_namespace(n)).map(|(name, _)| *name).collect();
+        let mut members = Members { namespaces, found: Vec::new() };
+        let _ = items.visit_with(&mut members);
+        let unit = self.unit;
+        let mut slots = unit.members.borrow_mut();
+        for (namespace, name) in members.found {
+            let n = self.module.imports.len();
+            if n >= usize::from(Module::IMPORTS) {
+                break;
+            }
+            if let Entry::Vacant(entry) = slots.entry((namespace, name)) {
+                entry.insert(n as u16 * Module::IMPORT_SLOTS);
+                let request = self.module.imports[usize::from(self.imports[&namespace])].request;
+                let name = self.name(name);
+                self.module.imports.push(Import { request, wanted: Wanted::Member(name.clone()), local: name });
+            }
+        }
     }
 
     fn import_declaration(&mut self, d: &ImportDeclaration) -> R {
         let request = self.request(d.specifier().sym(), d.attributes())?;
         if let Some(default) = d.default() {
-            self.import(request, Sym::DEFAULT, default.sym())?;
+            self.import(request, Wanted::Export(self.name(Sym::DEFAULT)), default.sym())?;
         }
         match d.kind() {
             ImportKind::DefaultOrUnnamed => Ok(()),
-            ImportKind::Named { names } => names.iter().try_for_each(|n| self.import(request, n.export_name(), n.binding().sym())),
-            ImportKind::Namespaced { .. } => unsupported("import * as"),
+            ImportKind::Named { names } => {
+                names.iter().try_for_each(|n| self.import(request, Wanted::Export(self.name(n.export_name())), n.binding().sym()))
+            }
+            ImportKind::Namespaced { binding } => self.import(request, Wanted::Namespace, binding.sym()),
             ImportKind::Source { .. } => unsupported("import source"),
         }
     }
@@ -280,11 +307,39 @@ impl Body<'_, '_> {
         Ok(d)
     }
 
+    /// Reads `ns.name` where `ns` is a namespace, without the object; `false` when this is something else.
+    pub(super) fn load_member(&mut self, p: &SimplePropertyAccess, d: u8) -> R<bool> {
+        let (Expression::Identifier(id), PropertyAccessField::Const(name)) = (p.target(), p.field()) else { return Ok(false) };
+        let Some(slot) = self.unit.members.borrow().get(&(id.sym(), name.sym())).copied() else { return Ok(false) };
+        let Some((i, Bound { kind: Kind::Import, .. })) = self.find(id.sym()) else { return Ok(false) };
+        self.load_import(i, slot, name.sym(), Some(d))?;
+        Ok(true)
+    }
+
     pub(super) fn import_meta(&mut self, d: u8) -> R {
         let Some((i, Bound { place: Place::Slot(slot), .. })) = self.find(self.unit.own.meta) else { return unsupported("import.meta") };
         let (env, depth) = self.reach(i)?;
         self.asm.emit(Op::ImportMeta { d, env, depth, slot });
         Ok(())
+    }
+}
+
+/// Collects every `ns.name` where `ns` is one of these names.
+struct Members {
+    namespaces: HashSet<Sym>,
+    found: Vec<(Sym, Sym)>,
+}
+
+impl<'t> Visitor<'t> for Members {
+    type BreakTy = Infallible;
+
+    fn visit_simple_property_access(&mut self, node: &'t SimplePropertyAccess) -> ControlFlow<Infallible> {
+        if let (Expression::Identifier(id), PropertyAccessField::Const(name)) = (node.target(), node.field()) {
+            if self.namespaces.contains(&id.sym()) {
+                self.found.push((id.sym(), name.sym()));
+            }
+        }
+        node.visit_with(self)
     }
 }
 

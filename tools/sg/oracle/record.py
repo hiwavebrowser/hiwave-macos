@@ -64,7 +64,7 @@ ZONES = {
 
 
 # Lists of programs of several files, which chrome_modules.mjs loads as modules.
-MODULES = {"MODULES", "MODULES_GENERATED"}
+MODULES = {"MODULES", "MODULES_GENERATED", "NAMESPACES", "NAMESPACES_GENERATED"}
 
 
 def own_platform(name: str) -> str:

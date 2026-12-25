@@ -1,6 +1,6 @@
 //! Modules: what they import and export, the order they run in, and what ends them.
 //!
-//! The programs are in `modules.txt` and, made at random, in `modules_generated.txt`: a line `==== <what it is about>`
+//! The programs are in `modules.txt`, `namespaces.txt` and, made at random, in the two `_generated.txt`: a line `==== <what it is about>`
 //! before each, then its files, each after a line `//// <name>`. The first one is loaded.
 use super::*;
 use sg_vm::{model::Model, Halt, Vm};
@@ -48,6 +48,16 @@ fn modules_made_at_random_answer_as_chrome_does() {
     modules_as_chrome("MODULES_GENERATED", programs(include_str!("modules_generated.txt")));
 }
 
+#[test]
+fn namespace_objects_answer_as_chrome_does() {
+    modules_as_chrome("NAMESPACES", programs(include_str!("namespaces.txt")));
+}
+
+#[test]
+fn namespaces_of_modules_made_at_random_answer_as_chrome_does() {
+    modules_as_chrome("NAMESPACES_GENERATED", programs(include_str!("namespaces_generated.txt")));
+}
+
 /// More imports, exports and variables than registers, and than one byte counts.
 #[test]
 fn a_module_with_many_names() {
@@ -66,8 +76,6 @@ fn what_modules_lack_stops_the_program() {
     let cases = [
         ("//// m.js\nimport {a, run} from './a.js'; run(); print(a);\n//// a.js\nexport let a = 1; export function run() { eval('a = 2'); }", "direct eval"),
         ("//// m.js\nimport {a} from './a.js'; print(a);\n//// a.js\nexport let a = 1; eval('a = 2');", "direct eval"),
-        ("//// m.js\nimport * as a from './a.js'; print(a.x);\n//// a.js\nexport let x = 1;", "import * as"),
-        ("//// m.js\nimport {a} from './a.js'; print(a.x);\n//// a.js\nexport * as a from './a.js'; export let x = 1;", "a module namespace object"),
         ("//// m.js\nimport a from './a.js' with {type: 'json'}; print(a);\n//// a.js\n1", "import attributes"),
         ("//// m.js\nexport default async function () {}", "async function"),
         ("//// m.js\nexport default function* () {}", "generator"),

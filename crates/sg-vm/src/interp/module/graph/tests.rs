@@ -158,3 +158,29 @@ fn a_module_that_was_stopped_stays_stopped() {
     }
     assert_eq!(run(&mut cycle, 3, None), (vec![], Ok(())));
 }
+
+#[test]
+fn a_namespace_shows_every_export_that_has_one_meaning() {
+    let mut graph = graph(vec![
+        text().exports("own").exports("default").exports("both").passes("x", 1, "renamed").all(1).all(2),
+        text().exports("x").exports("both").exports("twice").exports("default").all(0),
+        text().exports("twice").exports("B").exports("x2").all(2),
+    ]);
+    assert!(graph.link(ROOT).is_ok());
+    let names = |graph: &mut Graph<_>, of| graph.exports(ModuleId(of)).iter().map(|(name, _)| String::from_utf16_lossy(name)).collect::<Vec<_>>().join(" ");
+    assert_eq!(names(&mut graph, 0), "B both default own renamed x x2");
+    assert_eq!(names(&mut graph, 1), "B both default own renamed twice x x2");
+    assert_eq!(names(&mut graph, 2), "B twice x2");
+}
+
+#[test]
+fn a_member_that_is_no_export_is_missing_and_no_fault() {
+    let mut main = text().import("x", 1, "x");
+    for name in ["x", "none", "twice"] {
+        main.0.imports.push(Import { request: 0, wanted: Wanted::Member(self::name(name)), local: self::name(name) });
+    }
+    let mut graph = graph(vec![main, text().exports("x").all(2).all(3), text().exports("twice"), text().exports("twice")]);
+    let linked = graph.link(ROOT).ok().unwrap();
+    let x = Binding::Slot { module: ModuleId(1), slot: 0, fixed: false };
+    assert_eq!(linked.last().unwrap().imports, [x, x, Binding::Missing, Binding::Missing]);
+}
