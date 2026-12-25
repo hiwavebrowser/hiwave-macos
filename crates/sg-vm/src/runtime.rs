@@ -225,65 +225,81 @@ impl<S: Store> Vm<S> {
 
     // ---- for-in ----
 
-    /// The next key of a `for-in` loop, or `None` at the end. This is the language's own iterator: an object's keys
-    /// are listed when the loop reaches it; a key is given if the object still has it then, nothing nearer had
-    /// one of that name (enumerable or not), and it is enumerable; then the same for the prototype.
+    /// The state of a `for-in` loop over `value`, or `undefined` when there is nothing to go through. The keys are
+    /// listed once, before the first turn, as V8 lists them: the object's own and then each prototype's, without the
+    /// ones that are not enumerable and without a name that something nearer has, enumerable or not.
+    #[inline(never)]
+    pub(crate) fn for_in_start(&self, value: &Cell<S::V>) -> R<S::V> {
+        if value.get().is_nullish() {
+            return Ok(S::V::undefined());
+        }
+        let cx = Scope::open(self);
+        let object = self.to_object(value)?;
+        let object = cx.root(object)?;
+        let holder = cx.root(cx.peek(object))?;
+        let list = cx.array()?;
+        let met = cx.object_with(cx.null(), Class::Ordinary, 0)?;
+        let (mut n, mut first) = (0, true);
+        loop {
+            let last = !self.store.proto(cx.peek(holder)).is_object();
+            for key in self.own_keys(cx.cell(holder)?)? {
+                if matches!(key, Key::Symbol(_)) {
+                    continue;
+                }
+                let each = cx.child();
+                each.charge(1)?;
+                // One object's keys are all different, and the last object's hide nothing.
+                if !first && self.store.own(cx.peek(met), key).is_some() {
+                    continue;
+                }
+                let Some(own) = self.own_property(cx.cell(holder)?, key)? else { continue };
+                if !last {
+                    each.define(met, key, each.boolean(true), Attrs::DATA)?;
+                }
+                if own.attrs.enumerable() {
+                    each.define(list, Key::Index(n), each.key_value(key)?, Attrs::DATA)?;
+                    n += 1;
+                }
+            }
+            if last {
+                break;
+            }
+            let each = cx.child();
+            let proto = each.root(self.store.proto(cx.peek(holder)))?;
+            cx.assign(holder, proto);
+            first = false;
+        }
+        // Slot 0 is the object, 1 the list of keys, and 2 how many of the list are done.
+        let state = cx.object_with(cx.null(), Class::Ordinary, 3)?;
+        self.store.set_slot(cx.peek(state), 0, cx.peek(object));
+        self.store.set_slot(cx.peek(state), 1, cx.peek(list));
+        self.store.set_slot(cx.peek(state), 2, S::V::int32(0));
+        Ok(cx.peek(state))
+    }
+
+    /// The next key of a `for-in` loop, or `None` at the end. A listed key is given when its turn comes if the
+    /// object still has a property of that name, its own or inherited, enumerable or not; a name that appeared
+    /// after the loop began is not given. The language leaves this open, and this is what V8 does.
     #[inline(never)]
     pub(crate) fn for_in_next(&self, state: &Cell<S::V>) -> R<Option<S::V>> {
         if !state.get().is_object() {
             return Ok(None);
         }
         loop {
-            let cx = Scope::open(self);
-            let object = self.store.slot(state.get(), 0);
-            if !object.is_object() {
+            let list = self.store.slot(state.get(), 1);
+            let done = self.store.slot(state.get(), 2).as_int32().unwrap_or(0) as u32;
+            if done >= self.store.length(list) {
                 return Ok(None);
             }
-            let object = cx.root(object)?;
-            if !self.store.slot(state.get(), 1).is_object() {
-                let list = cx.array()?;
-                let mut n = 0;
-                for key in self.own_keys(cx.cell(object)?)? {
-                    if matches!(key, Key::Symbol(_)) {
-                        continue;
-                    }
-                    let each = cx.child();
-                    each.charge(1)?;
-                    each.define(list, Key::Index(n), each.key_value(key)?, Attrs::DATA)?;
-                    n += 1;
-                }
-                self.store.set_slot(state.get(), 1, cx.peek(list));
-                self.store.set_slot(state.get(), 2, S::V::int32(0));
-                if !self.store.slot(state.get(), 3).is_object() {
-                    let met = cx.object_with(cx.null(), Class::Ordinary, 0)?;
-                    self.store.set_slot(state.get(), 3, cx.peek(met));
-                }
+            self.store.set_slot(state.get(), 2, S::V::int32(done as i32 + 1));
+            let cx = Scope::open(self);
+            cx.charge(1)?;
+            let Some(name) = self.store.own(list, Key::Index(done)).map(|p| p.value) else { continue };
+            let name = cx.root(name)?;
+            let key = cx.to_key(name)?;
+            if self.has(self.store.slot(state.get(), 0), key)? {
+                return Ok(Some(cx.peek(name)));
             }
-            let met = cx.root(self.store.slot(state.get(), 3))?;
-            loop {
-                let list = self.store.slot(state.get(), 1);
-                let done = self.store.slot(state.get(), 2).as_int32().unwrap_or(0) as u32;
-                if done >= self.store.length(list) {
-                    break;
-                }
-                self.store.set_slot(state.get(), 2, S::V::int32(done as i32 + 1));
-                let each = cx.child();
-                each.charge(1)?;
-                let Some(name) = self.store.own(list, Key::Index(done)).map(|p| p.value) else { continue };
-                let name = each.root(name)?;
-                let key = each.to_key(name)?;
-                if self.store.own(cx.peek(met), key).is_some() {
-                    continue;
-                }
-                let Some(own) = self.own_property(cx.cell(object)?, key)? else { continue };
-                each.define(met, key, each.boolean(true), Attrs::DATA)?;
-                if own.attrs.enumerable() {
-                    return Ok(Some(each.peek(name)));
-                }
-            }
-            let proto = self.store.proto(cx.peek(object));
-            self.store.set_slot(state.get(), 0, proto);
-            self.store.set_slot(state.get(), 1, S::V::undefined());
         }
     }
 

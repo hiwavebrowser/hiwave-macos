@@ -880,6 +880,58 @@ def test_a_finished_motionmark_tests_frames_are_kept_by_test_name():
     assert run.frames_by_test(progress) == {"Multiply": {"samples": 3}}
 
 
+def sized(test, viewport):
+    size = viewport and {"box": [900, 600], "viewport": viewport, "canvas": None}
+    return [{"event": "frame-size", "test": test, "size": size}, {"event": "test-done", "test": test, "frames": None}]
+
+
+def test_a_motionmark_score_from_another_frame_size_is_not_comparable():
+    right = sized("Suits", [900, 600]) + sized("Paths", [900, 600])
+    assert run.not_comparable("motionmark", right) is None
+    assert run.frame_sizes(right)["Paths"]["viewport"] == [900, 600]
+    small = run.not_comparable("motionmark", sized("Suits", [300, 150]) + sized("Paths", [300, 150]) + sized("Leaves", [900, 600]))
+    assert small == "frame 300x150, not 900x600: Suits, Paths"
+    unread = run.not_comparable("motionmark", sized("Suits", None) + [{"event": "test-done", "test": "Paths"}])
+    assert unread == "frame size not read: Suits, Paths"
+    assert run.not_comparable("speedometer", sized("TodoMVC", [300, 150])) is None
+
+
+def test_a_run_in_another_frame_size_is_no_score_in_a_comparison(tmp_path):
+    for i, s in enumerate([630.0, 631.0, 632.0]):
+        record(tmp_path, "motionmark", "base", s, i)
+        f = tmp_path / ("motionmark_base_%d.json" % i)
+        f.write_text(json.dumps({**json.loads(f.read_text()), "not_comparable": "frame 300x150, not 900x600: Suits"}))
+        record(tmp_path, "motionmark", "cand", s - 120, i)
+    code, rows = compare(tmp_path)
+    r = rows["motionmark"]
+    assert code == 1 and r["verdict"].startswith("NOT COMPARABLE (base 3, candidate 0"), rows
+    assert "median" not in r["base"] and r["cand"]["n_ok"] == 3, rows
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), str(tmp_path)], capture_output=True, text=True)
+    line = [l for l in p.stdout.splitlines() if l.startswith("motionmark") and " base " in l][0]
+    assert "other frame size" in line and "631" not in line, p.stdout
+
+
+@pytest.mark.skipif(not __import__("shutil").which("node"), reason="node is not installed")
+def test_the_reporter_reads_the_frame_a_motionmark_test_drew_in(tmp_path):
+    page = tmp_path / "page.js"
+    page.write_text("""
+const sent = []; const box = (width, height) => () => ({ width, height });
+const frame = (w, h, vw, vh, canvas) => ({ getBoundingClientRect: box(w, h), contentWindow: { innerWidth: vw, innerHeight: vh },
+    contentDocument: { querySelector: () => canvas } });
+globalThis.window = { __stress: { suite: 'motionmark' }, addEventListener() {}, benchmarkController: {}, benchmarkRunnerClient: {} };
+globalThis.document = { querySelectorAll: () => [frame(1, 1, 1, 1, null), frame(900.4, 599.6, 300, 150, { width: 300, height: 150 })] };
+globalThis.fetch = (url, how) => { if (how) sent.push([url, JSON.parse(how.body)]); return Promise.resolve(); };
+globalThis.setInterval = (f) => { queueMicrotask(f); return 1; }; globalThis.clearInterval = () => {};
+eval(require('fs').readFileSync(process.argv[2], 'utf8'));
+queueMicrotask(() => { const c = window.benchmarkRunnerClient; c.willRunTest({ name: 'MotionMark' }, { name: 'Suits' }); c.didRunTest(null);
+    console.log(JSON.stringify(sent.map((s) => s[1]).filter((e) => e.event === 'frame-size' || e.event === 'test-done'))); });
+""")
+    out = subprocess.run(["node", str(page), str(HERE / "reporter.js")], capture_output=True, text=True, timeout=30)
+    size, done = json.loads(out.stdout)
+    assert size == {"event": "frame-size", "test": "Suits", "size": {"box": [900, 600], "viewport": [300, 150], "canvas": [300, 150]}}
+    assert run.not_comparable("motionmark", [size, done]) == "frame 300x150, not 900x600: Suits"
+
+
 # The spans the engine's code opens: `info_span!("name", ..)` and its siblings at every level,
 # `span!(Level::X, "name", ..)`, and `#[instrument]` (the span is named after the function unless the
 # attribute gives `name = ".."`). Comment lines are not code.

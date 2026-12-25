@@ -108,12 +108,35 @@
         }, 50);
     }
 
+    // The size the suite's test frame has on the page, the viewport its document sees and its first canvas
+    // (its bitmap), whole px. A score is work over an area: until 83788c161 HiWave gave a frame sized by a
+    // stylesheet only 300x150, and MotionMark drew a twelfth of its 900x600. Read between tests, never inside one.
+    function frameSize() {
+        var frames = document.querySelectorAll('iframe'), best = null;
+        for (var i = 0; i < frames.length; i++) {
+            var r = frames[i].getBoundingClientRect(), w = frames[i].contentWindow, d = null, c = null;
+            try { d = frames[i].contentDocument; c = d && d.querySelector('canvas'); } catch (e) { /* another origin's */ }
+            var one = { box: [Math.round(r.width), Math.round(r.height)], viewport: w && d ? [w.innerWidth, w.innerHeight] : null,
+                        canvas: c ? [c.width, c.height] : null };
+            if (!best || one.box[0] * one.box[1] > best.box[0] * best.box[1]) best = one;
+        }
+        return best;
+    }
+
+    function postFrameSize(test) {
+        var size = null;
+        try { size = frameSize(); } catch (e) { sendError('reporter', describe(e)); }
+        post('progress', { event: 'frame-size', test: test, size: size });
+    }
+
     // ── Speedometer 3: ?startAutomatically, globalThis.benchmarkClient ──────
     function speedometer() {
         when(function () { return window.benchmarkClient; }, function () {
             var client = window.benchmarkClient;
-            var iteration = 0;
+            var iteration = 0, sized = false;
             post('progress', { event: 'client-ready' });
+            // Once, before the first test's clock starts.
+            wrap(client, 'willRunTest', function (s) { if (!sized) { sized = true; postFrameSize(s && s.name); } });
             wrap(client, 'willStartFirstIteration', function () { post('progress', { event: 'start' }); });
             wrap(client, 'didRunSuites', null, function () { post('progress', { event: 'iteration-done', iteration: ++iteration }); });
             if (trace) {
@@ -181,6 +204,7 @@
             wrap(client, 'didRunTest', null, function (testData) {
                 var frames = null;
                 try { frames = motionmarkFrames(testData); } catch (e) { sendError('reporter', describe(e)); }
+                postFrameSize(running);
                 post('progress', { event: 'test-done', test: running, frames: frames });
             });
             wrap(client, 'didFinishLastIteration', null, function () {
@@ -216,12 +240,15 @@
     function jetstream() {
         /* global JetStream */
         when(function () { return typeof JetStream !== 'undefined' && JetStream.benchmarks && JetStream.benchmarks.length; }, function () {
-            var scores = {};
+            var scores = {}, sized = false;
             post('progress', { event: 'client-ready', benchmarks: JetStream.benchmarks.length });
             for (var i = 0; i < JetStream.benchmarks.length; i++) {
                 (function (b) {
                     wrap(b, 'updateUIBeforeRun', function () { post('progress', { event: 'test', test: b.name }); });
-                    wrap(b, 'updateUIAfterRun', null, function () { scores[b.name] = b.score; });
+                    wrap(b, 'updateUIAfterRun', null, function () {
+                        scores[b.name] = b.score;
+                        if (!sized) { sized = true; postFrameSize(b.name); }
+                    });
                 })(JetStream.benchmarks[i]);
             }
             wrap(JetStream, 'reportError', function (b) {

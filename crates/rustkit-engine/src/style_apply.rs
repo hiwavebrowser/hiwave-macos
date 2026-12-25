@@ -1738,20 +1738,26 @@ impl layout_ctx::LayoutCtx {
                     style.counter_set = list;
                 }
             }
+            "quotes" => {
+                if let Some(quotes) = rustkit_css::content::Quotes::parse(value) {
+                    style.quotes = quotes;
+                }
+            }
             "content" => {
                 let v = value.trim();
-                let names_counter = v.to_ascii_lowercase().contains("counter");
-                let counters = names_counter.then(|| rustkit_css::content::counter_pieces(v)).flatten();
+                let lower = v.to_ascii_lowercase();
+                let has_pieces = lower.contains("counter") || lower.contains("-quote");
+                let pieces = has_pieces.then(|| rustkit_css::content::content_pieces(v)).flatten();
                 // A counter that does not parse: the declaration is dropped.
-                if names_counter && counters.is_none() && rustkit_css::content::names_counter(v) {
+                if has_pieces && pieces.is_none() && rustkit_css::content::names_counter(v) {
                     return;
                 }
                 style.content_none = v == "none";
                 style.content_counters = None;
-                if let Some(pieces) = counters {
+                if let Some(pieces) = pieces {
                     // Numbered once the boxes are built (`lists::number_tree`). Every counter is
                     // 0 until then: the box has its text run, with the spaces it will have.
-                    style.content = Some(crate::lists::unnumbered(&pieces));
+                    style.content = Some(crate::lists::unnumbered(&pieces, &style.quotes));
                     style.content_counters = Some(Arc::new((v.to_string(), pieces)));
                     return;
                 }
@@ -1763,9 +1769,7 @@ impl layout_ctx::LayoutCtx {
                     // written, so an icon font's `"\f007"` was five
                     // characters of the fallback font.
                     style.content = Some(text);
-                } else if v.contains('(')
-                    || matches!(v, "open-quote" | "close-quote" | "no-open-quote" | "no-close-quote")
-                {
+                } else if v.contains('(') {
                     // Valid, and generating nothing here (a limit of
                     // `content_string`): it still replaces a string from a
                     // lower-precedence rule, which used to paint.

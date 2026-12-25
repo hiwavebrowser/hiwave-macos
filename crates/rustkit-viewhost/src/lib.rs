@@ -20,6 +20,8 @@ mod traits;
 
 pub mod accessibility;
 pub mod chord_wait;
+#[cfg(any(target_os = "macos", test))]
+mod dead_key;
 pub mod input_queue;
 pub mod region;
 pub mod cursor;

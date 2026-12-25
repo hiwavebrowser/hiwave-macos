@@ -78,6 +78,7 @@ impl Engine {
         for (key_code, key) in keys {
             self.handle_key_up(id, key_code, &key, false, false, false);
         }
+        self.release_dead_keys(id);
         self.unmark_text(id);
         self.settle_pointer_restyle(id);
     }
@@ -94,6 +95,10 @@ impl Engine {
     pub(crate) fn note_key_released(&mut self, id: EngineViewId, key_code: u32, _key: &str) {
         if let Some(view) = self.views.get_mut(&id) {
             view.keys_held.retain(|(code, _)| *code != key_code);
+            // Option let go before the letter: a dead key's release comes as the letter's, with no virtual key.
+            if key_code == 0 {
+                view.dead_keys_held.clear();
+            }
         }
     }
 
