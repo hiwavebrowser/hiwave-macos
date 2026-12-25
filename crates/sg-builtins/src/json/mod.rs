@@ -7,7 +7,7 @@
 //! `plain.rs`, which only reads, and starts again with its general way when that meets anything a program could
 //! notice. `tests.rs` holds the short ways against the long ones.
 use crate::{absent, built, element, global, members, Out};
-use sg_vm::{intrinsic, names, Attrs, ErrorKind, Halt, Key, Local, Scope, Store, Word};
+use sg_vm::{intrinsic, names, Attrs, ErrorKind, Halt, Key, Local, Scope, Store, Word, MAX_STRING_LENGTH as MAX_LENGTH};
 use std::rc::Rc;
 
 mod parse;
@@ -23,8 +23,6 @@ use stringify::{is_raw_json, stringify};
 /// of this size and depend on its stack; past them the answer is a `RangeError` there as here.
 const REVIVE_DEPTH: usize = 3000;
 const STRINGIFY_DEPTH: usize = 5000;
-/// The longest string there can be in V8.
-const MAX_LENGTH: usize = (1 << 29) - 24;
 /// Code units passed over between two looks at the budget, and how many of them take one unit of it.
 const CHUNK: usize = 4096;
 const UNITS_PER_CHARGE: usize = 16;
