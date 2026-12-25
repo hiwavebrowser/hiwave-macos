@@ -1,5 +1,9 @@
 # MotionMark gap: where HiWave's frame goes, subtest by subtest, against Chrome (2026-12-17)
 
+> **Correction, 2026-12-25:** HiWave's MotionMark figures here come from a frame of 300x150 instead of 900x600 (every
+> build before 83788c161, #2173, gave a frame sized by a stylesheet 300x150). They are too high and not comparable with
+> Chrome's or Ladybird's, nor with later HiWave figures. Speedometer and JetStream are not affected.
+
 The owner's goal (2026-12-16): MotionMark 1.3.2 at or above Chrome (and Ladybird). This is the
 measurement a plan rests on: scores per subtest, per-frame time by stage at fixed complexity
 (the 2026-11-17 method, `docs/diagnostics/2026-11-17/motionmark_stage_split.md`), what moved since

@@ -1572,8 +1572,9 @@ def not_comparable(suite, progress):
     for test in [str(p.get("test")) for p in progress if p.get("event") == "test-done"]:
         seen = (sizes.get(test) or {}).get("viewport")
         if seen != MOTIONMARK_FRAME:
-            wrong.setdefault("%sx%s" % tuple(seen) if seen else "not read", []).append(test)
-    return "; ".join("frame %s, not %dx%d: %s" % (size, *MOTIONMARK_FRAME, ", ".join(tests)) for size, tests in wrong.items()) or None
+            why = "frame %dx%d, not %dx%d" % (*seen, *MOTIONMARK_FRAME) if seen else "frame size not read"
+            wrong.setdefault(why, []).append(test)
+    return "; ".join("%s: %s" % (why, ", ".join(tests)) for why, tests in wrong.items()) or None
 
 
 def headless_events(path):

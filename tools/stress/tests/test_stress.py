@@ -892,7 +892,7 @@ def test_a_motionmark_score_from_another_frame_size_is_not_comparable():
     small = run.not_comparable("motionmark", sized("Suits", [300, 150]) + sized("Paths", [300, 150]) + sized("Leaves", [900, 600]))
     assert small == "frame 300x150, not 900x600: Suits, Paths"
     unread = run.not_comparable("motionmark", sized("Suits", None) + [{"event": "test-done", "test": "Paths"}])
-    assert unread == "frame not read, not 900x600: Suits, Paths"
+    assert unread == "frame size not read: Suits, Paths"
     assert run.not_comparable("speedometer", sized("TodoMVC", [300, 150])) is None
 
 
