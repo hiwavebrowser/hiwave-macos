@@ -220,7 +220,22 @@ fn described<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<String, Halt> 
         Kind::Int32 | Kind::Double => number_to_string(cx.to_number(value)?),
         // An error's text is UTF-8 on its way here.
         Kind::String => lend(cx, value, |t| char::decode_utf16((0..t.len()).map(|i| t.at(i))).collect::<Result<String, _>>()).map_err(|_| unknown)?,
-        Kind::Object if cx.is_array(value) => "[object Array]".to_owned(),
+        Kind::Object if cx.is_array(value) => {
+            let scope = cx.child();
+            let (array, object) = (scope.at(intrinsic::ARRAY_PROTO), scope.at(intrinsic::OBJECT_PROTO));
+            let mut plain = scope.same(scope.proto(value)?, array)
+                && scope.same(scope.proto(array)?, object)
+                && !scope.has_own(value, names::TO_STRING)?
+                && matches!(scope.own(array, names::TO_STRING)?, Some((attrs, now, _))
+                    if !attrs.accessor() && !scope.same(now, scope.at(kept::OBJECT_TO_STRING)));
+            for holder in [value, array, object] {
+                plain = plain && !scope.has_own(holder, Key::TO_STRING_TAG)?;
+            }
+            if !plain {
+                return Err(unknown);
+            }
+            "[object Array]".to_owned()
+        }
         Kind::Object if cx.class(value) == Class::Ordinary => {
             let scope = cx.child();
             let proto = scope.at(intrinsic::OBJECT_PROTO);
@@ -443,9 +458,17 @@ fn trim_end<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn concat<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let mut pieces = Vec::with_capacity(args.len() + 1);
-    pieces.push(Piece::Of(this_string(cx, &args, "concat")?));
+    let text = this_string(cx, &args, "concat")?;
+    pieces.push(Piece::Of(text));
+    let mut len = length(cx, text);
     for value in args.iter() {
-        pieces.push(Piece::Of(cx.to_string(value)?));
+        let text = cx.to_string(value)?;
+        pieces.push(Piece::Of(text));
+        len += length(cx, text);
+        // As V8, which adds one after the other: the next argument is not looked at.
+        if len > MAX_LENGTH {
+            return Err(too_long(cx));
+        }
     }
     join(cx, &pieces)
 }

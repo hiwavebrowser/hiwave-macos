@@ -85,6 +85,7 @@ fn forward<S: Store, T: Unit, N: Unit>(cx: &Scope<'_, S>, text: &[T], needle: &[
         let Some(moved) = first_unit(cx, &text[at..end], head)? else { return Ok(None) };
         at += moved;
         let same = common(&text[at..], needle);
+        cx.charge(work(same))?;
         if same == needle.len() {
             return Ok(Some(at));
         }
@@ -103,6 +104,7 @@ fn backward<S: Store, T: Unit, N: Unit>(cx: &Scope<'_, S>, text: &[T], needle: &
     let (mut end, mut compared) = (from + 1, 0);
     while let Some(at) = last_unit(cx, &text[..end], head)? {
         let same = common(&text[at..], needle);
+        cx.charge(work(same))?;
         if same == needle.len() {
             return Ok(Some(at));
         }
@@ -194,6 +196,7 @@ fn two_way<S: Store>(cx: &Scope<'_, S>, text: &impl Read, needle: &impl Read) ->
             }
             None => {
                 if (known..cut).rev().all(|i| needle.at(i) == text.at(at + i)) {
+                    cx.charge(work(compared + n))?;
                     return Ok(Some(at));
                 }
                 compared += n - known;
