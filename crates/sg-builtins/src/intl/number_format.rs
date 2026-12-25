@@ -403,7 +403,7 @@ impl Settings {
             "always" => either,
             "exceptZero" if nothing => None,
             "exceptZero" => either,
-            "negative" if nothing => None,
+            "negative" if nothing => minus,
             _ if number.negative => minus,
             _ => None,
         };
@@ -418,7 +418,7 @@ impl Settings {
         // How many digits there are before the first is set apart from the rest.
         let from = match self.grouping {
             NOT_GROUPED => usize::MAX,
-            TWO_BEFORE_A_GROUP => 5,
+            TWO_BEFORE_A_GROUP => 4,
             0 if self.is_compact() => 5,
             _ => 4,
         };
@@ -508,7 +508,7 @@ fn format<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     let bound = cx.closure("", 1, bound_format::<S>, false, 1)?;
     cx.set_slot(bound, 0, this);
-    cx.set_slot(this, BOUND, bound);
+    
     Ok(bound)
 }
 

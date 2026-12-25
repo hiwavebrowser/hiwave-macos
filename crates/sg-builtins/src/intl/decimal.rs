@@ -69,7 +69,7 @@ impl Decimal {
             return;
         };
         let Some(next) = self.digits.get(keep) else { return };
-        let up = *next >= 5;
+        let up = *next > 5;
         self.digits.truncate(keep);
         if up {
             while self.digits.last() == Some(&9) {
