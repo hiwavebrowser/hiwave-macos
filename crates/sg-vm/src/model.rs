@@ -5,9 +5,9 @@
 //!
 //! Properties are kept in a list per object, with no shapes: this is the object model's stand-in as well as the
 //! heap's, and it is here to be right, not fast.
-use crate::store::{names, Attrs, Callable, Class, Key, Kind, OutOfMemory, Own, Store, Word};
+use crate::store::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 /// The NaN-boxing of SG1 section 3.
@@ -51,6 +51,8 @@ impl Word for Value {
             0xFFF4 => Kind::Bool,
             0xFFF5 => Kind::Hole,
             0xFFFA => Kind::String,
+            0xFFFB => Kind::Symbol,
+            0xFFFC => Kind::BigInt,
             0xFFFD => Kind::Object,
             _ => Kind::Double,
         }
@@ -82,7 +84,37 @@ enum Code {
     Native(u32),
 }
 
+/// What two keys of a table have in common when they are the same.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum SameKey {
+    Text(Rc<[u16]>),
+    Symbol(u32),
+    BigInt(bool, Rc<[u64]>),
+    /// An object, by its `identity`.
+    Object(u64),
+    /// Any other value, by the bits of its one form.
+    Bits(u64),
+}
+
+/// A map's or set's entries, by their numbers: a deleted one is simply not there any more.
+struct Table {
+    entries: BTreeMap<u64, (Value, Value)>,
+    numbers: HashMap<SameKey, u64>,
+    /// The number of the next entry.
+    next: u64,
+    /// The room a table with places would have, for when it is full. `live` is not kept here.
+    room: Room,
+}
+
+impl Table {
+    fn room(&self) -> Room {
+        Room { live: self.entries.len() as u32, ..self.room }
+    }
+}
+
 struct Obj {
+    /// A number no other object has or had; unlike the address it never changes.
+    identity: u64,
     proto: Value,
     class: Class,
     extensible: bool,
@@ -91,16 +123,50 @@ struct Obj {
     /// Every other property, in the order added.
     props: Vec<Prop>,
     slots: Vec<Value>,
+    table: Option<Box<Table>>,
     code: Code,
     /// An array's `length` and whether it can be written.
     length: u32,
     length_writable: bool,
 }
 
+#[derive(Default)]
+struct Bytes {
+    data: Vec<u8>,
+    maximum: Option<u64>,
+    detached: bool,
+}
+
+impl Bytes {
+    /// Where `count` bytes from `at` are.
+    fn span(&self, at: u64, count: u64) -> Option<std::ops::Range<usize>> {
+        let end = at.checked_add(count).filter(|&end| end <= self.data.len() as u64)?;
+        Some(at as usize..end as usize)
+    }
+
+    /// Makes them this long, with no more memory than that takes.
+    fn set_length(&mut self, length: u64) {
+        let length = length as usize;
+        self.data.reserve_exact(length.saturating_sub(self.data.len()));
+        self.data.resize(length, 0);
+        self.data.shrink_to_fit();
+    }
+}
+
+/// The most bytes in one piece, and in all. And how much all maximums may come to: they take no memory here, but where
+/// each has its addresses set aside these run out, and a program can see it.
+const MOST_BYTES: u64 = 1 << 30;
+const ALL_BYTES: u64 = 4 << 30;
+const ALL_MAXIMUMS: u64 = 1 << 40;
+
 enum Object {
     String(Rc<[u16]>),
+    BigInt { negative: bool, limbs: Rc<[u64]> },
+    /// Its place in `Heap::symbols`, and the string it was made with or `undefined`.
+    Symbol { number: u32, description: Value },
     Env { outer: Value, slots: Box<[Value]> },
     Obj(Box<Obj>),
+    Bytes(Bytes),
     /// Taken by the collector.
     Moved,
 }
@@ -122,6 +188,8 @@ struct Heap {
     /// The address of `objects[0]`.
     base: u64,
     atoms: Vec<Value>,
+    /// Every symbol ever made, by its number: none is freed, so a key keeps meaning the same symbol.
+    symbols: Vec<Value>,
     atom_numbers: HashMap<Rc<[u16]>, u32>,
     globals: Vec<Global>,
     global_numbers: HashMap<u32, u32>,
@@ -130,6 +198,12 @@ struct Heap {
     collections: u64,
     /// Collect when there are this many objects.
     limit: usize,
+    /// The bytes of all [`Bytes`], with the garbage there is since the last collection, and how many there may be before
+    /// the next.
+    bytes: u64,
+    bytes_limit: u64,
+    /// The maximums of all [`Bytes`], counted in the same way.
+    maximums: u64,
 }
 
 pub struct Model {
@@ -138,6 +212,14 @@ pub struct Model {
     pending: Cell<Value>,
     heap: RefCell<Heap>,
     stress: u32,
+    /// Objects made so far: the next one's `identity`.
+    made: Cell<u64>,
+    table_most: u32,
+    /// How many closures of `with_string` and `with_bigint` are running: none may allocate, though here it would do no harm.
+    lent: Cell<u32>,
+    /// Whether `with_elements` answers.
+    lends_elements: Cell<bool>,
+    lookups: Cell<u64>,
 }
 
 impl Model {
@@ -147,14 +229,24 @@ impl Model {
             registers: (0..registers).map(|_| Cell::new(Value::undefined())).collect(),
             top: Cell::new(0),
             pending: Cell::new(Value::undefined()),
-            heap: RefCell::new(Heap { limit: 1 << 16, ..Heap::default() }),
+            heap: RefCell::new(Heap { limit: 1 << 16, bytes_limit: 1 << 26, ..Heap::default() }),
             stress,
+            made: Cell::new(0),
+            table_most: Room::MOST,
+            lent: Cell::new(0),
+            lends_elements: Cell::new(false),
+            lookups: Cell::new(0),
         };
         for (i, text) in names::TEXTS.iter().enumerate() {
             let atom = model.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
             assert_eq!(atom as usize, i);
         }
         model
+    }
+
+    /// Lets no table have more than `most` places (a power of two), so that a test can fill one.
+    pub fn with_table_most(self, most: u32) -> Self {
+        Model { table_most: most, ..self }
     }
 
     pub fn collections(&self) -> u64 {
@@ -169,6 +261,16 @@ impl Model {
         self.heap.borrow().objects.len()
     }
 
+    /// Whether the store lends the rows of elements, or leaves every caller the general way. It does not to begin with.
+    pub fn lend_elements(&self, lends: bool) {
+        self.lends_elements.set(lends);
+    }
+
+    /// How many times an object was asked for a property of its own.
+    pub fn lookups(&self) -> u64 {
+        self.lookups.get()
+    }
+
     fn collect(&self) {
         let mut heap = self.heap.borrow_mut();
         let heap = &mut *heap;
@@ -180,7 +282,7 @@ impl Model {
         let mut new: Vec<Object> = Vec::new();
         let base = heap.base;
         let mut forward = |v: Value, new: &mut Vec<Object>| {
-            if !matches!(v.kind(), Kind::String | Kind::Object) {
+            if !matches!(v.kind(), Kind::String | Kind::Symbol | Kind::BigInt | Kind::Object) {
                 return v;
             }
             let i = index(v, old_base, old.len());
@@ -193,7 +295,7 @@ impl Model {
         for cell in self.registers[..self.top.get()].iter().chain([&self.pending]) {
             cell.set(forward(cell.get(), &mut new));
         }
-        for v in &mut heap.atoms {
+        for v in heap.atoms.iter_mut().chain(&mut heap.symbols) {
             *v = forward(*v, &mut new);
         }
         for g in &mut heap.globals {
@@ -215,22 +317,32 @@ impl Model {
                         p.value = forward(p.value, &mut new);
                         p.setter = forward(p.setter, &mut new);
                     }
+                    if let Some(table) = &mut o.table {
+                        for (key, value) in table.entries.values_mut() {
+                            (*key, *value) = (forward(*key, &mut new), forward(*value, &mut new));
+                        }
+                    }
                     if let Code::Script { env, this, .. } = &mut o.code {
                         *env = forward(*env, &mut new);
                         *this = this.map(|v| forward(v, &mut new));
                     }
                 }
-                Object::String(_) | Object::Moved => {}
+                Object::Symbol { description, .. } => *description = forward(*description, &mut new),
+                Object::String(_) | Object::BigInt { .. } | Object::Bytes(_) | Object::Moved => {}
             }
             new[scanned] = object;
             scanned += 1;
         }
         heap.limit = (new.len() * 2).max(1 << 16);
+        let pieces = || new.iter().filter_map(|object| if let Object::Bytes(bytes) = object { Some(bytes) } else { None });
+        heap.bytes = pieces().map(|bytes| bytes.data.len() as u64).sum();
+        heap.maximums = pieces().filter_map(|bytes| bytes.maximum).fold(0, u64::saturating_add);
         heap.objects = new;
     }
 
     /// Makes room, collecting if it is time to. `make` runs after that, so it reads its cells' new values.
     fn alloc(&self, tag: u64, make: impl FnOnce(&Heap) -> Object) -> Result<Value, OutOfMemory> {
+        debug_assert_eq!(self.lent.get(), 0, "an allocation while a string or a bigint is lent");
         let due = {
             let mut heap = self.heap.borrow_mut();
             heap.allocations += 1;
@@ -249,14 +361,48 @@ impl Model {
         Ok(tagged(tag, address))
     }
 
+    /// Whether there is room for `more` bytes, and for `maximum` more in all maximums. Collects if it is time to. The
+    /// caller counts what it made, once it is there: a collection on the way counts again what there is.
+    fn room_for_bytes(&self, more: u64, maximum: u64) -> Result<(), OutOfMemory> {
+        let due = {
+            let heap = self.heap.borrow();
+            heap.bytes.saturating_add(more) > heap.bytes_limit || heap.maximums.saturating_add(maximum) > ALL_MAXIMUMS
+        };
+        if due {
+            self.collect();
+        }
+        let mut heap = self.heap.borrow_mut();
+        let all = heap.bytes.saturating_add(more);
+        let maximums = heap.maximums.saturating_add(maximum);
+        if all > ALL_BYTES || maximums > ALL_MAXIMUMS {
+            return Err(OutOfMemory);
+        }
+        if due {
+            heap.bytes_limit = (all * 2).clamp(1 << 26, ALL_BYTES);
+        }
+        Ok(())
+    }
+
+    /// For a method that may allocate in another store: whoever keeps a value across it without a root is found here.
+    fn collect_if_stressed(&self) {
+        debug_assert_eq!(self.lent.get(), 0, "an allocation while a string or a bigint is lent");
+        if self.stress > 0 {
+            self.collect();
+        }
+    }
+
     fn object(&self, proto: Value, class: Class, slots: u8, code: Code) -> Object {
+        let table = || Box::new(Table { entries: BTreeMap::new(), numbers: HashMap::new(), next: 0, room: Room::NONE });
+        self.made.set(self.made.get() + 1);
         Object::Obj(Box::new(Obj {
+            identity: self.made.get(),
             proto,
             class,
             extensible: true,
             elements: Vec::new(),
             props: Vec::new(),
             slots: vec![Value::undefined(); slots.into()],
+            table: matches!(class, Class::Map | Class::Set).then(table),
             code,
             length: 0,
             length_writable: true,
@@ -289,6 +435,54 @@ impl Heap {
         match &mut self.objects[i] {
             Object::Obj(o) => o,
             _ => panic!("not an object"),
+        }
+    }
+
+    fn bytes(&self, v: Value) -> &Bytes {
+        match self.object(v) {
+            Object::Bytes(bytes) => bytes,
+            _ => panic!("not bytes"),
+        }
+    }
+
+    /// Some bytes had this length and maximum, and now have those.
+    fn count_bytes(&mut self, had: (u64, Option<u64>), have: (u64, Option<u64>)) {
+        self.bytes = self.bytes.saturating_sub(had.0).saturating_add(have.0);
+        self.maximums = self.maximums.saturating_sub(had.1.unwrap_or(0)).saturating_add(have.1.unwrap_or(0));
+    }
+
+    fn bytes_mut(&mut self, v: Value) -> &mut Bytes {
+        let i = index(v, self.base, self.objects.len());
+        match &mut self.objects[i] {
+            Object::Bytes(bytes) => bytes,
+            _ => panic!("not bytes"),
+        }
+    }
+
+    fn table(&self, v: Value) -> &Table {
+        self.obj(v).table.as_ref().expect("a map or a set")
+    }
+
+    fn table_mut(&mut self, v: Value) -> &mut Table {
+        self.obj_mut(v).table.as_mut().expect("a map or a set")
+    }
+
+    fn same_key(&self, key: Value) -> SameKey {
+        match key.kind() {
+            Kind::String => match self.object(key) {
+                Object::String(units) => SameKey::Text(units.clone()),
+                _ => panic!("not a string"),
+            },
+            Kind::Symbol => match self.object(key) {
+                Object::Symbol { number, .. } => SameKey::Symbol(*number),
+                _ => panic!("not a symbol"),
+            },
+            Kind::Object => SameKey::Object(self.obj(key).identity),
+            Kind::BigInt => match self.object(key) {
+                Object::BigInt { negative, limbs } => SameKey::BigInt(*negative, limbs.clone()),
+                _ => panic!("not a bigint"),
+            },
+            Kind::Double | Kind::Int32 | Kind::Undefined | Kind::Null | Kind::Bool | Kind::Hole => SameKey::Bits(as_key(key).bits()),
         }
     }
 
@@ -373,11 +567,20 @@ impl Heap {
     }
 }
 
+/// A key as an entry holds it: a number in its one form, where 0 is never negative.
+fn as_key(key: Value) -> Value {
+    key.as_f64().map_or(key, |d| Value::number(d + 0.0))
+}
+
 const STRING: u64 = 0xFFFA;
+const SYMBOL: u64 = 0xFFFB;
+const BIGINT: u64 = 0xFFFC;
 const OBJECT: u64 = 0xFFFD;
 
 impl Store for Model {
     type V = Value;
+    const TABLES: bool = true;
+    const BYTES: bool = true;
 
     fn registers(&self) -> &[Cell<Value>] {
         &self.registers
@@ -401,7 +604,63 @@ impl Store for Model {
             Object::String(units) => units.clone(),
             _ => panic!("not a string"),
         };
-        f(&units)
+        self.lent.set(self.lent.get() + 1);
+        let result = f(&units);
+        self.lent.set(self.lent.get() - 1);
+        result
+    }
+
+    fn new_bigint(&self, negative: bool, limbs: &[u64]) -> Result<Value, OutOfMemory> {
+        debug_assert!(limbs.last() != Some(&0) && !(negative && limbs.is_empty()), "not in the one form a bigint has");
+        self.alloc(BIGINT, |_| Object::BigInt { negative, limbs: limbs.into() })
+    }
+
+    fn with_bigint<R>(&self, bigint: Value, f: impl FnOnce(bool, &[u64]) -> R) -> R {
+        let (negative, limbs) = match self.heap.borrow().object(bigint) {
+            Object::BigInt { negative, limbs } => (*negative, limbs.clone()),
+            _ => panic!("not a bigint"),
+        };
+        self.lent.set(self.lent.get() + 1);
+        let result = f(negative, &limbs);
+        self.lent.set(self.lent.get() - 1);
+        result
+    }
+
+    fn keep_bigint(&self, negative: bool, limbs: &[u64]) -> Result<u32, OutOfMemory> {
+        let v = self.new_bigint(negative, limbs)?;
+        let mut heap = self.heap.borrow_mut();
+        heap.atoms.push(v);
+        Ok(heap.atoms.len() as u32 - 1)
+    }
+
+    fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        if self.heap.borrow().symbols.len() >= u32::MAX as usize {
+            return Err(OutOfMemory);
+        }
+        let symbol = self.alloc(SYMBOL, |heap| Object::Symbol { number: heap.symbols.len() as u32, description: description.get() })?;
+        self.heap.borrow_mut().symbols.push(symbol);
+        Ok(symbol)
+    }
+
+    fn symbol_key(&self, symbol: Value) -> Key {
+        match self.heap.borrow().object(symbol) {
+            Object::Symbol { number, .. } => Key::Symbol(*number),
+            _ => panic!("not a symbol"),
+        }
+    }
+
+    fn key_symbol(&self, key: Key) -> Value {
+        match key {
+            Key::Symbol(number) => self.heap.borrow().symbols[number as usize],
+            _ => panic!("not a symbol's key"),
+        }
+    }
+
+    fn symbol_description(&self, symbol: Value) -> Value {
+        match self.heap.borrow().object(symbol) {
+            Object::Symbol { description, .. } => *description,
+            _ => panic!("not a symbol"),
+        }
     }
 
     fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory> {
@@ -506,6 +765,7 @@ impl Store for Model {
     }
 
     fn own(&self, object: Value, key: Key) -> Option<Own<Value>> {
+        self.lookups.set(self.lookups.get() + 1);
         let heap = self.heap.borrow();
         let o = heap.obj(object);
         if let Some(g) = heap.global_of(o, key) {
@@ -614,6 +874,156 @@ impl Store for Model {
         self.heap.borrow_mut().obj_mut(array).length_writable = false;
     }
 
+    /// The heap stays borrowed while the row is lent, so a closure that changes anything panics.
+    fn with_elements<R>(&self, object: Value, f: impl FnOnce(&[Value]) -> R) -> Option<R> {
+        if !self.lends_elements.get() {
+            return None;
+        }
+        let heap = self.heap.borrow();
+        let o = heap.obj(object);
+        if matches!(o.class, Class::String | Class::Arguments) {
+            return None;
+        }
+        self.lent.set(self.lent.get() + 1);
+        let result = f(&o.elements);
+        self.lent.set(self.lent.get() - 1);
+        Some(result)
+    }
+
+    fn table_len(&self, table: Value) -> u32 {
+        self.heap.borrow().table(table).entries.len() as u32
+    }
+
+    fn table_get(&self, table: Value, key: Value) -> Option<Value> {
+        let heap = self.heap.borrow();
+        let same = heap.same_key(key);
+        let table = heap.table(table);
+        table.numbers.get(&same).map(|number| table.entries[number].1)
+    }
+
+    fn table_put(&self, table: &Cell<Value>, key: &Cell<Value>, value: &Cell<Value>) -> Result<Put, OutOfMemory> {
+        self.collect_if_stressed();
+        let mut heap = self.heap.borrow_mut();
+        let same = heap.same_key(key.get());
+        let table = heap.table_mut(table.get());
+        if let Some(number) = table.numbers.get(&same) {
+            table.entries.get_mut(number).expect("a key's entry").1 = value.get();
+            return Ok(Put::Done);
+        }
+        let room = table.room();
+        let Some(places) = room.for_one_more(self.table_most) else { return Ok(Put::Full) };
+        let used = if room.used < places && places == room.places { room.used } else { room.live };
+        table.room = Room { places, used: used + 1, live: 0 };
+        table.entries.insert(table.next, (as_key(key.get()), value.get()));
+        table.numbers.insert(same, table.next);
+        table.next += 1;
+        Ok(Put::Done)
+    }
+
+    fn table_remove(&self, table: &Cell<Value>, key: &Cell<Value>) -> bool {
+        self.collect_if_stressed();
+        let mut heap = self.heap.borrow_mut();
+        let same = heap.same_key(key.get());
+        let table = heap.table_mut(table.get());
+        let Some(number) = table.numbers.remove(&same) else { return false };
+        table.entries.remove(&number);
+        let room = table.room();
+        let places = room.after_deletion();
+        if places != room.places {
+            table.room = Room { places, used: room.live, live: 0 };
+        }
+        true
+    }
+
+    fn table_clear(&self, table: Value) {
+        let mut heap = self.heap.borrow_mut();
+        let table = heap.table_mut(table);
+        table.entries.clear();
+        table.numbers.clear();
+        table.room = Room::NONE;
+    }
+
+    fn table_next(&self, table: Value, from: Cursor) -> Option<(Value, Value, Cursor)> {
+        let heap = self.heap.borrow();
+        let (&number, &(key, value)) = heap.table(table).entries.range(from.number..).next()?;
+        Some((key, value, Cursor { number: number + 1, place: 0 }))
+    }
+
+    fn new_bytes(&self, length: u64, maximum: Option<u64>) -> Result<Value, OutOfMemory> {
+        if length > MOST_BYTES {
+            return Err(OutOfMemory);
+        }
+        self.room_for_bytes(length, maximum.unwrap_or(0))?;
+        let new = self.alloc(OBJECT, |_| Object::Bytes(Bytes { data: vec![0; length as usize], maximum, detached: false }))?;
+        self.heap.borrow_mut().count_bytes((0, None), (length, maximum));
+        Ok(new)
+    }
+
+    fn bytes_info(&self, bytes: Value) -> BytesInfo {
+        let heap = self.heap.borrow();
+        let bytes = heap.bytes(bytes);
+        BytesInfo { length: bytes.data.len() as u64, maximum: bytes.maximum, detached: bytes.detached }
+    }
+
+    fn set_bytes_length(&self, bytes: &Cell<Value>, length: u64) -> Result<bool, OutOfMemory> {
+        self.collect_if_stressed();
+        let now = self.bytes_info(bytes.get());
+        if now.detached || now.maximum.is_none_or(|maximum| length > maximum) {
+            return Ok(false);
+        }
+        if length > MOST_BYTES {
+            return Err(OutOfMemory);
+        }
+        self.room_for_bytes(length.saturating_sub(now.length), 0)?;
+        let mut heap = self.heap.borrow_mut();
+        heap.bytes_mut(bytes.get()).set_length(length);
+        heap.count_bytes((now.length, None), (length, None));
+        Ok(true)
+    }
+
+    fn transfer_bytes(&self, bytes: &Cell<Value>, length: u64, maximum: Option<u64>) -> Result<Option<Value>, OutOfMemory> {
+        let now = self.bytes_info(bytes.get());
+        if now.detached {
+            return Ok(None);
+        }
+        if length > MOST_BYTES {
+            return Err(OutOfMemory);
+        }
+        self.room_for_bytes(length.saturating_sub(now.length), maximum.unwrap_or(0).saturating_sub(now.maximum.unwrap_or(0)))?;
+        let new = self.alloc(OBJECT, |_| Object::Bytes(Bytes::default()))?;
+        let mut heap = self.heap.borrow_mut();
+        let emptied = Bytes { data: Vec::new(), maximum: now.maximum.map(|_| 0), detached: true };
+        let data = std::mem::replace(heap.bytes_mut(bytes.get()), emptied).data;
+        let mut moved = Bytes { data, maximum, detached: false };
+        moved.set_length(length);
+        *heap.bytes_mut(new) = moved;
+        heap.count_bytes((now.length, now.maximum), (length, maximum));
+        Ok(Some(new))
+    }
+
+    fn copy_bytes(&self, from: (Value, u64), to: (Value, u64), count: u64) -> bool {
+        let mut heap = self.heap.borrow_mut();
+        let places = heap.bytes(from.0).span(from.1, count).zip(heap.bytes(to.0).span(to.1, count));
+        let Some((source, target)) = places else { return false };
+        let copy = heap.bytes(from.0).data[source].to_vec();
+        heap.bytes_mut(to.0).data[target].copy_from_slice(&copy);
+        true
+    }
+
+    fn read_bytes<const N: usize>(&self, bytes: Value, at: u64) -> Option<[u8; N]> {
+        let heap = self.heap.borrow();
+        let bytes = heap.bytes(bytes);
+        bytes.data[bytes.span(at, N as u64)?].try_into().ok()
+    }
+
+    fn write_bytes<const N: usize>(&self, bytes: Value, at: u64, value: [u8; N]) -> bool {
+        let mut heap = self.heap.borrow_mut();
+        let bytes = heap.bytes_mut(bytes);
+        let Some(span) = bytes.span(at, N as u64) else { return false };
+        bytes.data[span].copy_from_slice(&value);
+        true
+    }
+
     fn global(&self, atom: u32) -> u32 {
         self.heap.borrow_mut().global_number(atom)
     }
@@ -644,5 +1054,19 @@ impl Store for Model {
 
     fn take_pending(&self) -> Value {
         self.pending.replace(Value::undefined())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Bytes;
+
+    #[test]
+    fn a_shorter_buffer_counts_what_it_holds() {
+        let mut bytes = Bytes::default();
+        for length in [1000, 10, 5000, 5001, 0, 3] {
+            bytes.set_length(length);
+            assert_eq!((bytes.data.len() as u64, bytes.data.capacity() as u64), (length, length));
+        }
     }
 }

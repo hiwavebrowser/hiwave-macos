@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2021"
 description = "sg engine: the language's built-in objects (SG4)"
 authors = ["HiWave Team"]
-license = "AGPL-3.0-or-later"
+license = "AGPL-3.0-or-later AND LGPL-2.1-or-later AND BSD-3-Clause"
 
 [dependencies]
+sg-bigint = { path = "../sg-bigint" }
 sg-vm = { path = "../sg-vm" }

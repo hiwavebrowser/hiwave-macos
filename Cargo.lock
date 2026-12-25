@@ -6370,9 +6370,14 @@ name = "sg-bench"
 version = "0.1.0"
 
 [[package]]
+name = "sg-bigint"
+version = "0.1.0"
+
+[[package]]
 name = "sg-builtins"
 version = "0.1.0"
 dependencies = [
+ "sg-bigint",
  "sg-vm",
 ]
 
@@ -6412,6 +6417,22 @@ dependencies = [
 [[package]]
 name = "sg-object"
 version = "0.1.0"
+dependencies = [
+ "sg-heap",
+ "sg-value",
+]
+
+[[package]]
+name = "sg-store"
+version = "0.1.0"
+dependencies = [
+ "sg-builtins",
+ "sg-bytecode",
+ "sg-heap",
+ "sg-object",
+ "sg-value",
+ "sg-vm",
+]
 
 [[package]]
 name = "sg-value"
@@ -6421,6 +6442,8 @@ version = "0.1.0"
 name = "sg-vm"
 version = "0.1.0"
 dependencies = [
+ "ryu-js",
+ "sg-bigint",
  "sg-bytecode",
 ]
 

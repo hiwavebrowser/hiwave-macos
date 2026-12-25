@@ -150,7 +150,7 @@ def ab_rows(text: str) -> list[dict]:
 def wpt_gate(base: dict, head: dict, tol: float = 0.0005, accepted=()) -> dict:
     """WPT base vs head. `accepted` (config.AcceptedMove) lists moves away an owner accepted for this batch: an away
     whose case, from and to all match one (within `tol`) goes to "accepted" (with the link as a sixth field) and
-    does not count as bad. A lost PASS is never accepted."""
+    does not count as bad; its status is the same as before, or both statuses are the entry's. A lost PASS is never accepted."""
     a = {c["id"]: c for c in base["cases"]}
     b = {c["id"]: c for c in head["cases"]}
     out = {"cases": len(b), "missing": sorted(set(a) - set(b)), "new": sorted(set(b) - set(a)), "toward": [], "away": [],
@@ -162,7 +162,8 @@ def wpt_gate(base: dict, head: dict, tol: float = 0.0005, accepted=()) -> dict:
             continue
         worse = (sa == "PASS" and sb != "PASS") or (da is not None and db is not None and db - da >= tol) or (da is not None and db is None)
         m = acc.get(k)
-        if worse and m and sa == sb and da is not None and db is not None \
+        same = m and (sa, sb) == ((m.from_status, m.to_status) if m.from_status else (sa, sa)) and not (sa == "PASS" and sb != "PASS")
+        if worse and same and da is not None and db is not None \
                 and abs(da - m.from_pct) < tol and abs(db - m.to_pct) < tol:
             out["accepted"].append((k, sa, sb, da, db, m.link))
             continue

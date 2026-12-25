@@ -420,11 +420,14 @@ fn sloppy_arguments_callee_caller_is_the_calling_function() {
     );
 }
 
+/// As Chrome 148 answers.
 #[test]
-fn function_prototype_caller_keeps_the_throw_type_error_accessor() {
+fn function_prototype_has_four_caller_and_arguments_accessors() {
     assert_eq!(
-        run("var caller = Object.getOwnPropertyDescriptor(Function.prototype, 'caller'); var args = Object.getOwnPropertyDescriptor(Function.prototype, 'arguments'); print(caller.get === args.get, caller.set === args.set, caller.get === caller.set);"),
-        "true true true\n# ok\n"
+        run("var c = Object.getOwnPropertyDescriptor(Function.prototype, 'caller'), a = Object.getOwnPropertyDescriptor(Function.prototype, 'arguments'); \
+             print([c.get, c.set, a.get, a.set].map(function (f) { return f.name + ' ' + f.length + ' ' + ('prototype' in f); }).join()); \
+             print(c.get === c.set, c.get === a.get, c.enumerable, c.configurable, a.enumerable, a.configurable);"),
+        "get caller 0 false,set caller 1 false,get arguments 0 false,set arguments 1 false\nfalse false false true false true\n# ok\n"
     );
     assert_eq!(
         run("function f() { print(f.caller === g); } function g() { f(); } g();"),
@@ -444,10 +447,43 @@ fn caller_inside_a_generator_looks_no_further_than_its_frame() {
     );
 }
 
+/// As Chrome 148 answers.
 #[test]
-fn sloppy_functions_share_one_caller_getter() {
+fn a_sloppy_function_has_no_caller_or_arguments_of_its_own() {
     assert_eq!(
-        run("function a() {} function b() {} print(Object.getOwnPropertyDescriptor(a, 'caller').get === Object.getOwnPropertyDescriptor(b, 'caller').get);"),
-        "true\n# ok\n"
+        run("function f(a) {} var made = new Function('return 1'); print(Object.getOwnPropertyNames(f), Object.getOwnPropertyNames(made)); \
+             print('caller' in f, f.caller, f.arguments, made.caller, made.arguments); f.caller = 1; f.arguments = 1; \
+             (function () { 'use strict'; f.caller = 2; f.arguments = 2; })(); print(Object.getOwnPropertyNames(f), f.caller, f.arguments); \
+             Object.defineProperty(f, 'caller', {value: 5}); print(f.caller);"),
+        "length,name,prototype length,name,prototype\ntrue null null null null\nlength,name,prototype null null\n5\n# ok\n"
+    );
+}
+
+#[test]
+fn caller_and_arguments_of_any_other_function_throw() {
+    assert_eq!(
+        run("var others = {strict: function () { 'use strict'; }, cls: class {}, method: {m() {}}.m, arrow: () => 1, gen: function* () {}, as: async function () {}, \
+             bound: (function () {}).bind(null), builtin: Math.max, getter: Object.getOwnPropertyDescriptor({get g() { return 1; }}, 'g').get, proto: Function.prototype}; \
+             function throws(f) { try { f(); return false; } catch (e) { return e instanceof TypeError; } } \
+             Object.keys(others).forEach(function (k) { var f = others[k]; \
+               print(k, throws(function () { f.caller; }), throws(function () { f.arguments; }), throws(function () { f.caller = 1; }), throws(function () { f.arguments = 1; })); });"),
+        "strict true true true true\ncls true true true true\nmethod true true true true\narrow true true true true\ngen true true true true\nas true true true true\n\
+         bound true true true true\nbuiltin true true true true\ngetter true true true true\nproto true true true true\n# ok\n"
+    );
+}
+
+#[test]
+fn function_arguments_of_a_running_call_are_what_it_was_passed() {
+    assert_eq!(
+        run("function f(a, b) { var x = f.arguments; return [Object.prototype.toString.call(x), x.length, Array.from(x).join('-'), x.callee === f, x === arguments].join(); } print(f(1, 2, 3)); print(f()); \
+             function outer(a) { return inner(); } function inner() { return outer.arguments[0]; } print(outer(7)); \
+             function rec(n) { return n ? rec(n - 1) : rec.arguments[0]; } print(rec(2)); print(f.arguments, outer.arguments);"),
+        "[object Arguments],3,1-2-3,true,false\n[object Arguments],0,,true,false\n7\n0\nnull null\n# ok\n"
+    );
+    // Where the call's arguments are not on the stack as they were passed.
+    assert_eq!(
+        run("function rest(a, ...r) { return rest.arguments; } function preset(a, b = 1) { return preset.arguments; } print(rest(1, 2), preset(1)); \
+             function g() {} function* gen() { yield g.arguments; } print(gen().next().value);"),
+        "null null\nnull\n# ok\n"
     );
 }

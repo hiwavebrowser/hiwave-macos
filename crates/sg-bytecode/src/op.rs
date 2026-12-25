@@ -233,6 +233,25 @@ ops! {
     /// The loop's next key, as a string; with no key left, a jump.
     ForInNext { d: W, a: R, to: To }
 
+    /// What a `for (x of a)` loop reads from: `a[Symbol.iterator]()` in `d` and that object's `next` in `n`. A
+    /// `TypeError` if `a` has no such method or it does not give an object.
+    GetIterator { d: W, n: W, a: R }
+    /// Calls `n` on iterator `i`: the next value, or a jump when the iterator says it is done. A `TypeError` if the
+    /// call does not give an object.
+    IteratorStep { d: W, i: R, n: R, to: To }
+    /// Tells iterator `i` that nothing more will be asked of it, by calling its `return` if it has one. With
+    /// `quiet` 0 the loop is leaving in good order: what the call throws is thrown, and so is a `TypeError` if it
+    /// does not give an object. With `quiet` 1 the loop is already throwing: whatever the call does is dropped.
+    IteratorClose { i: R, quiet: Int8 }
+    /// One element of an array pattern. `done` says the iterator is finished, or threw: then `d` is `undefined`
+    /// and nothing is asked. Otherwise `done` is true while `next` runs, and false again when it gave a value.
+    IteratorNext { d: W, i: R, n: R, done: R }
+    /// The rest element of an array pattern: an array of every value still to come.
+    IteratorRest { d: W, i: R, n: R, done: R }
+    /// The rest property of an object pattern: a new object with the enumerable properties `a` has of its own,
+    /// but for the keys in array `keys`.
+    CopyRest { d: W, a: R, keys: R }
+
     /// Element `index` of the arguments object in `a`, if it was passed, is from now on slot `slot` of the
     /// environment in `env`: the parameter's variable.
     MapArgument { a: R, env: R, index: Argc, slot: Slot }
@@ -302,6 +321,13 @@ ops! {
     SetProto { o: R, a: R }
     /// Appends to an array literal.
     Push { o: R, a: R }
+    /// `...a` in an array literal or among arguments: appends every value `a` gives as an iterable.
+    Spread { o: R, a: R }
+    /// `...a` in an object literal: gives `o` a data property for each enumerable property `a` has of its own.
+    /// `null` and `undefined` have none.
+    CopyProps { o: R, a: R }
+    /// Calls `f` on `this` with the elements of array `list` as its arguments.
+    CallList { d: W, f: R, this: R, list: R }
     /// An array literal's missing element.
     PushHole { o: R }
     DeleteProp { d: W, o: R, name: Name }

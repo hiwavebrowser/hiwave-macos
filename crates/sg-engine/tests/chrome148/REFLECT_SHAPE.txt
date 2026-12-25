@@ -1,0 +1,131 @@
+==== sg-case 60376bbb4bbebced
+object [object Reflect] true true
+defineProperty,deleteProperty,apply,construct,get,getOwnPropertyDescriptor,getPrototypeOf,has,isExtensible,ownKeys,preventExtensions,set,setPrototypeOf
+1 'Reflect' --c
+[]
+defineProperty defineProperty 3 true false true length,name false true
+deleteProperty deleteProperty 2 true false true length,name false true
+apply apply 3 true false true length,name false true
+construct construct 2 true false true length,name false true
+get get 2 true false true length,name false true
+getOwnPropertyDescriptor getOwnPropertyDescriptor 2 true false true length,name false true
+getPrototypeOf getPrototypeOf 1 true false true length,name false true
+has has 2 true false true length,name false true
+isExtensible isExtensible 1 true false true length,name false true
+ownKeys ownKeys 1 true false true length,name false true
+preventExtensions preventExtensions 1 true false true length,name false true
+set set 3 true false true length,name false true
+setPrototypeOf setPrototypeOf 2 true false true length,name false true
+true false true
+# ok
+==== sg-case 692a373c8f4acc6e
+TypeError: Reflect.defineProperty called on non-object
+TypeError: Reflect.defineProperty called on non-object
+TypeError: Reflect.defineProperty called on non-object
+TypeError: Reflect.defineProperty called on non-object
+TypeError: Reflect.defineProperty called on non-object
+TypeError: Reflect.deleteProperty called on non-object
+TypeError: Reflect.deleteProperty called on non-object
+TypeError: Reflect.deleteProperty called on non-object
+TypeError: Reflect.deleteProperty called on non-object
+TypeError: Reflect.deleteProperty called on non-object
+TypeError: Function.prototype.apply was called on undefined, which is undefined and not a function
+TypeError: Function.prototype.apply was called on 5, which is a number and not a function
+TypeError: Function.prototype.apply was called on str, which is a string and not a function
+TypeError: Function.prototype.apply was called on null, which is null and not a function
+TypeError: Function.prototype.apply was called on Symbol(y), which is a symbol and not a function
+TypeError: undefined is not a constructor
+TypeError: 5 is not a constructor
+TypeError: str is not a constructor
+TypeError: null is not a constructor
+TypeError: Symbol(y) is not a constructor
+TypeError: Reflect.get called on non-object
+TypeError: Reflect.get called on non-object
+TypeError: Reflect.get called on non-object
+TypeError: Reflect.get called on non-object
+TypeError: Reflect.get called on non-object
+TypeError: Reflect.getOwnPropertyDescriptor called on non-object
+TypeError: Reflect.getOwnPropertyDescriptor called on non-object
+TypeError: Reflect.getOwnPropertyDescriptor called on non-object
+TypeError: Reflect.getOwnPropertyDescriptor called on non-object
+TypeError: Reflect.getOwnPropertyDescriptor called on non-object
+TypeError: Reflect.getPrototypeOf called on non-object
+TypeError: Reflect.getPrototypeOf called on non-object
+TypeError: Reflect.getPrototypeOf called on non-object
+TypeError: Reflect.getPrototypeOf called on non-object
+TypeError: Reflect.getPrototypeOf called on non-object
+TypeError: Reflect.has called on non-object
+TypeError: Reflect.has called on non-object
+TypeError: Reflect.has called on non-object
+TypeError: Reflect.has called on non-object
+TypeError: Reflect.has called on non-object
+TypeError: Reflect.isExtensible called on non-object
+TypeError: Reflect.isExtensible called on non-object
+TypeError: Reflect.isExtensible called on non-object
+TypeError: Reflect.isExtensible called on non-object
+TypeError: Reflect.isExtensible called on non-object
+TypeError: Reflect.ownKeys called on non-object
+TypeError: Reflect.ownKeys called on non-object
+TypeError: Reflect.ownKeys called on non-object
+TypeError: Reflect.ownKeys called on non-object
+TypeError: Reflect.ownKeys called on non-object
+TypeError: Reflect.preventExtensions called on non-object
+TypeError: Reflect.preventExtensions called on non-object
+TypeError: Reflect.preventExtensions called on non-object
+TypeError: Reflect.preventExtensions called on non-object
+TypeError: Reflect.preventExtensions called on non-object
+TypeError: Reflect.set called on non-object
+TypeError: Reflect.set called on non-object
+TypeError: Reflect.set called on non-object
+TypeError: Reflect.set called on non-object
+TypeError: Reflect.set called on non-object
+TypeError: Reflect.setPrototypeOf called on non-object
+TypeError: Reflect.setPrototypeOf called on non-object
+TypeError: Reflect.setPrototypeOf called on non-object
+TypeError: Reflect.setPrototypeOf called on non-object
+TypeError: Reflect.setPrototypeOf called on non-object
+apply TypeError
+construct TypeError
+get TypeError
+ownKeys TypeError
+TypeError
+TypeError
+# ok
+==== sg-case d39152919a19a267
+TypeError: Reflect.get called on non-object
+key
+undefined
+thrown 'in key'
+undefined
+TypeError: Reflect.set called on non-object
+key
+true
+thrown 'in key'
+true
+TypeError: Reflect.has called on non-object
+key
+false
+thrown 'in key'
+false
+TypeError: Reflect.deleteProperty called on non-object
+key
+true
+thrown 'in key'
+true
+TypeError: Reflect.defineProperty called on non-object
+key
+true
+thrown 'in key'
+true
+TypeError: Reflect.getOwnPropertyDescriptor called on non-object
+key
+undefined
+thrown 'in key'
+undefined
+# ok
+==== sg-case 308ae094e670ded7
+true
+undefined extra
+5
+14 true
+# ok

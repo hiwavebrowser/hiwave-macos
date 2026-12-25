@@ -19,7 +19,7 @@ use std::sync::Arc;
 use rustkit_bindings::{DomBindings, DomDirty};
 // Re-export IpcMessage for external use
 pub use rustkit_bindings::IpcMessage;
-pub use rustkit_bindings::{DialogAnswer, DialogKind, DialogRequest};
+pub use rustkit_bindings::{CloseRights, DialogAnswer, DialogKind, DialogRequest};
 /// The network identity profile (docs/NETWORK_IDENTITY.md).
 pub use rustkit_http::identity;
 /// The clipboard edit commands use (CH2.E1); a platform one plugs in with
@@ -372,6 +372,8 @@ pub use inspector::{
 };
 pub use rustkit_bindings::MutationKind;
 mod script_net;
+mod script_sizes;
+pub use script_sizes::ScriptSizeLimits;
 mod web_sockets;
 mod module_prefetch;
 mod layout_ctx;
@@ -476,6 +478,9 @@ mod parser_script_event_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_lifecycle_tests.rs"]
 mod script_lifecycle_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_sizes_tests.rs"]
+mod script_sizes_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/relayout_cause_engine_tests.rs"]
 mod relayout_cause_engine_tests;
@@ -2420,6 +2425,8 @@ struct DocState {
     /// `async = false` script waits for the in-order scripts before it) and
     /// fires `load` or `error`. A new document retires the queue.
     live_inserted: script_net::InsertedScripts,
+    /// The large scripts the document has run, for the limit on them.
+    script_sizes: Rc<script_sizes::ScriptSizes>,
     /// Navigation whose `window` `load` is waiting on [`Self::live_inserted`].
     /// Set only by [`Engine::load_url_yielding`], after `DOMContentLoaded`,
     /// when an inserted script is still queued. `None` for [`Engine::load_url`]
@@ -2652,6 +2659,9 @@ struct ViewState {
     page_hidden: bool,
     /// VT2: what the page's bindings last heard of its sound (`set_page_audible`).
     page_audible: bool,
+    /// WINDOW-CLOSE: what the embedder said about the view's tab ([`Engine::set_close_rights`]);
+    /// every new document gets it.
+    close_rights: CloseRights,
     /// Headless bounds (only set for headless views, None for window-based views).
     headless_bounds: Option<Bounds>,
     /// The page zoom (#988, `page_zoom`): points per CSS px. A frame has its page's.
@@ -2958,6 +2968,7 @@ impl ViewState {
             self.control.end_load(nav_id);
         }
         self.live_inserted.retire(self.nav_id);
+        self.script_sizes = Rc::new(self.script_sizes.for_next_document());
         // The last document's sheets, before the first layout of this one.
         // `load_subresources` assigns the new document's when they have
         // been fetched, which is after a document that links none has been
@@ -3054,6 +3065,9 @@ pub struct EngineConfig {
     /// budget stops a runaway and this is only a backstop. 10M ended a
     /// legitimate heavy loop in 50 to 70 ms in an optimized build (JS1).
     pub script_loop_iteration_limit: u64,
+    /// How large a page's scripts may be, one and together. One over the limit is not run: its element hears
+    /// `error` and the page's console says so.
+    pub script_size_limits: ScriptSizeLimits,
     /// Device pixel ratio an image's `srcset` is selected for (E54b): 1.0 for the headless and
     /// parity captures, the display's scale in the app. Not a layout scale: boxes stay in CSS px.
     pub device_pixel_ratio: f32,
@@ -3186,6 +3200,7 @@ impl Default for EngineConfig {
             script_budget_wall_backstop_ms: 10_000,
             timer_horizon_ms: 5_000,
             script_loop_iteration_limit: 1_000_000_000,
+            script_size_limits: ScriptSizeLimits::default(),
             device_pixel_ratio: 1.0,
             subresource_budget_ms: 8_000,
             script_network_enabled: true,
@@ -3355,14 +3370,6 @@ enum ScriptTiming {
     /// `async` external script: when it arrives (here, after the deferred ones).
     Async,
 }
-
-/// The largest page script `run_page_scripts` starts. It was 4 MiB while
-/// Boa's parse and compile grew with the square of a scope's variables:
-/// YouTube's 10.9 MB `kevlar_base` bundle ran for 12.7 s. Since the scope
-/// name index (#1376) that bundle parses in about 1.4 s and compiles in about
-/// 0.6 s, so the limit now bounds memory, not time: Boa peaks at about 85
-/// bytes per source byte, about 1.4 GB for a 16 MiB script.
-const MAX_PAGE_SCRIPT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Why an inline HTML load (`load_html`) does not run a script: it runs
 /// inline classic scripts only. Every other `Skipped` there is a script it
@@ -4579,6 +4586,7 @@ impl Engine {
                 style_preloads: Vec::new(),
                 sheets_checked_for: None,
                 live_inserted: script_net::InsertedScripts::new(),
+                script_sizes: Rc::new(script_sizes::ScriptSizes::new(self.config.script_size_limits)),
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
                 nav_initiator: std::cell::RefCell::new(None),
@@ -4631,6 +4639,7 @@ impl Engine {
             view_blurred: false,
             page_hidden: false,
             page_audible: false,
+            close_rights: CloseRights::default(),
             headless_bounds,
             zoom: 1.0,
             backing: 1.0,

@@ -9,17 +9,20 @@
 //! SAFETY comment and runs under the collector's stress mode.
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod bytes;
 mod handles;
 mod old;
 mod raw;
 mod space;
 mod value;
 
+pub use bytes::BytesInfo;
 pub use handles::{Escapable, Local, Scope};
 pub use raw::RootSource;
 pub use value::{BIGINT, OBJECT, STRING, SYMBOL};
 
 use old::OldSpace;
+use raw::Loans;
 use space::Space;
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
@@ -103,12 +106,14 @@ const POISON: u64 = 0xDEAD_BEEF_DEAD_BEEF;
 
 /// Header bits: forwarded (the rest is the new address), then "survived one scavenge", then "in the remembered
 /// set", then "marked", which is set only while a collection runs, then "data": the slots are not values, so the
-/// collector does not read them. `old.rs` has one more. The kind is bits 16 to 31 and the slot count bits 32 to 63.
+/// collector does not read them, then "bytes": as "data", but only `bytes.rs` reads and writes them. `old.rs` has one
+/// more. The kind is bits 16 to 31 and the slot count bits 32 to 63.
 const FORWARDED: u64 = 1;
 const AGED: u64 = 1 << 1;
 const REMEMBERED: u64 = 1 << 2;
 const MARKED: u64 = 1 << 3;
 const DATA: u64 = 1 << 5;
+const BYTES: u64 = 1 << 6;
 
 const fn header(kind: u16, slots: u32) -> u64 {
     (slots as u64) << 32 | (kind as u64) << 16
@@ -124,7 +129,7 @@ const fn header_slots(header: u64) -> usize {
 
 /// How many of the object's slots the collector reads.
 const fn value_slots(header: u64) -> usize {
-    if header & DATA != 0 {
+    if header & (DATA | BYTES) != 0 {
         0
     } else {
         header_slots(header)
@@ -145,6 +150,7 @@ pub struct Heap<W: Word> {
     outside: RefCell<Option<Rc<dyn RootSource<W>>>>,
     /// Set while the collector runs: headers are not all headers then.
     collecting: Cell<bool>,
+    lent: Loans,
     /// Open scopes; only the innermost may add roots.
     depth: Cell<usize>,
     /// Old objects that may point into the nursery, each once (its `REMEMBERED` bit is set).
@@ -168,6 +174,7 @@ impl<W: Word> Heap<W> {
             roots: RefCell::new(Vec::new()),
             outside: RefCell::new(None),
             collecting: Cell::new(false),
+            lent: Loans::default(),
             depth: Cell::new(0),
             remembered: RefCell::new(Vec::new()),
             counters: Cell::new(Counters::default()),
@@ -191,32 +198,26 @@ impl<W: Word> Heap<W> {
         self.old.borrow().mapped_bytes()
     }
 
-    /// Allocates an object and returns its address. Its slots are `EMPTY`, or zero in a data object. May collect.
-    fn alloc_raw(&self, kind: u16, slots: u32, data: bool) -> Result<u64, OutOfMemory> {
+    /// Allocates an object and returns its address. Its slots are `EMPTY`, or zero when `sort` is `DATA` or `BYTES`
+    /// and not 0. An `old` one starts in the old space and so never moves. May collect.
+    fn alloc_raw(&self, kind: u16, slots: u32, sort: u64, old: bool) -> Result<u64, OutOfMemory> {
         assert!(!self.collecting.get(), "allocation during a collection");
+        self.lent.assert_none("allocation");
         let words = HEADER_WORDS + slots as usize;
         if slots > MAX_SLOTS {
             return Err(OutOfMemory);
         }
-        if self.stress_due() || self.old.borrow().used_bytes() > self.collect_at.get() {
-            self.collect();
-        }
-        if self.over_limit(words) {
-            self.collect();
-            if self.over_limit(words) {
-                return Err(OutOfMemory);
-            }
-        }
-        let addr = self.bump(words)?;
+        self.make_room(if words * 8 > LARGE_BYTES { words * 8 } else { 0 })?;
+        let addr = if old { self.old.borrow_mut().alloc(words)? } else { self.bump(words)? };
         let mut counters = self.counters.get();
         counters.allocations += 1;
         counters.allocated_bytes += words as u64 * 8;
         self.counters.set(counters);
         // SAFETY: `bump` returned `words` unused words at `addr`, inside a space this heap owns.
         unsafe {
-            space::write(addr, header(kind, slots) | if data { DATA } else { 0 });
+            space::write(addr, header(kind, slots) | sort);
             space::write(addr + 8, 0);
-            let empty = if data { 0 } else { W::EMPTY.bits() };
+            let empty = if sort == 0 { W::EMPTY.bits() } else { 0 };
             for i in HEADER_WORDS..words {
                 space::write(addr + i as u64 * 8, empty);
             }
@@ -224,11 +225,25 @@ impl<W: Word> Heap<W> {
         Ok(addr)
     }
 
-    /// Whether the old space holds more memory than its limit, or would with a large object of `words` words.
-    /// Mapped memory, not live bytes: nothing compacts yet, so a page with one live object is held whole.
-    fn over_limit(&self, words: usize) -> bool {
-        let large = if words * 8 > LARGE_BYTES { words * 8 } else { 0 };
-        self.old.borrow().mapped_bytes() + large > self.config.max_old_bytes
+    /// Collects if it is time to, or if `large` bytes with a mapping of their own would not fit under the limit
+    /// otherwise.
+    fn make_room(&self, large: usize) -> Result<(), OutOfMemory> {
+        if self.stress_due() || self.old.borrow().used_bytes() > self.collect_at.get() {
+            self.collect();
+        }
+        if self.over_limit(large) {
+            self.collect();
+            if self.over_limit(large) {
+                return Err(OutOfMemory);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the old space holds more memory than its limit, or would with `large` bytes more. Mapped memory, not
+    /// live bytes: nothing compacts yet, so a page with one live object is held whole.
+    fn over_limit(&self, large: usize) -> bool {
+        self.old.borrow().mapped_bytes().saturating_add(large) > self.config.max_old_bytes
     }
 
     fn stress_due(&self) -> bool {
@@ -370,6 +385,7 @@ impl<W: Word> Heap<W> {
     /// Aborts the process if there is no memory to promote into: half the objects have moved by then.
     pub fn scavenge(&self) {
         assert!(!self.collecting.get(), "a collection during a collection");
+        self.lent.assert_none("a collection");
         let guard = AbortOnUnwind;
         self.collecting.set(true);
         let from = self.active.borrow();

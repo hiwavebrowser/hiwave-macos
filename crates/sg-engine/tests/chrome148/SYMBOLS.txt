@@ -1,0 +1,224 @@
+==== sg-case 5a87d230a2b9a637
+symbol symbol function true false true true
+# ok
+==== sg-case cd784d6c6815ef03
+Symbol(a) Symbol() Symbol() Symbol() Symbol(null) Symbol(12)
+# ok
+==== sg-case f5af0267f0e4387a
+a undefined true undefined obj
+# ok
+==== sg-case add4f9b29002fc53
+0 Symbol length name prototype for keyFor asyncIterator hasInstance isConcatSpreadable iterator match matchAll replace search species split toPrimitive toStringTag unscopables dispose asyncDispose
+# ok
+==== sg-case 7ce2cebca6ee03c4
+constructor toString valueOf description 2 Symbol
+# ok
+==== sg-case 79accda68def58e8
+symbol false false false
+function undefined false true
+Symbol false false true
+# ok
+==== sg-case 53bc8d3725966370
+asyncIterator symbol Symbol(Symbol.asyncIterator) Symbol.asyncIterator
+hasInstance symbol Symbol(Symbol.hasInstance) Symbol.hasInstance
+isConcatSpreadable symbol Symbol(Symbol.isConcatSpreadable) Symbol.isConcatSpreadable
+iterator symbol Symbol(Symbol.iterator) Symbol.iterator
+match symbol Symbol(Symbol.match) Symbol.match
+matchAll symbol Symbol(Symbol.matchAll) Symbol.matchAll
+replace symbol Symbol(Symbol.replace) Symbol.replace
+search symbol Symbol(Symbol.search) Symbol.search
+species symbol Symbol(Symbol.species) Symbol.species
+split symbol Symbol(Symbol.split) Symbol.split
+toPrimitive symbol Symbol(Symbol.toPrimitive) Symbol.toPrimitive
+toStringTag symbol Symbol(Symbol.toStringTag) Symbol.toStringTag
+unscopables symbol Symbol(Symbol.unscopables) Symbol.unscopables
+# ok
+==== sg-case ae67ae05efcfcb38
+true Symbol is not a constructor
+true
+# ok
+==== sg-case bf7ad30833c272bf
+true Cannot convert a Symbol value to a string
+true
+true Cannot convert a Symbol value to a number
+true
+true
+# ok
+==== sg-case d13f35fbdd9fee34
+false true 1 3 Symbol(a) false true true object true false
+# ok
+==== sg-case a7b1256e5f2d07dc
+1 true 0 0 1 true true true
+true false undefined
+# ok
+==== sg-case 64fc033427fab415
+2 true true 1 x y
+3
+# ok
+==== sg-case 415f75c88d55f2e2
+[[m]] [] [[]]
+[m] <>
+get [m]
+# ok
+==== sg-case b8a8e4de936b4292
+1 2 [c] [object AA] 2 1
+# ok
+==== sg-case 39575af2e44e26ca
+1 false false false 1 false
+# throw TypeError
+==== sg-case b44bb9274ad71dba
+7 9 function
+# ok
+==== sg-case 83649037b0644f0d
+1 2 undefined 1
+# ok
+==== sg-case 5263088acdc40256
+true false 1
+1
+up true false
+# ok
+==== sg-case bbd2cf8692241f6f
+true false Symbol(x) x undefined undefined undefined true
+# ok
+==== sg-case 905b96dbbf707476
+true x is not a symbol
+true
+true
+# ok
+==== sg-case 1254de870a8b3a34
+Symbol(w) true w [object Symbol] [object Symbol] symbol true
+# ok
+==== sg-case 46b948ba9f85ae41
+true Symbol.prototype.toString requires that 'this' be a Symbol
+true
+true
+toString 0 [Symbol.toPrimitive] 1
+# ok
+==== sg-case 1acaae427d14a109
+undefined true true
+true
+# ok
+==== sg-case 4d56aa18c7b062ae
+[object Tag] [object Object] [object Symbol] [object Math] Math
+# ok
+==== sg-case 888832882d684f48
+true false false
+function [Symbol.hasInstance] true
+false false false
+# ok
+==== sg-case 2d682902ebcbd54e
+7 default 14 true true
+true Cannot convert object to primitive value
+true
+3
+# ok
+==== sg-case d39f52fb1b406073
+1 1
+2 3 1
+# ok
+==== sg-case 43f9e308320eabfb
+2 Symbol(same) 1
+0 true -1
+# ok
+==== sg-case f1c55547ffd318aa
+yes
+v symbol 2
+true false
+# ok
+==== sg-case 88c258000055c58e
+0 1 2 1 0 0 0 1 1 0
+# ok
+==== sg-case 6e99998d1eaf1963
+5 a b true 2 3
+# ok
+==== sg-case 2b48b4cf5ab503a4
+x read
+0
+2
+0
+1
+1
+q,1
+# ok
+==== sg-case a9a3a957877c4a0a
+true
+3 false true m
+# ok
+==== sg-case c6161ed111b948de
+true false true true false
+# ok
+==== sg-case 553536d986be35c6
+true false get,get
+# ok
+==== sg-case bb16806dec1c32d5
+true
+false
+true true
+# ok
+==== sg-case b3aef8a6e433c2b8
+true
+true
+true
+false false
+# ok
+==== sg-case 6a0019e1820c7f59
+1 true true 0,length,callee
+1 true
+# ok
+==== sg-case 877b50c234f5c392
+true 0
+true
+true
+true
+# ok
+==== sg-case ce6f8e941c3a6df1
+[object X] [object F] [object Object] [object A] [object Symbol] [object Symbol] [object Math] [object Symbol]
+# ok
+==== sg-case 971f695663d94507
+[object object] [object object]
+[object Args] [object Error] [object Null] [object Undefined]
+# ok
+==== sg-case 5097aed82bb6a61e
+7 7 7 true true 14 7 string,number,default,string,default,number,number
+# ok
+==== sg-case 98d159042439f629
+2
+2
+true
+true
+3
+# ok
+==== sg-case b5bbf0a2951d5f7a
+object true false true false true true w true
+4
+# ok
+==== sg-case 4c4b6789dfabb302
+true true true true true true true true false 1 true 0 true
+# ok
+==== sg-case e65da36b21b5042f
+Symbol(b),Symbol(a),Symbol(h) 1,x 1,x 1,x true true false true false
+# ok
+==== sg-case 29b602f06ae376bd
+1 1
+false false true
+9 1
+# ok
+==== sg-case 8e538d0542620cb4
+[n] true [Symbol.iterator] get [n] set [n] [n] true true bound [n]
+# ok
+==== sg-case 96fdc0d8bcc96eb8
+false false false Symbol(Symbol.iterator) Symbol.hasInstance undefined false
+function false false false [Symbol.hasInstance] 1
+# ok
+==== sg-case b355d39896477540
+true false
+# ok
+==== sg-case da2496316e3ed70f
+function values 0 true false true true
+true
+# ok
+==== sg-case 2788ac8d73d638c1
+true false
+true false
+false true true true
+# ok

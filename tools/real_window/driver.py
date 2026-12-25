@@ -1622,6 +1622,58 @@ class Driver:
                     str(self.fixture.seen("/ws-closed", self.since)))
         self.expect(c, "the page heard no error", not self.fixture.seen("beacon?w1-error", self.since))
 
+    def w1_window_close(self):
+        """WINDOW-CLOSE: as Chrome 148 (tools/parity_oracle/window_close_cases.json), a pop-up a page opened goes on
+        to a second page and closes itself, and its opener is shown again; a typed tab with two entries asks to close
+        and stays. View per tab off (the default) and on."""
+        c = "w1_window_close"
+        for (mode, env) in (("shared view", None), ("view per tab", {"HIWAVE_VIEW_PER_TAB": "1"})):
+            if not self.open_page(c, "w1_close.html?role=opener", env=env):
+                self.close_page()
+                continue
+            if not self.can_input:
+                self.not_run(c, "%s: the pop-up closes" % mode, self.why_not("Accessibility"))
+                self.close_page()
+                continue
+            self.app.wait_log(r"Navigation finished", 20)
+            time.sleep(1.0)
+            pid = self.app.proc.pid
+            mark, log_from = self.fixture.mark(), len(self.app.log_text())
+            x, y = self.centre()
+            self.hw("move", pid, x, y)
+            self.hw("press", pid, x, y)
+            self.hw("release", pid, x, y)
+            self.expect(c, "%s: the pop-up reached its second page" % mode, self.fixture.wait("beacon?w1c-popup-2-load", 15, mark))
+            self.expect(c, "%s: the pop-up's window.closed was true at once" % mode,
+                        self.fixture.wait("beacon?w1c-popup-closed-true", 5, mark), str(self.fixture.seen("beacon?w1c-popup-", mark)))
+            closed = self.app.wait_log(r"Page closed its tab", 5, log_from)
+            self.expect(c, "%s: the app closed the pop-up's tab" % mode, bool(closed)
+                        and bool(self.app.wait_log(r"Closed tab", 5, log_from)))
+            time.sleep(1.0)
+            shown = self.frame(c, "%s.after_popup" % mode.replace(" ", "_"), [GREEN, BLUE])
+            if shown is not None:
+                w, h = shown["size"]
+                self.expect(c, "%s: the opener is shown again" % mode, shown[GREEN] / float(w * h) > 0.2 and shown[BLUE] == 0,
+                            "green %d, blue %d of %d" % (shown[GREEN], shown[BLUE], w * h))
+            # A tab the person opened, now on its second page: its page may not close it.
+            mark, log_from = self.fixture.mark(), len(self.app.log_text())
+            self.hw("key", pid, 17, "cmd")  # Cmd+T
+            self.app.wait_log(r"Created tab: TabId", 5, log_from)
+            time.sleep(0.8)
+            self.hw("key", pid, 37, "cmd")  # Cmd+L
+            time.sleep(0.4)
+            self.hw("type", pid, "%s/w1_close.html?role=typed" % self.fixture.base)
+            self.hw("key", pid, 36)
+            self.expect(c, "%s: the typed tab reached its second page" % mode, self.fixture.wait("beacon?w1c-typed-2-load", 15, mark))
+            self.expect(c, "%s: the typed tab's page stays open" % mode,
+                        self.fixture.wait("beacon?w1c-typed-closed-false", 5, mark) and self.fixture.wait("beacon?w1c-typed-later-false", 5, mark),
+                        str(self.fixture.seen("beacon?w1c-typed-", mark)))
+            log = self.app.log_text()[log_from:]
+            self.expect(c, "%s: the app closed no tab" % mode, "Closed tab" not in log and "Page closed its tab" not in log)
+            self.expect(c, "%s: the app is still running" % mode, self.app.alive())
+            (self.out / ("%s.%s.app.log" % (c, mode.replace(" ", "_")))).write_text(self.app.log_text())
+            self.close_page()
+
     A6_SECRET = "a6-secret-4Kp"
 
     def w1_post_new_tab(self):
@@ -4478,7 +4530,7 @@ class Driver:
             beside.stop()
 
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
-              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "w1_post_new_tab", "w1_websocket", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
+              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "w1_post_new_tab", "w1_window_close", "w1_websocket", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
               "a2_chrome_navigate", "a2_chrome_typed_url", "dt1_types", "dl1_links", "dl2_files", "dl2_ends", "dl3_direct", "a3_passthrough_click",
               "a3_dropdown_over_page",
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",

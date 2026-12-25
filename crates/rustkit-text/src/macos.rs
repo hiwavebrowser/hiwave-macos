@@ -218,6 +218,7 @@ fn is_system_family(lower: &str) -> bool {
 /// in any of them is 18px in Chrome, where the font's own 12 + 4 gives 16.
 /// Every other family keeps the font's ascent (Times New Roman, Helvetica
 /// Neue and Courier New are other families).
+// Adapted from Blink `platform/fonts/font_metrics.cc`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 pub fn blink_ascent(font: &CTFont) -> f32 {
     let ascent = font.ascent() as f32;
     if matches!(family_name_or_empty(font).as_str(), "Times" | "Helvetica" | "Courier") {
@@ -1313,6 +1314,7 @@ pub fn smooth_probe() -> (SmoothBehavior, &'static str) {
     *PROBE.get_or_init(probe_smooth_behavior)
 }
 
+// Adapted from Skia `src/utils/mac/SkCTFont.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 fn probe_smooth_behavior() -> (SmoothBehavior, &'static str) {
     use std::os::raw::c_void;
     extern "C" {
@@ -1361,6 +1363,7 @@ fn probe_smooth_behavior() -> (SmoothBehavior, &'static str) {
 }
 
 /// The decision of [`probe_smooth_behavior`] from its two BGRX bitmaps.
+// Adapted from Skia `src/utils/mac/SkCTFont.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 pub fn smooth_behavior_of(plain: &[u8], smoothed: &[u8]) -> SmoothBehavior {
     let mut behavior = SmoothBehavior::None;
     for (p, s) in plain.chunks_exact(4).zip(smoothed.chunks_exact(4)) {
@@ -1398,6 +1401,7 @@ fn kept_part(width: u32, height: u32, draw_y: f64) -> (u32, u32, f64) {
 /// in a device-RGB context with smoothing on, each channel linearised with
 /// `(v * v + 128) / 255` (CoreGraphics' smoothed output carries a 2.0
 /// coverage gamma), then `255 - SkComputeLuminance` of the result.
+// Adapted from Skia `src/ports/SkScalerContext_mac_ct.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 unsafe fn draw_coverage_mask(
     font_ref: core_text::font::CTFontRef,
     glyph: u16,

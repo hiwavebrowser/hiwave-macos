@@ -5,7 +5,9 @@
 //!
 //! A call from JavaScript to JavaScript pushes a frame record and stays in the loop. Native code that calls back in
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
-use crate::convert::{number_to_string, string_to_number, to_int32};
+use crate::convert::{string_to_number, to_int32, with_number_text};
+use crate::host::{Around, Host};
+use crate::numeric::{Operands, Operator};
 use crate::scope::{Args, Local, Scope};
 use crate::store::{names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
 use sg_bytecode::{verify, Const, Function, Imm, Op, VerifyError, NEAR};
@@ -42,22 +44,23 @@ pub mod intrinsic {
     pub const THROW_TYPE_ERROR: usize = 16;
     /// Where a call keeps `new.target` while it makes the frame's objects.
     pub const SCRATCH: usize = 17;
-    /// The getter and the setter of the `stack` every error has: one pair for the realm.
+    /// The getter and the setter of the `stack` every error has: one pair for the realm. The library puts its
+    /// functions here ([`crate::Scope::keep`]); in a realm without the library each stops the program.
     pub const STACK_GETTER: usize = 18;
     pub const STACK_SETTER: usize = 19;
     /// The getter of every property that stands for a built-in that is not there yet: reading one stops the program
     /// as unsupported. The library puts them there; a program's declaration has to know one from a getter of the
     /// program's own.
     pub const NOT_BUILT: usize = 20;
+    /// `Array.prototype.values`: every arguments object has it as its `Symbol.iterator`. The library puts its
+    /// function here ([`crate::Scope::keep`]); in a realm without the library it is a function with the right name
+    /// and length that stops the program when it is called.
+    pub const ARRAY_VALUES: usize = 21;
     /// For the built-in library: its own objects that are not reachable from a global.
-    pub const LIBRARY: usize = 21;
+    pub const LIBRARY: usize = 22;
     /// Where the first frame starts.
     pub const FLOOR: usize = 64;
 }
-
-/// An error's own values: the `stack` a program assigned it, and whether it has assigned one.
-pub(crate) const ERROR_STACK: u8 = 0;
-pub(crate) const ERROR_HAS_STACK: u8 = 1;
 
 /// Why a run ended early.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -185,6 +188,8 @@ pub struct Vm<S: Store> {
     interrupt: Option<(Arc<AtomicU64>, u64)>,
     /// What native code may spend before it looks at the interrupt word.
     pub(crate) fuel: Cell<u32>,
+    /// Where `+` puts two texts together: empty between two uses, and never held across a call.
+    pub(crate) joined: Cell<Vec<u16>>,
     /// Open scopes; only the innermost may root.
     pub(crate) scopes: Cell<u32>,
     /// How many private names classes have been given.
@@ -193,6 +198,9 @@ pub struct Vm<S: Store> {
     stack: Cell<usize>,
     /// How far below it native code may still call back in.
     native_stack: usize,
+    /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
+    pub(crate) has_instance: Cell<u32>,
+    pub(crate) around: Around,
 }
 
 impl<S: Store> Vm<S> {
@@ -209,10 +217,13 @@ impl<S: Store> Vm<S> {
             functions: Functions::new(),
             interrupt: None,
             fuel: Cell::new(FUEL),
+            joined: Cell::default(),
             scopes: Cell::new(0),
             private_names: Cell::new(0),
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
+            has_instance: Cell::new(u32::MAX),
+            around: Around::default(),
         };
         vm.realm().map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -228,6 +239,12 @@ impl<S: Store> Vm<S> {
         registers[OBJECT_PROTO].set(S::V::null());
         registers[OBJECT_PROTO].set(self.store.new_object(&registers[OBJECT_PROTO], Class::Ordinary, 0).map_err(oom)?);
         let cx = Scope::open(self);
+        // The well-known symbols before any other, so that each has the number its key is written with.
+        for (i, name) in Key::WELL_KNOWN.iter().enumerate() {
+            let each = cx.child();
+            let symbol = each.symbol(each.string(&format!("Symbol.{name}"))?)?;
+            assert_eq!(each.to_key(symbol)?, Key::Symbol(i as u32), "a store numbers its symbols from 0");
+        }
         let nothing = cx.function_with("", 0, nothing::<S>, false, cx.at(OBJECT_PROTO))?;
         registers[FUNCTION_PROTO].set(cx.peek(nothing));
         // Nothing can change it: one per realm, and a program may hold it.
@@ -236,12 +253,14 @@ impl<S: Store> Vm<S> {
         cx.define(thrower, names::NAME, cx.key_value(names::EMPTY)?, Attrs::NONE)?;
         cx.prevent_extensions(thrower);
         registers[THROW_TYPE_ERROR].set(cx.peek(thrower));
-        let getter = cx.function_with("", 0, stack_of::<S>, false, cx.at(FUNCTION_PROTO))?;
+        let getter = cx.function_with("", 0, stack_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
         registers[STACK_GETTER].set(cx.peek(getter));
-        let setter = cx.function_with("", 1, set_stack_of::<S>, false, cx.at(FUNCTION_PROTO))?;
+        let setter = cx.function_with("", 1, stack_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
         registers[STACK_SETTER].set(cx.peek(setter));
         let absent = cx.function_with("", 0, not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
         registers[NOT_BUILT].set(cx.peek(absent));
+        let values = cx.function_with("values", 0, values_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
+        registers[ARRAY_VALUES].set(cx.peek(values));
         for (at, class) in [(GLOBAL, Class::Global), (ARRAY_PROTO, Class::Array), (SYMBOL_PROTO, Class::Ordinary), (BIGINT_PROTO, Class::Ordinary)] {
             registers[at].set(self.store.new_object(&registers[OBJECT_PROTO], class, 0).map_err(oom)?);
         }
@@ -281,6 +300,17 @@ impl<S: Store> Vm<S> {
         self.native_stack = bytes;
     }
 
+    /// What the clock and the time zone are asked of. Without one, a program that asks stops as unsupported.
+    pub fn set_host(&mut self, host: Box<dyn Host>) {
+        self.around.host = Some(host);
+        self.zone_changed();
+    }
+
+    /// The host calls this when the system's time zone has changed.
+    pub fn zone_changed(&self) {
+        self.around.forget();
+    }
+
     /// Verifies `main` and everything in it, makes its constants and returns its number. `Err(None)` is out of memory.
     pub fn load(&self, main: &Rc<Function>) -> Result<u32, Option<VerifyError>> {
         verify(main).map_err(Some)?;
@@ -295,6 +325,7 @@ impl<S: Store> Vm<S> {
                     let atom = self.store.intern(s)?;
                     Loadable { atom, key: Key::of_units(s, |_| Ok(atom))?, global: u32::MAX }
                 }
+                Const::BigInt(limbs) => Loadable { atom: self.store.keep_bigint(false, limbs)?, key: Key::Index(0), global: u32::MAX },
                 Const::Double(_) => Loadable { atom: 0, key: Key::Index(0), global: u32::MAX },
             });
         }
@@ -499,10 +530,21 @@ impl<S: Store> Vm<S> {
             self.receiver(f, from, false)?;
         }
         // Made while every argument is still there: the ones past the parameters are about to go.
-        let arguments = if f.flags.arguments { Some(self.arguments(f, from, argc)?) } else { None };
+        let (arguments, rest) = if f.flags.arguments || f.flags.rest {
+            // Making the second may move the first.
+            let cx = Scope::open(self);
+            let arguments = if f.flags.arguments { Some(cx.root(self.arguments(f, from, argc)?)?) } else { None };
+            let rest = if f.flags.rest { Some(self.rest(from, usize::from(f.params) - 1, argc)?) } else { None };
+            (arguments.map(|a| cx.peek(a)), rest)
+        } else {
+            (None, None)
+        };
         let given = argc.min(usize::from(f.params));
         for cell in &registers[from + given + 2..end] {
             cell.set(S::V::undefined());
+        }
+        if let Some(rest) = rest {
+            registers[from + 1 + usize::from(f.params)].set(rest);
         }
         if let Some(arguments) = arguments {
             registers[from + 2 + usize::from(f.params)].set(arguments);
@@ -512,6 +554,19 @@ impl<S: Store> Vm<S> {
             registers[intrinsic::SCRATCH].set(S::V::undefined());
         }
         Ok(end)
+    }
+
+    /// The rest parameter of the call in the window at `from`: an array of the arguments from `first` on.
+    #[inline(never)]
+    fn rest(&self, from: usize, first: usize, argc: usize) -> Result<S::V, Halt> {
+        let registers = self.store.registers();
+        let cx = Scope::open(self);
+        let array = cx.array()?;
+        let cell = cx.cell(array)?;
+        for i in first..argc {
+            self.store.define_data(cell, Key::Index((i - first) as u32), Attrs::DATA, &registers[from + 2 + i]).map_err(OutOfMemory::halt)?;
+        }
+        Ok(cx.peek(array))
     }
 
     /// The arguments object of the call in the window at `from`. In a function whose object is mapped the
@@ -535,7 +590,7 @@ impl<S: Store> Vm<S> {
             let thrower = cx.at(intrinsic::THROW_TYPE_ERROR);
             cx.define_accessor(object, names::CALLEE, thrower, thrower, Attrs::NONE)?;
         }
-        cx.define(object, Key::ITERATOR, cx.undefined(), Attrs::HIDDEN)?;
+        cx.define(object, Key::ITERATOR, cx.at(intrinsic::ARRAY_VALUES), Attrs::HIDDEN)?;
         Ok(cx.peek(object))
     }
 
@@ -775,7 +830,7 @@ impl<S: Store> Vm<S> {
                     return Err(self.error(ErrorKind::Type, message));
                 }
             }
-            _ => unreachable!("an instruction the loop runs itself"),
+            _ => return self.iteration_op(op, r),
         }
         Ok(())
     }
@@ -878,7 +933,7 @@ impl<S: Store> Vm<S> {
                 }
                 // Arithmetic: `$int` answers for two int32s when it can, `$double` for two doubles.
                 macro_rules! arith {
-                    ($d:expr, $a:expr, $b:expr, $fb:expr, $int:expr, $double:expr) => {{
+                    ($op:ident, $d:expr, $a:expr, $b:expr, $fb:expr, $int:expr, $double:expr) => {{
                         let (a, b): (S::V, S::V) = ($a, $b);
                         let int = match (a.as_int32(), b.as_int32()) {
                             (Some(x), Some(y)) => $int(x, y),
@@ -893,26 +948,31 @@ impl<S: Store> Vm<S> {
                             } else if let (Some(x), Some(y)) = (as_number(a), as_number(b)) {
                                 set!($d, S::V::number($double(x, y)));
                             } else {
-                                let (x, y) = ok!(self.numbers(a, b));
-                                set!($d, S::V::number($double(x, y)));
+                                match ok!(self.operands(Operator::$op, a, b)) {
+                                    Operands::Numbers(x, y) => set!($d, S::V::number($double(x, y))),
+                                    Operands::Done(v) => set!($d, v),
+                                }
                             }
                         }
                     }};
                 }
                 macro_rules! bits {
-                    ($d:expr, $a:expr, $b:expr, $fb:expr, $f:expr) => {{
+                    ($op:ident, $d:expr, $a:expr, $b:expr, $fb:expr, $f:expr) => {{
                         let (a, b) = (get!($a), get!($b));
-                        let (x, y) = if let (Some(x), Some(y)) = (a.as_int32(), b.as_int32()) {
-                            (x, y)
+                        let v = if let (Some(x), Some(y)) = (a.as_int32(), b.as_int32()) {
+                            $f(x, y)
                         } else {
                             see!($fb, seen(a, b));
-                            let (x, y) = match (as_number(a), as_number(b)) {
-                                (Some(x), Some(y)) => (x, y),
-                                _ => ok!(self.numbers(a, b)),
+                            let operands = match (as_number(a), as_number(b)) {
+                                (Some(x), Some(y)) => Operands::Numbers(x, y),
+                                _ => ok!(self.operands(Operator::$op, a, b)),
                             };
-                            (to_int32(x), to_int32(y))
+                            match operands {
+                                Operands::Numbers(x, y) => $f(to_int32(x), to_int32(y)),
+                                Operands::Done(v) => v,
+                            }
                         };
-                        set!($d, $f(x, y));
+                        set!($d, v);
                     }};
                 }
                 macro_rules! compare {
@@ -952,7 +1012,7 @@ impl<S: Store> Vm<S> {
                         d,
                         match at.f.consts[usize::from(k)] {
                             Const::Double(n) => S::V::from_f64(n),
-                            Const::Str(_) => store.atom(at.consts[usize::from(k)].atom),
+                            Const::Str(_) | Const::BigInt(_) => store.atom(at.consts[usize::from(k)].atom),
                         }
                     ),
                     Op::LoadImm { d, v } => set!(
@@ -975,7 +1035,7 @@ impl<S: Store> Vm<S> {
                             see!(fb, if x.is_object() || y.is_object() { Seen::OTHER } else { Seen::STRING });
                             set!(d, ok!(self.add_values(x, y)));
                         } else {
-                            arith!(d, x, y, fb, i32::checked_add, |x: f64, y: f64| x + y);
+                            arith!(Add, d, x, y, fb, i32::checked_add, |x: f64, y: f64| x + y);
                         }
                     }
                     Op::AddInt { d, a, i, fb } => {
@@ -984,47 +1044,59 @@ impl<S: Store> Vm<S> {
                             see!(fb, if x.is_object() { Seen::OTHER } else { Seen::STRING });
                             set!(d, ok!(self.add_values(x, S::V::int32(i.into()))));
                         } else {
-                            arith!(d, x, S::V::int32(i.into()), fb, i32::checked_add, |x: f64, y: f64| x + y);
+                            arith!(Add, d, x, S::V::int32(i.into()), fb, i32::checked_add, |x: f64, y: f64| x + y);
                         }
                     }
-                    Op::Sub { d, a, b, fb } => arith!(d, get!(a), get!(b), fb, i32::checked_sub, |x: f64, y: f64| x - y),
-                    Op::SubInt { d, a, i, fb } => arith!(d, get!(a), S::V::int32(i.into()), fb, i32::checked_sub, |x: f64, y: f64| x - y),
-                    Op::Inc { d, a, fb } => arith!(d, get!(a), S::V::int32(1), fb, i32::checked_add, |x: f64, y: f64| x + y),
-                    Op::Dec { d, a, fb } => arith!(d, get!(a), S::V::int32(1), fb, i32::checked_sub, |x: f64, y: f64| x - y),
+                    Op::Sub { d, a, b, fb } => arith!(Sub, d, get!(a), get!(b), fb, i32::checked_sub, |x: f64, y: f64| x - y),
+                    Op::SubInt { d, a, i, fb } => arith!(Sub, d, get!(a), S::V::int32(i.into()), fb, i32::checked_sub, |x: f64, y: f64| x - y),
+                    Op::Inc { d, a, fb } => arith!(Inc, d, get!(a), S::V::int32(1), fb, i32::checked_add, |x: f64, y: f64| x + y),
+                    Op::Dec { d, a, fb } => arith!(Dec, d, get!(a), S::V::int32(1), fb, i32::checked_sub, |x: f64, y: f64| x - y),
                     // A zero may be `-0`, which is a double.
-                    Op::Mul { d, a, b, fb } => arith!(d, get!(a), get!(b), fb, |x: i32, y: i32| x.checked_mul(y).filter(|p| *p != 0), |x: f64, y: f64| x * y),
+                    Op::Mul { d, a, b, fb } => arith!(Mul, d, get!(a), get!(b), fb, |x: i32, y: i32| x.checked_mul(y).filter(|p| *p != 0), |x: f64, y: f64| x * y),
                     Op::Div { d, a, b, fb } => {
                         let exact = |x: i32, y: i32| (y != 0 && x != 0).then(|| x.checked_div(y)).flatten().filter(|q| q.wrapping_mul(y) == x);
-                        arith!(d, get!(a), get!(b), fb, exact, |x: f64, y: f64| x / y)
+                        arith!(Div, d, get!(a), get!(b), fb, exact, |x: f64, y: f64| x / y)
                     }
                     Op::Mod { d, a, b, fb } => {
                         let int = |x: i32, y: i32| (x >= 0 && y > 0).then(|| x % y);
-                        arith!(d, get!(a), get!(b), fb, int, |x: f64, y: f64| x % y)
+                        arith!(Mod, d, get!(a), get!(b), fb, int, |x: f64, y: f64| x % y)
                     }
-                    Op::Exp { d, a, b, fb } => arith!(d, get!(a), get!(b), fb, |_: i32, _: i32| None, power),
-                    Op::BitAnd { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x & y)),
-                    Op::BitOr { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x | y)),
-                    Op::BitXor { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x ^ y)),
-                    Op::Shl { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shl(y as u32))),
-                    Op::Shr { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shr(y as u32))),
-                    Op::Ushr { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::number((x as u32).wrapping_shr(y as u32).into())),
-                    Op::BitNot { d, a, fb } => bits!(d, a, a, fb, |x: i32, _: i32| S::V::int32(!x)),
+                    Op::Exp { d, a, b, fb } => arith!(Exp, d, get!(a), get!(b), fb, |_: i32, _: i32| None, power),
+                    Op::BitAnd { d, a, b, fb } => bits!(BitAnd, d, a, b, fb, |x: i32, y: i32| S::V::int32(x & y)),
+                    Op::BitOr { d, a, b, fb } => bits!(BitOr, d, a, b, fb, |x: i32, y: i32| S::V::int32(x | y)),
+                    Op::BitXor { d, a, b, fb } => bits!(BitXor, d, a, b, fb, |x: i32, y: i32| S::V::int32(x ^ y)),
+                    Op::Shl { d, a, b, fb } => bits!(Shl, d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shl(y as u32))),
+                    Op::Shr { d, a, b, fb } => bits!(Shr, d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shr(y as u32))),
+                    Op::Ushr { d, a, b, fb } => bits!(Ushr, d, a, b, fb, |x: i32, y: i32| S::V::number((x as u32).wrapping_shr(y as u32).into())),
+                    Op::BitNot { d, a, fb } => {
+                        // Not through `bits!`, which would turn the one operand into a number twice.
+                        let a = get!(a);
+                        let v = if let Some(x) = a.as_int32() { S::V::int32(!x) } else {
+                            see!(fb, seen(a, a));
+                            if let Some(x) = a.as_f64() { S::V::int32(!to_int32(x)) } else { ok!(self.unary(Operator::BitNot, a)) }
+                        };
+                        set!(d, v);
+                    }
                     Op::Neg { d, a, fb } => {
                         let a = get!(a);
                         if let Some(i) = a.as_int32().filter(|i| *i != 0).and_then(i32::checked_neg) {
                             set!(d, S::V::int32(i));
                         } else {
                             see!(fb, seen(a, a));
-                            let x = match as_number(a) {
-                                Some(x) => x,
-                                None => ok!(self.number_of(a)),
+                            let v = match as_number(a) {
+                                Some(x) => S::V::from_f64(-x),
+                                None => ok!(self.unary(Operator::Neg, a)),
                             };
-                            set!(d, S::V::from_f64(-x));
+                            set!(d, v);
                         }
                     }
-                    Op::ToNumber { d, a } | Op::ToNumeric { d, a } => {
+                    Op::ToNumber { d, a } => {
                         let a = get!(a);
                         set!(d, if a.as_int32().is_some() || a.as_f64().is_some() { a } else { S::V::number(ok!(self.number_of(a))) });
+                    }
+                    Op::ToNumeric { d, a } => {
+                        let a = get!(a);
+                        set!(d, if a.as_int32().is_some() || a.as_f64().is_some() { a } else { ok!(self.numeric(a)) });
                     }
                     Op::ToStr { d, a } => {
                         let a = get!(a);
@@ -1073,6 +1145,10 @@ impl<S: Store> Vm<S> {
                     }
                     Op::ForInNext { d, a, to } => match ok!(self.for_in_next(&r[usize::from(a)])) {
                         Some(key) => set!(d, key),
+                        None => pc = to as usize,
+                    },
+                    Op::IteratorStep { d, i, n, to } => match ok!(self.iterator_step(&r[usize::from(i)], &r[usize::from(n)])) {
+                        Some(value) => set!(d, value),
                         None => pc = to as usize,
                     },
                     Op::JumpEq { a, b, to, fb } => if equal!(a, b, fb, loose_equal) { jump!(to) },
@@ -1188,8 +1264,10 @@ impl<S: Store> Vm<S> {
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
                     | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }
-                    | Op::PushHole { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
-                    | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } => ok!(self.object_op(op, r, &at)),
+                    | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
+                    | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
+                    | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
+                    | Op::IteratorClose { .. } => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
                 }
                 continue 'run;
@@ -1244,7 +1322,7 @@ impl<S: Store> Vm<S> {
     fn error_named(&self, kind: ErrorKind, at: &Loaded, name: u16, what: &str) -> Halt {
         let name = match &at.f.consts[usize::from(name)] {
             Const::Str(s) => String::from_utf16_lossy(s),
-            Const::Double(_) => String::new(),
+            Const::Double(_) | Const::BigInt(_) => String::new(),
         };
         self.error(kind, &format!("{name} {what}"))
     }
@@ -1266,12 +1344,17 @@ impl<S: Store> Vm<S> {
     }
 
     /// A program's `var` (as `undefined`) or function on the global object. An indirect `eval`'s can be deleted.
+    ///
+    /// Whether the global object takes new keys is not asked (`CanDeclareGlobalVar`, `CanDeclareGlobalFunction`).
+    /// No program can tell today: a realm runs one program, and its declarations are made before any of its code.
+    /// The change that lets a second program run in a realm (an indirect `eval` is one) must add the check, for
+    /// every name before any is made, with cases recorded in Chrome.
     #[inline(never)]
     fn declare(&self, global: &Cell<S::V>, key: Key, value: Option<&Cell<S::V>>) -> Result<(), Halt> {
         let attrs = match self.store.own(global.get(), key) {
             Some(p) if !p.attrs.configurable() => p.attrs,
             // A built-in that is not there yet is a data property in V8, and the function takes its place.
-            Some(p) if p.attrs.accessor() && self.same_value(p.value, self.store.registers()[intrinsic::NOT_BUILT].get()) => Attrs::DATA,
+            Some(p) if p.attrs.accessor() && p.value.bits() == self.store.registers()[intrinsic::NOT_BUILT].get().bits() => Attrs::DATA,
             Some(p) if p.attrs.accessor() => {
                 // V8 takes a getter or setter away before it puts the function there, so the name moves behind
                 // the others, where a program that lists them finds it.
@@ -1290,6 +1373,14 @@ fn nothing<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>,
     Ok(cx.undefined())
 }
 
+fn values_not_built<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>, Halt> {
+    Err(Halt::Unsupported("Array.prototype.values"))
+}
+
+fn stack_not_built<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>, Halt> {
+    Err(Halt::Unsupported("an error's stack"))
+}
+
 fn not_built<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Result<Local<'s>, Halt> {
     Err(Halt::Unsupported("a built-in that is not there yet"))
 }
@@ -1304,53 +1395,19 @@ fn throw_type_error<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Resul
     Err(cx.type_error("'caller', 'callee' and 'arguments' may not be used here"))
 }
 
-/// The error a read or an assignment of `stack` through `value` is about: the nearest one, `value` itself or what it
-/// inherits from.
-fn error_behind<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local<'s>) -> Result<Option<Local<'s>>, Halt> {
-    if !cx.is_object(value) {
-        return Ok(None);
-    }
-    let at = cx.root(cx.peek(value))?;
-    loop {
-        if cx.class(at) == Class::Error {
-            return Ok(Some(at));
-        }
-        let each = cx.child();
-        let proto = each.proto(at)?;
-        if !each.is_object(proto) {
-            return Ok(None);
-        }
-        cx.assign(at, proto);
-    }
-}
-
-/// The getter of every error's own `stack`. V8 answers with the calls that were under way when the error was made,
-/// as text, which nothing here records: the program stops, unless it has assigned that error a `stack` of its own,
-/// which is then the answer. Asked of what is no error and inherits from none, the answer is `undefined`.
-fn stack_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(error) = error_behind(cx, args.this())? else { return Ok(cx.undefined()) };
-    if cx.to_boolean(cx.slot(error, ERROR_HAS_STACK)?) {
-        cx.slot(error, ERROR_STACK)
-    } else {
-        Err(Halt::Unsupported("an error's stack"))
-    }
-}
-
-/// The setter that goes with [`stack_of`]: the error keeps the value, whatever has become of its property.
-fn set_stack_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    if let Some(error) = error_behind(cx, args.this())? {
-        cx.set_slot(error, ERROR_STACK, args.get(0));
-        cx.set_slot(error, ERROR_HAS_STACK, cx.boolean(true));
-    }
-    Ok(cx.undefined())
-}
-
 /// `print(...args)` of the engine contract.
 fn print<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     let mut line = String::new();
     for i in 0..args.len() {
         if i > 0 {
             line.push(' ');
+        }
+        // `String(value)`, which describes a symbol where `ToString` throws.
+        if cx.kind(args.get(i)) == Kind::Symbol {
+            let description = cx.symbol_description(args.get(i))?;
+            let inner = if cx.is_undefined(description) { String::new() } else { String::from_utf16_lossy(&cx.units(description)) };
+            line.push_str(&format!("Symbol({inner})"));
+            continue;
         }
         match cx.to_units(args.get(i)) {
             Ok(units) => line.push_str(&String::from_utf16_lossy(&units)),
@@ -1437,7 +1494,8 @@ pub(crate) fn truthy<S: Store>(store: &S, v: S::V) -> bool {
         Kind::Double => v.as_f64().is_some_and(|d| d != 0.0 && !d.is_nan()),
         Kind::Undefined | Kind::Null | Kind::Hole => false,
         Kind::String => store.with_string(v, |s| !s.is_empty()),
-        Kind::Symbol | Kind::BigInt | Kind::Object => true,
+        Kind::BigInt => store.with_bigint(v, |_, limbs| !limbs.is_empty()),
+        Kind::Symbol | Kind::Object => true,
     }
 }
 
@@ -1472,7 +1530,7 @@ pub(crate) fn primitive_units<S: Store>(store: &S, v: S::V) -> Option<Vec<u16>> 
     Some(match v.kind() {
         Kind::String => store.with_string(v, <[u16]>::to_vec),
         Kind::Int32 => utf16(&v.as_int32().unwrap_or(0).to_string()),
-        Kind::Double => utf16(&number_to_string(v.as_f64().unwrap_or(f64::NAN))),
+        Kind::Double => with_number_text(v.as_f64().unwrap_or(f64::NAN), |text| text.iter().map(|c| u16::from(*c)).collect()),
         Kind::Undefined | Kind::Hole => utf16("undefined"),
         Kind::Null => utf16("null"),
         Kind::Bool => utf16(if v.as_bool() == Some(true) { "true" } else { "false" }),

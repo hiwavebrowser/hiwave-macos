@@ -1,10 +1,13 @@
 //! `Math`.
 //!
-//! Where the language only asks for an approximation (the logarithms, the powers, the circular and hyperbolic
-//! functions) each function calls the platform's mathematics. V8 has code of its own for most of them, so the last
-//! digits can differ from Chrome's, and from one platform to the next: a known difference, until the engine carries
-//! the same code.
-use crate::{absent, global, Out};
+//! Where the language only asks for an approximation, V8 has code of its own, and the same steps are taken here so
+//! that the results have Chrome's bits on every platform: the logarithms, the exponentials, the inverse circular and
+//! the hyperbolic functions, `tan`, `cbrt`, `atan2` and `hypot` in [`crate::fdlibm`], and `sin` and `cos`, which V8
+//! takes from glibc, in [`crate::glibc`]. `tanh` and `pow` call the platform's mathematics, as V8 does for them: their
+//! last digits are the platform's.
+mod sum;
+
+use crate::{fdlibm, glibc, global, Out};
 use sg_vm::{Args, Attrs, Halt, Key, NativeFn, Scope, Store};
 use std::f64::consts;
 
@@ -75,8 +78,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         cx.define(math, cx.key(name)?, cx.number(value), Attrs::NONE)?;
     }
     cx.method(math, "f16round", 1, f16round::<S>)?;
-    // Takes an iterable, and there are no iterators yet.
-    absent(&cx, math, &["sumPrecise"])?;
+    cx.method(math, "sumPrecise", 1, sum::sum_precise::<S>)?;
     cx.define(math, Key::TO_STRING_TAG, cx.string("Math")?, Attrs::CONFIGURABLE)?;
     global(&cx, "Math", math)
 }
@@ -98,43 +100,34 @@ macro_rules! unary {
     )*};
 }
 
-/// Past this `acosh` and `asinh` are worked out from the logarithm, as the fork does.
-const LARGE: f64 = 67_108_864.0;
-
 unary! {
     abs: f64::abs;
-    acos: f64::acos;
-    acosh: |n| if n.is_finite() && n > LARGE { n.ln() + consts::LN_2 } else { n.acosh() };
-    asin: f64::asin;
-    asinh: |n| {
-        if n.is_finite() && n.abs() > LARGE {
-            n.signum() * (n.abs().ln() + consts::LN_2 + 0.25 * n.recip() * n.recip())
-        } else {
-            n.asinh()
-        }
-    };
-    atan: f64::atan;
-    atanh: f64::atanh;
-    cbrt: f64::cbrt;
+    acos: fdlibm::acos;
+    acosh: fdlibm::acosh;
+    asin: fdlibm::asin;
+    asinh: fdlibm::asinh;
+    atan: fdlibm::atan;
+    atanh: fdlibm::atanh;
+    cbrt: fdlibm::cbrt;
     ceil: f64::ceil;
-    cos: f64::cos;
-    cosh: f64::cosh;
-    exp: f64::exp;
-    expm1: f64::exp_m1;
+    cos: glibc::cos;
+    cosh: fdlibm::cosh;
+    exp: fdlibm::exp;
+    expm1: fdlibm::expm1;
     floor: f64::floor;
     fround: |n| f64::from(n as f32);
     f16round: to_half;
-    log: f64::ln;
-    log1p: f64::ln_1p;
-    log10: f64::log10;
-    log2: f64::log2;
+    log: fdlibm::log;
+    log1p: fdlibm::log1p;
+    log10: fdlibm::log10;
+    log2: fdlibm::log2;
     // A half goes up, also below zero, where `f64::round` goes away from zero.
     round: |n| if n.fract() == -0.5 { n.ceil() } else { n.round() };
     sign: |n| if n == 0.0 { n } else { n.signum() };
-    sin: f64::sin;
-    sinh: f64::sinh;
+    sin: glibc::sin;
+    sinh: fdlibm::sinh;
     sqrt: f64::sqrt;
-    tan: f64::tan;
+    tan: fdlibm::tan;
     tanh: f64::tanh;
     trunc: f64::trunc;
 }
@@ -155,7 +148,7 @@ fn to_half(n: f64) -> f64 {
 fn atan2<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let y = cx.to_number(args.get(0))?;
     let x = cx.to_number(args.get(1))?;
-    Ok(cx.number(y.atan2(x)))
+    Ok(cx.number(fdlibm::atan2(y, x)))
 }
 
 fn pow<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -175,12 +168,13 @@ fn imul<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Ok(cx.int(x.wrapping_mul(y) as i32))
 }
 
+/// Every argument becomes a number first, in order, as in V8, where no result is known before the last one has.
 fn hypot<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let mut result = 0f64;
+    let mut values = Vec::new();
     for arg in args.iter() {
-        result = result.hypot(cx.to_number(arg)?);
+        values.push(cx.to_number(arg)?);
     }
-    Ok(cx.number(result))
+    Ok(cx.number(fdlibm::hypot(&values)))
 }
 
 /// `max` and `min`: every argument becomes a number even after the answer is known to be NaN, and of the two zeros

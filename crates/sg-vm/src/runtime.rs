@@ -5,7 +5,7 @@
 //! rooted first.
 use crate::interp::{intrinsic, primitive_number, primitive_units, Failure, Halt, Hint, Relation, Vm, RESERVE};
 use crate::scope::Scope;
-use crate::store::{index_of, names, Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Own, Store, Word};
+use crate::store::{index_of, names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Own, Store, Word};
 use std::cell::Cell;
 
 type R<T> = Result<T, Halt>;
@@ -410,13 +410,16 @@ impl<S: Store> Vm<S> {
 
     /// An array's `length = value`.
     fn set_array_length(&self, array: &Cell<S::V>, value: &Cell<S::V>) -> R<bool> {
-        let number = match primitive_number(&self.store, value.get()) {
+        let refuse = |kind, why: &str| Err(self.error(kind, &format!("Failed to set the 'length' property on 'Array': {why}")));
+        let v = if value.get().is_object() { self.to_primitive(value, Hint::Number)? } else { value.get() };
+        let number = match primitive_number(&self.store, v) {
             Some(d) => d,
-            None => self.to_number(value)?,
+            None if v.kind() == Kind::BigInt => return refuse(ErrorKind::Type, "Cannot convert a BigInt value to a number"),
+            None => return refuse(ErrorKind::Type, "Cannot convert a Symbol value to a number"),
         };
         let length = number as u32;
         if f64::from(length) != number {
-            return Err(self.error(ErrorKind::Range, "Invalid array length"));
+            return refuse(ErrorKind::Range, "Invalid array length");
         }
         let a = array.get();
         if length == self.store.length(a) {
@@ -426,19 +429,7 @@ impl<S: Store> Vm<S> {
             return Ok(false);
         }
         // Elements go from the top down, and the first that cannot be deleted stops it.
-        let mut keys = Vec::new();
-        self.store.own_keys(a, &mut keys);
-        let mut stop = length;
-        for key in keys.iter().rev() {
-            let Key::Index(i) = *key else { continue };
-            if i < length {
-                break;
-            }
-            if self.store.own(a, *key).is_some_and(|p| !p.attrs.configurable()) {
-                stop = i + 1;
-                break;
-            }
-        }
+        let stop = self.store.last_fixed_index(a, length).map_or(length, |i| i + 1);
         self.store.set_length(a, stop);
         Ok(stop == length)
     }
@@ -527,7 +518,17 @@ impl<S: Store> Vm<S> {
         }
         .encode_utf16()
         .collect();
-        units.extend(cx.units(name));
+        if matches!(key, Key::Symbol(_)) {
+            // A symbol names a function by its description in brackets, and one without a description not at all.
+            let description = cx.symbol_description(name)?;
+            if !cx.is_undefined(description) {
+                units.push(91);
+                units.extend(cx.units(description));
+                units.push(93);
+            }
+        } else {
+            units.extend(cx.units(name));
+        }
         cx.define(f, names::NAME, cx.string_units(&units)?, Attrs::CONFIGURABLE)
     }
 
@@ -691,7 +692,7 @@ impl<S: Store> Vm<S> {
         if class == Class::String && (key == names::LENGTH || self.string_unit(o, key).is_some()) {
             // Fixed: only a description of what is there is accepted.
             let same_value = match (desc.value, self.own_property(object, key)?) {
-                (Some(v), Some(p)) => self.same_value(v.get(), p.value),
+                (Some(v), Some(p)) => self.same_value(v.get(), p.value)?,
                 _ => true,
             };
             let index = key != names::LENGTH;
@@ -741,8 +742,13 @@ impl<S: Store> Vm<S> {
                     return Ok(false);
                 }
             } else if !was.writable() {
-                if desc.writable == Some(true) || desc.value.is_some_and(|v| !self.same_value(v.get(), current.value)) {
+                if desc.writable == Some(true) {
                     return Ok(false);
+                }
+                if let Some(v) = desc.value {
+                    if !self.same_value(v.get(), current.value)? {
+                        return Ok(false);
+                    }
                 }
             }
         }
@@ -826,16 +832,19 @@ impl<S: Store> Vm<S> {
     // ---- conversions ----
 
     /// `SameValue`.
-    pub(crate) fn same_value(&self, a: S::V, b: S::V) -> bool {
+    pub(crate) fn same_value(&self, a: S::V, b: S::V) -> R<bool> {
         let number = |v: S::V| matches!(v.kind(), Kind::Int32 | Kind::Double);
         if number(a) && number(b) {
             let (x, y) = (primitive_number(&self.store, a).unwrap_or(f64::NAN), primitive_number(&self.store, b).unwrap_or(f64::NAN));
-            return x.to_bits() == y.to_bits() || x.is_nan() && y.is_nan();
+            return Ok(x.to_bits() == y.to_bits() || x.is_nan() && y.is_nan());
         }
         if a.kind() == Kind::String && b.kind() == Kind::String {
-            return self.store.with_string(a, |a| self.store.with_string(b, |b| a == b));
+            return Ok(self.store.with_string(a, |a| self.store.with_string(b, |b| a == b)));
         }
-        a.bits() == b.bits()
+        if a.kind() == Kind::BigInt && b.kind() == Kind::BigInt {
+            return self.same_bigint(a, b);
+        }
+        Ok(a.bits() == b.bits())
     }
 
     /// `ToPrimitive` of an object.
@@ -843,6 +852,24 @@ impl<S: Store> Vm<S> {
     pub(crate) fn to_primitive(&self, value: &Cell<S::V>, hint: Hint) -> R<S::V> {
         if !value.get().is_object() {
             return Ok(value.get());
+        }
+        let exotic = self.get(value, Key::TO_PRIMITIVE)?;
+        if !exotic.is_nullish() {
+            if self.store.callable(exotic).is_none() {
+                return Err(self.error(ErrorKind::Type, "Symbol.toPrimitive is not a function"));
+            }
+            let cx = Scope::open(self);
+            let method = cx.root(exotic)?;
+            let hint = cx.string(match hint {
+                Hint::Default => "default",
+                Hint::Number => "number",
+                Hint::String => "string",
+            })?;
+            let result = self.call(cx.peek(method), value, &[cx.cell(hint)?])?;
+            if result.is_object() {
+                return Err(self.error(ErrorKind::Type, "Cannot convert object to primitive value"));
+            }
+            return Ok(result);
         }
         let order = if hint == Hint::String { [names::TO_STRING, names::VALUE_OF] } else { [names::VALUE_OF, names::TO_STRING] };
         for name in order {
@@ -872,6 +899,7 @@ impl<S: Store> Vm<S> {
         let v = self.to_primitive(value, Hint::String)?;
         match primitive_units(&self.store, v) {
             Some(units) => Ok(units),
+            None if v.kind() == Kind::BigInt => self.bigint_units(v),
             None => Err(self.error(ErrorKind::Type, "Cannot convert a Symbol value to a string")),
         }
     }
@@ -887,6 +915,7 @@ impl<S: Store> Vm<S> {
         }
         match primitive_units(&self.store, v) {
             Some(units) => self.store.new_string(&units).map_err(OutOfMemory::halt),
+            None if v.kind() == Kind::BigInt => self.store.new_string(&self.bigint_units(v)?).map_err(OutOfMemory::halt),
             None => Err(self.error(ErrorKind::Type, "Cannot convert a Symbol value to a string")),
         }
     }
@@ -920,7 +949,13 @@ impl<S: Store> Vm<S> {
         }
         let units = match v.kind() {
             Kind::String => self.store.with_string(v, <[u16]>::to_vec),
-            Kind::Symbol => return Err(Halt::Unsupported("symbol")),
+            Kind::Symbol => return Ok(self.store.symbol_key(v)),
+            Kind::Object => {
+                // `ToPrimitive` may answer with a symbol.
+                let cx = Scope::open(self);
+                let primitive = cx.root(self.to_primitive(value, Hint::String)?)?;
+                return self.to_key(cx.cell(primitive)?);
+            }
             _ => self.to_units(value)?,
         };
         match index_of(&units) {
@@ -950,39 +985,6 @@ impl<S: Store> Vm<S> {
         self.to_string(cx.cell(cx.root(value)?)?)
     }
 
-    /// The operands of an arithmetic operator that are not both numbers already, as numbers: the left one first.
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn numbers(&self, a: S::V, b: S::V) -> R<(f64, f64)> {
-        if let (Some(x), Some(y)) = (primitive_number(&self.store, a), primitive_number(&self.store, b)) {
-            return Ok((x, y));
-        }
-        let cx = Scope::open(self);
-        let (a, b) = (cx.cell(cx.root(a)?)?, cx.cell(cx.root(b)?)?);
-        let x = self.to_number(a)?;
-        Ok((x, self.to_number(b)?))
-    }
-
-    /// `+` when either side is a string or an object.
-    #[inline(never)]
-    pub(crate) fn add_values(&self, a: S::V, b: S::V) -> R<S::V> {
-        let cx = Scope::open(self);
-        let (a, b) = (cx.cell(cx.root(a)?)?, cx.cell(cx.root(b)?)?);
-        if a.get().is_object() {
-            a.set(self.to_primitive(a, Hint::Default)?);
-        }
-        if b.get().is_object() {
-            b.set(self.to_primitive(b, Hint::Default)?);
-        }
-        if a.get().kind() != Kind::String && b.get().kind() != Kind::String {
-            let x = self.to_number(a)?;
-            return Ok(S::V::number(x + self.to_number(b)?));
-        }
-        let mut units = self.to_units(a)?;
-        units.extend(self.to_units(b)?);
-        self.store.new_string(&units).map_err(OutOfMemory::halt)
-    }
-
     /// `<`, `<=`, `>` and `>=` on values that are not both numbers. The left side is converted first.
     #[inline(never)]
     pub(crate) fn relation(&self, a: S::V, b: S::V, relation: Relation) -> R<bool> {
@@ -992,7 +994,9 @@ impl<S: Store> Vm<S> {
             a.set(self.to_primitive(a, Hint::Number)?);
         }
         if b.get().is_object() {
-            b.set(self.to_primitive(b, Hint::Number)?);
+            // As in Chrome: right of a BigInt an object becomes a number or a BigInt, so a text it gives is read as a
+            // number (`2n > ['1.5']`). A text that stands there itself is read as a BigInt.
+            b.set(if a.get().kind() == Kind::BigInt { self.numeric(b.get())? } else { self.to_primitive(b, Hint::Number)? });
         }
         if a.get().kind() == Kind::String && b.get().kind() == Kind::String {
             return Ok(self.store.with_string(a.get(), |x| {
@@ -1003,6 +1007,9 @@ impl<S: Store> Vm<S> {
                     Relation::GreaterEqual => x >= y,
                 })
             }));
+        }
+        if a.get().kind() == Kind::BigInt || b.get().kind() == Kind::BigInt {
+            return self.numeric_relation(a.get(), b.get(), relation);
         }
         let x = self.to_number(a)?;
         let y = self.to_number(b)?;
@@ -1023,6 +1030,9 @@ impl<S: Store> Vm<S> {
         }
         if a.kind() == Kind::String && b.kind() == Kind::String {
             return Ok(a.bits() == b.bits() || self.store.with_string(a, |a| self.store.with_string(b, |b| a == b)));
+        }
+        if a.kind() == Kind::BigInt && b.kind() == Kind::BigInt {
+            return self.same_bigint(a, b);
         }
         Ok(a.bits() == b.bits())
     }
@@ -1049,37 +1059,64 @@ impl<S: Store> Vm<S> {
         if x == Kind::Symbol || y == Kind::Symbol {
             return Ok(false);
         }
+        if x == Kind::BigInt || y == Kind::BigInt {
+            return self.numeric_equal(a, b);
+        }
         // Different types of primitive are compared as numbers.
         Ok(primitive_number(&self.store, a) == primitive_number(&self.store, b))
     }
 
-    /// `a instanceof b`.
+    /// `a instanceof b` (`InstanceofOperator`).
+    ///
+    /// A bound function hands the question to the function it stands for, which is asked from the start: for its
+    /// own `@@hasInstance` first. That is a loop here, so a long chain of binds costs no stack. Where the method
+    /// found is the realm's `Function.prototype[@@hasInstance]`, what it would do is done in place.
     #[inline(never)]
     pub(crate) fn instance_of(&self, a: &Cell<S::V>, b: &Cell<S::V>) -> R<bool> {
-        if !b.get().is_object() {
-            return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not an object"));
+        let cx = Scope::open(self);
+        let b = cx.cell(cx.root(b.get())?)?;
+        loop {
+            if !b.get().is_object() {
+                return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not an object"));
+            }
+            let method = self.get(b, Key::HAS_INSTANCE)?;
+            let ordinary = matches!(self.store.callable(method), Some(Callable::Native(n)) if n == self.has_instance.get());
+            if !method.is_nullish() && !ordinary {
+                let result = self.call(method, b, &[a])?;
+                return Ok(crate::interp::truthy(&self.store, result));
+            }
+            if self.store.callable(b.get()).is_none() {
+                if ordinary {
+                    return Ok(false);
+                }
+                return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not callable"));
+            }
+            match self.stands_for(b.get()) {
+                Some(target) => {
+                    cx.charge(1)?;
+                    b.set(target);
+                }
+                None => return self.in_prototype_chain(b, a),
+            }
         }
-        if self.store.callable(b.get()).is_none() {
-            return Err(self.error(ErrorKind::Type, "Right-hand side of 'instanceof' is not callable"));
-        }
-        self.ordinary_has_instance(b, a)
     }
 
     /// `OrdinaryHasInstance(constructor, value)`.
     pub(crate) fn ordinary_has_instance(&self, constructor: &Cell<S::V>, value: &Cell<S::V>) -> R<bool> {
-        if self.store.callable(constructor.get()).is_none() || !value.get().is_object() {
+        if self.store.callable(constructor.get()).is_none() {
             return Ok(false);
         }
-        // A bound function has no `prototype`: the question goes to the function it stands for, however many
-        // times that one was bound in turn. Each step is a function made earlier, so the walk ends.
-        let cx = Scope::open(self);
-        let mut constructor = constructor;
-        if let Some(mut target) = self.stands_for(constructor.get()) {
-            while let Some(next) = self.stands_for(target) {
-                cx.charge(1)?;
-                target = next;
-            }
-            constructor = cx.cell(cx.root(target)?)?;
+        if let Some(target) = self.stands_for(constructor.get()) {
+            let cx = Scope::open(self);
+            return self.instance_of(value, cx.cell(cx.root(target)?)?);
+        }
+        self.in_prototype_chain(constructor, value)
+    }
+
+    /// The end of `OrdinaryHasInstance`, for a function that stands for no other.
+    fn in_prototype_chain(&self, constructor: &Cell<S::V>, value: &Cell<S::V>) -> R<bool> {
+        if !value.get().is_object() {
+            return Ok(false);
         }
         let proto = self.get(constructor, names::PROTOTYPE)?;
         if !proto.is_object() {

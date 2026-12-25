@@ -233,6 +233,8 @@ mod internal_names_tests;
 #[cfg(test)]
 mod engine_event_origin_tests;
 #[cfg(test)]
+mod window_close_tests;
+#[cfg(test)]
 mod window_error_event_tests;
 #[cfg(test)]
 mod window_frame_element_tests;
@@ -276,7 +278,7 @@ pub use rustkit_canvas as canvas;
 pub use web_dialogs::{DialogAnswer, DialogHandler, DialogKind, DialogRequest};
 pub use web_media::{MediaCall, MediaCanPlay};
 pub use web_download::{by_attribute as downloads_by_attribute, DownloadRequest};
-pub use web_open::OpenRequest;
+pub use web_open::{CloseRights, OpenRequest};
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
 #[doc(hidden)]
 pub use web_canvas::path_parses;
@@ -671,7 +673,7 @@ delete globalThis.__rustkit_app_read;
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
     "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "autofocus", "becomeFrame", "blobRecord", "buildMediaControls", "builtins",
-    "canvasCall", "canvasSlot", "compose", "cookieAccess", "customForm",
+    "canvasCall", "canvasSlot", "closeRefused", "compose", "cookieAccess", "customForm",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
     "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "fragmentTarget", "framePending", "frameRounds", "hasCtor", "historyReset",
@@ -3630,6 +3632,27 @@ impl DomBindings {
     /// Note a popup refused for want of a user activation.
     pub fn note_blocked_popup(&self, url: &str) {
         self.open.borrow_mut().note_blocked(url);
+    }
+
+    /// WINDOW-CLOSE: what the embedder knows about this page's tab, which decides whether
+    /// `window.close()` may close it ([`CloseRights`]).
+    pub fn set_close_rights(&self, rights: CloseRights) {
+        self.open.borrow_mut().close_rights = rights;
+    }
+
+    /// Whether the page's `window.close()` asked to close its tab since the last call.
+    pub fn take_close_request(&self) -> bool {
+        std::mem::take(&mut self.open.borrow_mut().close_asked)
+    }
+
+    /// The embedder kept the tab open after all: `window.closed` is false again, and the
+    /// console says `why`.
+    pub fn close_refused(&self, why: &str) -> Result<(), BindingError> {
+        let why = serde_json::to_string(why).unwrap_or_else(|_| "\"\"".into());
+        self.runtime
+            .borrow_mut()
+            .evaluate_with_host(&format!("if (__rk.closeRefused) __rk.closeRefused({why});"))?;
+        Ok(())
     }
 
     /// Run edit commands on `states` (the engine's edit states for this

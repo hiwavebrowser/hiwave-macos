@@ -3,15 +3,36 @@
 //! [`install`] adds them to a new realm. A function here takes its arguments as rooted [`Local`]s and roots whatever
 //! it makes in the [`Scope`] it is handed. Where the specification needs something the engine does not have yet
 //! (symbols, iterators), the function stops the program as unsupported instead of answering without it.
+//!
+//! One file for each global. A part that is not built yet has its file already, with an `install` that marks what
+//! is missing, and its registers in [`kept`]: building it changes that file and no line here. `ADDING.md` in this
+//! crate says how.
 #![forbid(unsafe_code)]
 
 mod array;
+mod bigint;
 mod boolean;
+mod buffer;
+mod date;
 mod error;
+mod fdlibm;
 mod function;
+mod iterator;
+mod glibc;
+mod global;
+mod json;
+mod map;
 mod math;
+mod message;
+mod number;
 mod object;
+mod promise;
+mod reflect;
+mod regexp;
+mod set;
 mod sort;
+mod string;
+mod symbol;
 
 use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
@@ -30,6 +51,36 @@ mod kept {
     pub const OBJECT_TO_STRING: usize = LIBRARY + 10;
     /// The arrays `join` is at work on, outermost first.
     pub const JOINING: usize = LIBRARY + 11;
+    /// `Symbol.for`'s registry: an object with a symbol by each key, and one with the key by each symbol.
+    pub const SYMBOL_BY_KEY: usize = LIBRARY + 12;
+    pub const KEY_BY_SYMBOL: usize = LIBRARY + 13;
+    /// Two registers for each part of the library that is not built yet, to use as its file sees fit: this one and
+    /// the next. The last of them is `LIBRARY + 35`, and the realm has registers up to `intrinsic::FLOOR`. A part that uses
+    /// its registers takes the `allow` off its line. `BigInt` needed none: `LIBRARY + 14` and the next are free.
+    pub const DATE: usize = LIBRARY + 16;
+    #[allow(dead_code)]
+    pub const GLOBAL: usize = LIBRARY + 18;
+    #[allow(dead_code)]
+    pub const JSON: usize = LIBRARY + 20;
+    pub const MAP: usize = LIBRARY + 22;
+    #[allow(dead_code)]
+    pub const NUMBER: usize = LIBRARY + 24;
+    #[allow(dead_code)]
+    pub const PROMISE: usize = LIBRARY + 26;
+    /// The prototypes of what an iterator's lazy methods and `Iterator.from` make.
+    pub const ITERATOR_HELPER_PROTO: usize = LIBRARY + 28;
+    pub const WRAPPED_ITERATOR_PROTO: usize = LIBRARY + 29;
+    #[allow(dead_code)]
+    pub const REGEXP: usize = LIBRARY + 30;
+    pub const SET: usize = LIBRARY + 32;
+    pub const STRING: usize = LIBRARY + 34;
+    /// `%IteratorPrototype%` and `%ArrayIteratorPrototype%`.
+    pub const ITERATOR_PROTO: usize = LIBRARY + 36;
+    pub const ARRAY_ITERATOR_PROTO: usize = LIBRARY + 37;
+    /// `Error.prototype.toString` as the realm made it, whatever the property holds later.
+    pub const ERROR_TO_STRING: usize = LIBRARY + 38;
+    pub const AGGREGATE_ERROR_PROTO: usize = LIBRARY + 39;
+    pub const BUFFER: usize = LIBRARY + 40;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
@@ -46,20 +97,6 @@ const GLOBALS: &[&str] = &[
     "encodeURIComponent", "escape", "unescape", "eval", "isFinite", "isNaN", "console", "Temporal", "SuppressedError",
     "DisposableStack", "AsyncDisposableStack", "Float16Array", "WebAssembly",
 ];
-
-/// What the prototypes of the primitives have in the language and not here yet, in V8's order. Without these a
-/// program that calls `(5).toFixed(2)` would be told there is no such function, or be handed `Object.prototype`'s
-/// `toString`.
-const ABSENT_ON_STRINGS: &[&str] = &[
-    "constructor", "anchor", "at", "big", "blink", "bold", "charAt", "charCodeAt", "codePointAt", "concat", "endsWith",
-    "fontcolor", "fontsize", "fixed", "includes", "indexOf", "isWellFormed", "italics", "lastIndexOf", "link", "localeCompare",
-    "match", "matchAll", "normalize", "padEnd", "padStart", "repeat", "replace", "replaceAll", "search", "slice", "small",
-    "split", "strike", "sub", "substr", "substring", "sup", "startsWith", "toString", "toWellFormed", "trim", "trimStart",
-    "trimLeft", "trimEnd", "trimRight", "toLocaleLowerCase", "toLocaleUpperCase", "toLowerCase", "toUpperCase", "valueOf",
-];
-const ABSENT_ON_NUMBERS: &[&str] = &["constructor", "toExponential", "toFixed", "toPrecision", "toString", "valueOf", "toLocaleString"];
-const ABSENT_ON_SYMBOLS: &[&str] = &["constructor", "toString", "valueOf", "description"];
-const ABSENT_ON_BIGINTS: &[&str] = &["constructor", "toLocaleString", "toString", "valueOf"];
 
 /// Adds the library to `vm`'s realm. Call it once, before any program runs.
 pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
@@ -79,11 +116,21 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     error::install(&cx)?;
     array::install(&cx)?;
     boolean::install(&cx)?;
+    symbol::install(&cx)?;
     math::install(&cx)?;
-    absent(&cx, cx.at(intrinsic::STRING_PROTO), ABSENT_ON_STRINGS)?;
-    absent(&cx, cx.at(intrinsic::NUMBER_PROTO), ABSENT_ON_NUMBERS)?;
-    absent(&cx, cx.at(intrinsic::SYMBOL_PROTO), ABSENT_ON_SYMBOLS)?;
-    absent(&cx, cx.at(intrinsic::BIGINT_PROTO), ABSENT_ON_BIGINTS)?;
+    // The rest have no order among themselves.
+    bigint::install(&cx)?;
+    buffer::install(&cx)?;
+    date::install(&cx)?;
+    global::install(&cx)?;
+    json::install(&cx)?;
+    map::install(&cx)?;
+    number::install(&cx)?;
+    promise::install(&cx)?;
+    reflect::install(&cx)?;
+    regexp::install(&cx)?;
+    set::install(&cx)?;
+    string::install(&cx)?;
     // The realm made `print` before any of these; a shell adds it after them.
     cx.move_last(global, names::PRINT)
 }

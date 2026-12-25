@@ -3,7 +3,7 @@
 //! The parser's scope analysis says which bindings an inner function captures. Those live in heap environments, one
 //! per scope that has any; every other binding is a register. Anything not built yet is `Unsupported`, never wrong code.
 use crate::asm::{AsmError, Assembler, Label};
-use crate::func::{Flags, Function};
+use crate::func::{Flags, Function, MAX_BIGINT_LIMBS};
 use crate::op::{Imm, Op};
 use crate::NEAR;
 use boa_ast::declaration::{Binding, LexicalDeclaration, Variable};
@@ -16,21 +16,25 @@ use boa_ast::expression::operator::update::{UpdateOp, UpdateTarget};
 use boa_ast::expression::operator::{Assign, Binary, Update};
 use boa_ast::expression::{Call, Identifier, Optional, OptionalOperationKind};
 use boa_ast::function::{
-    ClassDeclaration, ClassElement, ClassElementName, ClassExpression, ClassFieldDefinition, FormalParameterList, FunctionBody,
+    ArrowFunction, ClassDeclaration, ClassElement, ClassElementName, ClassExpression, ClassFieldDefinition, FormalParameterList, FunctionBody,
     FunctionDeclaration, FunctionExpression,
 };
+use boa_ast::pattern::{ArrayPattern, ArrayPatternElement, ObjectPattern, ObjectPatternElement, Pattern};
 use boa_ast::property::{MethodDefinitionKind, PropertyName};
 use boa_ast::operations::{
     bound_names, contains, lexically_declared_names, var_declared_names, var_scoped_declarations, ContainsSymbol, VarScopedDeclaration,
 };
 use boa_ast::scope::{FunctionScopes, Scope};
-use boa_ast::statement::iteration::{ForInLoop, ForLoopInitializer, IterableLoopInitializer};
+use boa_ast::statement::iteration::{ForInLoop, ForLoopInitializer, ForOfLoop, IterableLoopInitializer};
 use boa_ast::statement::{Block, ForLoop, LabelledItem, Switch, Try};
 use boa_ast::{Declaration, Expression, Spanned, Statement, StatementList, StatementListItem};
 use boa_interner::{Interner, Sym};
 use boa_parser::{Parser, Source};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+mod iteration;
+use iteration::Bind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompileError {
@@ -328,6 +332,8 @@ struct Body<'a, 'b> {
     ctx: Context,
     /// The constructor of a class that extends, itself: what it returns is checked.
     derived: bool,
+    /// Set for the function or class compiled next: [`Flags::number_key`].
+    number_key: bool,
 }
 
 /// A property of an object: both in registers, or the name a constant.
@@ -360,12 +366,12 @@ impl<'a> Unit<'a> {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
                 jumped_over: false, uses_this: false, fields_first: false,
-                ctx: Context::default(), derived: false,
+                ctx: Context::default(), derived: false, number_key: false,
             };
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
             let Body { asm, near, far, try_, retry, uses_this, flags: set, .. } = f;
-            let flags = Flags { this: uses_this, arguments: set.arguments, mapped: set.mapped, new_target: set.new_target, ..flags };
+            let flags = Flags { this: uses_this, arguments: set.arguments, mapped: set.mapped, new_target: set.new_target, rest: set.rest, ..flags };
             chain.truncate(scopes);
             attempt = try_;
             done?;
@@ -426,6 +432,11 @@ fn nameless_function(e: &Expression) -> bool {
         Expression::Parenthesized(p) => nameless_function(p.expression()),
         _ => false,
     }
+}
+
+/// Whether a key is written as a number, which may be `5` or `[5]`: [`Flags::number_key`].
+fn is_number(key: &PropertyName) -> bool {
+    matches!(key, PropertyName::Computed(Expression::Literal(l)) if matches!(l.kind(), LiteralKind::Num(_) | LiteralKind::Int(_) | LiteralKind::BigInt(_)))
 }
 
 /// Whether `e` runs the same in strict code as outside it: nothing in it assigns or deletes. A function in it is
@@ -785,6 +796,7 @@ impl<'a> Body<'a, '_> {
         &mut self, ctx: Context, name: Option<Sym>, prefix: &str, named: bool, flags: Flags, params: &FormalParameterList, body: &FunctionBody,
         scopes: &FunctionScopes, name_scope: Option<&Scope>, d: u8,
     ) -> R {
+        let flags = Flags { number_key: std::mem::take(&mut self.number_key), ..flags };
         let f = self.nest(|unit, chain| {
             let text = name.map(|n| format!("{prefix}{}", unit.text(n))).unwrap_or_default();
             let self_name = name.filter(|_| named);
@@ -814,6 +826,7 @@ impl<'a> Body<'a, '_> {
 
     /// Evaluates a class into `d`. `given` is a register with the key that a class with no name is named after.
     fn class(&mut self, c: &ClassParts, given: Option<u8>, d: u8) -> R {
+        let number_key = std::mem::take(&mut self.number_key);
         let (mut has_fields, mut keyed) = (false, false);
         // The private names the class declares, and whether an object it makes is given private methods.
         let (mut private, mut private_methods): (Vec<Sym>, bool) = (Vec::new(), false);
@@ -896,7 +909,7 @@ impl<'a> Body<'a, '_> {
         };
         let (proto, f) = (self.temp()?, self.temp()?);
         self.asm.emit(Op::NewObject { d: proto });
-        let flags = Flags { strict: true, class: true, derived, ..Flags::default() };
+        let flags = Flags { strict: true, class: true, derived, number_key, ..Flags::default() };
         let in_constructor = Context { home: Home::Prototype, bound_this: derived, fields: has_fields };
         let name = c.name;
         let constructor = match c.constructor {
@@ -1041,6 +1054,7 @@ impl<'a> Body<'a, '_> {
                     };
                     let ctx = Context { home: if m.is_static() { Home::Class } else { Home::Prototype }, ..Context::default() };
                     let method = Flags { strict: true, method: true, ..Flags::default() };
+                    self.number_key = is_number(key);
                     self.function_in(ctx, literal, prefix, false, method, m.parameters(), m.body(), m.scopes(), None, a)?;
                     if literal.is_none() {
                         self.asm.emit(Op::NameFunction { f: a, k, kind });
@@ -1108,7 +1122,7 @@ impl<'a> Body<'a, '_> {
                                     b.ctx = Context { home: Home::Class, ..Context::default() };
                                     let t = b.temp()?;
                                     b.no_new_target(contains(init, ContainsSymbol::NewTarget))?;
-                                    b.named_value(init, 2, t)?;
+                                    b.named_value(init, 2, is_number(field.name()), t)?;
                                     b.asm.emit(Op::Return { a: t });
                                     Ok(())
                                 })
@@ -1134,7 +1148,7 @@ impl<'a> Body<'a, '_> {
                                     b.ctx = Context { home: Home::Class, ..Context::default() };
                                     let t = b.temp()?;
                                     b.no_new_target(contains(init, ContainsSymbol::NewTarget))?;
-                                    b.named_value(init, 2, t)?;
+                                    b.named_value(init, 2, false, t)?;
                                     b.asm.emit(Op::Return { a: t });
                                     Ok(())
                                 })
@@ -1210,7 +1224,7 @@ impl<'a> Body<'a, '_> {
                     None => self.undefined(v),
                     Some(init) => {
                         self.private_text(name, k)?;
-                        self.named_value(init, k, v)?;
+                        self.named_value(init, k, false, v)?;
                     }
                 }
                 self.private_name(name, k)?;
@@ -1245,7 +1259,7 @@ impl<'a> Body<'a, '_> {
             if !is_static {
                 match field.initializer() {
                     None => self.undefined(v),
-                    Some(init) => self.named_value(init, k, v)?,
+                    Some(init) => self.named_value(init, k, is_number(field.name()), v)?,
                 }
                 self.asm.emit(Op::DefineMember { o: 1, k, a: v, kind: 3 });
             }
@@ -1335,9 +1349,14 @@ impl<'a> Body<'a, '_> {
         let (w, target) = (self.temp()?, self.temp()?);
         self.parent_constructor(w)?;
         self.get(i, b.place, target)?;
-        let argc = self.arguments(args)?;
-        let fb = self.asm.feedback()?;
-        self.asm.emit(Op::ConstructAs { d: w, w, argc, fb });
+        if Self::spreads(args) {
+            let list = self.argument_list(args)?;
+            self.asm.emit(Op::ConstructList { d: w, f: w, t: target, list });
+        } else {
+            let argc = self.arguments(args)?;
+            let fb = self.asm.feedback()?;
+            self.asm.emit(Op::ConstructAs { d: w, w, argc, fb });
+        }
         self.bind_this(w)?;
         self.asm.emit(Op::Move { d, a: w });
         self.top = top;
@@ -1378,16 +1397,20 @@ impl<'a> Body<'a, '_> {
     }
 
     /// Evaluates `e`, a value given to the key in register `k`: a function or class with no name of its own takes
-    /// the key as its name.
-    fn named_value(&mut self, e: &Expression, k: u8, d: u8) -> R {
+    /// the key as its name. `number` says that [`is_number`] holds for the key.
+    fn named_value(&mut self, e: &Expression, k: u8, number: bool, d: u8) -> R {
         let mut inner = e;
         while let Expression::Parenthesized(p) = inner {
             inner = p.expression();
         }
         match inner {
             // A class has its name before its static members are made, and one of them may be a `name`.
-            Expression::ClassExpression(c) if c.name().is_none() => self.class(&ClassParts::from(&**c), Some(k), d),
+            Expression::ClassExpression(c) if c.name().is_none() => {
+                self.number_key = number;
+                self.class(&ClassParts::from(&**c), Some(k), d)
+            }
             _ => {
+                self.number_key = number && nameless_function(e);
                 self.expr_to(e, d)?;
                 if nameless_function(e) {
                     self.asm.emit(Op::NameFunction { f: d, k, kind: 0 });
@@ -1397,11 +1420,42 @@ impl<'a> Body<'a, '_> {
         }
     }
 
+    /// Evaluates `e`, the default of parameter `name`: a function or class with no name of its own takes the parameter's.
+    /// The parser names what a variable or a field starts with, and not this.
+    fn default_value(&mut self, e: &Expression, name: Sym, d: u8) -> R {
+        match e {
+            Expression::Parenthesized(p) => self.default_value(p.expression(), name, d),
+            Expression::ClassExpression(c) if c.name().is_none() => self.class(&ClassParts { name: Some(name), ..ClassParts::from(&**c) }, None, d),
+            Expression::FunctionExpression(f) if !f.has_binding_identifier() => self.function_expression(f, Some(name), d),
+            Expression::ArrowFunction(f) => self.arrow_function(f, Some(name), d),
+            _ => self.expr_to(e, d),
+        }
+    }
+
+    fn function_expression(&mut self, f: &FunctionExpression, name: Option<Sym>, d: u8) -> R {
+        if f.contains_direct_eval() {
+            return unsupported("direct eval");
+        }
+        self.closure(name, "", f.has_binding_identifier(), false, false, f.parameters(), f.body(), f.scopes(), f.name_scope(), d)
+    }
+
+    fn arrow_function(&mut self, f: &ArrowFunction, name: Option<Sym>, d: u8) -> R {
+        if f.contains_direct_eval() {
+            return unsupported("direct eval");
+        }
+        self.closure(name, "", false, true, false, f.parameters(), f.body(), f.scopes(), None, d)
+    }
+
     fn body(
         &mut self, self_name: Option<Sym>, params: &FormalParameterList, body: &FunctionBody, scopes: &FunctionScopes,
         name_scope: Option<&Scope>,
     ) -> R {
         let split = params.has_expressions();
+        // The parser's flag is set by a parameter's own default only. A default or a computed key inside a
+        // parameter's pattern is a parameter expression as well: the parameters after it are not ready while it runs,
+        // and the body's names are not in its scope. The scopes this compiles from were made by that flag, so such an
+        // expression is taken only where it reads no name at all, which is where the two cannot differ.
+        iteration::closed_patterns(params, split)?;
         let vars = var_declared_names(body);
         let functions = last_functions(var_scoped_declarations(body))?;
         // `arguments` is the object unless the name is a parameter's, or (with no default expressions) a function's
@@ -1442,17 +1496,19 @@ impl<'a> Body<'a, '_> {
         let outer = if split { analysed.split_off(usize::from(scopes.lexical_scope().is_some()) + usize::from(scopes.parameters_scope().is_some())) } else { Vec::new() };
         let mut param_names = Vec::new();
         for (i, p) in params.as_ref().iter().enumerate() {
-            if p.is_rest_param() {
-                return unsupported("rest parameter");
+            // The frame starts with the rest of the arguments, as an array, in this parameter's register.
+            self.flags.rest |= p.is_rest_param();
+            match p.variable().binding() {
+                // Where a parameter has a default value, each one holds nothing until its turn comes, as a `let`
+                // does: a default, or a function made in one, that asks for a later parameter finds that out when
+                // it runs.
+                Binding::Identifier(id) if split => param_names.push(Decl { name: id.sym(), kind: Kind::Let, value: None }),
+                Binding::Identifier(id) => param_names.push(Decl { name: id.sym(), kind: Kind::Var, value: Some(2 + i as u8) }),
+                // The names of a pattern are variables of their own, with nothing in them until the pattern runs.
+                Binding::Pattern(_) => {
+                    param_names.extend(bound_names(p.variable()).iter().map(|&name| Decl { name, kind: Kind::Let, value: None }));
+                }
             }
-            let Binding::Identifier(id) = p.variable().binding() else { return unsupported("destructuring") };
-            // Where a parameter has a default value, each one holds nothing until its turn comes, as a `let` does: a
-            // default, or a function made in one, that asks for a later parameter finds that out when it runs.
-            param_names.push(if split {
-                Decl { name: id.sym(), kind: Kind::Let, value: None }
-            } else {
-                Decl { name: id.sym(), kind: Kind::Var, value: Some(2 + i as u8) }
-            });
         }
         let locals = |f: &mut Self, s: &mut Vec<Decl>| {
             s.extend(vars.iter().map(|&name| Decl { name, kind: Kind::Var, value: None }));
@@ -1488,16 +1544,32 @@ impl<'a> Body<'a, '_> {
             let Some(env) = self.chain[scope].env else { return unsupported("arguments") };
             self.asm.emit(Op::MapArgument { a, env, index: i as u8, slot });
         }
+        for (i, p) in params.as_ref().iter().enumerate().filter(|_| !split) {
+            if let Binding::Pattern(pattern) = p.variable().binding() {
+                self.pattern(pattern, 2 + i as u8, Bind::Init)?;
+            }
+        }
         if split {
             for (i, p) in params.as_ref().iter().enumerate() {
                 let r = 2 + i as u8;
+                if let Binding::Pattern(pattern) = p.variable().binding() {
+                    if let Some(init) = p.init() {
+                        let given = self.asm.label();
+                        self.asm.jump(Op::JumpNotUndefined { a: r, to: 0 }, given);
+                        self.expr_to(init, r)?;
+                        self.asm.bind(given);
+                    }
+                    self.pattern(pattern, r, Bind::Init)?;
+                    continue;
+                }
+                let name = bound_names(p.variable())[0];
                 if let Some(init) = p.init() {
                     let given = self.asm.label();
                     self.asm.jump(Op::JumpNotUndefined { a: r, to: 0 }, given);
-                    self.expr_to(init, r)?;
+                    self.default_value(init, name, r)?;
                     self.asm.bind(given);
                 }
-                self.initialise(in_turn[i], r)?;
+                self.initialise(name, r)?;
             }
             // The body's `var`s are new bindings; one named as a parameter starts with its value.
             let copies: Vec<(Sym, usize, Bound)> = vars.iter().filter_map(|&n| self.find(n).filter(|(i, _)| self.chain[*i].function == self.depth).map(|(i, b)| (n, i, b))).collect();
@@ -1549,8 +1621,17 @@ impl<'a> Body<'a, '_> {
 
     fn variables(&mut self, list: &[Variable], lexical: bool) -> R {
         for v in list {
-            let Binding::Identifier(id) = v.binding() else { return unsupported("destructuring") };
-            let name = id.sym();
+            let name = match v.binding() {
+                Binding::Identifier(id) => id.sym(),
+                Binding::Pattern(p) => {
+                    let Some(e) = v.init() else { return unsupported("destructuring") };
+                    let t = self.temp()?;
+                    self.expr_to(e, t)?;
+                    self.pattern(p, t, if lexical { Bind::Init } else { Bind::Assign })?;
+                    self.free(t);
+                    continue;
+                }
+            };
             match v.init() {
                 None if !lexical => {}
                 None => {
@@ -1706,7 +1787,7 @@ impl<'a> Body<'a, '_> {
             }
             Statement::Try(t) => self.labelled(labels, |f| f.try_statement(t)),
             Statement::ForInLoop(s) => self.for_in(labels, s),
-            Statement::ForOfLoop(_) => unsupported("for-of"),
+            Statement::ForOfLoop(s) => self.for_of(labels, s),
             Statement::With(_) => unsupported("with"),
         };
         self.top = top;
@@ -1735,106 +1816,6 @@ impl<'a> Body<'a, '_> {
         self.asm.jump(Op::Loop { to: 0 }, top);
         self.asm.bind(end);
         Ok(())
-    }
-
-    fn for_loop(&mut self, labels: Vec<Sym>, s: &ForLoop) -> R {
-        let mut fresh = None;
-        let mut scoped = false;
-        match s.init() {
-            None => {}
-            Some(ForLoopInitializer::Expression(e)) => self.effect(e)?,
-            Some(ForLoopInitializer::Var(v)) => self.variables(v.0.as_ref(), false)?,
-            Some(ForLoopInitializer::Lexical(l)) => {
-                let d = l.declaration();
-                let kind = if d.is_const() { Kind::Const } else { Kind::Let };
-                self.enter(&[l.scope()], |_, s| s.extend(bound_names(d).into_iter().map(|name| Decl { name, kind, value: None })))?;
-                scoped = true;
-                self.lexical(d)?;
-                // Each turn has its own bindings, which matters only when something captured them.
-                fresh = self.chain.last().and_then(|s| s.env).filter(|_| kind == Kind::Let);
-            }
-        }
-        if let Some(env) = fresh {
-            self.asm.emit(Op::CopyEnv { d: env, a: env });
-        }
-        self.looped(labels, |f, top, end, next| {
-            f.asm.bind(top);
-            if let Some(e) = s.condition() {
-                f.branch(e, end, false)?;
-            }
-            f.statement(s.body())?;
-            f.asm.bind(next);
-            if let Some(env) = fresh {
-                f.asm.emit(Op::CopyEnv { d: env, a: env });
-            }
-            s.final_expr().map_or(Ok(()), |e| f.effect(e))
-        })?;
-        if scoped {
-            self.leave();
-        }
-        Ok(())
-    }
-
-    fn for_in(&mut self, labels: Vec<Sym>, s: &ForInLoop) -> R {
-        use IterableLoopInitializer as Head;
-        // A `let` or `const` in the head is a new variable every turn.
-        let lexical = match s.initializer() {
-            Head::Let(Binding::Identifier(id)) => Some((id.sym(), Kind::Let)),
-            Head::Const(Binding::Identifier(id)) => Some((id.sym(), Kind::Const)),
-            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_)) => None,
-            Head::Var(v) => {
-                let Binding::Identifier(id) = v.binding() else { return unsupported("destructuring") };
-                // `for (var k = v in o)`, which sloppy code may still write.
-                if let Some(init) = v.init() {
-                    let t = self.temp()?;
-                    self.expr_to(init, t)?;
-                    self.initialise(id.sym(), t)?;
-                    self.free(t);
-                }
-                None
-            }
-            Head::Access(_) => return unsupported("class"),
-            Head::Let(_) | Head::Const(_) | Head::Pattern(_) => return unsupported("destructuring"),
-            Head::Using(_) | Head::AwaitUsing(_) => return unsupported("using"),
-        };
-        // The object is read where the head's name exists and holds nothing yet.
-        let state = self.temp()?;
-        let before: Vec<&Scope> = s.target_scope().into_iter().collect();
-        if let Some((name, _)) = lexical {
-            self.enter(&before, |_, d| d.push(Decl { name, kind: Kind::Let, value: None }))?;
-        }
-        let object = self.temp()?;
-        self.expr_to(s.target(), object)?;
-        self.asm.emit(Op::ForInStart { d: state, a: object });
-        self.free(object);
-        if lexical.is_some() {
-            self.leave();
-        }
-        self.looped(labels, |f, top, end, next| {
-            f.asm.bind(top);
-            let key = f.temp()?;
-            f.asm.jump(Op::ForInNext { d: key, a: state, to: 0 }, end);
-            let turn: Vec<&Scope> = s.scope().into_iter().collect();
-            match s.initializer() {
-                Head::Identifier(id) => f.write(id.sym(), key)?,
-                Head::Var(v) => f.write(bound_names(v)[0], key)?,
-                Head::Access(PropertyAccess::Simple(p)) => {
-                    let r = f.reference(p, false, false)?;
-                    f.store(r, key)?;
-                }
-                _ => {}
-            }
-            if let Some((name, kind)) = lexical {
-                f.enter(&turn, |_, d| d.push(Decl { name, kind, value: None }))?;
-                f.initialise(name, key)?;
-            }
-            f.statement(s.body())?;
-            if lexical.is_some() {
-                f.leave();
-            }
-            f.asm.bind(next);
-            Ok(())
-        })
     }
 
     fn switch(&mut self, labels: Vec<Sym>, s: &Switch) -> R {
@@ -1938,12 +1919,20 @@ impl<'a> Body<'a, '_> {
         self.asm.bind(handler);
         // Inner `try` statements were added while the block was compiled, so they come first.
         self.asm.handler(start, stop, handler, value);
-        let parameter = match catch.parameter() {
-            None => None,
-            Some(Binding::Identifier(id)) => Some(id.sym()),
-            Some(Binding::Pattern(_)) => return unsupported("destructuring"),
-        };
-        self.enter(&[catch.scope()], |_, s| s.extend(parameter.map(|name| Decl { name, kind: Kind::Var, value: Some(value) })))?;
+        match catch.parameter() {
+            Some(Binding::Pattern(p)) => {
+                let names = bound_names(p);
+                self.enter(&[catch.scope()], |_, s| s.extend(names.iter().map(|&name| Decl { name, kind: Kind::Let, value: None })))?;
+                self.pattern(p, value, Bind::Init)?;
+            }
+            parameter => {
+                let name = match parameter {
+                    Some(Binding::Identifier(id)) => Some(id.sym()),
+                    _ => None,
+                };
+                self.enter(&[catch.scope()], |_, s| s.extend(name.map(|name| Decl { name, kind: Kind::Var, value: Some(value) })))?;
+            }
+        }
         self.block(catch.block())?;
         self.leave();
         self.asm.bind(end);
@@ -2010,18 +1999,8 @@ impl<'a> Body<'a, '_> {
             }
             Expression::This(_) => self.this_to(d)?,
             Expression::Literal(l) => self.literal(l.kind(), d)?,
-            Expression::FunctionExpression(f) => {
-                if f.contains_direct_eval() {
-                    return unsupported("direct eval");
-                }
-                self.closure(f.name().map(Identifier::sym), "", f.has_binding_identifier(), false, false, f.parameters(), f.body(), f.scopes(), f.name_scope(), d)?;
-            }
-            Expression::ArrowFunction(f) => {
-                if f.contains_direct_eval() {
-                    return unsupported("direct eval");
-                }
-                self.closure(f.name().map(Identifier::sym), "", false, true, false, f.parameters(), f.body(), f.scopes(), None, d)?;
-            }
+            Expression::FunctionExpression(f) => self.function_expression(f, f.name().map(Identifier::sym), d)?,
+            Expression::ArrowFunction(f) => self.arrow_function(f, f.name().map(Identifier::sym), d)?,
             Expression::TemplateLiteral(t) => self.template(t.elements(), d)?,
             Expression::Unary(u) => self.unary(u.op(), u.target(), d)?,
             Expression::Update(u) => {
@@ -2070,11 +2049,17 @@ impl<'a> Body<'a, '_> {
                 self.expr_to(n.constructor(), w)?;
                 // The window's `this`, which the call fills in.
                 self.temp()?;
-                let argc = self.arguments(n.arguments())?;
                 let at = n.call().span().start();
-                self.asm.position(at.line_number(), at.column_number());
-                let fb = self.asm.feedback()?;
-                self.asm.emit(Op::Construct { d, w, argc, fb });
+                if Self::spreads(n.arguments()) {
+                    let list = self.argument_list(n.arguments())?;
+                    self.asm.position(at.line_number(), at.column_number());
+                    self.asm.emit(Op::ConstructList { d, f: w, t: w, list });
+                } else {
+                    let argc = self.arguments(n.arguments())?;
+                    self.asm.position(at.line_number(), at.column_number());
+                    let fb = self.asm.feedback()?;
+                    self.asm.emit(Op::Construct { d, w, argc, fb });
+                }
             }
             Expression::NewTarget(_) => {
                 // The function's own, or that of the function an arrow function is in.
@@ -2096,7 +2081,13 @@ impl<'a> Body<'a, '_> {
             LiteralKind::Bool(b) => Op::LoadImm { d, v: if *b { Imm::True } else { Imm::False } },
             LiteralKind::Null => Op::LoadImm { d, v: Imm::Null },
             LiteralKind::Undefined => Op::LoadImm { d, v: Imm::Undefined },
-            LiteralKind::BigInt(_) => return unsupported("bigint"),
+            LiteralKind::BigInt(n) => {
+                let limbs: Rc<[u64]> = n.iter_u64_digits().collect();
+                if limbs.len() > MAX_BIGINT_LIMBS {
+                    return unsupported("a bigint literal longer than a bigint can be");
+                }
+                Op::LoadConst { d, k: self.asm.bigint(limbs)? }
+            }
         };
         self.asm.emit(op);
         Ok(())
@@ -2342,7 +2333,18 @@ impl<'a> Body<'a, '_> {
                 return Ok(());
             }
             AssignTarget::Access(_) => return unsupported("super"),
-            AssignTarget::Pattern(_) => return unsupported("destructuring"),
+            AssignTarget::Pattern(p) => {
+                // The value is the whole right-hand side, whatever the pattern takes from it.
+                let top = self.top;
+                let t = self.temp()?;
+                self.expr_to(a.rhs(), t)?;
+                self.pattern(p, t, Bind::Assign)?;
+                if let Some(d) = d {
+                    self.asm.emit(Op::Move { d, a: t });
+                }
+                self.top = top;
+                return Ok(());
+            }
         };
         let op = match a.op() {
             AssignOp::Assign => {
@@ -2422,8 +2424,14 @@ impl<'a> Body<'a, '_> {
                 self.undefined(this);
             }
         }
-        let argc = self.arguments(c.args())?;
         let at = c.span().start();
+        if Self::spreads(c.args()) {
+            let list = self.argument_list(c.args())?;
+            self.asm.position(at.line_number(), at.column_number());
+            self.asm.emit(Op::CallList { d, f: w, this, list });
+            return Ok(());
+        }
+        let argc = self.arguments(c.args())?;
         self.asm.position(at.line_number(), at.column_number());
         let fb = self.asm.feedback()?;
         self.asm.emit(Op::Call { d, w, argc, fb });
@@ -2449,9 +2457,6 @@ impl<'a> Body<'a, '_> {
     /// Evaluates a call's arguments into the registers after its window's `this`, and returns how many.
     fn arguments(&mut self, args: &[Expression]) -> R<u8> {
         for e in args {
-            if matches!(e, Expression::Spread(_)) {
-                return unsupported("spread");
-            }
             let r = self.temp()?;
             self.expr_to(e, r)?;
         }
@@ -2642,13 +2647,7 @@ impl<'a> Body<'a, '_> {
         for element in a.as_ref() {
             match element {
                 None => self.asm.emit(Op::PushHole { o: d }),
-                Some(Expression::Spread(_)) => return unsupported("spread"),
-                Some(e) => {
-                    let top = self.top;
-                    let v = self.expr(e)?;
-                    self.asm.emit(Op::Push { o: d, a: v });
-                    self.top = top;
-                }
+                Some(e) => self.element(e, d)?,
             }
         }
         Ok(())
@@ -2674,11 +2673,11 @@ impl<'a> Body<'a, '_> {
                     let (name, fb) = (self.name(id.sym())?, self.asm.feedback()?);
                     self.asm.emit(Op::DefineProp { o: d, name, a, fb });
                 }
-                PropertyDefinition::Property(PropertyName::Computed(key), e) => {
+                PropertyDefinition::Property(name @ PropertyName::Computed(key), e) => {
                     let (k, a) = (self.temp()?, self.temp()?);
                     self.expr_to(key, k)?;
                     self.asm.emit(Op::ToKey { d: k, a: k });
-                    self.named_value(e, k, a)?;
+                    self.named_value(e, k, is_number(name), a)?;
                     self.asm.emit(Op::DefineElem { o: d, k, a });
                 }
                 PropertyDefinition::MethodDefinition(m) => {
@@ -2707,6 +2706,7 @@ impl<'a> Body<'a, '_> {
                         _ => ("", 0),
                     };
                     let literal = m.name().literal().map(|id| id.sym());
+                    self.number_key = is_number(m.name());
                     self.closure(literal, prefix, false, false, true, m.parameters(), m.body(), m.scopes(), None, a)?;
                     if literal.is_none() {
                         self.asm.emit(Op::NameFunction { f: a, k, kind });
@@ -2717,7 +2717,12 @@ impl<'a> Body<'a, '_> {
                         _ => Op::DefineElem { o: d, k, a },
                     });
                 }
-                PropertyDefinition::SpreadObject(_) => return unsupported("spread"),
+                PropertyDefinition::SpreadObject(e) => {
+                    let top = self.top;
+                    let a = self.expr(e)?;
+                    self.asm.emit(Op::CopyProps { o: d, a });
+                    self.top = top;
+                }
                 PropertyDefinition::CoverInitializedName(..) => return unsupported("expression"),
             }
             self.top = top;

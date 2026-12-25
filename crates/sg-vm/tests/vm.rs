@@ -167,3 +167,111 @@ fn numbers_print_and_read_as_the_language_says() {
         assert_eq!(to_int32(d), i, "{d}");
     }
 }
+
+/// The store's symbols, with the heap moving at every allocation: numbered from 0 in the order made, each its own
+/// value, and a key gives its symbol back, with its description, however many collections went by.
+#[test]
+fn a_symbols_number_and_description_outlive_every_collection() {
+    use sg_vm::{Key, Kind};
+    let store = Model::new(64, 1);
+    store.set_top(8);
+    let r = store.registers();
+    let units: Vec<u16> = "first".encode_utf16().collect();
+    r[0].set(store.new_string(&units).unwrap());
+    r[1].set(store.new_symbol(&r[0]).unwrap());
+    r[2].set(Value::undefined());
+    r[3].set(store.new_symbol(&r[2]).unwrap());
+    r[4].set(store.new_symbol(&r[0]).unwrap());
+    assert_eq!(r[1].get().kind(), Kind::Symbol);
+    assert_eq!([1, 3, 4].map(|i| store.symbol_key(r[i].get())), [Key::Symbol(0), Key::Symbol(1), Key::Symbol(2)]);
+    assert_ne!(r[1].get().bits(), r[4].get().bits());
+    // Nothing on the register stack holds the symbols now: only their numbers keep them.
+    for i in [0, 1, 3, 4] {
+        r[i].set(Value::undefined());
+    }
+    for _ in 0..3 {
+        r[5].set(store.new_string(&[120]).unwrap());
+    }
+    assert!(store.collections() >= 3);
+    for round in 0..2 {
+        let first = store.key_symbol(Key::Symbol(0));
+        assert_eq!(store.symbol_key(first), Key::Symbol(0), "round {round}");
+        assert_eq!(store.with_string(store.symbol_description(first), <[u16]>::to_vec), units, "round {round}");
+        assert!(store.symbol_description(store.key_symbol(Key::Symbol(1))).is_undefined(), "round {round}");
+        assert_eq!(store.symbol_key(store.key_symbol(Key::Symbol(2))), Key::Symbol(2), "round {round}");
+        r[5].set(store.new_string(&[121]).unwrap());
+    }
+    r[6].set(store.new_symbol(&r[2]).unwrap());
+    assert_eq!(store.symbol_key(r[6].get()), Key::Symbol(3));
+}
+
+/// What `Store::with_elements` promises, of the store here: a value in the row is a plain element's, and any other
+/// element is a hole there or past its end.
+#[test]
+fn a_lent_row_has_the_plain_elements_and_holes_for_the_rest() {
+    use sg_vm::{Attrs, Class, Key};
+    let store = Model::new(64, 0);
+    store.set_top(8);
+    let r = store.registers();
+    r[0].set(Value::null());
+    r[1].set(Value::int32(5));
+    let make = |class: Class, indices: &[u32]| {
+        r[2].set(store.new_object(&r[0], class, 0).unwrap());
+        for &i in indices {
+            store.define_data(&r[2], Key::Index(i), Attrs::DATA, &r[1]).unwrap();
+        }
+        r[2].get()
+    };
+    let row = |object: Value| store.with_elements(object, <[Value]>::to_vec);
+    let (five, hole) = (Value::int32(5), Value::hole());
+    assert_eq!(row(make(Class::Array, &[0, 1])), None, "not before it is switched on");
+    store.lend_elements(true);
+    assert_eq!(row(make(Class::Array, &[])), Some(vec![]));
+    assert_eq!(row(make(Class::Ordinary, &[0, 1])), Some(vec![five, five]));
+    let a = make(Class::Array, &[0, 1, 2]);
+    store.remove(a, Key::Index(1));
+    store.set_length(a, 9);
+    assert_eq!(row(a), Some(vec![five, hole, five]), "a hole, and a length past the row");
+    // An index that is not in the row.
+    assert_eq!(row(make(Class::Array, &[0, 50])), Some(vec![five]));
+    for attrs in [Attrs::NONE, Attrs::ENUMERABLE, Attrs::HIDDEN] {
+        let a = make(Class::Array, &[0, 1, 2]);
+        store.define_data(&r[2], Key::Index(1), attrs, &r[1]).unwrap();
+        assert_eq!(row(a), Some(vec![five, hole, five]), "{attrs:?}");
+    }
+    let a = make(Class::Array, &[0, 1, 2]);
+    store.define_accessor(&r[2], Key::Index(0), Attrs::ACCESSOR.with(Attrs::ENUMERABLE), &r[0], &r[0]).unwrap();
+    assert_eq!(row(a), Some(vec![hole, five, five]));
+    // Those that answer for an index themselves.
+    assert_eq!(row(make(Class::String, &[])), None);
+    assert_eq!(row(make(Class::Arguments, &[0])), None);
+}
+
+/// A store keeps an object's class as its number and answers through `Class::from_u8`: every class is at its own
+/// number in `Class::ALL`, and the number after the last is none.
+#[test]
+fn every_class_comes_back_from_its_number() {
+    use sg_vm::Class;
+    for (i, class) in Class::ALL.iter().copied().enumerate() {
+        assert_eq!(class as usize, i, "{class:?} is out of its place in Class::ALL");
+        assert_eq!(Class::from_u8(class as u8), Some(class));
+    }
+    assert_eq!(Class::from_u8(Class::ALL.len() as u8), None);
+    assert_eq!(Class::from_u8(u8::MAX), None);
+}
+
+/// The longest string is `MAX_STRING_LENGTH` units: that many fit, one more does not, and neither does a length too
+/// long to count. The program that reaches the limit through the engine needs gigabytes; this is the same question.
+#[test]
+fn a_string_fits_up_to_the_longest_and_no_further() {
+    use sg_vm::{string_fits, MAX_STRING_LENGTH};
+    assert_eq!(MAX_STRING_LENGTH, 536_870_888);
+    assert!(string_fits(Some(0)));
+    assert!(string_fits(Some(MAX_STRING_LENGTH - 1)));
+    assert!(string_fits(Some(MAX_STRING_LENGTH)));
+    assert!(!string_fits(Some(MAX_STRING_LENGTH + 1)));
+    assert!(!string_fits((1usize << 28).checked_add(1 << 28)));
+    assert!(string_fits((1usize << 28).checked_add((1 << 28) - 24)));
+    assert!(!string_fits(usize::MAX.checked_add(1)));
+    assert!(!string_fits(None));
+}

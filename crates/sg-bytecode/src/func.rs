@@ -9,7 +9,12 @@ pub enum Const {
     Double(f64),
     /// UTF-16 code units; lone surrogates are allowed.
     Str(Rc<[u16]>),
+    /// A literal's value, which is never below zero: 64-bit limbs, the least significant first and the last not zero.
+    BigInt(Rc<[u64]>),
 }
+
+/// The most limbs a [`Const::BigInt`] has: `sg_bigint::MAX_LIMBS`, which `sg-vm` checks it to be.
+pub const MAX_BIGINT_LIMBS: usize = (1 << 24) - 1;
 
 /// A protected range. When something throws at `start <= pc < end`, the exception goes to register `value` and
 /// control to `target`. Two ranges are apart, or one is inside the other and comes first in the list; `verify`
@@ -52,6 +57,12 @@ pub struct Flags {
     /// Reads `new.target`, itself or in an arrow function inside it: the frame starts with it (or `undefined` for a
     /// call) in the register after the parameters and the arguments object.
     pub new_target: bool,
+    /// The last parameter is a rest parameter: the frame starts with an array of the arguments from its position
+    /// on in its register.
+    pub rest: bool,
+    /// The value of a key that is a number, and without a name. It may have been written `5: ..`, which names it, or
+    /// `[5]: ..`, which does not.
+    pub number_key: bool,
 }
 
 /// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses

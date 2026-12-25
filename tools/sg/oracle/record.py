@@ -4,7 +4,7 @@
     python3 tools/sg/oracle/record.py            # every list
     python3 tools/sg/oracle/record.py OBJECTS  # one list
 
-The tests in crates/sg-engine/tests/sg_against_boa.rs write their programs out when SG_CORPUS_DIR is set
+The tests in crates/sg-engine/tests/sg_against_boa/ write their programs out when SG_CORPUS_DIR is set
 (one JSON array per list). Each list is then run in Chrome for Testing by chrome_contract.mjs, under the
 rules of sg-engine-api, and the answers go to crates/sg-engine/tests/chrome148/<LIST>.txt: for each
 program a line `==== sg-case <fnv-1a 64 of the source>`, then what Chrome printed. The tests compare
@@ -16,6 +16,7 @@ No network is used: every program runs on about:blank.
 import json
 import os
 import pathlib
+import platform
 import subprocess
 import sys
 import tempfile
@@ -41,6 +42,36 @@ def render(programs, answers) -> str:
     return "".join(parts)
 
 
+# Lists whose answers are the platform's: Chrome takes `tanh` and `pow` from the system's library.
+PER_PLATFORM = {"MATH_PLATFORM"}
+
+
+# Lists whose answers depend on the local time zone. Chrome takes it from TZ; every other list is recorded in UTC.
+ZONES = {
+    "DATE_PARSE": "Asia/Kolkata",
+    "DATE_PARSE_RANDOM": "Asia/Kolkata",
+    "DATE_IN_NEW_YORK": "America/New_York",
+    "DATE_IN_KOLKATA": "Asia/Kolkata",
+    "DATE_IN_LORD_HOWE": "Australia/Lord_Howe",
+    "DATE_IN_APIA": "Pacific/Apia",
+    "DATE_IN_CASABLANCA": "Africa/Casablanca",
+    "DATE_CHANGES_NEW_YORK": "America/New_York",
+    "DATE_CHANGES_KOLKATA": "Asia/Kolkata",
+    "DATE_CHANGES_LORD_HOWE": "Australia/Lord_Howe",
+    "DATE_CHANGES_APIA": "Pacific/Apia",
+    "DATE_CHANGES_CASABLANCA": "Africa/Casablanca",
+}
+
+
+def own_platform(name: str) -> str:
+    """The suffix of a per-platform list's file: `.linux-x86_64`, `.macos-aarch64`, `.windows-x86_64`."""
+    if name not in PER_PLATFORM:
+        return ""
+    system = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}[platform.system()]
+    machine = {"x86_64": "x86_64", "AMD64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}[platform.machine()]
+    return f".{system}-{machine}"
+
+
 def main() -> int:
     chrome = os.environ.get("PARITY_CHROME_PATH")
     if not chrome:
@@ -57,16 +88,20 @@ def main() -> int:
             if wanted and name not in wanted:
                 continue
             answers_path = pathlib.Path(tmp) / f"{name}.answers"
+            zone = ZONES.get(name, "UTC")
             subprocess.run(
                 ["node", str(ROOT / "tools" / "sg" / "oracle" / "chrome_contract.mjs"), str(ROOT / "tools" / "parity_oracle"), str(path), str(answers_path)],
+                env=dict(os.environ, TZ=zone),
                 check=True,
             )
             reply = json.loads(answers_path.read_text(encoding="utf-8"))
             if reply["chrome"] != PINNED:
                 raise SystemExit(f"this is Chrome {reply['chrome']}, not the pinned {PINNED}")
+            if not reply["inZone"]:
+                raise SystemExit(f"{name}: Chrome's time zone is {reply['zone']}, not {zone}")
             programs = json.loads(path.read_text(encoding="utf-8"))
             text = render(programs, reply["results"])
-            (OUT / f"{name}.txt").write_bytes(text.encode("utf-8", "surrogatepass"))
+            (OUT / f"{name}{own_platform(name)}.txt").write_bytes(text.encode("utf-8", "surrogatepass"))
             print(f"{name}: {len(programs)} programs")
     return 0
 

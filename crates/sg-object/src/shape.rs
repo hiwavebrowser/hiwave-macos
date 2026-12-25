@@ -20,6 +20,14 @@ impl ShapeId {
         self.0.get()
     }
 
+    /// The id a header holds; `None` for 0. Any other number names a shape only while that shape is in use.
+    pub const fn from_bits(bits: u32) -> Option<ShapeId> {
+        match NonZeroU32::new(bits) {
+            Some(id) => Some(ShapeId(id)),
+            None => None,
+        }
+    }
+
     fn at(self) -> usize {
         self.0.get() as usize - 1
     }
@@ -342,6 +350,11 @@ impl ShapeTable {
         self.get(id).extensible
     }
 
+    /// How many properties an object of this shape stores in itself.
+    pub fn inline_slots(&self, id: ShapeId) -> u8 {
+        self.get(id).root.inline_slots
+    }
+
     pub fn property_count(&self, id: ShapeId) -> u32 {
         let shape = self.get(id);
         shape.dictionary.as_ref().map_or(shape.count, |dictionary| dictionary.entries.len() as u32)
@@ -424,12 +437,7 @@ impl ShapeTable {
     pub fn add(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> Option<Added> {
         if let Some(shape) = self.dictionary_mut(id) {
             assert!(shape.extensible || key.is_private(), "the shape is not extensible");
-            let root = shape.root;
-            let dictionary = shape.dictionary.as_mut().expect("just seen");
-            let before = root.overflow_capacity(dictionary.places);
-            let place = dictionary.add(key, attributes)?;
-            let grows = before != root.overflow_capacity(dictionary.places);
-            return Some(Added { to: id, slot: root.slot(place), grows });
+            return shape.add_own(id, key, attributes);
         }
         assert!(key.as_index().is_none(), "an array index is an element");
         let shape = self.get(id);
@@ -446,6 +454,14 @@ impl ShapeTable {
         });
         let grows = root.overflow_capacity(count) != root.overflow_capacity(count + 1);
         Some(Added { to, slot: root.slot(count), grows })
+    }
+
+    /// Gives a dictionary an entry for an index the object already holds as an element. Nothing is added to the
+    /// object, so one that takes no new keys takes this. Panics unless `id` is a dictionary, the key an index and
+    /// not yet in it.
+    pub fn move_element(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> Option<Added> {
+        assert!(key.as_index().is_some(), "only an array index is held as an element");
+        self.dictionary_mut(id).expect("a dictionary").add_own(id, key, attributes)
     }
 
     /// The shape after changing the attributes of `key`, which keeps its slot. Panics if the shape lacks it.
@@ -564,6 +580,16 @@ impl Root {
 }
 
 impl Shape {
+    /// Adds a key to the dictionary this shape, `id`, is.
+    fn add_own(&mut self, id: ShapeId, key: PropertyKey, attributes: Attributes) -> Option<Added> {
+        let root = self.root;
+        let dictionary = self.dictionary.as_mut().expect("a dictionary");
+        let before = root.overflow_capacity(dictionary.places);
+        let place = dictionary.add(key, attributes)?;
+        let grows = before != root.overflow_capacity(dictionary.places);
+        Some(Added { to: id, slot: root.slot(place), grows })
+    }
+
     /// The same object description, with no place in the tree yet.
     fn copy(&self) -> Shape {
         Shape {

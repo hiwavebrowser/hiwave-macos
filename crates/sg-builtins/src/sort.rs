@@ -1,3 +1,11 @@
+// Copyright (c) 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010,
+// 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018 Python Software Foundation;
+// All Rights Reserved
+//
+// This file is a Rust translation, made in 2026, of V8 14.8's `third_party/v8/builtins/array-sort.tq`, itself from
+// CPython's `Objects/listobject.c`, with insertion alone below eight elements. The Python Software Foundation licence
+// it is under is reproduced in THIRD_PARTY_NOTICES.md.
+
 //! The order `Array.prototype.sort` compares in.
 //!
 //! A program can see it: a comparator may count its calls, and one that does not hold to an order (one that answers
@@ -23,18 +31,25 @@ struct Sorter<'c, 'f, E> {
     min_gallop: usize,
 }
 
-/// Sorts `a`, stably, asking `before` exactly as V8 asks the comparator.
+/// Sorts `a`, stably, asking `before` exactly as V8 asks the comparator of `sort`.
 pub(crate) fn sort<E>(a: &mut [u32], before: &mut Before<'_, E>) -> Result<(), E> {
+    let length = a.len();
+    // The shortest are inserted one by one, with no look for a run first: Chrome 148 asks for [3, 2, 1] the pairs
+    // (2, 3), (1, 3), (1, 2), and from eight elements up starts with the run.
+    if (2..SHORT).contains(&length) {
+        return Sorter { a, before, runs: Vec::new(), min_gallop: MIN_GALLOP }.binary_insertion(0, 0, length);
+    }
+    sort_by_runs(a, before)
+}
+
+/// As [`sort`], starting with the run at any length, as Chrome 148 asks the comparator of `toSorted`: for [3, 2, 1]
+/// the pairs (2, 3), (1, 2).
+pub(crate) fn sort_by_runs<E>(a: &mut [u32], before: &mut Before<'_, E>) -> Result<(), E> {
     let length = a.len();
     if length < 2 {
         return Ok(());
     }
     let mut sorter = Sorter { a, before, runs: Vec::new(), min_gallop: MIN_GALLOP };
-    // The shortest are inserted one by one, with no look for a run first: Chrome 148 asks for [3, 2, 1] the pairs
-    // (2, 3), (1, 3), (1, 2), and from eight elements up starts with the run.
-    if length < SHORT {
-        return sorter.binary_insertion(0, 0, length);
-    }
     let (mut low, mut remaining) = (0, length);
     let min_run = min_run_length(length);
     while remaining != 0 {
@@ -469,7 +484,7 @@ impl<E> Sorter<'_, '_, E> {
 
 #[cfg(test)]
 mod tests {
-    use super::sort;
+    use super::{sort, sort_by_runs};
 
     /// A comparator that holds to no order must leave every element in place once, and never reach outside.
     #[test]
@@ -480,7 +495,8 @@ mod tests {
             seed % n
         };
         for length in (0..400).chain([1000, 2049, 5000]) {
-            for kind in 0..6 {
+            for case in 0..12 {
+                let kind = case % 6;
                 let mut a: Vec<u32> = (0..length).collect();
                 let keys: Vec<u64> = (0..length).map(|i| if kind == 4 { u64::from(i) } else { next(u64::from(length).max(1)) }).collect();
                 let mut before = |x: u32, y: u32| -> Result<bool, ()> {
@@ -492,7 +508,8 @@ mod tests {
                         _ => next(2) == 0,
                     })
                 };
-                sort(&mut a, &mut before).unwrap();
+                let done = if case < 6 { sort(&mut a, &mut before) } else { sort_by_runs(&mut a, &mut before) };
+                done.unwrap();
                 if kind == 0 || kind == 4 {
                     assert!(a.windows(2).all(|w| (keys[w[0] as usize], w[0]) <= (keys[w[1] as usize], w[1])), "sorted and stable, length {length}");
                 }

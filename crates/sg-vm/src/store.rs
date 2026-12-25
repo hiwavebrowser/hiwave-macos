@@ -99,11 +99,46 @@ pub enum Key {
 }
 
 impl Key {
-    /// `Symbol.iterator`, kept before any symbol can be made: an arguments object has a property by this key, and no
-    /// program can name it yet. When symbols are built its value becomes `Array.prototype.values`.
+    /// The well-known symbols. The realm makes them first, in the order of [`Key::WELL_KNOWN`], so each has the
+    /// number written here.
     pub const ITERATOR: Key = Key::Symbol(0);
-    /// `Symbol.toStringTag`, likewise: the name `Object.prototype.toString` gives an object that has one.
+    /// The name `Object.prototype.toString` gives an object that has one.
     pub const TO_STRING_TAG: Key = Key::Symbol(1);
+    pub const ASYNC_ITERATOR: Key = Key::Symbol(2);
+    pub const HAS_INSTANCE: Key = Key::Symbol(3);
+    pub const IS_CONCAT_SPREADABLE: Key = Key::Symbol(4);
+    pub const MATCH: Key = Key::Symbol(5);
+    pub const MATCH_ALL: Key = Key::Symbol(6);
+    pub const REPLACE: Key = Key::Symbol(7);
+    pub const SEARCH: Key = Key::Symbol(8);
+    pub const SPECIES: Key = Key::Symbol(9);
+    pub const SPLIT: Key = Key::Symbol(10);
+    pub const TO_PRIMITIVE: Key = Key::Symbol(11);
+    pub const UNSCOPABLES: Key = Key::Symbol(12);
+    pub const DISPOSE: Key = Key::Symbol(13);
+    pub const ASYNC_DISPOSE: Key = Key::Symbol(14);
+    /// A private name of the library's own: what an object that is no error has for a `stack` since it was given one.
+    /// A class's private names have numbers below 2^31, so no program can name it.
+    pub const CAPTURED_STACK: Key = Key::Private(u32::MAX);
+
+    /// The names of the well-known symbols as `Symbol` has them, in the order of their numbers.
+    pub const WELL_KNOWN: [&'static str; 15] = [
+        "iterator",
+        "toStringTag",
+        "asyncIterator",
+        "hasInstance",
+        "isConcatSpreadable",
+        "match",
+        "matchAll",
+        "replace",
+        "search",
+        "species",
+        "split",
+        "toPrimitive",
+        "unscopables",
+        "dispose",
+        "asyncDispose",
+    ];
 
     /// The key a string names: an index when it is the decimal form of one.
     pub fn of_units(units: &[u16], intern: impl FnOnce(&[u16]) -> Result<u32, OutOfMemory>) -> Result<Key, OutOfMemory> {
@@ -182,10 +217,24 @@ pub struct Own<V> {
     pub setter: V,
 }
 
-/// What sort of object it is: what its internal slots mean and which exotic behaviour it has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Class {
+macro_rules! classes {
+    ($($(#[$doc:meta])* $name:ident,)*) => {
+        /// What sort of object it is: what its internal slots mean and which exotic behaviour it has.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[repr(u8)]
+        pub enum Class {
+            $($(#[$doc])* $name,)*
+        }
+
+        impl Class {
+            /// Every class, each at its own number: a store keeps the number and answers with the class. Written
+            /// from the same list as the variants, so that neither can have one the other lacks.
+            pub const ALL: &'static [Class] = &[$(Class::$name,)*];
+        }
+    };
+}
+
+classes! {
     Ordinary,
     /// Has a `length` that follows its indices.
     Array,
@@ -200,6 +249,43 @@ pub enum Class {
     Arguments,
     /// The global object: its named properties are the globals.
     Global,
+    // From here on a variant is a brand only, unless it says otherwise: to a store an ordinary object whose `class`
+    // answers with it. New variants go at the end.
+    /// Slot 0 is the object iterated, `undefined` once it is finished; 1 the next index; 2 what it gives (keys 0,
+    /// values 1, entries 2).
+    ArrayIterator,
+    /// Slot 0 is the string, `undefined` once it is finished; 1 where its next character starts.
+    StringIterator,
+    /// What `JSON.rawJSON` makes. No slots: the text is its own frozen property.
+    RawJson,
+    /// Slot 0 is the time, a number.
+    Date,
+    /// These two are more than a brand: the store keeps a table with them, see `Store::table_put`.
+    Map,
+    Set,
+    /// Slot 0 is the map iterated, `undefined` once it is finished; 1 and 2 are the `number` and `place` of its
+    /// [`Cursor`]; 3 what it gives, as in an array's iterator.
+    MapIterator,
+    SetIterator,
+    /// What `map` and the other lazy methods of an iterator return, and `Iterator.concat`: eight slots, which
+    /// `iterator/helper.rs` in sg-builtins describes.
+    IteratorHelper,
+    /// What `Iterator.from` puts around an iterator from elsewhere: slot 0 is that, and 1 its `next`.
+    WrappedIterator,
+    /// Slot 0 is its bytes, see `Store::new_bytes`.
+    ArrayBuffer,
+}
+
+impl Class {
+    /// The class with this number, if there is one.
+    pub fn from_u8(number: u8) -> Option<Class> {
+        Class::ALL.get(usize::from(number)).copied()
+    }
+}
+
+impl Class {
+    /// The slots an error is made with.
+    pub const ERROR_SLOTS: u8 = 3;
 }
 
 /// What calling an object runs.
@@ -257,13 +343,96 @@ names! {
     JOIN = "join",
 }
 
+/// Where a walk through a table goes on: at the first entry whose number is not below `number`. An entry's number says
+/// when it was added, counting from the table's making and never starting again, so the walk is right whatever is
+/// added, deleted or cleared meanwhile. `place` is the store's hint where to look first, and may be wrong.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cursor {
+    pub number: u64,
+    pub place: u32,
+}
+
+/// What became of an entry on its way into a table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Put {
+    Done,
+    /// The table takes no further key ([`Room`]). It is as it was.
+    Full,
+}
+
+/// What a store says of bytes ([`Store::new_bytes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BytesInfo {
+    pub length: u64,
+    /// The longest they can be made, if they were made to change their length.
+    pub maximum: Option<u64>,
+    /// They were given to others: the length is 0 for good, and so is a maximum.
+    pub detached: bool,
+}
+
+/// How large a table is. A deleted entry keeps its place until the table is made anew, and a table at its largest
+/// refuses a key when its places are used up, so a program with very many entries sees these rules: they are the ones
+/// Chrome's answers follow, and every store follows them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// How many entries there is a place for: 0, or a power of two.
+    pub places: u32,
+    /// Places taken since the table was made, by entries that were deleted as well.
+    pub used: u32,
+    pub live: u32,
+}
+
+impl Room {
+    pub const NONE: Room = Room { places: 0, used: 0, live: 0 };
+    /// The places of the smallest table and of the largest.
+    pub const LEAST: u32 = 4;
+    pub const MOST: u32 = 1 << 24;
+
+    /// The places a table needs for one more entry, given that none may have more than `most`: as many as it has
+    /// while one is free. `None` when it is full. Other than the table has now, or none free: it is made anew, with
+    /// the live entries alone.
+    pub fn for_one_more(self, most: u32) -> Option<u32> {
+        if self.used < self.places {
+            Some(self.places)
+        } else if self.places == 0 {
+            Some(Room::LEAST.min(most))
+        } else if self.used - self.live >= self.places / 2 {
+            Some(self.places)
+        } else {
+            self.places.checked_mul(2).filter(|&places| places <= most)
+        }
+    }
+
+    /// The places a table should have after an entry was deleted.
+    pub fn after_deletion(self) -> u32 {
+        if self.live < self.places / 4 && self.places > Room::LEAST {
+            self.places / 2
+        } else {
+            self.places
+        }
+    }
+}
+
 /// The heap and object model as the interpreter sees them.
 ///
-/// Methods that return `Result<_, OutOfMemory>` may collect, and a collection may move everything. They take what
-/// they need as cells of the register stack, which the collector rewrites; every other value a caller holds is stale
-/// afterwards. The other methods never collect.
+/// The contract every store keeps, and every caller may rely on:
+///
+/// - Only the methods that return `Result<_, OutOfMemory>`, and [`Store::table_remove`], may collect, and a collection
+///   may move everything.
+/// - Those methods take the values they need as cells of the register stack, which the collector rewrites; every
+///   other value a caller holds is stale afterwards.
+/// - Every other method never collects.
+/// - The closure given to [`Store::with_string`] or [`Store::with_bigint`] never allocates.
 pub trait Store {
     type V: Word;
+
+    /// Whether this store keeps the tables of maps and sets. In one that does not, making a [`Class::Map`] or
+    /// [`Class::Set`] stops the program, so its `table_` methods are never called.
+    const TABLES: bool;
+    /// Whether it keeps the bytes of buffers. In one that does not, making a [`Class::ArrayBuffer`] stops the program,
+    /// so its `_bytes` methods are never called.
+    const BYTES: bool;
 
     /// The register stack. The collector reads and rewrites the part below `top`, so all of that must be valid.
     fn registers(&self) -> &[Cell<Self::V>];
@@ -273,10 +442,34 @@ pub trait Store {
     fn new_string(&self, units: &[u16]) -> Result<Self::V, OutOfMemory>;
     /// Reads a string's code units.
     fn with_string<R>(&self, string: Self::V, f: impl FnOnce(&[u16]) -> R) -> R;
+    /// A BigInt: its sign and its magnitude as 64-bit limbs, the least significant first and the last not zero. Zero has
+    /// no limbs and is not negative. There are never more than `sg_bigint::MAX_LIMBS`.
+    fn new_bigint(&self, negative: bool, limbs: &[u64]) -> Result<Self::V, OutOfMemory>;
+    /// Reads a BigInt as [`Store::new_bigint`] was given it.
+    fn with_bigint<R>(&self, bigint: Self::V, f: impl FnOnce(bool, &[u64]) -> R) -> R;
+    /// Keeps a new BigInt for good, for a constant of a program: a number for [`Store::atom`].
+    fn keep_bigint(&self, negative: bool, limbs: &[u64]) -> Result<u32, OutOfMemory>;
+    /// A symbol that is the same as no other. `description` holds a string or `undefined`. Symbols are numbered from
+    /// 0 in the order they are made, going up by one, so the order the realm makes the well-known ones in fixes
+    /// their keys ([`Key::ITERATOR`] and the rest). `OutOfMemory` also when the numbers run out.
+    ///
+    /// A number is never given to a second symbol. A [`Key`] is plain data that callers keep where no store sees
+    /// it (a list of an object's keys while a getter runs, the key of a symbol that only a `@@toPrimitive`
+    /// returned), so a key in a caller's hands counts as a use of its number like any value or property does.
+    fn new_symbol(&self, description: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
+    /// The key a symbol is as a property's name: the same for the life of the symbol.
+    fn symbol_key(&self, symbol: Self::V) -> Key;
+    /// The symbol a [`Key::Symbol`] names: for every number `new_symbol` has given, the well-known ones included,
+    /// however long ago and whether or not anything else still holds the symbol. It may panic for a number that
+    /// was never given.
+    fn key_symbol(&self, key: Key) -> Self::V;
+    /// The string a symbol was made with, or `undefined`.
+    fn symbol_description(&self, symbol: Self::V) -> Self::V;
+
     /// Keeps a string for good and returns its number: the same number for the same units. A string that is an array
     /// index may be interned, but it is never a [`Key::Name`].
     fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory>;
-    /// The string with this number.
+    /// The string or BigInt kept under this number.
     fn atom(&self, atom: u32) -> Self::V;
 
     /// `slots` holes inside `outer`: an environment, or a function that stands for the one it closed over.
@@ -316,8 +509,77 @@ pub trait Store {
     fn length(&self, array: Self::V) -> u32;
     /// Sets it, and forgets every index at or above it.
     fn set_length(&self, array: Self::V, length: u32);
+    /// The highest index at or above `from` that is an own property and not configurable.
+    fn last_fixed_index(&self, array: Self::V, from: u32) -> Option<u32> {
+        let mut keys = Vec::new();
+        self.own_keys(array, &mut keys);
+        keys.into_iter().rev().find_map(|key| match key {
+            Key::Index(i) if i >= from && self.own(array, key).is_some_and(|p| !p.attrs.configurable()) => Some(i),
+            _ => None,
+        })
+    }
     fn length_writable(&self, array: Self::V) -> bool;
     fn freeze_length(&self, array: Self::V);
+
+    /// Lends the row an object keeps its elements in, so that many can be read with no property lookup for each. A value
+    /// in `row[i]` is that of the object's own property `i`, a data property that is writable, enumerable and
+    /// configurable.
+    ///
+    /// A hole in the row means: look it up the general way. It says nothing about whether the property exists. The
+    /// object may keep it elsewhere (an accessor, an element that is not writable, enumerable and configurable, one far
+    /// past the others), or a prototype may have it. The same goes for an index past the end of the row, whatever
+    /// `length` says.
+    ///
+    /// `None` when the object answers for its index properties itself: a string wrapper, an arguments object that shares
+    /// its parameters, a typed array, a proxy. A store may always answer `None`, as this body does.
+    ///
+    /// What a caller keeps to:
+    ///
+    /// - `f` neither allocates in the store, nor changes anything in it, nor runs the program's code. The row is gone
+    ///   when `f` returns.
+    /// - After any code of the program has run (a callback, a getter), the row is asked for again.
+    fn with_elements<R>(&self, _object: Self::V, _f: impl FnOnce(&[Self::V]) -> R) -> Option<R> {
+        None
+    }
+
+    // The table of a [`Class::Map`] or [`Class::Set`]: entries of a key and a value, in the order they were added.
+    // Two keys are the same when they are the same value, but for this: numbers are compared as numbers, whatever
+    // form they have, with 0 the same as -0 and NaN the same as itself; strings by their units; bigints by value.
+    /// How many entries it has.
+    fn table_len(&self, table: Self::V) -> u32;
+    /// The value stored with a key.
+    fn table_get(&self, table: Self::V, key: Self::V) -> Option<Self::V>;
+    /// Stores `value` with `key`: in the entry that has the key, which keeps its place and its key, or in a new last
+    /// one. -0 becomes 0 as a key. After `OutOfMemory` the table is as it was.
+    fn table_put(&self, table: &Cell<Self::V>, key: &Cell<Self::V>, value: &Cell<Self::V>) -> Result<Put, OutOfMemory>;
+    /// Deletes the entry with this key, if there is one. This may allocate, as a method that returns a `Result` may;
+    /// when there is no memory, the table only stays larger than it need be.
+    fn table_remove(&self, table: &Cell<Self::V>, key: &Cell<Self::V>) -> bool;
+    /// Deletes every entry. The numbers of later ones go on from here.
+    fn table_clear(&self, table: Self::V);
+    /// The next entry from the cursor on, as its key and value, and the cursor for the one after it.
+    fn table_next(&self, table: Self::V, from: Cursor) -> Option<(Self::V, Self::V, Cursor)>;
+
+    // Bytes: what is behind an `ArrayBuffer`. They are a value of their own, which points into the heap and lives in
+    // a slot or register like any other, but is no object of the program and takes no other method than these.
+    /// `length` zero bytes, whose length can be changed later if there is a `maximum`. That takes no
+    /// memory, but there is a limit to what all of them come to. `OutOfMemory` is an answer here, not the end of the
+    /// program: the store refuses what is too long for it.
+    fn new_bytes(&self, length: u64, maximum: Option<u64>) -> Result<Self::V, OutOfMemory>;
+    fn bytes_info(&self, bytes: Self::V) -> BytesInfo;
+    /// Changes the length; new bytes are zero, also where there were others before. `Ok(false)`, and nothing changes,
+    /// without a maximum, above it, and when they are detached.
+    fn set_bytes_length(&self, bytes: &Cell<Self::V>, length: u64) -> Result<bool, OutOfMemory>;
+    /// Moves the bytes to new ones of this length, which end early or go on with zeros, and detaches the old. `Ok(None)`
+    /// if they were detached already. After `OutOfMemory` they are as they were.
+    fn transfer_bytes(&self, bytes: &Cell<Self::V>, length: u64, maximum: Option<u64>) -> Result<Option<Self::V>, OutOfMemory>;
+    /// Copies `count` bytes from one place to another, which may overlap. `false`, and nothing is copied, if either
+    /// ends before that.
+    fn copy_bytes(&self, from: (Self::V, u64), to: (Self::V, u64), count: u64) -> bool;
+    /// The `N` bytes from `at`, or `None` if they end before that.
+    fn read_bytes<const N: usize>(&self, bytes: Self::V, at: u64) -> Option<[u8; N]>;
+    /// Stores `value` from `at` on; `false`, and nothing is stored, if they end before that.
+    fn write_bytes<const N: usize>(&self, bytes: Self::V, at: u64, value: [u8; N]) -> bool;
 
     /// The number of the global named by this interned string; its value is the hole until something defines it.
     fn global(&self, atom: u32) -> u32;

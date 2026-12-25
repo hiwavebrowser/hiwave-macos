@@ -1,5 +1,4 @@
 //! The language's conversions between numbers and strings.
-use std::fmt::Write as _;
 
 /// `ToInt32`.
 pub fn to_int32(d: f64) -> i32 {
@@ -14,49 +13,65 @@ pub fn to_int32(d: f64) -> i32 {
     (d.trunc() % 4_294_967_296.0) as i64 as i32
 }
 
-/// `Number::toString` in base 10.
-pub fn number_to_string(d: f64) -> String {
-    if d.is_nan() {
-        return "NaN".to_owned();
-    }
-    if d.is_infinite() {
-        return if d > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
-    }
-    if d == 0.0 {
-        return "0".to_owned();
-    }
-    // The shortest digits that read back as `d`: "d.ddde±x".
-    let text = format!("{:e}", d.abs());
-    let (mantissa, exponent) = text.split_once('e').unwrap_or((&text, "0"));
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let k = digits.len() as i32;
-    let n = exponent.parse::<i32>().unwrap_or(0) + 1;
-    let mut out = String::new();
-    if d < 0.0 {
-        out.push('-');
-    }
-    if k <= n && n <= 21 {
-        out.push_str(&digits);
-        (k..n).for_each(|_| out.push('0'));
-    } else if 0 < n && n <= 21 {
-        let (whole, part) = digits.split_at(n as usize);
-        let _ = write!(out, "{whole}.{part}");
-    } else if -6 < n && n <= 0 {
-        out.push_str("0.");
-        (n..0).for_each(|_| out.push('0'));
-        out.push_str(&digits);
-    } else {
-        let (first, rest) = digits.split_at(1);
-        out.push_str(first);
-        if !rest.is_empty() {
-            let _ = write!(out, ".{rest}");
-        }
-        let _ = write!(out, "e{}{}", if n > 0 { '+' } else { '-' }, (n - 1).abs());
-    }
-    out
+/// The most code units a string can have, which is V8's limit on a 64-bit machine: making a longer one is a
+/// `RangeError`, "Invalid string length".
+pub const MAX_STRING_LENGTH: usize = (1 << 29) - 24;
+
+/// Whether a string of `length` units can be made: `None` is a length too long to count.
+pub fn string_fits(length: Option<usize>) -> bool {
+    length.is_some_and(|n| n <= MAX_STRING_LENGTH)
 }
 
-fn is_space(c: char) -> bool {
+/// `Number::toString` in base 10.
+pub fn number_to_string(d: f64) -> String {
+    with_number_text(d, |text| text.iter().map(|c| char::from(*c)).collect())
+}
+
+/// Lends `f` the text `number_to_string` gives, in ASCII, without making a string.
+pub fn with_number_text<R>(d: f64, f: impl FnOnce(&[u8]) -> R) -> R {
+    // Below 2^53 the doubles are at most one apart, so the fewest digits that read back as a whole number are its own.
+    let whole = d.abs() as u64;
+    if whole < 1 << 53 && whole as f64 == d.abs() {
+        return with_digits(d < 0.0, whole, f);
+    }
+    // The fewest digits that read back as `d`, laid out as the language says. Where `d` lies exactly half way between
+    // two such runs of digits it is the one whose last digit is even, as in V8.
+    f(ryu_js::Buffer::new().format(d).as_bytes())
+}
+
+/// The numbers 0 to 99 in two digits each.
+const PAIRS: &[u8; 200] = b"\
+    0001020304050607080910111213141516171819\
+    2021222324252627282930313233343536373839\
+    4041424344454647484950515253545556575859\
+    6061626364656667686970717273747576777879\
+    8081828384858687888990919293949596979899";
+
+/// Lends `f` the decimal digits of `n`, after a minus sign when it is `negative`.
+fn with_digits<R>(negative: bool, mut n: u64, f: impl FnOnce(&[u8]) -> R) -> R {
+    // The most digits a `u64` has, and the sign.
+    let mut text = [0; 21];
+    let mut at = text.len();
+    loop {
+        let pair = (n % 100) as usize * 2;
+        n /= 100;
+        at -= 2;
+        text[at..at + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
+        if n == 0 {
+            // The first pair can be one digit with a zero before it.
+            at += usize::from(pair < 20);
+            break;
+        }
+    }
+    if negative {
+        at -= 1;
+        text[at] = b'-';
+    }
+    f(&text[at..])
+}
+
+/// Whether `c` is white space or a line terminator of the language (`StrWhiteSpaceChar`).
+pub fn is_space(c: char) -> bool {
     matches!(c, '\u{9}'..='\u{D}' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}')
 }
 

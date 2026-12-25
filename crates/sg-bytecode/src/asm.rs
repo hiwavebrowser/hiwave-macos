@@ -28,6 +28,7 @@ pub struct Assembler {
     handlers: Vec<(Label, Label, Label, u8)>,
     strings: HashMap<Rc<[u16]>, u16>,
     doubles: HashMap<u64, u16>,
+    bigints: HashMap<Rc<[u64]>, u16>,
 }
 
 fn index(len: usize) -> Result<u16, AsmError> {
@@ -94,6 +95,17 @@ impl Assembler {
         Ok(k)
     }
 
+    /// The BigInt with these limbs, as [`Const::BigInt`] has them.
+    pub fn bigint(&mut self, limbs: Rc<[u64]>) -> Result<u16, AsmError> {
+        if let Some(&k) = self.bigints.get(&limbs) {
+            return Ok(k);
+        }
+        let k = index(self.function.consts.len())?;
+        self.function.consts.push(Const::BigInt(limbs.clone()));
+        self.bigints.insert(limbs, k);
+        Ok(k)
+    }
+
     pub fn function(&mut self, f: Rc<Function>) -> Result<u16, AsmError> {
         let k = index(self.function.functions.len())?;
         self.function.functions.push(f);
@@ -150,7 +162,8 @@ fn patch(op: &mut Op, target: u32, rel: Result<i16, AsmError>) -> Result<(), Asm
         | Op::JumpNullish { to, .. }
         | Op::JumpNotNullish { to, .. }
         | Op::JumpNotUndefined { to, .. }
-        | Op::ForInNext { to, .. } => *to = target,
+        | Op::ForInNext { to, .. }
+        | Op::IteratorStep { to, .. } => *to = target,
         Op::JumpEq { to, .. }
         | Op::JumpNe { to, .. }
         | Op::JumpStrictEq { to, .. }
