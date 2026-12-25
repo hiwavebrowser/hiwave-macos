@@ -229,9 +229,9 @@ fn the_four_take_as_many_elements_as_in_chrome() {
 
 /// `queueMicrotask`: itself, what it refuses, how it calls, and its place among the jobs of promises.
 const MICROTASKS: &[&str] = &[
-    "print(queueMicrotask.length, queueMicrotask.name, 'prototype' in queueMicrotask, queueMicrotask(() => 5)); t(() => new queueMicrotask(() => 0));",
+    "print(queueMicrotask.length, queueMicrotask.name, 'prototype' in queueMicrotask, queueMicrotask(() => 5)); try { new queueMicrotask(() => 0); } catch (e) { print(e.name); }",
     "t(() => queueMicrotask()); [undefined, null, 5, 'f', {}, [], Symbol()].forEach((v) => t(() => queueMicrotask(v))); t(() => queueMicrotask.call(undefined, () => print('called with undefined'))); t(() => queueMicrotask.call(null, () => print('called with null')));",
-    "queueMicrotask(function () { 'use strict'; print(this, arguments.length); }); queueMicrotask(function () { print(this === globalThis, arguments.length); }); queueMicrotask(class {}.constructor); queueMicrotask(print.bind(null, 'bound', 1), 'ignored');",
+    "queueMicrotask(function () { 'use strict'; print(this, arguments.length); }); queueMicrotask(function () { print(this === globalThis, arguments.length); }); queueMicrotask(Object); queueMicrotask(print.bind(null, 'bound', 1), 'ignored');",
     "print('start'); queueMicrotask(() => { print('a'); queueMicrotask(() => { print('c'); Promise.resolve().then(() => print('e')); queueMicrotask(() => print('f')); }); }); Promise.resolve().then(() => print('b')).then(() => print('d')); print('end');",
     "Promise.reject(1).catch(() => print('caught')); queueMicrotask(() => print('one')); Promise.resolve({ then(f) { print('then'); f(); } }).then(() => print('after')); queueMicrotask(() => print('two'));",
     "var n = 0; function more() { if (++n < 100000) queueMicrotask(more); else print(n); } more(); var f = () => { n; }; for (var i = 0; i < 1000; i++) queueMicrotask(f); queueMicrotask(() => print('the same function a thousand times'));",

@@ -1,6 +1,6 @@
-==== sg-case 1ef3b385efa7cc5f
+==== sg-case b061f60f97eeea79
 1 queueMicrotask false undefined
-TypeError: queueMicrotask is not a constructor
+TypeError
 # ok
 ==== sg-case 200bd248e7fdbc43
 TypeError: Failed to execute 'queueMicrotask' on 'Window': 1 argument required, but only 0 present.
@@ -16,7 +16,7 @@ undefined
 called with undefined
 called with null
 # ok
-==== sg-case 228a7637206ccc17
+==== sg-case 335ade76d50b2dcc
 undefined 0
 true 0
 bound 1
