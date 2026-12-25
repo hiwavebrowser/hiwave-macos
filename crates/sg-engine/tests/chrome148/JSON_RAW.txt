@@ -1,0 +1,100 @@
+==== sg-case a98412da879b0564
+function function
+object null true rawJSON 0 1
+1 false true false
+[object Object] true
+# ok
+==== sg-case eef80aec7d5f7d1f
+ok string "1" 1
+ok string "-0" -0
+ok string "1.0" 1.0
+ok string "1e1000" 1e1000
+ok string "12345678901234567890" 12345678901234567890
+ok string "\"a\"" "a"
+ok string "\"\\u0061\"" "\u0061"
+ok string "true" true
+ok string "false" false
+ok string "null" null
+ok string "1" 1
+ok string "0" 0
+ok string "true" true
+ok string "null" null
+SyntaxError "\"undefined\" is not valid JSON"
+SyntaxError "Invalid value for JSON.rawJSON"
+SyntaxError "Unexpected token '[', \"[]\" is not valid JSON"
+SyntaxError "Unexpected token '{', \"{}\" is not valid JSON"
+SyntaxError "Unexpected token '[', \"[1]\" is not valid JSON"
+SyntaxError "Unexpected token ' ', \" 1\" is not valid JSON"
+SyntaxError "Invalid value for JSON.rawJSON"
+SyntaxError "Unexpected token '\n', \"\n1\" is not valid JSON"
+SyntaxError "Invalid value for JSON.rawJSON"
+SyntaxError "Unexpected token '\r', \"\r1\" is not valid JSON"
+SyntaxError "Unexpected token 'x', \"x\" is not valid JSON"
+SyntaxError "Unterminated string in JSON at position 2 (line 1 column 3)"
+SyntaxError "Invalid value for JSON.rawJSON"
+SyntaxError "Unexpected number in JSON at position 1 (line 1 column 2)"
+SyntaxError "Unexpected token '{', \"{\" is not valid JSON"
+SyntaxError "\"undefined\" is not valid JSON"
+SyntaxError "\"[object Object]\" is not valid JSON"
+ok string "1" 1
+SyntaxError "Invalid value for JSON.rawJSON"
+ok string "3" 3
+ok string "\"\ud800\"" "�"
+ok string "\"é日\"" "é日"
+SyntaxError "\"NaN\" is not valid JSON"
+SyntaxError "Bad control character in string literal in JSON at position 1 (line 1 column 2)"
+SyntaxError "Unexpected token '[', \"[1\" is not valid JSON"
+SyntaxError "Unexpected token ' ', \" \" is not valid JSON"
+SyntaxError "Unexpected token ' ', \" 1\" is not valid JSON"
+SyntaxError "Unexpected end of JSON input"
+# ok
+==== sg-case 4ddb8a2eb10cd940
+SyntaxError "undefined" is not valid JSON
+TypeError Cannot convert a Symbol value to a string
+TypeError
+false false false false false false true
+# ok
+==== sg-case c24b9d2a3df7877b
+12345678901234567890
+[12345678901234567890,12345678901234567890]
+{"a":12345678901234567890,"b":[12345678901234567890]}
+[
+  12345678901234567890
+]
+12345678901234567890
+{"a":12345678901234567890}
+{"a":"r"}
+{"a":1.000}
+[1,9.0]
+{}
+{"a":{"rawJSON":"12345678901234567890"}}
+# ok
+==== sg-case 90a1981105627b56
+undefined 1
+TypeError
+TypeError
+TypeError
+TypeError
+1
+1
+"no"
+false
+1.0
+# ok
+==== sg-case 2d450ea3538baccf
+[1,2]
+{"x":1}
+{"a":1}
+"é" ["\ud800"] ["😀"]
+TypeError Cannot convert object to primitive value
+# ok
+==== sg-case 38750eb8983d9417
+parse parse 2 true false true false length,name true
+false false true
+stringify stringify 3 true false true false length,name true
+false false true
+rawJSON rawJSON 1 true false true false length,name true
+false false true
+isRawJSON isRawJSON 1 true false true false length,name true
+false false true
+# ok

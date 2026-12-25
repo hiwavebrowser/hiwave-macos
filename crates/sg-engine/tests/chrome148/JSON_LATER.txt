@@ -1,0 +1,144 @@
+==== sg-case b836763b2922657f
+TypeError: Do not know how to serialize a BigInt
+TypeError: Do not know how to serialize a BigInt
+TypeError: Do not know how to serialize a BigInt
+TypeError: Do not know how to serialize a BigInt
+TypeError: Do not know how to serialize a BigInt
+"big10"
+{"a":"big1a"}
+"big2"
+none ["big10"]
+{"a":1}
+{}
+# ok
+==== sg-case fde66d8c7c9daaf0
+ok 10
+12345678901234567890
+{"a":12345678901234567890}
+# ok
+==== sg-case 7d298d5b03fc7b40
+{"a":1,"b":{"c":2}}
+o.get:toJSON o.ownKeys o.getOwnPropertyDescriptor:a o.getOwnPropertyDescriptor:b o.get:a o.get:b
+[1,2]
+l.get:toJSON l.get:length l.get:0 l.get:1
+{"a":1}
+p.get:length p.get:0
+{"a":1}
+
+undefined
+f.get:toJSON
+5
+j.apply
+# ok
+==== sg-case 16c92b4eeafe7acc
+o.ownKeys o.getOwnPropertyDescriptor:x o.getOwnPropertyDescriptor:y o.get:x o.deleteProperty:x o.get:y o.defineProperty:y
+a.get:length a.get:0 a.defineProperty:0 a.get:1 a.defineProperty:1
+f.apply f.apply
+# ok
+==== sg-case 84b961c7a59134b2
+TypeError: Cannot perform 'get' on a proxy that has been revoked
+TypeError: Cannot perform 'get' on a proxy that has been revoked
+TypeError Cannot perform 'IsArray' on a proxy that has been revoked
+TypeError Cannot perform 'IsArray' on a proxy that has been revoked
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'a' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- index 0 closes the circle
+# ok
+==== sg-case 410db3ef106449c5
+{}
+{}
+{}
+{}
+"1970-01-01T00:00:00.000Z"
+{"d":"+275760-09-13T00:00:00.000Z"}
+null
+[
+ "2001-09-09T01:46:40.000Z"
+]
+{"0":1,"1":2}
+{"0":1.5,"1":null}
+{}
+{}
+{}
+{}
+{}
+{}
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Map'
+    --- property 'x' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Uint8Array'
+    --- property 'x' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Date'
+    --- property 'x' closes the circle
+# ok
+==== sg-case b517ba4eaa87377e
+"iso"
+"mine"
+TypeError toISOString is not a function
+null
+# ok
+==== sg-case 65c72719273d7f01
+3
+"s"
+false
+[0,"é",null]
+{
+   "a": 1
+}
+[
+ab1
+]
+{"1":1,"a":2}
+1
+"N"
+[1]
+"s"
+["s"]
+"T"
+77
+1
+"over"
+"s"
+4
+"over"
+none {"a":"over"}
+# ok
+==== sg-case b4d511241542be0f
+75910 true
+9,10,13,32,45,49,50,51,52,53,54,55,56,57
+0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,34,92
+34,47,92,98,102,110,114,116
+# ok
+==== sg-case 88665e918cd7d8c2
+SyntaxError "Expected ',' or ']' after array element in JSON at position 102 (line 1 column 103)"
+102
+{"a":"a","b":["1","2"]}
+["a","b"] {"a":1}
+{"b":1,"a":2}
+9     1,
+# ok
+==== sg-case 090b9ead9f347eb5
+2
+[1]
+Expected property name or '}' in JSON at position 1 (line 1 column 2)
+{"done":true}
+# ok
+==== sg-case 8d2bea8229443bf7
+RangeError Invalid string length
+# ok
+==== sg-case 0e74ceb9e92a5a31
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'x' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'x' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'n.K'
+    --- property 'x' closes the circle
+# ok

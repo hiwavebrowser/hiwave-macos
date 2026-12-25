@@ -1,0 +1,28 @@
+==== sg-case 2125e07812fa7766
+0 -1705492132 0 "[783,\"\\ude00\"]"
+1 -891558590 0 "[\"b\\n😀\",null]"
+2 1398389688 0 "[5e-324,[\"😀\",\"\\u0001\\\"\",\"\",{\"0é \":-2147483649}]]"
+3 -666835419 0 "[\"1/1\",{}]"
+4 881920236 0 "[{\"\":{\"13\":null,\"17\":[]},\"a\":{}},null]"
+5 -2113170951 0 "[\"😀\\u0001é\",959]"
+6 -819038333 0 "[false,123456789.125]"
+7 1557131989 0 "[true,{\"1日0\":{\"12\":\"\\ud83d\\u001f\\u0001\",\"15\":\"\\\"\\ude00\",\"1\\n\":false,\"\":\"日\\u0001日b\"}}]"
+8 932045242 0 "[null,true]"
+9 139221368 0 "[{\"16\":[[\"😀é\",false],null,[1e-7,\" a0\"]],\"17\":550,\"a\\u0001\":\"\\\\\\ude00😀\",\"\\\"\\ud83d\\u001f\\ud83d\":{\"0\":{\"11\":\"\\u0001 0\"},\"13\":{\" \\n\\nb\\n\":1},\"17\":123456789.125}},\"\\\\\\u0001\\u001f\"]"
+10 2118124872 0 "[null,1.5]"
+11 1210836725 0 "[1e+308,0]"
+# ok
+==== sg-case 487cdcab3b7b92f6
+0 2018315617 12 "Expected ',' or ']' after array element in JSON at position 7 (line 1 column 8)"
+1 1667973111 11 "Unterminated string in JSON at position 92 (line 10 column 12)"
+2 -1984512030 13 "[{\"18\":1e+21,\"\\\"1\":true,\"a\\n\":{\"😀\\nab\":null},\"1 \":\"\\ud83db\\u0001\\u0001\"},{\"3\":5e-324,\"{10\":{\"\\ude001\\\"\":\"\",\"日a b\":1e+308,\"a\\u001f\":null},\"\\ud83d\\ud83d\\u0001/\":null}]"
+3 -1258930712 6 "Unexpected token ',', ...\"[[{\"0日/\":,1,\"/\\u001\"... is not valid JSON"
+4 -451749839 9 "Expected ',' or ']' after array element in JSON at position 7 (line 1 column 8)"
+5 -666046619 11 "Unexpected end of JSON input"
+6 313844935 10 "Unexpected token ',', \"[,\n  {\n    \"... is not valid JSON"
+7 -1090620905 7 "Exponent part is missing a number in JSON at position 3 (line 1 column 4)"
+8 1384520639 9 "Expected ':' after property name in JSON at position 7 (line 1 column 8)"
+9 -1325274143 14 "Expected ':' after property name in JSON at position 23 (line 4 column 9)"
+10 844858805 12 "Expected ',' or '}' after property value in JSON at position 14 (line 1 column 15)"
+11 190568349 13 "Expected ',' or ']' after array element in JSON at position 58 (line 1 column 59)"
+# ok
