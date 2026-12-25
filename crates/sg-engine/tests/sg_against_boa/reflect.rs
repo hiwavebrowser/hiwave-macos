@@ -94,7 +94,6 @@ fn reflect_names_a_value_as_chrome_does() {
 const MUST_STOP: &[&str] = &[
     "print(Reflect.ownKeys(globalThis).length);",
     "try { Reflect.construct(() => {}, []); } catch (e) { print(e.message); }",
-    "class K {} try { Reflect.apply(new K(), null, []); } catch (e) { print(e.message); }",
     "print(typeof Reflect.get([], 'flat'));",
     "print(typeof Reflect.getOwnPropertyDescriptor(Array.prototype, 'flat'));",
     "print(Reflect.defineProperty(Array.prototype, 'flat', {value: 1}));",

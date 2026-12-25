@@ -233,6 +233,21 @@ fn a_message_names_a_value_as_chrome_does() {
     as_chrome("OBJECT_SHOWN", showing(OBJECT_SHOWN));
 }
 
+/// An object named after its constructor.
+const OBJECT_CLASS_NAMES: &[&str] = &[
+    // How a value is named in a message: no code of the program runs for it.
+    "var m = v => { try { Object.defineProperty({}, 'a', {get: v}); print('none'); } catch (e) { print(e.message); } }; class K {} class L extends K {} m(new K()); m(new L()); m(Object.create(K.prototype)); m(Object.create(new L())); function F() {} m(new F()); F.prototype = {}; m(new F()); m(Object.create(F.prototype)); m(new (class {})()); var An = function () {}; m(new An()); m(new (function () {})()); m(K.prototype); m(Object.prototype); m(Array.prototype); m(Math); m(Symbol.prototype); m(Object('str')); m(Object(5)); m(Object(-0)); m(Object(true)); m(Object(Symbol('b'))); m((function () { return arguments; })(1)); m([1, 2]); m([]);",
+    "var m = v => { try { Object.defineProperty({}, 'a', {get: v}); print('none'); } catch (e) { print(e.message); } }; var T = Symbol.toStringTag; m({[T]: 'Tag'}); m({[T]: 5}); m({get [T]() { print('ran'); return 'G'; }}); m({constructor: 5}); m({constructor: function Own() {}}); m({constructor: {name: 'obj'}}); m({get constructor() { print('ran'); }}); m({__proto__: {constructor: function Up() {}}}); m({__proto__: {constructor: function () {}}}); m({__proto__: null, constructor: function Nul() {}}); m({toString() { print('ran'); return 'ts'; }}); m({toString: null}); m({toString: Object.prototype.toString}); m({get toString() { print('ran'); }}); m({__proto__: {toString() { return 'x'; }}}); m({__proto__: null, toString: Object.prototype.toString}); m({__proto__: null, toString: Object.prototype.toString, constructor: function N2() {}}); m({__proto__: null, [T]: 'T'}); m({__proto__: null, get [T]() { print('ran'); }}); m({__proto__: []}); m({__proto__: {__proto__: null}}); m(Object.assign([1], {[T]: 'Lt'})); m(Object.assign([1], {[T]: 5})); m(Object.assign([1], {toString: Object.prototype.toString}));",
+    "var m = v => { try { Object.defineProperty({}, 'a', {get: v}); print('none'); } catch (e) { print(e.message); } }; class K { constructor() { this.constructor = 1; } } m(new K()); class N { static name = 'Other'; } m(new N()); class S { static name() {} } m(new S()); function R() {} Object.defineProperty(R, 'name', {value: 'Renamed'}); m(new R()); delete R.name; m(new R()); var k = 'dyn'; var o = {[k]: function () {}, [k + 1]: class {}, st: function () {}, sc: class {}, get acc() { return 1; }}; m(new o.dyn()); m(new o.dyn1()); m(new o.st()); m(new o.sc()); m({constructor: Object.getOwnPropertyDescriptor(o, 'acc').get}); m({constructor: Object.keys}); m({constructor: Function.prototype}); m({constructor: Array}); let l; l = class {}; m(new l()); (function (d = class {}) { m(new d()); })();",
+    // The same in other messages, of functions given with bind, and with the name taken from elsewhere.
+    "class K {} function F() {} t(() => Object.create({}, {a: {get: new F()}})); t(() => Object.setPrototypeOf(Object.freeze(new K()), {})); t(() => Reflect.apply(new K(), null, [])); t(() => Object.fromEntries([1, new K()])); t(() => Object.assign(Object.freeze(new K()), {a: 1})); t(() => 'a'.repeat(Object.assign(new K(), {valueOf: () => -1}))); var m = v => t(() => Object.defineProperty({}, 'a', {get: {constructor: v}})); m(function () {}.bind()); m(K.bind()); m(K.bind().bind()); m(Object.keys.bind()); m(Object.assign(F, {displayName: 'D'})); m((() => class {})()); m({'a b': function () {}}['a b']); m({[Symbol('s')]: function () {}}[Object.getOwnPropertySymbols({})[0]]); var o = {}; o.late = function () {}; m(o.late); m([function () {}][0]);",
+];
+
+#[test]
+fn a_message_names_a_constructor_as_chrome_does() {
+    as_chrome("OBJECT_CLASS_NAMES", showing(OBJECT_CLASS_NAMES));
+}
+
 /// Why an assignment or a definition was refused.
 const OBJECT_REFUSALS: &[&str] = &[
     // What Object.assign says when the target refuses.
@@ -286,15 +301,12 @@ fn object_group_by_answers_as_chrome_does() {
     as_chrome("OBJECT_GROUP_BY", showing(OBJECT_GROUP_BY));
 }
 
-/// What a message would have to say that the engine does not know: the name a function of the program was made
-/// with, and its source. The error is thrown, and the program stops when it reads the message.
+/// What a message would have to say that the engine does not know: a function's source, or the name a function under a
+/// number was made with. The error is thrown, and the program stops when it reads the message.
 const OBJECT_STOPS: &[&str] = &[
-    "class K {} try { Object.defineProperty({}, 'a', {get: new K()}); } catch (e) { print(e.message); }",
-    "function F() {} try { Object.create({}, {a: {get: new F()}}); } catch (e) { print(e.message); }",
-    "class K {} try { Object.setPrototypeOf(Object.freeze(new K()), {}); } catch (e) { print('' + e); }",
     "try { Object.setPrototypeOf(Object.freeze(function f() {}), {}); } catch (e) { print(e.message); }",
     "try { Object.assign(Object.freeze(function f() {}), {name: 1}); } catch (e) { print(e.message); }",
-    "try { Object.defineProperty({}, 'a', {get: {constructor: function () {}.bind()}}); } catch (e) { print(e.message); }",
+    "try { Object.create({constructor: {5: function () {}}[5]}, {a: 1}); } catch (e) { print(typeof e.message); } try { Object.defineProperty({}, 'a', {get: {constructor: {5: function () {}}[5]}}); } catch (e) { print(e.message); }",
     "try { Object.defineProperty({}, 'a', {get: globalThis}); } catch (e) { print(e.message); }",
     // A built-in that is not there yet is no accessor in Chrome.
     "print([].__lookupGetter__('flat'));",
