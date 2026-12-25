@@ -1,0 +1,71 @@
+==== sg-case 45750ef4deb6cf24
+TypeError: Cannot assign to read only property 'a' of object '#<Object>'
+TypeError: Cannot add property b, object is not extensible
+TypeError: Cannot set property g of #<Object> which has only a getter
+TypeError: Cannot add property Symbol(s), object is not extensible
+TypeError: Cannot add property 5, object is not extensible
+TypeError: Cannot assign to read only property 'a' of object '#<Object>'
+TypeError: Cannot set property g of #<Object> which has only a getter
+TypeError: Cannot assign to read only property '0' of object '[object Array]'
+TypeError: Cannot add property 1, object is not extensible
+TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+TypeError: Cannot add property q, object is not extensible
+TypeError: Cannot assign to read only property 'Symbol(ro)' of object '#<Object>'
+TypeError: Cannot set property Symbol(ro) of #<Object> which has only a getter
+TypeError: Cannot assign to read only property '0' of object '[object String]'
+TypeError: Cannot assign to read only property 'length' of object '[object String]'
+TypeError: Cannot assign to read only property '0' of object '[object String]'
+TypeError: Cannot add property z, object is not extensible
+TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+TypeError: Failed to set the 'length' property on 'Array': Cannot delete property '1' of [object Array]
+# ok
+==== sg-case 62c95252a7165990
+TypeError: Cannot delete property '2' of [object Array]
+[1, 2, 3]
+---
+TypeError: Cannot redefine property: length
+valueOf
+valueOf
+TypeError: Cannot delete property '0' of [object Array]
+[1]
+TypeError: Cannot redefine property: length
+# ok
+==== sg-case 43c0687fb6778555
+TypeError: string "str" is not a function
+TypeError: string "" is not a function
+TypeError: boolean true is not a function
+TypeError: boolean false is not a function
+TypeError: object null is not a function
+TypeError: number 0 is not a function
+TypeError: symbol is not a function
+TypeError: object is not a function
+TypeError: object is not a function
+TypeError: number 1.5 is not a function
+TypeError: number NaN is not a function
+# ok
+==== sg-case 8da926b1f7f5c831
+TypeError: Cannot assign to read only property 'ro' of object 'down'
+TypeError: Cannot set property g of up which has only a getter
+TypeError: x is not extensible
+TypeError: x is not extensible
+TypeError: x is not extensible
+# ok
+==== sg-case 0bc3b60e8a73fc5d
+TypeError: Cannot delete property '1' of [object Mine]
+TypeError: Failed to set the 'length' property on 'Array': Cannot delete property '1' of [object Mine]
+TypeError: Cannot delete property '1' of [object Array]
+TypeError: Failed to set the 'length' property on 'Array': Cannot delete property '1' of [object Array]
+TypeError: Cannot redefine property: length
+TypeError: Failed to set the 'length' property on 'Array': Cannot assign to read only property 'length' of object '[object Array]'
+# ok
+==== sg-case 83e12c8401b18af3
+Getter must be a function: [object Arguments]
+Getter must be a function: [object Arguments]
+Getter must be a function: [object Array]
+Getter must be a function: [object String]
+Getter must be a function: [object Number]
+Getter must be a function: [object Boolean]
+Getter must be a function: [object Symbol]
+Getter must be a function: [object Object]
+Getter must be a function: x
+# ok

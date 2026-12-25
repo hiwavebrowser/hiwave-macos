@@ -1,0 +1,87 @@
+==== sg-case 04af762e74db707f
+true
+1 ---
+false
+true
+false
+false
+true
+false
+RangeError: Invalid array length
+[false, [1, 2]]
+false
+# ok
+==== sg-case c8de01110d4f7b60
+TypeError: Property description must be an object: undefined
+TypeError: Property description must be an object: undefined
+TypeError: Property description must be an object: 5
+TypeError: Property description must be an object: null
+TypeError: Property description must be an object: s
+TypeError: Getter must be a function: 5
+TypeError: Setter must be a function: s
+TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+TypeError: Getter must be a function: 5
+TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+enumerable,configurable,value,writable,get,set
+# ok
+==== sg-case ae4fb843ae3a769e
+{value: 1, writable: true, enumerable: true, configurable: true}
+['get', 'set', 'enumerable', 'configurable']
+{value: 3, writable: false, enumerable: false, configurable: false}
+undefined
+{value: 1, writable: true, enumerable: false, configurable: false}
+{value: 'b', writable: false, enumerable: true, configurable: false}
+undefined
+{value: 'b', writable: false, enumerable: true, configurable: false}
+undefined
+# ok
+==== sg-case 53f3139b95b3a915
+[true, true, true, false, true, false, true, true, false]
+[true, true, true, 1, false, 1]
+[true, false, false, true, false, true]
+# ok
+==== sg-case 50bfc83df4793645
+['0', '1', '5', '4294967294', 'z', 'a', '-1', '4294967295', 'hid', Symbol(s), Symbol(w)]
+['0', '1', '5', '4294967294', 'a', '-1', '4294967295', 'hid', 'z', Symbol(w), Symbol(s)]
+['0', '2', 'length']
+['0', '1', 'length']
+['length', 'name', 'prototype']
+['length', 'name']
+['3', 'length', 'name', 'prototype', 'm', Symbol(s)]
+['constructor', 'q']
+['q']
+['stack', 'message', 'cause']
+[]
+['0', 'length', 'callee', Symbol(Symbol.iterator)]
+['0', 'length', 'callee', Symbol(Symbol.iterator)]
+'k' wec 1 w--
+# ok
+==== sg-case a77aa5f9b6736863
+[true, true, null, true]
+[true, null, true, false, false, false, true, false, true]
+TypeError: Object prototype may only be an Object or null: undefined
+TypeError: Object prototype may only be an Object or null: undefined
+TypeError: Object prototype may only be an Object or null: 5
+TypeError: Object prototype may only be an Object or null: s
+TypeError: Reflect.setPrototypeOf called on non-object
+TypeError: Object prototype may only be an Object or null: 5
+# ok
+==== sg-case d80ac2d73064fe49
+[true, true, false, true]
+false
+true
+# ok
+==== sg-case 00318ae73a5bf1dd
+true true true true
+true true true true
+true true true true
+true true true true
+true true true true
+[false, true, 1]
+TypeError: Reflect.isExtensible called on non-object
+TypeError: Reflect.getPrototypeOf called on non-object
+TypeError: Reflect.preventExtensions called on non-object
+TypeError: Reflect.getOwnPropertyDescriptor called on non-object
+false
+false
+# ok

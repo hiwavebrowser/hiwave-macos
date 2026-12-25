@@ -1,0 +1,62 @@
+==== sg-case dd636251094e5dcf
+'Error'
+'N'
+'Error: M'
+'N: M'
+'M'
+''
+'N'
+'Error'
+'null: null'
+'5: obj'
+'Error'
+'fn'
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Method Error.prototype.toString called on incompatible receiver undefined
+TypeError: Method Error.prototype.toString called on incompatible receiver null
+TypeError: Method Error.prototype.toString called on incompatible receiver 5
+TypeError: Method Error.prototype.toString called on incompatible receiver s
+TypeError: Method Error.prototype.toString called on incompatible receiver Symbol(q)
+TypeError: Method Error.prototype.toString called on incompatible receiver true
+# ok
+==== sg-case fe60bc1f1129a09c
+'n: m'
+name,name text,message
+Own: m
+TypeError: m
+Error: m Error
+Error: from proto Error
+Error: from proto true from proto
+Base: from proto Base: b
+Error: b Error
+Error: dflt
+undefined
+RangeError: up false 0
+# ok
+==== sg-case d18dd64ab22d8425
+Error 1 'Error' --c 1 --c --- 'Error' w-c '' w-c fn Error w-c
+length,name,prototype,captureStackTrace,isError,stackTraceLimit constructor,name,message,toString  [object Object] false
+TypeError 1 'TypeError' --c 1 --c --- 'TypeError' w-c '' w-c fn TypeError w-c
+length,name,prototype constructor,name,message Error [object Object] false
+RangeError 1 'RangeError' --c 1 --c --- 'RangeError' w-c '' w-c fn RangeError w-c
+length,name,prototype constructor,name,message Error [object Object] false
+SyntaxError 1 'SyntaxError' --c 1 --c --- 'SyntaxError' w-c '' w-c fn SyntaxError w-c
+length,name,prototype constructor,name,message Error [object Object] false
+ReferenceError 1 'ReferenceError' --c 1 --c --- 'ReferenceError' w-c '' w-c fn ReferenceError w-c
+length,name,prototype constructor,name,message Error [object Object] false
+EvalError 1 'EvalError' --c 1 --c --- 'EvalError' w-c '' w-c fn EvalError w-c
+length,name,prototype constructor,name,message Error [object Object] false
+URIError 1 'URIError' --c 1 --c --- 'URIError' w-c '' w-c fn URIError w-c
+length,name,prototype constructor,name,message Error [object Object] false
+fn toString w-c 0 fn isError w-c 1 true
+# ok
+==== sg-case e3fdbe1f8689f902
+false
+false
+false
+true
+true
+true true true [object Error]
+TypeError
+# ok

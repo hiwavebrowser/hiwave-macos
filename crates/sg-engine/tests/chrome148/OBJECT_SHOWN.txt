@@ -1,0 +1,100 @@
+==== sg-case 8d0ba63c8b865146
+Getter must be a function: #<Object>
+Getter must be a function: [object Array]
+Getter must be a function: #<Object>
+Getter must be a function: [object Symbol]
+Getter must be a function: [object String]
+Getter must be a function: [object Number]
+Getter must be a function: [object Number]
+Getter must be a function: [object Boolean]
+Getter must be a function: [object Symbol]
+Getter must be a function: #<Object>
+Getter must be a function: [object Array]
+Getter must be a function: [object Array]
+# ok
+==== sg-case f9eb483c8467d5a2
+Getter must be a function: NaN
+Getter must be a function: 1e+21
+Getter must be a function: 0
+Getter must be a function: 0
+Getter must be a function: 1.5
+Getter must be a function: -7
+Getter must be a function: 1e-7
+Getter must be a function: Infinity
+Getter must be a function: true
+Getter must be a function: false
+Getter must be a function: null
+Getter must be a function: 
+Getter must be a function: text
+Getter must be a function: Symbol(d)
+Getter must be a function: Symbol()
+Getter must be a function: Symbol(Symbol.iterator)
+# ok
+==== sg-case 37f42d76f3328e15
+Getter must be a function: #<Object>
+Getter must be a function: #<Object>
+Getter must be a function: #<Object>
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: #<Object>
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: #<Boolean>
+Getter must be a function: [object T]
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Lt]
+Getter must be a function: [object Array]
+Getter must be a function: #<Array>
+# ok
+==== sg-case 97d40cc729e8adbf
+Getter must be a function: [object Object]
+Getter must be a function: #<keys>
+Getter must be a function: [object Object]
+Getter must be a function: #<Array>
+Getter must be a function: #<get __proto__>
+Getter must be a function: #<values>
+none
+none
+none
+Getter must be a function: #<Object>
+Getter must be a function: #<Object>
+# ok
+==== sg-case 152fda513bd12906
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Array]
+Getter must be a function: Error: e
+Getter must be a function: [object Array]
+Getter must be a function: [object All]
+Getter must be a function: [object All]
+# ok
+==== sg-case 2a306e3dd0c3c022
+Getter must be a function: Error: hm
+Getter must be a function: TypeError: tm
+Getter must be a function: Error
+Getter must be a function: TypeError
+Getter must be a function: Error
+Getter must be a function: a
+Getter must be a function: Error
+Getter must be a function: a
+Getter must be a function: Q
+Getter must be a function: a
+Getter must be a function: Error: z
+Getter must be a function: Error: p
+Getter must be a function: Error: mine
+Getter must be a function: np
+Getter must be a function: a
+Getter must be a function: 
+Getter must be a function: N: M
+Getter must be a function: Error
+Getter must be a function: #<Object>
+# ok

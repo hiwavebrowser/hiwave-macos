@@ -13,6 +13,8 @@ const NOT_BUILT: &[&str] = &[
     "print(typeof [].flatMap);",
     "print('keys' in [] && typeof [].keys);",
     "print(Object.fromEntries([['a', 1]]).a);",
+    "print(typeof Object.groupBy);",
+    "print(typeof AggregateError);",
     "print(Array.from('ab').length);",
     "print('sumPrecise' in Math && typeof Math.sumPrecise);",
     "print(typeof Object.getOwnPropertyDescriptors(Array.prototype).flat.value);",
@@ -29,8 +31,6 @@ const NOT_BUILT: &[&str] = &[
     "try { print((function () { return arguments.length; }).apply(null, new Array(70000))); } catch (e) { print(e.name); }",
     "function sloppy() {} try { print(sloppy.caller); } catch (e) { print('threw'); }",
     "function strict() { 'use strict'; } try { strict.arguments = 1; print('assigned'); } catch (e) { print('threw'); }",
-    "print(typeof Error.captureStackTrace);",
-    "print(Error.stackTraceLimit);",
     "function f() { 'use strict'; return arguments; } var a = f(1); try { a.callee = 1; print('assigned'); } catch (e) { print('threw'); }",
     "var a = [1]; a.constructor = {}; a.constructor[Symbol.species] = function () { return {length: 0}; }; print(a.map(function (x) { return x; }).length);",
     // An arguments object's `Symbol.iterator` is a function with the right name that cannot be called yet.

@@ -1,0 +1,118 @@
+==== sg-case 2d2324c96b874694
+1
+1
+true
+true
+true
+undefined
+undefined
+'und'
+2
+2
+'b'
+2
+7
+undefined
+thrown 'g'
+undefined
+'mine'
+'yours'
+1
+# ok
+==== sg-case 12108ed763a93e9d
+true
+true
+true
+{a: 2, b: 3, c: undefined}
+false
+false
+true
+false
+false
+set 2 false
+true
+thrown 's'
+true
+false
+false
+up 2
+true
+true
+# ok
+==== sg-case 875c749cddd28d6d
+true
+1 2 wec
+true
+false 3 wec
+setter true 4
+true
+false
+true
+5 w--
+false
+1 --c
+false
+function
+false
+false
+false
+# ok
+==== sg-case bc4a7b753245d605
+false
+false
+false
+false
+number 5
+true
+undefined
+true
+true
+{x: 2}
+1
+# ok
+==== sg-case af47bd9d4fbe3215
+true
+[1]
+true
+[1, -, -, 'd']
+RangeError
+false
+false
+false
+[true, 6]
+[true, [1]]
+[true, {length: 9}]
+[true, {0: 9}]
+false
+false
+true
+false
+[false, false, [1, 2]]
+# ok
+==== sg-case 277e364f7257a432
+true
+n n
+true
+via via
+true
+via via r
+true
+d
+d false d
+true
+false 3
+# ok
+==== sg-case 09b9ee9162ab29d7
+setter b 1
+true
+1
+true
+5
+5
+true
+2
+true
+undefined
+[false, 'fn', true, 5]
+TypeError
+# ok
