@@ -405,6 +405,7 @@ impl Engine {
                 Cmd::FillPolygon { .. } => "fill_polygon",
                 Cmd::FillQuads { .. } => "fill_quads",
                 Cmd::GradientPolygon { .. } => "gradient_polygon",
+                Cmd::FillPath { .. } => "fill_path",
                 Cmd::StrokePolygon { .. } => "stroke_polygon",
                 _ => "unknown",
             }

@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -27,7 +28,9 @@ from pathlib import Path
 import flaky
 import numeq
 import parse
+import paths
 import rulings
+import smoke
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capture_settle  # noqa: E402
@@ -58,7 +61,12 @@ SUITES = [  # name, cargo args, timeout s
     # TEST-CADENCE (2026-12-17): the app crate once
     # (docs/diagnostics/2026-12-17/TEST-HARNESS-REVIEW.md).
     ("app1", "test -p hiwave-app --features rustkit", 1800),
+    # The integration tests of the crates that run `--lib` above; their macos_* ones open a window: the real-window stage.
+    ("engineit", "test -p rustkit-engine --features headless --test indexeddb_profile --test site_storage_restart", 1800),
+    ("imageit", "test -p rustkit-image --test webp_reaches_the_engine", 1800),
 ]
+# Every other crate of the workspace, a new one too (36 crates ran in no gate until 2026-12-24).
+SUITES.append(("rest", "test --workspace" + "".join(" --exclude " + c for c in sorted({a.split()[2] for _, a, _ in SUITES})), 5400))
 FLOOR_LOGS = {"engine": ("headless", "r1"), "bindings": ("bindings",), "layout": ("layout",), "js": ("js",), "net": ("net",)}
 
 
@@ -317,16 +325,29 @@ def stage_members(ctx) -> bool:
 def suite(name, args, secs):
     def run(ctx) -> bool:
         flaky.clear(ctx, name)
-        rc = ctx.cargo(name, args, timeout_s=secs)
+        cmd, _, rest = args.partition(" -- ")
+        if flaky.on_tip(ctx):   # every test program runs, or a rerun could make a suite green whose later ones never did
+            cmd += " --no-fail-fast"
+        before = load1()
+        rc = ctx.cargo(name, cmd + (" -- " + rest if rest else ""), timeout_s=secs)
+        load = "%.0f at the start, %.0f at the end" % (before, load1())
         text = ctx.logtext(name)
         ctx.note("%s: rc %d passed %d failed %s" % (name, rc, parse.passed(text), parse.failed_tests(text)[:10] or "none"))
-        return rc == 0 or flaky.rerun(ctx, name, args)
+        if rc == 0 and flaky.on_tip(ctx) and not flaky.count_passed(ctx, name):
+            ctx.log("RED %s: NO TESTS ran" % name)
+            return False
+        ok = rc == 0 or flaky.rerun(ctx, name, args, at_load=load)
+        empty = parse.empty_files(text) if flaky.on_tip(ctx) else []
+        if ok and empty:   # its neighbours' tests would make the suite green
+            ctx.log("RED %s: no test in %s (a feature or platform it needs is off?)" % (name, ", ".join(empty)))
+            return False
+        return ok
     return run
 
 
 def stage_scripts(ctx) -> bool:
     ok = True
-    for name, argv in (("pscripts", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "scripts/tests"]),
+    for name, argv in (("pscripts", [sys.executable, str(Path(__file__).with_name("script_tests.py")), "scripts/tests"]),   # its files side by side
                        ("stresspy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/stress/tests"]),
                        ("sitepy", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/site_ab/tests"])):
         rc = ctx.sh(name, argv, timeout_s=1800)
@@ -380,6 +401,16 @@ def offload_count(ctx, key: str):
     return None
 
 
+def count_line(ctx, what: str, n: int, floor: str, want: int, logs) -> bool:
+    """One suite's count against its floor. A suite that failed is not counted: its number says nothing about lost tests."""
+    failed = [l for l in logs if flaky.suite_failed(ctx, l)]
+    if failed:
+        ctx.note("count %s: NOT COUNTED, %s failed (floor %s)" % (what, " and ".join(failed), floor))
+        return False
+    ctx.note("count %s: %d (floor %s)%s" % (what, n, floor, "" if n >= want else "  <-- BELOW THE FLOOR"))
+    return n >= want
+
+
 def stage_counts(ctx) -> bool:
     ok = True
     floors = dict(ctx.batch.floors)
@@ -391,20 +422,19 @@ def stage_counts(ctx) -> bool:
         n = sum(flaky.count_passed(ctx, l) for l in ("headless", "r1"))
         el, em = floors.pop("engine_linux", 0), floors.pop("engine_mac", 0)
         want, what = (floors.pop("engine"), "engine") if "engine" in floors else (el + em, "engine_linux + engine_mac")
-        ctx.note("count engine (fallback, full Mac suites): %d (floor %s = %d)%s"
-                 % (n, what, want, "" if n >= want else "  <-- BELOW THE FLOOR"))
-        ok = ok and n >= want
+        ok = count_line(ctx, "engine (fallback, full Mac suites)", n, "%s = %d" % (what, want), want, ("headless", "r1")) and ok
     elif offload and "engine" in floors:
         ctx.note("count engine: the Linux verdict was used; the full-Mac `engine` floor %d is not checked" % floors.pop("engine"))
     for key, floor in floors.items():
+        logs = ()
         if key == "scripts":  # pytest scripts/tests, not a cargo suite
             n = parse.pytest_summary(ctx.logtext("pscripts"))[0]
         elif key in ("engine_linux", "engine_mac"):
             n = offload_count(ctx, key)
         else:
-            n = sum(flaky.count_passed(ctx, l) for l in FLOOR_LOGS.get(key, (key,)))
-        ctx.note("count %s: %d (floor %d)%s" % (key, n, floor, "" if n >= floor else "  <-- BELOW THE FLOOR"))
-        ok = ok and n >= floor
+            logs = FLOOR_LOGS.get(key, (key,))
+            n = sum(flaky.count_passed(ctx, l) for l in logs)
+        ok = count_line(ctx, key, n, str(floor), floor, logs) and ok
     return ok
 
 
@@ -1002,9 +1032,55 @@ def rw_driver() -> str:
     return d if d else "tools/real_window/driver.py"
 
 
-def rw_pass(ctx, k: int) -> str:
+def build_window_tests(ctx) -> tuple[list, list[str]]:
+    """The macos_* tests of rustkit-engine and rustkit-viewhost (each opens a window of its own), built before the wait for the
+    real window. ([(log name, cargo args, test names)], what is wrong)."""
+    runs, bad = [], []
+    for crate, args, names in paths.window_tests(ctx.wt):
+        name = "windowtests-" + crate
+        if not names:
+            bad.append("crates/%s has none any more" % crate)
+        elif ctx.cargo("build-" + name, args + " --no-run"):
+            bad.append("%s's do not build" % crate)
+        else:
+            runs.append((name, args, names))
+    return runs, bad
+
+
+def run_window_tests(ctx, runs: list) -> list[str]:
+    """What is wrong with them. The caller holds the real window, so there is a display: a test that skips itself is a red."""
+    bad = []
+    for name, args, names in runs:
+        # not nice'd like the suites: they wait for the window server with time limits of their own
+        rc = ctx.sh(name, [ctx.store.cargo, *shlex.split(args), "--no-fail-fast"], timeout_s=900,
+                    env={"CARGO_TARGET_DIR": str(ctx.target)}, wait=False)   # wait: it would wait for the lock this pass holds
+        text = ctx.logtext(name)
+        faults = parse.window_test_faults(text, names)
+        if rc:
+            faults.append("%s: rc %d, failed: %s" % (name, rc, ", ".join(sorted(set(re.findall(r"`-p \S+ --test (\S+?)`", text)))) or "see its log"))
+        ctx.note("%s: rc %d, %d tests, wrong: %s" % (name, rc, len(names), "; ".join(faults) or "none"))
+        bad += faults
+    return bad
+
+
+COVER_WAIT_S = 120   # short: a tip run keeps every lane closed while it waits
+
+
+def not_judged(wait_s: float = 0) -> str:
+    """Why the real window can judge nothing now, or "": another program's window that nobody here may click away covers the
+    test area. Neither a pass nor a red of ours."""
+    until = time.time() + wait_s
+    while who := smoke.covered(smoke.screen_windows()):
+        if time.time() >= until:
+            return "window part not judged: a system window covers the test area (%s); not touched" % who
+        time.sleep(15)
+    return ""
+
+
+def rw_pass(ctx, k: int, first=None) -> str:
     """One real-window pass. Returns "ok", "red: ..." or "held: ...". Never wakes the display, never
-    clicks, never dismisses a dialog; holds instead."""
+    clicks, never dismisses a dialog; holds instead. first(): what else needs the window, run before the driver; it
+    returns why nothing can be judged, or ""."""
     b, lock = ctx.batch, ctx.store.lock
     while True:
         ctx.wait_lock("rw%d" % k)
@@ -1023,12 +1099,20 @@ def rw_pass(ctx, k: int) -> str:
         return "held: hwdrive-pre preflight gave no JSON"
     if pfj.get("display_asleep") is not False or pfj.get("screen_locked") is not False:
         return "held: display asleep or screen locked (%s); not started, not woken" % pf.strip()
+    if why := not_judged(COVER_WAIT_S):
+        return "held: " + why
     try:
         lock.mkdir()
     except FileExistsError:
-        return rw_pass(ctx, k)
+        return rw_pass(ctx, k, first)
     out = ctx.dir / ("rw%d" % k)
     try:
+        if first and (why := first()):
+            return "held: " + why
+        if first and hid_idle_s() < b.hid_idle_s:   # somebody came while they ran; the driver's own guard asks for 30 s only
+            ctx.wait_hid("rw%d, after the window tests" % k, 600)
+            if hid_idle_s() < b.hid_idle_s:
+                return "held: the machine was in use after the window tests"
         driver = rw_driver()
         ctx.log("START rw%d idle=%ds load %.2f preflight awake/unlocked driver %s" % (k, hid_idle_s(), load1(), driver))
         with open(ctx.dir / "logs" / ("rw%d.log" % k), "w") as f:
@@ -1174,12 +1258,30 @@ def stage_realwindow(ctx) -> bool:
     else:
         os.environ.pop("HIWAVE_RW_CHECKS", None)
         passes = ctx.batch.rw_passes
+    bad, first = [], None
+    if any(getattr(m, "tip", False) for m in ctx.batch.members):   # a PR's check runs them when it touches their crate
+        runs, bad = build_window_tests(ctx)
+
+        def first() -> str:
+            faults = run_window_tests(ctx, runs)
+            why = not_judged() if faults else ""   # one came up while they ran
+            if why:
+                return why + "; seen before that: " + "; ".join(faults)
+            bad.extend(faults)
+            return ""
+    ok = True
     for k in range(1, passes + 1):
-        r = rw_pass(ctx, k)
+        r = rw_pass(ctx, k, first) if first else rw_pass(ctx, k)
+        first = None
+        if r.startswith("red") and (why := not_judged()):   # one came up during the pass: what it saw is said, not judged
+            r = "held: %s; seen before that: %s" % (why, r)
         if r != "ok":
             ctx.log(("HELD rw%d: " if r.startswith("held") else "RED rw%d: ") % k + r)
-            return False
-    return True
+            ok = False
+            break
+    if bad:
+        ctx.log("RED window tests: " + "; ".join(bad))
+    return ok and not bad
 
 
 # ------------------------------------------------------------------ the list
@@ -1187,6 +1289,7 @@ def stage_realwindow(ctx) -> bool:
 # Caught nothing from 2026-11-20 to 12-17 (docs/CHECKS.md): only on develop's tip, at night (tip.py), or when a batch
 # asks with `nightly_checks = true` (a large layout or paint change).
 NIGHTLY_ONLY = ("campaign", "board")
+TIP_ONLY = ("rest", "engineit", "imageit")   # a batch's own full checks run every crate it touches
 
 
 def stages(batch) -> list[tuple[str, str, object]]:
@@ -1209,7 +1312,8 @@ def stages(batch) -> list[tuple[str, str, object]]:
         out += rest
     out += [("realwindow", "full", stage_realwindow)]
     tiers = ("light",) if batch.tier == "light" else ("light", "full")
-    off = set(batch.stages_skip) | (set() if any(getattr(m, "tip", False) for m in batch.members) or batch.nightly_checks else set(NIGHTLY_ONLY))
+    tip = any(getattr(m, "tip", False) for m in batch.members)
+    off = set(batch.stages_skip) | set(() if tip or batch.nightly_checks else NIGHTLY_ONLY) | set(() if tip else TIP_ONLY)
     return [s for s in out if s[1] in tiers and s[0] not in off]
 
 

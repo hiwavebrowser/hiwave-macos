@@ -79,6 +79,14 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         IpcMessage::OpenCommandPalette => handle_open_command_palette(state),
         IpcMessage::CloseCommandPalette => handle_close_command_palette(state),
 
+        IpcMessage::DeleteCrashReports => {
+            let Ok(s) = state.lock() else { return IpcResponse::error("Failed to lock state") };
+            match hiwave_crash::Reports::open(&crate::crash_reports::dir(&s.config.data_dir)).delete_all() {
+                Ok(()) => IpcResponse::success(serde_json::json!({ "deleted": true })),
+                Err(e) => IpcResponse::error(format!("Failed to delete crash reports: {e}")),
+            }
+        }
+
         // Shield commands
         IpcMessage::GetShieldStats => handle_get_shield_stats(state),
         IpcMessage::ToggleShield { enabled } => handle_toggle_shield(state, enabled),
@@ -583,7 +591,7 @@ fn handle_rename_workspace(state: &Arc<Mutex<AppState>>, id: &str, new_name: &st
         .rename_workspace(workspace_id, new_name.to_string())
     {
         Ok(_) => {
-            info!("Renamed workspace {:?} to '{}'", workspace_id, new_name);
+            info!("Renamed workspace {:?}", workspace_id);
 
             // Migrate shelf items to new workspace name
             if let Some(old) = old_name {
@@ -1045,7 +1053,7 @@ fn handle_block_and_close(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
     // Close the tab
     match state.close_tab(tab_id) {
         Ok(_) => {
-            info!("Blocked domain {} and closed tab {:?}", domain, tab_id);
+            info!("Blocked a domain and closed tab {:?}", tab_id);
             if let Err(e) = state.save_workspace_state() {
                 warn!("Failed to persist workspace state: {}", e);
             }
@@ -1073,7 +1081,7 @@ fn handle_unblock_domain(state: &Arc<Mutex<AppState>>, domain: &str) -> IpcRespo
     match state.unblock_domain(domain) {
         Ok(removed) => {
             if removed {
-                info!("Unblocked domain: {}", domain);
+                info!("Unblocked a domain");
                 IpcResponse::success(serde_json::json!({ "unblocked": true, "domain": domain }))
             } else {
                 IpcResponse::success(
@@ -2250,5 +2258,53 @@ mod shield_site_exception_tests {
             assert!(matches!(send(&state, &body), IpcResponse::Error { .. }), "{site:?} accepted");
         }
         assert!(state.lock().unwrap().user_settings.shield_site_exceptions.is_empty());
+    }
+}
+
+/// What a person typed stays out of the log lines of the commands that carry it.
+#[cfg(test)]
+mod typed_text_is_not_logged_tests {
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_workspace_name_and_a_blocked_host_are_not_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::state::AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            download_dir: dir.path().join("downloads"),
+            ..Default::default()
+        };
+        let state = Arc::new(Mutex::new(AppState::new(config).unwrap()));
+        let id = state.lock().unwrap().shell.create_workspace("Quokka".to_string()).0;
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt().with_writer(move || writer.clone()).finish();
+        tracing::subscriber::with_default(subscriber, || {
+            state.lock().unwrap().block_domain("numbat".to_string()).unwrap();
+            for body in [
+                serde_json::json!({ "cmd": "rename_workspace", "id": id.to_string(), "name": "Wombat plan" }),
+                serde_json::json!({ "cmd": "unblock_domain", "domain": "numbat" }),
+            ] {
+                let response = handle_message(&state, serde_json::from_value(body).unwrap());
+                assert!(matches!(response, IpcResponse::Success { .. }), "{response:?}");
+            }
+        });
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("Renamed workspace") && log.contains("Unblocked"), "{log}");
+        let named: Vec<&str> = log.lines().filter(|l| ["Quokka", "Wombat", "numbat"].iter().any(|w| l.contains(w))).collect();
+        assert!(named.is_empty(), "{named:#?}");
     }
 }

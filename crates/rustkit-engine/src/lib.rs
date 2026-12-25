@@ -81,13 +81,13 @@ pub(crate) fn test_compositor() -> Result<Compositor, rustkit_compositor::Compos
 /// itself, so a test must not keep a GPU engine alive on its own thread while
 /// waiting for such a helper; that would wait on itself.
 ///
-/// Waiting is bounded per holder: when one test has held the guard for
-/// [`test_gpu::MAX_WAIT`] the waiter panics and names it, so a test that
-/// hangs while holding the GPU fails the tests queued behind it loudly
-/// instead of stalling the binary silently. The limit used to be on the
-/// waiter's whole time in the queue: in a full run on a loaded machine the
-/// queue of GPU tests is longer than that, and tests failed naming whichever
-/// test happened to hold the GPU at the time.
+/// The limit is on the holder: a test that has held the guard for
+/// [`test_gpu::HOLD_LIMIT`] is taken to be hung, and the test run ends with
+/// its name, red, instead of stalling the binary silently. A waiter has no
+/// limit of its own. It used to have one (120 s), and on a loaded machine one
+/// slow test that then passed (181 s) failed the 17 queued behind it; before
+/// that the limit was on the waiter's whole time in the queue, and tests
+/// failed naming whichever test happened to hold the GPU at the time.
 #[cfg(test)]
 #[path = "tests/test_gpu.rs"]
 pub(crate) mod test_gpu;
@@ -112,6 +112,7 @@ mod inspector_glue;
 mod svg_computed;
 mod media;
 mod console_log;
+mod blob_images;
 pub mod console_file;
 mod relayout_cause;
 mod selection;
@@ -121,6 +122,9 @@ pub use text_input::{TextInputCaret, TextInputState};
 #[cfg(test)]
 #[path = "tests/selection_tests.rs"]
 mod selection_tests;
+#[cfg(test)]
+#[path = "tests/avif_image_tests.rs"]
+mod avif_image_tests;
 #[cfg(test)]
 #[path = "tests/background_longhand_order_tests.rs"]
 mod background_longhand_order_tests;
@@ -305,6 +309,9 @@ mod dialogs_tests;
 #[path = "tests/nav_initiator_metadata_tests.rs"]
 mod nav_initiator_metadata_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/negative_calc_tests.rs"]
+mod negative_calc_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/nested_body_tests.rs"]
 mod nested_body_tests;
 mod inspector_page;
@@ -336,6 +343,7 @@ use presenter::Presenter;
 use relayout_cause::{time_stage, PendingCauses, Stage};
 mod shadow_tree;
 mod canvas_paint;
+mod page_images;
 #[cfg(test)]
 #[path = "tests/canvas_frame_cost_tests.rs"]
 mod canvas_frame_cost_tests;
@@ -351,6 +359,9 @@ mod module_prefetch;
 mod layout_ctx;
 mod svg_prepass;
 #[cfg(test)]
+#[path = "tests/test_server.rs"]
+mod test_server;
+#[cfg(test)]
 #[path = "tests/script_net_tests.rs"]
 mod script_net_tests;
 #[cfg(test)]
@@ -359,6 +370,9 @@ mod script_net_t7_tests;
 #[cfg(test)]
 #[path = "tests/script_net_body_size_tests.rs"]
 mod script_net_body_size_tests;
+#[cfg(test)]
+#[path = "tests/frame_size_tests.rs"]
+mod frame_size_tests;
 #[cfg(test)]
 #[path = "tests/frame_window_tests.rs"]
 mod frame_window_tests;
@@ -392,6 +406,9 @@ mod focus_shown_tests;
 #[path = "tests/frame_canvas_tests.rs"]
 mod frame_canvas_tests;
 #[cfg(test)]
+#[path = "tests/page_images_tests.rs"]
+mod page_images_tests;
+#[cfg(test)]
 #[path = "tests/frame_stage_timer_tests.rs"]
 mod frame_stage_timer_tests;
 #[cfg(test)]
@@ -416,6 +433,15 @@ mod console_file_tests;
 #[path = "tests/inspector_network_tests.rs"]
 mod inspector_network_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/blob_loader_tests.rs"]
+mod blob_loader_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/blob_image_tests.rs"]
+mod blob_image_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/picture_blob_tests.rs"]
+mod picture_blob_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_crossorigin_mode_tests.rs"]
 mod script_crossorigin_mode_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -434,6 +460,8 @@ mod data_attr_write_tests;
 #[path = "tests/decode_pool_tests.rs"]
 mod decode_pool_tests;
 mod nav_cancel;
+mod page_health;
+pub use page_health::PageFailure;
 pub use nav_cancel::NavCanceller;
 use nav_cancel::{load_phase, LoadInProgress, NavWatch};
 #[cfg(all(test, feature = "headless"))]
@@ -568,6 +596,9 @@ mod link_hit_grid_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/inline_hit_cost_tests.rs"]
 mod inline_hit_cost_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_out_of_flow_tests.rs"]
+mod inline_out_of_flow_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/logical_size_tests.rs"]
 mod logical_size_tests;
@@ -919,6 +950,9 @@ pub(crate) mod image_source;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/image_source_engine_tests.rs"]
 mod image_source_engine_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/picture_dimensions_tests.rs"]
+mod picture_dimensions_tests;
 #[cfg(test)]
 #[path = "tests/computed_read_tests.rs"]
 mod computed_read_tests;
@@ -1135,6 +1169,9 @@ mod svg_custom_props_memo_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/svg_gradient_fill_tests.rs"]
 mod svg_gradient_fill_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/svg_edges_tests.rs"]
+mod svg_edges_tests;
 #[cfg(test)]
 #[path = "tests/block_in_inline_tests.rs"]
 mod block_in_inline_tests;
@@ -1147,6 +1184,9 @@ mod css_transitions_svg_paint_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_box_tests.rs"]
 mod media_box_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/flex_video_tests.rs"]
+mod flex_video_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_controls_tests.rs"]
 mod media_controls_tests;
@@ -1285,6 +1325,7 @@ use selector_index::*;
 mod rule_index;
 mod style_cascade;
 mod style_apply;
+mod css_wide;
 mod style_share;
 use style_share::*;
 mod restyle_plan;
@@ -1403,6 +1444,9 @@ mod clock_chain_live_tests;
 #[path = "tests/inserted_script_live_tests.rs"]
 mod inserted_script_live_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/script_filter_tests.rs"]
+mod script_filter_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/vm_interrupt_tests.rs"]
 mod vm_interrupt_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1450,6 +1494,9 @@ mod post_form_referrer_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/post_navigation_tests.rs"]
 mod post_navigation_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/as_the_app_tests.rs"]
+mod as_the_app_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/post_onload_requests_tests.rs"]
 mod post_onload_requests_tests;
@@ -1522,6 +1569,9 @@ mod form_setter_calls_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/document_title_tests.rs"]
 mod document_title_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/intl_default_locale_tests.rs"]
+mod intl_default_locale_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/template_in_head_tests.rs"]
 mod template_in_head_tests;
@@ -1635,6 +1685,21 @@ mod border_shorthand_no_style_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/float_percent_height_tests.rs"]
 mod float_percent_height_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/absolute_last_pass_tests.rs"]
+mod absolute_last_pass_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/relative_inline_absolute_tests.rs"]
+mod relative_inline_absolute_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/nested_absolute_work_tests.rs"]
+mod nested_absolute_work_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_containing_width_tests.rs"]
+mod abspos_containing_width_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/abspos_controls_tests.rs"]
+mod abspos_controls_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/abspos_static_block_cb_tests.rs"]
 mod abspos_static_block_cb_tests;
@@ -1956,13 +2021,13 @@ pub enum EngineEvent {
     FrameCommitted(FrameCommit),
 }
 
-/// The `Accept` of an image request: Chrome's image header without
-/// `image/avif`, which rustkit-codecs cannot decode. Without a header of
-/// its own an image request carried the transport's navigation default,
-/// which lists AVIF, and the image CDNs answered with it (44 `<img>`s on
-/// microsoft, shopify and walmart failed as "Unknown image format").
-/// Add `image/avif` back when a decoder lands.
-const IMAGE_ACCEPT: &str = rustkit_net::fetch_metadata::IMAGE_ACCEPT;
+// The `Accept` of an image request: Chrome's image header, with
+// `image/avif` only where rustkit-codecs decodes it (macOS 13 on). Without a
+// header of its own an image request carried the transport's navigation
+// default, which lists AVIF, and before the decoder the image CDNs'
+// answers failed (44 `<img>`s on microsoft, shopify and walmart failed as
+// "Unknown image format").
+use rustkit_net::fetch_metadata::image_accept;
 
 /// Frame spares built in this process and the time spent building them
 /// (`Engine::refill_spare`), logged at INFO on each build for the stress
@@ -1978,6 +2043,10 @@ static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 struct SubresourceReferrer {
     url: Option<Url>,
     policy: ReferrerPolicy,
+    /// The top-level page's site ([`Request::cache_site`]).
+    site: Option<String>,
+    /// What is behind the `blob:` URL this load is of ([`Engine::blob_of`]).
+    blob: Option<(bytes::Bytes, String)>,
     /// The document whose security the requests are held to: this one, or the https one above it.
     document: Option<Url>,
     /// The images asked for were picked from a `srcset` or a `<picture>`.
@@ -1992,11 +2061,13 @@ impl SubresourceReferrer {
             .referrer_policy(self.policy)
             .container(rustkit_net::Container::Document(self.document.clone()))
             .destination(destination);
+        request.cache_site = self.site.clone();
+        request.blob = self.blob.clone();
         request.image_set = self.image_set;
         if destination == RequestDestination::Image {
             request = request.header(
                 http::header::ACCEPT,
-                http::HeaderValue::from_static(IMAGE_ACCEPT),
+                http::HeaderValue::from_static(image_accept()),
             );
         }
         match &self.url {
@@ -2006,41 +2077,34 @@ impl SubresourceReferrer {
     }
 }
 
-/// The SVG sweep breaks a non-convex fill into consecutive trapezoids.
-/// Pack them once, so moving this list into a containing frame shares the
-/// points and the renderer can process a run with one transform and clip.
-/// Limit each run to keep batch growth and clipping at the edges bounded.
-fn append_svg_paint(out: &mut Vec<rustkit_layout::DisplayCommand>, paint: Vec<rustkit_layout::DisplayCommand>) {
-    use rustkit_layout::DisplayCommand as Cmd;
-    let mut iter = paint.into_iter();
-    while let Some(cmd) = iter.next() {
-        if let Cmd::FillPolygon { points, color } = &cmd {
-            if let Ok(first) = <[(f32, f32); 4]>::try_from(points.as_slice()) {
-                let rest = iter.as_slice().iter().take(127).take_while(|c| {
-                    matches!(c, Cmd::FillPolygon { points, color: next } if points.len() == 4 && color == next)
-                }).count();
-                if rest >= 7 {
-                    let mut quads = Vec::with_capacity(rest + 1);
-                    quads.push(first);
-                    for piece in iter.by_ref().take(rest) {
-                        if let Cmd::FillPolygon { points, .. } = piece {
-                            quads.push(points.as_slice().try_into().expect("four points"));
-                        }
-                    }
-                    out.push(Cmd::FillQuads { quads: quads.into(), color: *color });
-                    continue;
-                }
-            }
-        }
-        out.push(cmd);
-    }
-}
-
 /// Tiles one SVG background may paint before the rest are dropped: each
 /// tile is the document's whole command list again, so a 1px pattern
 /// repeated across a page would otherwise multiply into millions. The
 /// gradient lane caps at 50 per axis; this is the same total.
 const MAX_SVG_BACKGROUND_TILES: usize = 2500;
+
+/// The nearest whole pixel, a half going up. Chrome's are the screen's; here a CSS px is one when this runs.
+fn whole_px(v: f32) -> f32 {
+    (v + 0.5).floor()
+}
+
+/// `rect` with its sides at whole pixels: where Chrome paints an image, a background or a mask.
+fn whole_px_rect(rect: rustkit_layout::Rect) -> rustkit_layout::Rect {
+    let (x, y) = (whole_px(rect.x), whole_px(rect.y));
+    let (width, height) = (whole_px(rect.x + rect.width) - x, whole_px(rect.y + rect.height) - y);
+    rustkit_layout::Rect { x, y, width, height }
+}
+
+/// Where the SVG that an `Image` command names is drawn. Chrome moves an inline `<svg>`'s box to a whole
+/// pixel and keeps its size, and the drawing moves along; an SVG file is an image ([`whole_px_rect`]).
+fn svg_image_rect(url: &str, dest: rustkit_layout::Rect, content_box: rustkit_layout::Rect) -> rustkit_layout::Rect {
+    if !url.starts_with("inline-svg:") {
+        return whole_px_rect(dest);
+    }
+    let x = dest.x + whole_px(content_box.x) - content_box.x;
+    let y = dest.y + whole_px(content_box.y) - content_box.y;
+    rustkit_layout::Rect { x, y, ..dest }
+}
 
 /// The vector commands that paint `svg` as a CSS background of the box
 /// `rect`: the document rendered once per tile the raster lane would draw
@@ -2059,6 +2123,7 @@ fn svg_background_commands(
     offset: (f32, f32),
     repeat: rustkit_layout::BackgroundRepeat,
 ) -> Vec<rustkit_layout::DisplayCommand> {
+    let rect = whole_px_rect(rect);
     let (width, height) = match (&svg.width, &svg.height, &svg.view_box) {
         (Some(_), Some(_), _) => svg.get_size(rect.width, rect.height),
         (_, _, Some(vb)) if vb.width > 0.0 && vb.height > 0.0 => {
@@ -2077,8 +2142,10 @@ fn svg_background_commands(
     }
     let mut commands = vec![rustkit_layout::DisplayCommand::PushClip(rect)];
     for tile in tiles {
+        // A tile under a pixel would round away.
+        let to = if tile.width < 1.0 || tile.height < 1.0 { tile } else { whole_px_rect(tile) };
         // A standalone SVG document: `currentColor` is the initial black.
-        for command in svg.render(tile.x, tile.y, tile.width, tile.height) {
+        for command in svg.render_onto((tile.width, tile.height), to, rustkit_css::Color::BLACK) {
             rustkit_layout::clip_vector_command(command, rect, &mut commands);
         }
     }
@@ -2169,6 +2236,8 @@ struct DocState {
     /// display list reads what they drew while the page's own scripts have
     /// the bindings out of the view (`run_page_scripts`).
     canvases: Option<rustkit_bindings::CanvasSource>,
+    /// The `blob:` URLs the document may read, held apart from the bindings for the same reason.
+    blob_urls: Option<rustkit_js::BlobUrls>,
     /// Each canvas's paint from the last display list, by node
     /// (`canvas_paint::CanvasPaint`): a canvas whose recording and box did
     /// not change is not painted again.
@@ -2347,11 +2416,11 @@ struct FrameState {
 
 /// The display-list key of the iframe element `node`'s replaced box.
 fn frame_key(node: usize) -> String {
-    format!("rustkit-frame:{node}")
+    format!("{}frame:{node}", rustkit_layout::NO_RATIO_KEY_PREFIX)
 }
 
 fn frame_node(key: &str) -> Option<usize> {
-    key.strip_prefix("rustkit-frame:").and_then(|n| n.parse().ok())
+    key.strip_prefix(rustkit_layout::NO_RATIO_KEY_PREFIX)?.strip_prefix("frame:")?.parse().ok()
 }
 
 /// The document that started a navigation, held for the load of its URL ([`DocState::nav_initiator`]). As an
@@ -2394,6 +2463,12 @@ struct ViewState {
     /// (`EngineConfig::nested_contexts`), and the navigation they belong to.
     frames: HashMap<usize, FrameState>,
     frames_nav: u64,
+    /// This view is an iframe's document: its parent's frames draw it and no window hears its events.
+    framed: bool,
+    /// The painted frame of this view its iframes' boxes were last read from (`follow_frame_boxes`).
+    frames_sized_at: Option<(u64, u64)>,
+    /// For a frame's view: what its loads are cached under (`fetch_site::framed_site`), from before it loads anything.
+    framed_in: Option<Option<String>>,
     /// What the last wheel moved, while a run of wheels holds to it.
     wheel_gesture: Option<WheelGesture>,
     /// CH2.E7: a styled scrollbar's thumb being dragged, from the press to
@@ -2511,6 +2586,11 @@ struct ViewState {
     /// it came back: `document.hasFocus()` is false. A view that was never
     /// told either way (a headless one) reads as focused.
     view_blurred: bool,
+    /// VIEW-PER-TAB VT2: the view's tab is behind another one, or its window is minimised
+    /// (`PageCmd::SetVisible`): `document.hidden`, and every new document starts so.
+    page_hidden: bool,
+    /// VT2: what the page's bindings last heard of its sound (`set_page_audible`).
+    page_audible: bool,
     /// Headless bounds (only set for headless views, None for window-based views).
     headless_bounds: Option<Bounds>,
     /// Bounds the view was given since its last layout (`set_view_bounds`):
@@ -2697,6 +2777,17 @@ impl ViewState {
         }
     }
 
+    /// Before navigation `nav_id` commits `next`: whether the window may keep the page's picture
+    /// until `next` draws. As Chrome 148 (`Navigator::DidNavigate`): for a page of the same origin,
+    /// and for any page once the person has pressed or typed in this one.
+    fn clear_picture_for(&self, next: &Url, nav_id: u64) {
+        let same_origin = self.url.as_ref().is_some_and(|url| url.origin() == next.origin());
+        let used = self.bindings.as_ref().is_some_and(|b| b.media_activated());
+        if !same_origin && !used {
+            self.control.clear_picture(nav_id);
+        }
+    }
+
     /// Drops what belonged to the last document. Both load paths call
     /// this where they store the new one, before anything is laid out.
     fn reset_for_new_document(&mut self) {
@@ -2716,6 +2807,7 @@ impl ViewState {
         self.lay.shown_images.borrow_mut().clear();
         *self.lay.failed_images.borrow_mut() = layout_ctx::FailedImages::default();
         *self.lay.loaded_images.borrow_mut() = layout_ctx::LoadedImages::default();
+        *self.lay.blob_images.borrow_mut() = blob_images::BlobImages::default();
         self.lay.select_popup.borrow_mut().take();
         self.lay.validity_bubble.take();
         self.lay.select_popup_release.set(false);
@@ -2773,6 +2865,7 @@ impl ViewState {
         // (Prometheus, #905 R1: a failed bindings creation must not leave
         // the old page's canvases painting into same-id nodes).
         self.canvases = None;
+        self.blob_urls = None;
         self.canvas_paints.clear();
         // The last document's requests are nobody's now.
         self.live_requests.clear();
@@ -2807,6 +2900,10 @@ impl ViewState {
         self.lay.sheet_cache.borrow_mut().clear();
         self.lay.prepared_sheets.borrow_mut().take();
         self.initial_layout_deferred = false;
+        // Its boxes and picture too: until the new document is laid out
+        // there is nothing of it to draw or to hit.
+        self.layout = None;
+        self.display_list = None;
         self.images_attempted.clear();
         self.stopped_images.clear();
     }
@@ -3782,6 +3879,8 @@ pub struct Engine {
     /// (`docs/design/MEDIA_AVF.md` §3.2). `None` (the default until step 6): media
     /// elements load their metadata and nothing more.
     media_backend: Option<Arc<dyn rustkit_media::host::MediaBackend>>,
+    /// The shield's script filters for a document's URL ([`ScriptFilter`]); `None`: none.
+    script_filter: Option<ScriptFilter>,
     /// DIALOGS: what shows the pages' alerts, confirms and prompts
     /// ([`Engine::set_dialog_handler`]); every page's bindings ask it.
     dialogs: Rc<std::cell::RefCell<Option<EngineDialogHandler>>>,
@@ -4255,6 +4354,8 @@ impl Engine {
         nav_seq: Arc<AtomicU64>,
     ) -> Result<Self, EngineError> {
         info!("Initializing RustKit Engine");
+        // Before the first page or worker realm: the engine's Intl answers with the host's locale, as the shim and navigator do.
+        rustkit_bindings::set_host_intl_default_locale();
 
         // Initialize ResourceLoader
         let loader_config = LoaderConfig {
@@ -4281,6 +4382,7 @@ impl Engine {
             presenter,
             page_commits: HashMap::new(),
             media_backend: None,
+            script_filter: None,
             dialogs: Rc::default(),
             nav_seq,
             host_reentry_override: None,
@@ -4339,6 +4441,9 @@ impl Engine {
         ViewState {
             frames: HashMap::new(),
             frames_nav: 0,
+            framed: false,
+            frames_sized_at: None,
+            framed_in: None,
             doc: DocState {
                 base_url_cache: std::cell::RefCell::new(None),
                 lay: Rc::default(),
@@ -4351,6 +4456,7 @@ impl Engine {
                 display_list: None,
                 bindings: None,
                 canvases: None,
+                blob_urls: None,
                 canvas_paints: HashMap::new(),
                 hovered_node: None,
                 pending_dirty: None,
@@ -4434,6 +4540,8 @@ impl Engine {
             select_drag: None,
             view_focused: false,
             view_blurred: false,
+            page_hidden: false,
+            page_audible: false,
             headless_bounds,
             pending_resize: None,
             announced_viewport: None,
@@ -4652,7 +4760,9 @@ impl Engine {
 
         debug!(?id, ?bounds, is_headless, "Resizing view");
 
-        if let Some(presenter) = self.presenter.as_mut() {
+        // A frame's document has no texture of its own (its page's frame draws it), so its size has no
+        // texture's limits: it may be 0x0, or past the GPU's largest.
+        if let Some(presenter) = self.presenter.as_mut().filter(|_| !view.framed) {
             presenter.apply_bounds(viewhost_id, is_headless, bounds)?;
         }
 
@@ -4952,7 +5062,7 @@ impl Engine {
 
     /// Load an image from a URL.
     pub async fn load_image(&self, view_id: EngineViewId, url: Url) -> Result<(), EngineError> {
-        let image_manager = self.lctx.image_manager.clone();
+        let image_manager = self.images_of(view_id).manager.clone();
         let event_tx = self.event_tx.clone();
         let referrer = self.subresource_referrer(view_id);
 
@@ -4998,24 +5108,7 @@ impl Engine {
         }
     }
 
-    /// Preload an image (non-blocking).
-    pub fn preload_image(&self, url: Url) {
-        self.lctx.image_manager.preload(url);
-    }
-
-    /// Check if an image is cached.
-    pub fn is_image_cached(&self, url: &Url) -> bool {
-        self.lctx.image_manager.is_cached(url)
-    }
-
-    /// Get a cached image's dimensions.
-    pub fn get_image_dimensions(&self, url: &Url) -> Option<(u32, u32)> {
-        self.lctx.image_manager
-            .get_cached(url)
-            .map(|img| (img.natural_width, img.natural_height))
-    }
-
-    /// Get the image manager for direct access.
+    /// The decode threads' manager. It holds no page's images: [`Self::is_image_cached`] asks those.
     pub fn image_manager(&self) -> Arc<ImageManager> {
         self.lctx.image_manager.clone()
     }
@@ -5048,18 +5141,26 @@ impl Engine {
             runtime.set_host_reentry_limit(limit);
         }
     }
-
-    /// Clear the image cache.
-    pub fn clear_image_cache(&self) {
-        self.lctx.image_manager.clear_cache();
-    }
 }
 
 
+/// For a document's URL, the texts that keep its page scripts from running: the shield's
+/// curated script filters for that site (see `rustkit_js::JsRuntime::set_script_filter`).
+pub type ScriptFilter = Arc<dyn Fn(&Url) -> Vec<String> + Send + Sync>;
+
+impl Engine {
+    /// Filter the page scripts of each document loaded from now on (see [`ScriptFilter`]).
+    pub fn set_script_filter(&mut self, filter: Option<ScriptFilter>) {
+        self.script_filter = filter;
+    }
+}
+
 /// Builder for Engine.
+#[derive(Clone)]
 pub struct EngineBuilder {
     config: EngineConfig,
     interceptor: Option<rustkit_net::RequestInterceptor>,
+    script_filter: Option<ScriptFilter>,
     /// MEDIA-AVF step 3 (`avfoundation_media`).
     #[cfg(target_os = "macos")]
     avf_media: bool,
@@ -5071,6 +5172,7 @@ impl EngineBuilder {
         Self {
             config: EngineConfig::default(),
             interceptor: None,
+            script_filter: None,
             #[cfg(target_os = "macos")]
             avf_media: false,
         }
@@ -5079,6 +5181,12 @@ impl EngineBuilder {
     /// Set a request interceptor for filtering network requests.
     pub fn request_interceptor(mut self, interceptor: rustkit_net::RequestInterceptor) -> Self {
         self.interceptor = Some(interceptor);
+        self
+    }
+
+    /// Filter page scripts by the shield's curated script filters (see [`ScriptFilter`]).
+    pub fn script_filter(mut self, filter: ScriptFilter) -> Self {
+        self.script_filter = Some(filter);
         self
     }
 
@@ -5218,6 +5326,7 @@ impl EngineBuilder {
         let media = self.media_backend();
         let mut engine = Engine::with_interceptor(self.config, self.interceptor)?;
         engine.media_backend = media;
+        engine.script_filter = self.script_filter;
         Ok(engine)
     }
 
@@ -5227,6 +5336,7 @@ impl EngineBuilder {
         let media = self.media_backend();
         let mut engine = Engine::new_page(self.config, self.interceptor, nav_seq)?;
         engine.media_backend = media;
+        engine.script_filter = self.script_filter;
         Ok(engine)
     }
 
@@ -5408,9 +5518,18 @@ mod hit_rounded_corner_tests;
 mod clip_text_tests;
 
 // Needs Engine::create_headless_view.
+#[cfg(test)]
+#[path = "tests/css_wide_tests.rs"]
+mod css_wide_tests;
+
+// Needs Engine::create_headless_view.
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/css_value_pages_tests.rs"]
 mod css_value_pages_tests;
+
+#[cfg(test)]
+#[path = "tests/color_space_tests.rs"]
+mod color_space_tests;
 
 #[cfg(test)]
 #[path = "tests/style_share_tests.rs"]
@@ -5545,6 +5664,9 @@ mod script_selector_tests;
 #[cfg(test)]
 #[path = "tests/light_dark_tests.rs"]
 mod light_dark_tests;
+#[cfg(all(test, target_os = "macos", feature = "headless"))]
+#[path = "tests/css_round_tests.rs"]
+mod css_round_tests;
 
 #[cfg(test)]
 #[path = "tests/pseudo_inheritance_tests.rs"]

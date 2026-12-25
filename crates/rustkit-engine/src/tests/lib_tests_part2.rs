@@ -32,6 +32,7 @@ fn test_button_ua_display_inline_block_one_line() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -121,6 +122,7 @@ fn test_ruby_ua_display_inline() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -226,6 +228,7 @@ fn test_word_break_and_line_break_reach_the_line_breaker() {
             presenter: Some(Presenter::layout_only(compositor)),
             page_commits: HashMap::new(),
             media_backend: None,
+            script_filter: None,
         dialogs: Rc::default(),
             nav_seq: Arc::new(AtomicU64::new(0)),
             host_reentry_override: None,
@@ -332,6 +335,7 @@ fn test_ch_width_resolves_against_the_zero_glyph() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -417,6 +421,7 @@ fn test_bare_form_control_heights_match_chrome() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -506,6 +511,7 @@ fn test_collapsible_space_collapses_across_text_node_boundaries() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -592,6 +598,7 @@ fn test_inline_svg_is_a_sized_replaced_box_without_child_boxes() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -669,6 +676,7 @@ fn test_author_css_paints_inline_svg_children() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -689,7 +697,7 @@ fn test_author_css_paints_inline_svg_children() {
         .iter()
         .filter_map(|c| match c {
             rustkit_layout::DisplayCommand::FillRect { color, .. }
-            | rustkit_layout::DisplayCommand::FillPolygon { color, .. } => {
+            | rustkit_layout::DisplayCommand::FillPath { paint: rustkit_layout::PathPaint::Color(color), .. } => {
                 Some((color.r, color.g, color.b))
             }
             _ => None,
@@ -724,6 +732,7 @@ fn author_svg_paints(html: &str) -> Vec<String> {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -747,7 +756,7 @@ fn author_svg_paints(html: &str) -> Vec<String> {
         for c in doc.render(0.0, 0.0, 10.0, 10.0) {
             match c {
                 rustkit_layout::DisplayCommand::FillRect { color, .. }
-                | rustkit_layout::DisplayCommand::FillPolygon { color, .. } => {
+                | rustkit_layout::DisplayCommand::FillPath { paint: rustkit_layout::PathPaint::Color(color), .. } => {
                     out.push(format!("rgb({},{},{})", color.r, color.g, color.b))
                 }
                 other if format!("{other:?}").contains("Gradient") => out.push("gradient".to_string()),
@@ -926,6 +935,7 @@ fn test_inline_svg_paints_through_the_svg_cache() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -1009,6 +1019,7 @@ fn test_line_height_inherits_from_html_through_body() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,

@@ -1,0 +1,218 @@
+{
+ "routes": {
+  "/c.html": "<!doctype html><body><script>window.sizes=[innerWidth+'x'+innerHeight];addEventListener('resize',function(){sizes.push(innerWidth+'x'+innerHeight)});</script>c</body>",
+  "/tall.html": "<!doctype html><body style='margin:0;height:900px'>",
+  "/d.html": "<!doctype html><body><script>window.sizes=[innerWidth+'x'+innerHeight];addEventListener('resize',function(){sizes.push(innerWidth+'x'+innerHeight)});</script>c</body>"
+ },
+ "cases": [
+  {
+   "name": "default",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html  style=''></iframe>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "expect": "304x154 300x150 304 300x150 300 300x150"
+  },
+  {
+   "name": "attributes",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html width=400 height=220 style=''></iframe>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "expect": "404x224 400x220 404 400x220 400 400x220"
+  },
+  {
+   "name": "percent attributes",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html width=100% height=50 style=''></iframe>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "expect": "804x54 800x50 804 800x50 800 800x50"
+  },
+  {
+   "name": "css in a class",
+   "page": "<!doctype html><body style='margin:0'><style>.a{width:75%;height:320px;border:0}</style><iframe id=f src=/c.html class=a style=''></iframe>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "expect": "600x320 600x320 600 600x320 600 600x320"
+  },
+  {
+   "name": "inline style percent",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html  style='width:100%;height:240px;border:none'></iframe>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "expect": "800x240 800x240 800 800x240 800 800x240"
+  },
+  {
+   "name": "frameborder 0",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html frameborder=0 width=200 height=100 style=''></iframe>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "expect": "200x100 200x100 200 200x100 200 200x100"
+  },
+  {
+   "name": "frameborder no",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html frameborder=no width=200 height=100 style=''></iframe>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "expect": "200x100 200x100 200 200x100 200 200x100"
+  },
+  {
+   "name": "border-box",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html  style='box-sizing:border-box;width:300px;height:200px'></iframe>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "expect": "300x200 296x196 300 296x196 296 296x196"
+  },
+  {
+   "name": "padding",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html  style='padding:10px;width:300px;height:200px'></iframe>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "expect": "324x224 320x220 324 300x200 300 300x200"
+  },
+  {
+   "name": "absolute fill",
+   "page": "<!doctype html><body style='margin:0'><div style='position:relative;width:480px;height:270px'><iframe id=f src=/c.html  style='position:absolute;left:0;top:0;width:100%;height:100%;border:0'></iframe></div>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "expect": "480x270 480x270 480 480x270 480 480x270"
+  },
+  {
+   "name": "display none",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html  style='display:none'></iframe>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow;return w.innerWidth+'x'+w.innerHeight+' '+w.sizes.join(',')})()",
+   "expect": "0x0 0x0"
+  },
+  {
+   "name": "resized by script",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html width=300 height=100 style=''></iframe>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "run": "document.getElementById('f').style.height='250px'",
+   "expect": "304x254 300x250 304 300x250 300 300x100,300x250"
+  },
+  {
+   "name": "resized through a class",
+   "page": "<!doctype html><body style='margin:0'><style>.b{width:500px;height:260px}</style><iframe id=f src=/c.html width=300 height=100 style=''></iframe>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "run": "document.getElementById('f').className='b'",
+   "expect": "504x264 500x260 504 500x260 500 300x100,500x260"
+  },
+  {
+   "name": "shown later",
+   "page": "<!doctype html><body style='margin:0'><style>.h{display:none}</style><iframe id=f src=/c.html class=h width=300 height=100 style=''></iframe>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "run": "document.getElementById('f').className=''",
+   "expect": "304x104 300x100 304 300x100 300 0x0,300x100"
+  },
+  {
+   "name": "resized by the frame",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html width=300 height=100 style=''></iframe>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "run": "document.getElementById('f').contentWindow.eval(\"document.body.style.lineHeight='18px';parent.document.getElementById('f').style.height=document.body.scrollHeight+40+'px'\")",
+   "expect": "304x62 300x58 304 300x58 300 300x100,300x58"
+  },
+  {
+   "name": "inserted by script",
+   "page": "<!doctype html><body style='margin:0'><div id=h style='width:640px'></div>",
+   "read": "(function(){var f=document.getElementById('f'),r=f.getBoundingClientRect(),w=f.contentWindow;return [r.width+'x'+r.height, f.clientWidth+'x'+f.clientHeight, f.offsetWidth, w.innerWidth+'x'+w.innerHeight, w.document.documentElement.clientWidth, w.sizes.join(',')].join(' ')})()",
+   "run": "var f=document.createElement('iframe');f.id='f';f.src='/c.html';f.style.cssText='width:50%;height:90px;border:0';document.getElementById('h').appendChild(f)",
+   "expect": "320x90 320x90 320 320x90 320 320x90"
+  },
+  {
+   "name": "margins",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html marginwidth=0 marginheight=3></iframe>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow,s=w.getComputedStyle(w.document.body);return [s.marginTop,s.marginRight,s.marginBottom,s.marginLeft].join(' ')})()",
+   "expect": "3px 0px 3px 0px"
+  },
+  {
+   "name": "scrolling no",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/tall.html scrolling=no width=200 height=100></iframe>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow;return w.innerWidth+' '+w.document.documentElement.clientWidth+' '+w.document.documentElement.scrollHeight})()",
+   "expect": "200 200 900"
+  },
+  {
+   "name": "viewport units and media",
+   "page": "<!doctype html><body style='margin:0'><iframe id=f src=/c.html  style='width:320px;height:200px;border:0'></iframe>",
+   "read": "(function(){var d=document.getElementById('f').contentDocument,w=d.defaultView;var e=d.createElement('div');e.style.cssText='width:50vw;height:50vh';d.body.appendChild(e);return e.offsetWidth+'x'+e.offsetHeight+' '+w.matchMedia('(max-width: 400px)').matches})()",
+   "expect": "160x100 true"
+  },
+  {
+   "name": "shown, then hidden",
+   "page": "<!doctype html><body><div id=h><iframe id=f src=/c.html style='width:300px;height:200px;border:0;'></iframe></div>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow,e=w.document.documentElement;return [w.innerWidth+'x'+w.innerHeight, e.clientWidth+'x'+e.clientHeight, w.matchMedia('(max-width: 0px)').matches, w.sizes.join(',')].join(' ')})()",
+   "run": "document.getElementById('f').style.display='none'",
+   "expect": "300x200 300x200 false 300x200"
+  },
+  {
+   "name": "shown, hidden, shown",
+   "page": "<!doctype html><body><div id=h><iframe id=f src=/c.html style='width:300px;height:200px;border:0;'></iframe></div>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow,e=w.document.documentElement;return [w.innerWidth+'x'+w.innerHeight, e.clientWidth+'x'+e.clientHeight, w.matchMedia('(max-width: 0px)').matches, w.sizes.join(',')].join(' ')})()",
+   "run": [
+    "document.getElementById('f').style.display='none'",
+    "document.getElementById('f').style.display=''"
+   ],
+   "expect": "300x200 300x200 false 300x200"
+  },
+  {
+   "name": "resized while hidden",
+   "page": "<!doctype html><body><div id=h><iframe id=f src=/c.html style='width:300px;height:200px;border:0;'></iframe></div>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow,e=w.document.documentElement;return [w.innerWidth+'x'+w.innerHeight, e.clientWidth+'x'+e.clientHeight, w.matchMedia('(max-width: 0px)').matches, w.sizes.join(',')].join(' ')})()",
+   "run": [
+    "document.getElementById('f').style.display='none'",
+    "document.getElementById('f').style.width='100px'"
+   ],
+   "expect": "300x200 300x200 false 300x200"
+  },
+  {
+   "name": "resized while hidden, then shown",
+   "page": "<!doctype html><body><div id=h><iframe id=f src=/c.html style='width:300px;height:200px;border:0;'></iframe></div>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow,e=w.document.documentElement;return [w.innerWidth+'x'+w.innerHeight, e.clientWidth+'x'+e.clientHeight, w.matchMedia('(max-width: 0px)').matches, w.sizes.join(',')].join(' ')})()",
+   "run": [
+    "document.getElementById('f').style.display='none'",
+    "document.getElementById('f').style.width='100px'",
+    "document.getElementById('f').style.display=''"
+   ],
+   "expect": "100x200 100x200 false 300x200,100x200"
+  },
+  {
+   "name": "hidden with its parent",
+   "page": "<!doctype html><body><div id=h><iframe id=f src=/c.html style='width:300px;height:200px;border:0;'></iframe></div>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow,e=w.document.documentElement;return [w.innerWidth+'x'+w.innerHeight, e.clientWidth+'x'+e.clientHeight, w.matchMedia('(max-width: 0px)').matches, w.sizes.join(',')].join(' ')})()",
+   "run": "document.getElementById('h').style.display='none'",
+   "expect": "300x200 300x200 false 300x200"
+  },
+  {
+   "name": "hidden from the start, resized, then shown",
+   "page": "<!doctype html><body><div id=h><iframe id=f src=/c.html style='width:300px;height:200px;border:0;display:none'></iframe></div>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow,e=w.document.documentElement;return [w.innerWidth+'x'+w.innerHeight, e.clientWidth+'x'+e.clientHeight, w.matchMedia('(max-width: 0px)').matches, w.sizes.join(',')].join(' ')})()",
+   "run": [
+    "document.getElementById('f').style.width='100px'",
+    "document.getElementById('f').style.display=''"
+   ],
+   "expect": "100x200 100x200 false 0x0,100x200"
+  },
+  {
+   "name": "visibility hidden",
+   "page": "<!doctype html><body><div id=h><iframe id=f src=/c.html style='width:300px;height:200px;border:0;visibility:hidden'></iframe></div>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow,e=w.document.documentElement;return [w.innerWidth+'x'+w.innerHeight, e.clientWidth+'x'+e.clientHeight, w.matchMedia('(max-width: 0px)').matches, w.sizes.join(',')].join(' ')})()",
+   "expect": "300x200 300x200 false 300x200"
+  },
+  {
+   "name": "shown, then 0x0",
+   "page": "<!doctype html><body><div id=h><iframe id=f src=/c.html style='width:300px;height:200px;border:0;'></iframe></div>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow,e=w.document.documentElement;return [w.innerWidth+'x'+w.innerHeight, e.clientWidth+'x'+e.clientHeight, w.matchMedia('(max-width: 0px)').matches, w.sizes.join(',')].join(' ')})()",
+   "run": "document.getElementById('f').style.cssText='width:0;height:0;border:0'",
+   "expect": "0x0 0x0 true 300x200,0x0"
+  },
+  {
+   "name": "hidden, then navigated",
+   "page": "<!doctype html><body><div id=h><iframe id=f src=/c.html style='width:300px;height:200px;border:0;'></iframe></div>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow,e=w.document.documentElement;return [w.innerWidth+'x'+w.innerHeight, e.clientWidth+'x'+e.clientHeight, w.matchMedia('(max-width: 0px)').matches, w.sizes.join(',')].join(' ')})()",
+   "run": [
+    "document.getElementById('f').style.display='none'",
+    "document.getElementById('f').src='/d.html'"
+   ],
+   "expect": "0x0 0x0 true 0x0"
+  },
+  {
+   "name": "hidden, navigated, then shown",
+   "page": "<!doctype html><body><div id=h><iframe id=f src=/c.html style='width:300px;height:200px;border:0;'></iframe></div>",
+   "read": "(function(){var w=document.getElementById('f').contentWindow,e=w.document.documentElement;return [w.innerWidth+'x'+w.innerHeight, e.clientWidth+'x'+e.clientHeight, w.matchMedia('(max-width: 0px)').matches, w.sizes.join(',')].join(' ')})()",
+   "run": [
+    "document.getElementById('f').style.display='none'",
+    "document.getElementById('f').src='/d.html'",
+    "document.getElementById('f').style.display=''"
+   ],
+   "expect": "300x200 300x200 false 0x0,300x200"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

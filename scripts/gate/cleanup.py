@@ -73,7 +73,7 @@ def log(msg: str) -> None:
 
 # ---------------------------------------------------------------- which job names which target
 
-ASSIGN = re.compile(r"""(?:^|[\s;&|(])([A-Za-z_]\w*)=("[^"\n]*"|'[^'\n]*'|[^\s;&|()]*)""")
+ASSIGN = re.compile(r"""(?:^|[\s;&|(])([A-Za-z_]\w*\+?)=("[^"\n]*"|'[^'\n]*'|[^\s;&|()]*)""")
 
 
 LOOP = re.compile(r"(?:^|[\s;&|(])for\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*)")
@@ -114,6 +114,9 @@ def expand(text: str, name: str = "") -> str:
         for m in sorted([*ASSIGN.finditer(line), *LOOP.finditer(line)], key=lambda m: m.start()):   # in the order they stand
             k, v = m.groups()
             got = fill(v)
+            if m.re is ASSIGN and (k.endswith("+") or v.startswith(('"', "'")) and (len(v) < 2 or v[-1] != v[0])
+                                       or v.endswith("$") and line[m.end():m.end() + 1] == "("):   # L+=..., a value that goes on in the next line, L=$(...
+                k, got = k.rstrip("+"), ["\0"]
             if m.re is LOOP:
                 got = [w for x in got for w in loop_words(re.sub("[\"']", " ", x))]
             got = [re.sub(r"^~(?=/|$)", str(Path.home()), x.strip("\"'")) for x in got]

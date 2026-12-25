@@ -143,6 +143,7 @@
         }
         return wrapNew(r, 11, DocumentFragment.prototype);
     };
+    var newFragment = Document.prototype.createDocumentFragment;
     // `new DocumentFragment()`, `new Text(data)` and `new Comment(data)` make
     // nodes of the current document, as its factories do; cargurus.com's
     // header (Radix UI Select) builds its portal in a `new DocumentFragment()`.

@@ -676,7 +676,7 @@ fn an_image_that_arrived_since_the_kept_build_is_not_spliced_stale() {
     assert!(spliced > 0, "the frames before the image spliced (last miss {:?})", splices_for_test().1);
     // The image arrives; no relayout of its own runs before the next script write.
     let url = Url::parse(&format!("http://127.0.0.1:{}/late.png", server.port)).unwrap();
-    engine.lctx.image_manager.insert_fetched(&url, Some("image/png"), PNG).expect("the PNG decodes");
+    engine.images_of(view).manager.insert_fetched(&url, Some("image/png"), PNG).expect("the PNG decodes");
     write(&mut engine, 40);
     frame(&mut engine, view);
     let (now, miss) = splices_for_test();

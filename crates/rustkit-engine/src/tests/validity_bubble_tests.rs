@@ -193,7 +193,13 @@ fn a_check_that_does_not_end_is_stopped_and_the_bubble_goes() {
     let config = || EngineConfig {
         script_budget_ms: 300,
         interrupt_scripts_at_budget: true,
-        live_script_stop_ms: Some(300),
+        // The stop is never below the turn's allowance (5 s by default), so both are set, with
+        // room for the steps before the loop on a busy machine.
+        live_turn_budget_ms: 1_500,
+        live_script_stop_ms: Some(1_500),
+        // Only the stop may end the loop: at the default limit a fast machine ends it there first, and the
+        // record reads `Threw` (as in vm_interrupt_tests).
+        script_loop_iteration_limit: u64::MAX / 2,
         ..EngineConfig::default()
     };
     let html = "<!DOCTYPE html><body><input id=\"a\" pattern=\"(a|a)*b\" value=\"c\"></body>";
@@ -216,7 +222,7 @@ fn a_check_that_does_not_end_is_stopped_and_the_bubble_goes() {
         } else {
             pump(&mut engine, id);
         }
-        assert_eq!(stops(&engine), 1, "{script}");
+        assert_eq!(stops(&engine), 1, "{script}: {:#?}", engine.views[&id].script_log);
         assert_eq!(shown(&engine, id), "", "{script}");
         assert_eq!(engine.execute_script(id, "String(1 + 1)").unwrap(), "String(\"2\")", "{script}");
     }

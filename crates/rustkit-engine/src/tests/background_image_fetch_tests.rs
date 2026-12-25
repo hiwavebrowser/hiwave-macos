@@ -46,7 +46,7 @@ fn recording_server() -> (u16, Seen) {
 /// [`recording_server`] serving `page`; `/green.svg` and `/blue.svg`
 /// are squares of that color.
 fn recording_server_for(page: &'static str) -> (u16, Seen) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = Arc::default();
     let log = seen.clone();
@@ -124,7 +124,7 @@ fn a_css_background_image_is_fetched() {
 
     let at = |path: &str| Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
     assert!(
-        engine.lctx.image_manager.is_cached(&at("/shown.png")),
+        engine.is_image_cached(&at("/shown.png")),
         "the background image is in the cache paint reads"
     );
     assert!(!engine.is_image_cached(&at("/tracker.png")));
@@ -207,12 +207,12 @@ document.getElementById('box').setAttribute('class', 'late');
 /// `image/avif`, PNG to any other. Records each request's path and
 /// `Accept`.
 fn negotiating_server(page: &'static str) -> (u16, Seen) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = Arc::default();
     let log = seen.clone();
-    // The start of an AVIF file: an `ftyp` box with the `avif` brand.
-    const AVIF_HEAD: &[u8] = b"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00avifmif1miaf";
+    // A whole AVIF file (see avif_image_tests).
+    const AVIF_HEAD: &[u8] = include_bytes!("../../../rustkit-codecs/tests/fixtures/avif/basic.avif");
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let mut buf = [0u8; 8192];
@@ -245,11 +245,11 @@ fn negotiating_server(page: &'static str) -> (u16, Seen) {
 }
 
 /// Image requests went out with the navigation's `Accept`, which lists
-/// `image/avif`. There is no AVIF decoder, and the CDNs answer that
-/// header with AVIF, so 44 `<img>`s on microsoft, shopify and walmart
+/// `image/avif`. With no AVIF decoder, and the CDNs answering that
+/// header with AVIF, 44 `<img>`s on microsoft, shopify and walmart
 /// failed as "Unknown image format" (2026-10-03 census). An image
-/// request now names only what the engine decodes; the navigation's
-/// header keeps its browser shape.
+/// request names only what the engine decodes (AVIF on macOS 13 on); the
+/// navigation's header keeps its browser shape.
 #[test]
 fn an_image_request_accepts_only_formats_the_engine_decodes() {
     const NEGOTIATED_PAGE: &str = r#"<html><head><style>
@@ -281,9 +281,10 @@ div { width: 50px; height: 20px; background: url(/bg.jpg) no-repeat; }
     };
     for path in ["/hero.jpg", "/bg.jpg"] {
         let accept = accept_of(path);
-        assert!(
-            !accept.contains("avif"),
-            "{path} must not advertise AVIF, which nothing here decodes: {accept:?}"
+        assert_eq!(
+            accept.contains("image/avif"),
+            rustkit_image::avif_decoded(),
+            "{path} advertises AVIF exactly where it is decoded: {accept:?}"
         );
         assert!(
             accept.contains("image/webp") && accept.contains("image/svg+xml"),
@@ -291,7 +292,7 @@ div { width: 50px; height: 20px; background: url(/bg.jpg) no-repeat; }
         );
         let at = Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
         assert!(
-            engine.lctx.image_manager.is_cached(&at),
+            engine.is_image_cached(&at),
             "{path} decodes: the server sent a format the request asked for"
         );
     }
@@ -438,13 +439,18 @@ fn the_mask_image_repro_paints_a_red_circle_not_a_square() {
         .commands
         .iter()
         .filter_map(|c| match c {
-            rustkit_layout::DisplayCommand::FillCircle { cx, cy, radius, color } if red(color) => {
-                Some((*cx, *cy, *radius))
+            rustkit_layout::DisplayCommand::FillPath { shape, paint: rustkit_layout::PathPaint::Color(color) }
+                if red(color) =>
+            {
+                let b = shape.bounds();
+                Some((b.x + b.width / 2.0, b.y + b.height / 2.0, b.width / 2.0))
             }
             _ => None,
         })
         .collect();
-    assert_eq!(circles, vec![(33.0, 33.0, 25.0)], "{:?}", dl.commands);
+    assert_eq!(circles.len(), 1, "{:?}", dl.commands);
+    let (cx, cy, r) = circles[0];
+    assert!((cx - 33.0).abs() < 0.01 && (cy - 33.0).abs() < 0.01 && (r - 25.0).abs() < 0.01, "{circles:?}");
     assert!(
         dl.commands.iter().any(|c| matches!(c,
             rustkit_layout::DisplayCommand::PushClip(r)
