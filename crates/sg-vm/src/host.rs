@@ -34,6 +34,8 @@ pub trait Host {
     fn now(&self) -> f64;
     /// The local time zone at `at`; `None` from a host that has no time zone, which stops a program that asks.
     fn zone(&self, at: i64, side: Side) -> Option<Zone>;
+    /// A call of `console.method` made a message, and this is its text.
+    fn console(&self, _method: &str, _text: &str) {}
 }
 
 /// The host, and its last answer for each side: programs ask about one stretch of time again and again.
@@ -64,6 +66,12 @@ impl Around {
         let answer = read(&zone);
         *last.borrow_mut() = Some(zone);
         Ok(answer)
+    }
+
+    pub(crate) fn console(&self, method: &str, text: &[u16]) {
+        if let Some(host) = &self.host {
+            host.console(method, &String::from_utf16_lossy(text));
+        }
     }
 
     pub(crate) fn forget(&self) {

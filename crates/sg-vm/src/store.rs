@@ -274,6 +274,8 @@ classes! {
     WrappedIterator,
     /// Slot 0 is its bytes, see `Store::new_bytes`.
     ArrayBuffer,
+    /// What `console.createTask` makes.
+    ConsoleTask,
 }
 
 impl Class {
