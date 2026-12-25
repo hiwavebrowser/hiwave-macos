@@ -2331,11 +2331,12 @@ fn forward_events(
                 state: LoadState::Started,
                 nav_id,
             }],
-            EngineEvent::NavigationCommitted { url, .. } => vec![
+            EngineEvent::NavigationCommitted { url, nav_id: own, .. } => vec![
                 PageEvent::Url { url, nav_id },
+                // The engine's number when the window gave none.
                 PageEvent::LoadState {
                     state: LoadState::Committed,
-                    nav_id,
+                    nav_id: if nav_id == 0 { own } else { nav_id },
                 },
             ],
             EngineEvent::PageLoaded { url, title, .. } => {

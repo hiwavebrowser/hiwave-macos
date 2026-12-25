@@ -1987,7 +1987,7 @@ pub enum EngineEvent {
     /// Navigation started.
     NavigationStarted { view_id: EngineViewId, url: Url },
     /// Navigation committed (first bytes received).
-    NavigationCommitted { view_id: EngineViewId, url: Url },
+    NavigationCommitted { view_id: EngineViewId, url: Url, nav_id: u64 },
     /// Page fully loaded.
     PageLoaded {
         view_id: EngineViewId,

@@ -13,11 +13,67 @@ pub enum LoadBy {
     User,
     /// A page: the one that armed this load (a link, a form, script). With none armed it is an unknown page.
     Page,
-    /// Something loaded or asked for before: a reload, back or forward, a tab shown again or copied. It keeps who
-    /// started it then; a URL never seen in this run (a restored session's) is the user's.
+    /// Something loaded or asked for before, by its URL: a tab shown again or copied. It keeps who asked for that URL
+    /// last; one never seen in this run (a restored session's) is the user's.
     Again,
+    /// Back, forward or a reload of the page this navigation of the view brought: whoever asked for that one. One
+    /// that is not remembered is an unknown page's.
+    Repeat(u64),
     /// A caller of [`crate::Engine::load_url`] itself: the page that armed this load, else the user.
     Direct,
+}
+
+impl LoadBy {
+    /// A load that repeats navigation `nav_id`, or, when that is not known, whatever loaded the URL last.
+    pub fn repeating(nav_id: Option<u64>) -> Self {
+        nav_id.map_or(Self::Again, Self::Repeat)
+    }
+}
+
+/// How many navigations are remembered, all views together.
+const MAX_LOADS: usize = 4096;
+
+/// Who asked for each navigation, oldest first, by the counter its number is from ([`counter`]). Outside the engine: a
+/// page's new thread goes on with the numbers of the one that failed.
+#[derive(Debug, Default)]
+struct Loads(std::collections::VecDeque<(usize, u64, CookieSite)>);
+
+static LOADS: std::sync::Mutex<Loads> = std::sync::Mutex::new(Loads(std::collections::VecDeque::new()));
+
+impl Loads {
+    fn note(&mut self, counter: usize, nav_id: u64, site: &CookieSite) {
+        self.0.push_back((counter, nav_id, site.clone()));
+        if self.0.len() > MAX_LOADS {
+            self.0.pop_front();
+        }
+    }
+
+    fn of(&self, counter: usize, nav_id: u64) -> CookieSite {
+        let found = self.0.iter().rev().find(|(of, nav, _)| (*of, *nav) == (counter, nav_id));
+        found.map_or(CookieSite::Navigation { from: None }, |(.., site)| site.clone())
+    }
+
+    /// Forget the pages: what one of them asked for is an unknown page's from now on.
+    fn clear(&mut self) {
+        self.0.retain(|(.., site)| *site == CookieSite::User);
+    }
+}
+
+fn loads() -> std::sync::MutexGuard<'static, Loads> {
+    LOADS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Which counter `nav_seq` is. An address used again is no mix-up: the newer note of a number wins.
+fn counter(nav_seq: &std::sync::Arc<std::sync::atomic::AtomicU64>) -> usize {
+    std::sync::Arc::as_ptr(nav_seq) as usize
+}
+
+pub(crate) fn note_load(nav_seq: &std::sync::Arc<std::sync::atomic::AtomicU64>, nav_id: u64, site: &CookieSite) {
+    loads().note(counter(nav_seq), nav_id, site);
+}
+
+pub(crate) fn of_load(nav_seq: &std::sync::Arc<std::sync::atomic::AtomicU64>, nav_id: u64) -> CookieSite {
+    loads().of(counter(nav_seq), nav_id)
 }
 
 /// How many URLs are remembered for one tab, and for all of them together.
@@ -66,6 +122,7 @@ pub fn copy_load_sources(from: u64, to: u64) {
 
 /// Forget every URL (clearing browsing data).
 pub(crate) fn clear() {
+    loads().clear();
     with(|s| {
         let tabs: Vec<_> = s.seen.drain(..).map(|(tab, ..)| tab).collect();
         tabs.into_iter().for_each(|tab| s.lost(tab));
@@ -145,6 +202,24 @@ mod tests {
         for i in 0..n {
             sources.note(tab, &url(&format!("https://a.test/{i}")), &page());
         }
+    }
+
+    #[test]
+    fn a_navigation_that_is_not_remembered_is_an_unknown_pages() {
+        let mut loads = Loads::default();
+        loads.note(1, 1, &CookieSite::User);
+        loads.note(1, 2, &page());
+        assert_eq!((loads.of(1, 1), loads.of(1, 2), loads.of(1, 3)), (CookieSite::User, page(), UNKNOWN));
+        assert_eq!(loads.of(2, 1), UNKNOWN, "another counter's");
+        loads.note(1, 1, &page());
+        assert_eq!(loads.of(1, 1), page(), "the newer note");
+        for nav in 0..MAX_LOADS as u64 {
+            loads.note(1, 10 + nav, &page());
+        }
+        assert_eq!(loads.of(1, 1), UNKNOWN);
+        loads.note(1, 9000, &CookieSite::User);
+        loads.clear();
+        assert_eq!((loads.of(1, 20), loads.of(1, 9000)), (UNKNOWN, CookieSite::User));
     }
 
     #[test]

@@ -210,6 +210,52 @@ fn a_reload_and_back_keep_who_started_the_load() {
     assert_eq!(p.sent(), ALL, "reload after a typed address");
 }
 
+/// Back and forward repeat the entry's own load, whichever site's page they leave.
+#[test]
+fn a_history_step_is_not_the_page_it_leaves() {
+    let mut p = Probe::new();
+    let echo = p.ours("/echo", "");
+    p.load(echo);
+    p.load(p.other("/x", ""));
+    p.rt.block_on(p.engine.go_back(p.view)).unwrap();
+    assert_eq!(p.sent(), ALL, "back to a typed address from another site's page");
+    let mut p = Probe::new();
+    let echo = p.ours("/echo", "");
+    let from = p.other("/link", echo.as_str());
+    p.follow(from);
+    p.rt.block_on(p.engine.go_back(p.view)).unwrap();
+    p.rt.block_on(p.engine.go_forward(p.view)).unwrap();
+    assert_eq!(p.sent(), "lax none plain", "forward to what its link opened");
+}
+
+/// One address twice in a tab, from another site's link and typed: a load that repeats one of them is like that one.
+#[test]
+fn a_repeated_navigation_is_like_its_own_first_load() {
+    for typed_first in [false, true] {
+        let mut p = Probe::new();
+        let echo = p.ours("/echo", "");
+        let mut navs = Vec::new();
+        for typed in [typed_first, !typed_first] {
+            if typed {
+                p.load(echo.clone());
+            } else {
+                let from = p.other("/link", echo.as_str());
+                p.follow(from);
+            }
+            navs.push((p.engine.nav_id(p.view).unwrap(), if typed { ALL } else { "lax none plain" }));
+            p.load(p.other("/x", ""));
+        }
+        for (nav_id, cookies) in navs {
+            p.engine.next_load_by(p.view, LoadBy::Repeat(nav_id));
+            p.load(echo.clone());
+            assert_eq!(p.sent(), cookies, "typed first {typed_first}");
+        }
+        p.engine.next_load_by(p.view, LoadBy::Repeat(u64::MAX));
+        p.load(echo);
+        assert_eq!(p.sent(), "lax none plain", "one that is not remembered");
+    }
+}
+
 /// A tab opened by a page is that page's, in the view that asked and in one of its own.
 #[test]
 fn a_new_tab_is_the_page_that_opened_it() {

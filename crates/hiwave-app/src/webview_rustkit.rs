@@ -1155,6 +1155,9 @@ impl RustKitView {
                     self.internal_reads.borrow_mut().push((*nav_id, payload.clone()));
                 }
                 PageEvent::Download(file) => self.downloads.borrow_mut().push(file.clone()),
+                PageEvent::LoadState { state: LoadState::Committed, nav_id } => {
+                    self.history.borrow_mut().shown.brought_by(*nav_id);
+                }
                 _ => self.pointer_event(event),
             }
         }
@@ -1261,20 +1264,24 @@ impl RustKitView {
         let step = self.history.borrow().shown.step(delta, *self.loading.borrow());
         let Some((entry, url)) = step else { return false };
         *self.current_url.borrow_mut() = Some(url.to_string());
-        self.load_entry(entry, &url, LoadBy::Again);
+        let by = LoadBy::repeating(self.history.borrow().shown.load_of(entry));
+        self.load_entry(entry, &url, by);
         true
     }
 
     /// Load `url`, asked for by `by`, and, once its page is there, put it in the tab's history.
     fn load_entry(&self, entry: Entry, url: &Url, by: LoadBy) {
         self.navigated.set(true);
-        self.load_url_blocking(url.as_str(), by);
-        let mut history = self.history.borrow_mut();
         if self.content.is_some() {
-            history.shown.expect(self.accepted_nav.get(), entry, url.clone());
+            self.load_url_blocking(url.as_str(), by);
+            self.history.borrow_mut().shown.expect(self.accepted_nav.get(), entry, url.clone());
         } else {
-            // Flag off nothing reads the page's reports.
-            history.shown.apply_unseen(entry, url.clone());
+            // Flag off the address does not wait for its page. The page says which load brought it (`drop_events`);
+            // what the one before it said is read first.
+            self.cancel_load();
+            self.drop_events();
+            self.history.borrow_mut().shown.apply_unseen(entry, url.clone());
+            self.load_url_blocking(url.as_str(), by);
         }
         self.chrome_updates.borrow_mut().history = true;
     }
@@ -1306,7 +1313,8 @@ impl RustKitView {
             Some(u) => {
                 // PAGE-RECOVERY: the error page is `about:blank`; this is the address the person sees.
                 *self.current_url.borrow_mut() = Some(u.clone());
-                self.load_url_blocking(&u, LoadBy::Again);
+                let load = Url::parse(&u).ok().and_then(|url| self.history.borrow().shown.load_again(&url));
+                self.load_url_blocking(&u, LoadBy::repeating(load));
                 let url = Url::parse(&u).map(String::from).unwrap_or(u);
                 self.history.borrow_mut().shown.asked_again(self.accepted_nav.get(), &url);
                 self.chrome_updates.borrow_mut().history = true;

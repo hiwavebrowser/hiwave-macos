@@ -1174,7 +1174,8 @@ fn two_site_server() -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
 }
 
 /// A tab another site's page opened stays that page's on every way back to it: a workspace away and back, a copy
-/// of the tab, its first load by selecting it, and a menu's link in a new tab. A typed address is the user's.
+/// of the tab, its first load by selecting it, the Back button, and a menu's link in a new tab. A typed address is
+/// the user's.
 #[test]
 fn a_tab_a_page_opened_is_loaded_as_that_pages() {
     use crate::ipc::{self, IpcMessage};
@@ -1182,7 +1183,7 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
     const PAGES: &str = "lax=1";
     for mode in MODES {
         for per_tab in [false, true] {
-            for case in ["workspace", "copy", "select", "menu link", "typed", "typed copy"] {
+            for case in ["workspace", "copy", "select", "menu link", "typed", "typed copy", "back", "typed back", "twice"] {
                 let what = format!("{mode:?} per_tab={per_tab} {case}");
                 let (port, seen) = two_site_server();
                 let (ours, other) = (format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}"));
@@ -1225,6 +1226,23 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                     seen.lock().unwrap().clone()
                 };
                 let typed = |url: String| handle(UserEvent::Navigate(url, NavInitiator::Browser));
+                // Until the page asked for last is there, and in the tab's history.
+                let arrived = |shown: &UnifiedContentWebView| {
+                    let deadline = Instant::now() + WAIT;
+                    loop {
+                        let _ = rk(shown).take_chrome_updates();
+                        if !rk(shown).step_load() && !rk(shown).page_loading() {
+                            break;
+                        }
+                        assert!(Instant::now() < deadline, "{what}: the page did not load");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                };
+                let back = |shown: &UnifiedContentWebView| {
+                    arrived(shown);
+                    assert!(rk(shown).nav_back(), "{what}: nowhere to go back to");
+                    arrived(shown);
+                };
 
                 // Our site's cookies, then the other site's page.
                 let shown = typed(format!("{ours}/set"));
@@ -1246,6 +1264,34 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                     send(IpcMessage::DuplicateTab { id });
                     handle(crate::active_tab_event(&state, false).expect("the copy"));
                     assert_eq!(echoes(2), ["strict=1; lax=1", "strict=1; lax=1"], "{what}");
+                    continue;
+                }
+                if case == "typed back" {
+                    // Its page has to be there before the next: one that never came is no entry.
+                    arrived(&typed(format!("{ours}/echo")));
+                    assert_eq!(echoes(1).len(), 1, "{what}");
+                    back(&typed(format!("{other}/away")));
+                    assert_eq!(echoes(2), ["strict=1; lax=1", "strict=1; lax=1"], "{what}: from another site's page");
+                    continue;
+                }
+                if case == "twice" {
+                    // One address, first from the other site's page, later typed: each entry keeps its own.
+                    let all = "strict=1; lax=1";
+                    arrived(&handle(UserEvent::Navigate(format!("{ours}/echo"), NavInitiator::Page)));
+                    arrived(&typed(format!("{other}/away")));
+                    let shown = typed(format!("{ours}/echo"));
+                    back(&shown);
+                    assert_eq!(echoes(2), [PAGES, all], "{what}");
+                    back(&shown);
+                    assert_eq!(echoes(3), [PAGES, all, PAGES], "{what}: the first entry");
+                    assert!(rk(&shown).nav_reload(), "{what}");
+                    arrived(&shown);
+                    assert_eq!(echoes(4), [PAGES, all, PAGES, PAGES], "{what}: loaded again");
+                    for _ in 0..2 {
+                        assert!(rk(&shown).nav_forward(), "{what}: nowhere to go forward to");
+                        arrived(&shown);
+                    }
+                    assert_eq!(echoes(5), [PAGES, all, PAGES, PAGES, all], "{what}: the later entry");
                     continue;
                 }
                 if case == "menu link" {
@@ -1283,6 +1329,12 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                 if case == "copy" {
                     send(IpcMessage::DuplicateTab { id: b.0.to_string() });
                     handle(crate::active_tab_event(&state, false).expect("the copy"));
+                    assert_eq!(echoes(2), [PAGES, PAGES], "{what}");
+                    continue;
+                }
+                if case == "back" {
+                    arrived(&turn());
+                    back(&typed(format!("{ours}/away")));
                     assert_eq!(echoes(2), [PAGES, PAGES], "{what}");
                     continue;
                 }

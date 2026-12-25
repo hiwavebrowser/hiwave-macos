@@ -19,15 +19,22 @@ pub(super) enum Entry {
     At(usize),
 }
 
+#[derive(Debug, Clone)]
+struct Visit {
+    url: Url,
+    /// The navigation that brought its page: Back, Forward and Reload are asked for by whoever asked for that one.
+    load: Option<u64>,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct TabHistory {
-    entries: Vec<Url>,
+    entries: Vec<Visit>,
     index: usize,
     /// The load on its way, by its navigation id, and the address asked for.
     /// It stays when the load ends without its page, until the next load.
     coming: Option<(u64, Entry, Url)>,
     /// The entries and the current one before [`Self::apply_unseen`].
-    before: Option<(Vec<Url>, usize)>,
+    before: Option<(Vec<Visit>, usize)>,
 }
 
 impl TabHistory {
@@ -35,7 +42,7 @@ impl TabHistory {
     /// that page loaded again, and adds nothing.
     pub(super) fn entry_for(&self, url: &Url, replace: bool) -> Entry {
         match self.entries.get(self.index) {
-            Some(current) if replace || current == url => Entry::Replace,
+            Some(current) if replace || current.url == *url => Entry::Replace,
             _ => Entry::Add,
         }
     }
@@ -48,7 +55,39 @@ impl TabHistory {
             _ => self.index,
         };
         let to = from.checked_add_signed(delta)?;
-        Some((Entry::At(to), self.entries.get(to)?.clone()))
+        Some((Entry::At(to), self.entries.get(to)?.url.clone()))
+    }
+
+    /// The navigation that brought the page of the entry `entry` goes to.
+    pub(super) fn load_of(&self, entry: Entry) -> Option<u64> {
+        match entry {
+            Entry::At(at) => self.entries.get(at)?.load,
+            Entry::Add | Entry::Replace => None,
+        }
+    }
+
+    /// The navigation a reload of `url` repeats: that of the entry a step to `url` goes to, else the one that brought
+    /// the page on screen, whose address its script may have changed. `None`: a load of `url` that has not come, or
+    /// another site's address than that page's.
+    pub(super) fn load_again(&self, url: &Url) -> Option<u64> {
+        if let Some((_, entry, _)) = self.coming.as_ref().filter(|(.., asked)| asked == url) {
+            return self.load_of(*entry);
+        }
+        let page = |url: &Url| {
+            let mut url = url.clone();
+            url.set_fragment(None);
+            url
+        };
+        let shown = self.entries.get(self.index)?;
+        (shown.url.origin() == url.origin() || page(&shown.url) == page(url)).then_some(shown.load)?
+    }
+
+    /// Navigation `nav_id` brought the current entry's page. A later one there (a reload, a page of the app's own)
+    /// changes nothing: it repeats the first or is not the entry's.
+    pub(super) fn brought_by(&mut self, nav_id: u64) {
+        if let Some(visit) = self.entries.get_mut(self.index) {
+            visit.load.get_or_insert(nav_id);
+        }
     }
 
     pub(super) fn expect(&mut self, nav_id: u64, entry: Entry, url: Url) {
@@ -75,12 +114,13 @@ impl TabHistory {
     pub(super) fn arrived(&mut self, nav_id: u64, url: &Url) -> bool {
         let Some((_, entry, _)) = self.coming.take_if(|(nav, ..)| *nav == nav_id) else { return false };
         self.apply(entry, url.clone());
+        self.brought_by(nav_id);
         true
     }
 
     /// The page on screen.
     pub(super) fn current(&self) -> Option<&Url> {
-        self.entries.get(self.index)
+        self.entries.get(self.index).map(|visit| &visit.url)
     }
 
     /// [`Self::apply`] for a load whose end is not reported: it may be answered with no page.
@@ -100,19 +140,21 @@ impl TabHistory {
     /// says so is on screen in its place: an entry like any page.
     /// Whether that load was one of this history's.
     pub(super) fn broke(&mut self, url: &Url) -> bool {
-        let Some((_, entry, url)) = self.coming.take_if(|(.., asked)| asked == url) else { return false };
+        let Some((nav_id, entry, url)) = self.coming.take_if(|(.., asked)| asked == url) else { return false };
         self.apply(entry, url);
+        self.brought_by(nav_id);
         true
     }
 
     /// The path of every entry, and which one is on screen.
     #[cfg(test)]
     pub(super) fn paths(&self) -> (Vec<&str>, usize) {
-        (self.entries.iter().map(Url::path).collect(), self.index)
+        (self.entries.iter().map(|visit| visit.url.path()).collect(), self.index)
     }
 
     pub(super) fn apply(&mut self, entry: Entry, url: Url) {
         self.coming = None;
+        let url = Visit { url, load: None };
         match entry {
             Entry::At(to) if to < self.entries.len() => {
                 self.index = to;
@@ -246,6 +288,30 @@ mod tests {
         history.expect(8, Entry::At(0), url("a"));
         assert!(history.broke(&url("a")));
         assert_eq!((at(&history, -1, false), at(&history, 2, false).as_deref()), (None, Some("c")));
+    }
+
+    #[test]
+    fn a_step_and_a_reload_name_the_entrys_own_load() {
+        let mut history = TabHistory::default();
+        for (nav_id, path) in [(1, "x"), (2, "y"), (3, "x")] {
+            history.expect(nav_id, Entry::Add, url(path));
+            assert!(history.arrived(nav_id, &url(path)));
+        }
+        assert_eq!(history.load_again(&url("x#part")), Some(3));
+        assert_eq!(history.load_again(&url("pushed")), Some(3), "the page changed its address");
+        assert_eq!(history.load_again(&Url::parse("https://other.test/x").unwrap()), None);
+        let (back, _) = history.step(-2, false).unwrap();
+        assert_eq!(history.load_of(back), Some(1), "not the newer load of that address");
+        history.expect(4, back, url("x"));
+        assert_eq!(history.load_again(&url("x")), Some(1), "the step's, asked for again");
+        assert!(history.arrived(4, &url("x")));
+        history.brought_by(40);
+        assert_eq!((history.load_of(back), history.load_again(&url("x"))), (Some(4), Some(4)), "not the app's own page there");
+        history.expect(5, Entry::Add, url("z"));
+        assert_eq!(history.load_again(&url("z")), None, "one that has not come");
+        assert_eq!(history.load_again(&url("x")), Some(4), "the page on screen");
+        assert!(history.broke(&url("z")));
+        assert_eq!(history.load_again(&url("z")), Some(5), "the page that broke");
     }
 
     #[test]

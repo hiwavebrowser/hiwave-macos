@@ -400,6 +400,7 @@ impl Engine {
                 Some(i) => page(Some(&i.from)),
                 None => load_source::of(self.views.get(&id).and_then(|v| v.app_storage_tab), url),
             },
+            (None, Some(LoadBy::Repeat(nav_id))) => load_source::of_load(&self.nav_seq, nav_id),
             (None, Some(LoadBy::Direct)) => opener.map_or(CookieSite::User, |i| page(Some(&i.from))),
             // Not said: a page's, whichever it is.
             (None, None) => page(opener.map(|i| &i.from)),
@@ -758,6 +759,7 @@ impl Engine {
         // Before the initiator that is no referrer goes: it still says whose load this is.
         let cookie_site = self.load_site(id, &url, armed.as_ref().map(|a| &a.from), initiator.as_ref());
         load_source::note(self.views.get(&id).and_then(|v| v.app_storage_tab), &url, &cookie_site);
+        load_source::note_load(&self.nav_seq, generation, &cookie_site);
         let initiator = initiator.filter(|i| i.refers);
         // A page can lose the initiator held for it (by starting a second navigation), so none held does
         // not mean the person asked: the embedder says so.
@@ -996,10 +998,12 @@ impl Engine {
         // A committed navigation replaces the document; start at the top.
         view.scroll_offset = (0.0, 0.0);
         view.lay.forget_script_restyle();
+        let nav_id = view.nav_id;
 
         let _ = self.event_tx.send(EngineEvent::NavigationCommitted {
             view_id: id,
             url: url.clone(),
+            nav_id,
         });
 
         let body = match (body, response) {
@@ -1646,10 +1650,12 @@ impl Engine {
         // A committed navigation replaces the document; start at the top.
         view.scroll_offset = (0.0, 0.0);
         view.lay.forget_script_restyle();
+        let nav_id = view.nav_id;
 
         let _ = self.event_tx.send(EngineEvent::NavigationCommitted {
             view_id: id,
             url: url.clone(),
+            nav_id,
         });
 
         // Parse HTML
