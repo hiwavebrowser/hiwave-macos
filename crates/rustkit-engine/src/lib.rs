@@ -594,6 +594,15 @@ mod sync_xhr_tests;
 #[path = "tests/inline_mid_line_tests.rs"]
 mod inline_mid_line_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/wrapped_link_click_tests.rs"]
+mod wrapped_link_click_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/link_hit_grid_tests.rs"]
+mod link_hit_grid_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_hit_cost_tests.rs"]
+mod inline_hit_cost_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/inline_out_of_flow_tests.rs"]
 mod inline_out_of_flow_tests;
 #[cfg(all(test, feature = "headless"))]

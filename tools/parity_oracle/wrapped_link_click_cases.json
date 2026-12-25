@@ -1,0 +1,209 @@
+{
+ "chrome": "148.0.7778.216",
+ "css": "body{margin:0;font:10px/20px Ahem;width:200px}p{margin:0}",
+ "match": "(function () {\n  var id = function (e) { e = e && e.closest('[id]'); return e ? e.id : '.'; }, at = function (x, y) { return document.elementFromPoint(x, y); };\n  var p = document.getElementById('p'), box = p.getBoundingClientRect(), wrong = [], drawn = [], rows = [], letters = 0;\n  (function walk(n) {\n    for (var c = n.firstChild; c; c = c.nextSibling) {\n      if (c.nodeType === 1) {\n        if (getComputedStyle(c).display === 'inline-block' && !c.firstChild) {\n          var b = c.getBoundingClientRect(); drawn.push({ left: b.left, right: b.right, top: b.top - 10, bottom: b.bottom + 10 });\n          for (var i = 0; i < 9; i++) {\n            var bx = b.left + b.width * (i % 3 + 0.5) / 3, by = b.top + b.height * (Math.floor(i / 3) + 0.5) / 3;\n            if (id(at(bx, by)) !== id(c)) wrong.push('picture ' + Math.round(b.left - box.left) + ',' + Math.round(b.top - box.top) + ' ' + b.width + 'x' + b.height + ' at ' + Math.round(by - box.top) + ' hits ' + id(at(bx, by)));\n          }\n        }\n        walk(c);\n      } else if (c.nodeType === 3) {\n        for (var k = 0; k < c.data.length; k++) {\n          var range = document.createRange(); range.setStart(c, k); range.setEnd(c, k + 1);\n          var r = range.getClientRects()[0];\n          if (!r || r.width <= 0) continue;\n          drawn.push(r);\n          if (c.data[k] !== 'x') continue;\n          letters++; if (rows.indexOf((r.top + r.bottom) / 2) < 0) rows.push((r.top + r.bottom) / 2);\n          for (var part = 0.1; part < 1; part += 0.4) {\n            var x = (r.left + r.right) / 2, y = r.top + r.height * part;\n            if (id(at(x, y)) !== id(n)) wrong.push('letter ' + Math.round(x - box.left) + ',' + Math.round(y - box.top) + ' of ' + id(n) + ' hits ' + id(at(x, y)));\n          }\n        }\n      }\n    }\n  })(p);\n  var padded = p.querySelector('[style*=padding]');\n  rows.forEach(function (y) {\n    for (var x = box.left + 2.5; x < box.right && !padded; x += 5) {\n      if (!drawn.some(function (r) { return r.left <= x && x < r.right && r.top <= y && y < r.bottom; }) && id(at(x, y)) !== 'p') {\n        wrong.push('nothing drawn ' + Math.round(x - box.left) + ',' + Math.round(y - box.top) + ' hits ' + id(at(x, y)));\n      }\n    }\n  });\n  return letters + ' letters' + wrong.map(function (w) { return '; ' + w; }).join('');\n})()",
+ "lines": {
+  "ask": "(function () {\n  var p = document.getElementById('p').getBoundingClientRect(), lines = [];\n  for (var y = 10; y < p.height; y += 20) {\n    var line = '';\n    for (var x = 5; x < 200; x += 10) { var e = document.elementFromPoint(p.x + x, p.y + y); e = e && e.closest('[id]'); line += e ? e.id : '.'; }\n    lines.push(line);\n  }\n  return lines.join('|');\n})()",
+  "cases": [
+   {
+    "name": "a link over three lines",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp",
+    "match": "35 letters"
+   },
+   {
+    "name": "two links",
+    "body": "<p id=p>xxxx <a id=b>xxx xxx</a> <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppbbbbbbbpaaaaapp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp",
+    "match": "38 letters"
+   },
+   {
+    "name": "a link in a span",
+    "body": "<p id=p>xxxx <span id=s>xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx</span> xxx</p>",
+    "chrome": "pppppssssaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaassspppppppppppp",
+    "match": "35 letters"
+   },
+   {
+    "name": "a link that holds a bold run",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx <b>xxx</b> xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp",
+    "match": "35 letters"
+   },
+   {
+    "name": "a link that starts the next line",
+    "body": "<p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppppppp|aaaaaaappppppppppppp",
+    "match": "26 letters"
+   },
+   {
+    "name": "centred",
+    "body": "<p id=p style=\"text-align:center\"><a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a></p>",
+    "chrome": "ppaaaaaaaaaaaaaaaapp|pppppaaaaaaaaaappppp",
+    "match": "23 letters"
+   },
+   {
+    "name": "to the right",
+    "body": "<p id=p style=\"text-align:right\"><a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a></p>",
+    "chrome": "ppppaaaaaaaaaaaaaaaa|ppppppppppaaaaaaaaaa",
+    "match": "23 letters"
+   },
+   {
+    "name": "right to left",
+    "body": "<p id=p dir=rtl style=\"text-align:right\"><a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a></p>",
+    "chrome": "ppppaaaaaaaaaaaaaaaa|ppppppppppaaaaaaaaaa",
+    "match": "23 letters"
+   },
+   {
+    "name": "a paragraph that is all link",
+    "body": "<p id=p><a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a></p>",
+    "chrome": "aaaaaaaaaaaaaaaapppp|aaaaaaaaaapppppppppp",
+    "match": "23 letters"
+   },
+   {
+    "name": "a link that keeps its line breaks",
+    "body": "<p id=p><a id=a style=\"white-space:pre-wrap\">xxxxx xxx\nxxxx\nxx</a> xxx</p>",
+    "chrome": "aaaaaaaaappppppppppp|aaaapppppppppppppppp|aapppppppppppppppppp",
+    "match": "17 letters"
+   },
+   {
+    "name": "a link, then text that wraps",
+    "body": "<p id=p>xxxx <a id=a>xxx</a> xxxxx xxxxxx xxx xxxx xxxxx</p>",
+    "chrome": "pppppaaapppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp",
+    "match": "30 letters"
+   },
+   {
+    "name": "a wrapped link, then text that wraps",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxxxxx xxxxxxx xx xxx</p>",
+    "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp|pppppppppppppppppppp",
+    "match": "50 letters"
+   },
+   {
+    "name": "an inline-block link",
+    "body": "<p id=p>xxxx <a id=a style=\"display:inline-block;width:100px;padding:0 10px\">xxxxx xxx xxxx</a> xx</p>",
+    "chrome": "pppppaaaaaaaaaaaappp|pppppaaaaaaaaaaaappp",
+    "match": "18 letters"
+   },
+   {
+    "name": "a wrapped link with padding",
+    "body": "<p id=p>xxxx xx <a id=a style=\"padding:0 10px\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "ppppppppaaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaaapppppppppppppp",
+    "match": "34 letters"
+   },
+   {
+    "name": "a wrapped link with a picture in it",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b style=\"display:inline-block;vertical-align:top;width:40px;height:20px\"></b> xxxxx</a> xx</p>",
+    "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp",
+    "match": "28 letters"
+   },
+   {
+    "name": "after a float, a link that starts the next line",
+    "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppppppp|aaaaaaappppppppppppp",
+    "match": "26 letters"
+   }
+  ]
+ },
+ "elsewhere": {
+  "ask": "(function () {\n  var p = document.getElementById('p').getBoundingClientRect(), lines = [];\n  for (var y = 10; y < p.height; y += 20) {\n    var line = '';\n    for (var x = 5; x < 200; x += 10) { var e = document.elementFromPoint(p.x + x, p.y + y); e = e && e.closest('[id]'); line += e ? e.id : '.'; }\n    lines.push(line);\n  }\n  return lines.join('|');\n})()",
+  "cases": [
+   {
+    "name": "centred, words before the link",
+    "body": "<p id=p style=\"text-align:center\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "why": "only a left-aligned, left-to-right line splits an inline that starts mid-line",
+    "chrome": "ppppppppppppaaaaappp|ppaaaaaaaaaaaaaaappp|ppppaaaaappppppppppp",
+    "match": "35 letters"
+   },
+   {
+    "name": "to the right, words before the link",
+    "body": "<p id=p style=\"text-align:right\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "why": "only a left-aligned, left-to-right line splits an inline that starts mid-line",
+    "chrome": "pppppppppppppppaaaaa|pppppaaaaaaaaaaaaaaa|ppppppppaaaaappppppp",
+    "match": "35 letters"
+   },
+   {
+    "name": "right to left, words before the link",
+    "body": "<p id=p dir=rtl>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "why": "lines of a right-to-left block start at the left",
+    "chrome": "pppppppppppppppaaaaa|pppppaaaaaaaaaaaaaaa|ppppppppaaaaappppppp",
+    "match": "35 letters"
+   },
+   {
+    "name": "a link that keeps its line breaks, words before it",
+    "body": "<p id=p>xxxx <a id=a style=\"white-space:pre-wrap\">xxx xx\nxxxx\nxx</a> xxx</p>",
+    "why": "lines after a kept line break start where the link does",
+    "chrome": "pppppaaaaaappppppppp|aaaapppppppppppppppp|aapppppppppppppppppp",
+    "match": "18 letters"
+   },
+   {
+    "name": "a link with a space before its bold run",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx <b>xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>",
+    "why": "a space at the end of a line keeps its width when an inline ends after it",
+    "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp",
+    "match": "35 letters"
+   },
+   {
+    "name": "a link with a space before a bold run on the next line",
+    "body": "<p id=p>xxxx xxxx xxx <a id=a>xx <b>xxxx xx</b></a> xxx</p>",
+    "why": "a space at the end of a line keeps its width when an inline ends after it",
+    "chrome": "ppppppppppppppaapppp|aaaaaaappppppppppppp",
+    "match": "22 letters"
+   },
+   {
+    "name": "a link whose bold run begins with a space",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx<b> xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>",
+    "why": "a word after the space an inline begins with stays on a line too short for it",
+    "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp",
+    "match": "35 letters"
+   },
+   {
+    "name": "a link whose bold run begins with a space and starts the next line",
+    "body": "<p id=p>xxxx xxxx xxx <a id=a>xx<b> xxxx xx</b></a> xxx</p>",
+    "why": "a word after the space an inline begins with stays on a line too short for it",
+    "chrome": "ppppppppppppppaapppp|aaaaaaappppppppppppp",
+    "match": "22 letters"
+   }
+  ]
+ },
+ "between": {
+  "ask": "(function () {\n  var p = document.getElementById('p').getBoundingClientRect(), lines = [];\n  for (var y = 1.25; y < p.height; y += 2.5) {\n    var line = '';\n    for (var x = 5; x < 200; x += 10) { var e = document.elementFromPoint(p.x + x, p.y + y); e = e && e.closest('[id]'); line += e ? e.id : '.'; }\n    lines.push(line);\n  }\n  return lines.join('|');\n})()",
+  "cases": [
+   {
+    "name": "a low picture in a wrapped link",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b id=b style=\"display:inline-block;width:40px;height:10px\"></b> xxxxx</a> xx</p>",
+    "why": "a picture in a link that starts mid-line sits at the top of the letters, not on the baseline",
+    "chrome": "pppppppppppppppppppp|pppppppppppppppppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppbbbbppppp|aaaaaaaaaaabbbbppppp|aaaaaaaaaaabbbbppppp|aaaaaaaaaaabbbbppppp|aaaaaaaaaaaaaaappppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp",
+    "match": "28 letters"
+   },
+   {
+    "name": "lines twice as high as the text",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppppppp|pppppppppppppppppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp",
+    "match": "35 letters"
+   },
+   {
+    "name": "lines four times as high",
+    "body": "<p id=p style=\"line-height:40px\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp",
+    "match": "35 letters"
+   },
+   {
+    "name": "lines as high as the text",
+    "body": "<p id=p style=\"line-height:10px\">xxxx xxx <a id=a>xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp|aaaaappppppppppppppp",
+    "match": "35 letters"
+   },
+   {
+    "name": "padding on all sides",
+    "body": "<p id=p style=\"line-height:40px\">xxxx xx <a id=a style=\"padding:5px 10px\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp",
+    "match": "34 letters"
+   },
+   {
+    "name": "padding and a border",
+    "body": "<p id=p style=\"line-height:40px\">xxxx xx <a id=a style=\"padding:5px;border:5px solid\">xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppppppppppppp|pppppppppppppppppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|ppppppppaaaaaapppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|aaaaaaaaaaaaaaappppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|aaaaaapppppppppppppp|pppppppppppppppppppp|pppppppppppppppppppp",
+    "match": "34 letters"
+   }
+  ]
+ }
+}
