@@ -64,6 +64,7 @@ impl Path {
 
     /// An elliptical arc command as cubics (Blink's
     /// `SVGPathNormalizer::DecomposeArcToCubic`).
+    // Adapted from Blink `core/svg/svg_path_parser.cc`, LGPL-2.0-or-later; see THIRD_PARTY_NOTICES.md.
     fn arc_to(&mut self, rx: f64, ry: f64, rotation_deg: f64, large: bool, sweep: bool, end: P) {
         let start = self.at;
         let (mut rx, mut ry) = (rx.abs(), ry.abs());
@@ -526,6 +527,7 @@ impl Measure {
     /// its control polygon. So a path's length is its true length, where a
     /// shape's is Skia's chords: `M10 10 C 20 20, 40 20, 50 10` is 43.81,
     /// and the same cubic cut into chords would be 43.74.
+    // Adapted from Blink `platform/graphics/path_traversal_state.cc`, LGPL-2.0-or-later; see THIRD_PARTY_NOTICES.md.
     fn fine(&mut self, points: &[P], t0: f64, t1: f64, depth: u32, seg: usize) {
         let polygon: f64 = points.windows(2).map(|w| distance(w[0], w[1])).sum();
         let chord = distance(points[0], points[points.len() - 1]);
