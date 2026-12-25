@@ -1,14 +1,16 @@
 //! `String` and `String.prototype`.
 //!
 //! `this` stays the rooted string it is: a method reads its units where the store has them ([`text`]), gives the same
-//! string back where nothing changes, and fills a new one once, its length known. A pattern of `RegExp` stops the
-//! program, and so does a method that is not here yet.
-mod search;
-mod text;
+//! string back where nothing changes, and fills a new one once, its length known. What needs data that is not here
+//! stops the program: a pattern of `RegExp`, `normalize` past where nothing can change, and a locale's own rules.
+mod case;
+pub(crate) mod search;
+pub(crate) mod text;
 
-use crate::{absent_symbols, built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
+use crate::iterator::{result, wrong_receiver};
+use crate::{built, constructor, create_from, element, kept, length_of, link, members, Out};
 use sg_vm::{intrinsic, names, number_to_string, Args, Attrs, Class, Halt, Key, Kind, Local, Scope, Store};
-use text::{fill, length, lend, too_long, unit, work, Filler, Lent, MAX_LENGTH};
+use text::{each, fill, length, lend, too_long, unit, work, Filler, Lent, Unit, MAX_LENGTH};
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
@@ -17,29 +19,29 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let string = constructor(&cx, "String", 1, construct::<S>, proto, &statics)?;
     link(&cx, proto, string)?;
     let to_start = [
-        lacking("anchor"),
+        built("anchor", 1, anchor::<S>),
         built("at", 1, at::<S>),
-        lacking("big"),
-        lacking("blink"),
-        lacking("bold"),
+        built("big", 0, big::<S>),
+        built("blink", 0, blink::<S>),
+        built("bold", 0, bold::<S>),
         built("charAt", 1, char_at::<S>),
         built("charCodeAt", 1, char_code_at::<S>),
         built("codePointAt", 1, code_point_at::<S>),
         built("concat", 1, concat::<S>),
         built("endsWith", 1, ends_with::<S>),
-        lacking("fontcolor"),
-        lacking("fontsize"),
-        lacking("fixed"),
+        built("fontcolor", 1, fontcolor::<S>),
+        built("fontsize", 1, fontsize::<S>),
+        built("fixed", 0, fixed::<S>),
         built("includes", 1, includes::<S>),
         built("indexOf", 1, index_of::<S>),
-        lacking("isWellFormed"),
-        lacking("italics"),
+        built("isWellFormed", 0, is_well_formed::<S>),
+        built("italics", 0, italics::<S>),
         built("lastIndexOf", 1, last_index_of::<S>),
-        lacking("link"),
-        lacking("localeCompare"),
+        built("link", 1, link_to::<S>),
+        built("localeCompare", 1, locale_compare::<S>),
         built("match", 1, match_::<S>),
         built("matchAll", 1, match_all::<S>),
-        lacking("normalize"),
+        built("normalize", 0, normalize::<S>),
         built("padEnd", 1, pad_end::<S>),
         built("padStart", 1, pad_start::<S>),
         built("repeat", 1, repeat::<S>),
@@ -47,16 +49,16 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         built("replaceAll", 2, replace_all::<S>),
         built("search", 1, search_::<S>),
         built("slice", 2, slice::<S>),
-        lacking("small"),
+        built("small", 0, small::<S>),
         built("split", 2, split::<S>),
-        lacking("strike"),
-        lacking("sub"),
+        built("strike", 0, strike::<S>),
+        built("sub", 0, sub::<S>),
         built("substr", 2, substr::<S>),
         built("substring", 2, substring::<S>),
-        lacking("sup"),
+        built("sup", 0, sup::<S>),
         built("startsWith", 1, starts_with::<S>),
         built("toString", 0, to_string::<S>),
-        lacking("toWellFormed"),
+        built("toWellFormed", 0, to_well_formed::<S>),
         built("trim", 0, trim::<S>),
         built("trimStart", 0, trim_start::<S>),
     ];
@@ -66,14 +68,18 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     members(&cx, proto, &[built("trimEnd", 0, trim_end::<S>)])?;
     cx.define(proto, cx.key("trimRight")?, cx.get_named(proto, "trimEnd")?, Attrs::HIDDEN)?;
     let rest = [
-        lacking("toLocaleLowerCase"),
-        lacking("toLocaleUpperCase"),
-        lacking("toLowerCase"),
-        lacking("toUpperCase"),
+        built("toLocaleLowerCase", 0, to_locale_lower_case::<S>),
+        built("toLocaleUpperCase", 0, to_locale_upper_case::<S>),
+        built("toLowerCase", 0, to_lower_case::<S>),
+        built("toUpperCase", 0, to_upper_case::<S>),
         built("valueOf", 0, value_of::<S>),
     ];
     members(&cx, proto, &rest)?;
-    absent_symbols(&cx, proto, &[Key::ITERATOR])
+    cx.define(proto, Key::ITERATOR, cx.function("[Symbol.iterator]", 0, iterator::<S>)?, Attrs::HIDDEN)?;
+    let iterator_proto = cx.object_with(cx.at(kept::ITERATOR_PROTO), Class::Ordinary, 0)?;
+    cx.keep(kept::STRING, iterator_proto);
+    cx.method(iterator_proto, "next", 0, next::<S>)?;
+    cx.define(iterator_proto, Key::TO_STRING_TAG, cx.string("String Iterator")?, Attrs::CONFIGURABLE)
 }
 
 // ---- what the methods share ----
@@ -132,7 +138,11 @@ fn cut<'s, S: Store>(cx: &'s Scope<'_, S>, text: Local<'s>, from: usize, to: usi
 enum Piece<'s> {
     Ascii(&'static [u8]),
     Of(Local<'s>),
+    /// The string with `&quot;` for each `"`.
+    Quoted(Local<'s>),
 }
+
+const QUOTE: &[u8] = b"&quot;";
 
 /// The pieces, one after the other.
 fn join<'s, S: Store>(cx: &'s Scope<'_, S>, pieces: &[Piece<'s>]) -> Out<'s> {
@@ -144,6 +154,12 @@ fn join<'s, S: Store>(cx: &'s Scope<'_, S>, pieces: &[Piece<'s>]) -> Out<'s> {
             Piece::Of(text) => {
                 wide |= lend(cx, text, |t| t.wide());
                 length(cx, text)
+            }
+            Piece::Quoted(text) => {
+                cx.charge(work(length(cx, text)))?;
+                wide |= lend(cx, text, |t| t.wide());
+                let quotes = lend(cx, text, |t| each!(t, units => units.iter().filter(|u| u.unit() == 34).count()));
+                length(cx, text) + quotes * (QUOTE.len() - 1)
             }
         };
         if len > MAX_LENGTH {
@@ -163,6 +179,12 @@ fn join<'s, S: Store>(cx: &'s Scope<'_, S>, pieces: &[Piece<'s>]) -> Out<'s> {
             match *piece {
                 Piece::Ascii(text) => out.put(Lent::One(text)),
                 Piece::Of(text) => lend(cx, text, |t| out.put(t)),
+                Piece::Quoted(text) => lend(cx, text, |t| {
+                    (0..t.len()).for_each(|i| match t.at(i) {
+                        34 => out.put(Lent::One(QUOTE)),
+                        other => out.push(other),
+                    });
+                }),
             }
         }
         Ok(())
@@ -392,6 +414,39 @@ fn at<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         Some(i) => cut(cx, text, i, i + 1),
         None => Ok(cx.undefined()),
     }
+}
+
+/// `String.prototype[Symbol.iterator]`. The iterator's slot 0 is the string, `undefined` once it is finished; slot 1
+/// is where the next character starts.
+fn iterator<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    if cx.is_nullish(args.this()) {
+        return Err(cx.type_error("String.prototype[Symbol.iterator] called on null or undefined"));
+    }
+    let text = cx.to_string(args.this())?;
+    let iterator = cx.object_with(cx.at(kept::STRING), Class::StringIterator, 2)?;
+    cx.set_slot(iterator, 0, text);
+    cx.set_slot(iterator, 1, cx.int(0));
+    Ok(iterator)
+}
+
+fn next<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let this = args.this();
+    if !cx.is_object(this) || cx.class(this) != Class::StringIterator {
+        return Err(wrong_receiver(cx, this, "String Iterator.prototype.next"));
+    }
+    let text = cx.slot(this, 0)?;
+    if cx.is_undefined(text) {
+        return result(cx, cx.undefined(), true);
+    }
+    let i = cx.to_uint32(cx.slot(this, 1)?)? as usize;
+    if i >= length(cx, text) {
+        cx.set_slot(this, 0, cx.undefined());
+        return result(cx, cx.undefined(), true);
+    }
+    let end = i + character(cx, text, i).1;
+    let value = cut(cx, text, i, end)?;
+    cx.set_slot(this, 1, count(cx, end));
+    result(cx, value, false)
 }
 
 // ---- a part ----
@@ -859,4 +914,141 @@ fn replaced_by_calls<'s, S: Store>(cx: &'s Scope<'_, S>, text: Local<'s>, needle
         made.push(&each, cut(&each, text, from, length(&each, text))?)?;
     }
     made.finish(cx)
+}
+
+// ---- case and form ----
+
+fn to_lower_case<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    case::change(cx, this_string(cx, &args, "toLowerCase")?, false)
+}
+
+fn to_upper_case<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    case::change(cx, this_string(cx, &args, "toUpperCase")?, true)
+}
+
+/// `apart` is the one letter of ASCII whose case is not the same in every locale: Turkish has two kinds of `i`.
+fn in_locale<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, name: &str, upper: bool, apart: u8) -> Out<'s> {
+    let text = this_string(cx, args, name)?;
+    if !cx.is_undefined(args.get(0)) || !lend(cx, text, |t| t.all(|u| u < 128 && u != u16::from(apart))) {
+        return Err(Halt::Unsupported("a locale's own rules for case"));
+    }
+    case::change(cx, text, upper)
+}
+
+fn to_locale_lower_case<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    in_locale(cx, &args, "toLocaleLowerCase", false, b'I')
+}
+
+fn to_locale_upper_case<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    in_locale(cx, &args, "toLocaleUpperCase", true, b'i')
+}
+
+/// What may be between the digits of two texts, at the same places, for [`digits_in_order`].
+const MARKS: &[u8] = b" !\"#%&'()*+,-./:;@TZ[]_";
+
+/// The order of two texts of digits, such as dates of one form: of one length, with the same marks at the same
+/// places. The first digit that differs decides in every locale, whatever it makes of the marks.
+fn digits_in_order(a: Lent, b: Lent) -> Option<std::cmp::Ordering> {
+    let mut order = std::cmp::Ordering::Equal;
+    if a.len() != b.len() {
+        return None;
+    }
+    for i in 0..a.len() {
+        let (a, b) = (u8::try_from(a.at(i)).ok()?, u8::try_from(b.at(i)).ok()?);
+        if a.is_ascii_digit() && b.is_ascii_digit() {
+            order = order.then(a.cmp(&b));
+        } else if a != b || !MARKS.contains(&a) {
+            return None;
+        }
+    }
+    Some(order)
+}
+
+fn locale_compare<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let text = this_string(cx, &args, "localeCompare")?;
+    let other = cx.to_string(args.get(0))?;
+    if !cx.is_undefined(args.get(1)) || !cx.is_undefined(args.get(2)) {
+        return Err(Halt::Unsupported("String.prototype.localeCompare with a locale"));
+    }
+    cx.charge(work(length(cx, text)))?;
+    let order = lend(cx, text, |a| lend(cx, other, |b| if a.same(b) { Some(std::cmp::Ordering::Equal) } else { digits_in_order(a, b) }));
+    order.map(|order| cx.int(order as i32)).ok_or(Halt::Unsupported("the order of two texts in a locale"))
+}
+
+/// The form is checked, and a text is given back where all its characters are below the first that the form can change.
+fn normalize<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let text = this_string(cx, &args, "normalize")?;
+    let form = if cx.is_undefined(args.get(0)) { cx.string("NFC")? } else { cx.to_string(args.get(0))? };
+    let forms: [(&'static [u8], u16); 4] = [(b"NFC", 0x100), (b"NFD", 0xC0), (b"NFKC", 0xA0), (b"NFKD", 0xA0)];
+    let Some((_, end)) = lend(cx, form, |f| forms.into_iter().find(|(name, _)| f.same(Lent::One(name)))) else {
+        return Err(cx.range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD."));
+    };
+    cx.charge(work(length(cx, text)))?;
+    if lend(cx, text, |t| t.all(|u| u < end)) {
+        Ok(text)
+    } else {
+        Err(Halt::Unsupported("String.prototype.normalize where something may change"))
+    }
+}
+
+fn is_well_formed<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let text = this_string(cx, &args, "isWellFormed")?;
+    cx.charge(work(length(cx, text)))?;
+    Ok(cx.boolean(lend(cx, text, |t| t.lone(0)).is_none()))
+}
+
+fn to_well_formed<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let text = this_string(cx, &args, "toWellFormed")?;
+    cx.charge(work(length(cx, text)))?;
+    if lend(cx, text, |t| t.lone(0)).is_none() {
+        return Ok(text);
+    }
+    fill(cx, length(cx, text), true, |out| {
+        lend(cx, text, |t| {
+            let mut from = 0;
+            while let Some(at) = t.lone(from) {
+                out.put(t.cut(from, at));
+                out.push(0xFFFD);
+                from = at + 1;
+            }
+            out.put(t.cut(from, t.len()));
+        });
+        Ok(())
+    })
+}
+
+// ---- the functions that put a string in a tag ----
+
+/// `open`, `this`, `close`. Where `open` ends in a quote the argument comes after it, as the attribute's value.
+fn tagged<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, name: &str, open: &'static [u8], close: &'static [u8]) -> Out<'s> {
+    let text = Piece::Of(this_string(cx, args, name)?);
+    if !open.ends_with(b"\"") {
+        return join(cx, &[Piece::Ascii(open), text, Piece::Ascii(close)]);
+    }
+    let value = Piece::Quoted(cx.to_string(args.get(0))?);
+    join(cx, &[Piece::Ascii(open), value, Piece::Ascii(b"\">"), text, Piece::Ascii(close)])
+}
+
+macro_rules! tags {
+    ($($function:ident $name:literal $open:literal $close:literal,)*) => {$(
+        fn $function<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+            tagged(cx, &args, $name, $open, $close)
+        }
+    )*};
+}
+
+tags! {
+    anchor "anchor" b"<a name=\"" b"</a>",
+    big "big" b"<big>" b"</big>",
+    blink "blink" b"<blink>" b"</blink>",
+    bold "bold" b"<b>" b"</b>",
+    fixed "fixed" b"<tt>" b"</tt>",
+    fontcolor "fontcolor" b"<font color=\"" b"</font>",
+    fontsize "fontsize" b"<font size=\"" b"</font>",
+    italics "italics" b"<i>" b"</i>",
+    link_to "link" b"<a href=\"" b"</a>",
+    small "small" b"<small>" b"</small>",
+    strike "strike" b"<strike>" b"</strike>",
+    sub "sub" b"<sub>" b"</sub>",
+    sup "sup" b"<sup>" b"</sup>",
 }
