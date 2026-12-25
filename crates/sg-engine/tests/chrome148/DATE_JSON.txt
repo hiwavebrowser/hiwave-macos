@@ -21,16 +21,9 @@
 "day" [null]
 {"a":{"key":"a","at":"1970-01-01T00:00:00.007Z"}}
 # ok
-==== sg-case 8608d3bd7630ac4f
-TypeError: Converting circular structure to JSON
-    --> starting at object with constructor 'Date'
-    --- property 'x' closes the circle TypeError: Converting circular structure to JSON
-    --> starting at object with constructor 'Date'
-    --- property 'x' closes the circle
-TypeError: Converting circular structure to JSON
-    --> starting at object with constructor 'Day'
-    |     property 'x' -> object with constructor 'Object'
-    --- property 'y' closes the circle
+==== sg-case 91cd11e29e22a76e
+TypeError TypeError
+TypeError
 RangeError: no
 TypeError: toISOString is not a function
 [null]
