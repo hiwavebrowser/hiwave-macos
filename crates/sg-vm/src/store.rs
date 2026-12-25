@@ -251,6 +251,8 @@ classes! {
     /// Slot 0 is the object iterated, `undefined` once it is finished; 1 the next index; 2 what it gives (keys 0,
     /// values 1, entries 2).
     ArrayIterator,
+    /// What `JSON.rawJSON` makes. No slots: the text is its own frozen property.
+    RawJson,
 }
 
 impl Class {

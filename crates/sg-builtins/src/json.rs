@@ -6,7 +6,7 @@
 //! `parse` has one way through and some shortcuts on it ([`read`]'s `FAST`). `stringify` first tries a pass that only
 //! reads ([`plain`]), and starts again with the general one ([`Writer`]) when that meets anything a program could
 //! notice. `tests` holds the short ways against the long ones.
-use crate::{absent, built, element, global, kept, lacking, length_of, members, Out};
+use crate::{absent, built, element, global, kept, length_of, members, Out};
 use sg_vm::{intrinsic, names, number_to_string, string_to_number, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store, Word};
 use std::collections::HashSet;
 use std::ops::Range;
@@ -27,7 +27,8 @@ const UNITS_PER_CHARGE: usize = 16;
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let json = cx.object()?;
-    let functions = [built("parse", 2, parse::<S>), built("stringify", 3, stringify::<S>), lacking("rawJSON"), lacking("isRawJSON")];
+    let functions =
+        [built("parse", 2, parse::<S>), built("stringify", 3, stringify::<S>), built("rawJSON", 1, raw_json::<S>), built("isRawJSON", 1, is_raw_json::<S>)];
     members(&cx, json, &functions)?;
     cx.define(json, Key::TO_STRING_TAG, cx.string("JSON")?, Attrs::CONFIGURABLE)?;
     global(&cx, "JSON", json)
@@ -48,7 +49,43 @@ fn stringify<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     write::<true, S>(cx, args.get(0), args.get(1), args.get(2))
 }
 
+/// `JSON.rawJSON`: an object that `stringify` writes as the text it was made from. The text is one primitive, from its
+/// first unit to its last.
+fn raw_json<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let string = cx.to_string(args.get(0))?;
+    let text = cx.units(string);
+    let mut r = Reader::new(cx, &text);
+    match r.start() {
+        b'"' => {
+            r.at += 1;
+            r.string::<true>()?;
+        }
+        b'-' | b'0'..=b'9' => {
+            r.number::<true>()?;
+        }
+        b't' => r.word("true")?,
+        b'f' => r.word("false")?,
+        b'n' => r.word("null")?,
+        _ if !text.is_empty() => return Err(r.unexpected()),
+        _ => {}
+    }
+    if text.is_empty() || r.at < text.len() {
+        return Err(cx.error(ErrorKind::Syntax, "Invalid value for JSON.rawJSON"));
+    }
+    let raw = cx.object_with(cx.null(), Class::RawJson, 0)?;
+    cx.define(raw, cx.key(RAW_JSON)?, string, Attrs::ENUMERABLE)?;
+    cx.prevent_extensions(raw);
+    Ok(raw)
+}
+
+fn is_raw_json<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    Ok(cx.boolean(is_object_of(cx, args.get(0), Class::RawJson)))
+}
+
 // ---- what both directions use ----
+
+/// The property that has the text of `JSON.rawJSON`'s object.
+const RAW_JSON: &str = "rawJSON";
 
 /// A register to be assigned to. What it holds first does not matter.
 fn register<'s, S: Store>(cx: &'s Scope<'_, S>) -> Out<'s> {
@@ -166,7 +203,16 @@ struct Reader<'a, 'v, 't, S: Store> {
     last: Option<usize>,
 }
 
-impl<S: Store> Reader<'_, '_, '_, S> {
+impl<'a, 'v, 't, S: Store> Reader<'a, 'v, 't, S> {
+    fn new(cx: &'a Scope<'v, S>, text: &'t [u16]) -> Self {
+        Reader { cx, text, at: 0, decoded: Vec::new(), digits: String::new(), seen: Vec::new(), last: None }
+    }
+
+    /// What a value here begins with: 0 when it is no ASCII character, or the end.
+    fn start(&self) -> u8 {
+        self.peek().and_then(|u| u8::try_from(u).ok()).unwrap_or(0)
+    }
+
     fn peek(&self) -> Option<u16> {
         self.text.get(self.at).copied()
     }
@@ -434,34 +480,34 @@ fn read<'s, const FAST: bool, S: Store>(cx: &'s Scope<'_, S>, text: &[u16], mut 
     let (current, value, open) = (register(cx)?, register(cx)?, cx.array()?);
     // The key in each open container of what is being read, and whether the container is an array.
     let mut levels: Vec<(Key, bool)> = Vec::new();
-    let mut r = Reader { cx, text, at: 0, decoded: Vec::new(), digits: String::new(), seen: Vec::new(), last: None };
+    let mut r = Reader::new(cx, text);
     'value: loop {
         cx.charge(1)?;
         r.space()?;
         let start = r.at;
         let each = cx.child();
-        let made = match r.peek().map(|u| u8::try_from(u).unwrap_or(0)) {
-            Some(b'"') => {
+        let made = match r.start() {
+            b'"' => {
                 r.at += 1;
                 match r.string::<FAST>()? {
                     Some(place) => each.string_units(&text[place])?,
                     None => each.string_units(&r.decoded)?,
                 }
             }
-            Some(b'-' | b'0'..=b'9') => each.number(r.number::<FAST>()?),
-            Some(b't') => {
+            b'-' | b'0'..=b'9' => each.number(r.number::<FAST>()?),
+            b't' => {
                 r.word("true")?;
                 each.boolean(true)
             }
-            Some(b'f') => {
+            b'f' => {
                 r.word("false")?;
                 each.boolean(false)
             }
-            Some(b'n') => {
+            b'n' => {
                 r.word("null")?;
                 each.null()
             }
-            Some(c @ (b'[' | b'{')) => {
+            c @ (b'[' | b'{') => {
                 r.at += 1;
                 let array = c == b'[';
                 let made = if array { each.array()? } else { each.object()? };
@@ -678,7 +724,8 @@ fn write<'s, const FAST: bool, S: Store>(cx: &'s Scope<'_, S>, value: Local, rep
     let holder = cx.object()?;
     cx.define(holder, names::EMPTY, value, Attrs::DATA)?;
     let replacer = call.then_some(replacer);
-    let writer = Writer { cx, holder, value: register(cx)?, open: cx.array()?, replacer, list, gap, to_json, levels: Vec::new(), out: Vec::new() };
+    let (register, open, raw) = (register(cx)?, cx.array()?, cx.key(RAW_JSON)?);
+    let writer = Writer { cx, holder, value: register, open, replacer, list, gap, to_json, raw, levels: Vec::new(), out: Vec::new() };
     match writer.write()? {
         Some(text) => cx.string_units(&text),
         None => Ok(cx.undefined()),
@@ -686,7 +733,7 @@ fn write<'s, const FAST: bool, S: Store>(cx: &'s Scope<'_, S>, value: Local, rep
 }
 
 /// Whether `value` is an object of `class`.
-fn wraps<S: Store>(cx: &Scope<'_, S>, value: Local, class: Class) -> bool {
+fn is_object_of<S: Store>(cx: &Scope<'_, S>, value: Local, class: Class) -> bool {
     cx.is_object(value) && cx.class(value) == class
 }
 
@@ -697,7 +744,12 @@ fn property_list<S: Store>(cx: &Scope<'_, S>, list: Local) -> Result<Rc<[Key]>, 
         cx.charge(1)?;
         let each = cx.child();
         let name = each.get(list, element(&each, i)?)?;
-        if matches!(each.kind(name), Kind::String | Kind::Int32 | Kind::Double) || wraps(&each, name, Class::Number) || wraps(&each, name, Class::String) {
+        let counts = match each.kind(name) {
+            Kind::String | Kind::Int32 | Kind::Double => true,
+            Kind::Object => matches!(each.class(name), Class::Number | Class::String),
+            _ => false,
+        };
+        if counts {
             let key = each.to_key(each.to_string(name)?)?;
             if have.insert(key) {
                 keys.push(key);
@@ -711,12 +763,12 @@ fn property_list<S: Store>(cx: &Scope<'_, S>, list: Local) -> Result<Rc<[Key]>, 
 /// nothing, and the lines break.
 fn gap<S: Store>(outer: &Scope<'_, S>, space: Local) -> Result<Option<Vec<u16>>, Halt> {
     let cx = outer.child();
-    let number = wraps(&cx, space, Class::Number) || matches!(cx.kind(space), Kind::Int32 | Kind::Double);
+    let number = is_object_of(&cx, space, Class::Number) || matches!(cx.kind(space), Kind::Int32 | Kind::Double);
     if number {
         let n = cx.to_number(space)?;
         return Ok((n > 0.0).then(|| vec![u16::from(b' '); n.min(10.0) as usize]));
     }
-    if cx.is_string(space) || wraps(&cx, space, Class::String) {
+    if cx.is_string(space) || is_object_of(&cx, space, Class::String) {
         let mut units = cx.to_units(space)?;
         units.truncate(10);
         return Ok(Some(units).filter(|units| !units.is_empty()));
@@ -811,6 +863,7 @@ struct Writer<'a, 'v, S: Store> {
     list: Option<Rc<[Key]>>,
     gap: Option<Vec<u16>>,
     to_json: Key,
+    raw: Key,
     /// The containers under way, and whether anything was written into each.
     levels: Vec<(Level, bool)>,
     out: Vec<u16>,
@@ -907,6 +960,15 @@ impl<S: Store> Writer<'_, '_, S> {
         }
         self.begin(key)?;
         match kind {
+            // Its text, as it is. The property is frozen, so it is still the one it was made with.
+            Kind::Object if each.class(value) == Class::RawJson => {
+                let store = self.cx.store();
+                let text = store.own(each.peek(value), self.raw).ok_or(Halt::Unsupported("raw JSON without a text"))?;
+                store.with_string(text.value, |units| {
+                    self.out.extend_from_slice(units);
+                    self.cx.charge((units.len() / UNITS_PER_CHARGE) as u32)
+                })?;
+            }
             Kind::Object => {
                 drop(each);
                 self.enter(key)?;
@@ -1570,6 +1632,8 @@ mod tests {
             cx.define(from_above, Key::Index(1), one, Attrs::DATA).unwrap();
             let to_json = with("toJSON", function, Attrs::HIDDEN);
             let below_to_json = cx.object_with(to_json, Class::Ordinary, 0).unwrap();
+            let raw = cx.object_with(cx.null(), Class::RawJson, 0).unwrap();
+            own(raw, RAW_JSON, text, Attrs::ENUMERABLE);
             let circle = cx.array().unwrap();
             cx.define(circle, Key::Index(0), circle, Attrs::DATA).unwrap();
 
@@ -1600,6 +1664,7 @@ mod tests {
                 ("a number in an object", false, wrapper(&cx, intrinsic::NUMBER_PROTO, Class::Number, one)),
                 ("a string in an object", false, wrapper(&cx, intrinsic::STRING_PROTO, Class::String, text)),
                 ("a symbol in an object", false, wrapper(&cx, intrinsic::SYMBOL_PROTO, Class::Symbol, symbol)),
+                ("raw JSON", false, raw),
                 ("a circle", false, circle),
             ];
             for (what, expected, value) in values {

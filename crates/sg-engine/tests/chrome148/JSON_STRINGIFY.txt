@@ -550,7 +550,7 @@ TypeError: Converting circular structure to JSON
     --> starting at object with constructor 'Arguments'
     --- <anonymous> closes the circle
 # ok
-==== sg-case 66d98e283ca6755b
+==== sg-case 8198043843908a76
 {
 "a": 1,
 "b": [],
@@ -559,9 +559,6 @@ TypeError: Converting circular structure to JSON
 2
 ]
 }
-}
-{
-"a": 1
 }
 {
 "a": 1

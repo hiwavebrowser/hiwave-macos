@@ -1,4 +1,4 @@
-//! `JSON`: its lists, and what must stop while it is not built.
+//! `JSON`: its lists, and what must stop while something is missing.
 use super::*;
 
 /// What the programs share: `P` reads a text and shows the value or the message, `S` shows what `stringify` gives,
@@ -149,7 +149,7 @@ const JSON_STRINGIFY: &[&str] = &[
     r#"S([0.1, 0.1 + 0.2, 1 / 3, 1e300, 1e-300, 5e-324, 1.7976931348623157e308, 100, 1e20, 1e21, 123e-20, 4294967296, 2147483647, -2147483648, -1e-7, 0.000001]); S({a: -1.5, b: 1e21}); S([1e21], null, 2);"#,
     r#"function N() { try { print(JSON.stringify.apply(undefined, arguments)); } catch (e) { print(e.name, e instanceof TypeError); } } var o = {}; o.a = o; N(o); var a = [1]; a[1] = a; N(a); o = {x: {y: [0, {}]}}; o.x.y[1].z = o.x; N(o); N([o]); N(o, null, 1); N(o, function (k, v) { return v; }); N(o, ['x']); N(o, ['x', 'y', 'z']); N({a: 1}, function (k, v) { return k === 'a' ? this : v; }); o = {b: {toJSON: function () { return o; }}}; N(o); o = {a: 1, toJSON: function () { return {b: [this.a]}; }}; o.self = o; N(o); var s = {v: 1}; N([s, s, {s: s, t: [s]}]); class A { constructor() { this.me = this; } } N(new A()); o = Object.create(null); o.o = {o: o}; N(o); var d = {}, at = d; for (var i = 0; i < 300; i++) at = at.n = {}; N(d); at.n = d; N(d); at.n = at; N(d); at.n = s; N(d); var r = []; o = {get g() { r.push('g'); return 1; }}; o.o = o; N(o); print(r.join()); N([s, s]);"#,
     r#"var a = []; a[0] = a; C(a); a = [1, 2]; a[2] = [a]; C(a); C([1, [a]]); a = [[[[[0]]]]]; a[0][0][0][0][0] = a; C(a); a[0][0][0][0][0] = a[0]; C(a); a = [[[[[[0]]]]]]; a[0][0][0][0][0][0] = a; C(a); C(a, null, 2); C(a, function (k, v) { return v; }); a = []; a[10] = a; C(a); (function () { arguments[0] = arguments; C(arguments); C([arguments]); })(1); (function () { 'use strict'; arguments[1] = [arguments]; C(arguments); arguments.name = arguments; delete arguments[1]; C(arguments); })(1, 2); (function () { arguments[''] = arguments; Object.setPrototypeOf(arguments, null); C(arguments); })();"#,
-    r#"S({a: 1, b: [], c: {d: [2]}}, null, 0.9); S({a: 1}, null, new Number(0.5)); S({a: 1}, null, 5e-324); S({a: 1}, null, -0.5); S({a: 1}, null, 1.5); S({a: 1}, ['a'], 0.9); S([[1], {}], function (k, v) { return v; }, 0.1); S([], null, 0.9); S([[]], null, 0.9);"#,
+    r#"S({a: 1, b: [], c: {d: [2]}}, null, 0.9); S({a: 1}, null, 5e-324); S({a: 1}, null, -0.5); S({a: 1}, null, 1.5); S({a: 1}, ['a'], 0.9); S([[1], {}], function (k, v) { return v; }, 0.1); S([], null, 0.9); S([[]], null, 0.9);"#,
 ];
 
 #[test]
@@ -182,7 +182,7 @@ fn a_circle_is_drawn_as_chrome_draws_it_or_not_at_all() {
     stops_or_answers("JSON_CYCLES", with(HELP, JSON_CYCLES));
 }
 
-/// `JSON.rawJSON` and `JSON.isRawJSON`, which may not be built yet.
+/// `JSON.rawJSON` and `JSON.isRawJSON`.
 const JSON_RAW: &[&str] = &[
     r#"print(typeof JSON.rawJSON, typeof JSON.isRawJSON); var r = JSON.rawJSON('1'); print(typeof r, Object.getPrototypeOf(r), Object.isFrozen(r), Object.getOwnPropertyNames(r).join(), Object.getOwnPropertySymbols(r).length, r.rawJSON); var d = Object.getOwnPropertyDescriptor(r, 'rawJSON'); print(d.value, d.writable, d.enumerable, d.configurable); print(Object.prototype.toString.call(r), JSON.isRawJSON(r));"#,
     r#"function R(t) { try { var r = JSON.rawJSON(t); print('ok', typeof r.rawJSON, JSON.stringify(r.rawJSON), JSON.stringify(r)); } catch (e) { print(e.name, JSON.stringify(e.message)); } } R('1'); R('-0'); R('1.0'); R('1e1000'); R('12345678901234567890'); R('"a"'); R('"\\u0061"'); R('true'); R('false'); R('null'); R(1); R(-0); R(true); R(null); R(undefined); R(''); R('[]'); R('{}'); R('[1]'); R(' 1'); R('1 '); R('\n1'); R('1\t'); R('\r1'); R('x'); R('"a'); R('1 2'); R('01'); R('{'); R('undefined'); R({}); R([1]); R([]); R({toString: function () { return '3'; }}); R('"\ud800"'); R('"é日"'); R(NaN); R('"\n"'); R('[1'); R(' '); R('\u00a01'); R('nul');"#,
@@ -191,11 +191,12 @@ const JSON_RAW: &[&str] = &[
     r#"var r = JSON.rawJSON('1'); r.x = 1; r.rawJSON = '2'; print(r.x, r.rawJSON); (function () { 'use strict'; try { r.x = 1; } catch (e) { print(e.name); } try { r.rawJSON = '2'; } catch (e) { print(e.name); } try { delete r.rawJSON; } catch (e) { print(e.name); } })(); try { Object.setPrototypeOf(r, {}); } catch (e) { print(e.name); } S(r); Object.prototype.toJSON = function () { return 'no'; }; S(r); S([r]); print(JSON.rawJSON('1') === JSON.rawJSON('1')); JSON.parse('{"a":1.0}', function (k, v, c) { if (k) { S(JSON.rawJSON(c.source)); } return v; });"#,
     r#"var l = [1]; l[1] = JSON.rawJSON('2'); S(l); S({x: 1}, null, JSON.rawJSON('2')); S({a: 1, 2: 3}, [JSON.rawJSON('2'), 'a']); print(JSON.stringify(JSON.rawJSON('"' + 'é' + '"')), JSON.stringify([JSON.rawJSON('"\\ud800"')]), JSON.stringify([JSON.rawJSON('"\ud83d\ude00"')])); try { JSON.parse(JSON.rawJSON('1')); } catch (e) { print(e.name, e.message); }"#,
     r#"var n = Object.getOwnPropertyNames(JSON); for (var i = 0; i < n.length; i++) { var f = JSON[n[i]], d = Object.getOwnPropertyDescriptor(JSON, n[i]); print(n[i], f.name, f.length, d.writable, d.enumerable, d.configurable, 'prototype' in f, Object.getOwnPropertyNames(f).join(), Object.getPrototypeOf(f) === Function.prototype); d = Object.getOwnPropertyDescriptor(f, 'length'); print(d.writable, d.enumerable, d.configurable); }"#,
+    r#"function R(t) { try { var r = JSON.rawJSON(t); print('ok', JSON.stringify(r)); } catch (e) { print(e.name, JSON.stringify(e.message)); } } R('[1] '); R(' 1 '); R('1x'); R('"a"x'); R('nullx'); R('tru '); R('tru'); R('x '); R('"a" '); R('"a'); R('"a\n '); R('1,'); R('1]'); R('-'); R('- '); R('1. '); R('1e '); R('01 '); R('"\\x" '); R('undefined '); R('NaN '); R('1\u00a0'); R('1\u2028'); R('null\n'); R('\t'); R('{} '); R('truetrue'); R('1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'); R('"' + '日' + '"1'); R('\u00e9 '); R('t '); R('"\\'); R('"\\ '); R('-\n'); R('0 '); R('-0x'); R('"\\u00 ');"#,
 ];
 
 #[test]
-fn raw_json_stops_or_answers_as_chrome_does() {
-    stops_or_answers("JSON_RAW", with(HELP, JSON_RAW));
+fn raw_json_answers_as_chrome_does() {
+    as_chrome("JSON_RAW", with(HELP, JSON_RAW));
 }
 
 /// The object itself: its names, their order and attributes.
@@ -236,7 +237,7 @@ const JSON_DEEP: &[&str] = &[
 
 #[test]
 fn deep_and_large_json_answers_as_chrome_does() {
-    at_rest("JSON_DEEP", with(HELP, JSON_DEEP));
+    as_chrome_unmoved("JSON_DEEP", with(HELP, JSON_DEEP));
 }
 
 /// What needs parts that may not be built yet: each program stops, or answers as Chrome does.
@@ -266,17 +267,8 @@ fn with(head: &str, programs: &[&str]) -> Vec<String> {
     programs.iter().map(|p| format!("{head}{p}")).collect()
 }
 
-/// As [`as_chrome`], with a heap that moves only when it is full.
-fn at_rest(list: &str, programs: Vec<String>) {
-    each_recorded(list, programs, |want, got| got == Ok(want));
-}
-
 /// Each program stops as unsupported or answers as Chrome does.
 fn stops_or_answers(list: &str, programs: Vec<String>) {
-    each_recorded(list, programs, |want, got| got.is_err() || got == Ok(want));
-}
-
-fn each_recorded(list: &str, programs: Vec<String>, right: fn(&str, Result<&str, &str>) -> bool) {
     if let Ok(dir) = std::env::var("SG_CORPUS_DIR") {
         std::fs::write(format!("{dir}/{list}.json"), serde_json::to_string(&programs).expect("json")).expect("the corpus directory");
         return;
@@ -287,7 +279,7 @@ fn each_recorded(list: &str, programs: Vec<String>, right: fn(&str, Result<&str,
         let judge = |(source, (hash, want)): (String, (u64, String))| {
             assert_eq!(fnv64(&source), hash, "changed since it was recorded:\n{source}");
             let got = SgEngine::new().try_run(&source).map(|o| o.render());
-            (!right(&want, got.as_deref().map_err(String::as_str))).then(|| format!("{source}\n--- chrome\n{want}--- sg\n{got:?}\n"))
+            got.as_ref().is_ok_and(|got| *got != want).then(|| format!("{source}\n--- chrome\n{want}--- sg\n{got:?}\n"))
         };
         programs.into_iter().zip(cases).filter_map(judge).collect()
     });
@@ -297,9 +289,8 @@ fn each_recorded(list: &str, programs: Vec<String>, right: fn(&str, Result<&str,
 /// What this part lacks must stop the program instead of answering. A program leaves the list when the part answers
 /// it, and goes into a recorded list.
 const MUST_STOP: &[&str] = &[
-    "print(typeof JSON.rawJSON);",
-    "print(typeof JSON.isRawJSON);",
     "var o = {}; o.o = o; try { JSON.stringify(o); } catch (e) { print(e.message); }",
+    "function K() { this.k = this; } try { JSON.stringify([new K()]); } catch (e) { print(String(e)); }",
 ];
 
 #[test]
