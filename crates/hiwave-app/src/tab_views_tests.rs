@@ -1448,6 +1448,15 @@ fn a_page_closes_only_the_tabs_chrome_lets_it() {
             let at = |path: &str| {
                 let shown = turn();
                 titled(&shown, path, &what, &report);
+                // And in its tab's address, as the event loop's turns bring it: a shared view
+                // shows the tab again from there.
+                let deadline = Instant::now() + EVENT_LIMIT;
+                while !crate::internal_nav_tests::active_tab_url(&state).ends_with(path) {
+                    assert!(Instant::now() < deadline, "{what}: the tab's address never became {path}");
+                    let _ = rk(&shown).process_events();
+                    report(&shown);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
                 shown
             };
             let go = |path: &str| {

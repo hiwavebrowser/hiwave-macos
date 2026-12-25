@@ -4528,7 +4528,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         let (base, _log) = logging_server("<body><p>old</p></body>");
         load_and_settle(&view, &base);
         view.set_close_rights(true);
-        assert_eq!(read(&view, "close(); String(closed)"), "true");
+        assert_eq!(read(&view, "close(); String(closed)"), r#"String("true")"#);
         let deadline = Instant::now() + EVENT_LIMIT;
         while !close_waiting(&view) {
             assert!(Instant::now() < deadline, "the page never asked to close");
@@ -4543,7 +4543,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
     /// would keep the defaults (a tab the person opened, more than one entry) for good. Run by
     /// `cargo test -p hiwave-app --features rustkit --bin hiwave close_request`.
     #[test]
-    fn a_restarted_page_is_told_its_close_rights_again() {
+    fn a_restarted_page_is_sent_its_close_request_rights_again() {
         let base = slow_server(Duration::ZERO, "<p>fine</p>");
         let view = breakable_view();
         load_and_settle(&view, &base);
@@ -4551,7 +4551,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         view.replace_failed(PageFailure::Crashed);
         load_and_settle(&view, &base);
         view.set_close_rights(true);
-        assert_eq!(read(&view, "close(); String(closed)"), "true", "the restarted page knows a page opened its tab");
+        assert_eq!(read(&view, "close(); String(closed)"), r#"String("true")"#, "the restarted page knows a page opened its tab");
         assert!(wake_while(&view, EVENT_LIMIT, close_waiting).is_some(), "close_request: never asked");
         assert!(view.take_close_request());
     }
