@@ -10,7 +10,7 @@
 //! squeezed out from between two entries a number follows from the place; a table where one was has a column for them.
 //!
 //! Above [`SCANNED`] places the keys are found through buckets: a data object with two for every place, each naming a
-//! place and some bits of its key's hash. A deleted entry's bucket stays until the table is made anew.
+//! place and some bits of its key's hash. A deleted entry's bucket stays until a new entry can use it.
 //!
 //! Every function takes the innermost scope. Only [`rebuild`] allocates.
 
@@ -137,11 +137,18 @@ fn probe(scope: &Scope<Value>, buckets: Local, hash: u32) -> impl Iterator<Item 
     (0..=last).map(move |i| hash.wrapping_add(i) & last)
 }
 
-fn add_bucket(scope: &Scope<Value>, buckets: Local, hash: u32, place: u32) {
+/// Names `place` in the first bucket for `hash` that names no entry. That of a deleted one will do: a key that is
+/// deleted and added again and again has a single bucket, not a longer and longer row of them.
+fn add_bucket(scope: &Scope<Value>, table: Local, columns: Columns, buckets: Local, hash: u32, place: u32) {
+    let is_free = |&at: &u32| {
+        let found = bucket_at(scope, buckets, at);
+        found == EMPTY || scope.peek(table, columns.key(found % MOST_PLACES)) == Value::hole()
+    };
     // At most half of them are taken.
-    let at = probe(scope, buckets, hash).find(|&at| bucket_at(scope, buckets, at) == EMPTY).expect("an empty bucket");
-    let word = scope.data(buckets, at / 2);
-    scope.set_data(buckets, at / 2, word | u64::from(!bucket(place, hash)) << (32 * (at % 2)));
+    let at = probe(scope, buckets, hash).find(is_free).expect("a free bucket");
+    let shift = 32 * (at % 2);
+    let other = scope.data(buckets, at / 2) & !(u64::from(u32::MAX) << shift);
+    scope.set_data(buckets, at / 2, other | u64::from(!bucket(place, hash)) << shift);
 }
 
 // ---- the table ----
@@ -206,7 +213,7 @@ pub fn append(scope: &Scope<Value>, keys: &impl Keys, table: Local, key: Local, 
         let inner = scope.child();
         let hash = keys.hash(&inner, key);
         let buckets = inner.load(table, BUCKETS);
-        add_bucket(&inner, buckets, hash, place);
+        add_bucket(&inner, table, columns, buckets, hash, place);
     }
     scope.store(table, columns.key(place), key);
     set_value(scope, table, place, value);
