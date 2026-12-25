@@ -320,19 +320,20 @@ fn list_by_a_fresh_build(engine: &mut Engine, view: EngineViewId) -> String {
 
 /// SVG-PAINT-TWO-STATES: a pointer restyle asks for the paint map of the
 /// new state, the old one and the new one again. Only one map was kept, so
-/// each move of the pointer worked out three.
+/// each move of the pointer worked out three. Going back to the state before
+/// works out none.
 #[test]
 fn a_hover_works_out_one_paint_map() {
     for (way, html) in ways() {
         let (mut engine, view) = page(&html);
         crate::hover_restyle_tests::hover(&mut engine, view, ON_B1);
-        for (step, at) in [("b2", ON_B2), ("away", NOWHERE), ("b1", ON_B1), ("away", NOWHERE)] {
+        for (step, at, want) in [("b2", ON_B2, 1), ("away", NOWHERE, 1), ("b1", ON_B1, 1), ("back away", NOWHERE, 0)] {
             let skip = skipped(&engine, view);
             let before = SVG_PAINT_MAPS.with(std::cell::Cell::get);
             crate::hover_restyle_tests::hover(&mut engine, view, at);
             let maps = SVG_PAINT_MAPS.with(std::cell::Cell::get) - before;
             assert_eq!(skipped(&engine, view), skip + 1, "{way}, to {step}: the short path");
-            assert_eq!(maps, 1, "{way}, to {step}: paint maps worked out");
+            assert_eq!(maps, want, "{way}, to {step}: paint maps worked out");
         }
     }
 }
