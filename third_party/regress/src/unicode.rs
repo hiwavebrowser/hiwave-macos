@@ -348,6 +348,13 @@ fn covers(set: &CodePointSet, range: Interval) -> bool {
     intervals.get(next).is_some_and(|iv| iv.first <= range.first)
 }
 
+/// HIWAVE PATCH (regex-case): whether some of `range` is in `set`.
+fn meets(set: &CodePointSet, range: Interval) -> bool {
+    let intervals = set.intervals();
+    let next = intervals.partition_point(|iv| iv.last < range.first);
+    intervals.get(next).is_some_and(|iv| iv.first <= range.last)
+}
+
 /// HIWAVE PATCH (regex-case): as `add_icase_code_points` for a regex without `u` or `v`: adds every character with
 /// the upper case of one in `input`.
 fn add_uppercase_code_points(input: CodePointSet) -> CodePointSet {
@@ -386,7 +393,8 @@ fn add_uppercase_code_points(input: CodePointSet) -> CodePointSet {
     }
     let mut result = uppers.clone();
     for tr in TO_UPPERCASE.iter() {
-        if covers(&result, tr.transformed_from()) {
+        // Who keeps its case is in `result` if it is in `uppers`.
+        if covers(&result, tr.transformed_from()) || !meets(&uppers, tr.transformed_to()) {
             continue;
         }
         for cu in tr.transformed_from().codepoints() {
