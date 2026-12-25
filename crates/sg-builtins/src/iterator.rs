@@ -145,6 +145,11 @@ impl<'s> Iteration<'s> {
         Ok(Iteration { iterator, next: cx.get(iterator, names::NEXT)? })
     }
 
+    /// An iterator the caller got in another way than from an iterable, and its `next`.
+    pub(crate) fn of(iterator: Local<'s>, next: Local<'s>) -> Self {
+        Iteration { iterator, next }
+    }
+
     /// `IteratorStepValue`: the next value, or `None` when the iterator says it is done. `cx` is a scope for this
     /// turn alone, so that a long iteration keeps no more roots than a short one.
     pub(crate) fn step<'a, S: Store>(&self, cx: &'a Scope<'_, S>) -> Result<Option<Local<'a>>, Halt> {
@@ -160,6 +165,22 @@ impl<'s> Iteration<'s> {
             return Ok(None);
         }
         cx.get(result, names::VALUE).map(Some)
+    }
+
+    /// `IteratorClose` when the function has its answer before the iterator is done.
+    pub(crate) fn finish<S: Store>(&self, cx: &Scope<'_, S>) -> Result<(), Halt> {
+        let method = cx.get(self.iterator, names::RETURN)?;
+        if cx.is_nullish(method) {
+            return Ok(());
+        }
+        if !cx.is_callable(method) {
+            return Err(wrong_value(cx, method, " is not a function"));
+        }
+        let result = cx.call(method, self.iterator, &[])?;
+        if !cx.is_object(result) {
+            return Err(cx.type_error("return called on non-object"));
+        }
+        Ok(())
     }
 
     /// `IteratorClose` when `halt` ends the iteration, and what the function returns then. An error the program can
