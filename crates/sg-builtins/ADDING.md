@@ -1,7 +1,7 @@
 # Adding a part of the library
 
 A part of the library has one file in `src/`, named after it. These parts are not built yet and have their files
-already: `bigint`, `promise`, `regexp`. Each has an `install` that marks the standard names that are missing, so that
+already: `bigint`, `regexp`. Each has an `install` that marks the standard names that are missing, so that
 a program which reads one stops instead of being told the name does not exist.
 
 ## What a part touches
@@ -59,6 +59,8 @@ starts by asking for its file, its `mod` and `install` lines and its registers.
   `Math.sumPrecise`, the typed arrays and `Promise`'s `all`, `race`, `any` and `allSettled` do not in Chrome 148. The
   messages are the ones Chrome's library gives; the language's own (`for`-`of`, spread) are worded differently and
   are the interpreter's.
+- **A promise from native code**: `cx.vm().promises()` makes, resolves and rejects one, and waits for one. A thing that
+  is to happen later is a job: an object put in the queue with `cx.enqueue`, never a call from where it is settled.
 - **A method that a value may have**: `iterator::method`, the language's `GetMethod`, with Chrome's error for what is
   there and is no function.
 - **A message that names a value**: `message::complain(cx, before, value, after)`. It finds the text Chrome shows for
