@@ -21,3 +21,10 @@ pub use interp::{intrinsic, Counts, Halt, Hint, NativeFn, Seen, Vm, FUEL};
 pub use jobs::{Promises, Resume};
 pub use scope::{Args, Local, Property, Scope};
 pub use store::{index_of, names, Attrs, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
+
+/// The deliberate fault that is switched on.
+pub static FAULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn fault(n: u32) -> bool {
+    FAULT.load(std::sync::atomic::Ordering::Relaxed) == n
+}

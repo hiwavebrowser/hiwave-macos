@@ -80,7 +80,7 @@ impl<S: Store> Vm<S> {
     /// - Any other halt: **every job that still waits is dropped.** An endless row of jobs that the interrupt word stopped
     ///   would otherwise go on at the next turn. That turn starts with an empty queue, and jobs added to it run.
     pub fn run_jobs(&self) -> Result<(), Halt> {
-        if self.running_jobs.replace(true) {
+        if self.running_jobs.replace(true) && !crate::fault(8) {
             return Ok(());
         }
         self.mark_stack();
@@ -100,7 +100,7 @@ impl<S: Store> Vm<S> {
             }
         };
         self.running_jobs.set(false);
-        if matches!(end, Err(halt) if halt != Halt::Throw) {
+        if !crate::fault(7) && matches!(end, Err(halt) if halt != Halt::Throw) {
             self.drop_jobs();
         }
         end

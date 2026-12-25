@@ -108,7 +108,7 @@ fn thin<S: Store>(cx: &Scope<'_, S>) -> Result<(), Halt> {
         let each = scope.child();
         let next = each.slot(promise, NEXT)?;
         each.set_slot(promise, NEXT, each.undefined());
-        if is_unhandled(&each, promise)? {
+        if is_unhandled(&each, promise)? != sg_vm::fault(12) {
             add(&each, promise)?;
         }
         each.assign(promise, next);
@@ -152,7 +152,9 @@ pub fn announce<S: Store>(
             report(&each, promise, value(&each, promise)?)?;
         }
         if is_unhandled(&each, promise)? {
-            mark(&each, promise, state(&each, promise)? | ANNOUNCED);
+            if !sg_vm::fault(9) {
+                mark(&each, promise, state(&each, promise)? | ANNOUNCED);
+            }
         }
     }
     let next = cx.slot(turn, NEXT_TURN)?;

@@ -64,7 +64,9 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     state::begin(cx, promise);
     let (resolve, reject) = resolving_pair(cx, promise)?;
     if let Some(error) = caught(cx, cx.call(executor, cx.undefined(), &[resolve, reject]))?.err() {
-        if unused(cx, reject)? {
+        if sg_vm::fault(10) && state::state(cx, promise)? & 3 == 0 {
+            state::reject(cx, promise, error)?;
+        } else if unused(cx, reject)? {
             cx.call(reject, cx.undefined(), &[error])?;
         }
     }
@@ -131,7 +133,7 @@ fn on_object<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>, method: &str) -> 
 
 /// `PromiseResolve`: `value` itself when it is a promise `c` made.
 fn promise_resolve<'s, S: Store>(cx: &'s Scope<'_, S>, c: Local, value: Local<'s>) -> Out<'s> {
-    if is_promise(cx, value) && cx.same(cx.get(value, names::CONSTRUCTOR)?, c) {
+    if is_promise(cx, value) && (sg_vm::fault(13) || cx.same(cx.get(value, names::CONSTRUCTOR)?, c)) {
         return Ok(value);
     }
     let made = Capability::new(cx, c)?;
@@ -253,7 +255,7 @@ fn finally_then<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, end: Native
     let result = cx.call(cx.slot(args.callee(), ON_FINALLY)?, cx.undefined(), &[])?;
     let promise = promise_resolve(cx, cx.slot(args.callee(), OF)?, result)?;
     let go_on = cx.closure("", 0, end, false, 1)?;
-    cx.set_slot(go_on, 0, args.get(0));
+    cx.set_slot(go_on, 0, if sg_vm::fault(6) { result } else { args.get(0) });
     invoke_then(cx, promise, &[go_on])
 }
 
@@ -276,5 +278,8 @@ fn catch_finally<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
 fn wait<S: Store>(cx: &Scope<'_, S>, value: Local, suspended: Local) -> Result<(), Halt> {
     let scope = cx.child();
     let promise = promise_resolve(&scope, scope.at(CONSTRUCTOR), value)?;
+    if sg_vm::fault(5) {
+        scope.get(promise, names::THEN).and_then(|then| scope.call(then, promise, &[]))?;
+    }
     then(&scope, promise, Reaction::Suspended(suspended))
 }

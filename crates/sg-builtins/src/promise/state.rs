@@ -130,14 +130,23 @@ pub(super) fn then<S: Store>(cx: &Scope<'_, S>, promise: Local, reaction: Reacti
         if scope.is_undefined(last) {
             scope.set_slot(promise, VALUE, made);
         } else {
-            scope.set_slot(last, 0, made);
+            if sg_vm::fault(3) {
+                scope.set_slot(made, 0, scope.slot(promise, VALUE)?);
+                scope.set_slot(promise, VALUE, made);
+            } else {
+                scope.set_slot(last, 0, made);
+            }
         }
-        scope.set_slot(promise, LAST, made);
+        if !sg_vm::fault(3) || scope.is_undefined(last) {
+            scope.set_slot(promise, LAST, made);
+        }
     } else {
         scope.enqueue(made, made);
     }
     if state & HANDLED == 0 {
-        mark(&scope, promise, state | HANDLED);
+        if !sg_vm::fault(4) {
+            mark(&scope, promise, state | HANDLED);
+        }
         if state & REJECTED != 0 {
             rejected::handled(&scope, promise, state)?;
         }
@@ -181,6 +190,10 @@ pub(super) fn resolve<S: Store>(cx: &Scope<'_, S>, promise: Local, value: Local)
         Ok(then) => then,
         Err(reason) => return reject(&scope, promise, reason),
     };
+    if sg_vm::fault(1) && is_promise(&scope, value) && state(&scope, value)? & SETTLED == FULFILLED {
+        let inner = scope.slot(value, VALUE)?;
+        return settle(&scope, promise, FULFILLED, inner);
+    }
     if !scope.is_callable(then) {
         return settle(&scope, promise, FULFILLED, value);
     }
@@ -230,7 +243,13 @@ fn take<'s, S: Store>(cx: &'s Scope<'_, S>, function: Local) -> Result<Option<Lo
         return Ok(None);
     }
     let other = cx.slot(function, OTHER)?;
+    if sg_vm::fault(2) && state(cx, promise)? & SETTLED != PENDING {
+        return Ok(None);
+    }
     for one in [function, other] {
+        if sg_vm::fault(2) {
+            break;
+        }
         cx.set_slot(one, PROMISE, cx.undefined());
     }
     Ok(Some(promise))
@@ -253,7 +272,7 @@ pub(super) fn run<S: Store>(cx: &Scope<'_, S>, job: Local) -> Result<(), Halt> {
     let value = value(cx, source)?;
     let (on_fulfilled, on_rejected) = (cx.slot(job, ON_FULFILLED)?, cx.slot(job, ON_REJECTED)?);
     if cx.is_nullish(on_rejected) && !cx.is_undefined(on_rejected) {
-        return cx.resume(on_fulfilled, value, !fulfilled);
+        return cx.resume(on_fulfilled, value, !fulfilled && !sg_vm::fault(11));
     }
     let handler = if fulfilled { on_fulfilled } else { on_rejected };
     let end = if !cx.is_undefined(handler) {

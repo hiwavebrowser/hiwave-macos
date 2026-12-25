@@ -449,3 +449,34 @@ fn a_job_waits_only_once() {
         assert_eq!((twice(false), twice(true)), (false, true), "{queued:?} {again:?}");
     }
 }
+
+#[test]
+fn planted_faults() {
+    let tests: [(&str, fn()); 13] = [
+        ("order", handlers_run_when_they_do_in_chrome),
+        ("reads", promises_read_and_call_what_they_do_in_chrome),
+        ("shape", promise_looks_as_in_chrome),
+        ("long", a_chain_may_be_as_long_as_memory_lets_it),
+        ("trees", random_trees_run_as_in_chrome),
+        ("moved", random_trees_run_as_in_chrome_with_a_heap_that_moves),
+        ("interrupt", the_interrupt_drops_the_jobs_that_wait),
+        ("thrown", what_a_job_throws_is_the_hosts),
+        ("rejections", a_rejection_nobody_handles_is_announced_once),
+        ("turns", turns_are_announced_one_by_one),
+        ("await", a_suspended_function_goes_on_when_await_does_in_chrome),
+        ("bare", a_realm_without_promises_stops_the_program),
+        ("nested", jobs_do_not_run_inside_a_job),
+    ];
+    let mut missed = Vec::new();
+    for n in 0..=13 {
+        sg_vm::FAULT.store(n, std::sync::atomic::Ordering::Relaxed);
+        let seen: Vec<&str> = tests.iter().filter(|(_, test)| std::panic::catch_unwind(test).is_err()).map(|(name, _)| *name).collect();
+        eprintln!("FAULT {n}: {seen:?}");
+        if seen.is_empty() != (n == 0) {
+            missed.push(n);
+        }
+    }
+    sg_vm::FAULT.store(0, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(missed, [0u32; 0]);
+    panic!("all noticed: the lines above say by which test");
+}
