@@ -6422,6 +6422,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sg-store"
+version = "0.1.0"
+dependencies = [
+ "sg-builtins",
+ "sg-bytecode",
+ "sg-heap",
+ "sg-object",
+ "sg-value",
+ "sg-vm",
+]
+
+[[package]]
 name = "sg-value"
 version = "0.1.0"
 

@@ -1,0 +1,694 @@
+//! [`HeapStore`]: the interpreter's [`Store`] on `sg-heap` and `sg-object`. `sg_vm::model::Model` stays as the
+//! stand-in the two are compared with.
+//!
+//! Every object is an `sg_object` object with [`FIXED`] slots of the store's own after its properties (the
+//! prototype and what a function or an array carries), then its internal slots. Strings are data objects and
+//! environments are plain slot objects, as are symbols (a description and a number). Each method opens the outermost scope and closes it before it returns.
+//!
+//! Not built yet: the tables of maps and sets, so a program that makes one stops; the prototype is a slot and not
+//! part of the shape, the shape table is never swept, and atoms and symbols are kept for good.
+#![forbid(unsafe_code)]
+
+mod value;
+
+pub use value::Value;
+
+use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, STRING, SYMBOL};
+use sg_object::{object, Attributes, PropertyKey, Root, ShapeTable};
+use sg_value::Value as Raw;
+use sg_vm::{names, Attrs, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Store, Word};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+const ENV_KIND: u16 = object::FIRST_FREE_KIND;
+const STRING_KIND: u16 = STRING | 1;
+const SYMBOL_KIND: u16 = SYMBOL | 1;
+
+// A symbol's slots.
+const DESCRIPTION: u32 = 0;
+const NUMBER: u32 = 1;
+
+/// Properties kept in the object itself.
+const INLINE: u8 = 4;
+
+// The store's slots in every object.
+const PROTO: u32 = 0;
+/// What [`Callable`] the object is, as an int32 below; `undefined` when it cannot be called.
+const TAG: u32 = 1;
+/// A function's code number; an array's `length`.
+const A: u32 = 2;
+/// A script function's environment; whether an array's `length` can be written (`undefined` until it cannot).
+const B: u32 = 3;
+/// An arrow function's `this`.
+const C: u32 = 4;
+const FIXED: u32 = 5;
+
+const SCRIPT: i32 = 1;
+const SCRIPT_WITH_THIS: i32 = 2;
+const NATIVE: i32 = 3;
+
+/// A named property of the global object: kept here, so that a global can be read by its number.
+struct Global {
+    atom: u32,
+    present: bool,
+    attrs: Attrs,
+    value: Raw,
+    setter: Raw,
+    /// When it was last added: the order `own_keys` gives.
+    stamp: u64,
+}
+
+/// What the store keeps outside the heap that a collection must see.
+struct Roots {
+    registers: Box<[Cell<Value>]>,
+    top: Cell<usize>,
+    pending: Cell<Value>,
+    atoms: RefCell<Vec<Raw>>,
+    /// Every symbol ever made, by its number. A key may be held where no store sees it, so none is let go.
+    symbols: RefCell<Vec<Raw>>,
+    globals: RefCell<Vec<Global>>,
+}
+
+impl RootSource<Raw> for Roots {
+    fn visit(&self, visit: &mut dyn FnMut(Raw) -> Raw) {
+        for cell in self.registers[..self.top.get()].iter().chain([&self.pending]) {
+            cell.set(Value(visit(cell.get().0)));
+        }
+        for atom in self.atoms.borrow_mut().iter_mut().chain(self.symbols.borrow_mut().iter_mut()) {
+            *atom = visit(*atom);
+        }
+        for global in self.globals.borrow_mut().iter_mut() {
+            global.value = visit(global.value);
+            global.setter = visit(global.setter);
+        }
+    }
+}
+
+pub struct HeapStore {
+    heap: Heap<Raw>,
+    shapes: RefCell<ShapeTable>,
+    roots: Rc<Roots>,
+    atom_numbers: RefCell<HashMap<Box<[u16]>, u32>>,
+    global_numbers: RefCell<HashMap<u32, u32>>,
+    stamp: Cell<u64>,
+    walked: Rc<Cell<u64>>,
+}
+
+fn oom(_: sg_heap::OutOfMemory) -> OutOfMemory {
+    OutOfMemory
+}
+
+fn property_key(key: Key) -> PropertyKey {
+    match key {
+        Key::Index(i) => PropertyKey::index(i).expect("an index is below 2^32 - 1"),
+        Key::Name(atom) => PropertyKey::string(atom),
+        Key::Symbol(number) => PropertyKey::symbol(number),
+        Key::Private(number) => PropertyKey::private(number),
+    }
+}
+
+/// A listed key: never a private one.
+fn vm_key(key: PropertyKey) -> Key {
+    match key.as_index() {
+        Some(i) => Key::Index(i),
+        None if key.is_symbol() => Key::Symbol(key.number()),
+        None => Key::Name(key.number()),
+    }
+}
+
+const ATTRIBUTES: [(Attrs, Attributes); 4] = [
+    (Attrs::WRITABLE, Attributes::WRITABLE),
+    (Attrs::ENUMERABLE, Attributes::ENUMERABLE),
+    (Attrs::CONFIGURABLE, Attributes::CONFIGURABLE),
+    (Attrs::ACCESSOR, Attributes::ACCESSOR),
+];
+
+fn attributes(attrs: Attrs) -> Attributes {
+    let none = Attributes::DATA.without(Attributes::DATA);
+    ATTRIBUTES.iter().filter(|(a, _)| attrs.has(*a)).fold(none, |all, (_, b)| all.with(*b))
+}
+
+fn attrs(attributes: Attributes) -> Attrs {
+    ATTRIBUTES.iter().filter(|(_, b)| attributes.contains(*b)).fold(Attrs::NONE, |all, (a, _)| all.with(*a))
+}
+
+impl HeapStore {
+    /// `registers`: the size of the register stack. `stress`: collect before every Nth allocation; 0 is only when
+    /// the heap has grown.
+    pub fn new(registers: usize, stress: u32) -> Self {
+        let roots = Rc::new(Roots {
+            registers: (0..registers).map(|_| Cell::new(Value::undefined())).collect(),
+            top: Cell::new(0),
+            pending: Cell::new(Value::undefined()),
+            atoms: RefCell::default(),
+            symbols: RefCell::default(),
+            globals: RefCell::default(),
+        });
+        let heap = Heap::new(Config { stress, max_old_bytes: 1 << 30, ..Config::default() });
+        heap.set_root_source(roots.clone());
+        let store = HeapStore {
+            heap,
+            shapes: RefCell::new(ShapeTable::new()),
+            roots,
+            atom_numbers: RefCell::default(),
+            global_numbers: RefCell::default(),
+            stamp: Cell::new(0),
+            walked: Rc::default(),
+        };
+        for (i, text) in names::TEXTS.iter().enumerate() {
+            let atom = store.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
+            assert_eq!(atom as usize, i);
+        }
+        store
+    }
+
+    pub fn counters(&self) -> Counters {
+        self.heap.counters()
+    }
+
+    /// How many keys and element slots have been walked so far, for tests that bound the work of an operation. It
+    /// stays readable after the store has gone into an interpreter.
+    pub fn walked(&self) -> Rc<Cell<u64>> {
+        self.walked.clone()
+    }
+
+    fn count_walked(&self, more: u64) {
+        self.walked.set(self.walked.get() + more);
+    }
+
+    /// Runs `f` on a handle of `value`, which must point at a live object of this heap or at nothing.
+    fn with<R>(&self, value: Value, f: impl FnOnce(&Scope<Raw>, Local) -> R) -> R {
+        let scope = self.heap.scope();
+        let local = handle(&scope, value.0);
+        f(&scope, local)
+    }
+
+    /// The store's own slot `index` of an object.
+    fn fixed(&self, object: Value, index: u32) -> Raw {
+        let shapes = self.shapes.borrow();
+        self.with(object, |scope, object| object::extra(scope, &shapes, object, index))
+    }
+
+    fn set_fixed(&self, object: Value, index: u32, value: Raw) {
+        let shapes = self.shapes.borrow();
+        self.with(object, |scope, object| {
+            let value = handle(scope, value);
+            object::set_extra(scope, &shapes, object, index, value);
+        });
+    }
+
+    /// A new object holding `proto`, with `slots` internal slots after the store's.
+    fn object<'s>(
+        &self,
+        scope: &'s Scope<Raw>,
+        proto: Local,
+        class: Class,
+        slots: u8,
+    ) -> Result<Local<'s>, OutOfMemory> {
+        let mut shapes = self.shapes.borrow_mut();
+        let shape = shapes.root(Root { proto: None, class: class as u8, inline_slots: INLINE });
+        let object = object::new(scope, shape, &shapes, FIXED + u32::from(slots)).map_err(oom)?;
+        object::set_extra(scope, &shapes, object, PROTO, proto);
+        if class == Class::Array {
+            object::set_extra(scope, &shapes, object, A, handle(scope, Raw::int32(0)));
+        }
+        Ok(object)
+    }
+
+    /// The environment `value` holds or, for a function, stands for.
+    fn env_of<'s>(&self, scope: &'s Scope<Raw>, value: Local<'s>) -> Local<'s> {
+        let raw = scope.get(value);
+        if raw.kind() != sg_value::Kind::Object || scope.kind(value) != object::OBJECT_KIND {
+            return value;
+        }
+        let shapes = self.shapes.borrow();
+        let tag = object::extra(scope, &shapes, value, TAG).as_int32();
+        assert!(matches!(tag, Some(SCRIPT | SCRIPT_WITH_THIS)), "not an environment");
+        handle(scope, object::extra(scope, &shapes, value, B))
+    }
+
+    /// The environment `depth` out from `env`.
+    fn env_at<'s>(&self, scope: &'s Scope<Raw>, env: Local<'s>, depth: u8) -> Local<'s> {
+        let env = self.env_of(scope, env);
+        for _ in 0..depth {
+            scope.load_into(env, env, 0);
+        }
+        env
+    }
+
+    fn class_of(&self, scope: &Scope<Raw>, object: Local) -> Class {
+        let shapes = self.shapes.borrow();
+        Class::from_u8(shapes.class(object::shape(scope, object))).expect("a class the store was given")
+    }
+
+    /// The atom of `key` when it names a global: a name, on the global object.
+    fn global_atom(&self, object: Value, key: Key) -> Option<u32> {
+        match key {
+            Key::Name(atom) if self.class(object) == Class::Global => Some(atom),
+            _ => None,
+        }
+    }
+
+    fn is_array_length(&self, object: Value, key: Key) -> bool {
+        key == names::LENGTH && self.class(object) == Class::Array
+    }
+
+    /// An array's `length` follows its indices.
+    fn cover_index(&self, object: &Cell<Value>, key: Key) {
+        if let Key::Index(i) = key {
+            let array = object.get();
+            if self.class(array) == Class::Array && i >= self.length(array) {
+                self.set_fixed(array, A, Raw::number(f64::from(i) + 1.0));
+            }
+        }
+    }
+
+    fn define_global(&self, atom: u32, attrs: Attrs, value: Raw, setter: Raw) {
+        let number = self.global(atom) as usize;
+        self.stamp.set(self.stamp.get() + 1);
+        let global = &mut self.roots.globals.borrow_mut()[number];
+        if !global.present {
+            global.stamp = self.stamp.get();
+        }
+        (global.present, global.attrs, global.value, global.setter) = (true, attrs, value, setter);
+    }
+
+    fn allocate_env(&self, scope: &Scope<Raw>, outer: Local, slots: u32) -> Result<Value, OutOfMemory> {
+        let env = scope.alloc(ENV_KIND, slots + 1).map_err(oom)?;
+        scope.store(env, 0, outer);
+        let hole = handle(scope, Raw::hole());
+        (1..=slots).for_each(|i| scope.store(env, i, hole));
+        Ok(Value(scope.get(env)))
+    }
+}
+
+/// A handle on a value the interpreter holds.
+fn handle<'s>(scope: &'s Scope<Raw>, value: Raw) -> Local<'s> {
+    scope.checked(value).expect("a value that is stale or not of this heap")
+}
+
+impl Store for HeapStore {
+    type V = Value;
+    const TABLES: bool = false;
+
+    fn registers(&self) -> &[Cell<Value>] {
+        &self.roots.registers
+    }
+
+    fn set_top(&self, top: usize) {
+        debug_assert!(top <= self.roots.registers.len());
+        self.roots.top.set(top);
+    }
+
+    fn top(&self) -> usize {
+        self.roots.top.get()
+    }
+
+    fn new_string(&self, units: &[u16]) -> Result<Value, OutOfMemory> {
+        let length = u32::try_from(units.len()).map_err(|_| OutOfMemory)?;
+        let scope = self.heap.scope();
+        let string = scope.alloc_data(STRING_KIND, 1 + length.div_ceil(4)).map_err(oom)?;
+        scope.set_data(string, 0, length.into());
+        for (i, four) in (1..).zip(units.chunks(4)) {
+            let word = four.iter().rev().fold(0, |word, &unit| word << 16 | u64::from(unit));
+            scope.set_data(string, i, word);
+        }
+        Ok(Value(scope.get(string)))
+    }
+
+    /// `f` gets a copy of the units, so nothing of the heap is borrowed while it runs.
+    fn with_string<R>(&self, string: Value, f: impl FnOnce(&[u16]) -> R) -> R {
+        assert_eq!(self.heap.kind_of(string.0), Some(STRING_KIND), "not a string");
+        let word = |i| self.heap.read_data(string.0, i).expect("a word of the string");
+        let length = word(0) as usize;
+        let mut units = Vec::with_capacity(length);
+        for i in 0..length {
+            units.push((word(1 + (i / 4) as u32) >> (16 * (i % 4))) as u16);
+        }
+        f(&units)
+    }
+
+    fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        let number = u32::try_from(self.roots.symbols.borrow().len()).map_err(|_| OutOfMemory)?;
+        let scope = self.heap.scope();
+        let description = handle(&scope, description.get().0);
+        let symbol = scope.alloc(SYMBOL_KIND, 2).map_err(oom)?;
+        scope.store(symbol, DESCRIPTION, description);
+        scope.store(symbol, NUMBER, handle(&scope, Raw::int32(number as i32)));
+        self.roots.symbols.borrow_mut().push(scope.get(symbol));
+        Ok(Value(scope.get(symbol)))
+    }
+
+    fn symbol_key(&self, symbol: Value) -> Key {
+        assert_eq!(self.heap.kind_of(symbol.0), Some(SYMBOL_KIND), "not a symbol");
+        let number = self.heap.read_slot(symbol.0, NUMBER).and_then(|n| n.as_int32());
+        Key::Symbol(number.expect("a symbol's number") as u32)
+    }
+
+    fn key_symbol(&self, key: Key) -> Value {
+        let Key::Symbol(number) = key else { panic!("not a symbol's key") };
+        Value(self.roots.symbols.borrow()[number as usize])
+    }
+
+    fn symbol_description(&self, symbol: Value) -> Value {
+        assert_eq!(self.heap.kind_of(symbol.0), Some(SYMBOL_KIND), "not a symbol");
+        Value(self.heap.read_slot(symbol.0, DESCRIPTION).expect("a symbol's description"))
+    }
+
+    fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory> {
+        if let Some(&atom) = self.atom_numbers.borrow().get(units) {
+            return Ok(atom);
+        }
+        let string = self.new_string(units)?;
+        let mut atoms = self.roots.atoms.borrow_mut();
+        atoms.push(string.0);
+        let atom = u32::try_from(atoms.len() - 1).map_err(|_| OutOfMemory)?;
+        self.atom_numbers.borrow_mut().insert(units.into(), atom);
+        Ok(atom)
+    }
+
+    fn atom(&self, atom: u32) -> Value {
+        Value(self.roots.atoms.borrow()[atom as usize])
+    }
+
+    fn new_env(&self, outer: &Cell<Value>, slots: u16) -> Result<Value, OutOfMemory> {
+        let scope = self.heap.scope();
+        let outer = self.env_of(&scope, handle(&scope, outer.get().0));
+        self.allocate_env(&scope, outer, slots.into())
+    }
+
+    fn copy_env(&self, env: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        let scope = self.heap.scope();
+        let from = handle(&scope, env.get().0);
+        assert_eq!(scope.kind(from), ENV_KIND, "not an environment");
+        let copy = scope.alloc(ENV_KIND, scope.slots(from)).map_err(oom)?;
+        for i in 0..scope.slots(from) {
+            let each = scope.child();
+            let value = each.load(from, i);
+            each.store(copy, i, value);
+        }
+        Ok(Value(scope.get(copy)))
+    }
+
+    fn env_get(&self, env: Value, depth: u8, slot: u16) -> Value {
+        self.with(env, |scope, env| {
+            let at = self.env_at(scope, env, depth);
+            Value(scope.peek(at, u32::from(slot) + 1))
+        })
+    }
+
+    fn env_set(&self, env: Value, depth: u8, slot: u16, value: Value) {
+        self.with(env, |scope, env| {
+            let at = self.env_at(scope, env, depth);
+            scope.store(at, u32::from(slot) + 1, handle(scope, value.0));
+        });
+    }
+
+    fn new_function(
+        &self,
+        code: u32,
+        env: &Cell<Value>,
+        this: Option<&Cell<Value>>,
+        proto: &Cell<Value>,
+    ) -> Result<Value, OutOfMemory> {
+        let scope = self.heap.scope();
+        let env = self.env_of(&scope, handle(&scope, env.get().0));
+        let this = this.map(|this| handle(&scope, this.get().0));
+        let proto = handle(&scope, proto.get().0);
+        let function = self.object(&scope, proto, Class::Function, 0)?;
+        let shapes = self.shapes.borrow();
+        let tag = if this.is_some() { SCRIPT_WITH_THIS } else { SCRIPT };
+        object::set_extra(&scope, &shapes, function, TAG, handle(&scope, Raw::int32(tag)));
+        object::set_extra(&scope, &shapes, function, A, handle(&scope, Raw::int32(code as i32)));
+        object::set_extra(&scope, &shapes, function, B, env);
+        if let Some(this) = this {
+            object::set_extra(&scope, &shapes, function, C, this);
+        }
+        Ok(Value(scope.get(function)))
+    }
+
+    fn new_native(&self, native: u32, proto: &Cell<Value>, slots: u8) -> Result<Value, OutOfMemory> {
+        let scope = self.heap.scope();
+        let proto = handle(&scope, proto.get().0);
+        let function = self.object(&scope, proto, Class::Function, slots)?;
+        let shapes = self.shapes.borrow();
+        object::set_extra(&scope, &shapes, function, TAG, handle(&scope, Raw::int32(NATIVE)));
+        object::set_extra(&scope, &shapes, function, A, handle(&scope, Raw::int32(native as i32)));
+        Ok(Value(scope.get(function)))
+    }
+
+    fn callable(&self, object: Value) -> Option<Callable<Value>> {
+        if object.kind() != Kind::Object || self.heap.kind_of(object.0) != Some(object::OBJECT_KIND) {
+            return None;
+        }
+        let tag = self.fixed(object, TAG).as_int32()?;
+        let code = self.fixed(object, A).as_int32().expect("a function's code") as u32;
+        Some(match tag {
+            NATIVE => Callable::Native(code),
+            SCRIPT => Callable::Script { code, this: None },
+            _ => Callable::Script { code, this: Some(Value(self.fixed(object, C))) },
+        })
+    }
+
+    fn new_object(&self, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
+        let scope = self.heap.scope();
+        let proto = handle(&scope, proto.get().0);
+        let object = self.object(&scope, proto, class, slots)?;
+        Ok(Value(scope.get(object)))
+    }
+
+    fn class(&self, object: Value) -> Class {
+        self.with(object, |scope, object| self.class_of(scope, object))
+    }
+
+    fn slot(&self, object: Value, slot: u8) -> Value {
+        Value(self.fixed(object, FIXED + u32::from(slot)))
+    }
+
+    fn set_slot(&self, object: Value, slot: u8, value: Value) {
+        self.set_fixed(object, FIXED + u32::from(slot), value.0);
+    }
+
+    fn proto(&self, object: Value) -> Value {
+        Value(self.fixed(object, PROTO))
+    }
+
+    fn set_proto(&self, object: Value, proto: Value) {
+        self.set_fixed(object, PROTO, proto.0);
+    }
+
+    fn extensible(&self, object: Value) -> bool {
+        let shapes = self.shapes.borrow();
+        self.with(object, |scope, object| shapes.is_extensible(object::shape(scope, object)))
+    }
+
+    fn prevent_extensions(&self, object: Value) {
+        let mut shapes = self.shapes.borrow_mut();
+        self.with(object, |scope, object| {
+            let next = shapes.prevent_extensions(object::shape(scope, object));
+            object::set_shape(scope, object, next);
+        });
+    }
+
+    fn own(&self, object: Value, key: Key) -> Option<Own<Value>> {
+        if let Some(atom) = self.global_atom(object, key) {
+            let number = *self.global_numbers.borrow().get(&atom)?;
+            let globals = self.roots.globals.borrow();
+            let g = &globals[number as usize];
+            return g.present.then_some(Own { attrs: g.attrs, value: Value(g.value), setter: Value(g.setter) });
+        }
+        if self.is_array_length(object, key) {
+            let attrs = if self.length_writable(object) { Attrs::WRITABLE } else { Attrs::NONE };
+            return Some(Own { attrs, value: Value(self.fixed(object, A)), setter: Value::undefined() });
+        }
+        let shapes = self.shapes.borrow();
+        let own = self.with(object, |scope, object| object::get(scope, &shapes, object, property_key(key)))?;
+        Some(Own { attrs: attrs(own.attributes), value: Value(own.value), setter: Value(own.setter) })
+    }
+
+    fn define_data(
+        &self,
+        object: &Cell<Value>,
+        key: Key,
+        attrs: Attrs,
+        value: &Cell<Value>,
+    ) -> Result<(), OutOfMemory> {
+        debug_assert!(!attrs.accessor());
+        if let Some(atom) = self.global_atom(object.get(), key) {
+            self.define_global(atom, attrs, value.get().0, Raw::undefined());
+            return Ok(());
+        }
+        {
+            let scope = self.heap.scope();
+            let target = handle(&scope, object.get().0);
+            let value = handle(&scope, value.get().0);
+            let mut shapes = self.shapes.borrow_mut();
+            object::define_data(&scope, &mut shapes, target, property_key(key), attributes(attrs), value)
+                .map_err(oom)?;
+        }
+        self.cover_index(object, key);
+        Ok(())
+    }
+
+    fn define_accessor(
+        &self,
+        object: &Cell<Value>,
+        key: Key,
+        attrs: Attrs,
+        getter: &Cell<Value>,
+        setter: &Cell<Value>,
+    ) -> Result<(), OutOfMemory> {
+        debug_assert!(attrs.accessor());
+        if let Some(atom) = self.global_atom(object.get(), key) {
+            self.define_global(atom, attrs, getter.get().0, setter.get().0);
+            return Ok(());
+        }
+        {
+            let scope = self.heap.scope();
+            let target = handle(&scope, object.get().0);
+            let getter = handle(&scope, getter.get().0);
+            let setter = handle(&scope, setter.get().0);
+            let mut shapes = self.shapes.borrow_mut();
+            object::define_accessor(&scope, &mut shapes, target, property_key(key), attributes(attrs), getter, setter)
+                .map_err(oom)?;
+        }
+        self.cover_index(object, key);
+        Ok(())
+    }
+
+    fn put(&self, object: Value, key: Key, value: Value) {
+        if let Some(atom) = self.global_atom(object, key) {
+            let number = self.global(atom) as usize;
+            self.roots.globals.borrow_mut()[number].value = value.0;
+            return;
+        }
+        let shapes = self.shapes.borrow();
+        self.with(object, |scope, object| {
+            let value = handle(scope, value.0);
+            object::put(scope, &shapes, object, property_key(key), value);
+        });
+    }
+
+    fn remove(&self, object: Value, key: Key) {
+        if let Some(atom) = self.global_atom(object, key) {
+            let number = self.global(atom) as usize;
+            let g = &mut self.roots.globals.borrow_mut()[number];
+            (g.present, g.value, g.setter) = (false, Raw::hole(), Raw::undefined());
+            return;
+        }
+        let mut shapes = self.shapes.borrow_mut();
+        self.with(object, |scope, object| object::remove(scope, &mut shapes, object, property_key(key)));
+    }
+
+    fn own_keys(&self, object: Value, out: &mut Vec<Key>) {
+        let mut keys = Vec::new();
+        {
+            let shapes = self.shapes.borrow();
+            self.with(object, |scope, object| object::own_keys(scope, &shapes, object, &mut keys));
+        }
+        self.count_walked(keys.len() as u64);
+        let indices = keys.iter().take_while(|k| k.as_index().is_some()).count();
+        out.extend(keys[..indices].iter().copied().map(vm_key));
+        match self.class(object) {
+            Class::Array => out.push(names::LENGTH),
+            Class::Global => {
+                let globals = self.roots.globals.borrow();
+                let mut present: Vec<&Global> = globals.iter().filter(|g| g.present).collect();
+                present.sort_unstable_by_key(|g| g.stamp);
+                out.extend(present.into_iter().map(|g| Key::Name(g.atom)));
+            }
+            _ => {}
+        }
+        out.extend(keys[indices..].iter().copied().map(vm_key));
+    }
+
+    fn length(&self, array: Value) -> u32 {
+        let length = self.fixed(array, A);
+        let length = length.as_int32().map(f64::from).or_else(|| length.as_f64());
+        length.expect("an array's length") as u32
+    }
+
+    fn set_length(&self, array: Value, length: u32) {
+        // A longer array has nothing to lose: every index is below the old length.
+        if length < self.length(array) {
+            let mut shapes = self.shapes.borrow_mut();
+            let walked = self.with(array, |scope, array| object::truncate(scope, &mut shapes, array, length));
+            self.count_walked(walked);
+        }
+        self.set_fixed(array, A, Raw::number(length.into()));
+    }
+
+    fn last_fixed_index(&self, array: Value, from: u32) -> Option<u32> {
+        let shapes = self.shapes.borrow();
+        self.with(array, |scope, array| object::last_fixed_index(scope, &shapes, array, from))
+    }
+
+    fn length_writable(&self, array: Value) -> bool {
+        self.fixed(array, B).as_bool() != Some(false)
+    }
+
+    fn freeze_length(&self, array: Value) {
+        self.set_fixed(array, B, Raw::bool(false));
+    }
+
+    // Not built yet, and never called: see `TABLES`.
+
+    fn table_len(&self, _: Value) -> u32 {
+        0
+    }
+
+    fn table_get(&self, _: Value, _: Value) -> Option<Value> {
+        None
+    }
+
+    fn table_put(&self, _: &Cell<Value>, _: &Cell<Value>, _: &Cell<Value>) -> Result<Put, OutOfMemory> {
+        Ok(Put::Full)
+    }
+
+    fn table_remove(&self, _: &Cell<Value>, _: &Cell<Value>) -> bool {
+        false
+    }
+
+    fn table_clear(&self, _: Value) {}
+
+    fn table_next(&self, _: Value, _: Cursor) -> Option<(Value, Value, Cursor)> {
+        None
+    }
+
+    fn global(&self, atom: u32) -> u32 {
+        *self.global_numbers.borrow_mut().entry(atom).or_insert_with(|| {
+            let mut globals = self.roots.globals.borrow_mut();
+            let undefined = Raw::undefined();
+            let value = Raw::hole();
+            globals.push(Global { atom, present: false, attrs: Attrs::NONE, value, setter: undefined, stamp: 0 });
+            u32::try_from(globals.len() - 1).expect("fewer than 2^32 globals")
+        })
+    }
+
+    fn global_get(&self, global: u32) -> Value {
+        let g = &self.roots.globals.borrow()[global as usize];
+        if g.present && !g.attrs.accessor() {
+            Value(g.value)
+        } else {
+            Value::hole()
+        }
+    }
+
+    fn global_put(&self, global: u32, value: Value) -> bool {
+        let g = &mut self.roots.globals.borrow_mut()[global as usize];
+        let plain = g.present && !g.attrs.accessor() && g.attrs.writable();
+        if plain {
+            g.value = value.0;
+        }
+        plain
+    }
+
+    fn set_pending(&self, value: Value) {
+        self.roots.pending.set(value);
+    }
+
+    fn take_pending(&self) -> Value {
+        self.roots.pending.replace(Value::undefined())
+    }
+}

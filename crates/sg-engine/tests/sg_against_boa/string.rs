@@ -321,6 +321,38 @@ fn one_call_on_a_long_string_stops_at_the_interrupt_word() {
     }
 }
 
+/// `+` with a text: what an empty side leaves out is the copy, not the other side's conversion or its errors.
+const STRING_ADDED: &[&str] = &[
+    r#"var v = ['', 'a', 0, -0, 1.5, NaN, 1e21, true, null, undefined, [], [1, 2], {}, new String(''), new String('ab'), new Number(7), Object(Symbol.iterator)]; function t(f) { try { var r = f(); return typeof r + ':' + r; } catch (e) { return e.name + ': ' + e.message; } } for (var i = 0; i < v.length; i++) print(t(function () { return '' + v[i]; }), '|', t(function () { return v[i] + ''; }), '|', t(function () { return 'x' + v[i]; }), '|', t(function () { return v[i] + 'x'; }), '|', t(function () { return new String('') + v[i]; }), '|', t(function () { return v[i] + new String(''); }));"#,
+    r#"var log = []; function V(n, v, s) { return {valueOf: function () { log.push(n + '.v'); return v; }, toString: function () { log.push(n + '.s'); return s; }}; } function t(f) { log = []; var r; try { r = f(); r = typeof r + ':' + r; } catch (e) { r = e.name + ': ' + e.message; } print(r, log.join(' ')); } t(function () { return V('a', '', 'A') + V('b', 1, 'B'); }); t(function () { return V('a', 1, 'A') + V('b', '', 'B'); }); t(function () { return V('a', {}, '') + V('b', {}, 'B'); }); t(function () { return '' + V('b', {}, {}); }); t(function () { return V('a', '', 'A') + Symbol(); }); t(function () { return Symbol() + V('b', '', 'B'); }); t(function () { return '' + Symbol(); }); t(function () { return Symbol() + ''; }); t(function () { return V('a', Symbol(), 'A') + V('b', '', 'B'); }); t(function () { return V('a', '', 'A') + {valueOf: function () { log.push('stop'); throw new RangeError('mine'); }}; }); t(function () { return {valueOf: function () { log.push('stop'); throw new RangeError('mine'); }} + V('b', '', 'B'); }); var h = {}; h[Symbol.toPrimitive] = function (hint) { log.push(hint); return ''; }; t(function () { return h + 5; }); t(function () { return 5 + h; }); t(function () { return h + h; });"#,
+    r#"var o = new String('ab'), r = '' + o; print(typeof r, r === 'ab', r === o, r == o, r.length); o.valueOf = function () { return ''; }; print(typeof (o + ''), (o + '').length, (o + 1)); o.toString = function () { return 'other'; }; print(o + '', String(o), `${o}`); var s = 'keep', u = s + ''; s += 'x'; print(s, u); var e = ''; for (var i = 0; i < 5; i++) e += ''; print(e === '', e.length); var w = '\ud83d' + ''; print(w.length, (w + '\ude00').length, w + '\ude00' === '\ud83d\ude00', '' + '\u4e2d');"#,
+    r#"var a = 'start', old = [a]; for (var i = 0; i < 40; i++) { a += i % 3 ? '-' + i : ''; old.push(a); } print(a); print(old[1], old[7], old[20].length, old[40] === a); var b = old[10] + 'B', c = old[10] + 'C'; print(b.slice(-4), c.slice(-4), old[10] + 'B' === b, old[11].indexOf(old[10])); var d = a; d += d; d += d; print(d.length, d.lastIndexOf('start')); var p = ''; for (i = 0; i < 30; i++) p = i + p; print(p); print(1 + 2 + '' + 1 + 2, '' + 1 + 2, 1 + (2 + ''), 'a' + null + undefined + true);"#,
+];
+
+#[test]
+fn adding_to_a_text_answers_as_in_chrome() {
+    as_chrome("STRING_ADDED", with_help(STRING_ADDED));
+}
+
+/// An addition is counted even when it copies nothing: no loop runs here, so nothing else comes to the interrupt word.
+#[test]
+fn additions_that_copy_nothing_stop_at_the_interrupt_word() {
+    use sg_vm::{model::Model, Halt, Vm, FUEL};
+    use std::sync::{atomic::AtomicU64, Arc};
+    let program = format!("var s = 'a', e = ''; {} s", "s = s + e; s = e + s;".repeat(FUEL as usize / 2 + 1));
+    let run = |interrupted: bool| {
+        let mut vm = Vm::new(Model::new(1 << 17, 0)).unwrap();
+        assert!(sg_builtins::install(&vm).is_ok());
+        if interrupted {
+            vm.set_interrupt(Arc::new(AtomicU64::new(7)), 7);
+        }
+        let program = vm.load(&sg_bytecode::compile(&program, 1 << 20).expect("compiles")).expect("verifies");
+        matches!(vm.run(program), Err(Halt::Interrupted))
+    };
+    assert!(!run(false));
+    assert!(run(true));
+}
+
 // ---- lists of the library's part ----
 
 /// How the errors of `String.prototype` name a value.

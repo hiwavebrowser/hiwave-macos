@@ -191,6 +191,8 @@ pub struct Vm<S: Store> {
     interrupt: Option<(Arc<AtomicU64>, u64)>,
     /// What native code may spend before it looks at the interrupt word.
     pub(crate) fuel: Cell<u32>,
+    /// Where `+` puts two texts together: empty between two uses, and never held across a call.
+    pub(crate) joined: Cell<Vec<u16>>,
     /// Open scopes; only the innermost may root.
     pub(crate) scopes: Cell<u32>,
     /// How many private names classes have been given.
@@ -218,6 +220,7 @@ impl<S: Store> Vm<S> {
             functions: Functions::new(),
             interrupt: None,
             fuel: Cell::new(FUEL),
+            joined: Cell::default(),
             scopes: Cell::new(0),
             private_names: Cell::new(0),
             stack: Cell::new(0),

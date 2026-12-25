@@ -320,6 +320,9 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// A new object. `proto` is an object or `null`.
     pub fn object_with(&self, proto: Local, class: Class, slots: u8) -> R<Local<'_>> {
+        if !S::TABLES && matches!(class, Class::Map | Class::Set) {
+            return Err(Halt::Unsupported("a map or set on a store without tables"));
+        }
         let v = self.store().new_object(self.cell(proto)?, class, slots).map_err(OutOfMemory::halt)?;
         self.root(v)
     }
