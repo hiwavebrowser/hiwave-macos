@@ -1,0 +1,24 @@
+==== sg-case 3a802ef3c23cc436
+Infinity z true 1
+2 n2 n2 false
+2 zero true false true 0
+# ok
+==== sg-case fafd51f5c970c8b1
+8 one one text yes null undefined no empty true text undefined undefined
+# ok
+==== sg-case f64edb818d3e6d75
+a b c d e f g h undefined i a d
+whole 10
+# ok
+==== sg-case c0e7f255d68b8251
+1 1 undefined long longer undefined undefined 2 undefined 3 undefined
+# ok
+==== sg-case c6d0e61ae8af36b1
+1 2 3 4 undefined false false
+Symbol(q),Symbol(q),Symbol(q),Symbol(Symbol.iterator)
+# ok
+==== sg-case 59bfebdb18bc9097
+0,1,2,3,4,5,6,8,9,,,
+true true 4950
+90 false
+# ok

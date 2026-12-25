@@ -5,9 +5,9 @@
 //!
 //! Properties are kept in a list per object, with no shapes: this is the object model's stand-in as well as the
 //! heap's, and it is here to be right, not fast.
-use crate::store::{names, Attrs, Callable, Class, Key, Kind, OutOfMemory, Own, Store, Word};
+use crate::store::{names, Attrs, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 /// The NaN-boxing of SG1 section 3.
@@ -83,7 +83,36 @@ enum Code {
     Native(u32),
 }
 
+/// What two keys of a table have in common when they are the same.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum SameKey {
+    Text(Rc<[u16]>),
+    Symbol(u32),
+    /// An object, by its `identity`.
+    Object(u64),
+    /// Any other value, by the bits of its one form.
+    Bits(u64),
+}
+
+/// A map's or set's entries, by their numbers: a deleted one is simply not there any more.
+struct Table {
+    entries: BTreeMap<u64, (Value, Value)>,
+    numbers: HashMap<SameKey, u64>,
+    /// The number of the next entry.
+    next: u64,
+    /// The room a table with places would have, for when it is full. `live` is not kept here.
+    room: Room,
+}
+
+impl Table {
+    fn room(&self) -> Room {
+        Room { live: self.entries.len() as u32, ..self.room }
+    }
+}
+
 struct Obj {
+    /// A number no other object has or had; unlike the address it never changes.
+    identity: u64,
     proto: Value,
     class: Class,
     extensible: bool,
@@ -92,6 +121,7 @@ struct Obj {
     /// Every other property, in the order added.
     props: Vec<Prop>,
     slots: Vec<Value>,
+    table: Option<Box<Table>>,
     code: Code,
     /// An array's `length` and whether it can be written.
     length: u32,
@@ -143,6 +173,9 @@ pub struct Model {
     pending: Cell<Value>,
     heap: RefCell<Heap>,
     stress: u32,
+    /// Objects made so far: the next one's `identity`.
+    made: Cell<u64>,
+    table_most: u32,
     /// How many closures of `with_string` are running: none may allocate, though here it would do no harm.
     lent: Cell<u32>,
     /// Whether `with_elements` answers.
@@ -159,6 +192,8 @@ impl Model {
             pending: Cell::new(Value::undefined()),
             heap: RefCell::new(Heap { limit: 1 << 16, ..Heap::default() }),
             stress,
+            made: Cell::new(0),
+            table_most: Room::MOST,
             lent: Cell::new(0),
             lends_elements: Cell::new(false),
             lookups: Cell::new(0),
@@ -168,6 +203,11 @@ impl Model {
             assert_eq!(atom as usize, i);
         }
         model
+    }
+
+    /// Lets no table have more than `most` places (a power of two), so that a test can fill one.
+    pub fn with_table_most(self, most: u32) -> Self {
+        Model { table_most: most, ..self }
     }
 
     pub fn collections(&self) -> u64 {
@@ -238,6 +278,11 @@ impl Model {
                         p.value = forward(p.value, &mut new);
                         p.setter = forward(p.setter, &mut new);
                     }
+                    if let Some(table) = &mut o.table {
+                        for (key, value) in table.entries.values_mut() {
+                            (*key, *value) = (forward(*key, &mut new), forward(*value, &mut new));
+                        }
+                    }
                     if let Code::Script { env, this, .. } = &mut o.code {
                         *env = forward(*env, &mut new);
                         *this = this.map(|v| forward(v, &mut new));
@@ -274,14 +319,26 @@ impl Model {
         Ok(tagged(tag, address))
     }
 
+    /// For a method that may allocate in another store: whoever keeps a value across it without a root is found here.
+    fn collect_if_stressed(&self) {
+        debug_assert_eq!(self.lent.get(), 0, "an allocation while a string is lent");
+        if self.stress > 0 {
+            self.collect();
+        }
+    }
+
     fn object(&self, proto: Value, class: Class, slots: u8, code: Code) -> Object {
+        let table = || Box::new(Table { entries: BTreeMap::new(), numbers: HashMap::new(), next: 0, room: Room::NONE });
+        self.made.set(self.made.get() + 1);
         Object::Obj(Box::new(Obj {
+            identity: self.made.get(),
             proto,
             class,
             extensible: true,
             elements: Vec::new(),
             props: Vec::new(),
             slots: vec![Value::undefined(); slots.into()],
+            table: matches!(class, Class::Map | Class::Set).then(table),
             code,
             length: 0,
             length_writable: true,
@@ -314,6 +371,31 @@ impl Heap {
         match &mut self.objects[i] {
             Object::Obj(o) => o,
             _ => panic!("not an object"),
+        }
+    }
+
+    fn table(&self, v: Value) -> &Table {
+        self.obj(v).table.as_ref().expect("a map or a set")
+    }
+
+    fn table_mut(&mut self, v: Value) -> &mut Table {
+        self.obj_mut(v).table.as_mut().expect("a map or a set")
+    }
+
+    fn same_key(&self, key: Value) -> SameKey {
+        match key.kind() {
+            Kind::String => match self.object(key) {
+                Object::String(units) => SameKey::Text(units.clone()),
+                _ => panic!("not a string"),
+            },
+            Kind::Symbol => match self.object(key) {
+                Object::Symbol { number, .. } => SameKey::Symbol(*number),
+                _ => panic!("not a symbol"),
+            },
+            Kind::Object => SameKey::Object(self.obj(key).identity),
+            // Not by value, which is what the store has to do before `Scope::table_key` lets a bigint through.
+            Kind::BigInt => SameKey::Bits(key.bits()),
+            Kind::Double | Kind::Int32 | Kind::Undefined | Kind::Null | Kind::Bool | Kind::Hole => SameKey::Bits(as_key(key).bits()),
         }
     }
 
@@ -396,6 +478,11 @@ impl Heap {
             None => o.props.push(Prop { key, attrs, value, setter }),
         }
     }
+}
+
+/// A key as an entry holds it: a number in its one form, where 0 is never negative.
+fn as_key(key: Value) -> Value {
+    key.as_f64().map_or(key, |d| Value::number(d + 0.0))
 }
 
 const STRING: u64 = 0xFFFA;
@@ -688,6 +775,65 @@ impl Store for Model {
         let result = f(&o.elements);
         self.lent.set(self.lent.get() - 1);
         Some(result)
+    }
+
+    fn table_len(&self, table: Value) -> u32 {
+        self.heap.borrow().table(table).entries.len() as u32
+    }
+
+    fn table_get(&self, table: Value, key: Value) -> Option<Value> {
+        let heap = self.heap.borrow();
+        let same = heap.same_key(key);
+        let table = heap.table(table);
+        table.numbers.get(&same).map(|number| table.entries[number].1)
+    }
+
+    fn table_put(&self, table: &Cell<Value>, key: &Cell<Value>, value: &Cell<Value>) -> Result<Put, OutOfMemory> {
+        self.collect_if_stressed();
+        let mut heap = self.heap.borrow_mut();
+        let same = heap.same_key(key.get());
+        let table = heap.table_mut(table.get());
+        if let Some(number) = table.numbers.get(&same) {
+            table.entries.get_mut(number).expect("a key's entry").1 = value.get();
+            return Ok(Put::Done);
+        }
+        let room = table.room();
+        let Some(places) = room.for_one_more(self.table_most) else { return Ok(Put::Full) };
+        let used = if room.used < places && places == room.places { room.used } else { room.live };
+        table.room = Room { places, used: used + 1, live: 0 };
+        table.entries.insert(table.next, (as_key(key.get()), value.get()));
+        table.numbers.insert(same, table.next);
+        table.next += 1;
+        Ok(Put::Done)
+    }
+
+    fn table_remove(&self, table: &Cell<Value>, key: &Cell<Value>) -> bool {
+        self.collect_if_stressed();
+        let mut heap = self.heap.borrow_mut();
+        let same = heap.same_key(key.get());
+        let table = heap.table_mut(table.get());
+        let Some(number) = table.numbers.remove(&same) else { return false };
+        table.entries.remove(&number);
+        let room = table.room();
+        let places = room.after_deletion();
+        if places != room.places {
+            table.room = Room { places, used: room.live, live: 0 };
+        }
+        true
+    }
+
+    fn table_clear(&self, table: Value) {
+        let mut heap = self.heap.borrow_mut();
+        let table = heap.table_mut(table);
+        table.entries.clear();
+        table.numbers.clear();
+        table.room = Room::NONE;
+    }
+
+    fn table_next(&self, table: Value, from: Cursor) -> Option<(Value, Value, Cursor)> {
+        let heap = self.heap.borrow();
+        let (&number, &(key, value)) = heap.table(table).entries.range(from.number..).next()?;
+        Some((key, value, Cursor { number: number + 1, place: 0 }))
     }
 
     fn global(&self, atom: u32) -> u32 {
