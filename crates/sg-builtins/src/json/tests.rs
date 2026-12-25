@@ -219,6 +219,33 @@ fn both_ways_read_and_write_the_same_at_every_depth() {
     }
 }
 
+/// Where recursion has nearly filled the register stack: native code can count on 64 registers and no more. The
+/// containers that find none free are kept on the heap, whether that is all of them or those from some depth on.
+#[test]
+fn both_ways_read_and_write_the_same_in_a_full_register_stack() {
+    for stress in [0, 1] {
+        for free in [64, 100, 200, 300, 340, 400, 500] {
+            let (vm, _word) = realm(stress);
+            let cx = vm.scope();
+            let text: Vec<u16> = format!("{}1{}", "[0,{\"a\":".repeat(100), ",\"b\":2},[3]]".repeat(100)).encode_utf16().collect();
+            while cx.store().registers().len() - cx.store().top() > free {
+                register(&cx).unwrap();
+            }
+            // By the text alone: `describe` takes registers of its own for every level.
+            let same = format!("{text:?}");
+            assert!(there_and_back::<true, _>(&cx, &text).iter().all(|back| *back == same), "{free} free");
+            assert!(there_and_back::<false, _>(&cx, &text).iter().all(|back| *back == same), "{free} free");
+        }
+    }
+}
+
+/// `text` read, then written in both ways.
+fn there_and_back<const FAST: bool, S: Store>(cx: &Scope<'_, S>, text: &[u16]) -> [String; 2] {
+    let each = cx.child();
+    let value = read::<FAST, S>(&each, text, None).unwrap();
+    [written::<true, S>(&each, value), written::<false, S>(&each, value)]
+}
+
 fn seven<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
     Ok(cx.int(7))
 }
