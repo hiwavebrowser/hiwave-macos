@@ -10,7 +10,7 @@
 //! squeezed out from between two entries a number follows from the place; a table where one was has a column for them.
 //!
 //! Above [`SCANNED`] places the keys are found through buckets: a data object with two for every place, each naming a
-//! place and some bits of its key's hash. A deleted entry's bucket stays until the table is made anew.
+//! place and some bits of its key's hash. A deleted entry's bucket stays until a new entry can use it.
 //!
 //! Every function takes the innermost scope. Only [`rebuild`] allocates.
 
@@ -137,11 +137,18 @@ fn probe(scope: &Scope<Value>, buckets: Local, hash: u32) -> impl Iterator<Item 
     (0..=last).map(move |i| hash.wrapping_add(i) & last)
 }
 
-fn add_bucket(scope: &Scope<Value>, buckets: Local, hash: u32, place: u32) {
+/// Names `place` in the first bucket for `hash` that names no entry. That of a deleted one will do: a key that is
+/// deleted and added again and again has a single bucket, not a longer and longer row of them.
+fn add_bucket(scope: &Scope<Value>, table: Local, columns: Columns, buckets: Local, hash: u32, place: u32) {
+    let is_free = |&at: &u32| {
+        let found = bucket_at(scope, buckets, at);
+        found == EMPTY || scope.peek(table, columns.key(found % MOST_PLACES)) == Value::hole()
+    };
     // At most half of them are taken.
-    let at = probe(scope, buckets, hash).find(|&at| bucket_at(scope, buckets, at) == EMPTY).expect("an empty bucket");
-    let word = scope.data(buckets, at / 2);
-    scope.set_data(buckets, at / 2, word | u64::from(!bucket(place, hash)) << (32 * (at % 2)));
+    let at = probe(scope, buckets, hash).find(is_free).expect("a free bucket");
+    let shift = 32 * (at % 2);
+    let other = scope.data(buckets, at / 2) & !(u64::from(u32::MAX) << shift);
+    scope.set_data(buckets, at / 2, other | u64::from(!bucket(place, hash)) << shift);
 }
 
 // ---- the table ----
@@ -206,7 +213,7 @@ pub fn append(scope: &Scope<Value>, keys: &impl Keys, table: Local, key: Local, 
         let inner = scope.child();
         let hash = keys.hash(&inner, key);
         let buckets = inner.load(table, BUCKETS);
-        add_bucket(&inner, buckets, hash, place);
+        add_bucket(&inner, table, columns, buckets, hash, place);
     }
     scope.store(table, columns.key(place), key);
     set_value(scope, table, place, value);
@@ -321,7 +328,86 @@ pub fn rebuild<'s>(
 
 #[cfg(test)]
 mod tests {
-    use super::{bucket, EMPTY, MOST_PLACES};
+    use super::{append, bucket, bucket_at, find, next, probe, rebuild, remove, Keys, BUCKETS, EMPTY, MOST_PLACES};
+    use crate::Seed;
+    use sg_heap::{Config, Heap, Local, Scope};
+    use sg_value::Value;
+
+    struct Ints(Seed);
+
+    impl Keys for Ints {
+        fn hash(&self, scope: &Scope<Value>, key: Local) -> u32 {
+            self.0.word(scope.get(key).bits())
+        }
+
+        fn equal(&self, _: &Scope<Value>, _: Local, _: Local) -> bool {
+            false
+        }
+    }
+
+    fn add(scope: &Scope<Value>, keys: &Ints, table: Local, int: i32, number: u64) {
+        let each = scope.child();
+        let key = each.immediate(Value::int32(int));
+        append(&each, keys, table, key, key, number);
+    }
+
+    /// The entry with this key, and the buckets looked at to find it.
+    fn search(scope: &Scope<Value>, keys: &Ints, table: Local, int: i32) -> (u32, usize) {
+        let each = scope.child();
+        let key = each.immediate(Value::int32(int));
+        let place = find(&each, keys, table, key).expect("the key");
+        let (hash, buckets) = (keys.hash(&each, key), each.load(table, BUCKETS));
+        let before = probe(&each, buckets, hash).position(|at| bucket_at(&each, buckets, at) == bucket(place, hash));
+        (place, 1 + before.expect("the key's bucket"))
+    }
+
+    /// Puts `ints` into a table with `places` places: the buckets looked at to find each once, and the keys in the
+    /// order a walk gives them.
+    fn looked_at(seed: Seed, places: u32, ints: &[i32]) -> (usize, Vec<i32>) {
+        let heap: Heap<Value> = Heap::new(Config::default());
+        let scope = heap.scope();
+        let keys = Ints(seed);
+        let table = rebuild(&scope, &keys, None, false, places, 0).unwrap();
+        (0..).zip(ints).for_each(|(number, &int)| add(&scope, &keys, table, int, number));
+        let walk = (0..ints.len() as u32).map(|n| next(&scope, table, n.into(), n).unwrap().key.as_int32().unwrap());
+        (ints.iter().map(|&int| search(&scope, &keys, table, int).1).sum(), walk.collect())
+    }
+
+    /// Keys chosen to share a bucket under one seed make every search long. Under another seed they are keys like any
+    /// others, and the order of a walk, all that a program is shown, is the same under every seed.
+    #[test]
+    fn keys_chosen_for_one_seed_are_harmless_under_another() {
+        let known = Seed::new(7);
+        let in_one = |int: &i32| known.word(Value::int32(*int).bits()) % 2048 == 0;
+        let chosen: Vec<i32> = (0..).filter(in_one).take(1024).collect();
+        let (looked, walk) = looked_at(known, 1024, &chosen);
+        assert_eq!(looked, 1024 * 1025 / 2, "each behind all that were added before");
+        assert_eq!(walk, chosen);
+        for seed in 100..200 {
+            let (looked, walk) = looked_at(Seed::new(seed), 1024, &chosen);
+            // By chance 1.5 for each key.
+            assert!(looked < 1024 * 2, "seed {seed}: {looked}");
+            assert_eq!(walk, chosen);
+        }
+    }
+
+    /// What a cache does with the entry that is used most.
+    #[test]
+    fn a_key_deleted_and_added_again_and_again_is_found_as_fast_as_before() {
+        for seed in 0..20 {
+            let heap: Heap<Value> = Heap::new(Config::default());
+            let scope = heap.scope();
+            let keys = Ints(Seed::new(seed));
+            let table = rebuild(&scope, &keys, None, false, 1024, 0).unwrap();
+            (0..600).for_each(|n| add(&scope, &keys, table, n, n as u64));
+            for number in 600..1024 {
+                remove(&scope, table, search(&scope, &keys, table, 5).0);
+                add(&scope, &keys, table, 5, number);
+            }
+            let longest = (0..600).map(|int| search(&scope, &keys, table, int).1).max();
+            assert!(longest < Some(50), "seed {seed}: {longest:?} buckets");
+        }
+    }
 
     #[test]
     fn a_taken_bucket_is_never_an_empty_one() {
