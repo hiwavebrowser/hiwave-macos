@@ -24,12 +24,12 @@ true false function function
 true true false true
 true true false true
 # ok
-==== sg-case 4ec2935362b30867
+==== sg-case 4c68cd395b61f761
 true [object DisposableStack] true {} true true
 false x
 ok undefined | still
 true
-TypeError: Cannot set property disposed of #<DisposableStack> which has only a getter | 
+TypeError
 TypeError
 # ok
 ==== sg-case 4b31d7d3394b9124
