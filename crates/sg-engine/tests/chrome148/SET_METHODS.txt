@@ -114,3 +114,12 @@ closed true 0
 false
 thrown 'next'
 # ok
+==== sg-case aadf4d64e24c4f97
+[1, 2, 3]
+1,2,3 1,3,8
+[]
+1,2,3 0
+[1, 3]
+2,3,9
+[1, 2, 3]
+# ok
