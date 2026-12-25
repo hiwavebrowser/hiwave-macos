@@ -169,3 +169,51 @@ fn a_link_that_wraps_at_its_own_space_is_laid_out_no_more_often() {
     set_memo_mode(None);
     set_memo_min_subtree(None);
 }
+
+/// A parent with thousands of blocks, white space between them, and inline boxes that hold only a
+/// space and a box out of the flow: that box takes the place of its inline, unless the inline is
+/// positioned, and everything keeps its order.
+#[test]
+fn spaces_between_thousands_of_blocks_go_and_the_rest_keeps_its_order() {
+    const INLINE: usize = 100_000;
+    const OUT: usize = 200_000;
+    let boxed = |box_type: BoxType, display: rustkit_css::Display, id: usize, children: Vec<LayoutBox>| {
+        let mut style = ComputedStyle::new();
+        style.display = display;
+        let mut b = LayoutBox::new(box_type, style);
+        (b.node_id, b.children) = (Some(id), children);
+        b
+    };
+    let space = || LayoutBox::new(BoxType::Text(" ".into()), ComputedStyle::new());
+    let (mut children, mut stay, mut go) = (Vec::new(), Vec::new(), Vec::new());
+    for id in 1..=4_000 {
+        children.push(space());
+        children.push(boxed(BoxType::Block, rustkit_css::Display::Block, id, Vec::new()));
+        children.push(space());
+        stay.push(id);
+        if id % 3 == 0 {
+            continue;
+        }
+        let mut out = boxed(BoxType::Block, rustkit_css::Display::Block, OUT + id, Vec::new());
+        out.position = rustkit_layout::Position::Absolute;
+        out.style.position = rustkit_css::Position::Absolute;
+        let mut inline = boxed(BoxType::Inline, rustkit_css::Display::Inline, INLINE + id, vec![space(), out]);
+        if id % 3 == 1 {
+            stay.push(OUT + id);
+            go.push(INLINE + id);
+        } else {
+            inline.position = rustkit_layout::Position::Relative;
+            inline.style.position = rustkit_css::Position::Relative;
+            stay.push(INLINE + id);
+        }
+        children.push(inline);
+    }
+    let mut parent = boxed(BoxType::Block, rustkit_css::Display::Block, 0, children);
+    let dropped = crate::edge_spaces::settle(&mut parent);
+    let ids = |boxes: &[LayoutBox]| boxes.iter().map(|b| b.node_id.unwrap_or(0)).collect::<Vec<_>>();
+    assert_eq!(ids(&parent.children), stay);
+    assert_eq!(ids(&dropped), go);
+    for b in parent.children.iter().filter(|b| matches!(b.box_type, BoxType::Inline)) {
+        assert_eq!(ids(&b.children), [b.node_id.unwrap_or(0) - INLINE + OUT], "a positioned inline keeps its box");
+    }
+}
