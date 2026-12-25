@@ -11,8 +11,9 @@ a program which reads one stops instead of being told the name does not exist.
   the programs that stop while the part is not built. A program leaves `MUST_STOP` when the part answers it and
   goes into a recorded list;
 - its recorded answers, `crates/sg-engine/tests/chrome148/LIST.txt`;
-- in `src/lib.rs` one thing only: the `#[allow(dead_code)]` on its register's line in `kept` comes off when the
-  part uses the register. Its `mod` line, its `install` call and its two registers are there already.
+- nothing in `src/lib.rs`: its `mod` line and its `install` call are there already. So are its two registers, in the
+  list `kept` of `crates/sg-vm/src/registers.rs`. A part that needs more adds a line there with how many it takes; two
+  that overlap do not compile.
 
 Everything else has no file yet: `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry`, `Proxy`, `DataView`, the
 typed arrays, `Atomics`, `Intl`, `Temporal`, the disposable stacks, `WebAssembly`, `console`. Their globals are
