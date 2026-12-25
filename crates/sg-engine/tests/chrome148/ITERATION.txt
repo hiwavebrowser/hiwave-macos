@@ -151,3 +151,46 @@ stop a,b undefined
 ==== sg-case 2df613023ede060e
 true true true false
 # ok
+==== sg-case 7a58f8cda60c2863
+1 2
+1 dflt 4,5 true
+1 undefined
+1 2
+1 2 3
+9
+# ok
+==== sg-case faf5acecdd23f175
+1 2
+2 1
+1 2 3,4
+3 5 6
+10 10
+1 2
+# ok
+==== sg-case 6891ab089d44aec5
+0 next,return
+0 undefined next,next
+0,1 next,next,next
+return
+next,next,return
+# ok
+==== sg-case 745c765a7cad3389
+dflt return
+true
+true
+true return,return
+# ok
+==== sg-case 1c97084dc4928f63
+1,2,3,4,2 7,8,9,0,0 0
+3
+true
+1 2
+3 4
+0 a,b
+# ok
+==== sg-case 59b3e3f0444580a7
+1 2
+0,1,2
+0,1,2,2,1
+1 2
+# ok

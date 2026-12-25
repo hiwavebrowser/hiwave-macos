@@ -13,6 +13,15 @@ pub fn to_int32(d: f64) -> i32 {
     (d.trunc() % 4_294_967_296.0) as i64 as i32
 }
 
+/// The most code units a string can have, which is V8's limit on a 64-bit machine: making a longer one is a
+/// `RangeError`, "Invalid string length".
+pub const MAX_STRING_LENGTH: usize = (1 << 29) - 24;
+
+/// Whether a string of `length` units can be made: `None` is a length too long to count.
+pub fn string_fits(length: Option<usize>) -> bool {
+    length.is_some_and(|n| n <= MAX_STRING_LENGTH)
+}
+
 /// `Number::toString` in base 10.
 pub fn number_to_string(d: f64) -> String {
     with_number_text(d, |text| text.iter().map(|c| char::from(*c)).collect())

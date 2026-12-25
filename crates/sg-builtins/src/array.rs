@@ -4,9 +4,9 @@
 //! `[[Get]]`, `[[Set]]`, `[[HasProperty]]` and `[[Delete]]`, so it is right for any object and fast for none. What
 //! they throw is worded as Chrome words it.
 use crate::iterator::{not_iterable, Iteration};
+use crate::map::species;
 use crate::message::{key_text, register, tell, wrong_value, Part};
 use crate::object::{about_key, is_length, is_writable, refused_assignment};
-use crate::string::text::MAX_LENGTH as LONGEST_STRING;
 use crate::{built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
 
@@ -47,8 +47,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         [built("isArray", 1, is_array::<S>), built("from", 1, from::<S>), lacking("fromAsync"), built("of", 0, of::<S>)];
     let array = constructor(&cx, "Array", 1, construct::<S>, proto, &statics)?;
     cx.keep(kept::ARRAY, array);
-    let species = cx.function("get [Symbol.species]", 0, species::<S>)?;
-    cx.define_accessor(array, Key::SPECIES, species, cx.undefined(), Attrs::CONFIGURABLE)?;
+    species(&cx, array)?;
     link(&cx, proto, array)?;
     let on_prototype = [
         built("at", 1, at::<S>),
@@ -182,11 +181,6 @@ fn array_of_length<'s, S: Store>(cx: &'s Scope<'_, S>, length: u64) -> Out<'s> {
         set_length(cx, array, length)?;
     }
     Ok(array)
-}
-
-/// `get Array[Symbol.species]`.
-fn species<'s, S: Store>(_: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    Ok(args.this())
 }
 
 /// `ArraySpeciesCreate`.
@@ -718,7 +712,8 @@ fn join_all<'s, S: Store>(
         if !scope.is_nullish(value) {
             text.extend(text_of(&scope, value)?);
         }
-        if text.len() > LONGEST_STRING {
+        // The longest string there can be: past it the result could not be made.
+        if !sg_vm::string_fits(Some(text.len())) {
             return Err(cx.range_error("Invalid string length"));
         }
     }

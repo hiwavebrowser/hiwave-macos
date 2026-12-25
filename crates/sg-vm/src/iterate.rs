@@ -1,5 +1,6 @@
-//! Iterators as the interpreter drives them, and spread.
-use crate::interp::{Failure, Halt, Vm};
+//! Iterators as the interpreter drives them, spread, and the rest of an object.
+use crate::interp::{truthy, Failure, Halt, Vm};
+use sg_bytecode::{Op, NEAR};
 use crate::scope::Scope;
 use crate::store::{names, Attrs, ErrorKind, Key, OutOfMemory, Store, Word};
 use std::cell::Cell;
@@ -7,6 +8,50 @@ use std::cell::Cell;
 type R<T> = Result<T, Halt>;
 
 impl<S: Store> Vm<S> {
+    /// The instructions of iteration, spread and patterns, apart from the others so that each function stays small.
+    #[inline(never)]
+    pub(crate) fn iteration_op(&self, op: &Op, r: &[Cell<S::V>; NEAR]) -> Result<(), Halt> {
+        let store = &self.store;
+        macro_rules! set {
+            ($d:expr, $v:expr) => {{
+                let v = $v;
+                r[usize::from($d)].set(v)
+            }};
+        }
+        macro_rules! ok {
+            ($e:expr) => {
+                match $e {
+                    Ok(v) => v,
+                    Err(e) => return Err(Failure::halt(e)),
+                }
+            };
+        }
+        match *op {
+            Op::IteratorNext { d, i, n, done } => {
+                let flag = &r[usize::from(done)];
+                let mut value = S::V::undefined();
+                if !truthy(store, flag.get()) {
+                    // What `next` throws leaves the iterator finished.
+                    flag.set(S::V::bool(true));
+                    if let Some(given) = ok!(self.iterator_step(&r[usize::from(i)], &r[usize::from(n)])) {
+                        value = given;
+                        flag.set(S::V::bool(false));
+                    }
+                }
+                set!(d, value);
+            }
+            Op::IteratorRest { d, i, n, done } => set!(d, ok!(self.iterator_rest(&r[usize::from(i)], &r[usize::from(n)], &r[usize::from(done)]))),
+            Op::CopyRest { d, a, keys } => set!(d, ok!(self.copy_rest(&r[usize::from(a)], &r[usize::from(keys)]))),
+            Op::Spread { o, a } => ok!(self.spread(&r[usize::from(o)], &r[usize::from(a)])),
+            Op::CopyProps { o, a } => ok!(self.copy_properties(&r[usize::from(o)], &r[usize::from(a)])),
+            Op::CallList { d, f, this, list } => set!(d, ok!(self.call_list(&r[usize::from(f)], &r[usize::from(this)], &r[usize::from(list)]))),
+            Op::GetIterator { d, n, a } => ok!(self.get_iterator(&r[usize::from(a)], &r[usize::from(d)], &r[usize::from(n)])),
+            Op::IteratorClose { i, quiet } => ok!(self.iterator_close(&r[usize::from(i)], quiet != 0)),
+            _ => unreachable!("an instruction the loop runs itself"),
+        }
+        Ok(())
+    }
+
     /// `GetIterator(value)`: the object `value[Symbol.iterator]()` gives, and its `next` as it is now.
     #[inline(never)]
     pub(crate) fn get_iterator(&self, value: &Cell<S::V>, iterator: &Cell<S::V>, next: &Cell<S::V>) -> R<()> {
@@ -80,15 +125,66 @@ impl<S: Store> Vm<S> {
         }
     }
 
+    /// The rest element of an array pattern: what is left of the iterator, as an array. `done` is the pattern's
+    /// record of whether the iterator has finished ([`sg_bytecode::Op::IteratorNext`]).
+    #[inline(never)]
+    pub(crate) fn iterator_rest(&self, iterator: &Cell<S::V>, next: &Cell<S::V>, done: &Cell<S::V>) -> R<S::V> {
+        let cx = Scope::open(self);
+        let array = cx.array()?;
+        let cell = cx.cell(array)?;
+        while !crate::interp::truthy(&self.store, done.get()) {
+            let each = cx.child();
+            each.charge(1)?;
+            done.set(S::V::bool(true));
+            let Some(value) = self.iterator_step(iterator, next)? else { break };
+            done.set(S::V::bool(false));
+            let value = each.cell(each.root(value)?)?;
+            let n = self.store.length(cell.get());
+            if n == u32::MAX {
+                return Err(self.error(ErrorKind::Range, "Invalid array length"));
+            }
+            self.store.define_data(cell, Key::Index(n), Attrs::DATA, value).map_err(OutOfMemory::halt)?;
+        }
+        Ok(cx.peek(array))
+    }
+
+    /// The rest property of an object pattern: a new object with what `source` has, but for the keys in the array
+    /// `keys`, which the compiler made.
+    #[inline(never)]
+    pub(crate) fn copy_rest(&self, source: &Cell<S::V>, keys: &Cell<S::V>) -> R<S::V> {
+        let cx = Scope::open(self);
+        // The compiler makes the list; a register that holds anything else is its mistake, and stops the program.
+        if !keys.get().is_object() {
+            return Err(Halt::Unsupported("an object rest without its list of keys"));
+        }
+        // A set: every key of the source is asked for in it.
+        let mut excluded = std::collections::HashSet::new();
+        for i in 0..self.store.length(keys.get()) {
+            let each = cx.child();
+            let key = self.store.own(keys.get(), Key::Index(i)).map_or(S::V::undefined(), |p| p.value);
+            excluded.insert(self.to_key(each.cell(each.root(key)?)?)?);
+        }
+        let object = cx.object()?;
+        self.copy_properties_but(cx.cell(object)?, source, &excluded)?;
+        Ok(cx.peek(object))
+    }
+
     /// `...source` in an object literal (`CopyDataProperties`).
     #[inline(never)]
     pub(crate) fn copy_properties(&self, object: &Cell<S::V>, source: &Cell<S::V>) -> R<()> {
+        self.copy_properties_but(object, source, &std::collections::HashSet::new())
+    }
+
+    fn copy_properties_but(&self, object: &Cell<S::V>, source: &Cell<S::V>, excluded: &std::collections::HashSet<Key>) -> R<()> {
         if source.get().is_nullish() {
             return Ok(());
         }
         let cx = Scope::open(self);
         let from = cx.cell(cx.root(self.to_object(source)?)?)?;
         for key in self.own_keys(from)? {
+            if excluded.contains(&key) {
+                continue;
+            }
             let each = cx.child();
             each.charge(1)?;
             let Some(own) = self.own_property(from, key)? else { continue };
