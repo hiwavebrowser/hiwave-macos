@@ -64,3 +64,13 @@ followed by a `\u` that is no low surrogate, the pattern went on behind that `\u
 `HIWAVE PATCH (digits-without-sign)`; the whole of it is in `third_party/boa_engine/patches/digits-without-sign.md`.
 
 **Tests.** `crates/rustkit-js/tests/digits_without_sign.rs`.
+
+## Patch: a pattern without `u` is code units (`code-units`)
+
+**Why.** `/\uD83D\uDE00/` never matched the character it is written for: the two escapes were joined to one code point
+though the text is matched by code units. And `/\u{2}/` matched U+0002 where it means two `u`.
+
+**What.** `src/parse.rs`: `try_escape_unicode_sequence` joins a pair and reads `\u{...}` only with `u` or `v` and in a
+group's name. Marked `HIWAVE PATCH (code-units)`.
+
+**Tests.** `crates/rustkit-js/tests/digits_without_sign.rs`.
