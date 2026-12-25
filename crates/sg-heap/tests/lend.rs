@@ -59,13 +59,14 @@ fn nothing_moves_or_changes_what_is_lent() {
     let refused = |what: &str, run: &dyn Fn()| {
         let lent = heap.lend_units(string, 1, 4, |units| {
             let error = catch_unwind(AssertUnwindSafe(run)).expect_err(what);
-            let message = error.downcast_ref::<&str>().copied().unwrap_or_default();
+            let text = error.downcast_ref::<String>().map(String::as_str);
+            let message = text.or_else(|| error.downcast_ref::<&str>().copied()).unwrap_or_default();
             assert!(message.contains("lent"), "{what}: {message}");
             units.to_vec()
         });
         assert_eq!(lent, Some(vec![1, 2, 3, 4]), "{what}");
     };
-    refused("allocate", &|| drop(scope.alloc(9, 1).map(|_| ())));
+    refused("allocate", &|| assert!(scope.alloc(9, 1).is_ok()));
     refused("collect", &|| heap.collect());
     refused("scavenge", &|| heap.scavenge());
     refused("write", &|| scope.set_data(handle, 1, 0));
