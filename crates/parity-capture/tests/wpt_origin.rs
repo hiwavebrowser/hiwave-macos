@@ -69,3 +69,35 @@ fn wpt_asks_the_proxy_for_every_host() {
     assert!(asked.iter().any(|url| url == "https://www1.wpt.invalid:8444/other.js"), "{asked:?}");
     assert!(!run("http://proxy.invalid:1").status.success(), "a proxy off this machine");
 }
+
+/// WPT's socket server has a port of its own: the page reaches it, and hears the answer after its load.
+#[test]
+fn a_wpt_page_reaches_its_socket_server_on_another_port() {
+    let answer = |listener: TcpListener, body: String| {
+        let (sent, requests) = mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line.trim().is_empty() { break; }
+                }
+                let _ = sent.send(request);
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+            }
+        });
+        requests
+    };
+    let (pages, sockets) = (TcpListener::bind("127.0.0.1:0").unwrap(), TcpListener::bind("127.0.0.1:0").unwrap());
+    let url = format!("http://{}/page", pages.local_addr().unwrap());
+    let socket = format!("ws://{}/s", sockets.local_addr().unwrap());
+    answer(pages, format!("<script>function add_completion_callback(){{}};new WebSocket('{socket}').onerror=e=>{{globalThis.__hiwaveWptResult=e.type}}</script>"));
+    // No handshake's answer: the page hears `error`, whether or not anybody was asked.
+    let asked = answer(sockets, String::new());
+    let result = Command::new(env!("CARGO_BIN_EXE_parity-capture")).args(["--wpt", "--url", &url]).output().unwrap();
+    assert!(String::from_utf8_lossy(&result.stdout).contains("WPT_ENCODED error"), "{result:?}");
+    assert_eq!(asked.try_iter().collect::<Vec<_>>(), ["GET /s HTTP/1.1\r\n"]);
+}

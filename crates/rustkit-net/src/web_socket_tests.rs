@@ -285,6 +285,21 @@ async fn a_replayed_page_and_a_csp_refusal_reach_no_server() {
     assert!(s.nobody().await);
 }
 
+/// parity-capture's `--wpt`: the page's own server is the replay proxy, and the socket server has another port.
+#[tokio::test]
+async fn a_test_hosts_page_reaches_its_socket_server_beside_a_replay_proxy() {
+    let s = server().await;
+    let config = LoaderConfig { replay_proxy: Some(u("http://127.0.0.1:1/")), any_loopback_web_socket: true, ..LoaderConfig::default() };
+    let l = Arc::new(ResourceLoader::new(config).unwrap().with_resolver(Arc::new(Names)));
+    let page = Arc::new(FetchPolicy::for_page(u("http://127.0.0.1:1/"), None));
+    // Not by a name that only leads here: a replayed page's own sockets have such names.
+    let (mut handle, _) = start(&page, &l, u(&format!("ws://private.test:{}/s", s.port)));
+    assert_eq!(first(&mut handle).await, Incoming::failure());
+    assert!(s.nobody().await);
+    let (_handle, _) = start(&page, &l, s.url());
+    s.asked().await;
+}
+
 #[tokio::test]
 async fn a_page_has_so_many_sockets_and_a_closed_one_makes_room() {
     let s = server().await;
