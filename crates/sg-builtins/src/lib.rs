@@ -10,17 +10,19 @@
 #![forbid(unsafe_code)]
 
 mod array;
-mod bigint;
+pub mod bigint;
 mod boolean;
 mod date;
 mod error;
 mod fdlibm;
 mod function;
+mod iterator;
 mod glibc;
 mod global;
 mod json;
 mod map;
 mod math;
+mod message;
 mod number;
 mod object;
 mod promise;
@@ -52,8 +54,8 @@ mod kept {
     pub const SYMBOL_BY_KEY: usize = LIBRARY + 12;
     pub const KEY_BY_SYMBOL: usize = LIBRARY + 13;
     /// Two registers for each part of the library that is not built yet, to use as its file sees fit: this one and
-    /// the next. The last is `LIBRARY + 35`, and the realm has registers up to `intrinsic::FLOOR`. A part that uses
-    /// its registers takes the `allow` off its line.
+    /// the next. The last of them is `LIBRARY + 35`, and the realm has registers up to `intrinsic::FLOOR`. A part that uses
+    /// its registers takes the `allow` off its line. `Reflect` needed none: `LIBRARY + 28` and the next are free.
     #[allow(dead_code)]
     pub const BIGINT: usize = LIBRARY + 14;
     #[allow(dead_code)]
@@ -68,13 +70,18 @@ mod kept {
     pub const NUMBER: usize = LIBRARY + 24;
     #[allow(dead_code)]
     pub const PROMISE: usize = LIBRARY + 26;
-    pub const REFLECT: usize = LIBRARY + 28;
     #[allow(dead_code)]
     pub const REGEXP: usize = LIBRARY + 30;
     #[allow(dead_code)]
     pub const SET: usize = LIBRARY + 32;
     #[allow(dead_code)]
     pub const STRING: usize = LIBRARY + 34;
+    /// `%IteratorPrototype%` and `%ArrayIteratorPrototype%`.
+    pub const ITERATOR_PROTO: usize = LIBRARY + 36;
+    pub const ARRAY_ITERATOR_PROTO: usize = LIBRARY + 37;
+    /// `Error.prototype.toString` as the realm made it, whatever the property holds later.
+    pub const ERROR_TO_STRING: usize = LIBRARY + 38;
+    pub const AGGREGATE_ERROR_PROTO: usize = LIBRARY + 39;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built

@@ -98,3 +98,19 @@ Getter must be a function: N: M
 Getter must be a function: Error
 Getter must be a function: #<Object>
 # ok
+==== sg-case 03f6acc4d513e4d7
+Getter must be a function: [object T]
+Getter must be a function: [object U]
+Getter must be a function: [object V]
+Getter must be a function: #<Object>
+Getter must be a function: 5
+Getter must be a function: #<Array>
+Getter must be a function: [object Array]
+Getter must be a function: [object Array]
+Getter must be a function: 
+Getter must be a function: N: m
+Getter must be a function: [object Array]
+Getter must be a function: [object Array]
+Getter must be a function: #<Array>
+Getter must be a function: [object Array]
+# ok

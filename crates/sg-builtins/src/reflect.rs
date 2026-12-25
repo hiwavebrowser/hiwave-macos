@@ -1,7 +1,7 @@
 //! `Reflect`: the internal methods of objects as functions. Each does what the function of `Object` with the same
 //! name does, by the same code, but takes only an object and says whether it was done instead of throwing.
-use crate::error::complain;
-use crate::object::{all_keys, from_descriptor, nearest, not_the_global, prototype_argument, set_prototype, to_descriptor};
+use crate::message::{complain, nearest};
+use crate::object::{all_keys, from_descriptor, not_the_global, prototype_argument, set_prototype, to_descriptor};
 use crate::{built, global, is_absent, list_from, members, Out};
 use sg_vm::{intrinsic, Args, Attrs, Halt, Key, Kind, Local, Scope, Store};
 

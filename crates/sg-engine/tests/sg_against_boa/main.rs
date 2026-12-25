@@ -17,6 +17,7 @@ mod for_in;
 mod functions;
 mod generated;
 mod global;
+mod iteration;
 mod json;
 mod limits;
 mod map;
@@ -133,6 +134,18 @@ fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bo
 
 /// As [`against_chrome`], with the answers read from `tests/chrome148/<file>.txt`.
 fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
+    against_recorded_at(list, file, programs, agree, &[0, 1]);
+}
+
+/// As [`as_chrome`], with the heap moving never only: for a list whose programs are too long to run with a
+/// collection at every allocation (long strings). Such a list says less; keep it for what cannot be said shorter.
+#[allow(dead_code)]
+fn as_chrome_unmoved(list: &str, programs: Vec<String>) {
+    against_recorded_at(list, list, programs, |want, got| want == got, &[0]);
+}
+
+/// As [`against_recorded`], at each of `stresses`: 0 never moves the heap, 1 moves it at every allocation.
+fn against_recorded_at(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool, stresses: &'static [u32]) {
     if let Ok(dir) = std::env::var("SG_CORPUS_DIR") {
         let json = serde_json::to_string(&programs).expect("json");
         std::fs::write(format!("{dir}/{list}.json"), json).expect("the corpus directory");
@@ -148,7 +161,7 @@ fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&st
                 bad.push(format!("--- changed since it was recorded; run tools/sg/oracle/record.py {name}\n{source}\n"));
                 continue;
             }
-            for stress in [0, 1] {
+            for &stress in stresses {
                 let got = SgEngine::with_stress(stress).try_run(&source).map(|o| o.render());
                 if !got.as_deref().is_ok_and(|got| agree(&want, got)) {
                     bad.push(format!("--- stress {stress}\n{source}\n--- chrome\n{want}--- sg\n{got:?}\n"));

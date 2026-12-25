@@ -1,6 +1,7 @@
 //! `Object` and `Object.prototype`.
-use crate::error::{complain, complain_after, key_text, refuse, wrong_value};
-use crate::{built, constructor, create_from, is_absent, kept, lacking, link, members, Out};
+use crate::iterator::Iteration;
+use crate::message::{complain, complain_after, key_text, nearest, nearest_in, refuse, register, wrong_value};
+use crate::{built, constructor, create_from, is_absent, kept, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, Halt, Key, Kind, Local, Property, Scope, Store};
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
@@ -27,9 +28,9 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         built("isSealed", 1, is_sealed::<S>),
         built("keys", 1, keys::<S>),
         built("entries", 1, entries::<S>),
-        lacking("fromEntries"),
+        built("fromEntries", 1, from_entries::<S>),
         built("values", 1, values::<S>),
-        lacking("groupBy"),
+        built("groupBy", 2, group_by::<S>),
     ];
     let object = constructor(&cx, "Object", 1, construct::<S>, proto, &statics)?;
     cx.keep(kept::OBJECT, object);
@@ -66,39 +67,6 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         return cx.object();
     }
     cx.to_object(value)
-}
-
-/// A register that starts with `object` in it, for a walk that puts one object after another there.
-pub(crate) fn register<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local) -> Out<'s> {
-    let register = cx.proto(object)?;
-    cx.assign(register, object);
-    Ok(register)
-}
-
-/// Leaves in the register `at` the object with a property `key`: the one that is there, or the first it inherits
-/// from. The property's attributes, or `None` when there is no such object. No code of the program runs.
-fn nearest_in<S: Store>(cx: &Scope<'_, S>, at: Local, key: Key) -> Result<Option<Attrs>, Halt> {
-    loop {
-        let each = cx.child();
-        each.charge(1)?;
-        if let Some((attrs, ..)) = each.own(at, key)? {
-            return Ok(Some(attrs));
-        }
-        let proto = each.proto(at)?;
-        if !each.is_object(proto) {
-            return Ok(None);
-        }
-        cx.assign(at, proto);
-    }
-}
-
-/// The property `key` of `object` or of the first object it inherits from that has one, as [`Scope::own`] gives it.
-pub(crate) fn nearest<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key) -> Result<Option<(Attrs, Local<'s>, Local<'s>)>, Halt> {
-    let at = register(cx, object)?;
-    match nearest_in(cx, at, key)? {
-        Some(_) => cx.own(at, key),
-        None => Ok(None),
-    }
 }
 
 /// A value that is to be a prototype: an object or `null`.
@@ -391,6 +359,69 @@ fn enumerable_own<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local<'s>, listed: 
 
 fn entries<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     enumerable_own(cx, args.get(0), Listed::Entries)
+}
+
+/// `Object.fromEntries`. V8 closes the iterator here whatever goes wrong, also when it is the iterator that failed;
+/// its other functions leave an iterator that failed alone.
+fn from_entries<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    if cx.is_nullish(args.get(0)) {
+        return Err(cx.type_error("undefined is not iterable"));
+    }
+    let entries = Iteration::open(cx, args.get(0))?;
+    let object = cx.object()?;
+    loop {
+        let each = cx.child();
+        let add = || -> Result<bool, Halt> {
+            let Some(entry) = entries.step(&each)? else { return Ok(false) };
+            if !each.is_object(entry) {
+                return Err(complain(&each, "Iterator value ", entry, " is not an entry object"));
+            }
+            let (name, value) = (each.get(entry, Key::Index(0))?, each.get(entry, Key::Index(1))?);
+            each.create(object, each.to_key(name)?, value)
+        };
+        match add() {
+            Ok(true) => {}
+            Ok(false) => return Ok(object),
+            Err(halt) => return Err(entries.close(&each, halt)),
+        }
+    }
+}
+
+/// `Object.groupBy`.
+fn group_by<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let (items, callback) = (args.get(0), args.get(1));
+    if cx.is_nullish(items) {
+        return Err(cx.type_error("Object.groupBy called on null or undefined"));
+    }
+    if !cx.is_callable(callback) {
+        return Err(complain(cx, "", callback, " is not a function"));
+    }
+    // The groups in the order their first element came. The program cannot reach the object before the end, so it
+    // is filled as the elements come.
+    let groups = cx.object_with(cx.null(), Class::Ordinary, 0)?;
+    let items = Iteration::open(cx, items)?;
+    let mut k = 0.0;
+    loop {
+        let each = cx.child();
+        let Some(item) = items.step(&each)? else { return Ok(groups) };
+        let add = || {
+            let name = each.call(callback, each.undefined(), &[item, each.number(k)])?;
+            let key = each.to_key(name)?;
+            let group = match each.own(groups, key)? {
+                Some((_, group, _)) => group,
+                None => {
+                    let group = each.array()?;
+                    each.define(groups, key, group, Attrs::DATA)?;
+                    group
+                }
+            };
+            each.define(group, Key::Index(each.array_length(group)), item, Attrs::DATA)
+        };
+        if let Err(halt) = add() {
+            return Err(items.close(&each, halt));
+        }
+        k += 1.0;
+    }
 }
 
 fn keys<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {

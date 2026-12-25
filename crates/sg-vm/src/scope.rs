@@ -160,11 +160,11 @@ impl<'v, S: Store> Scope<'v, S> {
         Local::new(Repr::Slot(intrinsic as u32))
     }
 
-    /// Keeps `value` in one of the realm's registers the library owns (`intrinsic::LIBRARY..FLOOR`, and the two
+    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..FLOOR`, and the two
     /// functions behind an error's `stack`), for the life of the realm: where the library holds an object it must
     /// find again without a property lookup.
     pub fn keep(&self, intrinsic: usize, value: Local) {
-        let the_library_s = (intrinsic::LIBRARY..intrinsic::FLOOR).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
+        let the_library_s = (intrinsic::ARRAY_VALUES..intrinsic::FLOOR).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
         assert!(the_library_s, "not one of the library's registers");
         self.store().registers()[intrinsic].set(self.peek(value));
     }
