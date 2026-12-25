@@ -95,3 +95,18 @@ fn a_map_or_set_stops_the_program() {
         assert!(vm.output().is_empty(), "{source}");
     }
 }
+
+/// Nor does it keep the bytes of a buffer.
+#[test]
+fn a_buffer_stops_the_program() {
+    for source in ["new ArrayBuffer();", "try { new ArrayBuffer(8, {maxByteLength: 9}); } catch (e) {} print('went on');", "class B extends ArrayBuffer {} new B(1);"] {
+        let mut vm = Vm::new(HeapStore::new(1 << 14, 0)).expect("an empty heap has room");
+        assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
+        vm.set_native_stack(1 << 20);
+        let main = compile(source, 1 << 20).unwrap_or_else(|e| panic!("{e:?}: {source}"));
+        let program = vm.load(&main).expect("good bytecode");
+        let end = vm.run(program).map(|_| ());
+        assert!(matches!(end, Err(Halt::Unsupported("an ArrayBuffer on a store without bytes"))), "{end:?}: {source}");
+        assert!(vm.output().is_empty(), "{source}");
+    }
+}
