@@ -1,5 +1,5 @@
 //! `+` on values that are not both numbers, and the room in which two texts are put together.
-use crate::interp::{Halt, Hint, Vm};
+use crate::interp::{Failure, Halt, Hint, Vm};
 use crate::numeric::Operator;
 use crate::scope::Scope;
 use crate::store::{ErrorKind, Kind, OutOfMemory, Store, Word};
