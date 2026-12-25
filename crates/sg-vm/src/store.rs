@@ -276,6 +276,8 @@ classes! {
     ArrayBuffer,
     /// Three slots, which `promise/state.rs` in sg-builtins describes.
     Promise,
+    /// Two slots, which `intl/number_format.rs` in sg-builtins describes.
+    NumberFormat,
 }
 
 impl Class {

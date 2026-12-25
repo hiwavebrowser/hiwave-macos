@@ -1,5 +1,5 @@
 //! `Number` and its prototype.
-use crate::{built, constructor, create_from, lacking, link, members, Out};
+use crate::{built, constructor, create_from, intl, link, members, Out};
 use sg_vm::{intrinsic, Args, Attrs, Class, Halt, Kind, Local, Scope, Store};
 
 mod digits;
@@ -43,8 +43,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         built("toPrecision", 1, to_precision::<S>),
         built("toString", 1, to_string::<S>),
         built("valueOf", 0, value_of::<S>),
-        // Needs the locales' formats.
-        lacking("toLocaleString"),
+        built("toLocaleString", 0, to_locale_string::<S>),
     ];
     members(&cx, proto, &methods)
 }
@@ -164,4 +163,9 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn value_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Ok(cx.number(this_number(cx, args.this(), "valueOf")?))
+}
+
+fn to_locale_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let x = this_number(cx, args.this(), "toLocaleString")?;
+    intl::number_format::to_locale_string(cx, cx.number(x), &args, "Number.prototype.toLocaleString")
 }

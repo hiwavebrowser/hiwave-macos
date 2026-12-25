@@ -20,6 +20,7 @@ mod function;
 mod iterator;
 mod glibc;
 mod global;
+mod intl;
 mod json;
 mod map;
 mod math;
@@ -64,7 +65,7 @@ mod kept {
     #[allow(dead_code)]
     pub const JSON: usize = LIBRARY + 20;
     pub const MAP: usize = LIBRARY + 22;
-    #[allow(dead_code)]
+    /// `Intl.NumberFormat.prototype`.
     pub const NUMBER: usize = LIBRARY + 24;
     /// `Promise.prototype` and `Promise`.
     pub const PROMISE: usize = LIBRARY + 26;
@@ -126,6 +127,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     buffer::install(&cx)?;
     date::install(&cx)?;
     global::install(&cx)?;
+    intl::install(&cx)?;
     json::install(&cx)?;
     map::install(&cx)?;
     number::install(&cx)?;
