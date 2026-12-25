@@ -1,0 +1,122 @@
+==== sg-case 1f5ca03987017ca9
+['a' 'b' '' 'c'] ['' 'a' ''] ['a' 'b' 'c'] ['abc'] ['abc'] [] [''] [''] ['' ''] ['abc'] ['a' 'b' 'c'] ['a' 'b'] ['a' 'b' 'c'] ['a' 'Xb'] ['' '' ''] ['a' '<55357>' '<56832>' 'b'] ['a<55357>' 'b'] ['' '<26085>' ''] ['a<233>b'] ['a' 'b' '' 'c'] ['a' 'b'] ['a' 'b'] ['' '']
+# ok
+==== sg-case 5e8b39e61f69759d
+a|b|c/a|b|c/1/0/1/1 //0/0/0/0 //0/0/0/0 //0/0/0/0 a/a/1/0/1/1 a|b/a|b/1/0/1/1 a|b|c/a|b|c/1/0/1/1 a|b|c/a|b|c/1/0/1/1 a|b|c/a|b|c/1/0/1/1 a/a/1/0/1/1 //0/0/0/0 //0/0/0/0 //0/0/0/0 a|b|c/a|b|c/1/0/1/1 //0/0/0/0 a/a/1/0/1/1 a/a/1/0/1/1 a|b|c/a|b|c/1/0/1/1 a|b/a|b/1/0/1/1 //0/0/0/0 a/a/1/0/1/1 //0/0/0/0 //0/0/0/0
+TypeError TypeError TypeError
+# ok
+==== sg-case 5c6045073cf7b62b
+true true 2 0 1 length
+z|b|c a|b false
+a|b|c X|b
+q true true true
+2
+# ok
+==== sg-case dc8c29880c63e43f
+'a+b-c' 'a+b+c' 'ab' 'abc' 'abc' '_abc' '_a_b_c_' 'x' 'x' '' 'ba' 'bb' 'aaaaaa' 'undefined' 'undefined' 'undefined' 'u!' 'null' 'x2x2' 'a<55357>-b' '.a.<55357>.<56832>.b.' '<26085>' 'ab' '<233><233><233>' '' '' 'abc' 'a' 'TypeError' 'TypeError'
+# ok
+==== sg-case d7191d3fbb140b9b
+'$$' 'a$cbd' 'a$c$d' '$ab' '$a$b$' '$' 'ab'
+'$&' 'abcbd' 'abcbd' 'ab' 'ab' 'ab' 'ab'
+'$`' 'aacbd' 'aacabcd' 'ab' 'aabab' '' 'ab'
+'$'' 'acbdcbd' 'acbdcdd' 'abab' 'ababb' '' 'ab'
+'$1' 'a$1cbd' 'a$1c$1d' '$1ab' '$1a$1b$1' '$1' 'ab'
+'$0' 'a$0cbd' 'a$0c$0d' '$0ab' '$0a$0b$0' '$0' 'ab'
+'$01' 'a$01cbd' 'a$01c$01d' '$01ab' '$01a$01b$01' '$01' 'ab'
+'$10' 'a$10cbd' 'a$10c$10d' '$10ab' '$10a$10b$10' '$10' 'ab'
+'$<n>' 'a$<n>cbd' 'a$<n>c$<n>d' '$<n>ab' '$<n>a$<n>b$<n>' '$<n>' 'ab'
+'$<' 'a$<cbd' 'a$<c$<d' '$<ab' '$<a$<b$<' '$<' 'ab'
+'$' 'a$cbd' 'a$c$d' '$ab' '$a$b$' '$' 'ab'
+'$$$' 'a$$cbd' 'a$$c$$d' '$$ab' '$$a$$b$$' '$$' 'ab'
+'$$&' 'a$&cbd' 'a$&c$&d' '$&ab' '$&a$&b$&' '$&' 'ab'
+'$&$&' 'abbcbd' 'abbcbbd' 'ab' 'ab' 'abab' 'ab'
+'[$`|$&|$']' 'a[a|b|cbd]cbd' 'a[a|b|cbd]c[abc|b|d]d' '[||ab]ab' '[||ab]a[a||b]b[ab||]' '[|ab|]' 'ab'
+'x$' 'ax$cbd' 'ax$cx$d' 'x$ab' 'x$ax$bx$' 'x$' 'ab'
+'$x' 'a$xcbd' 'a$xc$xd' '$xab' '$xa$xb$x' '$x' 'ab'
+'$ $' 'a$ $cbd' 'a$ $c$ $d' '$ $ab' '$ $a$ $b$ $' '$ $' 'ab'
+'$$1' 'a$1cbd' 'a$1c$1d' '$1ab' '$1a$1b$1' '$1' 'ab'
+'&$' 'a&$cbd' 'a&$c&$d' '&$ab' '&$a&$b&$' '&$' 'ab'
+'<26085>$&' 'a<26085>bcbd' 'a<26085>bc<26085>bd' '<26085>ab' '<26085>a<26085>b<26085>' '<26085>ab' 'ab'
+'$<26085>' 'a$<26085>cbd' 'a$<26085>c$<26085>d' '$<26085>ab' '$<26085>a$<26085>b$<26085>' '$<26085>' 'ab'
+'$<55357>' 'a$<55357>cbd' 'a$<55357>c$<55357>d' '$<55357>ab' '$<55357>a$<55357>b$<55357>' '$<55357>' 'ab'
+'$$$$$' 'a$$$cbd' 'a$$$c$$$d' '$$$ab' '$$$a$$$b$$$' '$$$' 'ab'
+'$$$&' 'a$bcbd' 'a$bc$bd' '$ab' '$a$b$' '$ab' 'ab'
+'$'$`' 'acbdacbd' 'acbdacdabcd' 'abab' 'abababab' '' 'ab'
+# ok
+==== sg-case b29c8dda0ca16a7f
+'a(string:b,number:1,string:abcb)cb' 'a(string:b,number:1,string:abcb)c(string:b,number:3,string:abcb)' '(string:,number:0,string:ab)a(string:,number:1,string:ab)b(string:,number:2,string:ab)' 'ab' 'ab' '(string:,number:0,string:)'
+'a$&$$c' 'aundefinedc' 'anullc' 'aobjc' '1b2b' 'TypeError' 'threw stop' 'anot calledc'
+undefined 3
+true
+TypeError
+# ok
+==== sg-case caa249bc20a36db6
+aa-chAna-a-aed-aa 0,2,4
+threw at 2 3
+aaabaXbaXb
+# ok
+==== sg-case 0cfe7b151341f96c
+object,true,string:s,number:1
+object,true,string:s,undefined:undefined
+object,true,string:s,string:r
+object,true,string:s,number:3
+object,true,string:s,undefined:undefined
+object,true,string:s
+object,true,string:s
+object,true,string:s
+object,true,number:5,string:r
+object,true,object:not converted,string:r
+object,true,boolean:true
+true 5
+# ok
+==== sg-case 620b2938cbc7798a
+replace 'aXc' 'aXc' TypeError TypeError TypeError TypeError TypeError TypeError
+split ['a' 'c'] ['a' 'c'] TypeError TypeError TypeError TypeError TypeError TypeError
+match TypeError TypeError TypeError TypeError TypeError TypeError
+search TypeError TypeError TypeError TypeError TypeError
+matchAll TypeError TypeError TypeError TypeError TypeError
+threw got threw got threw got
+# ok
+==== sg-case d8636b51285d3331
+a-1true a-1true a,1true ab-true ab-true ab,true ab1- ab1- ab1,
+asked asked asked asked asked asked
+# ok
+==== sg-case 9c6c2987d2af0991
+0 0 'aXcX' match flags replace string
+0 1 TypeError match flags
+0 2 TypeError match flags
+0 3 TypeError match flags
+0 4 TypeError match flags
+0 5 'aXcX' match flags replace string
+0 6 'aXcX' match flags flags.s replace string
+1 0 'aXcX' match replace string
+1 1 'aXcX' match replace string
+1 2 'aXcX' match replace string
+1 3 'aXcX' match replace string
+1 4 'aXcX' match replace string
+1 5 'aXcX' match replace string
+1 6 'aXcX' match replace string
+2 0 'aXcX' match replace string
+2 1 'aXcX' match replace string
+2 2 'aXcX' match replace string
+2 3 'aXcX' match replace string
+2 4 'aXcX' match replace string
+2 5 'aXcX' match replace string
+2 6 'aXcX' match replace string
+3 0 'aXcX' match replace string
+3 1 'aXcX' match replace string
+3 2 'aXcX' match replace string
+3 3 'aXcX' match replace string
+3 4 'aXcX' match replace string
+3 5 'aXcX' match replace string
+3 6 'aXcX' match replace string
+4 0 'aXcX' match flags replace string
+4 1 TypeError match flags
+4 2 TypeError match flags
+4 3 TypeError match flags
+4 4 TypeError match flags
+4 5 'aXcX' match flags replace string
+4 6 'aXcX' match flags flags.s replace string
+'aXcb' replace string
+TypeError 'all' 'all' TypeError
+# ok
