@@ -34,9 +34,86 @@ pub fn content_string(value: &str) -> Option<String> {
     out
 }
 
+/// One piece of a `content` value that holds a counter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    Text(std::sync::Arc<str>),
+    /// `counter(name, style)`, or `counters(name, separator, style)` when it has a separator.
+    Counter { name: std::sync::Arc<str>, separator: Option<std::sync::Arc<str>>, style: std::sync::Arc<str> },
+}
+
+/// Whether `value` calls `counter()` or `counters()` outside a string.
+pub fn names_counter(value: &str) -> bool {
+    let mut chars = value.chars().peekable();
+    let mut word = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' | '\'' => {
+                string_token(&mut chars, c);
+                word.clear();
+            }
+            '(' if word.eq_ignore_ascii_case("counter") || word.eq_ignore_ascii_case("counters") => return true,
+            c if c.is_ascii_alphanumeric() || c == '-' => word.push(c),
+            _ => word.clear(),
+        }
+    }
+    false
+}
+
+/// The pieces of a `content` value that names a counter, in order; `None` for any other value and
+/// for one whose counter does not parse.
+pub fn counter_pieces(value: &str) -> Option<Vec<Piece>> {
+    let mut out = Vec::new();
+    let mut counters = false;
+    let mut chars = value.chars().peekable();
+    let mut word = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' | '\'' => out.push(Piece::Text(string_token(&mut chars, c).into())),
+            '(' => {
+                // The arguments, to the matching parenthesis; one in a string does not count.
+                let (mut args, mut depth) = (String::new(), 0usize);
+                loop {
+                    let a = chars.next()?;
+                    match a {
+                        '(' => depth += 1,
+                        ')' if depth == 0 => break,
+                        ')' => depth -= 1,
+                        _ => {}
+                    }
+                    args.push(a);
+                    if a == '"' || a == '\'' {
+                        loop {
+                            let s = chars.next()?;
+                            args.push(s);
+                            if s == '\\' {
+                                args.extend(chars.next());
+                            } else if s == a {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if word.eq_ignore_ascii_case("counter") || word.eq_ignore_ascii_case("counters") {
+                    out.push(crate::lists::counter_piece(&word, &args)?);
+                    counters = true;
+                }
+            }
+            '/' => break,
+            c if c.is_ascii_alphanumeric() || c == '-' => {
+                word.push(c);
+                continue;
+            }
+            _ => {}
+        }
+        word.clear();
+    }
+    counters.then_some(out)
+}
+
 /// Consume a string token whose opening quote has been read, up to its
 /// closing quote, an unescaped newline or the end of the input.
-fn string_token(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, quote: char) -> String {
+pub(crate) fn string_token(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, quote: char) -> String {
     let mut text = String::new();
     while let Some(c) = chars.next() {
         if c == quote || c == '\n' {

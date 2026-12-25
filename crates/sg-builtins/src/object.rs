@@ -6,51 +6,52 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let proto = cx.at(intrinsic::OBJECT_PROTO);
     let statics = [
-        built("create", 2, create::<S>),
-        built("setPrototypeOf", 2, set_prototype_of::<S>),
-        built("getPrototypeOf", 1, get_prototype_of::<S>),
-        built("defineProperty", 3, define_property::<S>),
-        built("defineProperties", 2, define_properties::<S>),
         built("assign", 2, assign::<S>),
-        built("is", 2, is::<S>),
-        built("keys", 1, keys::<S>),
-        built("values", 1, values::<S>),
-        built("entries", 1, entries::<S>),
-        built("seal", 1, seal::<S>),
-        built("isSealed", 1, is_sealed::<S>),
-        built("freeze", 1, freeze::<S>),
-        built("isFrozen", 1, is_frozen::<S>),
-        built("preventExtensions", 1, prevent_extensions::<S>),
-        built("isExtensible", 1, is_extensible::<S>),
         built("getOwnPropertyDescriptor", 2, get_own_property_descriptor::<S>),
         built("getOwnPropertyDescriptors", 1, get_own_property_descriptors::<S>),
         built("getOwnPropertyNames", 1, get_own_property_names::<S>),
         lacking("getOwnPropertySymbols"),
         built("hasOwn", 2, has_own::<S>),
+        built("is", 2, is::<S>),
+        built("preventExtensions", 1, prevent_extensions::<S>),
+        built("seal", 1, seal::<S>),
+        built("create", 2, create::<S>),
+        built("defineProperties", 2, define_properties::<S>),
+        built("defineProperty", 3, define_property::<S>),
+        built("freeze", 1, freeze::<S>),
+        built("getPrototypeOf", 1, get_prototype_of::<S>),
+        built("setPrototypeOf", 2, set_prototype_of::<S>),
+        built("isExtensible", 1, is_extensible::<S>),
+        built("isFrozen", 1, is_frozen::<S>),
+        built("isSealed", 1, is_sealed::<S>),
+        built("keys", 1, keys::<S>),
+        built("entries", 1, entries::<S>),
         lacking("fromEntries"),
+        built("values", 1, values::<S>),
         lacking("groupBy"),
     ];
     let object = constructor(&cx, "Object", 1, construct::<S>, proto, &statics)?;
     cx.keep(kept::OBJECT, object);
+    link(&cx, proto, object)?;
+    let on_prototype = [
+        lacking("__defineGetter__"),
+        lacking("__defineSetter__"),
+        built("hasOwnProperty", 1, has_own_property::<S>),
+        lacking("__lookupGetter__"),
+        lacking("__lookupSetter__"),
+        built("isPrototypeOf", 1, is_prototype_of::<S>),
+        built("propertyIsEnumerable", 1, property_is_enumerable::<S>),
+        built("toString", 0, to_string::<S>),
+        built("valueOf", 0, value_of::<S>),
+    ];
+    members(&cx, proto, &on_prototype)?;
     let getter = cx.function("get __proto__", 0, proto_getter::<S>)?;
     let setter = cx.function("set __proto__", 1, proto_setter::<S>)?;
     cx.define_accessor(proto, names::PROTO, getter, setter, Attrs::CONFIGURABLE)?;
-    let on_prototype = [
-        built("hasOwnProperty", 1, has_own_property::<S>),
-        built("propertyIsEnumerable", 1, property_is_enumerable::<S>),
-        built("toString", 0, to_string::<S>),
-        built("toLocaleString", 0, to_locale_string::<S>),
-        built("valueOf", 0, value_of::<S>),
-        built("isPrototypeOf", 1, is_prototype_of::<S>),
-        lacking("__defineGetter__"),
-        lacking("__defineSetter__"),
-        lacking("__lookupGetter__"),
-        lacking("__lookupSetter__"),
-    ];
-    members(&cx, proto, &on_prototype)?;
+    members(&cx, proto, &[built("toLocaleString", 0, to_locale_string::<S>)])?;
     let to_string = cx.get(proto, names::TO_STRING)?;
     cx.keep(kept::OBJECT_TO_STRING, to_string);
-    link(&cx, proto, object)
+    Ok(())
 }
 
 /// `Object(value)`, with or without `new`.
@@ -118,7 +119,7 @@ fn to_descriptor<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local<'s>) -> Resul
 /// `FromPropertyDescriptor`, of a property that exists.
 fn from_descriptor<'s, S: Store>(cx: &'s Scope<'_, S>, (attrs, value, setter): (Attrs, Local, Local)) -> Out<'s> {
     let d = cx.object()?;
-    if attrs.accessor() && cx.same(value, cx.at(kept::ABSENT)) {
+    if attrs.accessor() && cx.same(value, cx.at(sg_vm::intrinsic::NOT_BUILT)) {
         return Err(Halt::Unsupported("the descriptor of a built-in that is not there yet"));
     }
     if attrs.accessor() {
@@ -131,20 +132,6 @@ fn from_descriptor<'s, S: Store>(cx: &'s Scope<'_, S>, (attrs, value, setter): (
     cx.define(d, names::ENUMERABLE, cx.boolean(attrs.enumerable()), Attrs::DATA)?;
     cx.define(d, names::CONFIGURABLE, cx.boolean(attrs.configurable()), Attrs::DATA)?;
     Ok(d)
-}
-
-/// In V8 every error has a `stack` of its own from the start, which nothing here records. Reading one stops the
-/// program already (`Error.prototype` stands in for it); so must asking an error whether it has one.
-fn not_an_errors_stack<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<(), Halt> {
-    if cx.class(object) == Class::Error && key == cx.key("stack")? && !cx.has_own(object, key)? {
-        return Err(Halt::Unsupported("an error's stack"));
-    }
-    Ok(())
-}
-
-/// As [`not_an_errors_stack`], for what lists an error's own names or goes by all of them.
-fn not_an_errors_names<S: Store>(cx: &Scope<'_, S>, object: Local) -> Result<(), Halt> {
-    not_an_errors_stack(cx, object, cx.key("stack")?)
 }
 
 /// `DefinePropertyOrThrow`.
@@ -305,7 +292,6 @@ fn test_integrity<S: Store>(cx: &Scope<'_, S>, object: Local, frozen: bool) -> R
     if cx.is_extensible(object) {
         return Ok(false);
     }
-    not_an_errors_names(cx, object)?;
     for key in cx.own_keys(object)? {
         let each = cx.child();
         each.charge(1)?;
@@ -359,15 +345,14 @@ fn is_sealed<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 fn get_own_property_descriptor<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = cx.to_object(args.get(0))?;
     let key = cx.to_key(args.get(1))?;
-    not_an_errors_stack(cx, object, key)?;
     match cx.own(object, key)? {
         Some(property) => from_descriptor(cx, property),
         None => Ok(cx.undefined()),
     }
 }
 
-/// Every own name of the global object, enumerable or not, is a list no program is given: the fork's has the entry
-/// points of its shell in it, so an answer here could not be the same.
+/// Every own name of the global object, enumerable or not, is a list no program is given: what a host puts there
+/// is the host's own (a window's hundreds of names in Chrome), so an answer here could not be the same.
 fn not_the_global<S: Store>(cx: &Scope<'_, S>, object: Local) -> Result<(), Halt> {
     if cx.class(object) == Class::Global {
         return Err(Halt::Unsupported("the names of the global object"));
@@ -378,7 +363,6 @@ fn not_the_global<S: Store>(cx: &Scope<'_, S>, object: Local) -> Result<(), Halt
 fn get_own_property_descriptors<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = cx.to_object(args.get(0))?;
     not_the_global(cx, object)?;
-    not_an_errors_names(cx, object)?;
     let out = cx.object()?;
     for key in cx.own_keys(object)? {
         let each = cx.child();
@@ -394,7 +378,6 @@ fn get_own_property_descriptors<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
 fn get_own_property_names<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = cx.to_object(args.get(0))?;
     not_the_global(cx, object)?;
-    not_an_errors_names(cx, object)?;
     let keys = cx.own_keys(object)?;
     let out = cx.array()?;
     let mut n = 0;
@@ -433,7 +416,6 @@ fn set_prototype_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
 fn has_own<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = cx.to_object(args.get(0))?;
     let key = cx.to_key(args.get(1))?;
-    not_an_errors_stack(cx, object, key)?;
     Ok(cx.boolean(cx.has_own(object, key)?))
 }
 
@@ -444,7 +426,6 @@ fn is<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 fn has_own_property<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let key = cx.to_key(args.get(0))?;
     let object = cx.to_object(args.this())?;
-    not_an_errors_stack(cx, object, key)?;
     Ok(cx.boolean(cx.has_own(object, key)?))
 }
 

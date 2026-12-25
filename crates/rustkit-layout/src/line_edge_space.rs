@@ -1,0 +1,92 @@
+//! The spaces a soft wrap leaves at the end of one line and the start of the next
+//! (css-text-3 §4.1.2). The build settles every other line edge; where a line wraps is known here.
+
+use crate::text_measure::style_spacing_px;
+use crate::{measure_text_with_spacing, BoxType, LayoutBox};
+use rustkit_css::WhiteSpace;
+
+impl LayoutBox {
+    /// The text this box puts first (or last) on its line, through inline boxes; `None` when
+    /// something else stands there.
+    fn edge_text(&self, end: bool) -> Option<&LayoutBox> {
+        match &self.box_type {
+            BoxType::Text(_) => Some(self),
+            BoxType::Inline if self.style.display == rustkit_css::Display::Inline => {
+                let mut on_line = self.children.iter().filter(|c| c.is_in_flow_child());
+                if end { on_line.next_back() } else { on_line.next() }?.edge_text(end)
+            }
+            _ => None,
+        }
+    }
+
+    /// The width of the collapsible space this box starts (or ends) with.
+    pub(crate) fn edge_space(&self, end: bool) -> f32 {
+        let Some(run) = self.edge_text(end) else {
+            return 0.0;
+        };
+        let BoxType::Text(text) = &run.box_type else {
+            return 0.0;
+        };
+        let kept = matches!(run.style.white_space, WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces);
+        if kept || !(if end { text.ends_with(' ') } else { text.starts_with(' ') }) {
+            return 0.0;
+        }
+        run.width_of(" ")
+    }
+
+    fn width_of(&self, text: &str) -> f32 {
+        let (size, s) = (self.font_size_px(), &self.style);
+        let (letter, word) = style_spacing_px(s, size);
+        measure_text_with_spacing(text, &s.font_family, size, s.font_weight, s.font_style, letter, word).width
+    }
+
+    fn wraps_inside(&self) -> bool {
+        self.text_lines.as_ref().is_some_and(|lines| lines.len() > 1) || self.children.iter().any(Self::wraps_inside)
+    }
+
+    /// The space at the end of a line holding `boxes`: it hangs, `text-align` does not count it.
+    /// An inline that wraps ends its line inside itself. A line the space did not fit on was
+    /// closed without all of it: only what the line's width still holds is answered.
+    pub(crate) fn line_end_space(boxes: &[LayoutBox]) -> f32 {
+        let last = boxes.iter().rev().find(|b| b.is_in_flow_child());
+        let Some(last) = last.filter(|b| !(matches!(b.box_type, BoxType::Inline) && b.wraps_inside())) else {
+            return 0.0;
+        };
+        let space = last.edge_space(true);
+        let Some(run) = last.edge_text(true).filter(|_| space > 0.0) else {
+            return 0.0;
+        };
+        let (text, width) = match (&run.box_type, run.text_lines.as_ref().and_then(|lines| lines.last())) {
+            (_, Some(line)) => (line.text.as_str(), line.width),
+            (BoxType::Text(text), None) => (text.as_str(), run.dimensions.content.width),
+            _ => return 0.0,
+        };
+        (width - run.width_of(text.trim_end_matches(' '))).clamp(0.0, space)
+    }
+
+    fn edge_text_mut(&mut self) -> Option<&mut LayoutBox> {
+        if matches!(self.box_type, BoxType::Text(_)) {
+            return Some(self);
+        }
+        let shares = matches!(self.box_type, BoxType::Inline) && self.style.display == rustkit_css::Display::Inline;
+        self.children.iter_mut().find(|c| shares && c.is_in_flow_child())?.edge_text_mut()
+    }
+
+    /// Before this box is laid out: whether it starts a line a soft wrap made. The space its
+    /// first text starts with is then not on the line (`text_on_the_line`).
+    pub(crate) fn set_starts_wrapped_line(&mut self, starts: bool) {
+        let starts = starts && self.edge_space(false) > 0.0;
+        if let Some(run) = self.edge_text_mut() {
+            run.starts_wrapped_line = starts;
+        }
+    }
+
+    /// `text`, this run's own, as its lines hold it.
+    pub(crate) fn text_on_the_line(&self, text: String) -> String {
+        if self.starts_wrapped_line {
+            text.trim_start_matches(' ').to_string()
+        } else {
+            text
+        }
+    }
+}

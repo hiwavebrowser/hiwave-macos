@@ -1,9 +1,10 @@
 //! `Math`.
 //!
-//! Each function does to its number what the fork's does, with the same calls into the platform's mathematics, so
-//! the two give the same digits where the language only asks for an approximation. `sin` and `cos` are the
-//! exception: V8 takes them from glibc, and they are computed by glibc's steps in [`crate::glibc`], so their results
-//! have Chrome's bits on every platform.
+//! Where the language only asks for an approximation (the logarithms, the powers, the circular and hyperbolic
+//! functions) each function calls the platform's mathematics. V8 has code of its own for most of them, so the last
+//! digits can differ from Chrome's, and from one platform to the next: a known difference, until the engine carries
+//! the same code. `sin` and `cos` are the first to carry it: V8 takes them from glibc, and they are computed by
+//! glibc's steps in [`crate::glibc`], so their results have Chrome's bits on every platform.
 use crate::{absent, glibc, global, Out};
 use sg_vm::{Args, Attrs, Halt, Key, NativeFn, Scope, Store};
 use std::f64::consts;
@@ -11,20 +12,8 @@ use std::f64::consts;
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let math = cx.object()?;
-    let constants = [
-        ("E", consts::E),
-        ("LN10", consts::LN_10),
-        ("LN2", consts::LN_2),
-        ("LOG10E", consts::LOG10_E),
-        ("LOG2E", consts::LOG2_E),
-        ("PI", consts::PI),
-        ("SQRT1_2", consts::FRAC_1_SQRT_2),
-        ("SQRT2", consts::SQRT_2),
-    ];
-    for (name, value) in constants {
-        cx.define(math, cx.key(name)?, cx.number(value), Attrs::NONE)?;
-    }
-    let functions: [(&str, u32, NativeFn<S>); 36] = [
+    // In V8's order: the functions, the constants, and then the two that came to the language last.
+    let functions: [(&str, u32, NativeFn<S>); 35] = [
         ("abs", 1, abs::<S>),
         ("acos", 1, acos::<S>),
         ("acosh", 1, acosh::<S>),
@@ -33,21 +22,21 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         ("atan", 1, atan::<S>),
         ("atanh", 1, atanh::<S>),
         ("atan2", 2, atan2::<S>),
-        ("cbrt", 1, cbrt::<S>),
         ("ceil", 1, ceil::<S>),
+        ("cbrt", 1, cbrt::<S>),
+        ("expm1", 1, expm1::<S>),
         ("clz32", 1, clz32::<S>),
         ("cos", 1, cos::<S>),
         ("cosh", 1, cosh::<S>),
         ("exp", 1, exp::<S>),
-        ("expm1", 1, expm1::<S>),
         ("floor", 1, floor::<S>),
         ("fround", 1, fround::<S>),
         ("hypot", 2, hypot::<S>),
         ("imul", 2, imul::<S>),
         ("log", 1, log::<S>),
         ("log1p", 1, log1p::<S>),
-        ("log10", 1, log10::<S>),
         ("log2", 1, log2::<S>),
+        ("log10", 1, log10::<S>),
         ("max", 2, max::<S>),
         ("min", 2, min::<S>),
         ("pow", 2, pow::<S>),
@@ -60,7 +49,6 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         ("tan", 1, tan::<S>),
         ("tanh", 1, tanh::<S>),
         ("trunc", 1, trunc::<S>),
-        ("f16round", 1, f16round::<S>),
     ];
     for (name, length, function) in functions {
         let each = cx.child();
@@ -74,6 +62,20 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         }
         each.define(math, each.key(name)?, f, Attrs::HIDDEN)?;
     }
+    let constants = [
+        ("E", consts::E),
+        ("LN10", consts::LN_10),
+        ("LN2", consts::LN_2),
+        ("LOG10E", consts::LOG10_E),
+        ("LOG2E", consts::LOG2_E),
+        ("PI", consts::PI),
+        ("SQRT1_2", consts::FRAC_1_SQRT_2),
+        ("SQRT2", consts::SQRT_2),
+    ];
+    for (name, value) in constants {
+        cx.define(math, cx.key(name)?, cx.number(value), Attrs::NONE)?;
+    }
+    cx.method(math, "f16round", 1, f16round::<S>)?;
     // Takes an iterable, and there are no iterators yet.
     absent(&cx, math, &["sumPrecise"])?;
     cx.define(math, Key::TO_STRING_TAG, cx.string("Math")?, Attrs::CONFIGURABLE)?;

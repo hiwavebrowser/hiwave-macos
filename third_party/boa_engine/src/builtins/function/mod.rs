@@ -34,7 +34,7 @@ use crate::{
     string::StaticJsStrings,
     symbol::JsSymbol,
     value::IntegerOrInfinity,
-    vm::{ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock},
+    vm::{ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock, shadow_stack::ShadowEntry},
 };
 use boa_ast::{
     Position, Span, Spanned, StatementList,
@@ -341,6 +341,12 @@ impl IntrinsicObject for BuiltInFunctionObject {
             .build();
 
         prototype.set_prototype(Some(realm.intrinsics().constructors().object().prototype()));
+
+        // HIWAVE PATCH (function-caller): one getter per realm. The getter
+        // reads `this`, so every sloppy ordinary constructor can share it.
+        BuiltInBuilder::callable_with_intrinsic::<CallerGetter>(realm, Self::get_caller)
+            .name(js_string!("get caller"))
+            .build();
     }
 
     fn get(intrinsics: &Intrinsics) -> JsObject {
@@ -385,6 +391,143 @@ impl BuiltInConstructor for BuiltInFunctionObject {
 }
 
 impl BuiltInFunctionObject {
+    /// `get Function.prototype.caller`
+    ///
+    /// HIWAVE PATCH (function-caller): Annex B legacy reflection. A sloppy
+    /// ordinary function that is currently running returns its caller when
+    /// that caller is itself a sloppy ordinary function of this realm.
+    /// `Function.prototype.call`, `apply`, and `Reflect.apply` are skipped.
+    /// Any other native caller, a strict caller, or a function that is not
+    /// running yields `null`. Strict, bound, class, method, arrow, generator,
+    /// async, and built-in functions throw `TypeError`.
+    fn get_caller(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+        let Some(func) = this.as_callable() else {
+            return Err(JsNativeError::typ()
+                .with_message("Function.prototype.caller called on a non-function")
+                .into());
+        };
+
+        let allowed = {
+            let Some(ordinary) = func.downcast_ref::<OrdinaryFunction>() else {
+                return Err(JsNativeError::typ()
+                    .with_message("'caller' may not be accessed on this function")
+                    .into());
+            };
+            ordinary.realm == *context.realm() && !ordinary.code.strict() && func.is_constructor()
+        };
+        if !allowed {
+            return Err(JsNativeError::typ()
+                .with_message("'caller' may not be accessed on this function")
+                .into());
+        }
+
+        let mut found = None;
+        for index in (1..context.vm.frames.len()).rev() {
+            if let Some(frame_func) = context.vm.stack.get_function(&context.vm.frames[index])
+                && JsObject::equals(&frame_func, &func)
+            {
+                found = Some(index);
+                break;
+            }
+            // A resumed generator or async function has a stack of its own: the frames below index into another one.
+            if context.vm.frames[index].registers_already_pushed() {
+                break;
+            }
+        }
+        let Some(frame_index) = found else {
+            return Ok(JsValue::null());
+        };
+
+        let mut bytecode_shadow = Vec::new();
+        for (shadow_index, entry) in context.vm.shadow_stack.entries().iter().enumerate() {
+            if matches!(entry, ShadowEntry::Bytecode { .. }) {
+                bytecode_shadow.push(shadow_index);
+            }
+        }
+        let Some(&shadow_index) = bytecode_shadow.get(frame_index - 1) else {
+            return Ok(JsValue::null());
+        };
+
+        let mut cursor = shadow_index;
+        let caller_frame = loop {
+            if cursor == 0 {
+                return Ok(JsValue::null());
+            }
+            cursor -= 1;
+            match &context.vm.shadow_stack.entries()[cursor] {
+                ShadowEntry::Native { function_name, .. } => {
+                    let trampoline = function_name.as_ref().is_some_and(|name| {
+                        name == &js_string!("call") || name == &js_string!("apply")
+                    });
+                    if trampoline {
+                        continue;
+                    }
+                    return Ok(JsValue::null());
+                }
+                ShadowEntry::Bytecode { .. } => {
+                    let Some(caller_bytecode) =
+                        bytecode_shadow.iter().position(|&index| index == cursor)
+                    else {
+                        return Ok(JsValue::null());
+                    };
+                    break caller_bytecode + 1;
+                }
+            }
+        };
+
+        let Some(caller) = context
+            .vm
+            .stack
+            .get_function(&context.vm.frames[caller_frame])
+        else {
+            return Ok(JsValue::null());
+        };
+        let visible = caller
+            .downcast_ref::<OrdinaryFunction>()
+            .is_some_and(|ordinary| {
+                ordinary.realm == *context.realm()
+                    && !ordinary.code.strict()
+                    && !ordinary.code.is_generator()
+                    && !ordinary.code.is_async()
+            });
+        if visible {
+            Ok(caller.into())
+        } else {
+            Ok(JsValue::null())
+        }
+    }
+
+    /// Give a sloppy ordinary constructor its own `caller` accessor.
+    ///
+    /// HIWAVE PATCH (function-caller): `%Function.prototype%` keeps
+    /// `%ThrowTypeError%` as both getter and setter. A sloppy ordinary
+    /// constructor gets a non-enumerable own `caller` accessor that runs
+    /// the same lookup. Strict functions keep the prototype thrower.
+    pub(crate) fn install_sloppy_caller(function: &JsObject, context: &mut Context) {
+        let allowed = function
+            .downcast_ref::<OrdinaryFunction>()
+            .is_some_and(|ordinary| {
+                !ordinary.code.strict() && ordinary.code.is_ordinary() && function.is_constructor()
+            });
+        if !allowed {
+            return;
+        }
+        let getter = context.intrinsics().objects().caller_getter();
+        let setter = context.intrinsics().objects().throw_type_error();
+        function
+            .define_property_or_throw(
+                js_string!("caller"),
+                PropertyDescriptor::builder()
+                    .get(getter)
+                    .set(setter)
+                    .enumerable(false)
+                    .configurable(true)
+                    .build(),
+                context,
+            )
+            .expect("defining caller on a new sloppy function should not fail");
+    }
+
     /// `CreateDynamicFunction ( constructor, newTarget, kind, args )`
     ///
     /// More information:
@@ -402,7 +545,15 @@ impl BuiltInFunctionObject {
         // HIWAVE PATCH (error-detail): code made at run time carries the
         // answer of the code that made it.
         let detail = context.vm.frame().code_block.error_detail();
-        Self::create_dynamic_function_as(constructor, new_target, args, r#async, generator, detail, context)
+        Self::create_dynamic_function_as(
+            constructor,
+            new_target,
+            args,
+            r#async,
+            generator,
+            detail,
+            context,
+        )
     }
 
     /// A plain function of this realm from text, compiled as `detail`
@@ -418,8 +569,19 @@ impl BuiltInFunctionObject {
         context: &mut Context,
     ) -> JsResult<JsObject> {
         let constructor = context.intrinsics().constructors().function().constructor();
-        let args = [JsValue::from(parameters.clone()), JsValue::from(body.clone())];
-        Self::create_dynamic_function_as(constructor, &JsValue::undefined(), &args, false, false, detail, context)
+        let args = [
+            JsValue::from(parameters.clone()),
+            JsValue::from(body.clone()),
+        ];
+        Self::create_dynamic_function_as(
+            constructor,
+            &JsValue::undefined(),
+            &args,
+            false,
+            false,
+            detail,
+            context,
+        )
     }
 
     fn create_dynamic_function_as(
@@ -537,7 +699,8 @@ impl BuiltInFunctionObject {
                 .map_err(|e| {
                     // HIWAVE PATCH (native recursion): too deep a source is a RangeError.
                     if e.is_stack_overflow() {
-                        return JsNativeError::range().with_message("Maximum call stack size exceeded");
+                        return JsNativeError::range()
+                            .with_message("Maximum call stack size exceeded");
                     }
                     JsNativeError::syntax()
                         .with_message(format!("failed to parse function parameters: {e}"))
@@ -590,7 +753,8 @@ impl BuiltInFunctionObject {
                 .map_err(|e| {
                     // HIWAVE PATCH (native recursion): too deep a source is a RangeError.
                     if e.is_stack_overflow() {
-                        return JsNativeError::range().with_message("Maximum call stack size exceeded");
+                        return JsNativeError::range()
+                            .with_message("Maximum call stack size exceeded");
                     }
                     JsNativeError::syntax()
                         .with_message(format!("failed to parse function body: {e}"))
@@ -953,6 +1117,21 @@ impl BuiltInFunctionObject {
     #[allow(clippy::unnecessary_wraps)]
     fn prototype(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
         Ok(JsValue::undefined())
+    }
+}
+
+/// Shared `get caller` intrinsic for one realm.
+///
+/// HIWAVE PATCH (function-caller): sloppy ordinary constructors install this
+/// same getter. The lookup uses the receiver, so one function is enough.
+#[derive(Debug, Clone, Copy)]
+struct CallerGetter;
+
+impl IntrinsicObject for CallerGetter {
+    fn init(_realm: &Realm) {}
+
+    fn get(intrinsics: &Intrinsics) -> JsObject {
+        intrinsics.objects().caller_getter().into()
     }
 }
 

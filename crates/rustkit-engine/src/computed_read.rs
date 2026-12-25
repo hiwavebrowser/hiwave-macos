@@ -625,6 +625,7 @@ fn track(t: &css::TrackSize) -> String {
         T::Auto => "auto".into(),
         T::MinMax(a, b) => format!("minmax({}, {})", track(a), track(b)),
         T::FitContent(p) => format!("fit-content({})", css_px(*p)),
+        T::Length(l) => length(l, 16.0).unwrap_or_default(),
     }
 }
 
@@ -688,13 +689,14 @@ fn font_shorthand(s: &css::ComputedStyle, font_px: f32, line_height: &str) -> St
     } else {
         format!("{} / {line_height}", css_px(font_px))
     });
-    parts.push(s.font_family.clone());
+    parts.push(s.font_families().to_string());
     parts.join(" ")
 }
 
 /// The rows for one box, each `\nname\tvalue`, appended to `computed_style_lines`.
 pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
-    let s = &*b.style;
+    let authored = b.style.with_authored_flex();
+    let s: &css::ComputedStyle = &authored;
     let d = &b.dimensions;
     // The border widths as CSS reports them. A styled scrollbar's space
     // is its own gutter (`Dimensions::scrollbar`), not border (CH2.E7).
@@ -868,6 +870,30 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     if s.line_break != css::LineBreak::Auto {
         row("line-break", &keyword(s.line_break));
     }
+    let list_image = s.list_style_image.as_ref().map(|u| format!("url(\"{u}\")"));
+    let list_type = s.list_style_type.css_text();
+    let list_position = if s.list_style_inside { "inside" } else { "outside" };
+    if list_type != "disc" {
+        row("list-style-type", &list_type);
+    }
+    if s.list_style_inside {
+        row("list-style-position", list_position);
+    }
+    if let Some(image) = &list_image {
+        row("list-style-image", image);
+    }
+    if list_type != "disc" || s.list_style_inside || list_image.is_some() {
+        row("list-style", &format!("{list_position} {} {list_type}", list_image.as_deref().unwrap_or("none")));
+    }
+    for (name, list) in [
+        ("counter-reset", &s.counter_reset),
+        ("counter-increment", &s.counter_increment),
+        ("counter-set", &s.counter_set),
+    ] {
+        if let Some(list) = list {
+            row(name, &list.iter().map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>().join(" "));
+        }
+    }
     let fill = s.webkit_text_fill_color.unwrap_or(s.color);
     if fill != black {
         row("-webkit-text-fill-color", &css_color(fill));
@@ -877,6 +903,26 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     }
     if s.webkit_box_orient_vertical {
         row("-webkit-box-orient", "vertical");
+    }
+    if s.webkit_box_reverse {
+        row("-webkit-box-direction", "reverse");
+    }
+    if s.webkit_box_align != css::AlignItems::Stretch {
+        // `start` and `end`, where `align-items` says `flex-start`.
+        row("-webkit-box-align", keyword(s.webkit_box_align).trim_start_matches("flex-"));
+    }
+    if s.webkit_box_pack != css::JustifyContent::Normal {
+        row("-webkit-box-pack", match s.webkit_box_pack {
+            css::JustifyContent::FlexEnd => "end",
+            css::JustifyContent::Center => "center",
+            _ => "justify",
+        });
+    }
+    if s.webkit_box_flex != 0.0 {
+        row("-webkit-box-flex", &numf(s.webkit_box_flex));
+    }
+    if s.webkit_box_ordinal != 0 {
+        row("-webkit-box-ordinal-group", &(s.webkit_box_ordinal as u64 + 1).to_string());
     }
 
     // Background. Layers are stored bottommost first; CSS lists the top first.
@@ -1501,6 +1547,16 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     let font = font_shorthand(s, font_px, line_height);
     if font != "16px Times" {
         row("font", &font);
+    }
+    let options = s.font_options();
+    if !options.variations.is_empty() {
+        row("font-variation-settings", &css::font_options::font_variation_settings_text(&options.variations));
+    }
+    if options.stretch != 100.0 {
+        row("font-stretch", &format!("{}%", options.stretch));
+    }
+    if !options.optical_sizing {
+        row("font-optical-sizing", "none");
     }
     out
 }

@@ -362,7 +362,8 @@ impl Entry {
 pub(crate) struct PaintKey {
     pub(crate) gen: u64,
     pub(crate) external: Weak<Vec<Stylesheet>>,
-    pub(crate) viewport: Option<(u32, u32)>,
+    /// Width, height and page zoom, as bits.
+    pub(crate) viewport: Option<(u32, u32, u32)>,
     pub(crate) javascript_enabled: bool,
     /// CH2.E19: the element state the paint rules read (hover, active,
     /// focus, checkedness), when they read any (`SvgPaintRules::reads_state`).

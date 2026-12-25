@@ -102,19 +102,21 @@ pub(crate) const ALL_PROPERTIES: &[&str] = &[
     "align-content", "align-items", "align-self", "animation", "appearance", "aspect-ratio",
     "backdrop-filter", "background", "border", "border-collapse", "border-radius",
     "border-spacing", "bottom", "box-shadow", "box-sizing", "clear", "clip", "clip-path", "color",
-    "column-count", "columns", "contain", "container", "content", "content-visibility", "cursor",
+    "column-count", "columns", "contain", "container", "content", "content-visibility",
+    "counter-increment", "counter-reset", "counter-set", "cursor",
     "display", "filter", "flex", "flex-direction", "flex-wrap", "float", "font", "gap",
     "grid-area", "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-template",
     "height", "isolation", "justify-content", "justify-items", "justify-self", "left",
-    "letter-spacing", "line-break", "margin", "mask", "max-height", "max-width", "min-height",
+    "letter-spacing", "line-break", "list-style", "margin", "mask", "max-height", "max-width", "min-height",
     "min-width", "mix-blend-mode", "object-fit", "object-position", "opacity", "order", "outline",
     "outline-offset", "overflow", "overflow-wrap", "padding", "perspective", "pointer-events",
     "position", "right", "rotate", "scale", "scrollbar-color", "scrollbar-width", "text-align",
     "text-decoration", "text-overflow", "text-rendering", "text-transform", "top", "transform",
     "transform-origin", "transform-style", "transition", "translate", "vertical-align",
     "view-transition-name", "visibility", "white-space", "width", "will-change", "word-break",
-    "word-spacing", "writing-mode", "z-index", "-webkit-box-orient", "-webkit-font-smoothing",
-    "-webkit-line-clamp", "-webkit-text-fill-color",
+    "word-spacing", "writing-mode", "z-index", "-webkit-box-align", "-webkit-box-direction",
+    "-webkit-box-flex", "-webkit-box-ordinal-group", "-webkit-box-orient", "-webkit-box-pack",
+    "-webkit-font-smoothing", "-webkit-line-clamp", "-webkit-text-fill-color",
 ];
 
 impl layout_ctx::LayoutCtx {
@@ -306,6 +308,17 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
         };
     }
 
+    // A laid-out `-webkit-box` holds its used flex values; its author's are the ones to copy.
+    let authored;
+    let from = match property {
+        "flex-direction" | "flex-wrap" | "flex-flow" | "align-items" | "justify-content" | "place-content"
+        | "place-items" => {
+            authored = from.with_authored_flex();
+            &*authored
+        }
+        _ => from,
+    };
+
     if let Some((sides, parts)) = border_property_parts(property) {
         for (i, ((width, side_style, color), (w, s, c))) in
             border_sides_mut(style).into_iter().zip(border_sides(from)).enumerate()
@@ -344,11 +357,13 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
         "cursor" => take!(cursor),
 
         // Fonts and text.
-        "font-family" => take!(font_family),
+        "font-family" => style.set_font_families(from.font_families()),
         "font-size" => style.copy_font_size_from(from),
         "font-weight" => take!(font_weight),
         "font-style" => take!(font_style),
-        "font-stretch" => take!(font_stretch),
+        "font-variation-settings" | "font-optical-sizing" | "font-stretch" => {
+            style_font::copy_option(style, from, property)
+        }
         "line-height" => take!(line_height),
         "font" => {
             style.copy_font_size_from(from);
@@ -378,8 +393,20 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
         "vertical-align" => take!(vertical_align),
         "writing-mode" | "-webkit-writing-mode" => take!(writing_mode_declared),
         "-webkit-box-orient" => take!(webkit_box_orient_vertical),
+        "-webkit-box-direction" => take!(webkit_box_reverse),
+        "-webkit-box-align" => take!(webkit_box_align),
+        "-webkit-box-pack" => take!(webkit_box_pack),
+        "-webkit-box-flex" => take!(webkit_box_flex),
+        "-webkit-box-ordinal-group" => take!(webkit_box_ordinal),
         "-webkit-line-clamp" => take!(webkit_line_clamp),
-        "content" => take!(content),
+        "content" => take!(content, content_none, content_counters),
+        "list-style" => take!(list_style_type, list_style_inside, list_style_image),
+        "list-style-type" => take!(list_style_type),
+        "list-style-position" => take!(list_style_inside),
+        "list-style-image" => take!(list_style_image),
+        "counter-reset" => take!(counter_reset),
+        "counter-increment" => take!(counter_increment),
+        "counter-set" => take!(counter_set),
 
         // The box.
         "display" => {

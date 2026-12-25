@@ -13,6 +13,10 @@ use foreign_types_shared::ForeignType;
 use thiserror::Error;
 
 use crate::{GlyphFace, Variation};
+use crate::macos_axes::with_font_options;
+use crate::macos_listed::listed_font;
+use crate::macos_marks::compose;
+use rustkit_css::font_options::FontOptions;
 
 /// Errors that can occur in text shaping
 #[derive(Error, Debug)]
@@ -1052,6 +1056,8 @@ pub fn named_font(name: &str, size: f64) -> Option<CTFont> {
 /// painted Helvetica for every styled page regardless of the author's fonts.
 pub fn create_font(family: &str, size: f64) -> Result<CTFont, TextError> {
     count_css_list_resolution();
+    let request = crate::FaceRequest::in_list(family, 400, false);
+    let family = FontOptions::strip(family);
     for fam in family.split(',') {
         let fam = fam.trim().trim_matches('"').trim_matches('\'');
         if fam.is_empty() {
@@ -1059,8 +1065,8 @@ pub fn create_font(family: &str, size: f64) -> Result<CTFont, TextError> {
         }
         // A face the document itself registered (@font-face) outranks every
         // platform lookup: the family name may exist nowhere else.
-        if let Some(cg) = crate::webfonts::lookup(fam, 400, false) {
-            return Ok(font::new_from_CGFont(&cg, size));
+        if let Some(font) = crate::webfonts::lookup(fam, &request, size as f32) {
+            return Ok(font);
         }
         let lower = fam.to_ascii_lowercase();
         // Not a family Chrome knows (CB7b): skipped, as an uninstalled font is.
@@ -1068,16 +1074,13 @@ pub fn create_font(family: &str, size: f64) -> Result<CTFont, TextError> {
             continue;
         }
         if is_system_family(&lower) {
-            return Ok(font::new_ui_font_for_language(
-                font::kCTFontSystemFontType,
-                size,
-                None,
-            ));
+            let font = font::new_ui_font_for_language(font::kCTFontSystemFontType, size, None);
+            return Ok(with_font_options(font, &request));
         }
         let mapped = map_generic(&lower, fam);
         let name = if mapped.is_empty() { fam } else { mapped };
         if let Some(f) = named_font(name, size) {
-            return Ok(f);
+            return Ok(with_font_options(f, &request));
         }
     }
     // Nothing in the list exists here: Chrome's default (standard) font,
@@ -1097,6 +1100,8 @@ fn create_font_with_traits(
     italic: bool,
 ) -> Result<CTFont, TextError> {
     count_css_list_resolution();
+    let request = crate::FaceRequest::in_list(family, weight, italic);
+    let family = FontOptions::strip(family);
     for fam in family.split(',') {
         let fam = fam.trim().trim_matches('"').trim_matches('\'');
         if fam.is_empty() {
@@ -1104,8 +1109,8 @@ fn create_font_with_traits(
         }
         // Document-registered face first (see create_font); the registry
         // picks the nearest declared weight/style itself.
-        if let Some(cg) = crate::webfonts::lookup(fam, weight, italic) {
-            return Ok(font::new_from_CGFont(&cg, size));
+        if let Some(font) = crate::webfonts::lookup(fam, &request, size as f32) {
+            return Ok(font);
         }
         let lower = fam.to_ascii_lowercase();
         // Not a family Chrome knows (CB7b): skipped, as an uninstalled font is.
@@ -1121,11 +1126,12 @@ fn create_font_with_traits(
             // An italic system family is the system font's italic (before,
             // it fell through to the name guesses and on to the default
             // serif: Times-Italic where layout measured SF).
-            return Ok(if italic {
+            let font = if italic {
                 create_system_italic_with_weight(size, weight)
             } else {
                 create_system_font_with_weight(size, weight)
-            });
+            };
+            return Ok(with_font_options(font, &request));
         }
 
         let mapped = map_generic(&lower, fam);
@@ -1135,7 +1141,7 @@ fn create_font_with_traits(
         // the installed faces); the name guesses below are the fallback
         // for PostScript-name inputs ("HelveticaNeue-Light").
         if let Some(f) = family_face(base, size, weight, italic) {
-            return Ok(f);
+            return Ok(with_font_options(f, &request));
         }
 
         let mut variants: Vec<String> = Vec::new();
@@ -1368,8 +1374,10 @@ pub fn smooth_behavior_of(plain: &[u8], smoothed: &[u8]) -> SmoothBehavior {
     behavior
 }
 
-/// The largest side of a glyph's bitmap, on either axis: what the renderer's atlas keeps of one.
-pub const MAX_GLYPH_SIDE: u32 = 256;
+/// The largest side of a glyph's bitmap, on either axis: what the renderer's atlas keeps of one. In
+/// device px: a 130 px heading on a Retina display is 260. The atlas (2048 a side) holds four of the
+/// largest; past that it starts over, as for any page with more glyphs than fit.
+pub const MAX_GLYPH_SIDE: u32 = 1000;
 
 /// The part of a `width` x `height` glyph bitmap that is drawn, its top left, and the CG y (from the
 /// bottom) that keeps the glyph where it was in it.
@@ -1893,6 +1901,22 @@ impl GlyphRasterizer {
                     self.rasterize_char(ch, self.subpixel_x).map(GlyphRaster::Mask)
                 }
             }
+            GlyphFace::Listed(number) => {
+                let Some((_, font)) = listed_font(number) else {
+                    return self.rasterize_char(ch, self.subpixel_x).map(GlyphRaster::Mask);
+                };
+                let font = if (font.pt_size() as f32 - self.font_size).abs() > f32::EPSILON {
+                    font.clone_with_font_size(self.font_size as f64)
+                } else {
+                    font
+                };
+                let glyph = color_glyph_id(&font, ch)?;
+                if is_color_face(&font) {
+                    self.rasterize_char_color_with_font(&font, ch).map(GlyphRaster::Color)
+                } else {
+                    self.rasterize_glyph_with_font(&font, glyph).map(GlyphRaster::Mask)
+                }
+            }
             GlyphFace::Fallback { emoji } => {
                 let (font, glyph) = fallback_face_for_presentation(&self.font, ch, emoji)?;
                 if is_color_face(&font) {
@@ -1940,12 +1964,21 @@ impl GlyphRasterizer {
     /// its head character in. `None` when the face does not form it; the
     /// caller then draws the head alone, as layout measured it.
     pub fn rasterize_emoji_cluster(&self, cluster: &str, face: GlyphFace) -> Option<GlyphRaster> {
-        let head = cluster.chars().next()?;
+        let mut chars = cluster.chars();
+        let head = chars.next()?;
+        // A letter and marks layout folded into it: the one letter they compose to.
+        if let Some(letter) = chars.try_fold(head, compose) {
+            return self.rasterize_with_face(letter, face);
+        }
         let font = match face {
             GlyphFace::Fallback { emoji: true } => fallback_face_for_presentation(&self.font, head, true)?.0,
             // The run's own face draws its sequences only when it is an
             // Apple emoji face; any other primary draws the head alone.
             GlyphFace::Primary if apple_emoji_advance(&self.font).is_some() => self.font.clone(),
+            GlyphFace::Listed(number) => {
+                let (_, font) = listed_font(number).filter(|(_, font)| is_color_face(font))?;
+                font.clone_with_font_size(self.font_size as f64)
+            }
             _ => return None,
         };
         let (glyph, _) = emoji_cluster_glyph(&font, cluster)?;
@@ -2112,7 +2145,7 @@ fn width_factor(ch: char) -> f32 {
 /// maps a surrogate pair to the real glyph in the high-surrogate slot and 0 in
 /// the low slot, so we read `glyphs[0]`. Returns `None` if the font has no
 /// glyph for the char.
-fn color_glyph_id(font: &CTFont, ch: char) -> Option<u16> {
+pub(crate) fn color_glyph_id(font: &CTFont, ch: char) -> Option<u16> {
     let mut buf = [0u16; 2];
     let units = ch.encode_utf16(&mut buf).len();
     let mut glyphs = [0u16; 2];
@@ -2463,13 +2496,14 @@ mod tests {
                 ("no glyph", rasterizer.rasterize_fallback('\u{10FFFF}'), 1),
             ] {
                 let (bitmap, w, h, ..) = raster.unwrap_or_else(|| panic!("{what} at {size}"));
-                assert!(w <= 256 && h <= 256, "{what} at {size}: {w}x{h}");
+                assert!(w <= MAX_GLYPH_SIDE && h <= MAX_GLYPH_SIDE, "{what} at {size}: {w}x{h}");
                 assert_eq!(bitmap.len(), w as usize * h as usize * bytes, "{what} at {size}");
             }
         }
         // Glyphs that fit are drawn as before; one that does not keeps its top left.
-        assert_eq!(kept_part(256, 256, 40.0), (256, 256, 40.0));
-        assert_eq!(kept_part(300, 356, 40.0), (256, 256, -60.0));
+        let side = MAX_GLYPH_SIDE;
+        assert_eq!(kept_part(side, side, 40.0), (side, side, 40.0));
+        assert_eq!(kept_part(side + 44, side + 100, 40.0), (side, side, -60.0));
     }
 
     #[test]
@@ -2907,7 +2941,7 @@ mod tests {
                         GlyphFace::Fallback { emoji } => {
                             fallback_face_for_presentation(primary, *ch, emoji).expect("a face")
                         }
-                        GlyphFace::Ignorable => unreachable!("{ch:?} is not a selector"),
+                        GlyphFace::Ignorable | GlyphFace::Listed(_) => unreachable!("{ch:?}"),
                     };
                     let layout_advance = glyph_advance(&face, glyph);
                     // Paint's side: the recorded decision, nothing re-decided.

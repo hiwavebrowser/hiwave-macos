@@ -72,10 +72,84 @@
     var urlCode = uncurry(String.prototype.charCodeAt);
     // A property name or priority as the declaration methods compare it, with the same taken built-ins.
     var cssTrim = uncurry(String.prototype.trim), toDOMString = String;
-    function propertyName(name) {
+    function writtenName(name) {
         name = cssTrim(toDOMString(name));
         return urlCode(name, 0) === 45 && urlCode(name, 1) === 45 ? name : urlLower(name);
     }
+    function propertyName(name) { return canonicalName(writtenName(name)); }
+    // Property names Chromium reads as another property, resolved where a name enters the CSSOM (the
+    // Rust copy, rustkit_cssparser::property_alias, does it for the cascade; css_alias_tests.rs holds
+    // the two together). `-webkit-<name>` is `<name>` for the first list.
+    var CSS_ALIASES = objCreate(null), cssAliasList, cssAt;
+    cssAliasList = ('align-content align-items align-self animation animation-delay animation-direction ' +
+        'animation-duration animation-fill-mode animation-iteration-count animation-name ' +
+        'animation-play-state animation-timing-function app-region appearance backface-visibility ' +
+        'background-clip background-origin background-size border-bottom-left-radius ' +
+        'border-bottom-right-radius border-radius border-top-left-radius border-top-right-radius ' +
+        'box-shadow box-sizing clip-path column-count column-gap column-rule column-rule-color ' +
+        'column-rule-style column-rule-width column-span column-width columns filter flex flex-basis ' +
+        'flex-direction flex-flow flex-grow flex-shrink flex-wrap font-feature-settings ' +
+        'hyphenate-character justify-content mask mask-clip mask-composite mask-image mask-origin ' +
+        'mask-position mask-repeat mask-size opacity order perspective perspective-origin ' +
+        'print-color-adjust shape-image-threshold shape-margin shape-outside text-emphasis ' +
+        'text-emphasis-color text-emphasis-position text-emphasis-style text-size-adjust transform ' +
+        'transform-origin transform-style transition transition-delay transition-duration ' +
+        'transition-property transition-timing-function user-select').split(' ');
+    for (cssAt = 0; cssAt < cssAliasList.length; cssAt++) CSS_ALIASES['-webkit-' + cssAliasList[cssAt]] = cssAliasList[cssAt];
+    cssAliasList = ('-epub-caption-side caption-side -epub-text-combine -webkit-text-combine -epub-text-emphasis ' +
+        'text-emphasis -epub-text-emphasis-color text-emphasis-color -epub-text-emphasis-style ' +
+        'text-emphasis-style -epub-text-orientation -webkit-text-orientation -epub-text-transform ' +
+        'text-transform -epub-word-break word-break -epub-writing-mode -webkit-writing-mode ' +
+        '-webkit-border-after border-block-end -webkit-border-after-color border-block-end-color ' +
+        '-webkit-border-after-style border-block-end-style -webkit-border-after-width ' +
+        'border-block-end-width -webkit-border-before border-block-start -webkit-border-before-color ' +
+        'border-block-start-color -webkit-border-before-style border-block-start-style ' +
+        '-webkit-border-before-width border-block-start-width -webkit-border-end border-inline-end ' +
+        '-webkit-border-end-color border-inline-end-color -webkit-border-end-style ' +
+        'border-inline-end-style -webkit-border-end-width border-inline-end-width -webkit-border-start ' +
+        'border-inline-start -webkit-border-start-color border-inline-start-color ' +
+        '-webkit-border-start-style border-inline-start-style -webkit-border-start-width ' +
+        'border-inline-start-width -webkit-column-break-after break-after -webkit-column-break-before ' +
+        'break-before -webkit-column-break-inside break-inside -webkit-logical-height block-size ' +
+        '-webkit-logical-width inline-size -webkit-margin-after margin-block-end -webkit-margin-before ' +
+        'margin-block-start -webkit-margin-end margin-inline-end -webkit-margin-start ' +
+        'margin-inline-start -webkit-max-logical-height max-block-size -webkit-max-logical-width ' +
+        'max-inline-size -webkit-min-logical-height min-block-size -webkit-min-logical-width ' +
+        'min-inline-size -webkit-padding-after padding-block-end -webkit-padding-before ' +
+        'padding-block-start -webkit-padding-end padding-inline-end -webkit-padding-start ' +
+        'padding-inline-start grid-column-gap column-gap grid-gap gap grid-row-gap row-gap ' +
+        'page-break-after break-after page-break-before break-before page-break-inside break-inside ' +
+        'word-wrap overflow-wrap').split(' ');
+    for (cssAt = 0; cssAt < cssAliasList.length; cssAt += 2) CSS_ALIASES[cssAliasList[cssAt]] = cssAliasList[cssAt + 1];
+    function canonicalName(name) {
+        var target = CSS_ALIASES[name];
+        return target === undefined ? name : target;
+    }
+    __rk.cssCanonicalName = canonicalName;
+    __rk.cssAliasCount = Object.keys(CSS_ALIASES).length;
+    // The value of a declaration written as `name` (lowercase), as the real property reads it: three
+    // aliases keep an older grammar (rustkit_cssparser::alias_value is the Rust copy).
+    function aliasValue(name, value) {
+        var radius = name === '-webkit-border-radius';
+        if (!radius && name !== '-webkit-background-size' && name !== '-webkit-perspective') return value;
+        if (urlIndexOf(value, 'var(') >= 0) return value;
+        if (name === '-webkit-perspective') return value !== '' && isFinite(+value) ? value + 'px' : value;
+        var depth = 0, second = -1, i, c, was = 32;
+        for (i = 0; i < value.length; i++) {
+            c = urlCode(value, i);
+            if (depth === 0 && (c === 44 || c === 47)) return value;
+            if (depth === 0 && cssSpace(was) && !cssSpace(c) && i > 0) {
+                if (second >= 0) return value;
+                second = i;
+            }
+            if (c === 40) depth++; else if (c === 41) depth--;
+            was = depth === 0 || c !== 32 ? c : 0;
+        }
+        if (radius) return second < 0 ? value : cssTrimValue(cssSlice(value, 0, second)) + ' / ' + cssSlice(value, second);
+        c = urlCode(value, 0);
+        return second < 0 && ((c >= 48 && c <= 57) || c === 46 || c === 43 || c === 45 || urlIndexOf(value, '(') >= 0) ? value + ' ' + value : value;
+    }
+    __rk.cssAliasValue = aliasValue;
     function cssNewline(c) { return c === 10 || c === 13 || c === 12; }
     function cssSpace(c) { return c === 32 || c === 9 || cssNewline(c); }
     // A value without its leading and trailing CSS whitespace (space, tab, newlines; not NBSP or the other
@@ -307,11 +381,12 @@
         splitDecls(text).forEach(function (d) {
             var i = d.indexOf(':');
             if (i < 0) return;
-            var name = propertyName(d.slice(0, i)), value = cssTrimValue(d.slice(i + 1));
+            var written = writtenName(d.slice(0, i)), name = canonicalName(written), value = cssTrimValue(d.slice(i + 1));
             var important = /!\s*important$/i.test(value);
             if (important) value = value.replace(/\s*!\s*important$/i, '');
             if (!name || !value) return;
             if (hasBadUrl(value)) return;
+            value = aliasValue(written, value);
             out = out.filter(function (x) { return x.name !== name; });
             out.push({ name: name, value: value, important: important });
         });
@@ -444,8 +519,9 @@
                 styleWrite(this[OWNER], 'set', styleString(name), value == null ? '' : styleString(value), styleString(priority || ''));
                 return;
             }
-            name = propertyName(name);
-            value = value == null ? '' : cssTrimValue(toDOMString(value));
+            var written = writtenName(name);
+            name = canonicalName(written);
+            value = value == null ? '' : aliasValue(written, cssTrimValue(toDOMString(value)));
             // Plain strings from here on: what is serialised is what is kept and checked.
             if (typeof name !== 'string') name = '' + name;
             if (typeof value !== 'string') value = '' + value;
@@ -498,7 +574,8 @@
     // would send a site down a path it then cannot see. CSS.supports reads it too (`__rk.parsedCssProperty`).
     // A property the engine drops is not here: `'x' in el.style` is how pages test for a feature.
     var PARSED_LIST =
-        '-webkit-appearance -webkit-background-clip -webkit-box-orient -webkit-clip-path -webkit-filter ' +
+        '-webkit-appearance -webkit-background-clip -webkit-box-align -webkit-box-direction -webkit-box-flex ' +
+        '-webkit-box-ordinal-group -webkit-box-orient -webkit-box-pack -webkit-clip-path -webkit-filter ' +
         '-webkit-font-smoothing -webkit-line-clamp -webkit-text-fill-color align-content align-items ' +
         'align-self animation animation-delay animation-direction animation-duration animation-fill-mode ' +
         'animation-iteration-count animation-name animation-play-state animation-timing-function appearance ' +
@@ -517,13 +594,15 @@
         'border-start-start-radius border-style border-top border-top-color border-top-left-radius ' +
         'border-top-right-radius border-top-style border-top-width border-width bottom box-shadow box-sizing ' +
         'clear clip clip-path color column-count column-gap container container-name container-type content ' +
-        'cursor display fill fill-opacity fill-rule filter flex flex-basis flex-direction flex-flow flex-grow ' +
-        'flex-shrink flex-wrap float font font-family font-size font-style font-weight gap grid-area ' +
+        'counter-increment counter-reset counter-set cursor display fill fill-opacity fill-rule filter flex flex-basis flex-direction flex-flow flex-grow ' +
+        'flex-shrink flex-wrap float font font-family font-optical-sizing font-size font-stretch font-style ' +
+        'font-variation-settings font-weight gap grid-area ' +
         'grid-auto-columns grid-auto-flow grid-auto-rows grid-column grid-column-end grid-column-start ' +
         'grid-gap grid-row grid-row-end grid-row-start grid-template grid-template-areas ' +
         'grid-template-columns grid-template-rows height inline-size inset inset-block inset-block-end ' +
         'inset-block-start inset-inline inset-inline-end inset-inline-start isolation justify-content ' +
-        'justify-items justify-self left letter-spacing line-break line-height margin margin-block ' +
+        'justify-items justify-self left letter-spacing line-break line-height list-style ' +
+        'list-style-image list-style-position list-style-type margin margin-block ' +
         'margin-block-end margin-block-start margin-bottom margin-inline margin-inline-end ' +
         'margin-inline-start margin-left margin-right margin-top max-block-size max-height max-inline-size ' +
         'max-width min-block-size min-height min-inline-size min-width object-fit object-position opacity ' +
@@ -547,25 +626,27 @@
     // regex here would overwrite the page's RegExp.$1, and a page may have replaced split or sort.
     function styleTables() {
         if (STYLE_NAMES !== null) return;
-        var parsed = objCreate(null), names = objCreate(null), own = [], n = 0, i = 0, j, c, d, camel, up;
-        while (i < PARSED_LIST.length) {
-            j = i;
-            while (j < PARSED_LIST.length && strCode(PARSED_LIST, j) !== 32) j++;
-            d = ''; camel = ''; up = false;
-            for (; i < j; i++) {
-                c = strCode(PARSED_LIST, i);
-                d += fromCode(c);
+        var parsed = objCreate(null), names = objCreate(null), own = [], n = 0, i, c, d = '';
+        function add(d) {
+            var camel = '', up = false, i, c;
+            for (i = 0; i < d.length; i++) {
+                c = strCode(d, i);
                 if (c === 45) { up = true; continue; }                  // '-'
                 camel += fromCode(up && c >= 97 && c <= 122 ? c - 32 : c);
                 up = false;
             }
-            i = j + 1;
             parsed[d] = true;
             names[camel] = d;                                           // `-webkit-x` gives `WebkitX`
             if (strCode(d, 0) === 45) names[camel = 'w' + stripFirst(camel)] = d;   // and `webkitX`
             if (camel !== d) names[d] = d;
             insertSorted(own, n++, camel);
         }
+        for (i = 0; i <= PARSED_LIST.length; i++) {
+            c = i < PARSED_LIST.length ? strCode(PARSED_LIST, i) : 32;
+            if (c === 32) { add(d); d = ''; } else d += fromCode(c);
+        }
+        // An alias of a listed property is a name too; Chromium leaves its `-epub-` ones out.
+        for (d in CSS_ALIASES) if (!parsed[d] && parsed[CSS_ALIASES[d]] && strCode(d, 1) !== 101) add(d);
         if (parsed['float']) names.cssFloat = 'float';
         PARSED_CSS = parsed; STYLE_OWN = own; STYLE_NAMES = names;
     }

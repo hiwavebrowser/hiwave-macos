@@ -2075,7 +2075,7 @@ impl CanvasFont {
                     if family.is_empty() {
                         return None;
                     }
-                    out.family = family.to_string();
+                    out.family = rustkit_css::font_options::family_text(family).into_owned();
                     return Some(out);
                 }
             }

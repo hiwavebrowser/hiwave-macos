@@ -10,6 +10,7 @@ use encoding_rs::Encoding;
 use http::{header, HeaderMap};
 use url::Url;
 
+use crate::download_name::{percent_decode, Disposition};
 use crate::encoding;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +51,8 @@ impl DocumentType {
             // An SVG too: shown as an image is.
             ("image", _) => Self::Image,
             ("video" | "audio", _) if plays(&declared) => Self::Media,
+            // Text by name, but Chrome saves these.
+            ("text", "csv" | "calendar" | "vcard" | "x-vcard") => Self::File,
             // XML is shown as its source.
             ("text" | "multipart", _) => Self::Text,
             ("application", "xml" | "javascript" | "ecmascript" | "x-javascript" | "x-ecmascript") => Self::Text,
@@ -105,15 +108,17 @@ impl DocumentType {
                 let name = url.path_segments().and_then(|mut s| s.next_back()).unwrap_or("");
                 format!(
                     "<html><head><title>{}</title></head><body><img style=\"display: block;-webkit-user-select: none;\" src=\"{}\"></body></html>",
-                    escape(name),
+                    escape(&String::from_utf8_lossy(&percent_decode(name.as_bytes()))),
                     escape(url.as_str())
                 )
             }
+            // In the middle, never larger than the window. Chrome centres it with `position: absolute`,
+            // `margin: auto` and a `max-height` in percent, which the layout here gives no height.
             Self::Media => format!(
                 "<html><head><meta name=\"viewport\" content=\"width=device-width\"></head>\
-                 <body style=\"margin: 0; background: rgb(0, 0, 0);\">\
-                 <video controls=\"\" autoplay=\"\" name=\"media\" style=\"position: absolute; inset: 0; margin: auto; \
-                 max-width: 100%; max-height: 100%;\" src=\"{}\"></video></body></html>",
+                 <body style=\"margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center; \
+                 background: rgb(0, 0, 0);\"><video controls=\"\" autoplay=\"\" name=\"media\" \
+                 style=\"flex: none; max-width: 100vw; max-height: 100vh;\" src=\"{}\"></video></body></html>",
                 escape(url.as_str())
             ),
             Self::File => String::new(),
@@ -150,13 +155,8 @@ fn may_be_binary(headers: &HeaderMap) -> bool {
     !nosniff(headers) && last.is_some_and(|v| UNSURE.contains(&v.as_bytes()))
 }
 
-/// Any `Content-Disposition` type but `inline` is an attachment (RFC 6266 §4.2). A header that starts with a
-/// parameter has no type and is inline, as in Chrome.
 fn is_attachment(headers: &HeaderMap) -> bool {
-    headers.get_all(header::CONTENT_DISPOSITION).iter().any(|value| {
-        let kind = value.as_bytes().split(|b| *b == b';').next().unwrap_or(b"").trim_ascii();
-        !kind.is_empty() && !kind.contains(&b'=') && !kind.eq_ignore_ascii_case(b"inline")
-    })
+    headers.get_all(header::CONTENT_DISPOSITION).iter().any(|value| Disposition::parse(value.as_bytes()).attachment)
 }
 
 /// The type without its parameters. It ends at a space or a comment too: `text/html charset=utf-8` is HTML.

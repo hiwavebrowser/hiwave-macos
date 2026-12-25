@@ -123,7 +123,7 @@ impl DisplayList {
                 Length::Percent(_) | Length::Auto => Some(1.0),
                 w => {
                     let px = w.to_px(font_size, self.root_font_size, 0.0).max(0.0);
-                    Some(if px > 0.0 && px < 1.0 { 1.0 } else { px.floor() })
+                    Some(rustkit_css::device_scale::line_width(px))
                 }
             }
         };
@@ -163,11 +163,11 @@ impl DisplayList {
         // select/number label sat on the control's left border.
         let root_font_size = self.root_font_size;
         let padding = {
-            let px = |l: &Length| match l {
-                Length::Px(v) => *v,
-                Length::Em(em) => em * font_size,
-                Length::Rem(rem) => rem * root_font_size,
-                _ => 0.0,
+            // Every length, `calc()` and viewport units included: wikipedia's search field is
+            // `padding-left: calc(6px + 8px + 1rem + 4px)`, and its placeholder was drawn at 0,
+            // over the icon. A percentage counts as 0 here, as when the box was sized.
+            let px = |l: &Length| {
+                l.to_px_with_viewport(font_size, root_font_size, 0.0, layout_box.viewport.0, layout_box.viewport.1)
             };
             [
                 px(&layout_box.style.padding_top),

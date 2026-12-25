@@ -1,0 +1,534 @@
+{
+ "about": "List markers and counters (css_lists_tests.rs); `chrome` is what the pinned Chrome answers: node css_cases_log.mjs css_lists_cases.json --write",
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "box summary",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><details><summary><b>x</b></summary>c</details>",
+   "js": "(function(){return [\"b\", \"summary\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "16.9,1,8.9,17 0,0,800,20"
+  },
+  {
+   "name": "box summary open",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><details open><summary><b>x</b></summary>c</details>",
+   "js": "(function(){return [\"b\", \"summary\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "16.9,1,8.9,17 0,0,800,20"
+  },
+  {
+   "name": "box summary marker none",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>summary::marker{content:none}</style><details><summary><b>x</b></summary>c</details>",
+   "js": "(function(){return [\"b\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "0,1,8.9,17"
+  },
+  {
+   "name": "box summary details-marker rule",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>summary::-webkit-details-marker{display:none}</style><details><summary><b>x</b></summary>c</details>",
+   "js": "(function(){return [\"b\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "16.9,1,8.9,17"
+  },
+  {
+   "name": "box summary block",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><details><summary style=\"display:block\"><b>x</b></summary>c</details>",
+   "js": "(function(){return [\"b\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "0,1,8.9,17"
+  },
+  {
+   "name": "box summary list-style none",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><details open><summary style=\"list-style:none\"><b>x</b></summary>c</details>",
+   "js": "(function(){return [\"b\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "0,1,8.9,17"
+  },
+  {
+   "name": "box summary flex",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><details><summary style=\"display:flex\"><b>x</b></summary>c</details>",
+   "js": "(function(){return [\"b\", \"summary\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "0,0,8.9,20 0,0,800,20"
+  },
+  {
+   "name": "box second summary",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><details open><summary>a</summary><summary id=s><b>x</b></summary></details>",
+   "js": "(function(){return [\"b\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()+' '+getComputedStyle(document.getElementById('s')).display",
+   "chrome": "0,21,8.9,17 block"
+  },
+  {
+   "name": "box empty li",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul><li id=a></li><li id=b></li></ul>",
+   "js": "(function(){return [\"#a\", \"#b\", \"ul\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "40,0,760,20 40,20,760,20 0,0,800,40"
+  },
+  {
+   "name": "box empty li no marker",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul style=\"list-style:none\"><li id=a></li></ul>",
+   "js": "(function(){return [\"#a\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "40,0,760,0"
+  },
+  {
+   "name": "box empty li inside",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul style=\"list-style-position:inside\"><li id=a></li></ul>",
+   "js": "(function(){return [\"#a\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "40,0,760,20"
+  },
+  {
+   "name": "box li with an empty block",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul><li id=a><div id=d></div></li></ul>",
+   "js": "(function(){return [\"#a\", \"#d\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "40,0,760,20 40,0,760,0"
+  },
+  {
+   "name": "box li with a block",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul><li id=a><p id=d style=\"margin:10px 0\">x</p></li></ul>",
+   "js": "(function(){return [\"#a\", \"#d\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "40,10,760,20 40,10,760,20"
+  },
+  {
+   "name": "box li with a list",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul><li id=a><ul id=d><li>x</li></ul></li></ul>",
+   "js": "(function(){return [\"#a\", \"#d\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "40,0,760,20 40,0,760,20"
+  },
+  {
+   "name": "box inside disc",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul style='list-style:disc inside'><li><span id=s>MMM</span></ul>",
+   "js": "(function(){return [\"#s\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "62,1,40,17"
+  },
+  {
+   "name": "box inside square",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul style='list-style:square inside'><li><span id=s>MMM</span></ul>",
+   "js": "(function(){return [\"#s\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "62,1,40,17"
+  },
+  {
+   "name": "box inside decimal",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul style='list-style:decimal inside'><li><span id=s>MMM</span></ul>",
+   "js": "(function(){return [\"#s\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "57.8,1,40,17"
+  },
+  {
+   "name": "box inside lower-alpha",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul style='list-style:lower-alpha inside'><li><span id=s>MMM</span></ul>",
+   "js": "(function(){return [\"#s\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "57.8,1,40,17"
+  },
+  {
+   "name": "box inside upper-roman",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul style='list-style:upper-roman inside'><li><span id=s>MMM</span></ul>",
+   "js": "(function(){return [\"#s\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "53.3,1,40,17"
+  },
+  {
+   "name": "box inside decimal-leading-zero",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul style='list-style:decimal-leading-zero inside'><li><span id=s>MMM</span></ul>",
+   "js": "(function(){return [\"#s\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "66.7,1,40,17"
+  },
+  {
+   "name": "box inside disclosure-closed",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul style='list-style:disclosure-closed inside'><li><span id=s>MMM</span></ul>",
+   "js": "(function(){return [\"#s\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "56.9,1,40,17"
+  },
+  {
+   "name": "box inside \"- \"",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul style='list-style:\"- \" inside'><li><span id=s>MMM</span></ul>",
+   "js": "(function(){return [\"#s\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "49.8,1,40,17"
+  },
+  {
+   "name": "box inside before",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>li::before{content:\"ab\"}</style><ul style=\"list-style:inside decimal\"><li><span id=s>MMM</span></ul>",
+   "js": "(function(){return [\"#s\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "75.6,1,40,17"
+  },
+  {
+   "name": "box inside marker rule",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>li::marker{content:\"xyz\";font-size:20px}</style><ul style=\"list-style:inside\"><li><span id=s>MMM</span></ul>",
+   "js": "(function(){return [\"#s\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "70,3,40,17"
+  },
+  {
+   "name": "box inside none",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul style=\"list-style:inside none\"><li><span id=s>MMM</span></ul>",
+   "js": "(function(){return [\"#s\"].map(function(s){var q=document.querySelector(s).getBoundingClientRect();return [q.x,q.y,q.width,q.height].map(function(v){return Math.round(v*10)/10}).join(',')}).join(' ')})()",
+   "chrome": "40,1,40,17"
+  },
+  {
+   "name": "style nesting",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul><li><ul><li><ul id=u></ul></li></ul></li></ul>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "square"
+  },
+  {
+   "name": "style ul in ol",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ol><li><ul id=u></ul></li></ol>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "circle"
+  },
+  {
+   "name": "style ol in ul",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ul><li><ol id=u></ol></li></ul>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "decimal"
+  },
+  {
+   "name": "style li inherits",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ol style=\"list-style:square inside\"><li id=u></li></ol>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "square | inside"
+  },
+  {
+   "name": "style attributes",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><ol id=u type=A><li id=l type=i></ol>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()+' '+(function(){var c=getComputedStyle(document.querySelector('#l'));return [\"list-style-type\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "upper-alpha lower-roman"
+  },
+  {
+   "name": "style summary",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><details><summary id=u>x</summary></details>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"display\", \"list-style-type\", \"list-style-position\", \"counter-increment\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "list-item | disclosure-closed | inside | list-item 0"
+  },
+  {
+   "name": "style shorthand square inside",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:square inside'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "square | inside | none | inside none square"
+  },
+  {
+   "name": "style shorthand none",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:none'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "none | outside | none | outside none none"
+  },
+  {
+   "name": "style shorthand none none",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:none none'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "none | outside | none | outside none none"
+  },
+  {
+   "name": "style shorthand url(http://e/a.png) circle",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:url(http://e/a.png) circle'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "circle | outside | url(\"http://e/a.png\") | outside url(\"http://e/a.png\") circle"
+  },
+  {
+   "name": "style shorthand inside \"x \"",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:inside \"x \"'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "\"x \" | inside | none | inside none \"x \""
+  },
+  {
+   "name": "style shorthand lower-roman outside",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:lower-roman outside'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "lower-roman | outside | none | outside none lower-roman"
+  },
+  {
+   "name": "style shorthand none inside",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:none inside'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "none | inside | none | inside none none"
+  },
+  {
+   "name": "style shorthand disc disc",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:disc disc'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "upper-alpha | inside | none | inside none upper-alpha"
+  },
+  {
+   "name": "style shorthand red",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:red'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "red | outside | none | outside none red"
+  },
+  {
+   "name": "style shorthand \"-\"",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:\"-\"'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "\"-\" | outside | none | outside none \"-\""
+  },
+  {
+   "name": "style shorthand none url(http://e/a.png)",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:none url(http://e/a.png)'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "none | outside | url(\"http://e/a.png\") | outside url(\"http://e/a.png\") none"
+  },
+  {
+   "name": "style shorthand my-style",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:my-style'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "my-style | outside | none | outside none my-style"
+  },
+  {
+   "name": "style shorthand inherit",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:inherit'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "upper-alpha | inside | none | inside none upper-alpha"
+  },
+  {
+   "name": "style shorthand LOWER-Alpha",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><div style='list-style:upper-alpha inside'><div id=u style='list-style:LOWER-Alpha'></div></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"list-style-type\", \"list-style-position\", \"list-style-image\", \"list-style\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "lower-alpha | outside | none | outside none lower-alpha"
+  },
+  {
+   "name": "style counters a",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:a;counter-increment:a;counter-set:a}</style><div id=u></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "a 0 | a 1 | a 0"
+  },
+  {
+   "name": "style counters a 3",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:a 3;counter-increment:a 3;counter-set:a 3}</style><div id=u></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "a 3 | a 3 | a 3"
+  },
+  {
+   "name": "style counters a 3 b",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:a 3 b;counter-increment:a 3 b;counter-set:a 3 b}</style><div id=u></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "a 3 b 0 | a 3 b 1 | a 3 b 0"
+  },
+  {
+   "name": "style counters none",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:none;counter-increment:none;counter-set:none}</style><div id=u></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "none | none | none"
+  },
+  {
+   "name": "style counters a none",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:a none;counter-increment:a none;counter-set:a none}</style><div id=u></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "none | none | none"
+  },
+  {
+   "name": "style counters 3 a",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:3 a;counter-increment:3 a;counter-set:3 a}</style><div id=u></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "none | none | none"
+  },
+  {
+   "name": "style counters a 1.5",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u{counter-reset:a 1.5;counter-increment:a 1.5;counter-set:a 1.5}</style><div id=u></div>",
+   "js": "(function(){var c=getComputedStyle(document.querySelector('#u'));return [\"counter-reset\", \"counter-increment\", \"counter-set\"].map(function(k){return c.getPropertyValue(k)}).join(' | ')})()",
+   "chrome": "none | none | none"
+  },
+  {
+   "name": "style content counter(a)",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u::before{content:\"old\";content:counter(a)}</style><div id=u></div>",
+   "js": "getComputedStyle(document.querySelector('#u'),'::before').content",
+   "chrome": "counter(a)"
+  },
+  {
+   "name": "style content counter(a, upper-roman) \". \"",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u::before{content:\"old\";content:counter(a, upper-roman) \". \"}</style><div id=u></div>",
+   "js": "getComputedStyle(document.querySelector('#u'),'::before').content",
+   "chrome": "counter(a, upper-roman) \". \""
+  },
+  {
+   "name": "style content \"x\" counter(a) \"y\"",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u::before{content:\"old\";content:\"x\" counter(a) \"y\"}</style><div id=u></div>",
+   "js": "getComputedStyle(document.querySelector('#u'),'::before').content",
+   "chrome": "\"x\" counter(a) \"y\""
+  },
+  {
+   "name": "style content counters(a)",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u::before{content:\"old\";content:counters(a)}</style><div id=u></div>",
+   "js": "getComputedStyle(document.querySelector('#u'),'::before').content",
+   "chrome": "\"old\""
+  },
+  {
+   "name": "style content counters(a, \".\")",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u::before{content:\"old\";content:counters(a, \".\")}</style><div id=u></div>",
+   "js": "getComputedStyle(document.querySelector('#u'),'::before').content",
+   "chrome": "counters(a, \".\")"
+  },
+  {
+   "name": "style content \"counter(a)\"",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>#u::before{content:\"old\";content:\"counter(a)\"}</style><div id=u></div>",
+   "js": "getComputedStyle(document.querySelector('#u'),'::before').content",
+   "chrome": "\"counter(a)\""
+  },
+  {
+   "name": "number increments",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>i,u{display:table;font-style:normal;text-decoration:none}body{counter-reset:c 5}i{counter-increment:c 10}i::before{content:counter(c)}</style><i id=a></i><p><i id=b></i></p><i id=c></i><u id=w0>15</u><u id=w1>25</u><u id=w2>35</u>",
+   "js": "(function(){return [\"#a\", \"#b\", \"#c\"].map(function(s,k){var a=document.querySelector(s).getBoundingClientRect().width,b=document.getElementById('w'+k).getBoundingClientRect().width;return a>0&&Math.abs(a-b)<0.1}).join(' ')})()",
+   "chrome": "true true true"
+  },
+  {
+   "name": "number styles",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>i,u{display:table;font-style:normal;text-decoration:none}i::before{content:counter(c,upper-roman) \"/\" counter(c,lower-alpha) \"/\" counter(c,decimal-leading-zero)}</style><div style=\"counter-reset:c 9\"><i id=a></i></div><u id=w0>IX/i/09</u>",
+   "js": "(function(){return [\"#a\"].map(function(s,k){var a=document.querySelector(s).getBoundingClientRect().width,b=document.getElementById('w'+k).getBoundingClientRect().width;return a>0&&Math.abs(a-b)<0.1}).join(' ')})()",
+   "chrome": "true"
+  },
+  {
+   "name": "number nested counters",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>i,u{display:table;font-style:normal;text-decoration:none}ol{list-style:none;counter-reset:s}li{counter-increment:s}li>i::before{content:counters(s,\".\") \" \"}</style><ol><li><i id=a></i><ol><li><i id=b></i></li><li><i id=c></i></li></ol></li><li><i id=d></i></li></ol><u id=w0>1 </u><u id=w1>1.1 </u><u id=w2>1.2 </u><u id=w3>2 </u>",
+   "js": "(function(){return [\"#a\", \"#b\", \"#c\", \"#d\"].map(function(s,k){var a=document.querySelector(s).getBoundingClientRect().width,b=document.getElementById('w'+k).getBoundingClientRect().width;return a>0&&Math.abs(a-b)<0.1}).join(' ')})()",
+   "chrome": "true true true true"
+  },
+  {
+   "name": "number scope",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>i,u{display:table;font-style:normal;text-decoration:none}i::before{content:counter(c)}</style><div><p style=\"counter-reset:c 3\"></p><i id=a></i></div><i id=b></i><u id=w0>3</u><u id=w1>0</u>",
+   "js": "(function(){return [\"#a\", \"#b\"].map(function(s,k){var a=document.querySelector(s).getBoundingClientRect().width,b=document.getElementById('w'+k).getBoundingClientRect().width;return a>0&&Math.abs(a-b)<0.1}).join(' ')})()",
+   "chrome": "true true"
+  },
+  {
+   "name": "number display none does not count",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>i,u{display:table;font-style:normal;text-decoration:none}i{counter-increment:c}i::before{content:counter(c)}</style><body style=\"counter-reset:c\"><i></i><i style=\"display:none\"></i><i id=a></i><u id=w0>2</u>",
+   "js": "(function(){return [\"#a\"].map(function(s,k){var a=document.querySelector(s).getBoundingClientRect().width,b=document.getElementById('w'+k).getBoundingClientRect().width;return a>0&&Math.abs(a-b)<0.1}).join(' ')})()",
+   "chrome": "true"
+  },
+  {
+   "name": "number set",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>i,u{display:table;font-style:normal;text-decoration:none}i{counter-increment:c}i::before{content:counter(c)}</style><div style=\"counter-reset:c\"><i></i><i style=\"counter-set:c 40\"></i><i id=a></i></div><u id=w0>41</u>",
+   "js": "(function(){return [\"#a\"].map(function(s,k){var a=document.querySelector(s).getBoundingClientRect().width,b=document.getElementById('w'+k).getBoundingClientRect().width;return a>0&&Math.abs(a-b)<0.1}).join(' ')})()",
+   "chrome": "true"
+  },
+  {
+   "name": "number own increment of list-item",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>i,u{display:table;font-style:normal;text-decoration:none}li>i::before{content:counter(list-item)}</style><ol><li></li><li style=\"counter-increment:list-item 5\"><i id=a></i></li></ol><u id=w0>6</u>",
+   "js": "(function(){return [\"#a\"].map(function(s,k){var a=document.querySelector(s).getBoundingClientRect().width,b=document.getElementById('w'+k).getBoundingClientRect().width;return a>0&&Math.abs(a-b)<0.1}).join(' ')})()",
+   "chrome": "true"
+  },
+  {
+   "name": "number pseudo increments",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>i,u{display:table;font-style:normal;text-decoration:none}i::before{counter-increment:c;content:counter(c)}</style><div style=\"counter-reset:c\"><i></i><i id=a></i></div><u id=w0>2</u>",
+   "js": "(function(){return [\"#a\"].map(function(s,k){var a=document.querySelector(s).getBoundingClientRect().width,b=document.getElementById('w'+k).getBoundingClientRect().width;return a>0&&Math.abs(a-b)<0.1}).join(' ')})()",
+   "chrome": "true"
+  },
+  {
+   "name": "number inline split",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>i,u{display:table;font-style:normal;text-decoration:none}b{counter-increment:c}i::before{content:counter(c)}</style><div style=\"counter-reset:c\"><b>x<div>y</div>z</b><i id=a></i></div><u id=w0>1</u>",
+   "js": "(function(){return [\"#a\"].map(function(s,k){var a=document.querySelector(s).getBoundingClientRect().width,b=document.getElementById('w'+k).getBoundingClientRect().width;return a>0&&Math.abs(a-b)<0.1}).join(' ')})()",
+   "chrome": "true"
+  },
+  {
+   "name": "number after a script write",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,menu{margin:0;padding:0 0 0 40px}</style><style>i,u{display:table}i::before{content:counter(c)}p{counter-increment:c}</style><div id=d style=\"counter-reset:c\"><p></p><i id=a></i></div><u id=w>2</u>",
+   "js": "(function(){var a=document.getElementById('a');a.offsetWidth;var p=document.createElement('p');d.insertBefore(p,d.firstChild);var w=a.getBoundingClientRect().width===document.getElementById('w').getBoundingClientRect().width;for(var i=0;i<9;i++)d.insertBefore(document.createElement('p'),d.firstChild);return w+' '+(a.getBoundingClientRect().width>document.getElementById('w').getBoundingClientRect().width*1.5)})()",
+   "chrome": "true true"
+  },
+  {
+   "name": "marker start and value",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}</style><ol start=5><li><b>x</b></li><li value=9><b>x</b></li><li><b>x</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('b'),function(e){return ((e.getBoundingClientRect().x-e.parentNode.getBoundingClientRect().x-8.9)/8.9).toFixed(1)}).join(' ')})()",
+   "chrome": "1.0 1.0 2.0"
+  },
+  {
+   "name": "marker a bare item after a list",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}</style><ol start=100><li><b>x</b></li><li><b>x</b></li></ol><li><b>x</b></li>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('b'),function(e){return ((e.getBoundingClientRect().x-e.parentNode.getBoundingClientRect().x-8.9)/8.9).toFixed(1)}).join(' ')})()",
+   "chrome": "3.0 3.0 1.0"
+  },
+  {
+   "name": "marker counter-reset does not move them",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}</style><ol style=\"counter-reset:list-item 99\"><li><b>x</b></li><li><b>x</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('b'),function(e){return ((e.getBoundingClientRect().x-e.parentNode.getBoundingClientRect().x-8.9)/8.9).toFixed(1)}).join(' ')})()",
+   "chrome": "1.0 1.0"
+  },
+  {
+   "name": "marker counter-increment does",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}</style><ol><li style=\"counter-increment:list-item 50\"><b>x</b></li><li><b>x</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('b'),function(e){return ((e.getBoundingClientRect().x-e.parentNode.getBoundingClientRect().x-8.9)/8.9).toFixed(1)}).join(' ')})()",
+   "chrome": "2.0 2.0"
+  },
+  {
+   "name": "marker counter-set does",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}</style><ol><li style=\"counter-set:list-item 99\"><b>x</b></li><li><b>x</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('b'),function(e){return ((e.getBoundingClientRect().x-e.parentNode.getBoundingClientRect().x-8.9)/8.9).toFixed(1)}).join(' ')})()",
+   "chrome": "2.0 3.0"
+  },
+  {
+   "name": "marker through a div",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}</style><ol start=9><div style=\"counter-increment:list-item 200\"><li><b>x</b></li></div><li><b>x</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('b'),function(e){return ((e.getBoundingClientRect().x-e.parentNode.getBoundingClientRect().x-8.9)/8.9).toFixed(1)}).join(' ')})()",
+   "chrome": "1.0 2.0"
+  },
+  {
+   "name": "marker display none",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}</style><ol start=9><li style=\"display:none\"></li><li><b>x</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('b'),function(e){return ((e.getBoundingClientRect().x-e.parentNode.getBoundingClientRect().x-8.9)/8.9).toFixed(1)}).join(' ')})()",
+   "chrome": "1.0"
+  },
+  {
+   "name": "marker any list item",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}</style><ol start=99><p style=\"display:list-item;margin:0\"><b>x</b></p><li><b>x</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('b'),function(e){return ((e.getBoundingClientRect().x-e.parentNode.getBoundingClientRect().x-8.9)/8.9).toFixed(1)}).join(' ')})()",
+   "chrome": "2.0 3.0"
+  },
+  {
+   "name": "marker reversed",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}</style><ol reversed start=10><li><b>x</b></li><li><b>x</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('b'),function(e){return ((e.getBoundingClientRect().x-e.parentNode.getBoundingClientRect().x-8.9)/8.9).toFixed(1)}).join(' ')})()",
+   "chrome": "2.0 1.0"
+  },
+  {
+   "name": "marker reversed counts its own",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}</style><ol reversed><li><b>x</b><ol><li><b>x</b></li><li><b>x</b></li><li><b>x</b></li><li><b>x</b></li><li><b>x</b></li><li><b>x</b></li><li><b>x</b></li><li><b>x</b></li><li><b>x</b></li><li><b>x</b></li><li><b>x</b></li></ol></li><li><b>x</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('b'),function(e){return ((e.getBoundingClientRect().x-e.parentNode.getBoundingClientRect().x-8.9)/8.9).toFixed(1)}).join(' ')})()",
+   "chrome": "1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 1.0 2.0 1.9 1.0"
+  },
+  {
+   "name": "marker ul has no start",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}</style><ul start=99><li><b>x</b></li></ul>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('b'),function(e){return ((e.getBoundingClientRect().x-e.parentNode.getBoundingClientRect().x-8.9)/8.9).toFixed(1)}).join(' ')})()",
+   "chrome": "1.0"
+  },
+  {
+   "name": "number sibling reset",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}h2{counter-reset:c 98}h3{counter-increment:c}h3>i::before{content:counter(c)}</style><h2></h2><h3><i></i></h3><h3><i></i></h3><h2></h2><h3><i></i></h3>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('i'),function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')})()",
+   "chrome": "17.8 26.7 17.8"
+  },
+  {
+   "name": "number list-item counter",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}i::before{content:counter(list-item)}</style><ol start=99><li><i></i></li><li value=7><i></i></li></ol><ol reversed start=10><li><i></i></li><li><i></i></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('i'),function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')})()",
+   "chrome": "17.8 26.7 17.8 8.9"
+  },
+  {
+   "name": "number not in scope over a string",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}i{float:left}i::before{content:\"lower\"}i::before{content:counter(c)}</style><i class=m></i>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')})()",
+   "chrome": "8.9"
+  },
+  {
+   "name": "number beside spaces",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}h2{counter-increment:c}h2::before{content:counter(c) \". \"}p::before{content:\" \" counter(c)}</style><h2><b class=m>T</b></h2><h2> <b class=m>T</b></h2><p><b class=m>T</b></p><p> <b class=m>T</b></p>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().x.toFixed(1)}).join(' ')})()",
+   "chrome": "17.5 17.5 8.9 13.1"
+  },
+  {
+   "name": "number between words",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}b{counter-increment:c 41}b::before{content:counter(c) \" \"}</style><p>x <b></b><i class=m>y</i></p><p>x <b></b> <i class=m>y</i></p><p>x<b></b> <i class=m>y</i></p>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().x.toFixed(1)}).join(' ')})()",
+   "chrome": "34.7 34.7 30.3"
+  },
+  {
+   "name": "number with spaces at the ends of a line",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}h2{float:left;clear:left;counter-increment:c}h2::before{content:\"  \" counter(c) \" \"}h2::after{content:\" (\" counter(c) \") \"}</style><h2 class=m>x</h2><h2 class=m> x </h2><h2 class=m></h2>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')})()",
+   "chrome": "45.4 45.4 32.9"
+  },
+  {
+   "name": "number spaces kept by white-space",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}h2{float:left;clear:left;white-space:pre;counter-increment:c}h2::before{content:\" \" counter(c) \" \"}</style><h2 class=m>x</h2><h2 class=m></h2>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')})()",
+   "chrome": "25.8 17.8"
+  },
+  {
+   "name": "box inside marker counter",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}ol{list-style:inside}li::marker{content:\"(\" counter(list-item) \") \"}</style><ol start=9><li><b class=m>T</b></li><li><b class=m>T</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().x.toFixed(1)}).join(' ')})()",
+   "chrome": "24.0 32.9"
+  },
+  {
+   "name": "box inside marker string of a numbered list",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}ol{list-style:inside decimal}li::marker{content:\"xyz\"}</style><ol><li><b class=m>T</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().x.toFixed(1)}).join(' ')})()",
+   "chrome": "24.0"
+  }
+ ]
+}

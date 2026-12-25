@@ -208,6 +208,8 @@
     // engine knows for this document) and keeps the record for that origin.
     var blobInternals = g.__rkBlobInternals, blobUrl = __rk.blobUrl, blobRevoke = __rk.blobRevoke, realm = __realm;
     delete g.__rkBlobInternals;
+    // A Blob's own bytes, for WebSocket's send() (web_socket.js).
+    __rk.blobRecord = blobInternals ? blobInternals.record : null;
     URL.createObjectURL = function (object) {
         var record = blobInternals ? blobInternals.record(object) : null;
         var made = record ? blobUrl(realm, record.bytes, record.type) : blobUrl(realm);

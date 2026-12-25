@@ -648,7 +648,9 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
                 let flags: u64 = msg_send![event, modifierFlags];
                 let repeat: bool = msg_send![event, isARepeat];
                 if !repeat {
-                    crate::tab_pressed(msg_send![event, keyCode]);
+                    let keycode: u16 = msg_send![event, keyCode];
+                    crate::tab_pressed(keycode);
+                    crate::key_pressed_in(keycode, view_id_of(this));
                 }
                 if flags & (1 << 20) != 0 {
                     // A Cmd chord no menu item took (performKeyEquivalent:
@@ -693,6 +695,9 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
             let keycode: u16 = unsafe { msg_send![event, keyCode] };
             if crate::take_tab_up(keycode) {
                 return; // a claimed Ctrl+Tab's release: not the page's
+            }
+            if !crate::key_released_in(keycode, view_id_of(this)) {
+                return;
             }
             record_key(this, event, true, None);
         }
@@ -1089,6 +1094,25 @@ pub fn set_raw_view_transparent(view: isize, transparent: bool) {
             // surface's alpha mode (`Compositor::set_surface_transparent`).
             let _: () = msg_send![layer, setOpaque: !transparent];
         }
+    }
+}
+
+/// Device px per point of the display the view's window is on now (2 on a Retina display); `None`
+/// for a view in no window. Main thread.
+#[cfg(target_os = "macos")]
+pub fn raw_view_backing_scale(raw: isize) -> Option<f64> {
+    if raw == 0 {
+        return None;
+    }
+    // SAFETY: `raw` is a live `RustKitContentView` the caller owns, asked on the main thread; `window`
+    // may be nil, and a nil window is not asked for its scale.
+    unsafe {
+        let window: id = msg_send![raw as id, window];
+        if window == nil {
+            return None;
+        }
+        let scale: f64 = msg_send![window, backingScaleFactor];
+        Some(scale)
     }
 }
 

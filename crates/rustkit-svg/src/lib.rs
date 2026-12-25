@@ -1779,8 +1779,8 @@ impl SvgRect {
             height: (y2 - y1).abs(),
         };
 
-        // Fill: a plain rect when it is one of whole pixels, which has no edge to antialias.
-        let whole = |v: f32| (v - v.round()).abs() < 1.0 / 256.0;
+        // Fill: a plain rect when it is one of whole device pixels, which has no edge to antialias.
+        let whole = |v: f32| (v - rustkit_css::device_scale::round(v)).abs() < 1.0 / 256.0;
         let upright = transform.b == 0.0 && transform.c == 0.0;
         match style.fill_color() {
             Some(color) if upright && [x1, y1, x2, y2].into_iter().all(whole) => {
@@ -2977,7 +2977,7 @@ fn parse_text_element(tag: &str, content: &str, base_style: &SvgStyle) -> Option
         x: attrs.get("x").and_then(|s| s.parse().ok()).unwrap_or(0.0),
         y: attrs.get("y").and_then(|s| s.parse().ok()).unwrap_or(0.0),
         content: text,
-        font_family: attrs.get("font-family").cloned().unwrap_or_default(),
+        font_family: attrs.get("font-family").map(|f| rustkit_css::font_options::family_text(f).into_owned()).unwrap_or_default(),
         font_size: attrs
             .get("font-size")
             .and_then(|s| SvgLength::parse(s))

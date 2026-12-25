@@ -212,6 +212,21 @@ where
                 }
 
                 let in_loop = kw == &Keyword::In;
+                // HIWAVE PATCH (using-as-identifier): a using declaration is allowed
+                // in a for-of head and rejected in a for-in head.
+                if in_loop
+                    && let ForLoopInitializer::Lexical(decl) = &init
+                    && matches!(
+                        decl.declaration(),
+                        ast::declaration::LexicalDeclaration::Using(_)
+                            | ast::declaration::LexicalDeclaration::AwaitUsing(_)
+                    )
+                {
+                    return Err(Error::lex(LexError::Syntax(
+                        "a using declaration is not allowed in the head of a for-in loop".into(),
+                        position,
+                    )));
+                }
                 let init = initializer_to_iterable_loop_initializer(
                     init,
                     position,
@@ -544,7 +559,6 @@ where
         ))
     ))
 }
-
 /// Whether `await using` in a for head starts an await-using declaration.
 ///
 /// HIWAVE PATCH (using-runtime): `[no LineTerminator here]` between `await`

@@ -10,7 +10,9 @@
 //! 4. **Computed values**: Resolve relative units and keywords
 
 use rustkit_cssparser::parse_stylesheet;
-pub use rustkit_cssparser::split_declaration_list;
+pub use rustkit_cssparser::{
+    alias_value, canonical_property, split_declaration_list, RENAMED_ALIASES, WEBKIT_ALIASES,
+};
 use thiserror::Error;
 use tracing::debug;
 
@@ -1515,6 +1517,15 @@ pub enum JustifyContent {
     SpaceEvenly,
 }
 
+/// The flex container properties [`ComputedStyle::apply_webkit_box_display`] writes over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AuthoredFlex {
+    pub direction: FlexDirection,
+    pub wrap: FlexWrap,
+    pub align_items: AlignItems,
+    pub justify_content: JustifyContent,
+}
+
 /// Align items property (cross axis alignment for all items).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AlignItems {
@@ -1591,6 +1602,9 @@ pub enum TrackSize {
     MinMax(Box<TrackSize>, Box<TrackSize>),
     /// Fit content with maximum.
     FitContent(f32),
+    /// Any other length: `em`, viewport units, `calc()`, `min()`, `max()` and `clamp()`. Layout
+    /// turns it into `Px` against the grid container (`GridTemplate::resolve_lengths`).
+    Length(Box<Length>),
 }
 
 impl TrackSize {
@@ -1607,6 +1621,25 @@ impl TrackSize {
     /// Create a minmax constraint.
     pub fn minmax(min: TrackSize, max: TrackSize) -> Self {
         TrackSize::MinMax(Box::new(min), Box::new(max))
+    }
+
+    /// This size with every `Length` in it as `px` gives it; `None` from `px` (a percentage of
+    /// an indefinite size) makes it `auto`.
+    pub fn resolve_lengths(&self, px: &dyn Fn(&Length) -> Option<f32>) -> TrackSize {
+        match self {
+            TrackSize::Length(l) => px(l).map_or(TrackSize::Auto, |v| TrackSize::Px(v.max(0.0))),
+            TrackSize::MinMax(min, max) => TrackSize::minmax(min.resolve_lengths(px), max.resolve_lengths(px)),
+            other => other.clone(),
+        }
+    }
+
+    /// Whether a `Length` is in it.
+    pub fn has_length(&self) -> bool {
+        match self {
+            TrackSize::Length(_) => true,
+            TrackSize::MinMax(min, max) => min.has_length() || max.has_length(),
+            _ => false,
+        }
     }
 
     /// Check if this is a flexible track (contains fr units).
@@ -1691,6 +1724,28 @@ impl GridTemplate {
     /// Create an empty template (no explicit tracks).
     pub fn none() -> Self {
         Self::default()
+    }
+
+    /// The template with every `TrackSize::Length` resolved by `px`, borrowed when it has none.
+    pub fn resolve_lengths(&self, px: &dyn Fn(&Length) -> Option<f32>) -> std::borrow::Cow<'_, GridTemplate> {
+        let any = |tracks: &[TrackDefinition]| tracks.iter().any(|t| t.size.has_length());
+        let of_repeat = |r: &TrackRepeat| match r {
+            TrackRepeat::Count(_, t) | TrackRepeat::AutoFill(t) | TrackRepeat::AutoFit(t) => any(t),
+        };
+        if !any(&self.tracks) && !self.repeats.iter().any(|(_, r)| of_repeat(r)) {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut out = self.clone();
+        let resolve = |tracks: &mut Vec<TrackDefinition>| {
+            tracks.iter_mut().for_each(|t| t.size = t.size.resolve_lengths(px));
+        };
+        resolve(&mut out.tracks);
+        for (_, r) in &mut out.repeats {
+            match r {
+                TrackRepeat::Count(_, t) | TrackRepeat::AutoFill(t) | TrackRepeat::AutoFit(t) => resolve(t),
+            }
+        }
+        std::borrow::Cow::Owned(out)
     }
 
     /// Create from a list of track sizes.
@@ -2223,10 +2278,24 @@ impl LineHeight {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextAlign {
     #[default]
+    Start,
+    End,
     Left,
     Right,
     Center,
     Justify,
+}
+
+impl TextAlign {
+    /// The side layout aligns to: `start` is left and `end` right. Lines are
+    /// laid out left to right whatever `direction` says.
+    pub fn used(self) -> TextAlign {
+        match self {
+            TextAlign::Start => TextAlign::Left,
+            TextAlign::End => TextAlign::Right,
+            side => side,
+        }
+    }
 }
 
 /// `visibility` (CSS 2.1 §11.2). Inherited. A hidden box still takes up
@@ -3089,7 +3158,7 @@ impl Outline {
             None => 3.0,
             Some(width) => width.to_px(font_size, root_font_size, 0.0).max(0.0),
         };
-        if px > 0.0 { px.floor().max(1.0) } else { 0.0 }
+        device_scale::line_width(px)
     }
 
     /// The offset as Chromium computes it, floored to a 64th of a pixel.
@@ -3302,6 +3371,9 @@ impl ComputedStyle {
     /// `-webkit-inline-box` put back.
     pub fn display_keyword(&self) -> &'static str {
         if let Some(inline) = self.webkit_box {
+            if self.line_clamp().is_some() {
+                return if inline { "inline-block" } else { "flow-root" };
+            }
             return if inline { "-webkit-inline-box" } else { "-webkit-box" };
         }
         match (self.display, self.display_modifier) {
@@ -3530,6 +3602,8 @@ pub struct ComputedStyle {
     pub font_size_absolute: bool,
     pub font_weight: FontWeight,
     pub font_style: FontStyle,
+    /// The family list, then any font options as one more entry (`font_options`): read the list
+    /// alone with `font_families`, set it with `set_font_families`.
     pub font_family: String,
     pub line_height: LineHeight,
     pub text_align: TextAlign,
@@ -3539,6 +3613,26 @@ pub struct ComputedStyle {
     pub letter_spacing: Length,
     pub word_spacing: Length,
     pub text_indent: Length,
+    /// `list-style-type`; inherited.
+    pub list_style_type: lists::ListStyleType,
+    /// `list-style-position: inside`; inherited.
+    pub list_style_inside: bool,
+    /// `list-style-image: url()`; inherited.
+    pub list_style_image: Option<std::sync::Arc<str>>,
+    /// How many lists (`ul`, `ol`, `menu`, `dir`) this is in, itself
+    /// included, up to 3: the UA sheet's bullet by depth. Inherited.
+    pub list_depth: u8,
+    /// css-lists-3 §4: the counters this element resets, increments and
+    /// sets, in that order. Not inherited.
+    pub counter_reset: Option<lists::CounterList>,
+    pub counter_increment: Option<lists::CounterList>,
+    pub counter_set: Option<lists::CounterList>,
+    pub list_hints: lists::ListHints,
+    /// `content: none`, which on a `::marker` is no marker.
+    pub content_none: bool,
+    /// A `content` that names a counter: its text as written, and its
+    /// pieces. The engine numbers it once the boxes are built.
+    pub content_counters: Option<std::sync::Arc<(String, Vec<content::Piece>)>>,
     pub text_decoration_line: TextDecorationLine,
     pub text_decoration_color: Option<Color>,
     pub text_decoration_style: TextDecorationStyle,
@@ -3659,12 +3753,26 @@ pub struct ComputedStyle {
     /// `appearance` / `-webkit-appearance`; see [`Appearance`].
     pub appearance: Appearance,
     /// The cascaded `display` was `-webkit-box` (`Some(false)`) or
-    /// `-webkit-inline-box` (`Some(true)`). `display` keeps its previous
-    /// value: the legacy flexbox is not laid out, except in the line-clamp
-    /// form, see [`ComputedStyle::line_clamp`]. Not inherited.
+    /// `-webkit-inline-box` (`Some(true)`): the 2009 flexbox, laid out as
+    /// Chrome does by [`ComputedStyle::apply_webkit_box_display`]. Not
+    /// inherited.
     pub webkit_box: Option<bool>,
     /// `-webkit-box-orient: vertical` (or `block-axis`). Not inherited.
     pub webkit_box_orient_vertical: bool,
+    /// `-webkit-box-direction: reverse`. Not inherited.
+    pub webkit_box_reverse: bool,
+    /// `-webkit-box-align`. Not inherited.
+    pub webkit_box_align: AlignItems,
+    /// `-webkit-box-pack` (`start` is `Normal`). Not inherited.
+    pub webkit_box_pack: JustifyContent,
+    /// `-webkit-box-flex`: an item's grow and shrink factor in a
+    /// `-webkit-box`; negative is 0 there. Not inherited.
+    pub webkit_box_flex: f32,
+    /// `-webkit-box-ordinal-group`, less its initial 1. Not inherited.
+    pub webkit_box_ordinal: u32,
+    /// The author's own flex properties, which a laid-out `-webkit-box`
+    /// does not use and `getComputedStyle` still reads.
+    pub webkit_box_authored: Option<Box<AuthoredFlex>>,
     /// `-webkit-line-clamp: <integer>`; `None` is `none`. Not inherited.
     pub webkit_line_clamp: Option<u32>,
     /// css-contain-3 §6.1 `container-type`. Not inherited.
@@ -3856,15 +3964,55 @@ impl ComputedStyle {
     /// Run once the cascade is done: a line-clamped `-webkit-box` is laid
     /// out as a block container (Chrome computes its display to
     /// `flow-root`), so the clamp has line boxes to count. Every other
-    /// `-webkit-box` is left alone.
-    pub fn apply_line_clamp_display(&mut self) {
-        if let (Some(inline), Some(_)) = (self.webkit_box, self.line_clamp()) {
-            self.display = if inline {
-                Display::InlineBlock
-            } else {
-                Display::Block
-            };
+    /// `-webkit-box` is a single-line flex container that takes its
+    /// direction and alignment from the `-webkit-box-*` properties alone
+    /// (its items: `flex::create_flex_item`).
+    pub fn apply_webkit_box_display(&mut self) {
+        let Some(inline) = self.webkit_box else { return };
+        if self.line_clamp().is_some() {
+            self.display = if inline { Display::InlineBlock } else { Display::Block };
+            return;
         }
+        self.display = if inline { Display::InlineFlex } else { Display::Flex };
+        self.webkit_box_authored = Some(Box::new(AuthoredFlex {
+            direction: self.flex_direction,
+            wrap: self.flex_wrap,
+            align_items: self.align_items,
+            justify_content: self.justify_content,
+        }));
+        self.flex_direction = match (self.webkit_box_orient_vertical, self.webkit_box_reverse) {
+            (false, false) => FlexDirection::Row,
+            (false, true) => FlexDirection::RowReverse,
+            (true, false) => FlexDirection::Column,
+            (true, true) => FlexDirection::ColumnReverse,
+        };
+        self.flex_wrap = FlexWrap::NoWrap;
+        self.align_items = self.webkit_box_align;
+        self.justify_content = self.webkit_box_pack;
+    }
+
+    /// Whether children of this box are blockified: a flex or grid container's items. A
+    /// `-webkit-box` leaves its inline children inline, in anonymous items (Chrome 148).
+    pub fn blockifies_children(&self) -> bool {
+        self.display.is_grid() || self.display.is_flex() && !self.is_webkit_flexbox()
+    }
+
+    /// Whether this is a `-webkit-box` laid out as a flex container.
+    pub fn is_webkit_flexbox(&self) -> bool {
+        self.webkit_box.is_some() && self.line_clamp().is_none()
+    }
+
+    /// This style with the flex properties the author gave, for reads.
+    pub fn with_authored_flex(&self) -> std::borrow::Cow<'_, ComputedStyle> {
+        let Some(a) = self.webkit_box_authored.as_deref() else {
+            return std::borrow::Cow::Borrowed(self);
+        };
+        let mut s = self.clone();
+        s.flex_direction = a.direction;
+        s.flex_wrap = a.wrap;
+        s.align_items = a.align_items;
+        s.justify_content = a.justify_content;
+        std::borrow::Cow::Owned(s)
     }
 
     /// Whether this text is drawn with dilated (smoothed) glyph masks, as
@@ -3882,7 +4030,7 @@ impl ComputedStyle {
     /// `FontDescription::IsMonospace`): `monospace, monospace` or
     /// `Menlo, monospace` is not.
     pub fn is_generic_monospace(&self) -> bool {
-        self.font_family.trim().eq_ignore_ascii_case("monospace")
+        self.font_families().trim().eq_ignore_ascii_case("monospace")
     }
 
     /// The px size of size keyword `keyword` (1..=8) for a default font of
@@ -4035,6 +4183,10 @@ impl ComputedStyle {
             letter_spacing: parent.letter_spacing.clone(),
             word_spacing: parent.word_spacing.clone(),
             text_indent: parent.text_indent.clone(),
+            list_style_type: parent.list_style_type.clone(),
+            list_style_inside: parent.list_style_inside,
+            list_style_image: parent.list_style_image.clone(),
+            list_depth: parent.list_depth,
             text_transform: parent.text_transform,
             white_space: parent.white_space,
             word_break: parent.word_break,
@@ -4248,6 +4400,9 @@ pub struct Stylesheet {
     /// CSSOM builds the link's `cssRules` from it. `None` for every other
     /// sheet.
     pub cssom_text: Option<std::sync::Arc<str>>,
+    /// Whether a rule may style a `::marker`: a list item in a document
+    /// without one needs no pseudo-element cascade.
+    pub styles_markers: bool,
 }
 
 impl ComputedStyle {
@@ -4362,6 +4517,7 @@ impl Stylesheet {
 
         debug!(rule_count = rules.len(), "CSS parsed");
         Ok(Stylesheet {
+            styles_markers: rules.iter().any(|r| r.selector.contains("::marker")),
             rules,
             layer_statements,
             keyframes: ast.keyframes,
@@ -4384,8 +4540,11 @@ pub use mask::Mask;
 pub mod registered_property;
 pub use registered_property::{PropertyRegistry, Registration, TypedValue};
 
+pub mod device_scale;
+
 pub mod font_face;
-pub use font_face::{parse_font_face, FontDisplayValue, FontFaceRule};
+pub mod font_options;
+pub use font_face::{font_stretch_percent, parse_font_face, FontDisplayValue, FontFaceRule};
 
 pub mod media;
 pub use media::{media_query_list_matches, media_query_list_serialize};
@@ -4409,6 +4568,7 @@ mod outline_parse_tests;
 #[cfg(test)]
 mod cq_unit_parse_tests;
 pub mod content;
+pub mod lists;
 pub mod scrollbar;
 pub use scrollbar::{parse_scrollbar_color, parse_scrollbar_width, ScrollbarPart, WebkitScrollbar};
 pub mod selector_escape;
@@ -5775,7 +5935,7 @@ pub fn parse_webkit_line_clamp(value: &str) -> Option<Option<u32>> {
 /// `inline flex`, `block flow list-item`, ...), which were dropped before, so
 /// the element kept its previous display. `flow-root` lays out as a block
 /// (its new formatting context only matters for floats and margin collapse);
-/// `list-item` lays out as its outer display, with no marker. The CSS 2.1
+/// `list-item` lays out as its outer display, with a marker. The CSS 2.1
 /// table keywords (and `block table` / `inline table`) map to the table
 /// variants. `ruby` stays unsupported (`None`).
 pub fn parse_display(value: &str) -> Option<Display> {
@@ -5790,8 +5950,8 @@ pub fn parse_display_modifier(value: &str) -> Option<(Display, DisplayModifier)>
         "block" => Some(Display::Block),
         "inline" => Some(Display::Inline),
         "inline-block" => Some(Display::InlineBlock),
-        "flex" => Some(Display::Flex),
-        "inline-flex" => Some(Display::InlineFlex),
+        "flex" | "-webkit-flex" => Some(Display::Flex),
+        "inline-flex" | "-webkit-inline-flex" => Some(Display::InlineFlex),
         "grid" => Some(Display::Grid),
         "inline-grid" => Some(Display::InlineGrid),
         "none" => Some(Display::None),
@@ -6016,17 +6176,18 @@ mod tests {
         s.webkit_line_clamp = Some(2);
         assert_eq!(s.line_clamp(), Some(2));
         s.display = Display::Flex;
-        s.apply_line_clamp_display();
+        s.apply_webkit_box_display();
         assert_eq!(
             s.display,
             Display::Block,
             "a clamped -webkit-box is a block container"
         );
         s.webkit_box = Some(true);
-        s.apply_line_clamp_display();
+        s.apply_webkit_box_display();
         assert_eq!(s.display, Display::InlineBlock);
 
-        // Any one of the three missing: no clamp, display untouched.
+        // Any one of the three missing: no clamp. Without `-webkit-box` the display is untouched;
+        // with it the box is the old flexbox (Chrome 148, css_alias_cases.json).
         for (webkit_box, vertical, count) in [
             (None, true, Some(2)),
             (Some(false), false, Some(2)),
@@ -6040,8 +6201,8 @@ mod tests {
                 s.webkit_line_clamp,
             ) = (webkit_box, vertical, count);
             assert_eq!(s.line_clamp(), None);
-            s.apply_line_clamp_display();
-            assert_eq!(s.display, Display::Inline);
+            s.apply_webkit_box_display();
+            assert_eq!(s.display, if webkit_box.is_none() { Display::Inline } else { Display::Flex });
         }
     }
 

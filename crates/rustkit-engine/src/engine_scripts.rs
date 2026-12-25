@@ -563,6 +563,7 @@ impl Engine {
         .await;
         let parked = script_net::take_parked_deliveries();
         let handed = script_net::take_handed_requests();
+        let handed_sockets = script_net::take_handed_sockets();
         if let Some(view) = self.views.get_mut(&id) {
             for delivery in parked {
                 view.live_requests
@@ -570,6 +571,7 @@ impl Engine {
             }
             // The timer horizon's requests still out (LOAD-WAITS-ON-TIMER-BEACONS).
             view.live_requests.extend(handed);
+            view.web_sockets.extend(handed_sockets);
         }
         if let Some(view) = self.views.get_mut(&id) {
             log.append(&mut view.script_log);
@@ -1436,6 +1438,18 @@ impl Engine {
                     return;
                 }
                 self.refresh_layout_for_script(id, bindings);
+            }
+            // The page's own scripts have run, and may have put the focus somewhere.
+            if let Some(turn) = (index == 1).then(|| self.autofocus_turn(id)).flatten() {
+                let record = run(bindings, "event:focus".to_string(), 0, &|_| {
+                    bindings.host_turn(&turn, &[]).map(|_| ()).map_err(strip)
+                });
+                if record.outcome != ScriptOutcome::Ran {
+                    inspector_glue::log_script(log, &inspector, record);
+                }
+                if poisoned.get() {
+                    return;
+                }
             }
             info!(%source, "Running page lifecycle step");
             load_phase(source);

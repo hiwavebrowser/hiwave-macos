@@ -4392,6 +4392,13 @@
             }
         }
 
+        // A Back, Forward or Reload ends the search, as in Chrome 148.
+        function endFind() {
+            if (!findModalOpen) return;
+            closeFindModal(true);
+            performFind('reset');
+        }
+
         // Click outside modal to close
         if (findModal) {
             findModal.addEventListener('click', (e) => {
@@ -4621,7 +4628,7 @@
                 case 'duplicate': {
                     const tab = currentTabs.find((t) => String(t.id) === String(normalizedTabId));
                     if (tab && tab.url) {
-                        sendIpc('create_tab', { url: tab.url });
+                        sendIpc('duplicate_tab', { id: String(tab.id) });
                     }
                     break;
                 }
@@ -5610,8 +5617,8 @@
             }
         }
 
-        function formatDownloadStatus(status) {
-            switch (status) {
+        function formatDownloadStatus(download) {
+            switch (download.status) {
                 case 'completed':
                     return 'Completed';
                 case 'failed':
@@ -5619,7 +5626,8 @@
                 case 'cancelled':
                     return 'Cancelled';
                 default:
-                    return 'In progress';
+                    return typeof download.progress === 'number'
+                        ? Math.floor(download.progress * 100) + '%' : 'In progress';
             }
         }
 
@@ -5628,13 +5636,17 @@
             const button = event.currentTarget;
             if (!button) return;
             const action = button.dataset.action;
-            const path = button.dataset.path;
-            if (!path) return;
-            if (action === 'show') {
-                sendIpc('show_download_in_folder', { path });
-            } else if (action === 'open') {
-                sendIpc('open_download', { path });
-            }
+            const command = { show: 'show_download_in_folder', open: 'open_download', cancel: 'cancel_download' }[action];
+            if (command) sendIpc(command, { id: Number(button.dataset.id) });
+        }
+
+        // Open and Show once the file is whole, Cancel until then; nothing for one that failed.
+        function downloadActions(download) {
+            const button = (action, label) =>
+                `<button type="button" class="download-action" data-action="${action}" data-id="${Number(download.id)}">${label}</button>`;
+            if (download.status === 'in_progress') return button('cancel', 'Cancel');
+            if (download.status !== 'completed') return '';
+            return button('show', 'Show in Finder') + button('open', 'Open');
         }
 
         function renderDownloadsList(downloads) {
@@ -5654,20 +5666,16 @@
                 .map((download) => {
                     const fileName = download.file_name || 'Download';
                     const url = download.url || '';
-                    const path = download.path || '';
-                    const safePath = escapeHtml(path);
-                    const hasPath = Boolean(path);
-                    const statusText = formatDownloadStatus(download.status);
+                    const statusText = formatDownloadStatus(download);
                     return `
                         <div class="download-item">
-                            <div class="download-item-main">
+                            <div class="download-item-main" title="${escapeHtml(download.error || '')}">
                                 <span class="download-name">${escapeHtml(fileName)}</span>
                                 <span class="download-status">${statusText}</span>
                             </div>
                             <div class="download-url-line">${escapeHtml(url)}</div>
                             <div class="download-actions">
-                                <button class="download-action" data-action="show" data-path="${safePath}" ${hasPath ? '' : 'disabled'}>Show in folder</button>
-                                <button class="download-action" data-action="open" data-path="${safePath}" ${hasPath ? '' : 'disabled'}>Open file</button>
+                                ${downloadActions(download)}
                             </div>
                         </div>
                     `;
@@ -6284,7 +6292,10 @@
                 const shown = (url && !url.startsWith('hiwave://')) ? url : '';
                 urlBarPageUrl = shown;
                 if (document.activeElement === input && urlInputEdited) return;
-                if (input.value !== shown) input.value = shown;
+                if (input.value === shown) return;
+                input.value = shown;
+                // Nothing typed: the new URL is selected, as Chrome 148's is.
+                if (document.activeElement === input) input.select();
             },
 
             // Update active tab title
@@ -6773,6 +6784,19 @@
             if (typeof window.__hiwaveFlushState === 'function') window.__hiwaveFlushState();
             if (pageLoading) sendIpc('stop');
         }
+        // After Back or Forward: an address bar with the focus keeps it, with
+        // the page's URL selected in it (Chrome 148); otherwise the page has
+        // the keyboard.
+        function keepAddressBarOrFocusPage(moves) {
+            if (document.activeElement !== urlInput) return sendIpc('focus_page', { moves });
+            urlInputEdited = false;
+            urlInput.value = urlBarPageUrl;
+            urlInput.select();
+        }
+        // A press on these buttons takes the focus from nothing (Chrome 148).
+        ['backBtn', 'forwardBtn', 'refreshBtn'].forEach((id) => {
+            document.getElementById(id).addEventListener('mousedown', (e) => e.preventDefault());
+        });
         urlInput.addEventListener('input', () => { urlInputEdited = true; });
         urlInput.addEventListener('blur', () => { urlInputEdited = false; });
         urlInput.addEventListener('keydown', (e) => {
@@ -7258,16 +7282,29 @@
                 rightDownloadsList.innerHTML = '<div class="right-panel-empty">No downloads yet</div>';
                 return;
             }
-            rightDownloadsList.innerHTML = currentDownloads.slice(0, 10).map(dl => {
+            const shown = currentDownloads.slice(0, 10);
+            const metaText = (dl) => formatDownloadStatus(dl) + (dl.error ? ': ' + dl.error : '');
+            // Progress alone changes the text in place: a rebuilt Cancel button loses the click on it.
+            const key = JSON.stringify(shown.map(dl => [dl.id, dl.status]));
+            const metas = rightDownloadsList.querySelectorAll('.right-panel-item-meta');
+            if (rightDownloadsList.dataset.key === key && metas.length === shown.length) {
+                shown.forEach((dl, i) => { metas[i].textContent = metaText(dl); });
+                return;
+            }
+            rightDownloadsList.dataset.key = key;
+            rightDownloadsList.innerHTML = shown.map(dl => {
                 const fileName = dl.file_name || dl.filename || 'Download';
-                const statusText = dl.status === 'completed' ? 'Complete' : (dl.status || 'Pending');
                 return `
-                    <div class="right-panel-item" title="${escapeHtml(dl.path || dl.url || '')}">
+                    <div class="right-panel-item" title="${escapeHtml(dl.error || dl.path || dl.url || '')}">
                         <div class="right-panel-item-title">${escapeHtml(fileName)}</div>
-                        <div class="right-panel-item-meta">${escapeHtml(statusText)}</div>
+                        <div class="right-panel-item-meta">${escapeHtml(metaText(dl))}</div>
+                        <div class="download-actions">${downloadActions(dl)}</div>
                     </div>
                 `;
             }).join('');
+            rightDownloadsList.querySelectorAll('.download-action').forEach((btn) => {
+                btn.addEventListener('click', handleDownloadAction);
+            });
         }
 
         function renderRightHistoryList() {
@@ -7423,7 +7460,7 @@
                 if (tabActionsPanelTabId) {
                     const tab = currentTabs.find(t => String(t.id) === String(tabActionsPanelTabId));
                     if (tab && tab.url) {
-                        sendIpc('create_tab', { url: tab.url });
+                        sendIpc('duplicate_tab', { id: String(tab.id) });
                     }
                     hideTabActionsPanel();
                 }

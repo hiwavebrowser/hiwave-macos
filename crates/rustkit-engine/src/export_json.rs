@@ -31,14 +31,7 @@ impl Engine {
         };
         let layout_json = layout_box_to_json_under(layout, None, &svg_shapes);
 
-        // Get viewport size from compositor
-        let (width, height) = if let Some(presenter) = self.presenter.as_ref() {
-            presenter.surface_size(view.viewhost_id).unwrap_or((0, 0))
-        } else if let Some(bounds) = view.headless_bounds {
-            (bounds.width, bounds.height)
-        } else {
-            (0, 0)
-        };
+        let (width, height) = self.report_viewport(view);
 
         let wrapper = layout_export_wrapper(layout_json, width, height);
 
@@ -190,7 +183,7 @@ impl Engine {
                     "y": y,
                     "color": color(c),
                     "font_size": font_size,
-                    "font_family": font_family,
+                    "font_family": rustkit_css::font_options::FontOptions::strip(font_family),
                     "font_weight": font_weight,
                     "font_style": font_style,
                     // The ADVANCE CONTRACT, made visible. `advances: null`
@@ -424,11 +417,7 @@ impl Engine {
             })
             .collect();
 
-        let (width, height) = self
-            .presenter
-            .as_ref()
-            .and_then(|presenter| presenter.surface_size(view.viewhost_id).ok())
-            .unwrap_or((0, 0));
+        let (width, height) = self.report_viewport(view);
 
         let wrapper = serde_json::json!({
             "version": 1,
