@@ -278,6 +278,8 @@ classes! {
     Promise,
     /// Slot 0 is what it will dispose of, as `disposable.rs` in sg-builtins describes, `undefined` once it is disposed.
     DisposableStack,
+    /// As `DisposableStack`.
+    AsyncDisposableStack,
 }
 
 impl Class {

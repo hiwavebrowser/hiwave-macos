@@ -64,8 +64,8 @@ mod kept {
     pub const DATE: usize = LIBRARY + 16;
     #[allow(dead_code)]
     pub const GLOBAL: usize = LIBRARY + 18;
-    #[allow(dead_code)]
-    pub const JSON: usize = LIBRARY + 20;
+    /// `JSON` needed none of its two, and `LIBRARY + 21` is free.
+    pub const ASYNC_DISPOSABLE_STACK_PROTO: usize = LIBRARY + 20;
     pub const MAP: usize = LIBRARY + 22;
     #[allow(dead_code)]
     pub const NUMBER: usize = LIBRARY + 24;

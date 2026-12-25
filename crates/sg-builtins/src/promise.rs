@@ -271,6 +271,28 @@ fn catch_finally<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
     finally_then(cx, &args, thrower::<S>)
 }
 
+/// A pending promise of the realm's own `Promise`, for a function of the library that settles it with [`end`].
+pub(crate) fn pending<'s, S: Store>(cx: &'s Scope<'_, S>) -> Out<'s> {
+    new_promise(cx)
+}
+
+/// Settles what [`pending`] made.
+pub(crate) fn end<S: Store>(cx: &Scope<'_, S>, promise: Local, end: Result<Local, Local>) -> Result<(), Halt> {
+    match end {
+        Ok(value) => resolve(cx, promise, value),
+        Err(reason) => reject(cx, promise, reason),
+    }
+}
+
+/// `Await` for a function of the library: one of the two functions is called once `value` is settled.
+pub(crate) fn when<S: Store>(cx: &Scope<'_, S>, value: Local, fulfilled: Local, rejected: Local) -> Result<(), Halt> {
+    let scope = cx.child();
+    let promise = promise_resolve(&scope, scope.at(CONSTRUCTOR), value)?;
+    // Nobody sees what the two return, but the job has a promise to settle with it.
+    let settles = new_promise(&scope)?;
+    then(&scope, promise, Reaction::Handlers { fulfilled, rejected, settles, by: None })
+}
+
 /// `Await`: a promise of the realm's own `Promise` is waited for as it is, whatever its `then` is; any other value
 /// through a new one.
 fn wait<S: Store>(cx: &Scope<'_, S>, value: Local, suspended: Local) -> Result<(), Halt> {
