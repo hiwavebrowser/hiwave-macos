@@ -1,7 +1,7 @@
 //! The short ways against the long ones, and that long work can be stopped.
 use super::parse::read;
 use super::plain::{plain, Left, Reading};
-use super::stringify::write;
+use super::stringify::{quote, write};
 use super::*;
 use sg_vm::model::Model;
 use sg_vm::{Args, Class, Kind, Vm};
@@ -144,13 +144,13 @@ fn parsed<const FAST: bool, S: Store>(cx: &Scope<'_, S>, text: &[u16]) -> String
 
 fn written<const FAST: bool, S: Store>(cx: &Scope<'_, S>, value: Local) -> String {
     let each = cx.child();
-    outcome(&each, write::<FAST, S>(&each, value, each.undefined(), each.undefined()))
+    outcome(&each, write::<FAST, S>(&each, value, each.undefined(), each.undefined(), MAX_LENGTH))
 }
 
 /// Whether the pass over plain data goes through to the end.
 fn is_plain<S: Store>(cx: &Scope<'_, S>, value: Local) -> bool {
     let to_json = cx.key("toJSON").unwrap();
-    match plain(&Reading::new(cx), cx.peek(value), to_json) {
+    match plain(&Reading::new(cx), cx.peek(value), to_json, MAX_LENGTH) {
         Ok(_) => true,
         Err(left) => {
             assert_eq!(left, Left::NotPlain);
@@ -329,6 +329,41 @@ fn both_ways_end_at_the_same_depth() {
 }
 
 #[test]
+fn both_ways_end_at_the_longest_text() {
+    let (vm, _word) = realm(0);
+    let cx = vm.scope();
+    let one = cx.int(1);
+    let text = |of: &str, n: usize| cx.string(&of.repeat(n)).unwrap();
+    let keyed = cx.object().unwrap();
+    cx.define(keyed, cx.to_key(text("k", 90)).unwrap(), one, Attrs::DATA).unwrap();
+    // Each with the length of its text. The last unit is a quote, a bracket after another, a number.
+    let values = [
+        (text("a", 90), 92),
+        (text("\u{1}", 90), 542),
+        (cx.array_of(&[text("a", 90)]).unwrap(), 94),
+        (cx.array_of(&[text("a", 90), text("\n", 90)]).unwrap(), 277),
+        (nested(&cx, 50, one), 101),
+        (keyed, 96),
+        (cx.array_of(&[one; 60]).unwrap(), 121),
+        (one, 1),
+    ];
+    for (value, length) in values {
+        for (limit, throws) in [(length + 1, false), (length, false), (length - 1, true), (length / 2, true)] {
+            let each = cx.child();
+            let fast = outcome(&each, write::<true, _>(&each, value, each.undefined(), each.undefined(), limit));
+            assert_eq!(fast.starts_with("throws \"Invalid string length\""), throws, "{length} units, {limit} allowed: {fast}");
+            assert_eq!(fast, outcome(&each, write::<false, _>(&each, value, each.undefined(), each.undefined(), limit)));
+        }
+    }
+    // One long string ends soon after the limit, not at its own end.
+    for unit in [1, 97] {
+        let mut out = Vec::new();
+        quote(&mut out, &vec![unit; 100 * CHUNK], CHUNK, |_| Ok(())).unwrap();
+        assert!((CHUNK + 1..3 * CHUNK).contains(&out.len()), "{} units", out.len());
+    }
+}
+
+#[test]
 fn long_work_can_be_stopped() {
     let (vm, word) = realm(0);
     let cx = vm.scope();
@@ -366,10 +401,10 @@ fn long_work_can_be_stopped() {
     }
     for value in long.into_iter().chain([sparse, hidden]) {
         let each = cx.child();
-        assert_eq!(write::<true, _>(&each, value, each.undefined(), each.undefined()).err(), Some(Halt::Interrupted));
-        assert_eq!(write::<false, _>(&each, value, each.undefined(), each.undefined()).err(), Some(Halt::Interrupted));
+        assert_eq!(write::<true, _>(&each, value, each.undefined(), each.undefined(), MAX_LENGTH).err(), Some(Halt::Interrupted));
+        assert_eq!(write::<false, _>(&each, value, each.undefined(), each.undefined(), MAX_LENGTH).err(), Some(Halt::Interrupted));
     }
     // An indent is most of this text.
     let each = cx.child();
-    assert_eq!(write::<true, _>(&each, deep, each.undefined(), each.int(10)).err(), Some(Halt::Interrupted));
+    assert_eq!(write::<true, _>(&each, deep, each.undefined(), each.int(10), MAX_LENGTH).err(), Some(Halt::Interrupted));
 }

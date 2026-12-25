@@ -7,21 +7,22 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 pub(super) fn stringify<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    write::<true, S>(cx, args.get(0), args.get(1), args.get(2))
+    write::<true, S>(cx, args.get(0), args.get(1), args.get(2), MAX_LENGTH)
 }
 
 pub(super) fn is_raw_json<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Ok(cx.boolean(is_object_of(cx, args.get(0), Class::RawJson)))
 }
 
-/// `JSON.stringify`. `FAST` is how it is always called; without it the general way is taken at once.
-pub(super) fn write<'s, const FAST: bool, S: Store>(cx: &'s Scope<'_, S>, value: Local, replacer: Local, space: Local) -> Out<'s> {
+/// `JSON.stringify`. `FAST` is how it is always called; without it the general way is taken at once. A text longer than
+/// `limit` is an error; only a test gives another limit than [`MAX_LENGTH`].
+pub(super) fn write<'s, const FAST: bool, S: Store>(cx: &'s Scope<'_, S>, value: Local, replacer: Local, space: Local, limit: usize) -> Out<'s> {
     let call = cx.is_callable(replacer);
     let list = if !call && cx.is_array(replacer) { Some(property_list(cx, replacer)?) } else { None };
     let gap = gap(cx, space)?;
     let to_json = cx.key("toJSON")?;
     if FAST && !call && list.is_none() && gap.is_none() {
-        match plain(&Reading::new(cx), cx.peek(value), to_json) {
+        match plain(&Reading::new(cx), cx.peek(value), to_json, limit) {
             Ok(Some(text)) => return cx.string_units(&text),
             Ok(None) => return Ok(cx.undefined()),
             Err(Left::Halted(halt)) => return Err(halt),
@@ -32,7 +33,7 @@ pub(super) fn write<'s, const FAST: bool, S: Store>(cx: &'s Scope<'_, S>, value:
     cx.define(holder, names::EMPTY, value, Attrs::DATA)?;
     let replacer = call.then_some(replacer);
     let (register, open, raw) = (register(cx)?, cx.array()?, cx.key(RAW_JSON)?);
-    let writer = Writer { cx, holder, value: register, open, replacer, list, gap, to_json, raw, levels: Vec::new(), out: Vec::new() };
+    let writer = Writer { cx, holder, value: register, open, replacer, list, gap, to_json, raw, limit, levels: Vec::new(), out: Vec::new() };
     match writer.write()? {
         Some(text) => cx.string_units(&text),
         None => Ok(cx.undefined()),
@@ -84,11 +85,12 @@ fn gap<S: Store>(outer: &Scope<'_, S>, space: Local) -> Result<Option<Vec<u16>>,
 }
 
 /// Writes `units` as a JSON string. A surrogate without its other half is written as an escape. `charge` takes the
-/// cost of what was passed over.
-pub(super) fn quote(out: &mut Vec<u16>, units: &[u16], charge: impl Fn(u32) -> Result<(), Halt>) -> Result<(), Halt> {
+/// cost of what was passed over. Once `out` is longer than `limit` the rest is left out: the caller looks at the length
+/// before it uses the text.
+pub(super) fn quote(out: &mut Vec<u16>, units: &[u16], limit: usize, charge: impl Fn(u32) -> Result<(), Halt>) -> Result<(), Halt> {
     out.push(u16::from(b'"'));
     let mut at = 0;
-    while at < units.len() {
+    while at < units.len() && out.len() <= limit {
         let part = &units[at..units.len().min(at + CHUNK)];
         let run = part.iter().position(|u| *u < 32 || *u == 34 || *u == 92 || (0xD800..0xE000).contains(u)).unwrap_or(part.len());
         out.extend_from_slice(&part[..run]);
@@ -146,13 +148,13 @@ pub(super) fn write_int(out: &mut Vec<u16>, i: i32) {
 }
 
 /// Writes a property's name.
-pub(super) fn write_key<S: Store>(out: &mut Vec<u16>, store: &S, key: Key, charge: impl Fn(u32) -> Result<(), Halt>) -> Result<(), Halt> {
+pub(super) fn write_key<S: Store>(out: &mut Vec<u16>, store: &S, key: Key, limit: usize, charge: impl Fn(u32) -> Result<(), Halt>) -> Result<(), Halt> {
     match key {
         Key::Index(i) => {
             push(out, &format!("\"{i}\""));
             Ok(())
         }
-        Key::Name(atom) => store.with_string(store.atom(atom), |units| quote(out, units, charge)),
+        Key::Name(atom) => store.with_string(store.atom(atom), |units| quote(out, units, limit, charge)),
         Key::Symbol(_) | Key::Private(_) => Err(Halt::Unsupported("a key that is not a string")),
     }
 }
@@ -171,6 +173,7 @@ struct Writer<'a, 'v, S: Store> {
     gap: Option<Vec<u16>>,
     to_json: Key,
     raw: Key,
+    limit: usize,
     /// The containers under way, and whether anything was written into each.
     levels: Vec<(Level, bool)>,
     out: Vec<u16>,
@@ -182,7 +185,7 @@ impl<S: Store> Writer<'_, '_, S> {
             return Ok(None);
         }
         while let Some((level, wrote)) = self.levels.last_mut() {
-            if self.out.len() > MAX_LENGTH {
+            if self.out.len() > self.limit {
                 return Err(self.cx.range_error("Invalid string length"));
             }
             if let Some(key) = level.next(self.cx)? {
@@ -202,7 +205,7 @@ impl<S: Store> Writer<'_, '_, S> {
             let each = self.cx.child();
             self.cx.assign(self.holder, each.get(self.open, Key::Index(self.levels.len() as u32))?);
         }
-        if self.out.len() > MAX_LENGTH {
+        if self.out.len() > self.limit {
             return Err(self.cx.range_error("Invalid string length"));
         }
         Ok(Some(self.out))
@@ -227,7 +230,7 @@ impl<S: Store> Writer<'_, '_, S> {
         }
         self.line();
         if !array {
-            write_key(&mut self.out, self.cx.store(), key, |n| self.cx.charge(n))?;
+            write_key(&mut self.out, self.cx.store(), key, self.limit, |n| self.cx.charge(n))?;
             push(&mut self.out, if self.gap.is_none() { ":" } else { ": " });
         }
         // An indent is written again on every line.
@@ -282,7 +285,7 @@ impl<S: Store> Writer<'_, '_, S> {
             }
             Kind::String => {
                 let store = self.cx.store();
-                store.with_string(each.peek(value), |units| quote(&mut self.out, units, |n| self.cx.charge(n)))?;
+                store.with_string(each.peek(value), |units| quote(&mut self.out, units, self.limit, |n| self.cx.charge(n)))?;
             }
             Kind::Bool => push(&mut self.out, if each.to_boolean(value) { "true" } else { "false" }),
             Kind::Null => push(&mut self.out, "null"),

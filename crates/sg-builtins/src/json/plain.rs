@@ -1,6 +1,6 @@
 //! `JSON.stringify`'s pass over plain data.
 use super::stringify::{write_int, write_number};
-use super::{push, MAX_LENGTH, STRINGIFY_DEPTH};
+use super::{push, STRINGIFY_DEPTH};
 use sg_vm::{intrinsic, Class, Halt, Key, Kind, Store, Word};
 use std::collections::HashSet;
 use std::ops::Range;
@@ -59,12 +59,12 @@ mod reading {
             self.cx.store().slot(object, 0)
         }
 
-        pub fn write_string(&self, out: &mut Vec<u16>, string: S::V) -> Result<(), Halt> {
-            self.cx.store().with_string(string, |units| quote(out, units, |n| self.charge(n)))
+        pub fn write_string(&self, out: &mut Vec<u16>, string: S::V, limit: usize) -> Result<(), Halt> {
+            self.cx.store().with_string(string, |units| quote(out, units, limit, |n| self.charge(n)))
         }
 
-        pub fn write_key(&self, out: &mut Vec<u16>, key: Key) -> Result<(), Halt> {
-            write_key(out, self.cx.store(), key, |n| self.charge(n))
+        pub fn write_key(&self, out: &mut Vec<u16>, key: Key, limit: usize) -> Result<(), Halt> {
+            write_key(out, self.cx.store(), key, limit, |n| self.charge(n))
         }
     }
 }
@@ -96,6 +96,7 @@ struct Under<V> {
 struct Pass<'r, 'a, 'v, S: Store> {
     read: &'r Reading<'a, 'v, S>,
     to_json: Key,
+    limit: usize,
     under: Vec<Under<S::V>>,
     keys: Vec<Key>,
     out: Vec<u16>,
@@ -114,8 +115,8 @@ struct Pass<'r, 'a, 'v, S: Store> {
 /// and whoever called starts again from the beginning: nothing was done that a program could notice.
 ///
 /// Its values are held without roots, so nothing in it may allocate in the heap. [`Reading`] is all it is given.
-pub(super) fn plain<S: Store>(read: &Reading<'_, '_, S>, root: S::V, to_json: Key) -> Result<Option<Vec<u16>>, Left> {
-    let mut pass = Pass { read, to_json, under: Vec::new(), keys: Vec::new(), out: Vec::new(), clean: None, look: 64, deepest: 0, limited: false };
+pub(super) fn plain<S: Store>(read: &Reading<'_, '_, S>, root: S::V, to_json: Key, limit: usize) -> Result<Option<Vec<u16>>, Left> {
+    let mut pass = Pass { read, to_json, limit, under: Vec::new(), keys: Vec::new(), out: Vec::new(), clean: None, look: 64, deepest: 0, limited: false };
     if !pass.property(None, root)? {
         return Ok(None);
     }
@@ -158,9 +159,13 @@ pub(super) fn plain<S: Store>(read: &Reading<'_, '_, S>, root: S::V, to_json: Ke
             pass.property(Some(key), own.value)?;
         }
         // Past the limit the general way gives the error, or whatever comes before it. Past the longest string too.
-        if pass.limited && pass.deepest > STRINGIFY_DEPTH || pass.out.len() > MAX_LENGTH {
+        if pass.limited && pass.deepest > STRINGIFY_DEPTH || pass.out.len() > limit {
             return Err(Left::NotPlain);
         }
+    }
+    // The loop does not look after a closing bracket, nor at a value that is no container.
+    if pass.out.len() > limit {
+        return Err(Left::NotPlain);
     }
     Ok(Some(pass.out))
 }
@@ -200,7 +205,7 @@ impl<S: Store> Pass<'_, '_, '_, S> {
             }
         }
         if let Some(key) = key {
-            self.read.write_key(&mut self.out, key)?;
+            self.read.write_key(&mut self.out, key, self.limit)?;
             self.out.push(u16::from(b':'));
         }
         Ok(())
@@ -220,7 +225,7 @@ impl<S: Store> Pass<'_, '_, '_, S> {
 
     fn primitive(&mut self, value: S::V) -> Result<(), Halt> {
         if value.kind() == Kind::String {
-            return self.read.write_string(&mut self.out, value);
+            return self.read.write_string(&mut self.out, value, self.limit);
         }
         if let Some(i) = value.as_int32() {
             write_int(&mut self.out, i);
