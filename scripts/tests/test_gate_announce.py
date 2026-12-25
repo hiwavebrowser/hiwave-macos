@@ -48,8 +48,10 @@ class Ctx:
 class FakeRun:
     """Answers git ls-remote / push and null broadcast; records the calls."""
 
-    def __init__(self, remote=None, push_rc=0, post_rc=0):
+    def __init__(self, remote=None, push_rc=0, post_rc=0, after_push_remote=None):
         self.remote, self.push_rc, self.post_rc, self.calls = remote, push_rc, post_rc, []
+        # When set, a successful push leaves ls-remote at this sha (not the candidate).
+        self.after_push_remote = after_push_remote
 
     def __call__(self, argv, **kw):
         self.calls.append(argv)
@@ -58,7 +60,8 @@ class FakeRun:
             return subprocess.CompletedProcess(argv, 0, out, "")
         if argv[:1] == ["git"] and "push" in argv:
             if not self.push_rc:
-                self.remote = argv[-1].split(":")[0]
+                pushed = argv[-1].split(":")[0]
+                self.remote = self.after_push_remote if self.after_push_remote is not None else pushed
             return subprocess.CompletedProcess(argv, self.push_rc, "", "rejected" if self.push_rc else "")
         if argv[:1] == ["null"]:
             return subprocess.CompletedProcess(argv, self.post_rc, "", "")
@@ -120,6 +123,15 @@ class Announce(unittest.TestCase):
         ctx = Ctx(batch())
         self.assertFalse(announce.announce(ctx, SHA, TREE))
         self.assertTrue(any("no `null` CLI" in n for n in ctx.notes), ctx.notes)
+
+    def test_an_ls_remote_mismatch_after_a_successful_push_posts_no_request(self):
+        # Push returns 0, but the follow-up ls-remote names another sha: note, no force, no request.
+        announce.RUN = fake = FakeRun(after_push_remote=OTHER)
+        ctx = Ctx(batch())
+        self.assertFalse(announce.announce(ctx, SHA, TREE))
+        self.assertTrue(any("push" in c for c in fake.calls))
+        self.assertFalse(any(c[0] == "null" for c in fake.calls))
+        self.assertTrue(any("after the push origin refs/heads/batch/156 is" in n for n in ctx.notes), ctx.notes)
 
 
 if __name__ == "__main__":

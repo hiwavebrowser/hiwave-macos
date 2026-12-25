@@ -170,10 +170,25 @@ pub fn js_bytecode_ops() -> Option<u64> {
     rustkit_js::bytecode_ops()
 }
 
+/// CAPTURE-SCRIPT-BUDGET: units charged for one execution = JS work Δ + laid elements × rate.
+pub(crate) fn script_work_units_for_execution(
+    js_work_delta: u64,
+    laid_elements: u64,
+    layout_units_per_element: u64,
+) -> u64 {
+    js_work_delta.saturating_add(laid_elements.saturating_mul(layout_units_per_element))
+}
+
+/// CAPTURE-SCRIPT-BUDGET: microseconds charged for `units` at `unit_ns` nanoseconds each.
+pub(crate) fn script_work_charge_us(units: u64, unit_ns: u64) -> u64 {
+    units.saturating_mul(unit_ns) / 1000
+}
+
 /// CAPTURE-SCRIPT-BUDGET: the load budget just installed is charged in units of JavaScript work, as
 /// `config` asks (`EngineConfig::script_budget_unit_ns`); without it it stays wall-clock time. With
 /// the watchdog on as well, the watchdog stops an execution at its real-time stop, and the units
 /// decide whether the next one starts (REPLAY-INTERRUPT-DEFAULT).
+/// `pub(crate)` so the portable charge-install pins can call it.
 pub(crate) fn charge_load_script_js_in_work(config: &EngineConfig) {
     let Some(unit_ns) = config.script_budget_unit_ns.filter(|ns| *ns > 0) else { return };
     SCRIPT_JS.with(|js| {
@@ -181,6 +196,18 @@ pub(crate) fn charge_load_script_js_in_work(config: &EngineConfig) {
         js.wall_limit_us.set(config.script_budget_wall_backstop_ms.saturating_mul(1000).max(1));
         js.layout_units.set(config.script_budget_layout_units_per_element);
     });
+}
+
+/// Units per forced-layout element installed for the current script budget (0 when wall-clock).
+#[cfg(test)]
+pub(crate) fn script_js_layout_units_for_test() -> u64 {
+    SCRIPT_JS.with(|js| js.layout_units.get())
+}
+
+/// Nanoseconds per work unit installed for the current script budget (0 when wall-clock).
+#[cfg(test)]
+pub(crate) fn script_js_unit_ns_for_test() -> u64 {
+    SCRIPT_JS.with(|js| js.unit_ns.get())
 }
 
 impl Drop for ScriptJsInstall {
@@ -304,11 +331,13 @@ pub(crate) fn with_script_js<R>(bindings: &DomBindings, body: impl FnOnce() -> R
                 // The layouts the execution forced count with its JavaScript, by the elements
                 // they laid out.
                 let laid = forced_layout_elements().wrapping_sub(elements_before);
-                let units = rustkit_js::work_units()
-                    .wrapping_sub(units_before)
-                    .saturating_add(laid.saturating_mul(js.layout_units.get()));
+                let units = script_work_units_for_execution(
+                    rustkit_js::work_units().wrapping_sub(units_before),
+                    laid,
+                    js.layout_units.get(),
+                );
                 js.wall_spent_us.set(js.wall_spent_us.get().saturating_add(elapsed_us));
-                let charge = units.saturating_mul(unit_ns) / 1000;
+                let charge = script_work_charge_us(units, unit_ns);
                 // FLIGHT-RECORDER: what this execution was charged, and the budget after it.
                 let after = js.spent_us.get().saturating_add(charge).min(js.limit_us.get());
                 rustkit_flight::fr_event!(WorkCharged, units, after);

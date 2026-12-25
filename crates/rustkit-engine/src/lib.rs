@@ -160,6 +160,9 @@ mod root_restyle;
 #[cfg(test)]
 #[path = "tests/restyle_invalidation_tests.rs"]
 mod restyle_invalidation_tests;
+#[cfg(test)]
+#[path = "restyle_last_needed_unit_tests.rs"]
+mod restyle_last_needed_unit_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/incremental_layout_tests.rs"]
 mod incremental_layout_tests;
@@ -388,6 +391,9 @@ mod frame_release_tests;
 #[cfg(test)]
 #[path = "tests/frames_sync_blank_tests.rs"]
 mod frames_sync_blank_tests;
+#[cfg(test)]
+#[path = "spare_wanted_tests.rs"]
+mod spare_wanted_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/frame_round_tests.rs"]
 mod frame_round_tests;
@@ -593,6 +599,9 @@ mod inline_out_of_flow_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/logical_size_tests.rs"]
 mod logical_size_tests;
+#[cfg(test)]
+#[path = "logical_size_apply_tests.rs"]
+mod logical_size_apply_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/window_event_path_tests.rs"]
 mod window_event_path_tests;
@@ -1339,6 +1348,7 @@ pub use script_budget::{
     SCRIPT_LAYOUT_UNITS_PER_ELEMENT, forced_layout_elements, js_bytecode_ops, js_work_units,
 };
 mod engine_live;
+pub(crate) use engine_live::spare_is_wanted;
 mod engine_anim_frame;
 mod engine_scripts;
 mod engine_script_flush;
@@ -1459,6 +1469,9 @@ mod navigation_release_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/script_budget_tests.rs"]
 mod script_budget_tests;
+#[cfg(test)]
+#[path = "script_budget_charge_unit_tests.rs"]
+mod script_budget_charge_unit_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/button_fit_content_tests.rs"]
 mod button_fit_content_tests;
@@ -1552,6 +1565,9 @@ mod hover_restyle_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/svg_paint_state_tests.rs"]
 mod svg_paint_state_tests;
+#[cfg(test)]
+#[path = "svg_paint_rules_keep_tests.rs"]
+mod svg_paint_rules_keep_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/focus_pseudo_tests.rs"]
 mod focus_pseudo_tests;
