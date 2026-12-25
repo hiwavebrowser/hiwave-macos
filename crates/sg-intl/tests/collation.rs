@@ -1,6 +1,6 @@
 //! The order of texts against Chrome for Testing 148.0.7778.216. The recorded files have one hash for each block of
-//! characters and for each 500 pairs of random texts; the programs that made them are in
-//! chrome148/record.js.
+//! characters, for each 500 pairs of random texts and for each 50 pairs with runs of marks; the programs that made them
+//! are in chrome148/record.js.
 use sg_intl::compare;
 use std::cmp::Ordering;
 
@@ -136,6 +136,67 @@ fn random_texts_are_in_chromes_order() {
     }
     assert_eq!(lines, 200);
     assert!(bad.is_empty(), "{} of {lines} lines differ: {bad:?}", bad.len());
+}
+
+/// Characters that combine with the one before them, in many scripts, and letters to put them on.
+const COMBINING: [(u32, u32); 9] = [
+    MARKS,
+    (0x591, 0x5BD),
+    (0x64B, 0x65F),
+    (0xE38, 0xE3A),
+    (0xE48, 0xE4B),
+    (0xF71, 0xF84),
+    (0x20D0, 0x20F0),
+    (0x3099, 0x309A),
+    (0x1D165, 0x1D169),
+];
+const STARTERS: [u32; 7] = [0x61, 0xE9, 0x5D0, 0x628, 0xE01, 0xF40, 0x304B];
+
+#[test]
+fn runs_of_marks_are_in_chromes_order() {
+    let mut random = Random(1);
+    let mut bad = Vec::new();
+    let mut lines = 0;
+    for want in include_str!("chrome148/marks.txt").lines() {
+        let mut hash = Hash::new();
+        for _ in 0..50 {
+            let (set, other) = (COMBINING[random.next(9) as usize], COMBINING[random.next(9) as usize]);
+            let mut a = vec![STARTERS[random.next(7) as usize]];
+            for _ in 0..1 + random.next(255) {
+                let set = if random.next(4) != 0 { set } else { other };
+                a.push(random.one(set));
+            }
+            let mut b = a.clone();
+            let at = 1 + random.next(a.len() as u32 - 1) as usize;
+            match random.next(4) {
+                0 => b[at] = random.one(set),
+                1 => b.insert(at, random.one(other)),
+                2 => b.swap(at, 1 + random.next(a.len() as u32 - 1) as usize),
+                _ => {}
+            }
+            a.push(0x78);
+            b.push(if random.next(2) != 0 { 0x78 } else { 0x58 });
+            hash.put((order(&units(&a), &units(&b)) as i32 + 1) as u32);
+        }
+        lines += 1;
+        if format!("{:x}", hash.0) != want {
+            bad.push(lines);
+        }
+    }
+    assert_eq!(lines, 40);
+    assert!(bad.is_empty(), "{} of {lines} lines differ: {bad:?}", bad.len());
+}
+
+#[test]
+fn a_run_of_marks_has_a_limit() {
+    for mark in ['\u{301}', '\u{5B0}', '\u{F73}', '\u{F75}', '\u{F81}', '\u{1D165}'] {
+        let run = |marks: usize| units(&[vec![0x61], vec![u32::from(mark); marks], vec![0x62]].concat());
+        // Two runs with a letter between them are two.
+        let two = [run(256), run(256)].concat();
+        assert_eq!(compare("en", &two, &[0x61]), Some(Ordering::Greater), "{mark:?}");
+        assert_eq!(compare("en", &run(257), &[0x61]), None, "{mark:?}");
+        assert_eq!(compare("en", &[0x61], &run(257)), None, "{mark:?}");
+    }
 }
 
 #[test]

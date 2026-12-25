@@ -9,4 +9,5 @@ license = "AGPL-3.0-or-later"
 [dependencies]
 boa_icu_provider = "~0.22.0"
 icu_collator = { version = "~2.3.1", default-features = false, features = ["serde"] }
+icu_normalizer = { version = "~2.3.0", default-features = false, features = ["serde"] }
 sg-vm = { path = "../sg-vm" }

@@ -6421,6 +6421,7 @@ version = "0.1.0"
 dependencies = [
  "boa_icu_provider",
  "icu_collator",
+ "icu_normalizer",
  "sg-vm",
 ]
 
