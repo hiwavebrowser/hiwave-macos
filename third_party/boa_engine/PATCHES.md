@@ -38,6 +38,7 @@ on a stale index or a `## Patch` section here.
 - [date-local-offset](patches/date-local-offset.md): local dates near a daylight-saving change (`date-local-offset`)
 - [date-parse-formats](patches/date-parse-formats.md): `Date.parse` reads the formats browsers read (`date-parse-formats`)
 - [disposable-stack](patches/disposable-stack.md): `DisposableStack`, `AsyncDisposableStack` and `SuppressedError` (`disposable-stack`)
+- [early-errors](patches/early-errors.md): early errors, and what stands beside them (`early-errors`)
 - [error-detail](patches/error-detail.md): code blocks carry their script's error-detail flag (`error-detail`)
 - [error-stack-getter-this](patches/error-stack-getter-this.md): Error.prototype.stack getter throws on a non-object this (`error-stack-getter-this`)
 - [escaped-class-modifiers](patches/escaped-class-modifiers.md): escaped class-element modifiers are names (`escaped-class-modifiers`)

@@ -1770,7 +1770,7 @@ where
     }
 }
 
-/// Returns `true` if the given node contains a `CoverInitializedName`.
+/// Returns `true` if the given node contains a `CoverInitializedName` or a literal with two `__proto__: value`.
 #[must_use]
 pub fn contains_invalid_object_literal<N>(node: &N) -> bool
 where
@@ -1786,6 +1786,10 @@ where
             &mut self,
             node: &'ast crate::expression::literal::ObjectLiteral,
         ) -> ControlFlow<Self::BreakTy> {
+            // HIWAVE PATCH (early-errors)
+            if node.has_duplicate_proto() {
+                return ControlFlow::Break(());
+            }
             for pd in node.properties() {
                 if let PropertyDefinition::CoverInitializedName(..) = pd {
                     return ControlFlow::Break(());
