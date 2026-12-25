@@ -22,6 +22,9 @@ var b=new ArrayBuffer(8,{maxByteLength:8}),w=new Uint16Array(b,4,2);b.resize(6);
 var b=new ArrayBuffer(4,{maxByteLength:8}),w=new Uint8Array(b);w[0]=1;w[3]=4;T(()=>w.at(N('n',()=>{b.resize(2);return 3})));T(()=>w.at(N('n',()=>{b.resize(8);w[7]=9;return -1})));T(()=>w.at(N('n',()=>{b.resize(1);return -8})));T(()=>w.at(N('n',()=>{b.transfer();return 0})));T(()=>w.at(0));
 T(()=>ArrayBuffer.isView(u));T(()=>ArrayBuffer.isView(TA.prototype));T(()=>u.toString===Array.prototype.toString);
 K.forEach(k=>{T(()=>new k(2));T(()=>Object.prototype.toString.call(new k(1)));T(()=>Map.prototype.get.call(new k(1)));T(()=>Map.prototype.get.call(Object.setPrototypeOf(new k(1),null)));T(()=>Object.getPrototypeOf(k)===TA&&Object.getPrototypeOf(k.prototype)===TA.prototype&&k.prototype.constructor===k)})"#,
+    r#"var rb=()=>new ArrayBuffer(8,{maxByteLength:16}),W={fixed:()=>new Int32Array(2),track:()=>new Int32Array(rb()),part:()=>new Int32Array(rb(),0,1),shrunk:()=>{var b=rb(),a=new Int32Array(b,4);b.resize(0);return a},det:()=>{var b=rb(),a=new Int32Array(b);b.transfer();return a},detf:()=>{var a=new Int32Array(1);a.buffer.transfer();return a}},g=a=>Map.prototype.get.call(a);
+for(let w in W){print(w);T(()=>g(W[w]()));T(()=>Object.prototype.toString.call(W[w]()));T(()=>g(Object.setPrototypeOf(W[w](),null)));T(()=>{var a=W[w]();a.constructor=function Q(){};return g(a)});T(()=>{var a=W[w]();a[Symbol.toStringTag]='own';return g(a)});T(()=>{var a=W[w]();a.toString=Object.prototype.toString;return g(a)});T(()=>Object.defineProperty(W[w](),0,{get(){}}));T(()=>{'use strict';Object.freeze(W[w]())});T(()=>{'use strict';Object.seal(W[w]())})}
+T(()=>g(rb()));class F extends Int32Array{};T(()=>g(new F(rb())));T(()=>g(new F(2)))"#,
 ];
 
 /// The constructors: from a length, a buffer, another array, an iterable and an array-like, what they refuse and in which order.
