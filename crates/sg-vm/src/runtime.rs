@@ -1042,7 +1042,9 @@ impl<S: Store> Vm<S> {
             a.set(self.to_primitive(a, Hint::Number)?);
         }
         if b.get().is_object() {
-            b.set(self.to_primitive(b, Hint::Number)?);
+            // As in Chrome: right of a BigInt an object becomes a number or a BigInt, so a text it gives is read as a
+            // number (`2n > ['1.5']`). A text that stands there itself is read as a BigInt.
+            b.set(if a.get().kind() == Kind::BigInt { self.numeric(b.get())? } else { self.to_primitive(b, Hint::Number)? });
         }
         if a.get().kind() == Kind::String && b.get().kind() == Kind::String {
             return Ok(self.store.with_string(a.get(), |x| {
