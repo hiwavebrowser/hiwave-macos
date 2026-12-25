@@ -1,0 +1,61 @@
+==== sg-case effac33fb3dde1e1
+RangeError: Maximum call stack size exceeded
+RangeError: Maximum call stack size exceeded
+RangeError: Maximum call stack size exceeded
+# ok
+==== sg-case 4d19606a4364384b
+ReferenceError: nope is not defined
+ReferenceError: nope2 is not defined
+ReferenceError: nope3 is not defined
+ReferenceError: nope4 is not defined
+ReferenceError: nope5 is not defined
+ReferenceError: nope6 is not defined
+# ok
+==== sg-case 1cb09710e063555d
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+# ok
+==== sg-case 2669316bfac42bb0
+ReferenceError: Cannot access 'x' before initialization
+ReferenceError: Cannot access 'y' before initialization
+ReferenceError: Cannot access 'C' before initialization
+ReferenceError: Cannot access 'z' before initialization
+ReferenceError: Cannot access 'w' before initialization
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+# ok
+==== sg-case c22410100b300b91
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+# ok
+==== sg-case af91166a86da7d44
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert object to primitive value
+# ok
+==== sg-case 845d867f3fe37269
+TypeError: Right-hand side of 'instanceof' is not an object
+TypeError: Right-hand side of 'instanceof' is not an object
+TypeError: Right-hand side of 'instanceof' is not callable
+TypeError: Right-hand side of 'instanceof' is not an object
+# ok
+==== sg-case b8e7f9f6f6df8734
+ReferenceError: Super constructor may only be called once
+TypeError: Derived constructors may only return object or undefined
+TypeError: Derived constructors may only return object or undefined
+# ok
