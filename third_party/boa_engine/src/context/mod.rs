@@ -135,6 +135,9 @@ pub struct Context {
     /// compiles its own clone. Keyed by the full source text.
     pub(crate) shared_scripts: rustc_hash::FxHashMap<Box<str>, (boa_ast::Script, boa_ast::SourceText)>,
 
+    /// HIWAVE PATCH (regex-memory): what a match of a regular expression works in, for the next one.
+    pub(crate) regexp_memory: Cell<regress::Memory>,
+
     data: HostDefined<dyn Any>,
 }
 
@@ -1382,6 +1385,7 @@ impl ContextBuilder {
             root_shape,
             parser_identifier: 0,
             shared_scripts: rustc_hash::FxHashMap::default(),
+            regexp_memory: Cell::default(),
             can_block: self.can_block,
             data: HostDefined::default(),
         };

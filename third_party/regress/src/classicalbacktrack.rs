@@ -113,6 +113,11 @@ impl Memory {
         }
     }
 
+    /// The limit of the next match.
+    pub fn set_limit(&mut self, limit: usize) {
+        self.limit = limit;
+    }
+
     /// The bytes it holds now.
     pub fn held(&self) -> usize {
         self.bts.capacity() * core::mem::size_of::<BacktrackInsn<IndexPosition<'static>>>()
@@ -722,6 +727,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                     *ip = Self::loop_fields(self.re, id).0 + 1;
                     *pos = data.entry;
                     // Need to restore the position should we backtrack out of the loop (#131).
+                    // This is the state before the turn too, so nothing else is needed to undo it.
                     *bt = BacktrackInsn::SetLoopData {
                         id,
                         data: LoopData {
@@ -729,7 +735,6 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                             ..data
                         },
                     };
-                    self.push_backtrack(BacktrackInsn::SetLoopData { id, data });
                     *self.s.loops.mat(id as usize) = LoopData {
                         iters: data.iters.wrapping_add(1),
                         entry: *pos,

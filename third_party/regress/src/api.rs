@@ -599,11 +599,10 @@ impl Regex {
         text: Text<'_>,
         start: usize,
         sticky: bool,
-        limit: usize,
+        memory: &mut Memory,
         poll: &dyn Fn() -> bool,
     ) -> Result<Option<Match>, Stopped> {
-        let mut memory = Memory::with_limit(limit);
-        let range = self.find_in(text, start, sticky, &mut memory, poll)?;
+        let range = self.find_in(text, start, sticky, memory, poll)?;
         Ok(range.map(|range| Match {
             range,
             captures: memory.captures().collect(),

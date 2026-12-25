@@ -1731,15 +1731,18 @@ impl RegExp {
         code_points: bool,
         context: &Context,
     ) -> JsResult<Option<regress::Match>> {
-        let stop = std::cell::RefCell::new(None);
+        let stop = RefCell::new(None);
         let poll = || {
             crate::vm::stats::count_regexp_poll();
             *stop.borrow_mut() = context.check_interrupt_uncounted().err();
             stop.borrow().is_some()
         };
         let text = if code_points { Text::CodePoints(units) } else { Text::Units(units) };
-        let limit = context.runtime_limits().regexp_memory();
-        match matcher.find_polled(text, start, sticky, limit, &poll) {
+        let mut memory = context.regexp_memory.take();
+        memory.set_limit(context.runtime_limits().regexp_memory());
+        let found = matcher.find_polled(text, start, sticky, &mut memory, &poll);
+        context.regexp_memory.set(memory);
+        match found {
             Ok(found) => Ok(found),
             Err(Stopped::Interrupted) => Err(stop.take().expect("the poll that ended the match kept its error")),
             // HIWAVE PATCH (regex-memory): as Chrome 148.

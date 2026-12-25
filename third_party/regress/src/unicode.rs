@@ -318,8 +318,8 @@ pub(crate) fn unfold_uppercase_char(c: u32) -> Vec<u32> {
             continue;
         }
         for cp in tr.transformed_from().codepoints() {
-            let tcp = tr.apply(cp);
-            if tcp == fcp {
+            // HIWAVE PATCH (regex-case)
+            if uppercase(cp) == fcp {
                 res.push(cp);
             }
         }
@@ -344,6 +344,19 @@ pub(crate) fn expand_code_point(c: u32, icase: bool, unicode: bool) -> Vec<u32> 
 /// HIWAVE PATCH (regex-case): as `add_icase_code_points` for a regex without `u` or `v`: adds every character with
 /// the upper case of one in `input`.
 fn add_uppercase_code_points(input: CodePointSet) -> CodePointSet {
+    // No other character has the upper case of an ASCII one.
+    if input.intervals().last().is_none_or(|iv| iv.last < 128) {
+        let mut result = input.clone();
+        for iv in input.intervals() {
+            for (first, last) in [('A', 'Z'), ('a', 'z')] {
+                let (first, last) = (iv.first.max(first.into()), iv.last.min(last.into()));
+                if first <= last {
+                    result.add(Interval { first: first ^ 0x20, last: last ^ 0x20 });
+                }
+            }
+        }
+        return result;
+    }
     let mut uppers = input.clone();
     for iv in input.intervals() {
         let overlaps = TO_UPPERCASE.equal_range_by(|tr| {

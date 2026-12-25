@@ -65,7 +65,7 @@ is one entry (`ExitGreedyLoop`); loop turns are counted in 32 bits (`src/types.r
 `Memory` is what a match works in, reused by the next; above 1 MiB it is given back. A match that needs more than its
 limit ends with `Err(Stopped::OutOfMemory)`, which Boa throws as Chrome 148 does (`RangeError: Maximum call stack size
 exceeded`). A lookaround uses a part of the same stack. `src/api.rs`: `Regex::find_in` with a `Memory` and
-`Regex::find_polled` with a limit; `find_at_utf16` and `find_at_ucs2`, which nothing uses now, are gone.
+`Regex::find_polled`, which returns the match as one value; `find_at_utf16` and `find_at_ucs2`, which nothing uses now, are gone.
 
 **Tests.** `crates/rustkit-js/tests/regex_memory.rs`, with small limits.
 
