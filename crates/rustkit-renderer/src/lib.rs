@@ -6461,7 +6461,7 @@ impl Renderer {
             match self.glyph_cache.get_or_rasterize_run_glyph(
                 &self.queue,
                 &key_for(glyph.glyph_id, *phase),
-                run.font_size,
+                run.shaped_size,
             ) {
                 Some(entry) => entries.push(entry),
                 // Its place stays empty; the run is drawn.
@@ -11422,6 +11422,49 @@ mod shaped_run_paint_tests {
             for (ch, drawn) in text.chars().zip(from_run) {
                 let drawn = drawn.expect("the run's face is held");
                 assert_eq!(Some(drawn), old.rasterize_char(ch, 0.0), "{ch:?} at {size}px");
+            }
+        }
+    }
+
+    /// On a Retina display a run is drawn at twice the size it was shaped at, still from its own face.
+    /// Nothing else is shaped at these sizes.
+    #[test]
+    fn a_scaled_run_is_drawn_from_the_run_face_with_no_family_lookup() {
+        use crate::scroll_cost_tests::{draw, gpu, renderer};
+        let Some(gpu) = gpu() else {
+            eprintln!("SKIP: no GPU adapter");
+            return;
+        };
+        for (family, italic, size) in [(GEORGIA_LIST, false, 17.3f32), ("-apple-system, sans-serif", true, 14.3)] {
+            let mut style = ComputedStyle::new();
+            style.font_family = family.to_string();
+            style.font_size = Length::Px(size);
+            if italic {
+                style.font_style = rustkit_css::FontStyle::Italic;
+            }
+            let run = rustkit_layout::shape_line_run("Lang", &style, size, 0.0).expect("run");
+            let list = [DisplayCommand::Text {
+                text: "Lang".to_string(),
+                x: 10.0,
+                y: 10.0,
+                color: Color::BLACK,
+                font_size: size,
+                font_family: family.to_string(),
+                font_weight: 400,
+                font_style: italic as u8,
+                advances: None,
+                ascent: None,
+                run: Some(Arc::new(run)),
+                faces: None,
+                undilated: false,
+            }];
+            for scale in [1.0, 2.0, 1.5] {
+                let mut r = renderer(&gpu);
+                r.set_scale(scale);
+                let before = rustkit_text::macos::css_list_resolutions();
+                let px = draw(&gpu, &mut r, &list, (0.0, 0.0));
+                assert_eq!(rustkit_text::macos::css_list_resolutions(), before, "{family} at {scale}x");
+                assert!(px.chunks_exact(4).any(|p| p[0] < 100), "{family} at {scale}x has ink");
             }
         }
     }
