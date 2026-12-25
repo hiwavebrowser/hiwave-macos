@@ -172,6 +172,27 @@ fn against_recorded_at(list: &str, file: &str, programs: Vec<String>, agree: fn(
     assert!(bad.is_empty(), "{list}: {} differ; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
 }
 
+/// What a program of the library's lists starts with: `q` gives a value as text, `w` a property's attributes, `a` its
+/// value and attributes, and `t` prints what a function answers or throws.
+const SHOW: &str = "function q(v, d) { d = d || 0; if (typeof v === 'string') return \"'\" + v + \"'\"; if (typeof v === 'symbol') return v.toString(); \
+     if (typeof v === 'function') return 'fn ' + v.name; if (v === 0 && 1 / v < 0) return '-0'; if (v === null || typeof v !== 'object') return '' + v; \
+     if (d > 3) return '...'; var s, i, k, p; \
+     if (Array.isArray(v)) { s = '['; for (i = 0; i < v.length; i++) s += (i ? ', ' : '') + (i in v ? q(v[i], d + 1) : '-'); return s + ']'; } \
+     if (Error.isError(v)) return v.name + '(' + v.message + ')'; \
+     k = Object.getOwnPropertyNames(v).concat(Object.getOwnPropertySymbols(v)); s = Object.getPrototypeOf(v) === null ? 'null{' : '{'; for (i = 0; i < k.length; \
+     i++) { p = Object.getOwnPropertyDescriptor(v, k[i]); \
+     s += (i ? ', ' : '') + (typeof k[i] === 'symbol' ? k[i].toString() : k[i]) + ': ' + ('value' in p ? q(p.value, d + 1) : 'accessor'); } return s + '}'; } \
+     function w(o, k) { var p = Object.getOwnPropertyDescriptor(o, k); \
+     return p ? (p.writable ? 'w' : '-') + (p.enumerable ? 'e' : '-') + (p.configurable ? 'c' : '-') : 'none'; } \
+     function a(o, k) { var p = Object.getOwnPropertyDescriptor(o, k); \
+     return p ? ('value' in p ? q(p.value) : 'get ' + q(p.get) + ' set ' + q(p.set)) + ' ' + w(o, k) : 'none'; } \
+     function t(f) { try { print(q(f())); } catch (e) { print(Error.isError(e) ? e.name + ': ' + e.message : 'thrown ' + q(e)); } }\n";
+
+/// Each of `programs` after [`SHOW`].
+fn showing(programs: &[&str]) -> Vec<String> {
+    programs.iter().map(|p| format!("{SHOW}{p}")).collect()
+}
+
 /// Each of `programs` must stop as unsupported, with the heap moving never and at every allocation: an answer is a
 /// failure, whatever it says. The fork must run the program, or it is not a fair example of what is missing.
 fn must_stop(programs: &'static [&'static str]) {
