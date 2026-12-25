@@ -154,6 +154,8 @@ impl layout_ctx::LayoutCtx {
     /// Cost (LAT4b): the map is kept per document while the DOM mutation
     /// generation, the `<link>` sheets and the viewport are unchanged, so a
     /// relayout that changed none of them (a hover restyle) reads no rule.
+    /// The maps of the last two element states are kept, so a hover works
+    /// out one map: a pointer restyle builds with the old and the new state.
     /// After a DOM change the paint rules are taken as they were while the
     /// sheets are the same `Rc`s (`svg_paint_rules`), and when no paint rule
     /// reads siblings, children or document state, an element whose chain
@@ -198,7 +200,7 @@ impl layout_ctx::LayoutCtx {
             *self.svg_paint_styles.borrow_mut() = map;
             return;
         }
-        // HOVER-FULL-REBUILD: the map last kept for this document under
+        // HOVER-FULL-REBUILD: the map last used for this document under
         // the same DOM, sheets and viewport but another element state.
         let previous = self.svg_prepass.borrow().paint_under_other_state(document.root(), &key);
         let previous = previous.as_ref().map(|(was, map)| (was, &**map));
