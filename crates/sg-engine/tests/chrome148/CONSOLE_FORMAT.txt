@@ -56,33 +56,33 @@ log undefined | a.tag
 log undefined | 
 log undefined | 
 # ok
-==== sg-case a543fb5f9373a83f
+==== sg-case bd9a5c0ca3ba8f39
 log TypeError: number 5 is not a function | 
 log TypeError: number 5 is not a function | 
-log TypeError: '5' returned for property 'Symbol(Symbol.toPrimitive)' of object 'function () {}' is not a function | 
+log TypeError: number 5 is not a function | 
+log TypeError: '5' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
 log TypeError: '5' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
 log TypeError: number 5 is not a function | 
-log TypeError: number 5 is not a function | 
 log undefined | a.tag
 log TypeError: string "x" is not a function | 
 log TypeError: string "x" is not a function | 
-log TypeError: 'x' returned for property 'Symbol(Symbol.toPrimitive)' of object 'function () {}' is not a function | 
+log TypeError: string "x" is not a function | 
+log TypeError: 'x' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
 log TypeError: 'x' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
 log TypeError: string "x" is not a function | 
-log TypeError: string "x" is not a function | 
 log undefined | a.tag
 log TypeError: object is not a function | 
 log TypeError: object is not a function | 
-log TypeError: '#<Object>' returned for property 'Symbol(Symbol.toPrimitive)' of object 'function () {}' is not a function | 
+log TypeError: object is not a function | 
+log TypeError: '#<Object>' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
 log TypeError: '#<Object>' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
 log TypeError: object is not a function | 
-log TypeError: object is not a function | 
 log undefined | a.tag
 log TypeError: boolean true is not a function | 
 log TypeError: boolean true is not a function | 
-log TypeError: 'true' returned for property 'Symbol(Symbol.toPrimitive)' of object 'function () {}' is not a function | 
-log TypeError: 'true' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
 log TypeError: boolean true is not a function | 
+log TypeError: 'true' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
+log TypeError: 'true' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
 log TypeError: boolean true is not a function | 
 log undefined | a.tag
 log TypeError: Cannot convert object to primitive value | 

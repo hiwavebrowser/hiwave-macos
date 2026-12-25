@@ -331,7 +331,7 @@ fn format<'s, S: Store>(cx: &'s Scope<'_, S>, state: Local, values: &mut [Local<
                 } else {
                     let parse = cx.slot(state, if letter == b'f' { PARSE_FLOAT } else { PARSE_INT })?;
                     // The source of a function is no number, whatever it is.
-                    let text = text_of(cx, state, value, true)?;
+                    let text = text_of(cx, state, value, letter != b'f')?;
                     cx.call(parse, cx.undefined(), &[text.unwrap_or(cx.undefined())])?
                 };
             }
@@ -507,7 +507,7 @@ fn text_of<'s, S: Store>(cx: &'s Scope<'_, S>, state: Local, value: Local<'s>, n
     let convert = cx.get(value, Key::TO_PRIMITIVE)?;
     if !cx.is_nullish(convert) {
         if !cx.is_callable(convert) {
-            // `named`: the error of `%d` says whose method it was, the others' only what it is.
+            // `named`: the error of `%d` and `%i` says whose method it was, any other only what it is.
             let wrong = if named { wrong_method(cx, convert, Key::TO_PRIMITIVE, value) } else { wrong_value(cx, convert, " is not a function") };
             return Err(wrong);
         }
