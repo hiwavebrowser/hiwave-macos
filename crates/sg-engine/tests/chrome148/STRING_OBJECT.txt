@@ -1,0 +1,161 @@
+==== sg-case 971871e61675b5ad
+'' 'undefined' 'null' 'true' '0' '0' '1e+21' '0.1' 'NaN' 'a' '1,2,3' '[object Object]' 'Symbol()' 'Symbol()' 'Symbol(d)' 'Symbol(Symbol.iterator)' '' 'w' '5'
+string string
+# ok
+==== sg-case 3425adcacb45a1e4
+object 3 a c undefined abc true false false [object String] true true true abc string abc
+0 9 4 2 3
+TypeError TypeError
+# ok
+==== sg-case fae30997a612d844
+length name prototype fromCharCode fromCodePoint raw
+length constructor anchor at big blink bold charAt charCodeAt codePointAt concat endsWith fontcolor fontsize fixed includes indexOf isWellFormed italics lastIndexOf link localeCompare match matchAll normalize padEnd padStart repeat replace replaceAll search slice small split strike sub substr substring sup startsWith toString toWellFormed trim trimStart trimLeft trimEnd trimRight toLocaleLowerCase toLocaleUpperCase toLowerCase toUpperCase valueOf
+Symbol(Symbol.iterator)
+0 0 0
+# ok
+==== sg-case 5ca5a1ec2704f8fb
+fromCharCode 1 fromCharCode true false true false TypeError
+fromCodePoint 1 fromCodePoint true false true false TypeError
+raw 1 raw true false true false TypeError
+length 1 false false true
+name 'String' false false true
+prototype object false false false
+true true false true function true
+true true false true
+# ok
+==== sg-case 50f8f915f78d91df
+true true trimStart trimEnd false TypeError TypeError
+# ok
+==== sg-case a585fc37806a07ac
+object 0 true [object String] true '' '' 'x'
+0 false false false
+0 false
+e a one b one undefined 1 true undefined
+# ok
+==== sg-case 3fc478c41c69798d
+0 1 3 5 length z a 01 4294967295 -1
+0 1 3 5 z a 01 4294967295 -1
+0 1 3 5 z a 01 4294967295 -1
+a b three five 1 2 3 4 5
+0,a 1,b 3,three 5,five z,1 a,2 01,3 4294967295,4 -1,5
+2 five undefined
+two 2 0 1 2 3 5 length z a 01 4294967295 -1
+# ok
+==== sg-case f06086e3fb141c4f
+0 'a' false true false
+1 'b' false true false
+2 undefined
+length 2 false false false
+0 'a' false true false
+00 undefined
+-1 undefined
+1.0 undefined
+1.5 undefined
+y false true false 0 1 2 length 0 1 2 length
+# ok
+==== sg-case 1af5e14f8f523717
+a 2 false false true true
+TypeError TypeError TypeError TypeError TypeError 'c' true undefined
+# ok
+==== sg-case 03077b19c253d59b
+TypeError TypeError TypeError TypeError TypeError TypeError true
+ab 2 undefined false true
+# ok
+==== sg-case b575e838ff9d8ca2
+''a'0,1,length' TypeError ''a'0,1,length' ''a'0,1,length' TypeError ''a'0,1,length' TypeError ''a'0,1,length' TypeError ''a'0,1,length' TypeError TypeError
+'20,1,length' TypeError TypeError '20,1,length' '20,1,length' TypeError TypeError TypeError
+''c'0,1,2,length' ''g'0,1,2,length' ''c'0,1,2,length' TypeError ''x'0,1,length,01' ''x'0,1,length,-1'
+# ok
+==== sg-case 66de813277edc348
+true true false true false false true true true false true false true true true false true false true TypeError
+# ok
+==== sg-case db9a0d63b7c9b093
+false false true
+true true TypeError TypeError
+true c true true true false ab
+2 false true false
+# ok
+==== sg-case bb75fdca9c482b55
+3 b true false TypeError TypeError [object Object]
+b Y 3 7
+TypeError TypeError
+own
+0 1
+# ok
+==== sg-case 8091e375f58efca7
+b b undefined undefined undefined undefined 3 c undefined undefined undefined '<55357>' '<56832>' 3 0 undefined
+'<233>' '<26085>' 2
+# ok
+==== sg-case 7e902d36dc41138c
+abc ts ts true 3 ts abc
+vo ts true ts!
+default string string NaN
+12 24 11 121 true -12
+# ok
+==== sg-case 28fdb7b37ca64f8c
+TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+'p' 'w' ''
+kept 4 k TypeError [object String]
+[object Mine]
+# ok
+==== sg-case 4797db701428d2d9
+sub! 3 2 u true true [object String] string string false 0 1 2 length b A true 9
+1 9 0
+# ok
+==== sg-case 8d08fa43199d02bf
+true
+bound string b 5 true 0 bound String
+string 5 p TypeError 'vo' TypeError '7' threw mine TypeError
+# ok
+==== sg-case 81fc4a65ef2919c2
+a-b-c b+c a0 b1 c2 2 ac 2 object true true c cba
+TypeError TypeError TypeError object TypeError TypeError TypeError TypeError TypeError
+TypeError 9 i h 0,1
+# ok
+==== sg-case dadc6307c852a875
+'' 'Hi' '<0>' 'A' '<65535>' 'A' 'B' '<0>' 'C' 'D' '<0>' '<0>' '<0>' '<0>' '<0>' '<1>' 'E' 'F' '<65535>' '<0>' '<55357><56832>' '<56832>' '<255><256>' 'TypeError'
+# ok
+==== sg-case 909396c47f9f2c05
+a.v b.v c.v
+threw stop a.v
+1000 z{|}~ !"#$%&'()*+,-. 81
+1000 19968 z{|}~ !"#$
+1000 256 33
+# ok
+==== sg-case 0f1168cd7ddb3712
+'' 'A<55357><56832>b' '<0>' '<0>' '<56319><57343>' '<65535>' '<55296><56320>' '<55296>' '<55357><56832>' 'C' 'D' '<0>' '<0>' '<0>' 'E' '<1000>'
+RangeError RangeError RangeError RangeError RangeError RangeError RangeError RangeError RangeError RangeError RangeError RangeError TypeError
+RangeError a.v b.v
+# ok
+==== sg-case 1b600831b0100284
+'a1b2c' 'a1bc' 'abc' 'x-y+z' '' 'only' '' '' 'p0q' 'undefined0undefined' '' '' 'p|q' '\nundefined<10>' 'anullb' 'undefined[object Object]null' '<55357><56832>'
+TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+# ok
+==== sg-case 29879b0671059762
+a1b2c raw length length.v 0 r0.s s0.s 1 r1.s s1.s 2 r2.s
+x1y 1 raw
+# ok
+==== sg-case c048bd8c7101a227
+object string true false true 1 b
+string string object
+mine true undefined
+# ok
+==== sg-case 72878142e5db2583
+true false true true false true true true true true true false false true true true true false
+10 52 52 3 0 12 NaN 31 1000 b c true false string aundefinednulltrue1.5
+# ok
+==== sg-case 51d69053bf659c3a
+function
+# ok
+==== sg-case 8806f6e5ece5fbd3
+false
+# ok
+==== sg-case 4d4299f1ce854485
+s
+# ok
+==== sg-case eb94c2e9b5fa76c1
+threw
+# ok
+==== sg-case 3892188ec12f4f3e
+kept going
+# ok

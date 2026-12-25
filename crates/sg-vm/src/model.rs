@@ -143,6 +143,8 @@ pub struct Model {
     pending: Cell<Value>,
     heap: RefCell<Heap>,
     stress: u32,
+    /// How many closures of `with_string` are running: none may allocate, though here it would do no harm.
+    lent: Cell<u32>,
 }
 
 impl Model {
@@ -154,6 +156,7 @@ impl Model {
             pending: Cell::new(Value::undefined()),
             heap: RefCell::new(Heap { limit: 1 << 16, ..Heap::default() }),
             stress,
+            lent: Cell::new(0),
         };
         for (i, text) in names::TEXTS.iter().enumerate() {
             let atom = model.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
@@ -237,6 +240,7 @@ impl Model {
 
     /// Makes room, collecting if it is time to. `make` runs after that, so it reads its cells' new values.
     fn alloc(&self, tag: u64, make: impl FnOnce(&Heap) -> Object) -> Result<Value, OutOfMemory> {
+        debug_assert_eq!(self.lent.get(), 0, "an allocation while a string is lent");
         let due = {
             let mut heap = self.heap.borrow_mut();
             heap.allocations += 1;
@@ -408,7 +412,10 @@ impl Store for Model {
             Object::String(units) => units.clone(),
             _ => panic!("not a string"),
         };
-        f(&units)
+        self.lent.set(self.lent.get() + 1);
+        let result = f(&units);
+        self.lent.set(self.lent.get() - 1);
+        result
     }
 
     fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
