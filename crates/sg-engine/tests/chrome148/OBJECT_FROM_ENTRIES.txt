@@ -1,0 +1,87 @@
+==== sg-case ff644d15436f7915
+{0: 'z', a: 3, b: 2, Symbol(s): 's'}
+{}
+{x: 1, y: [2]}
+1 wec true
+{k: 'v', undefined: undefined, only: undefined, x: 1}
+{0: 2, ts: 1, 1.5: 3, null: 4}
+__proto__ true
+{q: 1}
+{k: 'v'}
+# ok
+==== sg-case bbb0842b880bfaf4
+TypeError: undefined is not iterable
+TypeError: undefined is not iterable
+TypeError: undefined is not iterable
+TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: boolean true is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: number -1.5 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: symbol is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: function is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: Iterator value 1 is not an entry object
+TypeError: Iterator value null is not an entry object
+TypeError: Iterator value ab is not an entry object
+TypeError: Iterator value undefined is not an entry object
+TypeError: Iterator value Symbol(z) is not an entry object
+TypeError: Iterator value 5 is not an entry object
+# ok
+==== sg-case 42bbc541a1d4d631
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: Result of the Symbol.iterator method is not an object
+TypeError: Result of the Symbol.iterator method is not an object
+TypeError: undefined is not a function
+TypeError: number 5 is not a function
+TypeError: object is not a function
+TypeError: Iterator result 5 is not an object
+TypeError: Iterator result null is not an object
+{}
+no
+thrown 'n'
+# ok
+==== sg-case a2dd7e3d7021ddb7
+{a: 1}
+closed
+TypeError: Iterator value 5 is not an entry object
+closed
+thrown 'key'
+closed
+thrown 'value'
+closed
+thrown 'text'
+TypeError: Iterator value 5 is not an entry object
+TypeError: Iterator value 5 is not an entry object
+TypeError: Iterator value 5 is not an entry object
+TypeError: Iterator value 5 is not an entry object
+# ok
+==== sg-case 76070d01a6cdebc5
+{a: 'a', b: 'b'}
+0a,1a,texta,0b,1b,textb
+{a: 'got', b: 2, late: 3}
+patched
+{p: 1}
+next
+next
+{p: 1}
+TypeError: Iterator value undefined is not an entry object
+# ok
+==== sg-case bd6baa54b4d2eed4
+1
+{11: 'y', 22: 'x', bb: 1, aa: 2}
+200 200 199 k5
+# ok
+==== sg-case 7a0138a33758df40
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver #<Object>
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver undefined
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver 5
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver s
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Array]
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver Symbol(x)
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver Error: m
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver #<Object>
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver function keys() { [native code] }
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver #<Object>
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object String]
+# ok
