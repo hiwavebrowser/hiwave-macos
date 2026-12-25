@@ -272,6 +272,12 @@ classes! {
     IteratorHelper,
     /// What `Iterator.from` puts around an iterator from elsewhere: slot 0 is that, and 1 its `next`.
     WrappedIterator,
+    /// These four are described in `weak.rs` of sg-builtins. One slot each: a map with the entries, a set with them, the
+    /// target, and a set.
+    WeakMap,
+    WeakSet,
+    WeakRef,
+    FinalizationRegistry,
 }
 
 impl Class {

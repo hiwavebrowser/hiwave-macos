@@ -58,7 +58,7 @@ pub mod intrinsic {
     /// For the built-in library: its own objects that are not reachable from a global.
     pub const LIBRARY: usize = 22;
     /// Where the first frame starts.
-    pub const FLOOR: usize = 64;
+    pub const FLOOR: usize = 96;
 }
 
 /// Why a run ended early.

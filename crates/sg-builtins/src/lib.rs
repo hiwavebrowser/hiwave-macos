@@ -32,6 +32,7 @@ mod set;
 mod sort;
 mod string;
 mod symbol;
+mod weak;
 
 use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
@@ -81,6 +82,8 @@ mod kept {
     /// `Error.prototype.toString` as the realm made it, whatever the property holds later.
     pub const ERROR_TO_STRING: usize = LIBRARY + 38;
     pub const AGGREGATE_ERROR_PROTO: usize = LIBRARY + 39;
+    /// The prototypes of `WeakMap`, `WeakSet`, `WeakRef` and `FinalizationRegistry`.
+    pub const WEAK: usize = LIBRARY + 46;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
@@ -130,6 +133,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     regexp::install(&cx)?;
     set::install(&cx)?;
     string::install(&cx)?;
+    weak::install(&cx)?;
     // The realm made `print` before any of these; a shell adds it after them.
     cx.move_last(global, names::PRINT)
 }

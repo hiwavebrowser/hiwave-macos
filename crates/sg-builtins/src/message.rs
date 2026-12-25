@@ -183,6 +183,8 @@ fn class_name(class: Class) -> &'static str {
         Class::Date => "Date",
         Class::Map => "Map",
         Class::Set => "Set",
+        Class::WeakMap => "WeakMap",
+        Class::WeakSet => "WeakSet",
         Class::MapIterator => "Map Iterator",
         Class::SetIterator => "Set Iterator",
         Class::ArrayIterator => "Array Iterator",
