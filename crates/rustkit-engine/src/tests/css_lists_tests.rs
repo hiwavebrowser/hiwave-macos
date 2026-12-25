@@ -100,3 +100,23 @@ fn a_marker_rule_colours_the_marker_alone() {
     let red = |c: &DisplayCommand| matches!(c, DisplayCommand::FillCircle { color, .. } if (color.r, color.g, color.b) == (1, 2, 3));
     assert_eq!(commands.iter().filter(|c| red(c)).count(), 1);
 }
+
+/// An inside marker's box is an anonymous one: built from the item, visible, in the item's colour.
+#[test]
+fn an_inside_marker_is_painted() {
+    let own = "font:16px/20px Arial;color:rgb(1, 2, 3)";
+    let mine = |color: &rustkit_css::Color| (color.r, color.g, color.b, color.a) == (1, 2, 3, 1.0);
+    let faded = |list: &[DisplayCommand]| list.iter().any(|c| matches!(c, DisplayCommand::PushOpacity(_)));
+    let disc = list(&format!("{own};list-style:disc inside"), "<li>MMM");
+    let discs = disc.iter().filter(|c| matches!(c, DisplayCommand::FillCircle { color, .. } if mine(color)));
+    assert_eq!((discs.count(), faded(&disc)), (1, false));
+    let number = list(&format!("{own};list-style:decimal inside"), "<li>MMM");
+    let texts: Vec<&str> = number
+        .iter()
+        .filter_map(|c| match c {
+            DisplayCommand::Text { text, color, .. } if mine(color) => Some(text.trim()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!((texts, faded(&number)), (vec!["1.", "MMM"], false));
+}

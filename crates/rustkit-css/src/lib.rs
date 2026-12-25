@@ -5933,7 +5933,7 @@ pub fn parse_webkit_line_clamp(value: &str) -> Option<Option<u32>> {
 /// `inline flex`, `block flow list-item`, ...), which were dropped before, so
 /// the element kept its previous display. `flow-root` lays out as a block
 /// (its new formatting context only matters for floats and margin collapse);
-/// `list-item` lays out as its outer display, with no marker. The CSS 2.1
+/// `list-item` lays out as its outer display, with a marker. The CSS 2.1
 /// table keywords (and `block table` / `inline table`) map to the table
 /// variants. `ruby` stays unsupported (`None`).
 pub fn parse_display(value: &str) -> Option<Display> {
