@@ -178,9 +178,15 @@ fn class_name(class: Class) -> &'static str {
 
 /// The value of the nearest property `key`, or `undefined` when there is none or it is an accessor.
 fn plain<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key) -> Out<'s> {
-    match nearest(cx, object, key)? {
+    let at = register(cx, object)?;
+    if nearest_in(cx, at, key)?.is_none() {
+        return Ok(cx.undefined());
+    }
+    // These two are not built, but V8 has accessors there, so the answer is known.
+    let known = matches!(key, names::CONSTRUCTOR | Key::TO_STRING_TAG) && cx.same(at, cx.at(kept::ITERATOR_PROTO));
+    match cx.own(at, key)? {
         Some((attrs, value, _)) if !attrs.accessor() => Ok(value),
-        Some((_, getter, _)) if cx.same(getter, cx.at(intrinsic::NOT_BUILT)) => Err(Halt::Unsupported("a message about a built-in that is not there yet")),
+        Some((_, getter, _)) if !known && cx.same(getter, cx.at(intrinsic::NOT_BUILT)) => Err(Halt::Unsupported("a message about a built-in that is not there yet")),
         _ => Ok(cx.undefined()),
     }
 }
