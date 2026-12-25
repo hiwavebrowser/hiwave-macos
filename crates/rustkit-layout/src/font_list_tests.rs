@@ -110,6 +110,24 @@ fn a_generic_familys_stand_ins_supply_no_single_characters() {
     assert_eq!(chain.listed_families().map(|(_, f)| f).collect::<Vec<_>>(), ["Helvetica"]);
 }
 
+/// The same names listed by the author and standing in for a generic family are two lists: neither
+/// is answered with the other's shape.
+#[test]
+fn a_shape_is_kept_apart_by_which_families_stand_in() {
+    let generic = FontFamilyChain::from_css_value("sans-serif");
+    let mut listed = generic.clone();
+    listed.stand_ins = 0;
+    let face_of_han = |chain: &FontFamilyChain| {
+        let run = TextShaper::new()
+            .shape("\u{6F22}", chain, FontWeight(400), FontStyle::Normal, FontStretch::Normal, 20.0)
+            .expect("shapes");
+        run.glyphs[0].face
+    };
+    assert_eq!(face_of_han(&generic), GlyphFace::Fallback { emoji: false });
+    assert!(matches!(face_of_han(&listed), GlyphFace::Listed(_)), "{:?}", face_of_han(&listed));
+    assert_eq!(face_of_han(&generic), GlyphFace::Fallback { emoji: false });
+}
+
 /// U+FE0F after a character asks for the emoji face though a listed family has it; U+FE0E, or no
 /// selector, does not (Chrome 148: Apple Color Emoji, 22px at 20px, for the first).
 #[test]

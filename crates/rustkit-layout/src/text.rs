@@ -1398,7 +1398,9 @@ thread_local! {
 /// weighs about 500 bytes, so this holds about 60,000 of them.
 pub(crate) const SHAPED_TEXT_MEMO_BYTES: usize = 32 << 20;
 
-type ShapedKey = (String, String, Vec<String>, u16, u8, u8, u32);
+/// The text, the chain's families (its options are the last of them), weight, style, stretch, size
+/// and the chain's `stand_ins`: these choose each character's face.
+type ShapedKey = (String, String, Vec<String>, u16, u8, u8, u32, u64);
 
 fn shaped_key(
     text: &str, chain: &FontFamilyChain, weight: FontWeight, style: FontStyle,
@@ -1407,7 +1409,7 @@ fn shaped_key(
     #[cfg(test)]
     SHAPED_KEYS.with(|c| c.set(c.get() + 1));
     (text.to_owned(), chain.primary.clone(), chain.fallbacks.clone(), weight.0,
-        style as u8, stretch as u8, size.to_bits())
+        style as u8, stretch as u8, size.to_bits(), chain.stand_ins)
 }
 
 /// One view of a shaped-text key, owned or borrowed (ALLOC-SOURCES, as TEXT-MEMO-KEY did for the
@@ -1415,17 +1417,17 @@ fn shaped_key(
 /// names finds the owned entry and builds no key. `String` and `&str`, `Vec<String>` and
 /// `&[String]`, hash alike, so `parts` hashes as the owned tuple's derived `Hash` does.
 trait ShapedKeyLike {
-    fn parts(&self) -> (&str, &str, &[String], u16, u8, u8, u32);
+    fn parts(&self) -> (&str, &str, &[String], u16, u8, u8, u32, u64);
 }
 
 impl ShapedKeyLike for ShapedKey {
-    fn parts(&self) -> (&str, &str, &[String], u16, u8, u8, u32) {
-        (&self.0, &self.1, &self.2, self.3, self.4, self.5, self.6)
+    fn parts(&self) -> (&str, &str, &[String], u16, u8, u8, u32, u64) {
+        (&self.0, &self.1, &self.2, self.3, self.4, self.5, self.6, self.7)
     }
 }
 
-impl ShapedKeyLike for (&str, &str, &[String], u16, u8, u8, u32) {
-    fn parts(&self) -> (&str, &str, &[String], u16, u8, u8, u32) {
+impl ShapedKeyLike for (&str, &str, &[String], u16, u8, u8, u32, u64) {
+    fn parts(&self) -> (&str, &str, &[String], u16, u8, u8, u32, u64) {
         *self
     }
 }
@@ -1817,6 +1819,7 @@ pub(crate) struct PassWrapKey {
     text: String,
     primary: String,
     fallbacks: Vec<String>,
+    stand_ins: u64,
     weight: u16,
     style: FontStyle,
     stretch: FontStretch,
@@ -2430,6 +2433,7 @@ impl TextShaper {
             style as u8,
             stretch as u8,
             size.to_bits(),
+            font_chain.stand_ins,
         );
         let cached = SHAPED_MEMO.with(|m| {
             let mut m = m.borrow_mut();
@@ -3934,6 +3938,7 @@ impl TextShaper {
         text.hash(&mut h);
         font_chain.primary.hash(&mut h);
         font_chain.fallbacks.hash(&mut h);
+        font_chain.stand_ins.hash(&mut h);
         weight.0.hash(&mut h);
         std::mem::discriminant(&style).hash(&mut h);
         std::mem::discriminant(&stretch).hash(&mut h);
@@ -3952,6 +3957,7 @@ impl TextShaper {
             k.text == text
                 && k.primary == font_chain.primary
                 && k.fallbacks == font_chain.fallbacks
+                && k.stand_ins == font_chain.stand_ins
                 && k.weight == weight.0
                 && k.style == style
                 && k.stretch == stretch
@@ -3991,6 +3997,7 @@ impl TextShaper {
                 text: text.to_owned(),
                 primary: font_chain.primary.clone(),
                 fallbacks: font_chain.fallbacks.clone(),
+                stand_ins: font_chain.stand_ins,
                 weight: weight.0,
                 style,
                 stretch,

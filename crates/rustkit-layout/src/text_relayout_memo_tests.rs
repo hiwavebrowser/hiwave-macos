@@ -347,7 +347,8 @@ fn a_new_web_font_set_or_another_size_is_wrapped_and_painted_again() {
     rustkit_text::webfonts::clear();
 }
 
-/// One wrap input (every field of `PassWrapKey` but the generation, which a web-font set moves).
+/// One wrap input (every field of `PassWrapKey` but the generation, which a web-font set moves, and
+/// `stand_ins`: `font_list_tests`).
 #[derive(Clone)]
 struct WrapIn {
     text: String,

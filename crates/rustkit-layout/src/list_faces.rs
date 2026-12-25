@@ -66,6 +66,7 @@ impl Key {
             && self.italic == italic
             && self.chain.primary == chain.primary
             && self.chain.fallbacks == chain.fallbacks
+            && self.chain.stand_ins == chain.stand_ins
     }
 
     fn request(&self) -> FaceRequest {
@@ -514,4 +515,3 @@ fn glyphs_in(font: &CTFont, cluster: &[char], covers: impl Fn(char) -> bool) -> 
     }
     cluster.iter().map(|&c| has(c).map(|glyph| (glyph, false))).collect()
 }
-
