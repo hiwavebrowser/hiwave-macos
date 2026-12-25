@@ -13,6 +13,7 @@ mod bigint;
 mod builtins;
 mod classes;
 mod date;
+mod destructuring;
 mod errors;
 mod for_in;
 mod functions;

@@ -19,6 +19,7 @@ use boa_ast::function::{
     ArrowFunction, ClassDeclaration, ClassElement, ClassElementName, ClassExpression, ClassFieldDefinition, FormalParameterList, FunctionBody,
     FunctionDeclaration, FunctionExpression,
 };
+use boa_ast::pattern::{ArrayPattern, ArrayPatternElement, ObjectPattern, ObjectPatternElement, Pattern};
 use boa_ast::property::{MethodDefinitionKind, PropertyName};
 use boa_ast::operations::{
     bound_names, contains, lexically_declared_names, var_declared_names, var_scoped_declarations, ContainsSymbol, VarScopedDeclaration,
@@ -32,6 +33,9 @@ use boa_parser::{Parser, Source};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod iteration;
+use iteration::Bind;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompileError {
     /// The program is not JavaScript: a `SyntaxError` with this message.
@@ -44,8 +48,6 @@ pub enum CompileError {
     /// One function needs more registers, constants or feedback slots than the format has.
     TooLarge,
 }
-
-mod iteration;
 
 type R<T = ()> = Result<T, CompileError>;
 
@@ -1449,6 +1451,11 @@ impl<'a> Body<'a, '_> {
         name_scope: Option<&Scope>,
     ) -> R {
         let split = params.has_expressions();
+        // The parser's flag is set by a parameter's own default only. A default or a computed key inside a
+        // parameter's pattern is a parameter expression as well: the parameters after it are not ready while it runs,
+        // and the body's names are not in its scope. The scopes this compiles from were made by that flag, so such an
+        // expression is taken only where it reads no name at all, which is where the two cannot differ.
+        iteration::closed_patterns(params, split)?;
         let vars = var_declared_names(body);
         let functions = last_functions(var_scoped_declarations(body))?;
         // `arguments` is the object unless the name is a parameter's, or (with no default expressions) a function's
@@ -1489,16 +1496,19 @@ impl<'a> Body<'a, '_> {
         let outer = if split { analysed.split_off(usize::from(scopes.lexical_scope().is_some()) + usize::from(scopes.parameters_scope().is_some())) } else { Vec::new() };
         let mut param_names = Vec::new();
         for (i, p) in params.as_ref().iter().enumerate() {
-            let Binding::Identifier(id) = p.variable().binding() else { return unsupported("destructuring") };
             // The frame starts with the rest of the arguments, as an array, in this parameter's register.
             self.flags.rest |= p.is_rest_param();
-            // Where a parameter has a default value, each one holds nothing until its turn comes, as a `let` does: a
-            // default, or a function made in one, that asks for a later parameter finds that out when it runs.
-            param_names.push(if split {
-                Decl { name: id.sym(), kind: Kind::Let, value: None }
-            } else {
-                Decl { name: id.sym(), kind: Kind::Var, value: Some(2 + i as u8) }
-            });
+            match p.variable().binding() {
+                // Where a parameter has a default value, each one holds nothing until its turn comes, as a `let`
+                // does: a default, or a function made in one, that asks for a later parameter finds that out when
+                // it runs.
+                Binding::Identifier(id) if split => param_names.push(Decl { name: id.sym(), kind: Kind::Let, value: None }),
+                Binding::Identifier(id) => param_names.push(Decl { name: id.sym(), kind: Kind::Var, value: Some(2 + i as u8) }),
+                // The names of a pattern are variables of their own, with nothing in them until the pattern runs.
+                Binding::Pattern(_) => {
+                    param_names.extend(bound_names(p.variable()).iter().map(|&name| Decl { name, kind: Kind::Let, value: None }));
+                }
+            }
         }
         let locals = |f: &mut Self, s: &mut Vec<Decl>| {
             s.extend(vars.iter().map(|&name| Decl { name, kind: Kind::Var, value: None }));
@@ -1534,16 +1544,32 @@ impl<'a> Body<'a, '_> {
             let Some(env) = self.chain[scope].env else { return unsupported("arguments") };
             self.asm.emit(Op::MapArgument { a, env, index: i as u8, slot });
         }
+        for (i, p) in params.as_ref().iter().enumerate().filter(|_| !split) {
+            if let Binding::Pattern(pattern) = p.variable().binding() {
+                self.pattern(pattern, 2 + i as u8, Bind::Init)?;
+            }
+        }
         if split {
             for (i, p) in params.as_ref().iter().enumerate() {
                 let r = 2 + i as u8;
+                if let Binding::Pattern(pattern) = p.variable().binding() {
+                    if let Some(init) = p.init() {
+                        let given = self.asm.label();
+                        self.asm.jump(Op::JumpNotUndefined { a: r, to: 0 }, given);
+                        self.expr_to(init, r)?;
+                        self.asm.bind(given);
+                    }
+                    self.pattern(pattern, r, Bind::Init)?;
+                    continue;
+                }
+                let name = bound_names(p.variable())[0];
                 if let Some(init) = p.init() {
                     let given = self.asm.label();
                     self.asm.jump(Op::JumpNotUndefined { a: r, to: 0 }, given);
-                    self.default_value(init, in_turn[i], r)?;
+                    self.default_value(init, name, r)?;
                     self.asm.bind(given);
                 }
-                self.initialise(in_turn[i], r)?;
+                self.initialise(name, r)?;
             }
             // The body's `var`s are new bindings; one named as a parameter starts with its value.
             let copies: Vec<(Sym, usize, Bound)> = vars.iter().filter_map(|&n| self.find(n).filter(|(i, _)| self.chain[*i].function == self.depth).map(|(i, b)| (n, i, b))).collect();
@@ -1595,8 +1621,17 @@ impl<'a> Body<'a, '_> {
 
     fn variables(&mut self, list: &[Variable], lexical: bool) -> R {
         for v in list {
-            let Binding::Identifier(id) = v.binding() else { return unsupported("destructuring") };
-            let name = id.sym();
+            let name = match v.binding() {
+                Binding::Identifier(id) => id.sym(),
+                Binding::Pattern(p) => {
+                    let Some(e) = v.init() else { return unsupported("destructuring") };
+                    let t = self.temp()?;
+                    self.expr_to(e, t)?;
+                    self.pattern(p, t, if lexical { Bind::Init } else { Bind::Assign })?;
+                    self.free(t);
+                    continue;
+                }
+            };
             match v.init() {
                 None if !lexical => {}
                 None => {
@@ -1884,12 +1919,20 @@ impl<'a> Body<'a, '_> {
         self.asm.bind(handler);
         // Inner `try` statements were added while the block was compiled, so they come first.
         self.asm.handler(start, stop, handler, value);
-        let parameter = match catch.parameter() {
-            None => None,
-            Some(Binding::Identifier(id)) => Some(id.sym()),
-            Some(Binding::Pattern(_)) => return unsupported("destructuring"),
-        };
-        self.enter(&[catch.scope()], |_, s| s.extend(parameter.map(|name| Decl { name, kind: Kind::Var, value: Some(value) })))?;
+        match catch.parameter() {
+            Some(Binding::Pattern(p)) => {
+                let names = bound_names(p);
+                self.enter(&[catch.scope()], |_, s| s.extend(names.iter().map(|&name| Decl { name, kind: Kind::Let, value: None })))?;
+                self.pattern(p, value, Bind::Init)?;
+            }
+            parameter => {
+                let name = match parameter {
+                    Some(Binding::Identifier(id)) => Some(id.sym()),
+                    _ => None,
+                };
+                self.enter(&[catch.scope()], |_, s| s.extend(name.map(|name| Decl { name, kind: Kind::Var, value: Some(value) })))?;
+            }
+        }
         self.block(catch.block())?;
         self.leave();
         self.asm.bind(end);
@@ -2284,7 +2327,18 @@ impl<'a> Body<'a, '_> {
                 return Ok(());
             }
             AssignTarget::Access(_) => return unsupported("super"),
-            AssignTarget::Pattern(_) => return unsupported("destructuring"),
+            AssignTarget::Pattern(p) => {
+                // The value is the whole right-hand side, whatever the pattern takes from it.
+                let top = self.top;
+                let t = self.temp()?;
+                self.expr_to(a.rhs(), t)?;
+                self.pattern(p, t, Bind::Assign)?;
+                if let Some(d) = d {
+                    self.asm.emit(Op::Move { d, a: t });
+                }
+                self.top = top;
+                return Ok(());
+            }
         };
         let op = match a.op() {
             AssignOp::Assign => {
