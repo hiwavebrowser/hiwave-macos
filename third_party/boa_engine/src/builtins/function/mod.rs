@@ -52,6 +52,7 @@ use boa_parser::{Parser, Source};
 use thin_vec::ThinVec;
 
 use super::Proxy;
+use arguments::UnmappedArguments;
 
 pub(crate) mod arguments;
 mod bound;
@@ -311,7 +312,11 @@ impl IntrinsicObject for BuiltInFunctionObject {
             .length(1)
             .build();
 
-        let throw_type_error = realm.intrinsics().objects().throw_type_error();
+        // HIWAVE PATCH (function-caller): four functions of their own, as Chrome has, in place of `%ThrowTypeError%`.
+        let get_caller = BuiltInBuilder::callable(realm, Self::get_caller).name(js_string!("get caller")).build();
+        let set_caller = BuiltInBuilder::callable(realm, Self::set_restricted).name(js_string!("set caller")).length(1).build();
+        let get_arguments = BuiltInBuilder::callable(realm, Self::get_arguments).name(js_string!("get arguments")).build();
+        let set_arguments = BuiltInBuilder::callable(realm, Self::set_restricted).name(js_string!("set arguments")).length(1).build();
 
         BuiltInBuilder::from_standard_constructor::<Self>(realm)
             .method(Self::apply, js_string!("apply"), 2)
@@ -321,14 +326,14 @@ impl IntrinsicObject for BuiltInFunctionObject {
             .property(JsSymbol::has_instance(), has_instance, Attribute::default())
             .accessor(
                 js_string!("caller"),
-                Some(throw_type_error.clone()),
-                Some(throw_type_error.clone()),
+                Some(get_caller),
+                Some(set_caller),
                 Attribute::CONFIGURABLE,
             )
             .accessor(
                 js_string!("arguments"),
-                Some(throw_type_error.clone()),
-                Some(throw_type_error),
+                Some(get_arguments),
+                Some(set_arguments),
                 Attribute::CONFIGURABLE,
             )
             .build();
@@ -341,12 +346,6 @@ impl IntrinsicObject for BuiltInFunctionObject {
             .build();
 
         prototype.set_prototype(Some(realm.intrinsics().constructors().object().prototype()));
-
-        // HIWAVE PATCH (function-caller): one getter per realm. The getter
-        // reads `this`, so every sloppy ordinary constructor can share it.
-        BuiltInBuilder::callable_with_intrinsic::<CallerGetter>(realm, Self::get_caller)
-            .name(js_string!("get caller"))
-            .build();
     }
 
     fn get(intrinsics: &Intrinsics) -> JsObject {
@@ -391,6 +390,71 @@ impl BuiltInConstructor for BuiltInFunctionObject {
 }
 
 impl BuiltInFunctionObject {
+    /// The receiver of `caller` and `arguments` if it is a sloppy ordinary function of this realm. Strict, bound,
+    /// class, method, arrow, generator, async, and built-in functions, and what is no function, throw `TypeError`.
+    ///
+    /// HIWAVE PATCH (function-caller).
+    fn sloppy_receiver(this: &JsValue, context: &Context) -> JsResult<JsObject> {
+        this.as_callable()
+            .filter(|func| {
+                func.downcast_ref::<OrdinaryFunction>().is_some_and(|ordinary| {
+                    ordinary.realm == *context.realm() && !ordinary.code.strict() && func.is_constructor()
+                })
+            })
+            .ok_or_else(|| {
+                JsNativeError::typ()
+                    .with_message(
+                        "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode \
+                         functions or the arguments objects for calls to them",
+                    )
+                    .into()
+            })
+    }
+
+    /// The frame of the innermost running call of `func`.
+    ///
+    /// HIWAVE PATCH (function-caller).
+    fn running_frame(func: &JsObject, context: &Context) -> Option<usize> {
+        for index in (1..context.vm.frames.len()).rev() {
+            if let Some(frame_func) = context.vm.stack.get_function(&context.vm.frames[index])
+                && JsObject::equals(&frame_func, func)
+            {
+                return Some(index);
+            }
+            // A resumed generator or async function has a stack of its own: the frames below index into another one.
+            if context.vm.frames[index].registers_already_pushed() {
+                break;
+            }
+        }
+        None
+    }
+
+    /// `set Function.prototype.caller` and `set Function.prototype.arguments`: does nothing to a sloppy function.
+    ///
+    /// HIWAVE PATCH (function-caller).
+    #[allow(clippy::unnecessary_wraps)]
+    fn set_restricted(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+        Self::sloppy_receiver(this, context).map(|_| JsValue::undefined())
+    }
+
+    /// `get Function.prototype.arguments`
+    ///
+    /// HIWAVE PATCH (function-caller): a new arguments object with what the innermost running call was passed, or
+    /// `null` when the function is not running. A parameter assigned since keeps the passed value here. `null` too with
+    /// a default or rest parameter: a rest parameter takes its arguments off the stack.
+    fn get_arguments(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+        let func = Self::sloppy_receiver(this, context)?;
+        let Some(index) = Self::running_frame(&func, context) else {
+            return Ok(JsValue::null());
+        };
+        let frame = &context.vm.frames[index];
+        if frame.code_block().length != frame.code_block().parameter_length {
+            return Ok(JsValue::null());
+        }
+        let args = context.vm.stack.get_arguments(frame).to_vec();
+        Ok(UnmappedArguments::of_call(&func, &args, context).into())
+    }
+
     /// `get Function.prototype.caller`
     ///
     /// HIWAVE PATCH (function-caller): Annex B legacy reflection. A sloppy
@@ -398,43 +462,10 @@ impl BuiltInFunctionObject {
     /// that caller is itself a sloppy ordinary function of this realm.
     /// `Function.prototype.call`, `apply`, and `Reflect.apply` are skipped.
     /// Any other native caller, a strict caller, or a function that is not
-    /// running yields `null`. Strict, bound, class, method, arrow, generator,
-    /// async, and built-in functions throw `TypeError`.
+    /// running yields `null`.
     fn get_caller(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-        let Some(func) = this.as_callable() else {
-            return Err(JsNativeError::typ()
-                .with_message("Function.prototype.caller called on a non-function")
-                .into());
-        };
-
-        let allowed = {
-            let Some(ordinary) = func.downcast_ref::<OrdinaryFunction>() else {
-                return Err(JsNativeError::typ()
-                    .with_message("'caller' may not be accessed on this function")
-                    .into());
-            };
-            ordinary.realm == *context.realm() && !ordinary.code.strict() && func.is_constructor()
-        };
-        if !allowed {
-            return Err(JsNativeError::typ()
-                .with_message("'caller' may not be accessed on this function")
-                .into());
-        }
-
-        let mut found = None;
-        for index in (1..context.vm.frames.len()).rev() {
-            if let Some(frame_func) = context.vm.stack.get_function(&context.vm.frames[index])
-                && JsObject::equals(&frame_func, &func)
-            {
-                found = Some(index);
-                break;
-            }
-            // A resumed generator or async function has a stack of its own: the frames below index into another one.
-            if context.vm.frames[index].registers_already_pushed() {
-                break;
-            }
-        }
-        let Some(frame_index) = found else {
+        let func = Self::sloppy_receiver(this, context)?;
+        let Some(frame_index) = Self::running_frame(&func, context) else {
             return Ok(JsValue::null());
         };
 
@@ -495,37 +526,6 @@ impl BuiltInFunctionObject {
         } else {
             Ok(JsValue::null())
         }
-    }
-
-    /// Give a sloppy ordinary constructor its own `caller` accessor.
-    ///
-    /// HIWAVE PATCH (function-caller): `%Function.prototype%` keeps
-    /// `%ThrowTypeError%` as both getter and setter. A sloppy ordinary
-    /// constructor gets a non-enumerable own `caller` accessor that runs
-    /// the same lookup. Strict functions keep the prototype thrower.
-    pub(crate) fn install_sloppy_caller(function: &JsObject, context: &mut Context) {
-        let allowed = function
-            .downcast_ref::<OrdinaryFunction>()
-            .is_some_and(|ordinary| {
-                !ordinary.code.strict() && ordinary.code.is_ordinary() && function.is_constructor()
-            });
-        if !allowed {
-            return;
-        }
-        let getter = context.intrinsics().objects().caller_getter();
-        let setter = context.intrinsics().objects().throw_type_error();
-        function
-            .define_property_or_throw(
-                js_string!("caller"),
-                PropertyDescriptor::builder()
-                    .get(getter)
-                    .set(setter)
-                    .enumerable(false)
-                    .configurable(true)
-                    .build(),
-                context,
-            )
-            .expect("defining caller on a new sloppy function should not fail");
     }
 
     /// `CreateDynamicFunction ( constructor, newTarget, kind, args )`
@@ -1117,21 +1117,6 @@ impl BuiltInFunctionObject {
     #[allow(clippy::unnecessary_wraps)]
     fn prototype(_: &JsValue, _: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
         Ok(JsValue::undefined())
-    }
-}
-
-/// Shared `get caller` intrinsic for one realm.
-///
-/// HIWAVE PATCH (function-caller): sloppy ordinary constructors install this
-/// same getter. The lookup uses the receiver, so one function is enough.
-#[derive(Debug, Clone, Copy)]
-struct CallerGetter;
-
-impl IntrinsicObject for CallerGetter {
-    fn init(_realm: &Realm) {}
-
-    fn get(intrinsics: &Intrinsics) -> JsObject {
-        intrinsics.objects().caller_getter().into()
     }
 }
 

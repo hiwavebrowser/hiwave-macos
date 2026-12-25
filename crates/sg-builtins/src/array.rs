@@ -38,9 +38,11 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         built("includes", 1, includes::<S>),
         built("indexOf", 1, index_of::<S>),
         built("join", 1, join::<S>),
-        lacking("keys"),
-        lacking("entries"),
-        lacking("values"),
+    ];
+    members(&cx, proto, &on_prototype)?;
+    // `keys`, `entries` and `values` have their place here, and `values` is `Symbol.iterator` too.
+    crate::iterator::install(&cx)?;
+    let on_prototype = [
         built("forEach", 1, for_each::<S>),
         built("filter", 1, filter::<S>),
         lacking("flat"),
@@ -58,8 +60,8 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         built("toString", 0, to_string::<S>),
     ];
     members(&cx, proto, &on_prototype)?;
-    // `values` under its other name, and the names a `with` statement leaves alone: neither is built yet.
-    absent_symbols(&cx, proto, &[Key::ITERATOR, Key::UNSCOPABLES])
+    // The names a `with` statement leaves alone: not built yet.
+    absent_symbols(&cx, proto, &[Key::UNSCOPABLES])
 }
 
 // ---- the pieces every method is made of ----
