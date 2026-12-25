@@ -124,7 +124,8 @@ pub(crate) fn button_border_box_width(
 /// in one is `size` advances of "0" wide, with nothing added. Matched as
 /// written, against the first family of `font-family`. The list is the one
 /// in Chromium's `HasValidAvgCharWidth` (core/layout/forms/
-/// layout_text_control.cc), read there, not copied.
+/// layout_text_control.cc): the same names in the same order.
+// Adapted from Blink `core/layout/forms/layout_text_control.cc`, LGPL-2.0-or-later; see THIRD_PARTY_NOTICES.md.
 const NO_AVERAGE_WIDTH: &[&str] = &[
     "American Typewriter", "Arial Hebrew", "Chalkboard", "Cochin", "Corsiva Hebrew", "Courier", "Euphemia UCAS",
     "Geneva", "Gill Sans", "Hei", "Helvetica", "Hoefler Text", "InaiMathi", "Kai", "Lucida Grande", "Marker Felt",
@@ -152,6 +153,8 @@ const NO_AVERAGE_WIDTH: &[&str] = &[
 /// 1.7 test) is Chromium's. Two details are fitted to the measurements, not
 /// read: the "x" advance taken up from a half, and the font size taken
 /// down to 1/64 px before measuring.
+// Adapted from Blink `core/layout/layout_box.cc` and `core/layout/forms/layout_text_control.cc`, LGPL-2.0-or-later; see THIRD_PARTY_NOTICES.md.
+// The widest character is from `platform/fonts/simple_font_data.cc`, BSD-3-Clause.
 pub(crate) fn text_input_content_width(style: &ComputedStyle, font_size: f32, size: u32) -> f32 {
     // The font size on the 1/64 px grid Chrome keeps lengths in, rounded
     // down: at 13.3333px (the UA's size for a field) Courier New's "x" is
