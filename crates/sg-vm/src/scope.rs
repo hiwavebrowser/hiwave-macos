@@ -5,7 +5,7 @@
 //! allocation: [`Scope::peek`] is for tests of kind and for numbers.
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, RESERVE};
 use crate::runtime::Descriptor;
-use crate::store::{Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
+use crate::store::{Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
 use std::cell::Cell;
 use std::marker::PhantomData;
 
@@ -537,6 +537,44 @@ impl<'v, S: Store> Scope<'v, S> {
     /// for a program's function.
     pub fn native_name(&self, value: Local) -> Option<String> {
         self.vm.native_name(self.peek(value))
+    }
+
+    /// The name a function was made with, a string, found without running any of the program's code or reading `name`:
+    /// - a program's function: the one the source gives it, also by what an anonymous function is the value of;
+    /// - one in native code: the one it was installed under;
+    /// - a bound function: `bound ` and its target's, which can be none.
+    ///
+    /// A function whose key is a number stops the program: `5` names it and `[5]` does not, and the parser gives both as
+    /// one. `None` for no function, and for one without such a name: with a computed key, only `name` has it. Where
+    /// Chrome's messages call an object `#<Name>` this is its constructor's name, and an object whose constructor has
+    /// none is called as one without a constructor. (The message of `JSON.stringify` on a cycle has rules of its own.)
+    pub fn made_name(&self, function: Local) -> R<Option<Local<'_>>> {
+        let (store, mut at, mut bound) = (self.store(), self.peek(function), 0);
+        // Nothing here allocates, so `at` stays good.
+        while let Some(target) = self.vm.stands_for(at) {
+            self.vm.charge(1)?;
+            at = target;
+            bound += 1;
+        }
+        let name = match store.callable(at) {
+            None => return Ok(None),
+            Some(Callable::Script { code, .. }) => {
+                let loaded = self.vm.loaded(code);
+                if loaded.f.flags.number_key {
+                    return Err(Halt::Unsupported("the name of a function whose key is a number"));
+                }
+                let name = store.atom(loaded.name);
+                if bound == 0 {
+                    return Ok(if store.with_string(name, <[u16]>::is_empty) { None } else { Some(self.root(name)?) });
+                }
+                store.with_string(name, <[u16]>::to_vec)
+            }
+            Some(Callable::Native(_)) => utf16(&self.vm.native_name(at).unwrap_or_default()),
+        };
+        if bound == 0 && name.is_empty() {
+            return Ok(None);
+        }
+        self.string_units(&[utf16("bound ").repeat(bound), name].concat()).map(Some)
     }
 
     /// `IsConstructor`.
