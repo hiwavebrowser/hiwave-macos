@@ -1401,17 +1401,25 @@ fn a_page_closes_only_the_tabs_chrome_lets_it() {
             let turn = || crate::reconcile_tab_views(&views, &state, || Some(make(mode)), &chrome);
             let active = || state.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("a tab");
             let tabs = || state.lock().unwrap().shell.list_tabs(None).len();
+            // The page's reports reach its tab, as `UserEvent::TabPageUpdate` takes them: a shared
+            // view shows a tab again from the address saved here.
+            let report = |shown: &UnifiedContentWebView| {
+                let updates = rk(shown).take_chrome_updates();
+                if let Some(tab) = rk(shown).page_tab() {
+                    crate::address_bar::on_tab_page_update(&state, &chrome, tab, &updates);
+                }
+            };
             // The shown page once it is `path`, its load over and in the tab's history.
             let at = |path: &str| {
                 let shown = turn();
                 assert_eq!(read_until(&shown, "document.title", |t| t == path), path, "{what}");
                 let deadline = Instant::now() + EVENT_LIMIT;
                 while rk(&shown).step_load() || rk(&shown).page_loading() {
-                    let _ = rk(&shown).take_chrome_updates();
+                    report(&shown);
                     assert!(Instant::now() < deadline, "{what}: {path} did not load");
                     std::thread::sleep(Duration::from_millis(5));
                 }
-                let _ = rk(&shown).take_chrome_updates();
+                report(&shown);
                 shown
             };
             let go = |path: &str| {
@@ -1473,7 +1481,7 @@ fn a_page_closes_only_the_tabs_chrome_lets_it() {
             let shown = go("/b2");
             assert_eq!(close(&shown), ("true".into(), true), "{what}: tab b");
             assert_eq!((tabs(), active()), (1, a), "{what}: tab b is gone and tab a is shown");
-            assert_eq!(read_until(&turn(), "document.title", |t| t == "/a2"), "/a2", "{what}");
+            assert_eq!(read_until(&turn(), "document.title", |t| t == "/a2"), "/a2", "{what}: tab a's page");
 
             // The window's last tab, with one entry of its own: it stays, and its page hears so.
             let (state1, _dir1) = crate::internal_nav_tests::state_with_tab(&format!("{base}/one"));
