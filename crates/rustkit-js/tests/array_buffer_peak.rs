@@ -1,7 +1,8 @@
 //! gc-buffer-bytes: an ArrayBuffer's bytes are malloc outside the collector's boxes. The collector
 //! counted only the box, so a page that made and dropped large buffers kept them all until its
-//! small objects alone passed the threshold. Counted, dropped buffers are freed within about one
-//! threshold (64 MiB, the default floor), and buffers the page keeps raise the threshold with them.
+//! small objects alone passed the threshold. Counted, dropped buffers are freed within about 64 MiB
+//! (the floor of their limit; higher on a page with a large heap, see array_buffer_limit.rs), and
+//! buffers the page keeps raise the limit with them.
 //! The peak is the whole process's, so this is the only test in its binary.
 
 use rustkit_js::JsRuntime;
@@ -47,11 +48,11 @@ fn dropped_buffers_are_freed_and_kept_ones_do_not_collect_every_time() {
     assert!(grew < 96 * MIB, "24 dropped buffers of 15 MiB raised live memory by {} MiB at peak", grew / MIB);
     assert!(ran <= 12, "{ran} collections for 24 dropped buffers");
 
-    // 200 buffers of 1 MiB, all kept: each collection leaves them, so the threshold follows them.
+    // 200 buffers of 1 MiB, all kept: each collection leaves them, so the limit follows them.
     boa_gc::force_collect();
     let before = boa_gc::work_counts().collections;
     rt.evaluate_script("for (var i = 0; i < 200; i++) kept.push(new ArrayBuffer(1 << 20));").unwrap();
-    assert!(boa_gc::external_bytes() as isize >= 200 * MIB, "the kept buffers are not counted");
+    assert!(boa_gc::buffer_bytes() as isize >= 200 * MIB, "the kept buffers are not counted");
     // With them alive, small objects do not collect each time either.
     rt.evaluate_script("for (var i = 0; i < 20000; i++) { var o = { a: i }; n += o.a; }").unwrap();
     let ran = boa_gc::work_counts().collections - before;

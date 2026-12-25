@@ -1,6 +1,6 @@
 //! gc-buffer-bytes at the web APIs: the bytes behind a clone, a worker's message, a fetch, XHR or
 //! Blob result and an ImageData count for the collector while the page keeps them, and no longer.
-//! `boa_gc::external_bytes` is per thread, so the tests do not disturb each other.
+//! `boa_gc::buffer_bytes` is per thread, so the tests do not disturb each other.
 
 use rustkit_bindings::{DomBindings, NetDelivery};
 use rustkit_dom::Document;
@@ -21,7 +21,7 @@ fn page() -> DomBindings {
 
 fn settled() -> usize {
     boa_gc::force_collect();
-    boa_gc::external_bytes()
+    boa_gc::buffer_bytes()
 }
 
 /// Answer every queued request: a worker's script, or 1 MiB of zeros.

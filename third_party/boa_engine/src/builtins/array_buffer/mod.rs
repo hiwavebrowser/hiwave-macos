@@ -224,19 +224,19 @@ pub struct ArrayBuffer {
 #[derive(Debug, Clone)]
 struct ChargedBytes {
     bytes: AlignedVec<u8>,
-    charge: boa_gc::ExternalBytes,
+    charge: boa_gc::BufferBytes,
 }
 
 impl ChargedBytes {
     fn new(bytes: AlignedVec<u8>) -> Self {
-        let charge = boa_gc::ExternalBytes::new(bytes.len());
+        let charge = boa_gc::BufferBytes::new(bytes.len());
         Self { bytes, charge }
     }
 
     fn resize(&mut self, len: usize) {
         self.bytes.resize(len, 0);
         if len > self.charge.bytes() {
-            self.charge = boa_gc::ExternalBytes::new(len);
+            self.charge = boa_gc::BufferBytes::new(len);
         }
     }
 

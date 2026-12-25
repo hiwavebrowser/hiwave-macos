@@ -1,5 +1,5 @@
 //! gc-buffer-bytes: what each way to make, resize, move and drop a buffer charges to the
-//! collector (`boa_gc::external_bytes`, per thread, so these tests do not disturb each other).
+//! collector (`boa_gc::buffer_bytes`, per thread, so these tests do not disturb each other).
 //! Counted in whole MiB after a collection; compiled code is a few KiB on top.
 
 use boa_engine::object::builtins::{JsArrayBuffer, JsSharedArrayBuffer};
@@ -11,14 +11,14 @@ const M: usize = 1 << 20;
 /// The MiB charged above `base` once garbage is gone.
 fn charged(base: usize) -> usize {
     boa_gc::force_collect();
-    let over = boa_gc::external_bytes().saturating_sub(base);
+    let over = boa_gc::buffer_bytes().saturating_sub(base);
     assert!(over % M < M / 4, "{over} bytes is not a whole number of MiB and a little code");
     over / M
 }
 
 fn settled() -> usize {
     boa_gc::force_collect();
-    boa_gc::external_bytes()
+    boa_gc::buffer_bytes()
 }
 
 #[test]
@@ -111,9 +111,9 @@ fn a_shared_buffer_is_charged_on_each_thread_that_has_an_object_on_it() {
         context.global_object().set(js_string!("s"), there, true, &mut context).unwrap();
         context.eval(Source::from_bytes("new Uint8Array(s)[0] = 1; s = null; 0")).unwrap();
         assert_eq!(charged(base), 0);
-        let all = boa_gc::external_bytes();
+        let all = boa_gc::buffer_bytes();
         drop(unused);
-        assert_eq!(boa_gc::external_bytes(), all);
+        assert_eq!(boa_gc::buffer_bytes(), all);
     })
     .join()
     .unwrap();

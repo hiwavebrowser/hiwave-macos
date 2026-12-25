@@ -71,6 +71,9 @@ struct GcConfig {
     threshold: usize,
     /// The percentage of used space at which the garbage collector will trigger a collection.
     used_space_percentage: usize,
+    /// HIWAVE PATCH (gc-buffer-bytes): the buffer bytes at which a collection runs, whatever the
+    /// boxes hold.
+    buffer_limit: usize,
 }
 
 // Setting the defaults to an arbitrary value currently.
@@ -82,6 +85,7 @@ impl Default for GcConfig {
             // Start at 1MB, the nursary size for V8 is ~1-8MB and SM can be up to 16MB
             threshold: 1_048_576,
             used_space_percentage: 70,
+            buffer_limit: buffer_limit(0, 0),
         }
     }
 }
@@ -296,7 +300,10 @@ impl Allocator {
     fn manage_state(gc: &mut BoaGc) {
         // HIWAVE PATCH (gc-external-bytes): what live values own outside their boxes (compiled code,
         // source text) counts toward the threshold too.
-        if gc.runtime.bytes_allocated + external_bytes() > gc.config.threshold {
+        // HIWAVE PATCH (gc-buffer-bytes): buffers count toward a limit of their own.
+        if gc.runtime.bytes_allocated + external_bytes() > gc.config.threshold
+            || buffer_bytes() > gc.config.buffer_limit
+        {
             Collector::collect(gc);
 
             // HIWAVE PATCH (gc-threshold-policy): after every collection the threshold is
@@ -322,18 +329,39 @@ impl Allocator {
                         scaled_threshold(gc.runtime.bytes_allocated + external_bytes(), k, floor);
                 }
             }
+            gc.config.buffer_limit = buffer_limit(gc.runtime.bytes_allocated, buffer_bytes());
         }
     }
 }
 
-thread_local!(static EXTERNAL_BYTES: Cell<usize> = const { Cell::new(0) });
+thread_local!(static CHARGED: [Cell<usize>; 2] = const { [Cell::new(0), Cell::new(0)] });
 
 /// HIWAVE PATCH (gc-external-bytes): the bytes this thread's live values own outside their boxes,
 /// as charged by [`ExternalBytes`]. A collection runs when these and the boxes' bytes together pass
 /// the threshold. Kept apart from the collector's state so a charge can be dropped during a sweep.
 #[must_use]
 pub fn external_bytes() -> usize {
-    EXTERNAL_BYTES.with(Cell::get)
+    CHARGED.with(|c| c[CODE].get())
+}
+
+/// HIWAVE PATCH (gc-buffer-bytes): the bytes of this thread's live array buffers, as charged by
+/// [`BufferBytes`]. They have a limit of their own (`buffer_limit`), apart from the threshold.
+#[must_use]
+pub fn buffer_bytes() -> usize {
+    CHARGED.with(|c| c[BUFFERS].get())
+}
+
+const CODE: usize = 0;
+const BUFFERS: usize = 1;
+
+/// HIWAVE PATCH (gc-buffer-bytes): the buffer bytes at which the next collection runs, after one
+/// that left `boxes` bytes of boxes and `buffers` bytes of buffers. A collection's time follows the
+/// boxes it walks (about 1 ms per MB on real pages), so what may wait for one follows them too:
+/// 8 bytes of dropped buffers per byte of box, 64 to 512 MiB, or half of the live buffers if that is
+/// more (a page that keeps its buffers must not collect for every one).
+fn buffer_limit(boxes: usize, buffers: usize) -> usize {
+    let garbage = boxes.saturating_mul(8).clamp(64 << 20, 512 << 20);
+    buffers.saturating_add(garbage.max(buffers / 2))
 }
 
 /// HIWAVE PATCH (gc-external-bytes): a charge of memory a garbage-collected value owns outside its
@@ -341,14 +369,20 @@ pub fn external_bytes() -> usize {
 /// text). Held in that value: the charge is added when it is made and taken back when the value
 /// is dropped (swept), so the collector's trigger sees it while the value lives. Made and dropped
 /// on the collector's thread.
-#[derive(Debug, Default)]
-pub struct ExternalBytes(usize);
+pub type ExternalBytes = Charge<CODE>;
 
-impl ExternalBytes {
+/// HIWAVE PATCH (gc-buffer-bytes): the same charge for an array buffer's bytes.
+pub type BufferBytes = Charge<BUFFERS>;
+
+/// HIWAVE PATCH (gc-external-bytes): [`ExternalBytes`] or [`BufferBytes`], by what it counts toward.
+#[derive(Debug, Default)]
+pub struct Charge<const KIND: usize>(usize);
+
+impl<const KIND: usize> Charge<KIND> {
     /// Charge `bytes` to this thread's collector until the returned value is dropped.
     #[must_use]
     pub fn new(bytes: usize) -> Self {
-        EXTERNAL_BYTES.with(|e| e.set(e.get().saturating_add(bytes)));
+        CHARGED.with(|c| c[KIND].set(c[KIND].get().saturating_add(bytes)));
         Self(bytes)
     }
 
@@ -359,24 +393,24 @@ impl ExternalBytes {
     }
 }
 
-impl Clone for ExternalBytes {
+impl<const KIND: usize> Clone for Charge<KIND> {
     /// A copy of the value that holds it owns its own copy of the memory: a charge of its own.
     fn clone(&self) -> Self {
         Self::new(self.0)
     }
 }
 
-impl Drop for ExternalBytes {
+impl<const KIND: usize> Drop for Charge<KIND> {
     fn drop(&mut self) {
         // `try_with`: a value dropped while the thread's locals are torn down has nothing to tell.
-        let _ = EXTERNAL_BYTES.try_with(|e| e.set(e.get().saturating_sub(self.0)));
+        let _ = CHARGED.try_with(|c| c[KIND].set(c[KIND].get().saturating_sub(self.0)));
     }
 }
 
-impl Finalize for ExternalBytes {}
+impl<const KIND: usize> Finalize for Charge<KIND> {}
 
 // SAFETY: a byte count holds no `Gc` pointer: there is nothing to trace.
-unsafe impl Trace for ExternalBytes {
+unsafe impl<const KIND: usize> Trace for Charge<KIND> {
     crate::empty_trace!();
 }
 

@@ -36,7 +36,7 @@ pub struct SharedArrayBuffer {
     /// HIWAVE PATCH (gc-buffer-bytes): the block's charge to the collector of the thread whose
     /// object holds it. Every object on the block charges it whole: any of them can keep it alive.
     #[unsafe_ignore_trace]
-    charge: boa_gc::ExternalBytes,
+    charge: boa_gc::BufferBytes,
 }
 
 impl Clone for SharedArrayBuffer {
@@ -45,7 +45,7 @@ impl Clone for SharedArrayBuffer {
     fn clone(&self) -> Self {
         Self {
             data: self.data.clone(),
-            charge: boa_gc::ExternalBytes::default(),
+            charge: boa_gc::BufferBytes::default(),
         }
     }
 }
@@ -79,13 +79,13 @@ impl SharedArrayBuffer {
     pub fn empty() -> Self {
         Self {
             data: Arc::default(),
-            charge: boa_gc::ExternalBytes::default(),
+            charge: boa_gc::BufferBytes::default(),
         }
     }
 
     /// HIWAVE PATCH (gc-buffer-bytes): this buffer, charged to this thread's collector.
     pub(crate) fn charged(mut self) -> Self {
-        self.charge = boa_gc::ExternalBytes::new(self.data.buffer.len());
+        self.charge = boa_gc::BufferBytes::new(self.data.buffer.len());
         self
     }
 
@@ -567,7 +567,7 @@ impl SharedArrayBuffer {
                     buffer: block,
                     current_len,
                 }),
-                charge: boa_gc::ExternalBytes::default(),
+                charge: boa_gc::BufferBytes::default(),
             }
             .charged(),
         );
