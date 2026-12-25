@@ -3,7 +3,7 @@
 use sg_bytecode::compile;
 use sg_store::HeapStore;
 use sg_vm::model::Model;
-use sg_vm::{Halt, Store, Vm};
+use sg_vm::{Halt, Kind, Store, Vm, Word};
 use std::time::Instant;
 
 fn run<S: Store>(store: S, source: &str) -> String {
@@ -47,6 +47,13 @@ const PROGRAMS: &[&str] = &[
     "var a = []; for (var i = 0; i < 40; i++) a[i] = i; a[9000] = 1; a.pop(); a.length = 30; a.pop(); print(a.length, a[28], a[29]); \
      Object.defineProperty(a, 7, { value: 'fixed', configurable: false }); a[5000] = 2; a.length = 0; print(a.length, a[7], a[8]); \
      a.length = 12; a[11] = 3; print(a.length, a.join());",
+    // BigInts: constants, signs, lengths from no limb to some hundred, held by closures, properties and wrappers.
+    "var f = []; for (let i = 0n; i < 20n; i++) f.push(() => i * -18446744073709551616n); print(f.map(g => g()).join()); \
+     var o = { a: 5n, [7n]: 'seven' }; o.b = Object(o.a); o.a = -o.a; print(o.a, o.b + 1n, o[7], typeof o.b, typeof o.a, Object.keys(o));",
+    "var n = 1n; for (var i = 1n; i <= 60n; i++) n *= i; print(n, -n % 1000007n, n / (n - 1n), n - n, 0n === -0n, n.toString(16)); \
+     var w = 1n << 20000n; w -= 1n; print(w.toString(36).length, w >> 19990n, (w & 0xffffffffffffffffffn) + 1n, w === (1n << 20000n) - 1n);",
+    "print([3n, -1n, 2n, 0n].sort().join(), [1n, 2n].indexOf(2n), 2n > ['1.5'], 9007199254740993n == '9007199254740993', BigInt.asIntN(64, 1n << 63n)); \
+     try { 1n + 1; } catch (e) { print(e.message); } try { 1n / 0n; } catch (e) { print(e.message); } throw 1n;",
     "var keep = []; for (var i = 0; i < 300; i++) keep.push({ n: i, s: 'item ' + i }); print(keep[299].s);",
 ];
 
@@ -79,6 +86,33 @@ fn programs_end_the_same_with_a_collection_at_every_allocation() {
         assert_eq!(run(HeapStore::new(1 << 14, 1), source), expected, "{source}");
         println!("{:?} {}", clock.elapsed(), &source[..source.len().min(60)]);
     }
+}
+
+/// What the store is given comes back, also after collections that moved it, and a kept one stays.
+#[test]
+fn a_bigint_reads_back_as_it_was_made() {
+    let store = HeapStore::new(4, 1);
+    store.set_top(1);
+    let long: Vec<u64> = (1..=3000).map(|i| u64::MAX / i).collect();
+    let values: [(bool, &[u64]); 7] =
+        [(false, &[]), (false, &[1]), (true, &[1]), (false, &[0, 1]), (true, &[u64::MAX, 0, 7]), (false, &long), (true, &long)];
+    let read = |v, (negative, limbs): (bool, &[u64])| store.with_bigint(v, |n, l| n == negative && l == limbs);
+    let kept = values.map(|(negative, limbs)| store.keep_bigint(negative, limbs).expect("room"));
+    for value in values {
+        let register = &store.registers()[0];
+        register.set(store.new_bigint(value.0, value.1).expect("room"));
+        assert_eq!(register.get().kind(), Kind::BigInt);
+        for _ in 0..5 {
+            store.new_string(&[0x61; 9]).expect("room");
+            assert!(read(register.get(), value), "{value:?}");
+        }
+    }
+    for (atom, value) in kept.into_iter().zip(values) {
+        assert!(read(store.atom(atom), value), "{value:?}");
+    }
+    let text: Vec<u16> = "after them".encode_utf16().collect();
+    let atom = store.intern(&text).expect("room");
+    assert!(store.with_string(store.atom(atom), |units| units == text));
 }
 
 /// This store keeps no tables yet. The program stops: it is not told of an error it could catch.

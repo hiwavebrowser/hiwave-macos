@@ -11,6 +11,7 @@ mod interp;
 mod iterate;
 mod jobs;
 pub mod model;
+mod numeric;
 mod runtime;
 mod scope;
 mod store;

@@ -1,0 +1,158 @@
+==== sg-case 2b4144d7c2445fc9
+function BigInt 1 true length name prototype asUintN asIntN constructor toLocaleString toString valueOf 1 BigInt [object BigInt] [object BigInt] [object BigInt] true object
+false false true
+false false false
+true false true
+# ok
+==== sg-case fa57f19adb5cfba2
+asIntN asIntN 2 true false true false TypeError
+asUintN asUintN 2 true false true false TypeError
+toString toString 0 true false true false TypeError
+valueOf valueOf 0 true false true false TypeError
+constructor BigInt 1 true false true true TypeError
+# ok
+==== sg-case 5271b7fe559857d2
+1n 0n 9007199254740991n 1000000000000000000000n -1000000000000000000000n 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368n 1n 0n 5n 0n 12n -12n 12n 255n 3n 15n 0n 7n 7n 3n 4n 5n 12n 12n
+# ok
+==== sg-case f7cdc48636795d9f
+RangeError: The number 1.5 cannot be converted to a BigInt because it is not an integer
+RangeError: The number NaN cannot be converted to a BigInt because it is not an integer
+RangeError: The number Infinity cannot be converted to a BigInt because it is not an integer
+RangeError: The number -Infinity cannot be converted to a BigInt because it is not an integer
+RangeError: The number 0.1 cannot be converted to a BigInt because it is not an integer
+RangeError: The number 5e-324 cannot be converted to a BigInt because it is not an integer
+TypeError: Cannot convert undefined to a BigInt
+TypeError: Cannot convert null to a BigInt
+SyntaxError: Cannot convert abc to a BigInt
+SyntaxError: Cannot convert 1n to a BigInt
+SyntaxError: Cannot convert 1.0 to a BigInt
+SyntaxError: Cannot convert 1e3 to a BigInt
+SyntaxError: Cannot convert -0xff to a BigInt
+SyntaxError: Cannot convert +0x1 to a BigInt
+SyntaxError: Cannot convert 0x to a BigInt
+SyntaxError: Cannot convert 1_000 to a BigInt
+SyntaxError: Cannot convert - 1 to a BigInt
+SyntaxError: Cannot convert 1 2 to a BigInt
+SyntaxError: Cannot convert Infinity to a BigInt
+SyntaxError: Cannot convert [object Object] to a BigInt
+SyntaxError: Cannot convert 1,2 to a BigInt
+no error 0n
+RangeError: The number -1.5 cannot be converted to a BigInt because it is not an integer
+RangeError: The number 1e-7 cannot be converted to a BigInt because it is not an integer
+SyntaxError: Cannot convert a long text that is no number at all, and then some more of it, so that it would have to be cut to a BigInt
+TypeError: Cannot convert undefined to a BigInt
+TypeError: Cannot convert Symbol(s) to a BigInt
+TypeError: BigInt is not a constructor
+TypeError: BigInt is not a constructor
+# ok
+==== sg-case d4cd49ccb2c0145d
+7n 8n 'a.v,b.v'
+42n
+RangeError: mine
+TypeError: Cannot convert object to primitive value
+TypeError: BigInt is not a constructor
+1n 2n 2
+# ok
+==== sg-case d71adc8b9701b974
+0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 -1 -1 -1 0 -1 0 -1 -1 0 -1 0 -1 0
+0 1 1 1 0 1 0 1 1 0 1 0 1 0
+0 1 -1 -1 0 -1 0 -1 -1 0 -1 0 -1 0
+0 1 3 3 0 3 0 3 3 0 3 0 3 0
+0 1 -1 -1 0 -1 0 -1 -1 0 -1 0 -1 20
+0 1 127 127 0 127 0 127 127 0 127 0 127 20
+0 1 -1 127 -128 -1 -128 127 -1 0 -1 0 -1 20
+0 1 255 127 128 255 128 127 255 0 255 0 255 20
+0 1 -1 127 128 255 -128 -129 -1 0 -1 0 -1 -462367829876786668
+0 1 9223372036854775807 127 128 255 9223372036854775680 9223372036854775679 9223372036854775807 0 9223372036854775807 0 9223372036854775807 8761004206977989140
+0 1 -1 127 128 255 -128 -129 9223372036854775807 -9223372036854775808 -1 0 -1 8761004206977989140
+0 1 18446744073709551615 127 128 255 18446744073709551488 18446744073709551487 9223372036854775807 9223372036854775808 18446744073709551615 0 18446744073709551615 8761004206977989140
+0 1 -1 127 128 255 -128 -129 9223372036854775807 9223372036854775808 18446744073709551615 -18446744073709551616 18446744073709551615 -9685739866731562476
+0 1 36893488147419103231 127 128 255 36893488147419103104 36893488147419103103 9223372036854775807 9223372036854775808 18446744073709551615 18446744073709551616 18446744073709551615 27207748280687540756
+0 1 -1 127 128 255 -128 -129 9223372036854775807 9223372036854775808 18446744073709551615 18446744073709551616 -18446744073709551617 -65710179954983335970414607608403969516
+0 1 340282366920938463463374607431768211455 127 128 255 340282366920938463463374607431768211328 340282366920938463463374607431768211327 9223372036854775807 9223372036854775808 18446744073709551615 18446744073709551616 340282366920938463444927863358058659839 274572186965955127492959999823364241940
+0 1 -1 127 128 255 -128 -129 9223372036854775807 9223372036854775808 18446744073709551615 18446744073709551616 -18446744073709551617 123456789012345678901234567890123456789012
+0 1 1606938044258990275541962092341162602522202993782792835301375 127 128 255 1606938044258990275541962092341162602522202993782792835301248 1606938044258990275541962092341162602522202993782792835301247 9223372036854775807 9223372036854775808 18446744073709551615 18446744073709551616 1606938044258990275541962092341162602522184547038719125749759 123456789012345678901234567890123456789012
+# ok
+==== sg-case 9b6941e0bdd7581e
+1n 1n -1n 0n 0n 1n 44n -5n 5n 0n
+RangeError: Invalid value: not (convertible to) a safe integer
+RangeError: Invalid value: not (convertible to) a safe integer
+RangeError: Invalid value: not (convertible to) a safe integer
+TypeError: Cannot convert 1 to a BigInt
+TypeError: Cannot convert 1.5 to a BigInt
+TypeError: Cannot convert undefined to a BigInt
+TypeError: Cannot convert undefined to a BigInt
+TypeError: Cannot convert null to a BigInt
+SyntaxError: Cannot convert x to a BigInt
+TypeError: Cannot convert Symbol() to a BigInt
+TypeError: Cannot convert a BigInt value to a number
+RangeError: Maximum BigInt size exceeded
+44n RangeError b.v,x.v,b.v
+# ok
+==== sg-case 65c9619c1aff0011
+0 0 0 0 0 0 0 0 0
+1 1 1 1 1 1 1 1 1
+-1 -1 -1 -1 -1 -1 -1 -1 -1
+255 11111111 100110 377 ff 73 255 513 255
+-256 -100000000 -100111 -400 -100 -74 -256 -514 -256
+18446744073709551616 10000000000000000000000000000000000000000000000000000000000000000 11112220022122120101211020120210210211221 2000000000000000000000 10000000000000000 3w5e11264sgsg 18446744073709551616 45012021522523134134602 18446744073709551616
+-123456789012345678901234567890 -1100011101110100100001111111101101100001101110011111000001110111001001110001111110000101011010010 -2220122002021101200211000020222201221211022210022221220222000 -143564417755415637016711617605322 -18ee90ff6c373e0ee4e3f0ad2 -byw97um9s91dlz68tsi -123456789012345678901234567890 -21653251153414601406403630240331250 -123456789012345678901234567890
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toString() radix argument must be between 2 and 36
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a BigInt value to a number
+# ok
+==== sg-case 00f9883bd5e68572
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: BigInt.prototype.valueOf requires that 'this' be a BigInt
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: BigInt.prototype.valueOf requires that 'this' be a BigInt
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: BigInt.prototype.valueOf requires that 'this' be a BigInt
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: BigInt.prototype.valueOf requires that 'this' be a BigInt
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: BigInt.prototype.valueOf requires that 'this' be a BigInt
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: BigInt.prototype.valueOf requires that 'this' be a BigInt
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: BigInt.prototype.valueOf requires that 'this' be a BigInt
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: BigInt.prototype.valueOf requires that 'this' be a BigInt
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: BigInt.prototype.valueOf requires that 'this' be a BigInt
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: BigInt.prototype.valueOf requires that 'this' be a BigInt
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: BigInt.prototype.valueOf requires that 'this' be a BigInt
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: BigInt.prototype.valueOf requires that 'this' be a BigInt
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: BigInt.prototype.valueOf requires that 'this' be a BigInt
+'3' '11' 3n
+# ok
+==== sg-case 24324ef5dd504850
+object true true true 0 0 true false 6 true 101 5 true
+1 true
+10 true 5
+mine 5
+# ok
+==== sg-case eea285aaf42ec89a
+object4 bigint true object4
+undefined true false
+TypeError TypeError 'fine'
+TypeError
+# ok
+==== sg-case 21ac4e31498d2598
+1 1 1 1 changed k 1
+1a va 2
+# ok
