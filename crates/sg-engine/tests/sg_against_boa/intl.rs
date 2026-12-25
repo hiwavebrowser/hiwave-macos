@@ -23,7 +23,7 @@ const NUMBER_FORMAT: &[&str] = &[
 const NUMBER_FORMAT_MANY: &str = "var seed = SEED; function rnd(n) { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; }
 function number() { var d = '', n = 1 + rnd(18); while (n--) d += rnd(3) ? rnd(10) : rnd(2) ? 9 : 0; if (rnd(3)) d += '.' + (rnd(2) ? '9'.repeat(rnd(5)) : '') + rnd(100000); if (!rnd(4)) d += 'e' + (rnd(50) - 25); d = (rnd(3) ? '' : '-') + d; return rnd(2) ? +d : d; }
 function pick(o, k, v) { if (!rnd(4)) o[k] = v; }
-for (var i = 0; i < 100; i++) { var o = {}, a = rnd(9), b = rnd(6), c = 1 + rnd(9), d = rnd(6); pick(o, 'minimumFractionDigits', a); pick(o, 'maximumFractionDigits', a + b); if (!('minimumFractionDigits' in o) && !('maximumFractionDigits' in o)) { pick(o, 'minimumSignificantDigits', c); pick(o, 'maximumSignificantDigits', c + d); }
+for (var i = 0; i < 500; i++) { var o = {}, a = rnd(9), b = rnd(6), c = 1 + rnd(9), d = rnd(6); pick(o, 'minimumFractionDigits', a); pick(o, 'maximumFractionDigits', a + b); if (!('minimumFractionDigits' in o) && !('maximumFractionDigits' in o)) { pick(o, 'minimumSignificantDigits', c); pick(o, 'maximumSignificantDigits', c + d); }
 pick(o, 'style', 'percent'); pick(o, 'notation', 'compact'); pick(o, 'compactDisplay', 'long'); pick(o, 'minimumIntegerDigits', 1 + rnd(9)); pick(o, 'useGrouping', [true, false, 'min2', 'auto'][rnd(4)]); pick(o, 'signDisplay', ['never', 'always', 'exceptZero', 'negative'][rnd(4)]);
 var n = new Intl.NumberFormat('en', o), r = []; for (var j = 0; j < 6; j++) { var x = number(); r.push(x + ' ' + n.format(x)); } print(JSON.stringify(o), r.join(' | ')); }";
 
@@ -85,7 +85,7 @@ fn numbers_are_written_as_in_chrome() {
 fn many_numbers_are_written_as_in_chrome() {
     as_chrome_unmoved(
         "NUMBER_FORMAT_MANY",
-        (1..=4).map(|seed| NUMBER_FORMAT_MANY.replace("SEED", &seed.to_string())).collect(),
+        (1..=6).map(|seed| NUMBER_FORMAT_MANY.replace("SEED", &seed.to_string())).collect(),
     );
 }
 
