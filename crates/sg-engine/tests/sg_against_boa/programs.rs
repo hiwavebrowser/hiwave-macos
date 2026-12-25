@@ -113,7 +113,7 @@ const STRING_LIMIT: &[&str] = &[
     "var s = 'a'; for (var i = 0; i < 28; i++) s += s; print(s.length); try { var t = s + s; print(t.length); } catch (e) { print(e instanceof RangeError, e.message); } try { print([s, s].join('').length); } catch (e) { print(e instanceof RangeError, e.message); }",
 ];
 
-/// Ignored in the ordinary run: the process peaks near 2.6 GB. The full run on aftermath asks for it by name
+/// Ignored in the ordinary run: the process peaks above 3 GB (3.24 GB measured on macOS, 2.6 GB on Linux). The full run on aftermath asks for it by name
 /// (`cargo test -p sg-engine --test sg_against_boa -- --ignored a_string_longer`); the check itself has a test in
 /// `sg-vm` (`a_string_fits_up_to_the_longest_and_no_further`).
 #[test]
