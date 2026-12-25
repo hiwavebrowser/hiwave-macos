@@ -96,6 +96,8 @@ pub use win::{
 };
 
 pub mod emoji;
+mod request;
+pub use request::FaceRequest;
 pub use emoji::is_emoji;
 
 /// The face a character is drawn from: ONE decision, made where the text
@@ -156,6 +158,8 @@ pub fn is_default_ignorable(c: char) -> bool {
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(target_os = "macos")]
+pub mod macos_axes;
 
 #[cfg(target_os = "macos")]
 pub use macos::{TextShaper, ShapedText, FontMetrics as MacOSFontMetrics};

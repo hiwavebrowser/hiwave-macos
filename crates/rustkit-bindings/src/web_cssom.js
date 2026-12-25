@@ -631,6 +631,11 @@
         'min-inline-size': sizeOk('min'), 'min-block-size': sizeOk('min'),
         'max-inline-size': sizeOk('max'), 'max-block-size': sizeOk('max'),
         display: displayOk,
+        'font-variation-settings': function (v) {
+            return v === 'normal' ||
+                /^("[ -~]{4}"|'[ -~]{4}')\s*(calc\(.*\)|[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?)(\s*,\s*("[ -~]{4}"|'[ -~]{4}')\s*(calc\(.*\)|[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?))*$/.test(v);
+        },
+        'font-optical-sizing': function (v) { return /^(auto|none)$/.test(v); },
         position: function (v) { return /^(static|relative|absolute|fixed|sticky)$/.test(v); }
     }, null);
     function balanced(v) {

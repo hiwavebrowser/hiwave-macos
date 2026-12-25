@@ -688,7 +688,7 @@ fn font_shorthand(s: &css::ComputedStyle, font_px: f32, line_height: &str) -> St
     } else {
         format!("{} / {line_height}", css_px(font_px))
     });
-    parts.push(s.font_family.clone());
+    parts.push(s.font_families().to_string());
     parts.join(" ")
 }
 
@@ -1501,6 +1501,16 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     let font = font_shorthand(s, font_px, line_height);
     if font != "16px Times" {
         row("font", &font);
+    }
+    let options = s.font_options();
+    if !options.variations.is_empty() {
+        row("font-variation-settings", &css::font_options::font_variation_settings_text(&options.variations));
+    }
+    if options.stretch != 100.0 {
+        row("font-stretch", &format!("{}%", options.stretch));
+    }
+    if !options.optical_sizing {
+        row("font-optical-sizing", "none");
     }
     out
 }

@@ -143,7 +143,7 @@ fn probe_width(engine: &Engine, html: &str) -> f32 {
 /// `EngineTestAhem` could land between another test's no-@font-face
 /// control and its measurement (seen n64: the control read Ahem's 100px
 /// in two of three full-suite runs once one more Engine test existed).
-struct LockedEngine {
+pub(crate) struct LockedEngine {
     engine: Engine,
     _guard: std::sync::MutexGuard<'static, ()>,
 }
@@ -157,7 +157,7 @@ impl std::ops::Deref for LockedEngine {
 
 static WEB_FONT_STATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn test_engine() -> Option<LockedEngine> {
+pub(crate) fn test_engine() -> Option<LockedEngine> {
     // GPU guard first, then the web-font lock, always in that order. The
     // guard stays with this thread after the engine is dropped, so a test
     // that asks for a second engine would otherwise hold the guard and

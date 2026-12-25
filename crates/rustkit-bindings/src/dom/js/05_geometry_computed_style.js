@@ -122,7 +122,8 @@
         'clip-path': 'none', 'column-count': 'auto', 'column-gap': 'normal', 'container': 'none',
         'container-name': 'none', 'container-type': 'normal', 'cursor': 'auto', 'filter': 'none', 'flex': '0 1 auto',
         'flex-basis': 'auto', 'flex-flow': 'row nowrap', 'flex-grow': '0', 'flex-shrink': '1',
-        'flex-wrap': 'nowrap', 'font': '16px Times', 'gap': 'normal', 'grid-area': 'auto',
+        'flex-wrap': 'nowrap', 'font': '16px Times', 'font-optical-sizing': 'auto', 'font-stretch': '100%',
+        'font-variation-settings': 'normal', 'gap': 'normal', 'grid-area': 'auto',
         'grid-auto-columns': 'auto', 'grid-auto-flow': 'row', 'grid-auto-rows': 'auto',
         'grid-column': 'auto', 'grid-column-end': 'auto', 'grid-column-start': 'auto',
         'grid-row': 'auto', 'grid-row-end': 'auto', 'grid-row-start': 'auto',
@@ -374,6 +375,8 @@
                 // animation or transition) reads the engine's row: the
                 // animation is above the inline text in the cascade.
                 if (slot && N.animated(slot.gen, slot.id, name)) continue;
+                // The published rows are the whole answer: the text may be `initial` or in another order.
+                if (raw && !stale && (name === 'font-variation-settings' || name === 'font-stretch' || name === 'font-optical-sizing')) continue;
                 if (name === 'opacity') {
                     // #861: a plain value is seen at once, as a number in 0..1.
                     // What needs the cascade (`calc()`, `var()`, `inherit`) or
@@ -400,7 +403,8 @@
     }
     // What a pseudo-element reads: its own cascaded rows, or, with no rule
     // that set `content`, the initial values and what it inherits.
-    var INHERITED = ['color', 'font-family', 'font-size', 'font-style', 'font-weight', 'letter-spacing',
+    var INHERITED = ['color', 'font-family', 'font-optical-sizing', 'font-size', 'font-stretch', 'font-style',
+        'font-variation-settings', 'font-weight', 'letter-spacing',
         'line-height', 'text-align', 'text-transform', 'visibility', 'white-space'];
     function pseudoMap(m, own, pseudo) {
         var isBox = pseudo === '::before' || pseudo === '::after';
