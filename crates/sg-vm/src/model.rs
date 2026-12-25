@@ -497,6 +497,7 @@ const OBJECT: u64 = 0xFFFD;
 
 impl Store for Model {
     type V = Value;
+    const TABLES: bool = true;
 
     fn registers(&self) -> &[Cell<Value>] {
         &self.registers
