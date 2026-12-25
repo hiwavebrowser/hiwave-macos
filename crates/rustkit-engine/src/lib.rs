@@ -268,6 +268,13 @@ pub fn delete_site_storage(dir: &std::path::Path) -> Result<(), String> {
 pub fn flush_site_storage() -> bool {
     web_storage::flush()
 }
+/// SITE-STORAGE: at exit, write what is queued and close the files, so a run started right after
+/// gets them at once instead of when this process is gone. IndexedDB closes first: it is on disk
+/// only while `localStorage` holds the profile. `false` when a writer did not stop in time.
+pub fn close_site_storage() -> bool {
+    let idb = rustkit_idb::service::set_dir(None);
+    web_storage::set_dir(None).is_ok() && idb.is_ok()
+}
 /// The `sessionStorage` areas kept for the app's tab `app_tab` (tests).
 #[doc(hidden)]
 pub fn storage_tab_session_areas(app_tab: u64) -> usize {
