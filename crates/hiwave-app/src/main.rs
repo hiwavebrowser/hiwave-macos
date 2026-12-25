@@ -48,6 +48,8 @@ mod window_stall;
 #[cfg(target_os = "macos")]
 mod downloads;
 #[cfg(target_os = "macos")]
+mod page_close;
+#[cfg(target_os = "macos")]
 mod page_dialog;
 #[cfg(target_os = "macos")]
 mod webview_rustkit;
@@ -813,17 +815,27 @@ fn pump_background_tab(
     inline: bool,
     now: std::time::Instant,
     views: &std::cell::RefCell<tab_views::TabViews>,
+    state: &Arc<Mutex<AppState>>,
     proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
 ) {
-    if inline {
+    let turned = if inline {
         if view.step_load() {
             return;
         }
-        if views.borrow_mut().background_turn_due(tab, now) {
+        let due = views.borrow_mut().background_turn_due(tab, now);
+        if due {
             view.process_events();
         }
+        due
     } else {
         view.process_events();
+        true
+    };
+    // WINDOW-CLOSE: a background page may close its own tab too (an inline one only on its turn).
+    if turned {
+        if let Some(script) = page_close::turn(view, Some(tab.0), views, state) {
+            let _ = proxy.send_event(UserEvent::EvaluateScript(script));
+        }
     }
     if let Some((url, _)) = view.take_script_navigation() {
         if url.starts_with("http://") || url.starts_with("https://") {
@@ -4877,6 +4889,10 @@ fn main() {
                                 let _ = click_proxy.send_event(UserEvent::NavigateTab(tab.0, open.url, NavInitiator::Page));
                             }
                         }
+                        // WINDOW-CLOSE: the page's window.close().
+                        if let Some(script) = page_close::turn(view, view.page_tab(), &tab_views, &state_for_events) {
+                            let _ = click_proxy.send_event(UserEvent::EvaluateScript(script));
+                        }
                         if let Some((url, from_user)) = view.take_script_navigation() {
                             if from_user {
                                 info!(url = %crate::page_url_for_log(&url), "Link clicked");
@@ -4943,7 +4959,7 @@ fn main() {
                     let inline = !rustkit_engine::content_thread_enabled();
                     for (tab, content) in background {
                         let UnifiedContentWebView::RustKit(ref view) = *content;
-                        pump_background_tab(tab, view, inline, now, &tab_views, &click_proxy);
+                        pump_background_tab(tab, view, inline, now, &tab_views, &state_for_events, &click_proxy);
                     }
                     if inline {
                         // An inline background page gets its turn at least

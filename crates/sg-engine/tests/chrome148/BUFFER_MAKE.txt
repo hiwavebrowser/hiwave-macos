@@ -1,0 +1,185 @@
+==== sg-case 5a005b3acc641b80
+TypeError: Constructor ArrayBuffer requires 'new' | 
+TypeError: Constructor ArrayBuffer requires 'new' | 
+AB(0) | 
+AB(0) | undefined undefined
+AB(0) | object null
+AB(1) | boolean true
+AB(3) | string 3
+AB(0) | string x
+AB(1) | number 1.9
+AB(0) | number -0.5
+RangeError: Invalid array buffer length | number -1
+AB(0) | number NaN
+RangeError: Invalid array buffer length | number Infinity
+RangeError: Invalid array buffer length | number -Infinity
+RangeError: Invalid array buffer length | number 9007199254740992
+RangeError: Invalid array buffer length | number 9007199254740991
+RangeError: Array buffer allocation failed | number 8589934592
+TypeError: Cannot convert a Symbol value to a number | symbol Symbol(s)
+AB(0) | object [object Object]
+AB(0) | object 
+AB(4) | object 4
+AB(16) | string 0x10
+# ok
+==== sg-case b883b7b0e26c4b0f
+AB(4) | 0
+AB(4) | 1
+AB(4) | 2
+AB(4) | 3
+AB(4) | 4
+AB(4) | 5
+RangeError: Invalid array buffer max length | 6
+AB(4/8) | 7
+RangeError: Invalid array buffer max length | 8
+AB(4/4) | 9
+RangeError: Invalid array buffer max length | 10
+AB(4/8) | 11
+RangeError: Invalid array buffer max length | 12
+RangeError: Invalid array buffer max length | 13
+RangeError: Invalid array buffer max length | 14
+TypeError: Cannot convert a Symbol value to a number | 15
+# ok
+==== sg-case 502e4a00444b2440
+true | len get max max get prototype
+RangeError: Invalid array buffer length | len
+RangeError: Invalid array buffer max length | len get max max
+RangeError: Invalid array buffer max length | len get max max
+RangeError: Invalid array buffer length | get prototype
+RangeError: Invalid array buffer max length | get prototype
+true 3 true 2
+true true
+# ok
+==== sg-case c99540d1df1cb82d
+RangeError: Array buffer allocation failed | 33.00000000016795
+RangeError: Array buffer allocation failed | 34
+RangeError: Invalid array buffer length | 36
+RangeError: Invalid array buffer length | 37
+RangeError: Invalid array buffer length | 40
+RangeError: Invalid array buffer length | 45
+RangeError: Invalid array buffer length | 48
+RangeError: Invalid array buffer length | 50
+RangeError: Invalid array buffer length | 52
+RangeError: Invalid array buffer length | 53
+RangeError: Invalid array buffer length | 53
+RangeError: Array buffer allocation failed | transfer 8589934593
+AB(4) | 
+RangeError: Array buffer allocation failed | transfer 17179869184
+AB(4) | 
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | transfer 137438953472
+AB(4) | 
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | transfer 1099511627776
+AB(4) | 
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | transfer 281474976710656
+AB(4) | 
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | transfer 4503599627370496
+AB(4) | 
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | transfer 9007199254740984
+AB(4) | 
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | transfer Infinity
+AB(4) | 
+RangeError: Invalid array buffer length | transfer -Infinity
+AB(4) | 
+RangeError: Invalid array buffer length | transfer -1.5
+AB(4) | 
+AB(0) | transfer -0.5
+AB(detached 0) | 
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | resize 8589934593
+AB(4/8) | 
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | resize 17179869184
+AB(4/8) | 
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | resize 137438953472
+AB(4/8) | 
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | resize 1099511627776
+AB(4/8) | 
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | resize 281474976710656
+AB(4/8) | 
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | resize 4503599627370496
+AB(4/8) | 
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | resize 9007199254740984
+AB(4/8) | 
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | resize Infinity
+AB(4/8) | 
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | resize -Infinity
+AB(4/8) | 
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | resize -1.5
+AB(4/8) | 
+undefined | resize -0.5
+AB(0/8) | 
+RangeError: Invalid array buffer max length | max 34359738369
+RangeError: Invalid array buffer max length | max 68719476736
+RangeError: Invalid array buffer max length | max 137438953472
+RangeError: Invalid array buffer max length | max 281474976710656
+RangeError: Invalid array buffer max length | max 9007199254740991
+RangeError: Invalid array buffer max length | max Infinity
+RangeError: Invalid array buffer max length | max -Infinity
+RangeError: Invalid array buffer length | long 34359738368 len proto
+RangeError: Invalid array buffer max length | len get max max
+RangeError: Invalid array buffer max length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | long 9007199254740991 len proto
+RangeError: Invalid array buffer max length | len get max max
+RangeError: Invalid array buffer max length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | long 9007199254740992 len proto
+RangeError: Invalid array buffer max length | len get max max
+RangeError: Invalid array buffer max length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | long 1152921504606847000 len proto
+RangeError: Invalid array buffer max length | len get max max
+RangeError: Invalid array buffer max length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | long Infinity len proto
+RangeError: Invalid array buffer max length | len get max max
+RangeError: Invalid array buffer max length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer max length | len max
+RangeError: Invalid array buffer length | long -1 len
+RangeError: Invalid array buffer length | len
+RangeError: Invalid array buffer max length | len max
+RangeError: Invalid array buffer length | len
+RangeError: Invalid array buffer length | len
+RangeError: Invalid array buffer length | long -Infinity len
+RangeError: Invalid array buffer length | len
+RangeError: Invalid array buffer max length | len max
+RangeError: Invalid array buffer length | len
+RangeError: Invalid array buffer length | len
+RangeError: Invalid array buffer max length | 34359738367 16383
+RangeError: Invalid array buffer max length | 34359738367 1
+RangeError: Invalid array buffer max length | 34359738367 0
+RangeError: Invalid array buffer max length | 16384 16383
+RangeError: Invalid array buffer max length | 16384 1
+RangeError: Invalid array buffer max length | 16384 0
+RangeError: Invalid array buffer length | 16383 16383
+RangeError: Invalid array buffer length | 16383 1
+RangeError: Invalid array buffer max length | 16383 0
+RangeError: Invalid array buffer max length | 1 16383
+RangeError: Invalid array buffer length | 1 1
+RangeError: Invalid array buffer max length | 1 0
+RangeError: Invalid array buffer max length | 0 16383
+RangeError: Invalid array buffer max length | 0 1
+RangeError: Invalid array buffer length | 0 0
+TypeError: Method Map.prototype.get called on incompatible receiver [object ArrayBuffer] | 
+# ok
+==== sg-case c26061cf86cf9179
+RangeError: Invalid array buffer length | 34359738368
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | 
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | 
+RangeError: ArrayBuffer.prototype.transferToFixedLength: Invalid length parameter | 
+RangeError: Invalid array buffer length | 34359738369
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | 
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | 
+RangeError: ArrayBuffer.prototype.transferToFixedLength: Invalid length parameter | 
+RangeError: Invalid array buffer length | 
+RangeError: Invalid array buffer max length | 
+RangeError: Array buffer allocation failed | 
+RangeError: Invalid array buffer max length | 
+RangeError: Array buffer allocation failed | 
+AB(2/17179869184) | 
+AB(2) | 
+AB(5/17179869184) | 
+# ok

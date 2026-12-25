@@ -13,7 +13,8 @@
 //! it and from then on `complete` is true, `naturalWidth`/`naturalHeight`
 //! are the image's own size and `currentSrc` the URL that loaded; the
 //! window's `load` comes after the `load` or `error` of every image that
-//! was in the document, and does not wait for one the engine gave up on.
+//! was in the document. (Chrome's waits however long that takes; this
+//! engine's waits one subresource budget.)
 //!
 //! Each page logs to `L` what it heard and what the image read then:
 //! `{complete,naturalWidth,naturalHeight,currentSrc}`.
@@ -77,6 +78,11 @@ fn load(body: &str, routes: Vec<(&'static str, &'static str, Vec<u8>)>, mode: Mo
         ..EngineConfig::default()
     };
     load_with(body, routes, config)
+}
+
+/// The app's load, with a request ending after `ms` without a byte.
+fn silent_after(ms: u64) -> EngineConfig {
+    EngineConfig { subresource_budget_ms: 300, network_silence_ms: ms, post_load_requests_live: true, ..EngineConfig::default() }
 }
 
 fn load_with(body: &str, mut routes: Vec<(&'static str, &'static str, Vec<u8>)>, config: EngineConfig) -> Page {
@@ -257,18 +263,16 @@ fn a_broken_image_hears_error_before_the_window_load() {
     }
 }
 
-/// An image the engine gave up on (its budget ran out) does not hold the
-/// window's `load`: the load waits one subresource budget for the images
-/// of the document, then goes on. The image reads as still loading and
-/// hears nothing.
+/// An image still out after one subresource budget does not hold the
+/// window's `load`; it reads as loading until it is in, then hears its own.
 #[test]
-fn an_image_the_engine_gave_up_on_does_not_hold_the_window_load() {
+fn a_late_image_does_not_hold_the_window_load_and_loads_after_it() {
     for mode in BOTH {
-        let body = "<img id=a src=/hang.png?delay=4000><script>watch($('a'),'a');</script>";
-        let mut page = load(body, vec![a("/hang.png?delay=4000")], mode, 400);
+        let body = "<img id=a src=/late.png?delay=3000><script>watch($('a'),'a');\
+            window.addEventListener('load',function(){ev('then',$('a'))});</script>";
+        let mut page = load(body, vec![a("/late.png?delay=3000")], mode, 400);
         assert!(page.took < std::time::Duration::from_millis(2_500), "{mode:?}: the load took {:?}", page.took);
-        assert_eq!(page.log(), "DCL | winload", "{mode:?}");
-        assert_eq!(page.run("st($('a'))"), "{false,0,0,}", "{mode:?}");
+        assert_eq!(page.log(), "DCL | winload | then{false,0,0,} | a.load{true,40,30,/late.png?delay=3000}", "{mode:?}");
     }
 }
 
@@ -506,22 +510,21 @@ fn decode_settles_with_the_image() {
     assert!(at("a.load") < at("winload"), "{log}");
 }
 
-/// R1 nit 1: an image the engine gave up on (its budget spent) hears no
-/// event, so a `decode()` waiting on it would wait for good and content
-/// revealed after `await img.decode()` would stay hidden. Its pending
-/// `decode()` resolves when the engine gives up, as it did before E54, and
-/// one asked for afterwards resolves at once.
+/// An image whose server falls silent has failed: `error`, and its
+/// `decode()` rejects, one asked for before it and one after.
 #[test]
-fn decode_settles_when_the_engine_gives_up_on_the_image() {
-    let body = "<img id=a src=/hang.png?delay=4000><script>\
+fn decode_rejects_when_the_images_server_falls_silent() {
+    let body = "<img id=a src=/hang.png?delay=4000><script>watch($('a'),'a');\
         $('a').decode().then(function(){ev('early.resolved')},function(e){ev('early.rejected:'+e.name)});</script>";
-    let mut page = load(body, vec![a("/hang.png?delay=4000")], Mode::App, 400);
+    let mut page = load_with(body, vec![a("/hang.png?delay=4000")], silent_after(1_000));
     page.settle();
     page.run("$('a').decode().then(function(){ev('late.resolved')},function(e){ev('late.rejected:'+e.name)});0");
     page.settle();
     let log = page.log();
-    assert!(log.contains("early.resolved") && log.contains("late.resolved"), "{log}");
-    assert!(!log.contains("a.load") && !log.contains("error"), "{log}");
+    for heard in ["a.error{true,0,0,/hang.png?delay=4000}", "early.rejected:EncodingError", "late.rejected:EncodingError"] {
+        assert_eq!(log.matches(heard).count(), 1, "{heard} once in {log}");
+    }
+    assert!(!log.contains("a.load") && !log.contains("resolved"), "{log}");
 }
 
 /// Chrome rejects a pending `decode()` with an EncodingError when `src`
@@ -572,16 +575,16 @@ fn a_broken_data_url_image_hears_error() {
 }
 
 /// R1 nit 2: an image outside the document is dropped from the engine's
-/// list once the engine gave up on it, or once the node is gone.
+/// list once its load has ended without it, or once the node is gone.
 #[test]
-fn the_detached_list_is_pruned_after_a_give_up() {
-    let mut page = load("", vec![a("/hang.png?delay=4000")], Mode::App, 300);
+fn the_detached_list_is_pruned_after_a_silent_server() {
+    let mut page = load_with("", vec![a("/hang.png?delay=4000")], silent_after(1_000));
     page.run("var p=new Image();p.src='/hang.png?delay=4000';0");
     page.settle();
     std::thread::sleep(std::time::Duration::from_millis(1500));
     page.settle();
     let left = page.engine.views[&page.view].lay.loaded_images.borrow().detached.len();
-    assert_eq!(left, 0, "detached entries left after the give-up");
+    assert_eq!(left, 0, "detached entries left after the load ended");
 }
 
 /// Prometheus on #1039 (LOW): an image that never enters the document picks its source by the

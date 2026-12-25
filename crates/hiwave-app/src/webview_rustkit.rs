@@ -161,6 +161,10 @@ pub struct RustKitView {
     /// The tabs the page asked to open, harvested on the content-thread path with the
     /// navigation id they came from, until taken (WINDOW-OPEN).
     open_requests: RefCell<Vec<(rustkit_engine::OpenRequest, u64)>>,
+    /// WINDOW-CLOSE: the page asked to close its tab (the asking document's navigation id),
+    /// harvested on the content-thread path until taken; and the tab rights last sent to the page.
+    close_asked: Cell<Option<u64>>,
+    close_rights: Cell<Option<rustkit_engine::CloseRights>>,
     /// The files the page asked to save, until taken.
     downloads: RefCell<Vec<rustkit_engine::PageDownload>>,
     /// The initiator of the navigation `script_nav` holds, until it is taken.
@@ -1023,6 +1027,8 @@ impl RustKitView {
             script_nav: RefCell::new(None),
             script_nav_initiator: RefCell::new(String::new()),
             open_requests: RefCell::new(Vec::new()),
+            close_asked: Cell::new(None),
+            close_rights: Cell::new(None),
             downloads: RefCell::default(),
             harvested_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
@@ -1702,6 +1708,33 @@ impl RustKitView {
         }
         self.ask(|reply| PageCmd::Input(PageInput::TakeOpenRequests { reply }))
             .unwrap_or_default()
+    }
+
+    /// WINDOW-CLOSE: what the page may do with its tab's `window.close()`: `opened_by_page`, and
+    /// whether the tab has been on one document only (its history here). Sent when it changes.
+    pub fn set_close_rights(&self, opened_by_page: bool) -> rustkit_engine::CloseRights {
+        let one_document = self.history.borrow().shown.len() <= 1;
+        let rights = rustkit_engine::CloseRights { opened_by_page, one_document };
+        if self.close_rights.get() != Some(rights) && self.is_open() {
+            self.close_rights.set(Some(rights));
+            self.submit_queued(PageCmd::SetCloseRights(rights));
+        }
+        rights
+    }
+
+    /// WINDOW-CLOSE: whether the page asked to close its tab since the last call.
+    pub fn take_close_request(&self) -> bool {
+        if self.content.is_some() {
+            self.harvest();
+            // Harvested on an earlier pass: a load since (the URL bar, a shared view's next tab) outdates it.
+            return self.close_asked.take().is_some_and(|nav_id| !stale_nav(self.accepted_nav.get(), nav_id));
+        }
+        self.ask(|reply| PageCmd::Input(PageInput::TakeCloseRequest { reply })).unwrap_or(false)
+    }
+
+    /// WINDOW-CLOSE: the tab stays open after its page asked to close it; the page's console says `why`.
+    pub fn close_refused(&self, why: &str) {
+        self.submit_queued(PageCmd::CloseRefused(why.to_string()));
     }
 
     /// What asked for the navigation [`Self::take_script_navigation`] last
@@ -2518,6 +2551,9 @@ impl RustKitView {
         self.chrome_updates.borrow_mut().loading = Some(false);
         let _ = self.dialog.borrow_mut().take();
         self.context_menu.set(None);
+        // WINDOW-CLOSE: the new page thread knows no rights; the next turn sends them.
+        self.close_rights.set(None);
+        self.close_asked.set(None);
         self.ipc_inbox.borrow_mut().clear();
         self.internal_reads.borrow_mut().clear();
         self.backing.set(self.live_backing());
@@ -2637,6 +2673,7 @@ impl RustKitView {
                         .borrow_mut()
                         .push((rustkit_engine::OpenRequest { url, opener, initiator, post, from }, nav_id));
                 }
+                PageEvent::CloseRequested { nav_id } => self.close_asked.set(Some(nav_id)),
                 PageEvent::Download(file) => self.downloads.borrow_mut().push(file),
                 PageEvent::Focused(focused) => self.page_focused.set(focused),
                 PageEvent::TextFocused(text) => self.page_text_focused.set(text),
@@ -3002,6 +3039,7 @@ fn stale(accepted: u64, event: &PageEvent) -> bool {
         | PageEvent::LoadState { nav_id, .. }
         | PageEvent::NavigateRequested { nav_id, .. }
         | PageEvent::OpenTab { nav_id, .. }
+        | PageEvent::CloseRequested { nav_id }
         | PageEvent::Ipc { nav_id, .. }
         | PageEvent::InternalRead { nav_id, .. } => *nav_id,
         PageEvent::Commit(commit) => commit.nav_generation,
@@ -4479,6 +4517,48 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
             taken.is_none(),
             "a script navigation harvested before the URL bar overrode it: {taken:?}"
         );
+    }
+
+    /// Whether the view holds a close its page asked for, harvested and not yet taken.
+    fn close_waiting(view: &RustKitView) -> bool {
+        view.close_asked.get().is_some()
+    }
+
+    /// WINDOW-CLOSE (R2 on #2417): a close the page asked for, harvested before a URL-bar load (or
+    /// a tab's address in a shared view) moved the view on, closes nothing: the tab now shows
+    /// another page. Run by `cargo test -p hiwave-app --features rustkit --bin hiwave close_request`.
+    #[test]
+    fn content_thread_a_harvested_close_request_does_not_close_the_page_loaded_after_it() {
+        let view = content_view();
+        let (base, _log) = logging_server("<body><p>old</p></body>");
+        load_and_settle(&view, &base);
+        view.set_close_rights(true);
+        assert_eq!(read(&view, "close(); String(closed)"), r#"String("true")"#);
+        let deadline = Instant::now() + EVENT_LIMIT;
+        while !close_waiting(&view) {
+            assert!(Instant::now() < deadline, "the page never asked to close");
+            view.process_events();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        view.load_url_blocking(&format!("{base}typed"), LoadBy::User);
+        assert!(!view.take_close_request(), "a close harvested before the URL bar's load");
+    }
+
+    /// WINDOW-CLOSE (R2 on #2417): a page thread started again hears its tab's rights anew; it
+    /// would keep the defaults (a tab the person opened, more than one entry) for good. Run by
+    /// `cargo test -p hiwave-app --features rustkit --bin hiwave close_request`.
+    #[test]
+    fn a_restarted_page_is_sent_its_close_request_rights_again() {
+        let base = slow_server(Duration::ZERO, "<p>fine</p>");
+        let view = breakable_view();
+        load_and_settle(&view, &base);
+        view.set_close_rights(true);
+        view.replace_failed(PageFailure::Crashed);
+        load_and_settle(&view, &base);
+        view.set_close_rights(true);
+        assert_eq!(read(&view, "close(); String(closed)"), r#"String("true")"#, "the restarted page knows a page opened its tab");
+        assert!(wake_while(&view, EVENT_LIMIT, close_waiting).is_some(), "close_request: never asked");
+        assert!(view.take_close_request());
     }
 
     /// NAV-FORMS (R1 on #1820): the "Script navigation" log line names what
