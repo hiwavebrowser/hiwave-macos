@@ -1585,6 +1585,79 @@ mod tests {
     }
 
     #[test]
+    fn stop_a_new_navigation_and_close_each_end_the_document_request() {
+        type End = fn(&ContentThread);
+        let ends: [(&str, End); 3] = [
+            ("stop", |page| page.stop()),
+            ("navigate", |page| drop(page.navigate(Url::parse("data:text/html,next").unwrap()))),
+            ("close", |page| page.shutdown()),
+        ];
+        for (name, end) in ends {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                // Never answers: first the request, then the end of the connection.
+                while std::io::Read::read(&mut socket, &mut [0u8; 4096]).is_ok_and(|n| n > 0) {
+                    let _ = tell.send("asked");
+                }
+                let _ = tell.send("closed");
+            });
+            let page = page();
+            page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+            assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok("asked"), "{name}");
+            end(&page);
+            let mut last = told.recv_timeout(Duration::from_secs(5));
+            while last == Ok("asked") {
+                last = told.recv_timeout(Duration::from_secs(5));
+            }
+            assert_eq!(last, Ok("closed"), "{name}: the request goes on");
+        }
+    }
+
+    /// The time is simulated: the page's record is made older than the hang limit, again and again while it waits.
+    #[test]
+    fn a_page_that_waits_past_the_hang_limit_for_a_document_is_not_hung_and_stops() {
+        let past = crate::page_health::hang_limit() + Duration::from_secs(10);
+        let (port, release, seen) = serve(|path, release| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while path == "/slow" && !release.load(Ordering::Acquire) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            (200, "text/html", b"<p id=t>shown</p>".to_vec())
+        });
+        let page = page();
+        let first = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        wait_complete(&page, first);
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/slow")).unwrap());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !seen.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == "/slow") {
+            assert!(Instant::now() < end, "the document was never asked for");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..20 {
+            page.state.borrow().progress.age(past);
+            // The page notes that it moves each time it looks for the answer.
+            std::thread::sleep(Duration::from_millis(50));
+            assert_eq!(page.failure(), None);
+        }
+        page.state.borrow().progress.age(past);
+        page.stop();
+        let events = events_for(&page, nav_id, Duration::from_secs(3));
+        assert_eq!(failed_count(&events), 1, "{events:?}");
+        let mut text = page.eval("document.getElementById('t').textContent");
+        assert!(wait_recv(&mut text, Duration::from_secs(5)).expect("an answer").expect("eval").contains("shown"));
+
+        // The same record does mean hung for a page that is busy.
+        page.enqueue(PageCmd::Block(2_000));
+        std::thread::sleep(Duration::from_millis(500));
+        page.state.borrow().progress.age(past);
+        assert_eq!(page.failure(), Some(PageFailure::Hung));
+        release.store(true, Ordering::Release);
+    }
+
+    #[test]
     fn a_failed_navigation_is_reported_failed_once() {
         // #730 follow-up (e): an empty error response failed in the engine
         // (one Failed) and again in end_uncommitted_nav (a second).
