@@ -1542,6 +1542,18 @@ fn a_page_closes_only_the_tabs_chrome_lets_it() {
             assert_eq!((tabs(), active()), (1, a), "{what}: tab b is gone and tab a is shown");
             titled(&turn(), "/a2", &format!("{what}: tab a's page"), &report);
 
+            // New Tab, then an address typed: Chrome keeps the New Tab page as the tab's first
+            // entry, so its page may not close it (WINDOW-CLOSE-NTP).
+            let made = ipc::commands::handle_message(&state, IpcMessage::CreateTab { url: None });
+            assert!(matches!(made, ipc::IpcResponse::Success { .. }), "{what}: tab c made");
+            let c = active();
+            crate::on_new_tab(&views, &state, &*turn(), &chrome);
+            let shown = turn();
+            crate::on_navigate(&views, format!("{base}/c"), NavInitiator::Browser, &state, &*shown, &chrome);
+            let shown = at("/c");
+            assert_eq!(close(&shown), ("false".into(), false), "{what}: tab c");
+            assert_eq!((tabs(), active()), (2, c), "{what}: tab c stays");
+
             // The window's last tab, with one entry of its own: it stays, and its page hears so.
             let (state1, _dir1) = crate::internal_nav_tests::state_with_tab(&format!("{base}/one"));
             let one = state1.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("tab");
