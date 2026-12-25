@@ -1050,12 +1050,9 @@ impl<S: Store> Vm<S> {
                     Op::BitNot { d, a, fb } => {
                         // Not through `bits!`, which would turn the one operand into a number twice.
                         let a = get!(a);
-                        let x = match a.as_int32() {
-                            Some(x) => x,
-                            None => {
-                                see!(fb, seen(a, a));
-                                to_int32(if let Some(x) = a.as_f64() { x } else { ok!(self.number_of(a)) })
-                            }
+                        let x = if let Some(x) = a.as_int32() { x } else {
+                            see!(fb, seen(a, a));
+                            to_int32(if let Some(x) = a.as_f64() { x } else { ok!(self.number_of(a)) })
                         };
                         set!(d, S::V::int32(!x));
                     }
