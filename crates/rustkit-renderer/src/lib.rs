@@ -57,6 +57,7 @@ pub mod dither;
 mod canvas_gpu;
 pub use canvas_gpu::{CanvasReplay, CANVAS_OVER_CAP_LIMIT, CANVAS_SCRATCH_BUDGET, CANVAS_TEXTURE_BUDGET, CANVAS_VERTEX_CAP};
 mod cull;
+mod scaled_list;
 mod scroll_index;
 pub use scroll_index::ScrollIndex;
 mod shadow_blur;
@@ -275,15 +276,15 @@ pub(crate) const PREMULTIPLIED_TEXELS: f32 = -1.0;
 /// whole texture into the box.
 pub(crate) fn image_paint_quad(
     content_box: Rect,
-    natural: (u32, u32),
+    natural: (f32, f32),
     object_fit: ObjectFit,
     object_position: (f32, f32),
     object_position_offset: (f32, f32),
 ) -> Option<(Rect, [f32; 4])> {
     object_fit.paint_quad(
         content_box,
-        natural.0 as f32,
-        natural.1 as f32,
+        natural.0,
+        natural.1,
         object_position,
         object_position_offset,
     )
@@ -659,6 +660,10 @@ pub struct Renderer {
     /// The page's scroll offset, applied while a list is executed (see
     /// `set_scroll_offset`).
     scroll_offset: (f32, f32),
+    /// See `set_scale`.
+    scale: f32,
+    /// `scroll_offset` in device px, while a list is executed.
+    drawn_scroll: (f32, f32),
     /// What the open `PushWindowSticky` runs have moved things by, and that
     /// sum outside the innermost of them.
     window_sticky: (f32, f32),
@@ -670,6 +675,8 @@ pub struct Renderer {
     /// address is its replacement's and the length the edited list's, what was presented.
     last_list: (usize, usize),
     scroll_index: ScrollIndex,
+    /// The list being drawn, in device px (`set_scale`).
+    scaled: scaled_list::ScaledList,
     /// Counters of the frame being drawn (see `FrameStats`).
     stats: FrameStats,
     submits: frame_stats::SubmitCounter,
@@ -988,11 +995,14 @@ impl Renderer {
             stacking_contexts: Vec::new(),
             transform_stack: Vec::new(),
             scroll_offset: (0.0, 0.0),
+            scale: 1.0,
+            drawn_scroll: (0.0, 0.0),
             window_sticky: (0.0, 0.0),
             window_sticky_outer: Vec::new(),
             window_sticky_outside_fixed: (0.0, 0.0),
             last_list: (0, 0),
             scroll_index: ScrollIndex::window(),
+            scaled: Default::default(),
             stats: FrameStats::default(),
             submits: Default::default(),
             arena_bytes: Default::default(),
@@ -1379,10 +1389,32 @@ impl Renderer {
     /// a copy of every command on every scrolled frame, 2.2M of them on
     /// the Wikipedia portal.
     ///
-    /// Drawn at the nearest whole pixel, as Chrome draws a scrolled page: every edge then looks the same at
-    /// every offset, and the outlines' masks are found again.
+    /// Drawn at the nearest whole device pixel (`device_scroll`), as Chrome draws a scrolled page: every edge
+    /// then looks the same at every offset, and the outlines' masks are found again.
     pub fn set_scroll_offset(&mut self, offset: (f32, f32)) {
-        self.scroll_offset = (offset.0.round(), offset.1.round());
+        self.scroll_offset = offset;
+    }
+
+    /// The scroll offset a list is drawn at, in whole device px.
+    fn device_scroll(&self) -> (f32, f32) {
+        ((self.scroll_offset.0 * self.scale).round(), (self.scroll_offset.1 * self.scale).round())
+    }
+
+    /// Its vertical part in the CSS px of the list.
+    fn css_scroll_y(&self) -> f32 {
+        self.device_scroll().1 / self.scale
+    }
+
+    /// Device px per CSS px for the lists drawn from here on (the display's scale times the page zoom).
+    /// A list, its scroll offset and its scroll index stay in CSS px; what is visible of it is scaled
+    /// as it is drawn, so glyphs are rasterised at the size they are shown at.
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale;
+    }
+
+    /// The viewport's height in the CSS px of the list.
+    fn css_viewport_height(&self) -> f32 {
+        self.viewport_size.1 as f32 / self.scale
     }
 
     /// Address and length of the last list `execute` drew.
@@ -1584,12 +1616,12 @@ impl Renderer {
     /// The translate a scrolled list is drawn in, as `set_scroll_offset`
     /// describes it: `sign` -1 for the page, +1 for a fixed run.
     fn scroll_translate(&mut self, sign: f32) {
-        let (x, y) = self.scroll_offset;
+        let (x, y) = self.drawn_scroll;
         self.push_transform([1.0, 0.0, 0.0, 1.0, sign * x, sign * y], (0.0, 0.0));
     }
 
     fn scrolled(&self) -> bool {
-        self.scroll_offset != (0.0, 0.0)
+        self.device_scroll() != (0.0, 0.0)
     }
 
     /// Execute a display list and render to a target.
@@ -1610,7 +1642,7 @@ impl Renderer {
         overlay: &[DisplayCommand],
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
-        self.execute_parts(commands, &[commands, overlay], 0, false, target)
+        self.execute_parts(None, commands, &[commands, overlay], 0, false, target)
     }
 
     /// Window scroll retains the same page across frames. Keep the page's
@@ -1629,34 +1661,40 @@ impl Renderer {
         if !self.measure {
             if let Some((base, range, replacement)) = commands.panel_edit() {
                 let indexed = self.scroll_index.tracks(base);
+                let (height, scroll_y) = (self.css_viewport_height(), self.css_scroll_y());
                 let mut parts = self.scroll_index.panel_parts(
-                    base, range, replacement, self.scroll_offset.1, self.viewport_size.1 as f32,
+                    base, range, replacement, scroll_y, height,
                 );
                 let rebuilt = !indexed && self.scroll_index.tracks(base);
                 let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
                 parts.push(overlay);
-                let drawn = self.execute_parts(&base.commands, &parts, skipped, rebuilt, target);
+                let drawn = self.execute_parts(Some(base), &base.commands, &parts, skipped, rebuilt, target);
                 // What was presented is the edit: its replacement and the whole list's length, not
                 // the base list it was drawn around.
                 self.last_list = (replacement.as_ptr() as usize, commands.len());
                 return drawn;
             }
         }
+        // A scaled list pays per command drawn, so it is indexed from the first draw.
         // Pay nothing on an initial draw at the top. When scrolling back
         // to the top, use the same index as the preceding frames.
         let indexed = self.scroll_index.tracks(list);
-        if self.measure || commands.len() < 256 || (!self.scrolled() && !indexed) {
-            return self.execute_with_overlay(commands, overlay, target);
+        if self.measure || commands.len() < 256 || (!self.scrolled() && !indexed && self.scale == 1.0) {
+            return self.execute_parts(Some(list), commands, &[commands, overlay], 0, false, target);
         }
-        let mut parts = self.scroll_index.visible(list, self.scroll_offset.1, self.viewport_size.1 as f32);
+        let (height, scroll_y) = (self.css_viewport_height(), self.css_scroll_y());
+        let mut parts = self.scroll_index.visible(list, scroll_y, height);
         let index_rebuilt = !indexed && self.scroll_index.tracks(list);
         let skipped = commands.len() - parts.iter().map(|p| p.len()).sum::<usize>();
         parts.push(overlay);
-        self.execute_parts(commands, &parts, skipped, index_rebuilt, target)
+        self.execute_parts(Some(list), commands, &parts, skipped, index_rebuilt, target)
     }
 
+    /// Draw `parts` of `commands` (with overlays and edits that are not). At a scale, what is a run of
+    /// `list` is drawn from its kept device-px copy and the rest is scaled for this frame.
     fn execute_parts(
         &mut self,
+        list: Option<&Arc<rustkit_layout::DisplayList>>,
         commands: &[DisplayCommand],
         parts: &[&[DisplayCommand]],
         skipped: usize,
@@ -1664,6 +1702,44 @@ impl Renderer {
         target: &wgpu::TextureView,
     ) -> Result<(), RendererError> {
         self.last_list = (commands.as_ptr() as usize, commands.len());
+        self.drawn_scroll = self.device_scroll();
+        if self.scale == 1.0 {
+            return self.draw_parts(parts, skipped, index_rebuilt, 0, target);
+        }
+        let mut kept = std::mem::take(&mut self.scaled);
+        let list = list.filter(|list| kept.hold(list, self.scale));
+        let mut scaled = 0;
+        // Each part: a run of the kept copy, or its own.
+        let device: Vec<Result<std::ops::Range<usize>, Vec<DisplayCommand>>> = parts
+            .iter()
+            .map(|part| match list.and_then(|list| scaled_list::run_of(&list.commands, part)) {
+                Some(run) => {
+                    scaled += kept.fill(commands, run.clone());
+                    Ok(run)
+                }
+                None => {
+                    scaled += part.len() as u64;
+                    Err(rustkit_layout::scale_commands(part, self.scale))
+                }
+            })
+            .collect();
+        let parts: Vec<&[DisplayCommand]> =
+            device.iter().map(|part| part.as_ref().map_or_else(|own| own.as_slice(), |run| kept.run(run.clone()))).collect();
+        let drawn = self.draw_parts(&parts, skipped, index_rebuilt, scaled, target);
+        drop(parts);
+        self.scaled = kept;
+        drawn
+    }
+
+    /// `parts` in device px, in one frame. `scaled` commands were scaled for it.
+    fn draw_parts(
+        &mut self,
+        parts: &[&[DisplayCommand]],
+        skipped: usize,
+        index_rebuilt: bool,
+        scaled: u64,
+        target: &wgpu::TextureView,
+    ) -> Result<(), RendererError> {
         let count = skipped + parts.iter().map(|p| p.len()).sum::<usize>();
         // A frame: the shadow meshes' build budget starts over.
         self.shadow_meshes.begin_frame();
@@ -1687,16 +1763,19 @@ impl Renderer {
             index_rebuilt,
             rebuilds,
             per_pass,
+            scaled,
             ..FrameStats::default()
         };
         self.stats = fresh_stats(0, false);
         self.submits.take();
         self.arena_bytes.take();
         self.kind_stats.clear();
+        self.glyph_cache.begin_frame();
         let before = self.glyph_cache.resets();
+        self.glyph_cache.begin_walk(glyph::Walk::Whole(1));
         let drawn = self.execute_once(parts, target);
-        let resets = self.glyph_cache.resets() - before;
-        if drawn.is_err() || resets == 0 {
+        let stopped = self.glyph_cache.end_walk();
+        if drawn.is_err() || (self.glyph_cache.resets() == before && !stopped) {
             return self.finish_frame(drawn);
         }
         // The glyph atlas filled up and started over while this frame was
@@ -1711,36 +1790,41 @@ impl Renderer {
         // Drop the recording and record the frame again:
         // every glyph it needs is placed after the reset now, as long as
         // one frame's glyphs fit in the atlas. Once at most, and not when
-        // the atlas started over twice in one walk: then the frame alone
-        // holds more than one atlas and a second walk could not fit either.
+        // the walk stopped at a second start: then the frame alone holds
+        // more than one atlas and a second walk could not fit either.
         // The stats describe the walk that is shown.
         self.discard_frame();
-        if resets == 1 {
+        if !stopped {
             self.stats = fresh_stats(1, false);
             self.submits.take();
             self.arena_bytes.take();
             self.kind_stats.clear();
-            let before = self.glyph_cache.resets();
+            self.glyph_cache.begin_walk(glyph::Walk::Whole(0));
             let drawn = self.execute_once(parts, target);
-            if drawn.is_err() || self.glyph_cache.resets() == before {
+            let stopped = self.glyph_cache.end_walk();
+            if drawn.is_err() || !stopped {
                 return self.finish_frame(drawn);
             }
             self.discard_frame();
         }
         // The frame's glyphs do not fit in the atlas. Draw it as before
         // LAT13, a pass at a time with each submitted as it is recorded, so
-        // a pass samples the atlas as it was when it was recorded and only
-        // the text batched together with glyphs from after a reset is
-        // wrong. From an empty atlas, so the frame is the same every time.
-        tracing::warn!(
-            commands = count,
-            "One frame's glyphs do not fit in the glyph atlas: drawn a pass at a time, some of its text may be wrong"
-        );
+        // a pass samples the atlas as it was when it was recorded, and draw
+        // what is batched before the atlas starts over (`draw_in_passes`).
+        // From an empty atlas, so the frame is the same every time.
+        tracing::warn!(commands = count, "One frame's glyphs do not fit in the glyph atlas: drawn a pass at a time");
         self.stats = fresh_stats(self.stats.rebuilds + 1, true);
         self.submits.take();
         self.glyph_cache.start_over(&self.queue);
         self.per_pass = true;
+        self.glyph_cache.hold_when_full(true);
+        self.glyph_cache.begin_walk(glyph::Walk::Passes);
         let drawn = self.execute_once(parts, target);
+        self.glyph_cache.end_walk();
+        self.glyph_cache.hold_when_full(false);
+        if self.glyph_cache.any_left_out {
+            tracing::warn!("One frame's glyph work has a budget: its largest glyphs are left out");
+        }
         self.per_pass = false;
         self.finish_frame(drawn)
     }
@@ -1751,6 +1835,8 @@ impl Renderer {
         self.stats.submits = self.submits.take();
         self.stats.bytes_uploaded = self.arena_bytes.take();
         self.stats.draws = self.draw_counter.take();
+        self.stats.glyph_bytes = self.glyph_cache.written();
+        self.stats.glyphs_left_out = self.glyph_cache.any_left_out;
         self.trim_layer_slots();
         drawn
     }
@@ -1867,6 +1953,7 @@ impl Renderer {
                     index_rebuilt: self.stats.index_rebuilt,
                     rebuilds: self.stats.rebuilds,
                     per_pass: self.stats.per_pass,
+                    scaled: self.stats.scaled,
                     ..FrameStats::default()
                 };
                 (self.window_sticky, self.window_sticky_outer, self.window_sticky_outside_fixed) = sticky;
@@ -1947,7 +2034,12 @@ impl Renderer {
                 } else if !culled && self.batches_full() && !is_decoration(cmd) {
                     self.flush_mid_stream(target, &layers, &mut cleared)?;
                 }
-                if !culled {
+                if culled {
+                    continue;
+                }
+                if self.per_pass {
+                    self.draw_in_passes(cmd, target, &layers, &mut cleared)?;
+                } else {
                     self.process_command(cmd);
                 }
             }
@@ -2097,6 +2189,102 @@ impl Renderer {
                 Ok(())
             }
         }
+    }
+
+    /// `process_command` for a frame whose glyphs do not fit the atlas: when it finds the atlas
+    /// full, what is batched is drawn, the atlas starts over and the command is drawn again. A run
+    /// larger than the atlas goes a glyph at a time.
+    fn draw_in_passes(
+        &mut self,
+        cmd: &DisplayCommand,
+        base: &wgpu::TextureView,
+        layers: &[(wgpu::TextureView, LayerEffect)],
+        cleared: &mut bool,
+    ) -> Result<(), RendererError> {
+        let fits = self.draw_or_make_room(base, layers, cleared, |r| {
+            r.process_command(cmd);
+            true
+        })?;
+        if fits.is_some() {
+            return Ok(());
+        }
+        if let DisplayCommand::Text { run: Some(run), x, y, color, ascent, undilated, .. } = cmd {
+            let mut one = rustkit_layout::GlyphRun { glyphs: Vec::new(), ..(**run).clone() };
+            let mut held = true;
+            for (glyph, x) in run.glyphs.iter().zip(run.pen_positions(*x)) {
+                one.glyphs.clear();
+                one.glyphs.push(glyph.clone());
+                let ascent = Some(ascent.unwrap_or(run.ascent));
+                let drawn = self.draw_or_make_room(base, layers, cleared, |r| {
+                    r.draw_glyph_run(&one, x, *y, *color, ascent, *undilated)
+                })?;
+                held = drawn != Some(false);
+                if !held {
+                    break;
+                }
+            }
+            if held {
+                return Ok(());
+            }
+        }
+        // Not a run, and larger than the atlas: some of its glyphs may be wrong.
+        self.glyph_cache.hold_when_full(false);
+        self.process_command(cmd);
+        self.glyph_cache.hold_when_full(true);
+        Ok(())
+    }
+
+    /// `draw`, and again from an empty atlas after drawing the batches if it finds the atlas full.
+    /// `None` when it is full then too; the atlas is empty and nothing of `draw` is batched.
+    fn draw_or_make_room(
+        &mut self,
+        base: &wgpu::TextureView,
+        layers: &[(wgpu::TextureView, LayerEffect)],
+        cleared: &mut bool,
+        draw: impl Fn(&mut Self) -> bool,
+    ) -> Result<Option<bool>, RendererError> {
+        for _ in 0..2 {
+            let batched = self.batch_lengths();
+            let drawn = draw(self);
+            if !self.glyph_cache.is_full() {
+                return Ok(Some(drawn));
+            }
+            self.truncate_batches(batched);
+            self.flush_mid_stream(base, layers, cleared)?;
+            self.glyph_cache.make_room(&self.queue);
+        }
+        Ok(None)
+    }
+
+    fn batch_lengths(&self) -> [usize; 11] {
+        [
+            self.color_vertices.len(),
+            self.color_indices.len(),
+            self.texture_vertices.len(),
+            self.texture_indices.len(),
+            self.color_glyph_vertices.len(),
+            self.color_glyph_indices.len(),
+            self.image_vertices.len(),
+            self.image_indices.len(),
+            self.image_runs.len(),
+            self.path_vertices.len(),
+            self.path_indices.len(),
+        ]
+    }
+
+    /// Back to `batch_lengths` before a command that drew text; it adds no image to an open run.
+    fn truncate_batches(&mut self, [cv, ci, tv, ti, gv, gi, iv, ii, runs, pv, pi]: [usize; 11]) {
+        self.color_vertices.truncate(cv);
+        self.color_indices.truncate(ci);
+        self.texture_vertices.truncate(tv);
+        self.texture_indices.truncate(ti);
+        self.color_glyph_vertices.truncate(gv);
+        self.color_glyph_indices.truncate(gi);
+        self.image_vertices.truncate(iv);
+        self.image_indices.truncate(ii);
+        self.image_runs.truncate(runs);
+        self.path_vertices.truncate(pv);
+        self.path_indices.truncate(pi);
     }
 
     /// `PushOpacity` / `PushFilter`: what is batched belongs under the
@@ -3275,7 +3463,7 @@ impl Renderer {
                 let painted_from_run = run
                     .as_deref()
                     .is_some_and(|run| self.draw_glyph_run(run, *x, *y, *color, *ascent, *undilated));
-                if !painted_from_run {
+                if !painted_from_run && !self.glyph_cache.is_full() {
                     self.draw_text_with_metrics(
                         text,
                         *x,
@@ -3730,7 +3918,7 @@ impl Renderer {
             DisplayCommand::PushViewportFixed => {
                 let around = self.window_sticky;
                 if self.scrolled() || around != (0.0, 0.0) {
-                    let (x, y) = self.scroll_offset;
+                    let (x, y) = self.drawn_scroll;
                     self.push_transform([1.0, 0.0, 0.0, 1.0, x - around.0, y - around.1], (0.0, 0.0));
                 }
                 self.window_sticky_outside_fixed = around;
@@ -3746,7 +3934,7 @@ impl Renderer {
 
             // Always a transform, so the pop needs no memory of the shift.
             DisplayCommand::PushWindowSticky(rule) => {
-                let (x, y) = rule.shift(self.scroll_offset, self.window_sticky);
+                let (x, y) = rule.shift(self.drawn_scroll, self.window_sticky);
                 self.window_sticky_outer.push(self.window_sticky);
                 self.window_sticky = (self.window_sticky.0 + x, self.window_sticky.1 + y);
                 self.push_transform([1.0, 0.0, 0.0, 1.0, x, y], (0.0, 0.0));
@@ -5625,7 +5813,7 @@ impl Renderer {
         // CfT-148: "Option 1" at border + 4 on a bare select, at border +
         // padding + 4 on a padded one).
         let text_x = if menu_list {
-            text_x + MENU_LIST_LABEL_INSET
+            text_x + MENU_LIST_LABEL_INSET * self.scale
         } else {
             text_x
         };
@@ -5720,11 +5908,12 @@ impl Renderer {
     /// `padding: 8px 12px`: about 7.5 wide and 4 tall, its centre 8.75px
     /// inside the border box, whatever the author padding or font size.
     fn draw_menu_list_arrow(&mut self, rect: Rect, color: Color) {
-        let (cx, cy) = menu_list_arrow_centre(rect);
+        let z = self.scale;
+        let (cx, cy) = menu_list_arrow_centre(rect, z);
         self.process_command(&DisplayCommand::Polyline {
-            points: vec![(cx - 3.75, cy - 2.0), (cx, cy + 2.0), (cx + 3.75, cy - 2.0)],
+            points: vec![(cx - 3.75 * z, cy - 2.0 * z), (cx, cy + 2.0 * z), (cx + 3.75 * z, cy - 2.0 * z)],
             color,
-            width: 1.75,
+            width: 1.75 * z,
         });
     }
 
@@ -5777,7 +5966,7 @@ impl Renderer {
             }
             self.draw_text_with_metrics(
                 label,
-                row.x + LIST_BOX_OPTION_INSET,
+                row.x + LIST_BOX_OPTION_INSET * self.scale,
                 row.y,
                 if is_selected {
                     LIST_BOX_SELECTED_TEXT
@@ -6271,6 +6460,10 @@ impl Renderer {
                 run.font_size,
             ) {
                 Some(entry) => entries.push(entry),
+                // Its place stays empty; the run is drawn.
+                None if self.glyph_cache.left_out() => {
+                    entries.push(GlyphEntry { tex_coords: [0.0; 4], offset: [0.0; 2], advance: 0.0 })
+                }
                 None => return false,
             }
         }
@@ -6676,7 +6869,7 @@ impl Renderer {
         let Some((natural, premultiplied)) = self
             .texture_cache
             .get(url)
-            .map(|cached| ((cached.width, cached.height), cached.premultiplied))
+            .map(|cached| ((cached.width as f32 * self.scale, cached.height as f32 * self.scale), cached.premultiplied))
         else {
             // If image not loaded, skip (async loading handled elsewhere)
             return;
@@ -6797,7 +6990,7 @@ impl Renderer {
         tint: [f32; 4],
     ) {
         let Some(cached) = self.texture_cache.get(url) else { return };
-        let natural = (cached.width as f32, cached.height as f32);
+        let natural = (cached.width as f32 * self.scale, cached.height as f32 * self.scale);
         if repeat == BackgroundRepeat::Space {
             for (rect, uv) in background_tile_quads(container, size, position, offset, repeat, natural.0, natural.1) {
                 self.draw_background_image_tile(url, rect, uv, tint, Sampling::Clamp);
@@ -9104,7 +9297,7 @@ mod tests {
         // texture ([0, 0, 1, 1]) into the box squashed it.
         let (rect, uv) = super::image_paint_quad(
             super::Rect::new(0.0, 0.0, 140.0, 100.0),
-            (290, 100),
+            (290.0, 100.0),
             super::ObjectFit::Cover,
             (0.5, 0.5),
             (0.0, 0.0),
@@ -9123,7 +9316,7 @@ mod tests {
     fn a_fill_image_still_paints_the_whole_texture_over_the_box() {
         let (rect, uv) = super::image_paint_quad(
             super::Rect::new(5.0, 6.0, 140.0, 100.0),
-            (290, 100),
+            (290.0, 100.0),
             super::ObjectFit::Fill,
             (0.5, 0.5),
             (0.0, 0.0),
@@ -10973,8 +11166,8 @@ fn clip_polygon_to_rect(poly: &[ColorVertex], clip: Rect) -> Vec<ColorVertex> {
 }
 
 /// Centre of a drop-down's arrow in its border box `rect`.
-fn menu_list_arrow_centre(rect: Rect) -> (f32, f32) {
-    (rect.x + rect.width - 8.75, rect.y + rect.height / 2.0)
+fn menu_list_arrow_centre(rect: Rect, zoom: f32) -> (f32, f32) {
+    (rect.x + rect.width - 8.75 * zoom, rect.y + rect.height / 2.0)
 }
 
 /// Row `index` of a list box whose frame encloses `inner`.
@@ -10997,12 +11190,12 @@ mod select_paint_tests {
     #[test]
     fn the_drop_down_arrow_sits_inside_the_right_edge_at_mid_height() {
         let rect = Rect::new(156.1875, 875.0, 137.0, 19.0);
-        let (cx, cy) = menu_list_arrow_centre(rect);
+        let (cx, cy) = menu_list_arrow_centre(rect, 1.0);
         assert!((cx - 284.5).abs() <= 0.5, "arrow centre x {cx}");
         assert_eq!(cy, 884.5);
         // The same distance from the right edge on a padded 155x40 select.
         let big = Rect::new(239.45, 167.0, 155.0, 40.0);
-        let (bx, by) = menu_list_arrow_centre(big);
+        let (bx, by) = menu_list_arrow_centre(big, 1.0);
         assert_eq!(big.x + big.width - bx, rect.x + rect.width - cx);
         assert_eq!(by, 187.0);
     }

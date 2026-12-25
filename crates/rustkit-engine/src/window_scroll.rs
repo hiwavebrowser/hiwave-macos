@@ -21,6 +21,14 @@ struct Regions {
 }
 
 impl Regions {
+    /// In the window's px, where the wheel is.
+    fn zoomed(mut self, zoom: f32) -> Self {
+        for r in &mut self.boxes {
+            *r = Rect::new(r.x * zoom, r.y * zoom, r.width * zoom, r.height * zoom);
+        }
+        self
+    }
+
     fn collect(&mut self, b: &LayoutBox, displaced: bool) {
         if self.uncertain {
             return;
@@ -89,14 +97,14 @@ impl WheelFrame {
             next.regions = view.layout.as_deref().map(|layout| {
                 let mut regions = Regions::default();
                 regions.collect(layout, false);
-                Arc::new(regions)
+                Arc::new(regions.zoomed(view.zoom))
             });
         }
         next.blocking = view.bindings.as_ref().map(|b| b.wheel_blocking_flag());
         if let Some(step) = step {
             next.acknowledged = step.id;
             next.held = step.gesture;
-        } else if previous.is_some_and(|p| p.scroll_offset != view.scroll_offset) {
+        } else if previous.is_some_and(|p| p.scroll_offset != crate::page_zoom::scale_point(view.scroll_offset, view.zoom)) {
             // A script, keyboard scroll, or range clamp wins over any
             // absolute positions already queued against the old offset.
             next.epoch += 1;
@@ -119,6 +127,11 @@ pub struct WheelStep {
 }
 
 impl WheelStep {
+    /// The step with its position in the page's CSS px.
+    pub(crate) fn unzoomed(self, zoom: f32) -> Self {
+        Self { position: self.position.map(|p| crate::page_zoom::scale_point(p, zoom.recip())), ..self }
+    }
+
     pub fn moved(&self) -> bool {
         self.position.is_some()
     }

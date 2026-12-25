@@ -83,6 +83,8 @@ fn commit_with(list: Arc<rustkit_layout::DisplayList>) -> crate::presenter::Fram
         scroll_offset: (0.0, 0.0),
         max_scroll_offset: (0.0, 0.0),
         laid_out_for: (400, 200),
+        zoom: 1.0,
+        backing: 1.0,
         inputs: Vec::new(),
         inputs_unpresented: 0,
         visit: crate::wgate::VisitTag::none(),

@@ -765,8 +765,8 @@ pub fn unite_fallback_extents(
 ) -> (f32, f32, f32) {
     let (ascent, descent, gap) = primary;
     let (fb_ascent, fb_descent, fb_gap) = fallback;
-    let primary_half = gap.round() / 2.0;
-    let fallback_half = fb_gap.round() / 2.0;
+    let primary_half = rustkit_css::device_scale::round(gap) / 2.0;
+    let fallback_half = rustkit_css::device_scale::round(fb_gap) / 2.0;
     (
         (ascent + primary_half).max(fb_ascent + fallback_half),
         (descent + primary_half).max(fb_descent + fallback_half),

@@ -524,7 +524,7 @@ impl layout_ctx::LayoutCtx {
         document: &Document,
         external_stylesheets: &[Stylesheet],
         javascript_enabled: bool,
-        bounds: (u32, u32),
+        bounds: (f32, f32),
     ) -> LayoutBox {
         let lay = building.lay.clone();
         // PASS-MEMO (TEXT-RELAYOUT): this view's layout pass starts; text it wraps as it did in its
@@ -931,7 +931,7 @@ impl layout_ctx::LayoutCtx {
         document: &Document,
         external_stylesheets: &[Stylesheet],
         javascript_enabled: bool,
-        bounds: (u32, u32),
+        bounds: (f32, f32),
         skip_hint: bool,
     ) -> LayoutBox {
         let lay = building.lay.clone();
@@ -1080,6 +1080,7 @@ impl layout_ctx::LayoutCtx {
         let mut inc_key = incremental_layout::Key {
             bounds,
             cb_width,
+            scale: rustkit_css::device_scale::key(),
             fonts: rustkit_layout::webfonts::generation(),
             root_font: rustkit_css::root_font_px().to_bits(),
         };
@@ -1309,7 +1310,7 @@ impl layout_ctx::LayoutCtx {
 
     /// INC5 stage 2: the last layout again, without a build, when the view
     /// keeps it under the same key and nothing animates.
-    pub(crate) fn skipped_build(&self, lay: &Rc<layout_ctx::ViewLayout>, bounds: (u32, u32)) -> Option<LayoutBox> {
+    pub(crate) fn skipped_build(&self, lay: &Rc<layout_ctx::ViewLayout>, bounds: (f32, f32)) -> Option<LayoutBox> {
         // A2.2: a moving svg paint is in the svg's raster key, which the
         // kept layout holds as of its build.
         if lay.animations.borrow().running() || lay.animations.borrow().svg_moving() {
@@ -1320,6 +1321,7 @@ impl layout_ctx::LayoutCtx {
         let key = incremental_layout::Key {
             bounds,
             cb_width: bounds.0 as f32,
+            scale: rustkit_css::device_scale::key(),
             fonts: rustkit_layout::webfonts::generation(),
             root_font: lay.root_font_px.get().unwrap_or(16.0).to_bits(),
         };
@@ -1353,7 +1355,7 @@ pub(crate) fn scrollbar_pass_again(
     root_bar: f32,
     root_remembered: bool,
     cb_width: f32,
-    bounds: (u32, u32),
+    bounds: (f32, f32),
 ) -> bool {
     if tree.mark_overflowing_scrollbars(!remembered.is_empty()) {
         return true;
@@ -1369,7 +1371,7 @@ pub(crate) fn scrollbar_pass_again(
             && cb_width < bounds.0 as f32)
 }
 
-pub(crate) fn finish_root(root_box: &mut LayoutBox, bounds: (u32, u32)) -> incremental_layout::RawRoot {
+pub(crate) fn finish_root(root_box: &mut LayoutBox, bounds: (f32, f32)) -> incremental_layout::RawRoot {
     let mut raw = incremental_layout::RawRoot {
         root: (root_box.dimensions.content.width, root_box.dimensions.content.height),
         body_height: None,
@@ -1478,6 +1480,7 @@ impl layout_ctx::LayoutCtx {
             document: document as *const Document,
             external_sheets: external_stylesheets.len(),
             viewport,
+            scale: rustkit_css::device_scale::key(),
             focus: self.building_focus(),
             page_focus: self
                 .building_lay()

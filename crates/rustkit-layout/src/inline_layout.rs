@@ -959,7 +959,7 @@ impl LayoutBox {
         };
         // An inline-block's inner baseline in whole pixels, exactly as
         // line_member_baseline_extents sizes the line from it.
-        let atomic_above = |above: f32| (above + 0.01).floor();
+        let atomic_above = |above: f32| rustkit_css::device_scale::floor(above + 0.01);
         // A non-atomic inline the pass can seat: baseline-aligned, all on one
         // line. `top|bottom|middle` inlines and wrapped ones stay put
         // (ledgered) but still count toward the line top.

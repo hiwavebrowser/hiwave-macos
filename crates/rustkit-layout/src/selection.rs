@@ -299,9 +299,9 @@ fn run_range_rects(
     };
     let metrics = measure_text_advanced("x", &style.font_family, font_size, style.font_weight, style.font_style);
     let (ascent, descent) = if metrics.ascent > 0.0 {
-        (metrics.ascent.round(), metrics.descent.round())
+        (rustkit_css::device_scale::round(metrics.ascent), rustkit_css::device_scale::round(metrics.descent))
     } else {
-        ((font_size * 0.8).round(), (font_size * 0.2).round())
+        (rustkit_css::device_scale::round(font_size * 0.8), rustkit_css::device_scale::round(font_size * 0.2))
     };
     // Chrome keeps lengths on a 1/64 px grid: a line's origin is
     // rounded to it, and inside the line a left edge goes down to
@@ -335,7 +335,7 @@ fn run_range_rects(
         });
         let origin = grid(line.rect.x);
         let within = |index: usize| -> f32 { advances.iter().take(index - line_from).sum::<f32>() };
-        let top = line.rect.y + ((line.rect.height - (ascent + descent)) / 2.0).floor();
+        let top = line.rect.y + rustkit_css::device_scale::floor((line.rect.height - (ascent + descent)) / 2.0);
         if is_caret {
             // At a line break the caret is at the start of the
             // later line: the last line that holds it wins.

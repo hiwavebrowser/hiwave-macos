@@ -167,14 +167,14 @@ pub(crate) fn text_input_content_width(style: &ComputedStyle, font_size: f32, si
         !family.is_empty() && !NO_AVERAGE_WIDTH.contains(&family) && x > 0.0 && !(zero > 0.0 && x > zero * 1.7);
     let size = if size == 0 { 20.0 } else { size as f32 };
     let width = if trusted {
-        let character = x.max(x.round());
-        let widest = measure("x").ascent.round();
+        let character = x.max(rustkit_css::device_scale::round(x));
+        let widest = rustkit_css::device_scale::round(measure("x").ascent);
         character * size + (widest - character).max(0.0)
     } else {
         zero * size
     };
     // Up to the next whole pixel; a sum a float's width over one stays.
-    (width - 0.001).ceil()
+    rustkit_css::device_scale::ceil(width - 0.001)
 }
 
 pub(crate) fn form_control_intrinsic_size(
@@ -444,7 +444,7 @@ pub(crate) fn form_control_intrinsic_size(
                         style.font_weight,
                         style.font_style,
                     );
-                    let content = m.ascent.round() + m.descent.round() + 2.0;
+                    let content = rustkit_css::device_scale::round(m.ascent) + rustkit_css::device_scale::round(m.descent) + 2.0;
                     // Each side on its own, as for a text input: one the
                     // author did not declare keeps the UA's 1px (Chrome for
                     // Testing 148: 23 with `border-top-width: 5px` alone).
@@ -457,7 +457,7 @@ pub(crate) fn form_control_intrinsic_size(
                         + side(style.border_declared[2], px(&style.border_bottom_width));
                     content + author_pad_v + border_v
                 };
-                (widest.ceil() + well + pb_h, height)
+                (rustkit_css::device_scale::ceil(widest) + well + pb_h, height)
             }
         }
     }

@@ -580,6 +580,7 @@ impl Engine {
     pub(crate) async fn drive_frames(&mut self, id: EngineViewId) {
         let loader = self.loader.clone();
         let referrer = self.subresource_referrer(id);
+        self.enter_scale(id);
         let (requests, page_url, policy) = {
             let Some(view) = self.views.get_mut(&id) else { return };
             let Some(parent) = view.doc.live_bindings() else { return };
@@ -668,6 +669,8 @@ impl Engine {
             // it is the blank document plus what script wrote into it since
             // the insertion, and `document.write` already ran those scripts.
             let was_adopted = adopted.is_some();
+            // After the waits above, before the child is told its size and pixel ratio.
+            self.enter_scale(id);
             let (child, document, target, width, height) = if let Some((child, (width, height))) = adopted {
                 let document = child.document();
                 let held = parent_of(self, id).is_some_and(|parent| parent.frame_holds_window(request.node));
@@ -778,6 +781,7 @@ impl Engine {
             }
             // The frame's own page state, offscreen, at its viewport.
             let bounds = Bounds { x: 0, y: 0, width: width as u32, height: height as u32 };
+            let scale = self.views.get(&id).map_or((1.0, 1.0), |view| (view.zoom, view.backing));
             let Ok(fid) = self.insert_offscreen_view(bounds) else {
                 if let Some(parent) = parent_of(self, id) {
                     parent.drop_child(child);
@@ -826,6 +830,7 @@ impl Engine {
                 frame.doc.document = Some(document.clone());
                 frame.doc.script_policy = policy.clone();
                 frame.announced_viewport = Some((bounds.width, bounds.height));
+                ((frame.zoom, frame.backing), frame.bounds_are_css) = (scale, true);
                 // Not yet scanned for its markup frames: the first turn of
                 // this view scans (`drive_frames` scans when the two differ),
                 // so a frame's own `<iframe>` in its markup is requested.
@@ -1203,12 +1208,13 @@ impl Engine {
             return Ok(false);
         }
         let size = match view.headless_bounds {
-            Some(b) => (b.width, b.height),
+            Some(b) => b,
             None => match self.presenter.as_mut().map(|p| p.host_bounds(self.views[&id].viewhost_id)) {
-                Some(Ok(b)) => (b.width, b.height),
+                Some(Ok(b)) => b,
                 _ => return Ok(false),
             },
         };
+        let size = self.enter_zoom(id, size);
         if self.views[&id].laid_with.as_ref().is_some_and(|w| w.size != size) {
             return Ok(false);
         }
@@ -1247,6 +1253,7 @@ impl Engine {
     }
 
     pub(crate) async fn pump_live_on_turns(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
+        self.enter_scale(id);
         rustkit_flight::fr_event!(TurnStart, id.0, elapsed_ms, if real_clock { "real" } else { "live" });
         let _flight_end = FlightEndOnDrop(rustkit_flight::Kind::TurnEnd, id.0, std::time::Instant::now());
         // DOM-NODE-TABLE: the last turn's detached trees that only script holds go to their

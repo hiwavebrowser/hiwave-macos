@@ -93,7 +93,7 @@ pub enum PageCmd {
     Input(PageInput),
     Resize {
         bounds: Bounds,
-        /// Reserved for the content thread. The engine sizes from `bounds`.
+        /// Device px per point of the display the view is on.
         scale: f64,
         reply: oneshot::Sender<Result<(), String>>,
     },
@@ -145,6 +145,8 @@ pub enum PageCmd {
     },
     GrabKeyboard,
     Relayout,
+    /// The kept zoom of some site changed (`EngineConfig::site_zooms`): take this document's.
+    SyncZoom,
     /// The window's answer to a [`PageEvent::InternalRead`] of navigation
     /// `nav_id`; dropped unless the page still shows that internal page
     /// ([`crate::Engine::answer_view_internal_read`]).
@@ -256,7 +258,9 @@ fn devtools_answer(engine: &mut Engine, view: EngineViewId, query: DevtoolsQuery
                 Err(_) => (DevtoolsAnswer::Unavailable, false),
             };
         }
-        DevtoolsQuery::NodeAt { x, y } => engine.devtools_node_at(view, x, y).map(DevtoolsAnswer::Node),
+        DevtoolsQuery::NodeAt { x, y } => engine
+            .devtools_node_at(view, x / engine.view_zoom(view), y / engine.view_zoom(view))
+            .map(DevtoolsAnswer::Node),
         DevtoolsQuery::DomTree { root, reveal } => {
             engine.devtools_dom_tree(view, root, reveal).map(DevtoolsAnswer::Tree)
         }
@@ -277,6 +281,45 @@ pub(crate) fn devtools_wakes_window(answer: &DevtoolsAnswer, frame_changed: bool
         DevtoolsAnswer::Console(c) => !c.entries.is_empty() || c.page_changed || c.tree_stale,
         DevtoolsAnswer::Done => frame_changed,
         _ => true,
+    }
+}
+
+impl PageInput {
+    /// The input with its points and distances in the CSS px of a page zoomed to `zoom`.
+    fn unzoomed(mut self, zoom: f32) -> Self {
+        if zoom == 1.0 {
+            return self;
+        }
+        match &mut self {
+            PageInput::MouseDown { x, y, .. }
+            | PageInput::SecondaryDown { x, y }
+            | PageInput::SecondaryUp { x, y }
+            | PageInput::MouseMove { x, y }
+            | PageInput::Click { x, y, .. }
+            | PageInput::FocusAt { x, y, .. }
+            | PageInput::LinkAt { x, y, .. } => {
+                (*x, *y) = (*x / zoom, *y / zoom);
+            }
+            PageInput::Scroll { dx, dy, .. } => (*dx, *dy) = (*dx / zoom, *dy / zoom),
+            PageInput::ScrollAt { x, y, dx, dy, window, .. } => {
+                (*x, *y, *dx, *dy) = (*x / zoom, *y / zoom, *dx / zoom, *dy / zoom);
+                *window = window.map(|step| step.unzoomed(zoom));
+            }
+            PageInput::TextKey { .. }
+            | PageInput::KeyUp { .. }
+            | PageInput::MouseLeave
+            | PageInput::FormSubmit { .. }
+            | PageInput::TakeNavigation { .. }
+            | PageInput::TakeOpenRequests { .. }
+            | PageInput::HasFocus { .. }
+            | PageInput::HasTextFocus { .. }
+            | PageInput::CommandKey { .. }
+            | PageInput::TabFocus { .. }
+            | PageInput::Ime(_)
+            | PageInput::Edit(_)
+            | PageInput::Accessibility(_) => {}
+        }
+        self
     }
 }
 
@@ -793,9 +836,10 @@ impl EndpointSide {
                 let _ = reply.send(result);
             }
             PageCmd::Input(input) => self.apply_input(engine, input),
-            PageCmd::Resize { bounds, reply, .. } => {
+            PageCmd::Resize { bounds, scale, reply } => {
                 let result = engine
-                    .set_view_bounds(self.view, bounds)
+                    .set_view_backing(self.view, scale as f32)
+                    .and_then(|_| engine.set_view_bounds(self.view, bounds))
                     .map_err(|e| e.to_string());
                 let _ = reply.send(result);
             }
@@ -884,6 +928,12 @@ impl EndpointSide {
                 }
                 self.publish_commit(engine);
             }
+            PageCmd::SyncZoom => {
+                if let Err(e) = engine.apply_site_zoom(self.view) {
+                    tracing::debug!(error = %e, "zoom failed");
+                }
+                self.publish_commit(engine);
+            }
             PageCmd::SetHostReentry { limit } => {
                 engine.set_host_reentry_limit(limit);
             }
@@ -962,6 +1012,9 @@ impl EndpointSide {
 
     fn apply_input(&mut self, engine: &mut Engine, input: PageInput) {
         let view = self.view;
+        // The window's px come in, the page's CSS px are what the engine reads (`page_zoom`).
+        let zoom = engine.view_zoom(view);
+        let input = input.unzoomed(zoom);
         // What the pointer is over may change: the window is told its
         // cursor and tooltip after these (CH2.E4).
         let pointer = matches!(
@@ -1058,7 +1111,7 @@ impl EndpointSide {
             }
             PageInput::SecondaryDown { x, y } => {
                 if engine.context_menu_at_point(view, x, y) {
-                    self.emit(PageEvent::ContextMenu { x, y });
+                    self.emit(PageEvent::ContextMenu { x: x * zoom, y: y * zoom });
                 }
             }
             PageInput::SecondaryUp { x, y } => engine.context_menu_release(view, x, y),
@@ -1438,7 +1491,13 @@ impl EndpointSide {
         if !self.wake_window {
             return;
         }
-        let state = engine.text_input_state(self.view);
+        let zoom = engine.view_zoom(self.view);
+        let state = engine.text_input_state(self.view).map(|mut state| {
+            if let Some(caret) = state.caret.as_mut() {
+                (caret.x, caret.y, caret.height) = (caret.x * zoom, caret.y * zoom, caret.height * zoom);
+            }
+            state
+        });
         if self.last_text_input == Some(state) {
             return;
         }
@@ -2264,6 +2323,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::NoteInput { .. }
         | PageCmd::GrabKeyboard
         | PageCmd::Relayout
+        | PageCmd::SyncZoom
         | PageCmd::SetAccessibility { .. }
         | PageCmd::AccessibilityNow { .. }
         | PageCmd::Devtools { .. } => true,
