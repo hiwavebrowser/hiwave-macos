@@ -1,8 +1,8 @@
 # Adding a part of the library
 
 A part of the library has one file in `src/`, named after it. These parts are not built yet and have their files
-already: `bigint`, `date`, `global` (the functions of the global object), `json`, `map`, `number`, `promise`,
-`reflect`, `regexp`, `set`, `string`. Each has an `install` that marks the standard names that are missing, so that
+already: `bigint`, `date`, `global` (the functions of the global object), `json`, `number`, `promise`,
+`reflect`, `regexp`, `string`. Each has an `install` that marks the standard names that are missing, so that
 a program which reads one stops instead of being told the name does not exist.
 
 ## What a part touches
@@ -65,6 +65,9 @@ starts by asking for its file, its `mod` and `install` lines and its registers.
   `message::tell` is the same for an error of any kind, and for more than one value.
 - **`number 5 is not a function`**, the other way Chrome names a value: `message::wrong_value`. Which of the two a
   function uses is measured, not guessed.
+- **A map or set**: `Scope::table_put` and its neighbours, on an object of class `Map` or `Set`. `table_next` walks it
+  with a `Cursor`, which stays right whatever the program does to the entries meanwhile. A key is looked up anew after
+  any code of the program has run.
 - **A property without running a getter**: `message::nearest` finds it on the object or what it inherits from.
 
 ## What runs the tests

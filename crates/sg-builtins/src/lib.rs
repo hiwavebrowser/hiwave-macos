@@ -64,7 +64,6 @@ mod kept {
     pub const GLOBAL: usize = LIBRARY + 18;
     #[allow(dead_code)]
     pub const JSON: usize = LIBRARY + 20;
-    #[allow(dead_code)]
     pub const MAP: usize = LIBRARY + 22;
     #[allow(dead_code)]
     pub const NUMBER: usize = LIBRARY + 24;
@@ -72,7 +71,6 @@ mod kept {
     pub const PROMISE: usize = LIBRARY + 26;
     #[allow(dead_code)]
     pub const REGEXP: usize = LIBRARY + 30;
-    #[allow(dead_code)]
     pub const SET: usize = LIBRARY + 32;
     pub const STRING: usize = LIBRARY + 34;
     /// `%IteratorPrototype%` and `%ArrayIteratorPrototype%`.

@@ -167,6 +167,11 @@ fn class_name(class: Class) -> &'static str {
         Class::Symbol => "Symbol",
         Class::BigInt => "BigInt",
         Class::Arguments => "Arguments",
+        Class::Map => "Map",
+        Class::Set => "Set",
+        Class::MapIterator => "Map Iterator",
+        Class::SetIterator => "Set Iterator",
+        Class::ArrayIterator => "Array Iterator",
         _ => "Object",
     }
 }
