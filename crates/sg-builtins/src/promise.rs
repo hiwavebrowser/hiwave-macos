@@ -1,5 +1,6 @@
 //! `Promise`: its constructor and methods. What a promise is, and the jobs it makes, are in [`state`]; the promises
 //! rejected without a handler in [`rejected`].
+mod many;
 mod rejected;
 mod state;
 
@@ -9,7 +10,7 @@ use crate::iterator::wrong_receiver;
 use crate::map::species;
 use crate::message::{complain, wrong_value};
 use crate::reflect::not_applicable;
-use crate::{built, constructor, create_from, kept, lacking, link, members, Out};
+use crate::{built, constructor, create_from, kept, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, NativeFn, Promises, Scope, Store};
 use state::{caught, is_promise, new_promise, reject, resolve, resolving_pair, then, unused, Reaction};
 
@@ -21,10 +22,10 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let proto = cx.object()?;
     cx.keep(PROTO, proto);
     let statics = [
-        lacking("all"),
-        lacking("allSettled"),
-        lacking("any"),
-        lacking("race"),
+        built("all", 1, many::all::<S>),
+        built("allSettled", 1, many::all_settled::<S>),
+        built("any", 1, many::any::<S>),
+        built("race", 1, many::race::<S>),
         built("resolve", 1, resolve_static::<S>),
         built("reject", 1, reject_static::<S>),
         built("withResolvers", 0, with_resolvers::<S>),
@@ -97,6 +98,14 @@ impl<'s> Capability<'s> {
         Ok(Capability { promise, functions: Some((resolve, reject)) })
     }
 
+    /// The functions that settle it, for something that hands them on.
+    fn functions<S: Store>(&self, cx: &'s Scope<'_, S>) -> Result<(Local<'s>, Local<'s>), Halt> {
+        match self.functions {
+            Some(functions) => Ok(functions),
+            None => resolving_pair(cx, self.promise),
+        }
+    }
+
     fn settle<S: Store>(&self, cx: &Scope<'_, S>, end: Result<Local, Local>) -> Result<(), Halt> {
         let scope = cx.child();
         match (self.functions, end) {
@@ -151,10 +160,7 @@ fn reject_static<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
 
 fn with_resolvers<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let made = Capability::new(cx, on_object(cx, &args, "Promise.withResolvers")?)?;
-    let (resolve, reject) = match made.functions {
-        Some(functions) => functions,
-        None => resolving_pair(cx, made.promise)?,
-    };
+    let (resolve, reject) = made.functions(cx)?;
     let result = cx.object()?;
     for (name, value) in [("promise", made.promise), ("resolve", resolve), ("reject", reject)] {
         cx.define(result, cx.key(name)?, value, Attrs::DATA)?;
