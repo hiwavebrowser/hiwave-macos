@@ -398,17 +398,18 @@
     // ---- WINDOW-CLOSE: a page may close its tab when a page opened it, or while the tab's history
     // has one entry (Chrome 148, tools/parity_oracle/window_close_cases.json); a frame never.
     // The app may still keep it (its window's last tab): `__rk.closeRefused` opens the page again.
-    var CLOSE = g.__rustkit_close_request, closing = false;
+    // The console as installed: a page's own console.warn does not hear (or silence) these lines.
+    var CLOSE = g.__rustkit_close_request, closing = false, warn = g.console.warn.bind(g.console);
     delete g.__rustkit_close_request;
     g.close = function close() {
         if (closing || g.top !== g) return;
         if (CLOSE && CLOSE(entries.length)) { closing = true; return; }
-        console.warn('Scripts may close only the windows that were opened by them.');
+        warn('Scripts may close only the windows that were opened by them.');
     };
     Object.defineProperty(g, 'closed', { get: function () { return closing; }, enumerable: true, configurable: true });
     __rk.closeRefused = function (why) {
         closing = false;
-        if (why) console.warn(why);
+        if (why) warn(why);
     };
 
     function History() { throw new TypeError('Illegal constructor'); }

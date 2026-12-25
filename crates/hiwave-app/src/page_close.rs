@@ -41,6 +41,10 @@ pub(crate) fn answer(state: &Arc<Mutex<AppState>>, tab: TabId, rights: rustkit_e
     let Some(info) = state.shell.get_tab(tab) else {
         return Answer::Keep(REFUSED);
     };
+    // The person's lock holds against a page as against "Close other tabs".
+    if info.locked {
+        return Answer::Keep(LOCKED);
+    }
     if state.shell.list_tabs(Some(info.workspace_id)).len() <= 1 {
         return Answer::Keep(LAST_TAB);
     }
