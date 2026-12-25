@@ -6,6 +6,7 @@
 //! ([`sg_vm::Host::locale`]); it is never read from the system.
 mod decimal;
 pub(crate) mod number_format;
+mod plural_rules;
 
 use crate::message::{tell, Part};
 use crate::string::text::{length, work};
@@ -35,6 +36,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     for name in NAMES {
         match name {
             "NumberFormat" => number_format::install(&cx, intl)?,
+            "PluralRules" => plural_rules::install(&cx, intl)?,
             _ => absent(&cx, intl, &[name])?,
         }
     }

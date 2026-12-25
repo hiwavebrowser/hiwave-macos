@@ -1,0 +1,123 @@
+//! `Intl.PluralRules` in English: which form of a word goes with a number, as in `1 day` and `2 days`, or `1st` and `2nd`.
+use super::number_format::{read_digits, Digits, Number, Settings, Size, COMPACT, COMPACT_LONG, NOTATIONS};
+use super::{locale, Options, ENGLISH};
+use crate::iterator::wrong_receiver;
+use crate::{built, create_from, kept, lacking, link, members, Out};
+use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, Scope, Store};
+
+const PROTO: usize = kept::NUMBER + 1;
+/// The slots of an object of the class: its [`Settings`], and whether it is for `1st, 2nd` and not for `1 day, 2 days`.
+const SETTINGS: u8 = 0;
+const ORDINAL: u8 = 1;
+const SLOTS: u8 = 2;
+
+pub(super) fn install<S: Store>(cx: &Scope<'_, S>, intl: Local) -> Result<(), Halt> {
+    let cx = cx.child();
+    let proto = cx.object()?;
+    cx.keep(PROTO, proto);
+    let maker = cx.constructor("PluralRules", 0, construct::<S>)?;
+    cx.define(maker, names::PROTOTYPE, proto, Attrs::NONE)?;
+    members(&cx, maker, &[lacking("supportedLocalesOf")])?;
+    cx.define(intl, cx.key("PluralRules")?, maker, Attrs::HIDDEN)?;
+    link(&cx, proto, maker)?;
+    members(
+        &cx,
+        proto,
+        &[built("resolvedOptions", 0, resolved_options::<S>), built("select", 1, select::<S>), lacking("selectRange")],
+    )?;
+    cx.define(proto, Key::TO_STRING_TAG, cx.string("Intl.PluralRules")?, Attrs::CONFIGURABLE)
+}
+
+fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    if args.new_target().is_none() {
+        return Err(cx.type_error("Constructor Intl.PluralRules requires 'new'"));
+    }
+    let made = create_from(cx, &args, PROTO, Class::PluralRules, SLOTS)?;
+    let mut settings = Settings::plain(locale(cx, args.get(0))?);
+    let options = Options::new(cx, args.get(1), "Intl.PluralRules")?;
+    options.one_of("localeMatcher", &["best fit", "lookup"])?;
+    let ordinal = options.one_of("type", &["cardinal", "ordinal"])? == 1;
+    settings.notation = options.one_of("notation", &NOTATIONS)?;
+    if settings.notation > COMPACT {
+        return Err(Halt::Unsupported("a number in scientific notation"));
+    }
+    let long = options.one_of("compactDisplay", &["short", "long"])? == 1;
+    settings.whole = options.number("minimumIntegerDigits", 1, 21)?.unwrap_or(1);
+    settings.digits = read_digits(cx, &options, false, settings.notation == COMPACT)?;
+    if settings.notation == COMPACT && long {
+        settings.notation = COMPACT_LONG;
+    }
+    cx.set_slot(made, SETTINGS, cx.int(settings.packed()));
+    cx.set_slot(made, ORDINAL, cx.boolean(ordinal));
+    Ok(made)
+}
+
+/// What `this` was told.
+fn rules_of<S: Store>(cx: &Scope<'_, S>, this: Local, method: &str) -> Result<(Settings, bool), Halt> {
+    if !cx.is_object(this) || cx.class(this) != Class::PluralRules {
+        return Err(wrong_receiver(cx, this, method));
+    }
+    let scope = cx.child();
+    let settings = Settings::unpacked(scope.to_int32(scope.slot(this, SETTINGS)?)?);
+    Ok((settings, scope.to_boolean(scope.slot(this, ORDINAL)?)))
+}
+
+/// The form that goes with `number` as `settings` would write it: `1.0 days`, but `1 day`.
+fn form(settings: Settings, ordinal: bool, number: Number) -> &'static str {
+    let Size::Finite(mut number) = number.size else { return "other" };
+    let (power, after) = settings.scale(&mut number);
+    number.shift(3 * power);
+    let (whole, fraction) = number.text(1, if power == 0 { after } else { 0 });
+    if !ordinal {
+        return if whole == "1" && fraction.is_empty() { "one" } else { "other" };
+    }
+    if fraction.bytes().any(|digit| digit != b'0') {
+        return "other";
+    }
+    let mut last = whole.bytes().rev();
+    match (last.next(), last.next()) {
+        (_, Some(b'1')) => "other",
+        (Some(b'1'), _) => "one",
+        (Some(b'2'), _) => "two",
+        (Some(b'3'), _) => "few",
+        _ => "other",
+    }
+}
+
+fn select<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let (settings, ordinal) = rules_of(cx, args.this(), "Intl.PluralRules.prototype.select")?;
+    cx.string(form(settings, ordinal, Number::from_f64(cx.to_number(args.get(0))?)?))
+}
+
+fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let (settings, ordinal) = rules_of(cx, args.this(), "Intl.PluralRules.prototype.resolvedOptions")?;
+    let found = cx.object()?;
+    let put = |name: &str, value: Local| cx.create(found, cx.key(name)?, value).map(|_| ());
+    let say = |name: &str, text: &str| put(name, cx.string(text)?);
+    let count = |name: &str, number: u32| put(name, cx.int(number as i32));
+    say("locale", ENGLISH[settings.locale])?;
+    say("type", if ordinal { "ordinal" } else { "cardinal" })?;
+    say("notation", if settings.is_compact() { "compact" } else { "standard" })?;
+    if settings.is_compact() {
+        say("compactDisplay", if settings.notation == COMPACT_LONG { "long" } else { "short" })?;
+    }
+    count("minimumIntegerDigits", settings.whole)?;
+    let (name, least, most) = match settings.digits {
+        Digits::Fraction { least, most } => ("FractionDigits", least, most),
+        Digits::Significant { least, most } => ("SignificantDigits", least, most),
+        Digits::Short => ("SignificantDigits", 1, 2),
+    };
+    count(&format!("minimum{name}"), least)?;
+    count(&format!("maximum{name}"), most)?;
+    let forms: &[&str] = if ordinal { &["one", "two", "few", "other"] } else { &["one", "other"] };
+    let list = cx.array()?;
+    for (i, form) in (0..).zip(forms) {
+        cx.create(list, Key::Index(i), cx.string(form)?)?;
+    }
+    put("pluralCategories", list)?;
+    count("roundingIncrement", 1)?;
+    say("roundingMode", "halfExpand")?;
+    say("roundingPriority", if settings.digits == Digits::Short { "morePrecision" } else { "auto" })?;
+    say("trailingZeroDisplay", "auto")?;
+    Ok(found)
+}

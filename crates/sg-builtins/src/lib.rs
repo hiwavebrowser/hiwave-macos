@@ -65,7 +65,7 @@ mod kept {
     #[allow(dead_code)]
     pub const JSON: usize = LIBRARY + 20;
     pub const MAP: usize = LIBRARY + 22;
-    /// `Intl.NumberFormat.prototype`.
+    /// `Intl.NumberFormat.prototype` and `Intl.PluralRules.prototype`.
     pub const NUMBER: usize = LIBRARY + 24;
     /// `Promise.prototype` and `Promise`.
     pub const PROMISE: usize = LIBRARY + 26;

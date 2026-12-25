@@ -278,6 +278,8 @@ classes! {
     Promise,
     /// Two slots, which `intl/number_format.rs` in sg-builtins describes.
     NumberFormat,
+    /// Two slots, which `intl/plural_rules.rs` in sg-builtins describes.
+    PluralRules,
 }
 
 impl Class {

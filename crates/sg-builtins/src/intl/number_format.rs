@@ -44,7 +44,7 @@ pub(super) fn install<S: Store>(cx: &Scope<'_, S>, intl: Local) -> Result<(), Ha
 
 /// How to round, and how many digits to show at least.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Digits {
+pub(super) enum Digits {
     /// After the point.
     Fraction { least: u32, most: u32 },
     /// From the first that is not zero.
@@ -55,21 +55,21 @@ enum Digits {
 
 /// What a format was told. The numbers are places in the lists below, which are in the order of [`Options::one_of`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Settings {
-    locale: usize,
+pub(super) struct Settings {
+    pub(super) locale: usize,
     percent: bool,
-    notation: usize,
+    pub(super) notation: usize,
     grouping: usize,
     sign: usize,
     /// The least number of digits before the point.
-    whole: u32,
-    digits: Digits,
+    pub(super) whole: u32,
+    pub(super) digits: Digits,
 }
 
-const NOTATIONS: [&str; 4] = ["standard", "compact", "scientific", "engineering"];
-const COMPACT: usize = 1;
+pub(super) const NOTATIONS: [&str; 4] = ["standard", "compact", "scientific", "engineering"];
+pub(super) const COMPACT: usize = 1;
 /// The compact notation in words.
-const COMPACT_LONG: usize = 2;
+pub(super) const COMPACT_LONG: usize = 2;
 const GROUPINGS: [&str; 3] = ["auto", "always", "min2"];
 const ALWAYS_GROUPED: usize = 1;
 const TWO_BEFORE_A_GROUP: usize = 2;
@@ -83,7 +83,7 @@ const INCREMENTS: [u32; 15] = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000
 const WIDTHS: [u32; 9] = [1, 1, 2, 2, 3, 5, 2, 7, 7];
 
 impl Settings {
-    const fn plain(locale: usize) -> Settings {
+    pub(super) const fn plain(locale: usize) -> Settings {
         Settings {
             locale,
             percent: false,
@@ -132,7 +132,7 @@ impl Settings {
     }
 
     /// All of it in one number that is not negative.
-    fn packed(&self) -> i32 {
+    pub(super) fn packed(&self) -> i32 {
         let (kind, least, most) = match self.digits {
             Digits::Fraction { least, most } => (0, least, most),
             Digits::Significant { least, most } => (1, least, most),
@@ -152,7 +152,7 @@ impl Settings {
         parts.iter().zip(WIDTHS).fold(0, |all, (part, width)| all << width | part) as i32
     }
 
-    fn unpacked(packed: i32) -> Settings {
+    pub(super) fn unpacked(packed: i32) -> Settings {
         let mut rest = packed as u32;
         let mut parts = [0; WIDTHS.len()];
         for (part, width) in parts.iter_mut().zip(WIDTHS).rev() {
@@ -208,7 +208,7 @@ fn currency_code<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<(), Halt> 
 }
 
 /// `SetNumberFormatDigitOptions`. The numbers of digits are read before the ways of rounding and converted after them.
-fn read_digits<S: Store>(
+pub(super) fn read_digits<S: Store>(
     cx: &Scope<'_, S>,
     options: &Options<'_, '_, S>,
     percent: bool,
@@ -269,12 +269,12 @@ fn grouping<S: Store>(cx: &Scope<'_, S>, options: &Options<'_, '_, S>) -> Result
 }
 
 /// A number to be written: whether a minus sign goes with it, which it does with negative zero, and how large it is.
-struct Number {
+pub(super) struct Number {
     negative: bool,
-    size: Size,
+    pub(super) size: Size,
 }
 
-enum Size {
+pub(super) enum Size {
     NotANumber,
     Infinite,
     Finite(Decimal),
@@ -283,7 +283,7 @@ enum Size {
 const UNREADABLE: Halt = Halt::Unsupported("a number whose digits cannot be read");
 
 impl Number {
-    fn from_f64(x: f64) -> Result<Number, Halt> {
+    pub(super) fn from_f64(x: f64) -> Result<Number, Halt> {
         let size = if x.is_nan() {
             Size::NotANumber
         } else if x.is_infinite() {
@@ -326,7 +326,7 @@ impl Number {
 type Piece = (&'static str, String);
 
 impl Settings {
-    fn is_compact(&self) -> bool {
+    pub(super) fn is_compact(&self) -> bool {
         self.notation >= COMPACT
     }
 
@@ -349,6 +349,24 @@ impl Settings {
         usize::try_from(least).unwrap_or(0)
     }
 
+    /// Rounds `number`, which the compact notation counts in thousands, millions and so on: gives how many times a
+    /// thousand was taken out of it, and how many digits it has to show after the point.
+    pub(super) fn scale(&self, number: &mut Decimal) -> (i64, usize) {
+        if !self.is_compact() {
+            return (0, self.round(number));
+        }
+        let most = THOUSANDS.len() as i64;
+        let power = (number.magnitude() / 3).clamp(0, most);
+        number.shift(-3 * power);
+        let after = self.round(number);
+        // Rounded up to a thousand of a thing, it is one of the next: 999,999 is `1M`.
+        if number.magnitude() == 3 && power < most {
+            number.shift(-3);
+            return (power + 1, self.round(number));
+        }
+        (power, after)
+    }
+
     /// The pieces of `number`'s text in their order.
     fn write(&self, number: Number) -> Vec<Piece> {
         let mut pieces = Vec::new();
@@ -365,17 +383,8 @@ impl Settings {
                 if self.percent {
                     number.shift(2);
                 }
-                if self.is_compact() {
-                    power = (number.magnitude() / 3).clamp(0, THOUSANDS.len() as i64);
-                    number.shift(-3 * power);
-                }
-                let mut after = self.round(&mut number);
-                // Rounded up to a thousand of a thing, it is one of the next: 999,999 is `1M`.
-                if self.is_compact() && number.magnitude() == 3 && power < THOUSANDS.len() as i64 {
-                    power += 1;
-                    number.shift(-3);
-                    after = self.round(&mut number);
-                }
+                let after;
+                (power, after) = self.scale(&mut number);
                 nothing = number.is_zero();
                 self.write_digits(&number, after, &mut pieces);
             }
