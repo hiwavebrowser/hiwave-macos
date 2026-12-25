@@ -2792,9 +2792,13 @@ fn dispatch_view_input(
                 }
                 return;
             }
+            if let Some(code) = key.dead {
+                view.handle_dead_key(code, key.up, (key.ctrl, key.shift, key.alt));
+                return;
+            }
             let (vk, text) = mac_key_to_vk(&key);
             if vk == 0 && text.is_empty() {
-                return;
+                return; // no text and not dead: a volume or Japanese key, a combination the layout leaves empty
             }
             if key.up {
                 view.handle_key_up(vk, text, key.ctrl, key.shift, key.alt);

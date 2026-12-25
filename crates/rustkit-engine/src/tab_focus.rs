@@ -78,6 +78,7 @@ impl Engine {
         for (key_code, key) in keys {
             self.handle_key_up(id, key_code, &key, false, false, false);
         }
+        self.release_dead_keys(id);
         self.unmark_text(id);
         self.settle_pointer_restyle(id);
     }

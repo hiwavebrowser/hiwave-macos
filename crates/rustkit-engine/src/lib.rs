@@ -141,6 +141,7 @@ mod downloads;
 pub use downloads::{AskedBy, PageDownload};
 pub use rustkit_net::download;
 mod drag_drop;
+mod dead_key;
 mod tab_focus;
 mod select_popup;
 mod select_popup_engine;
@@ -675,6 +676,9 @@ mod dom1_attr_order_hit_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/str8_web_api_tests.rs"]
 mod str8_web_api_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/dead_key_tests.rs"]
+mod dead_key_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/spd1_key_click_tests.rs"]
 mod spd1_key_click_tests;
@@ -2606,6 +2610,8 @@ struct ViewState {
     /// keyup it has not (key code, key), so a tab hidden mid-press hears
     /// their keyup (`tab_focus.rs`).
     keys_held: Vec<(u32, String)>,
+    /// The same for dead keys, by their `code` (`dead_key.rs`).
+    dead_keys_held: Vec<&'static str>,
     /// Where the pointer was at its last move, in viewport coordinates.
     pointer_at: Option<(f32, f32)>,
     /// The frame (`frame_generation`, scroll offset) the hovered chain was
@@ -4609,6 +4615,7 @@ impl Engine {
             focus_by_pointer: false,
             space_armed: None,
             keys_held: Vec::new(),
+            dead_keys_held: Vec::new(),
             pointer_at: None,
             hover_hit_at: None,
             primary_button_down: false,
