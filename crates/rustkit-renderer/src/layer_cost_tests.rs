@@ -590,6 +590,41 @@ fn an_atlas_reset_mid_frame_is_one_rebuild_and_one_submit() {
     assert_eq!(differing_bytes(&want, &again), 0);
 }
 
+/// The same, when a part of the frame was submitted before the atlas
+/// started over: the second walk draws the whole frame again.
+#[test]
+fn an_atlas_reset_after_a_part_was_submitted_draws_the_frame_again() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP an_atlas_reset_after_a_part_was_submitted_draws_the_frame_again: no GPU adapter");
+        return;
+    };
+    let white = || fill(0.0, 0.0, WALL.0 as f32, WALL.1 as f32, c(255, 255, 255, 1.0));
+    let mut page = vec![white()];
+    for k in 0..300 {
+        let (x, y) = ((k % 60) as f32 * 20.0, (k / 60) as f32 * 20.0);
+        page.push(image("b.png", x, y, 16.0, 16.0));
+        page.push(fill(x + 4.0, y + 4.0, 16.0, 16.0, c((k % 256) as u8, 90, 30, 0.5)));
+    }
+    glyph_rows(&mut page, (WALL.1 as f32 / 72.0) as usize, 72.0, &mut 0x4E00, c(20, 20, 20, 1.0));
+    let mut fresh = case_renderer(&gpu, WALL, Way::Deferred, false, (0.0, 0.0));
+    let want = draw_frame(&gpu, &mut fresh, WALL, &page);
+    let (page_fill, stats) = (fresh.glyph_cache.atlas_fill(), fresh.last_frame_stats());
+    assert_eq!((stats.rebuilds, stats.submits), (0, 2), "{stats:?}");
+
+    let mut r = case_renderer(&gpu, WALL, Way::Deferred, false, (0.0, 0.0));
+    let mut next = 0x6000u32;
+    while r.glyph_cache.atlas_fill() + page_fill <= 1.05 {
+        let mut other = vec![white()];
+        glyph_rows(&mut other, 4, 40.0, &mut next, c(0, 0, 0, 1.0));
+        draw_frame(&gpu, &mut r, WALL, &other);
+        assert!(next < 0x9000 && r.glyph_cache.resets() == 0, "filling the atlas");
+    }
+    let got = draw_frame(&gpu, &mut r, WALL, &page);
+    let stats = r.last_frame_stats();
+    assert_eq!((stats.rebuilds, stats.per_pass, stats.submits), (1, false, 2), "{stats:?}");
+    assert_eq!(differing_bytes(&want, &got), 0);
+}
+
 /// #992 R1 nit 2: layer textures other than the first at depth 0 that no
 /// frame used for `LAYER_SLOT_IDLE_FRAMES` frames are dropped, and come
 /// back with the same pixels when a frame needs them again.
