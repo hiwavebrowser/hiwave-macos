@@ -102,6 +102,10 @@ fn first<'s, S: Store>(_: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Ok(args.get(0))
 }
 
+fn a_regexp<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
+    cx.get_named(cx.at(intrinsic::GLOBAL), "__regexp")
+}
+
 fn stops<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Err(missing(cx.native_name(args.callee()).unwrap_or_default()))
 }
@@ -301,16 +305,25 @@ fn play<S: Store>(vm: &Vm<S>, host_names: &str, tape: &[Entry], label: &str, sta
         cx.define(global, cx.key("console")?, console, Attrs::HIDDEN)?;
         if stand_ins {
             let regexp = cx.object()?;
-            for name in ["test", "exec", "source", "flags", "lastIndex", "global"] {
+            // Reading a method is fine, as our scripts do while they are set up; calling it stops.
+            for name in ["test", "exec", "toString"] {
+                let e = cx.child();
+                e.define(regexp, e.key(name)?, e.function(&format!("RegExp.prototype.{name}"), 0, stops::<S>)?, Attrs::HIDDEN)?;
+            }
+            for name in ["source", "flags", "global"] {
                 let e = cx.child();
                 e.define_accessor(regexp, e.key(name)?, e.function(&format!("RegExp.prototype.{name}"), 0, stops::<S>)?, e.function(name, 1, nothing::<S>)?, Attrs::CONFIGURABLE)?;
             }
             for (i, name) in Key::WELL_KNOWN.iter().enumerate() {
                 if ["match", "matchAll", "replace", "search", "split"].contains(name) {
                     let e = cx.child();
-                    e.define_accessor(regexp, Key::Symbol(i as u32), e.function(&format!("RegExp.prototype[{name}]"), 0, stops::<S>)?, e.function(name, 1, nothing::<S>)?, Attrs::CONFIGURABLE)?;
+                    e.define(regexp, Key::Symbol(i as u32), e.function(&format!("RegExp.prototype[{name}]"), 0, stops::<S>)?, Attrs::HIDDEN)?;
                 }
             }
+            let constructor = cx.constructor("RegExp", 2, a_regexp::<S>)?;
+            cx.define(constructor, cx.key("prototype")?, regexp, Attrs::NONE)?;
+            cx.define(regexp, cx.key("constructor")?, constructor, Attrs::HIDDEN)?;
+            cx.define(global, cx.key("RegExp")?, constructor, Attrs::HIDDEN)?;
             cx.define(global, cx.key("__regexp")?, regexp, Attrs::HIDDEN)?;
             // The rest is there and stops the program once it is called.
             for name in ["Intl", "eval"] {
