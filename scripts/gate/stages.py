@@ -34,6 +34,7 @@ import smoke
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capture_settle  # noqa: E402
+import chrome_board  # noqa: E402
 import replayset  # noqa: E402
 from runner import disk_free_gb, hid_idle_s, load1, prune_target
 
@@ -479,6 +480,15 @@ def camp_movers(H0, R0, H1, R1) -> list[dict]:
     return out
 
 
+def camp_unmeasured(R0, R1) -> list[str]:
+    """What the campaign did not measure, so camp_movers cannot see it: every arm loads the same pages from one checkout."""
+    if not R0 or not R1:
+        return ["the %s arm has no result at all" % arm for arm, r in (("base", R0), ("head", R1)) if not r]
+    out = ["%s: only the %s arm has a result" % (c, "base" if c in R0 else "head") for c in sorted(set(R0) ^ set(R1))]
+    return out + ["%s: neither arm has a diff" % c for c in sorted(set(R0) & set(R1))
+                  if R0[c].get("diff_pct") is None and R1[c].get("diff_pct") is None]
+
+
 def stage_campaign(ctx) -> bool:
     base = ctx.store.bank(ctx.batch.previous) / "parity-capture"
     head = ctx.dir / "bins/parity-capture"
@@ -490,12 +500,15 @@ def stage_campaign(ctx) -> bool:
     if unstable:
         ctx.log("RED campaign: head not reproducible across 3 runs: %s" % unstable[:10])
         return False
+    unmeasured = camp_unmeasured(R0, heads[0][1])
+    for what in unmeasured:
+        ctx.log("RED campaign: not measured: " + what)
     mv = camp_movers(H0, R0, *heads[0])
     ctx.note("campaign: reproducible; movers base -> head %d of %d" % (len(mv), len(R0)))
     if not mv:
         log_unused_rulings(ctx, ctx.rulings(), "campaign", set())
-        return True
-    return attribute(ctx, "campaign", mv, lambda arm, binary: campaign_arm(ctx, arm, binary), lambda x, y: camp_movers(x[0], x[1], y[0], y[1]))
+        return not unmeasured
+    return attribute(ctx, "campaign", mv, lambda arm, binary: campaign_arm(ctx, arm, binary), lambda x, y: camp_movers(x[0], x[1], y[0], y[1])) and not unmeasured
 
 
 def attribute(ctx, what: str, movers: list[dict], capture, diff) -> bool:
@@ -576,6 +589,7 @@ def board_diff(a: dict, b: dict) -> list[dict]:
 def board_run(ctx, arm: str, binary: Path, only: str | None = None) -> dict:
     work = ctx.dir / ("board-work" if arm == "head" else "board-%s-work" % arm)
     argv = [sys.executable, "scripts/chrome_board.py", "--parity-capture", binary, "--out", ctx.dir / ("board-" + arm), "--work", work]
+    (ctx.dir / ("board-" + arm) / "board.json").unlink(missing_ok=True)   # a stage run again must not read the last one's rows
     if only:
         argv += ["--only", only]
     rc = ctx.sh("board-" + arm, argv, env={"PARITY_CHROME_PATH": str(ctx.store.chrome)}, timeout_s=3600)
@@ -583,20 +597,63 @@ def board_run(ctx, arm: str, binary: Path, only: str | None = None) -> dict:
     return board_rows(work)
 
 
+BOARD_FIELDS = ("page", "state", "size", "status", "pixel_diff_pct", "geometry_diffs")   # what chrome_board.green_rule reads
+
+
+def board_states(path: Path) -> dict:
+    """{row: (green?, "pixels, geometry")} of a board.json, by chrome_board.py's own rule. Nothing is green by default: a
+    file that is missing or has no rows, and a row without a field the rule reads, raise ValueError."""
+    try:
+        rows = json.loads(path.read_text())["rows"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ValueError("%s has no readable rows (%s)" % (path.name, type(e).__name__)) from e
+    if not rows:
+        raise ValueError("%s has no rows" % path.name)
+    out = {}
+    for r in rows:
+        lacks = [f for f in BOARD_FIELDS + (("join_failures",) if r.get("status") == "ok" else ()) if f not in r]
+        if lacks:
+            raise ValueError("a row of %s has no %s" % (path.name, ", ".join(lacks)))
+        out["%s/%s/%s" % (r["page"], r["state"], r["size"])] = (chrome_board.row_is_green(r), "%s %% pixels, %s geometry differences%s" % (
+            r["pixel_diff_pct"], r["geometry_diffs"], "" if r["status"] == "ok" else ", " + r["status"]))
+    return out
+
+
+def board_green(ctx) -> bool:
+    """The rows against Chrome: one that is red here and was green on the base, or whose base is not known, is RED."""
+    try:
+        head = board_states(ctx.dir / "board-head" / "board.json")
+    except ValueError as e:
+        ctx.log("RED board: not judged: %s" % e)
+        return False
+    red = [k for k in head if not head[k][0]]
+    ctx.note("board green %d/%d" % (len(head) - len(red), len(head)))
+    if not red:
+        return True
+    try:
+        base, why = board_states(ctx.store.bank(ctx.batch.previous) / "board.json"), ""
+    except ValueError as e:
+        base, why = {}, "the base is not known: %s" % e
+    ok = True
+    for k in red:
+        if k in base and not base[k][0]:
+            ctx.note("board row %s: red on the base too (%s; base %s)" % (k, head[k][1], base[k][1]))
+            continue
+        ctx.log("RED board row %s: %s (%s)" % (k, head[k][1], why or ("green on the base: " + base[k][1] if k in base else "a new row")))
+        ok = False
+    return ok
+
+
 def stage_board(ctx) -> bool:
     head = board_run(ctx, "head", ctx.dir / "bins/parity-capture")
     base = board_rows(ctx.store.bank(ctx.batch.previous) / "board-work")
     mv = board_diff(base, head)
     ctx.note("board: rows %d base, %d head; RustKit bytes differ on %d rows" % (len(base), len(head), len(mv)))
-    bj = ctx.dir / "board-head" / "board.json"
-    if bj.exists():
-        rows = json.loads(bj.read_text()).get("rows", [])
-        red = [r for r in rows if not r.get("green", True)]
-        ctx.note("board green %d/%d" % (len(rows) - len(red), len(rows)))
+    green = board_green(ctx)
     if not mv:
         log_unused_rulings(ctx, ctx.rulings(), "board", set())
-        return True
-    return attribute(ctx, "board", mv, lambda arm, binary: board_run(ctx, arm, binary), board_diff)
+        return green
+    return attribute(ctx, "board", mv, lambda arm, binary: board_run(ctx, arm, binary), board_diff) and green
 
 
 # ------------------------------------------------------------------ 19-site A/B (A,B,A,B per site)
@@ -756,6 +813,24 @@ def ab_cut_notes(text, n_sites):
     return out
 
 
+def ab_failed_notes(text, n_sites):
+    """The gate log lines for sites a failed capture left without a score. Both of the candidate's captures failed between
+    two of develop's that did not: RED. One of them: a NOTE-JUDGE. Develop's own: a NOTE; most sites, or no row at all for
+    one: a NOTE-JUDGE, the A/B says little."""
+    out, unscored = [], [r for r in parse.ab_rows(text) if not r["scored"]]
+    for r in unscored:
+        if r["a_ok"] and not r["b_any"]:
+            out.append("RED A/B %s: the candidate's captures failed where develop's ran" % r["site"])
+        elif r["a_ok"]:
+            out.append("NOTE-JUDGE A/B %s: one of the candidate's two captures failed, develop's ran: not compared" % r["site"])
+        else:
+            out.append("NOTE A/B %s: not compared, %d of 4 captures failed, develop's among them" % (r["site"], r["failed"]))
+    seen = {r["site"] for r in parse.ab_rows(text)} | {s for s, _ in parse.ab_not_comparable(text)}
+    if len(seen) < n_sites or len(unscored) * 2 > n_sites:
+        out.append("NOTE-JUDGE A/B: %d of %d sites have a row, %d of them not compared for failed captures" % (len(seen), n_sites, len(unscored)))
+    return out
+
+
 def stage_ab(ctx) -> bool:
     """The 19-site A/B. `batch.ab_input` (REPLAY-FIRST v2, scripts/gate/replayset.py): "live" (today's A/B, judged),
     "both" (the live A/B judged, the replay A/B beside it report-only: the side-by-side batch before the switch),
@@ -868,8 +943,9 @@ def ab_live(ctx, sites, A, B) -> bool:
     tables = [ab_pass(ctx, sites, A, B, name, pinned) for name, pinned in ab_passes(ctx.batch)]
     table = tables[0]
     ok = True
-    for line in ab_cut_notes(table.read_text(), len(sites)):
+    for line in ab_cut_notes(table.read_text(), len(sites)) + ab_failed_notes(table.read_text(), len(sites)):
         ctx.log(line)
+        ok = ok and not line.startswith("RED")
     for r in parse.ab_rows(table.read_text()):
         if not r["scored"] or not r["mover"]:
             continue
@@ -887,14 +963,17 @@ def ab_live(ctx, sites, A, B) -> bool:
 
 def stage_anim(ctx) -> bool:
     """fixtures/anim_gate/ with --animations in both arms (anim.py): the only stage where a CSS animation runs.
-    RED only for a candidate capture that fails where develop's ran; more animation relayouts or a different
+    RED only for a candidate capture that fails where develop's ran, or when nothing could be compared; more animation relayouts or a different
     final frame is a NOTE-JUDGE; milliseconds are reported, never judged."""
     import anim
     A, B = ctx.store.bank(ctx.batch.previous) / "parity-capture", ctx.dir / "bins/parity-capture"
     ruled = ctx.rulings()   # read before the leg: a malformed file stops the stage before its captures
     ctx.wait_load("anim")
-    ok, used = True, set()
-    for verdict, line in anim.run_leg(A, B, ctx.dir / "anim", check=ctx.check_cancel, note=ctx.note):
+    rows, used = anim.run_leg(A, B, ctx.dir / "anim", check=ctx.check_cancel, note=ctx.note), set()
+    ok = any(verdict != "note" for verdict, _ in rows)
+    if not ok:
+        ctx.log("RED anim: nothing measured: no fixture ran in both arms")
+    for verdict, line in rows:
         r = rulings.find(ruled, "anim", line.split()[0]) if line.split() else None
         if r and verdict == "judge":   # a failed candidate capture ("red") is a correctness loss: never ruled
             used.add(r.key)
