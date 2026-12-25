@@ -10,7 +10,7 @@
 #![forbid(unsafe_code)]
 
 mod array;
-pub mod bigint;
+mod bigint;
 mod boolean;
 mod date;
 mod error;
@@ -58,13 +58,11 @@ mod kept {
     /// its registers takes the `allow` off its line. `Reflect` needed none: `LIBRARY + 28` and the next are free.
     #[allow(dead_code)]
     pub const BIGINT: usize = LIBRARY + 14;
-    #[allow(dead_code)]
     pub const DATE: usize = LIBRARY + 16;
     #[allow(dead_code)]
     pub const GLOBAL: usize = LIBRARY + 18;
     #[allow(dead_code)]
     pub const JSON: usize = LIBRARY + 20;
-    #[allow(dead_code)]
     pub const MAP: usize = LIBRARY + 22;
     #[allow(dead_code)]
     pub const NUMBER: usize = LIBRARY + 24;
@@ -72,7 +70,6 @@ mod kept {
     pub const PROMISE: usize = LIBRARY + 26;
     #[allow(dead_code)]
     pub const REGEXP: usize = LIBRARY + 30;
-    #[allow(dead_code)]
     pub const SET: usize = LIBRARY + 32;
     pub const STRING: usize = LIBRARY + 34;
     /// `%IteratorPrototype%` and `%ArrayIteratorPrototype%`.

@@ -181,17 +181,17 @@ fn define_or_throw<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, propert
     })
 }
 
-fn is_length<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> bool {
+pub(crate) fn is_length<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> bool {
     key == names::LENGTH && cx.is_array(object)
 }
 
-fn is_writable<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<bool, Halt> {
+pub(crate) fn is_writable<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<bool, Halt> {
     let scope = cx.child();
     Ok(matches!(scope.own(object, key)?, Some((attrs, ..)) if attrs.writable()))
 }
 
 /// Throws the `TypeError` for a property that would not change: `key` between `before` and `after`.
-fn about_key<S: Store>(cx: &Scope<'_, S>, before: &str, key: Key, after: &str) -> Halt {
+pub(crate) fn about_key<S: Store>(cx: &Scope<'_, S>, before: &str, key: Key, after: &str) -> Halt {
     let mut text: Vec<u16> = before.encode_utf16().collect();
     match key_text(cx, key) {
         Ok(units) => text.extend(units),
@@ -210,7 +210,7 @@ fn element_stays<S: Store>(cx: &Scope<'_, S>, before: &str, array: Local) -> Hal
 /// Throws the `TypeError` for an assignment to `object` that came to nothing, as V8 words it: by what stands in the
 /// way, found again without running the program's code. `length` says that the assignment was to the `length` of an
 /// array, which could be written until then.
-fn refused_assignment<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, length: bool) -> Halt {
+pub(crate) fn refused_assignment<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, length: bool) -> Halt {
     let why = || -> Result<Halt, Halt> {
         let of_length = if length { "Failed to set the 'length' property on 'Array': " } else { "" };
         let read_only = |key: Key| -> Result<Halt, Halt> {
@@ -713,6 +713,7 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
                     Class::Number => "Number",
                     Class::String => "String",
                     Class::Arguments => "Arguments",
+                    Class::Date => "Date",
                     _ => "Object",
                 }
             }

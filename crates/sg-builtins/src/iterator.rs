@@ -110,6 +110,11 @@ pub(crate) fn wrong_receiver<S: Store>(cx: &Scope<'_, S>, this: Local, method: &
     complain(cx, &format!("Method {method} called on incompatible receiver "), this, "")
 }
 
+/// The error for a value that has no iterator, where a function of the library needs one.
+pub(crate) fn not_iterable<S: Store>(cx: &Scope<'_, S>, value: Local) -> Halt {
+    wrong_value(cx, value, " is not iterable (cannot read property Symbol(Symbol.iterator))")
+}
+
 /// An iterable as a function of the library goes through it: the iterator, and its `next` as it was at the start.
 /// Open it, take [`Iteration::step`] until that gives `None`, and hand what goes wrong with a value meanwhile to
 /// [`Iteration::close`]. An error from the iterator itself (opening it, or a step) is thrown as it is: an iterator
@@ -125,13 +130,24 @@ impl<'s> Iteration<'s> {
     pub(crate) fn open<S: Store>(cx: &'s Scope<'_, S>, value: Local) -> Result<Self, Halt> {
         let method = if cx.is_nullish(value) { cx.undefined() } else { cx.get(value, Key::ITERATOR)? };
         if !cx.is_callable(method) {
-            return Err(wrong_value(cx, value, " is not iterable (cannot read property Symbol(Symbol.iterator))"));
+            return Err(not_iterable(cx, value));
         }
+        Self::open_with(cx, value, method)
+    }
+
+    /// `GetIteratorFromMethod`: as [`Iteration::open`], for a caller that has read the value's `Symbol.iterator`
+    /// itself and found a function there.
+    pub(crate) fn open_with<S: Store>(cx: &'s Scope<'_, S>, value: Local, method: Local) -> Result<Self, Halt> {
         let iterator = cx.call(method, value, &[])?;
         if !cx.is_object(iterator) {
             return Err(cx.type_error("Result of the Symbol.iterator method is not an object"));
         }
         Ok(Iteration { iterator, next: cx.get(iterator, names::NEXT)? })
+    }
+
+    /// An iterator the caller got in another way than from an iterable, and its `next`.
+    pub(crate) fn of(iterator: Local<'s>, next: Local<'s>) -> Self {
+        Iteration { iterator, next }
     }
 
     /// `IteratorStepValue`: the next value, or `None` when the iterator says it is done. `cx` is a scope for this
@@ -149,6 +165,22 @@ impl<'s> Iteration<'s> {
             return Ok(None);
         }
         cx.get(result, names::VALUE).map(Some)
+    }
+
+    /// `IteratorClose` when the function has its answer before the iterator is done.
+    pub(crate) fn finish<S: Store>(&self, cx: &Scope<'_, S>) -> Result<(), Halt> {
+        let method = cx.get(self.iterator, names::RETURN)?;
+        if cx.is_nullish(method) {
+            return Ok(());
+        }
+        if !cx.is_callable(method) {
+            return Err(wrong_value(cx, method, " is not a function"));
+        }
+        let result = cx.call(method, self.iterator, &[])?;
+        if !cx.is_object(result) {
+            return Err(cx.type_error("return called on non-object"));
+        }
+        Ok(())
     }
 
     /// `IteratorClose` when `halt` ends the iteration, and what the function returns then. An error the program can

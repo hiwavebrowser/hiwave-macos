@@ -1,0 +1,40 @@
+==== sg-case 331d82440e40c991
+"1970-01-01T00:00:00.000Z" {"d":"1970-01-01T00:00:00.000Z"} ["1970-01-01T00:00:00.000Z","+275760-09-13T00:00:00.000Z","-271821-04-20T00:00:00.000Z",null]
+[
+ "2001-09-09T01:46:40.000Z",
+ {
+  "at": "1969-12-31T23:59:59.999Z"
+ }
+]
+{"d":null,"e":1} null
+"1970-01-01T00:00:00.000Z" TypeError: this is not a Date object. undefined
+# ok
+==== sg-case cdc3a4802a7edfdf
+{"a":"1970-01-01T00:00:00.005Z","b":["1970-01-01T00:00:00.006Z"]}  object false,a string true,b object false,0 string true
+{"a":5,"b":2}
+{"a":"1970-01-01T00:00:00.005Z"}
+{"a":{}}
+# ok
+==== sg-case 6ba0b271e7e03ef9
+{"x":1} [{"x":1}]
+"own string" {"k":"own kstring"} ["own 0string"]
+"day" [null]
+{"a":{"key":"a","at":"1970-01-01T00:00:00.007Z"}}
+# ok
+==== sg-case 91cd11e29e22a76e
+TypeError TypeError
+TypeError
+RangeError: no
+TypeError: toISOString is not a function
+[null]
+# ok
+==== sg-case 2349b2487fd00aa0
+{"at":"2001-09-09T01:46:40.000Z","list":["1970-01-01T00:00:00.000Z"]} 1000000000000 0 true true
+TypeError: toISOString is not a function "mine" {}
+-000001-01-01T00:00:00.000Z +010000-01-01T00:00:00.000Z
+# ok
+==== sg-case 544731eadddabe8d
+NaN 77 SyntaxError: Unexpected token 'T', "Thu Jan 01"... is not valid JSON "a" {"a":1}
+["changed"]
+[{}]
+# ok
