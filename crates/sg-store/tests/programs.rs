@@ -94,8 +94,15 @@ fn a_bigint_reads_back_as_it_was_made() {
     let store = HeapStore::new(4, 1);
     store.set_top(1);
     let long: Vec<u64> = (1..=3000).map(|i| u64::MAX / i).collect();
-    let values: [(bool, &[u64]); 7] =
-        [(false, &[]), (false, &[1]), (true, &[1]), (false, &[0, 1]), (true, &[u64::MAX, 0, 7]), (false, &long), (true, &long)];
+    let values: [(bool, &[u64]); 7] = [
+        (false, &[]),
+        (false, &[1]),
+        (true, &[1]),
+        (false, &[0, 1]),
+        (true, &[u64::MAX, 0, 7]),
+        (false, &long),
+        (true, &long),
+    ];
     let read = |v, (negative, limbs): (bool, &[u64])| store.with_bigint(v, |n, l| n == negative && l == limbs);
     let kept = values.map(|(negative, limbs)| store.keep_bigint(negative, limbs).expect("room"));
     for value in values {
@@ -115,22 +122,7 @@ fn a_bigint_reads_back_as_it_was_made() {
     assert!(store.with_string(store.atom(atom), |units| units == text));
 }
 
-/// This store keeps no tables yet. The program stops: it is not told of an error it could catch.
-#[test]
-fn a_map_or_set_stops_the_program() {
-    for source in ["new Map();", "try { new Set([1]); } catch (e) {} print('went on');", "Map.groupBy([1], x => x);"] {
-        let mut vm = Vm::new(HeapStore::new(1 << 14, 0)).expect("an empty heap has room");
-        assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
-        vm.set_native_stack(1 << 20);
-        let main = compile(source, 1 << 20).unwrap_or_else(|e| panic!("{e:?}: {source}"));
-        let program = vm.load(&main).expect("good bytecode");
-        let end = vm.run(program).map(|_| ());
-        assert!(matches!(end, Err(Halt::Unsupported("a map or set on a store without tables"))), "{end:?}: {source}");
-        assert!(vm.output().is_empty(), "{source}");
-    }
-}
-
-/// Nor does it keep the bytes of a buffer.
+/// This store keeps no bytes of a buffer yet. The program stops: it is not told of an error it could catch.
 #[test]
 fn a_buffer_stops_the_program() {
     for source in ["new ArrayBuffer();", "try { new ArrayBuffer(8, {maxByteLength: 9}); } catch (e) {} print('went on');", "class B extends ArrayBuffer {} new B(1);"] {
