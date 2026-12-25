@@ -6,6 +6,7 @@
 //! A call from JavaScript to JavaScript pushes a frame record and stays in the loop. Native code that calls back in
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
 use crate::convert::{string_to_number, to_int32, with_number_text};
+use crate::host::{Around, Host};
 use crate::scope::{Args, Local, Scope};
 use crate::store::{names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
 use sg_bytecode::{verify, Const, Function, Imm, Op, VerifyError, NEAR};
@@ -196,6 +197,7 @@ pub struct Vm<S: Store> {
     native_stack: usize,
     /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
     pub(crate) has_instance: Cell<u32>,
+    pub(crate) around: Around,
 }
 
 impl<S: Store> Vm<S> {
@@ -217,6 +219,7 @@ impl<S: Store> Vm<S> {
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
+            around: Around::default(),
         };
         vm.realm().map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -291,6 +294,17 @@ impl<S: Store> Vm<S> {
     /// [`Vm::run`] is first called. Past it such a call is a `RangeError`. The host leaves room for what runs on top.
     pub fn set_native_stack(&mut self, bytes: usize) {
         self.native_stack = bytes;
+    }
+
+    /// What the clock and the time zone are asked of. Without one, a program that asks stops as unsupported.
+    pub fn set_host(&mut self, host: Box<dyn Host>) {
+        self.around.host = Some(host);
+        self.zone_changed();
+    }
+
+    /// The host calls this when the system's time zone has changed.
+    pub fn zone_changed(&self) {
+        self.around.forget();
     }
 
     /// Verifies `main` and everything in it, makes its constants and returns its number. `Err(None)` is out of memory.

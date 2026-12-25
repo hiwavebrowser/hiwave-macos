@@ -1,0 +1,287 @@
+==== sg-case 6eb89b5139dec1c9
+function 7 Date length name prototype now parse UTC
+constructor toString toDateString toTimeString toISOString toUTCString toGMTString getDate setDate getDay getFullYear setFullYear getHours setHours getMilliseconds setMilliseconds getMinutes setMinutes getMonth setMonth getSeconds setSeconds getTime setTime getTimezoneOffset getUTCDate setUTCDate getUTCDay getUTCFullYear setUTCFullYear getUTCHours setUTCHours getUTCMilliseconds setUTCMilliseconds getUTCMinutes setUTCMinutes getUTCMonth setUTCMonth getUTCSeconds setUTCSeconds valueOf getYear setYear toJSON toLocaleString toLocaleDateString toLocaleTimeString toTemporalInstant
+1 true
+# ok
+==== sg-case 187e8dc8ccabb83d
+0 function Date 7 true false true false
+1 function toString 0 true false true false
+2 function toDateString 0 true false true false
+3 function toTimeString 0 true false true false
+4 function toISOString 0 true false true false
+5 function toUTCString 0 true false true false
+6 function toUTCString 0 true false true false
+7 function getDate 0 true false true false
+8 function setDate 1 true false true false
+9 function getDay 0 true false true false
+10 function getFullYear 0 true false true false
+11 function setFullYear 3 true false true false
+12 function getHours 0 true false true false
+13 function setHours 4 true false true false
+14 function getMilliseconds 0 true false true false
+15 function setMilliseconds 1 true false true false
+16 function getMinutes 0 true false true false
+17 function setMinutes 3 true false true false
+18 function getMonth 0 true false true false
+19 function setMonth 2 true false true false
+20 function getSeconds 0 true false true false
+21 function setSeconds 2 true false true false
+22 function getTime 0 true false true false
+23 function setTime 1 true false true false
+24 function getTimezoneOffset 0 true false true false
+25 function getUTCDate 0 true false true false
+26 function setUTCDate 1 true false true false
+27 function getUTCDay 0 true false true false
+28 function getUTCFullYear 0 true false true false
+29 function setUTCFullYear 3 true false true false
+30 function getUTCHours 0 true false true false
+31 function setUTCHours 4 true false true false
+32 function getUTCMilliseconds 0 true false true false
+33 function setUTCMilliseconds 1 true false true false
+34 function getUTCMinutes 0 true false true false
+35 function setUTCMinutes 3 true false true false
+36 function getUTCMonth 0 true false true false
+37 function setUTCMonth 2 true false true false
+38 function getUTCSeconds 0 true false true false
+39 function setUTCSeconds 2 true false true false
+40 function valueOf 0 true false true false
+41 function getYear 0 true false true false
+42 function setYear 1 true false true false
+43 function toJSON 1 true false true false
+44 function [Symbol.toPrimitive] 1 false false true false
+# ok
+==== sg-case 86cb0d848e6a5696
+now function now 0 true false true
+parse function parse 1 true false true
+UTC function UTC 7 true false true
+prototype object undefined undefined false false false
+length number undefined undefined false false true
+name string undefined 4 false false true
+true true false true
+true true true true
+# ok
+==== sg-case 8281ccf89096b886
+[object Date] [object Object] [object Object] [object Function] string object true false
+0
+TypeError
+# ok
+==== sg-case 345a94a4f2f09cce
+getTime 0 TypeError: this is not a Date object.
+getTime 1 TypeError: this is not a Date object.
+getTime 2 TypeError: this is not a Date object.
+getTime 3 TypeError: this is not a Date object.
+getTime 4 TypeError: this is not a Date object.
+getTime 5 TypeError: this is not a Date object.
+getTime 6 TypeError: this is not a Date object.
+getTime 7 TypeError: this is not a Date object.
+getTime 8 TypeError: this is not a Date object.
+valueOf 0 TypeError: this is not a Date object.
+valueOf 1 TypeError: this is not a Date object.
+valueOf 2 TypeError: this is not a Date object.
+valueOf 3 TypeError: this is not a Date object.
+valueOf 4 TypeError: this is not a Date object.
+valueOf 5 TypeError: this is not a Date object.
+valueOf 6 TypeError: this is not a Date object.
+valueOf 7 TypeError: this is not a Date object.
+valueOf 8 TypeError: this is not a Date object.
+getDate 0 TypeError: this is not a Date object.
+getDate 1 TypeError: this is not a Date object.
+getDate 2 TypeError: this is not a Date object.
+getDate 3 TypeError: this is not a Date object.
+getDate 4 TypeError: this is not a Date object.
+getDate 5 TypeError: this is not a Date object.
+getDate 6 TypeError: this is not a Date object.
+getDate 7 TypeError: this is not a Date object.
+getDate 8 TypeError: this is not a Date object.
+getUTCDate 0 TypeError: this is not a Date object.
+getUTCDate 1 TypeError: this is not a Date object.
+getUTCDate 2 TypeError: this is not a Date object.
+getUTCDate 3 TypeError: this is not a Date object.
+getUTCDate 4 TypeError: this is not a Date object.
+getUTCDate 5 TypeError: this is not a Date object.
+getUTCDate 6 TypeError: this is not a Date object.
+getUTCDate 7 TypeError: this is not a Date object.
+getUTCDate 8 TypeError: this is not a Date object.
+getTimezoneOffset 0 TypeError: this is not a Date object.
+getTimezoneOffset 1 TypeError: this is not a Date object.
+getTimezoneOffset 2 TypeError: this is not a Date object.
+getTimezoneOffset 3 TypeError: this is not a Date object.
+getTimezoneOffset 4 TypeError: this is not a Date object.
+getTimezoneOffset 5 TypeError: this is not a Date object.
+getTimezoneOffset 6 TypeError: this is not a Date object.
+getTimezoneOffset 7 TypeError: this is not a Date object.
+getTimezoneOffset 8 TypeError: this is not a Date object.
+getYear 0 TypeError: Method Date.prototype.getYear called on incompatible receiver #<Object>
+getYear 1 TypeError: Method Date.prototype.getYear called on incompatible receiver 1
+getYear 2 TypeError: Method Date.prototype.getYear called on incompatible receiver undefined
+getYear 3 TypeError: Method Date.prototype.getYear called on incompatible receiver null
+getYear 4 TypeError: Method Date.prototype.getYear called on incompatible receiver x
+getYear 5 TypeError: Method Date.prototype.getYear called on incompatible receiver [object Object]
+getYear 6 TypeError: Method Date.prototype.getYear called on incompatible receiver [object Object]
+getYear 7 TypeError: Method Date.prototype.getYear called on incompatible receiver [object Array]
+getYear 8 TypeError: Method Date.prototype.getYear called on incompatible receiver Symbol(Symbol.iterator)
+getDay 0 TypeError: this is not a Date object.
+getDay 1 TypeError: this is not a Date object.
+getDay 2 TypeError: this is not a Date object.
+getDay 3 TypeError: this is not a Date object.
+getDay 4 TypeError: this is not a Date object.
+getDay 5 TypeError: this is not a Date object.
+getDay 6 TypeError: this is not a Date object.
+getDay 7 TypeError: this is not a Date object.
+getDay 8 TypeError: this is not a Date object.
+# ok
+==== sg-case 26a91a994d67bdcd
+toString 0 TypeError: Method Date.prototype.toString called on incompatible receiver #<Object>
+toString 1 TypeError: Method Date.prototype.toString called on incompatible receiver 1
+toString 2 TypeError: Method Date.prototype.toString called on incompatible receiver 0
+toString 3 TypeError: Method Date.prototype.toString called on incompatible receiver 1.5
+toString 4 TypeError: Method Date.prototype.toString called on incompatible receiver undefined
+toString 5 TypeError: Method Date.prototype.toString called on incompatible receiver null
+toString 6 TypeError: Method Date.prototype.toString called on incompatible receiver true
+toString 7 TypeError: Method Date.prototype.toString called on incompatible receiver a b
+toString 8 TypeError: Method Date.prototype.toString called on incompatible receiver [object Object]
+toString 9 TypeError: Method Date.prototype.toString called on incompatible receiver [object Object]
+toString 10 TypeError: Method Date.prototype.toString called on incompatible receiver [object Array]
+toString 11 TypeError: Method Date.prototype.toString called on incompatible receiver [object Array]
+toString 12 TypeError: Method Date.prototype.toString called on incompatible receiver Error: m
+toString 13 TypeError: Method Date.prototype.toString called on incompatible receiver Symbol(d)
+toString 14 TypeError: Method Date.prototype.toString called on incompatible receiver [object Object]
+toDateString 0 TypeError: Method Date.prototype.toDateString called on incompatible receiver #<Object>
+toDateString 1 TypeError: Method Date.prototype.toDateString called on incompatible receiver 1
+toDateString 2 TypeError: Method Date.prototype.toDateString called on incompatible receiver 0
+toDateString 3 TypeError: Method Date.prototype.toDateString called on incompatible receiver 1.5
+toDateString 4 TypeError: Method Date.prototype.toDateString called on incompatible receiver undefined
+toDateString 5 TypeError: Method Date.prototype.toDateString called on incompatible receiver null
+toDateString 6 TypeError: Method Date.prototype.toDateString called on incompatible receiver true
+toDateString 7 TypeError: Method Date.prototype.toDateString called on incompatible receiver a b
+toDateString 8 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+toDateString 9 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+toDateString 10 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Array]
+toDateString 11 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Array]
+toDateString 12 TypeError: Method Date.prototype.toDateString called on incompatible receiver Error: m
+toDateString 13 TypeError: Method Date.prototype.toDateString called on incompatible receiver Symbol(d)
+toDateString 14 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+toTimeString 0 TypeError: Method Date.prototype.toTimeString called on incompatible receiver #<Object>
+toTimeString 1 TypeError: Method Date.prototype.toTimeString called on incompatible receiver 1
+toTimeString 2 TypeError: Method Date.prototype.toTimeString called on incompatible receiver 0
+toTimeString 3 TypeError: Method Date.prototype.toTimeString called on incompatible receiver 1.5
+toTimeString 4 TypeError: Method Date.prototype.toTimeString called on incompatible receiver undefined
+toTimeString 5 TypeError: Method Date.prototype.toTimeString called on incompatible receiver null
+toTimeString 6 TypeError: Method Date.prototype.toTimeString called on incompatible receiver true
+toTimeString 7 TypeError: Method Date.prototype.toTimeString called on incompatible receiver a b
+toTimeString 8 TypeError: Method Date.prototype.toTimeString called on incompatible receiver [object Object]
+toTimeString 9 TypeError: Method Date.prototype.toTimeString called on incompatible receiver [object Object]
+toTimeString 10 TypeError: Method Date.prototype.toTimeString called on incompatible receiver [object Array]
+toTimeString 11 TypeError: Method Date.prototype.toTimeString called on incompatible receiver [object Array]
+toTimeString 12 TypeError: Method Date.prototype.toTimeString called on incompatible receiver Error: m
+toTimeString 13 TypeError: Method Date.prototype.toTimeString called on incompatible receiver Symbol(d)
+toTimeString 14 TypeError: Method Date.prototype.toTimeString called on incompatible receiver [object Object]
+toISOString 0 TypeError: Method Date.prototype.toISOString called on incompatible receiver #<Object>
+toISOString 1 TypeError: Method Date.prototype.toISOString called on incompatible receiver 1
+toISOString 2 TypeError: Method Date.prototype.toISOString called on incompatible receiver 0
+toISOString 3 TypeError: Method Date.prototype.toISOString called on incompatible receiver 1.5
+toISOString 4 TypeError: Method Date.prototype.toISOString called on incompatible receiver undefined
+toISOString 5 TypeError: Method Date.prototype.toISOString called on incompatible receiver null
+toISOString 6 TypeError: Method Date.prototype.toISOString called on incompatible receiver true
+toISOString 7 TypeError: Method Date.prototype.toISOString called on incompatible receiver a b
+toISOString 8 TypeError: Method Date.prototype.toISOString called on incompatible receiver [object Object]
+toISOString 9 TypeError: Method Date.prototype.toISOString called on incompatible receiver [object Object]
+toISOString 10 TypeError: Method Date.prototype.toISOString called on incompatible receiver [object Array]
+toISOString 11 TypeError: Method Date.prototype.toISOString called on incompatible receiver [object Array]
+toISOString 12 TypeError: Method Date.prototype.toISOString called on incompatible receiver Error: m
+toISOString 13 TypeError: Method Date.prototype.toISOString called on incompatible receiver Symbol(d)
+toISOString 14 TypeError: Method Date.prototype.toISOString called on incompatible receiver [object Object]
+toUTCString 0 TypeError: Method Date.prototype.toUTCString called on incompatible receiver #<Object>
+toUTCString 1 TypeError: Method Date.prototype.toUTCString called on incompatible receiver 1
+toUTCString 2 TypeError: Method Date.prototype.toUTCString called on incompatible receiver 0
+toUTCString 3 TypeError: Method Date.prototype.toUTCString called on incompatible receiver 1.5
+toUTCString 4 TypeError: Method Date.prototype.toUTCString called on incompatible receiver undefined
+toUTCString 5 TypeError: Method Date.prototype.toUTCString called on incompatible receiver null
+toUTCString 6 TypeError: Method Date.prototype.toUTCString called on incompatible receiver true
+toUTCString 7 TypeError: Method Date.prototype.toUTCString called on incompatible receiver a b
+toUTCString 8 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object Object]
+toUTCString 9 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object Object]
+toUTCString 10 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object Array]
+toUTCString 11 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object Array]
+toUTCString 12 TypeError: Method Date.prototype.toUTCString called on incompatible receiver Error: m
+toUTCString 13 TypeError: Method Date.prototype.toUTCString called on incompatible receiver Symbol(d)
+toUTCString 14 TypeError: Method Date.prototype.toUTCString called on incompatible receiver [object Object]
+# ok
+==== sg-case 4d18faec0f9a7563
+setDate TypeError: Method Date.prototype.setDate called on incompatible receiver #<Object> TypeError: Method Date.prototype.setDate called on incompatible receiver undefined TypeError: Method Date.prototype.setDate called on incompatible receiver 7 
+setFullYear TypeError: Method Date.prototype.setFullYear called on incompatible receiver #<Object> TypeError: Method Date.prototype.setFullYear called on incompatible receiver undefined TypeError: Method Date.prototype.setFullYear called on incompatible receiver 7 
+setHours TypeError: Method Date.prototype.setHours called on incompatible receiver #<Object> TypeError: Method Date.prototype.setHours called on incompatible receiver undefined TypeError: Method Date.prototype.setHours called on incompatible receiver 7 
+setMilliseconds TypeError: Method Date.prototype.setMilliseconds called on incompatible receiver #<Object> TypeError: Method Date.prototype.setMilliseconds called on incompatible receiver undefined TypeError: Method Date.prototype.setMilliseconds called on incompatible receiver 7 
+setMinutes TypeError: Method Date.prototype.setMinutes called on incompatible receiver #<Object> TypeError: Method Date.prototype.setMinutes called on incompatible receiver undefined TypeError: Method Date.prototype.setMinutes called on incompatible receiver 7 
+setMonth TypeError: Method Date.prototype.setMonth called on incompatible receiver #<Object> TypeError: Method Date.prototype.setMonth called on incompatible receiver undefined TypeError: Method Date.prototype.setMonth called on incompatible receiver 7 
+setSeconds TypeError: Method Date.prototype.setSeconds called on incompatible receiver #<Object> TypeError: Method Date.prototype.setSeconds called on incompatible receiver undefined TypeError: Method Date.prototype.setSeconds called on incompatible receiver 7 
+setTime TypeError: Method Date.prototype.setTime called on incompatible receiver #<Object> TypeError: Method Date.prototype.setTime called on incompatible receiver undefined TypeError: Method Date.prototype.setTime called on incompatible receiver 7 
+setUTCDate TypeError: Method Date.prototype.setUTCDate called on incompatible receiver #<Object> TypeError: Method Date.prototype.setUTCDate called on incompatible receiver undefined TypeError: Method Date.prototype.setUTCDate called on incompatible receiver 7 
+setUTCFullYear TypeError: Method Date.prototype.setUTCFullYear called on incompatible receiver #<Object> TypeError: Method Date.prototype.setUTCFullYear called on incompatible receiver undefined TypeError: Method Date.prototype.setUTCFullYear called on incompatible receiver 7 
+setUTCHours TypeError: Method Date.prototype.setUTCHours called on incompatible receiver #<Object> TypeError: Method Date.prototype.setUTCHours called on incompatible receiver undefined TypeError: Method Date.prototype.setUTCHours called on incompatible receiver 7 
+setUTCMilliseconds TypeError: Method Date.prototype.setUTCMilliseconds called on incompatible receiver #<Object> TypeError: Method Date.prototype.setUTCMilliseconds called on incompatible receiver undefined TypeError: Method Date.prototype.setUTCMilliseconds called on incompatible receiver 7 
+setUTCMinutes TypeError: Method Date.prototype.setUTCMinutes called on incompatible receiver #<Object> TypeError: Method Date.prototype.setUTCMinutes called on incompatible receiver undefined TypeError: Method Date.prototype.setUTCMinutes called on incompatible receiver 7 
+setUTCMonth TypeError: Method Date.prototype.setUTCMonth called on incompatible receiver #<Object> TypeError: Method Date.prototype.setUTCMonth called on incompatible receiver undefined TypeError: Method Date.prototype.setUTCMonth called on incompatible receiver 7 
+setUTCSeconds TypeError: Method Date.prototype.setUTCSeconds called on incompatible receiver #<Object> TypeError: Method Date.prototype.setUTCSeconds called on incompatible receiver undefined TypeError: Method Date.prototype.setUTCSeconds called on incompatible receiver 7 
+setYear TypeError: Method Date.prototype.setYear called on incompatible receiver #<Object> TypeError: Method Date.prototype.setYear called on incompatible receiver undefined TypeError: Method Date.prototype.setYear called on incompatible receiver 7 
+# ok
+==== sg-case ab18373867cb4cd2
+5 true true [object Date] TypeError: this is not a Date object. TypeError: Method Date.prototype.toString called on incompatible receiver #<Foo> TypeError: Method Date.prototype.toString called on incompatible receiver #<Bar> TypeError: Method Date.prototype.setHours called on incompatible receiver #<Object>
+# ok
+==== sg-case 686784053a0c0a0c
+3 1 true 2020-01-02T00:00:00.000Z
+5 true
+1999-02-01T00:00:00.000Z 1999 own
+function 1000
+# ok
+==== sg-case 3fc5d6bb589c1c1c
+number true true true true true
+string string false
+true true
+# ok
+==== sg-case 374f6d99d447c57a
+1 own 5 x,getTime
+9 9 true
+TypeError
+# ok
+==== sg-case 69599cb4bf5b1421
+0 TypeError: Method Date.prototype.toDateString called on incompatible receiver #<Object>
+1 TypeError: Method Date.prototype.toDateString called on incompatible receiver #<Object>
+2 TypeError: Method Date.prototype.toDateString called on incompatible receiver #<Sub>
+3 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Array]
+4 TypeError: Method Date.prototype.toDateString called on incompatible receiver Error: q
+5 TypeError: Method Date.prototype.toDateString called on incompatible receiver TypeError: t
+6 TypeError: Method Date.prototype.toDateString called on incompatible receiver N: x
+7 TypeError: Method Date.prototype.toDateString called on incompatible receiver Error
+8 TypeError: Method Date.prototype.toDateString called on incompatible receiver Error
+9 TypeError: Method Date.prototype.toDateString called on incompatible receiver #<Bar>
+10 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+11 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+12 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+13 TypeError: Method Date.prototype.toDateString called on incompatible receiver #<Tag>
+14 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+15 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+16 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+17 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+18 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+19 TypeError: Method Date.prototype.toDateString called on incompatible receiver #<Foo>
+20 TypeError: Method Date.prototype.toDateString called on incompatible receiver #<Foo>
+21 TypeError: Method Date.prototype.toDateString called on incompatible receiver #<Object>
+22 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Array]
+23 TypeError: Method Date.prototype.toDateString called on incompatible receiver Error
+24 TypeError: Method Date.prototype.toDateString called on incompatible receiver Error: x
+25 TypeError: Method Date.prototype.toDateString called on incompatible receiver F: m
+26 TypeError: Method Date.prototype.toDateString called on incompatible receiver Symbol()
+27 TypeError: Method Date.prototype.toDateString called on incompatible receiver 1e+21
+28 TypeError: Method Date.prototype.toDateString called on incompatible receiver 0
+29 TypeError: Method Date.prototype.toDateString called on incompatible receiver NaN
+30 TypeError: Method Date.prototype.toDateString called on incompatible receiver 
+31 TypeError: Method Date.prototype.toDateString called on incompatible receiver #<renamed>
+32 TypeError: Method Date.prototype.toDateString called on incompatible receiver #<Foo>
+33 TypeError: Method Date.prototype.toDateString called on incompatible receiver #<Array>
+34 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+35 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object T]
+36 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+37 TypeError: Method Date.prototype.toDateString called on incompatible receiver [object Object]
+TypeError: Invalid hint: [object Date] TypeError: Invalid hint: [object Date]
+# ok

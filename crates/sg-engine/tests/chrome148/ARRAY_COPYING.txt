@@ -1,0 +1,208 @@
+==== sg-case b8c4326c938cf60f
+to undefined [1, 2, 3, 4, 5]
+from undefined [1, 2, 3, 4, 5]
+end undefined [2, 3, 4, 5, 5]
+up undefined [1, 2, 1, 2, 3]
+to 0 [1, 2, 3, 4, 5]
+from 0 [1, 2, 3, 4, 5]
+end 0 [1, 2, 3, 4, 5]
+up 0 [1, 2, 3, 4, 5]
+to 1 [1, 1, 2, 3, 4]
+from 1 [2, 3, 4, 5, 5]
+end 1 [1, 2, 3, 4, 5]
+up 1 [1, 2, 1, 4, 5]
+to 2 [1, 2, 1, 2, 3]
+from 2 [3, 4, 5, 4, 5]
+end 2 [2, 2, 3, 4, 5]
+up 2 [1, 2, 1, 2, 5]
+to 4 [1, 2, 3, 4, 1]
+from 4 [5, 2, 3, 4, 5]
+end 4 [2, 3, 4, 4, 5]
+up 4 [1, 2, 1, 2, 3]
+to 5 [1, 2, 3, 4, 5]
+from 5 [1, 2, 3, 4, 5]
+end 5 [2, 3, 4, 5, 5]
+up 5 [1, 2, 1, 2, 3]
+to 9 [1, 2, 3, 4, 5]
+from 9 [1, 2, 3, 4, 5]
+end 9 [2, 3, 4, 5, 5]
+up 9 [1, 2, 1, 2, 3]
+to -1 [1, 2, 3, 4, 1]
+from -1 [5, 2, 3, 4, 5]
+end -1 [2, 3, 4, 4, 5]
+up -1 [1, 2, 1, 2, 3]
+to -2 [1, 2, 3, 1, 2]
+from -2 [4, 5, 3, 4, 5]
+end -2 [2, 3, 3, 4, 5]
+up -2 [1, 2, 1, 2, 3]
+to -5 [1, 2, 3, 4, 5]
+from -5 [1, 2, 3, 4, 5]
+end -5 [1, 2, 3, 4, 5]
+up -5 [1, 2, 3, 4, 5]
+to -9 [1, 2, 3, 4, 5]
+from -9 [1, 2, 3, 4, 5]
+end -9 [1, 2, 3, 4, 5]
+up -9 [1, 2, 3, 4, 5]
+to NaN [1, 2, 3, 4, 5]
+from NaN [1, 2, 3, 4, 5]
+end NaN [1, 2, 3, 4, 5]
+up NaN [1, 2, 3, 4, 5]
+to Infinity [1, 2, 3, 4, 5]
+from Infinity [1, 2, 3, 4, 5]
+end Infinity [2, 3, 4, 5, 5]
+up Infinity [1, 2, 1, 2, 3]
+to -Infinity [1, 2, 3, 4, 5]
+from -Infinity [1, 2, 3, 4, 5]
+end -Infinity [1, 2, 3, 4, 5]
+up -Infinity [1, 2, 3, 4, 5]
+to '1' [1, 1, 2, 3, 4]
+from '1' [2, 3, 4, 5, 5]
+end '1' [1, 2, 3, 4, 5]
+up '1' [1, 2, 1, 4, 5]
+to 1.7 [1, 1, 2, 3, 4]
+from 1.7 [2, 3, 4, 5, 5]
+end 1.7 [1, 2, 3, 4, 5]
+up 1.7 [1, 2, 1, 4, 5]
+# ok
+==== sg-case ba597f26b7623672
+[-, 3, -, 5, 5]
+[1, -, 1, -, 3]
+[1, 2, 3]
+true
+{1: 'd', 3: 'd', length: 4}
+{0: 'a', 1: 'a', length: 4}
+'object'
+get length to from end get 1 set 2='b' get 0 set 1='a'
+[2, -]
+# ok
+==== sg-case e83473a7a54c3b6b
+[3, undefined, 1]
+[]
+['c', undefined, 'a']
+['c', 'b', 'a']
+[]
+false false false false [1, 2]
+false [1, 2]
+[2, 1]
+[1, 2]
+[9, 9, 2]
+[1, 9]
+get length get 1 get 0
+# ok
+==== sg-case f9858cba0b9a3602
+[1, 2, 3, undefined, undefined]
+[3, 2, 1, undefined, undefined]
+[1, 10, 9]
+['a', 'c', undefined]
+['a', 'b', 'c']
+[1, 2]
+[7]
+TypeError: The comparison function must be either a function or undefined: null
+TypeError: The comparison function must be either a function or undefined: 5
+TypeError: Cannot convert undefined or null to object
+thrown 'cmp'
+get length get 0 get 1
+TypeError: The comparison function must be either a function or undefined: 5
+
+[1]
+# ok
+==== sg-case 8d039a8f022def62
+[] [1, 2, 3]
+splice [] [[], [1, 2, 3]]
+[0] []
+splice [0] [[1, 2, 3], []]
+[1] [1]
+splice [1] [[2, 3], [1]]
+[-1] [1, 2]
+splice [-1] [[3], [1, 2]]
+[9] [1, 2, 3]
+splice [9] [[], [1, 2, 3]]
+[-9] []
+splice [-9] [[1, 2, 3], []]
+[undefined] []
+splice [undefined] [[1, 2, 3], []]
+[1, undefined] [1, 2, 3]
+splice [1, undefined] [[], [1, 2, 3]]
+[1, 1] [1, 3]
+splice [1, 1] [[2], [1, 3]]
+[0, 0, 'n'] ['n', 1, 2, 3]
+splice [0, 0, 'n'] [[], ['n', 1, 2, 3]]
+[1, 1, 'n', 'm'] [1, 'n', 'm', 3]
+splice [1, 1, 'n', 'm'] [[2], [1, 'n', 'm', 3]]
+[1, 9, 'n'] [1, 'n']
+splice [1, 9, 'n'] [[2, 3], [1, 'n']]
+[1, -1, 'n'] [1, 'n', 2, 3]
+splice [1, -1, 'n'] [[], [1, 'n', 2, 3]]
+[3, 0, 'n'] [1, 2, 3, 'n']
+splice [3, 0, 'n'] [[], [1, 2, 3, 'n']]
+[NaN, NaN] [1, 2, 3]
+splice [NaN, NaN] [[], [1, 2, 3]]
+['1', '1'] [1, 3]
+splice ['1', '1'] [[2], [1, 3]]
+[Infinity, 1, 'n'] [1, 2, 3, 'n']
+splice [Infinity, 1, 'n'] [[], [1, 2, 3, 'n']]
+[-Infinity, Infinity] []
+splice [-Infinity, Infinity] [[1, 2, 3], []]
+[1.9, 1.9, 'n'] [1, 'n', 3]
+splice [1.9, 1.9, 'n'] [[2], [1, 'n', 3]]
+[1, undefined, undefined, 5]
+['n', undefined, 'c']
+['a', 'c']
+get length start skip get 0 get 2
+# ok
+==== sg-case a18c8388203a5b74
+0 ['n', 2, 3]
+1 [1, 'n', 3]
+2 [1, 2, 'n']
+3 RangeError: Invalid index : 3
+-1 [1, 2, 'n']
+-3 ['n', 2, 3]
+-4 RangeError: Invalid index : -4
+NaN ['n', 2, 3]
+undefined ['n', 2, 3]
+null ['n', 2, 3]
+'1' [1, 'n', 3]
+'7' RangeError: Invalid index : 7
+1.9 [1, 'n', 3]
+2.5 [1, 2, 'n']
+3.2 RangeError: Invalid index : 3.2
+Infinity RangeError: Invalid index : Infinity
+-Infinity RangeError: Invalid index : -Infinity
+-0 ['n', 2, 3]
+true [1, 'n', 3]
+1e+21 RangeError: Invalid index : 1e+21
+'x' ['n', 2, 3]
+{valueOf: fn valueOf} RangeError: Invalid index : #<Object>
+{valueOf: fn valueOf} [1, 'n', 3]
+[8] RangeError: Invalid index : [object Array]
+[] ['n', 2, 3]
+[9, undefined, 3]
+[undefined]
+RangeError: Invalid index : 0
+TypeError: Cannot convert a Symbol value to a number
+['n', 'b']
+['a', 'n']
+get length index get 0
+RangeError: Invalid index : 5
+get length
+['n', undefined, undefined]
+# ok
+==== sg-case 2fe72ec4721c2557
+0 [1, [1, 2, 3], [], 2, 0, true, [0, 0, 0], [1, 2, 3]]
+1 [2, [2, 3], [1], 2, 0, true, [1, 0, 0], [0, 2, 3]]
+2 [3, [3], [1, 2], 2, 0, true, [1, 2, 0], [0, 0, 3]]
+3 [undefined, [], [1, 2, 3], -1, 0, false, [1, 2, 3], [0, 0, 0]]
+-1 [3, [3], [1, 2], 2, 0, true, [1, 2, 0], [0, 0, 3]]
+-3 [1, [1, 2, 3], [], 2, 0, true, [0, 0, 0], [1, 2, 3]]
+-4 [undefined, [1, 2, 3], [], 2, -1, true, [0, 0, 0], [1, 2, 3]]
+NaN [1, [1, 2, 3], [], 2, 0, true, [0, 0, 0], [1, 2, 3]]
+undefined [1, [1, 2, 3], [1, 2, 3], 2, 0, true, [0, 0, 0], [0, 0, 0]]
+null [1, [1, 2, 3], [], 2, 0, true, [0, 0, 0], [1, 2, 3]]
+'1' [2, [2, 3], [1], 2, 0, true, [1, 0, 0], [0, 2, 3]]
+1.9 [2, [2, 3], [1], 2, 0, true, [1, 0, 0], [0, 2, 3]]
+-0.5 [1, [1, 2, 3], [], 2, 0, true, [0, 0, 0], [1, 2, 3]]
+Infinity [undefined, [], [1, 2, 3], -1, 0, false, [1, 2, 3], [0, 0, 0]]
+-Infinity [undefined, [1, 2, 3], [], 2, -1, true, [0, 0, 0], [1, 2, 3]]
+1e+21 [undefined, [], [1, 2, 3], -1, 0, false, [1, 2, 3], [0, 0, 0]]
+{valueOf: fn valueOf} [2, [2, 3], [1], 2, 0, true, [1, 0, 0], [0, 2, 3]]
+# ok

@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod convert;
+mod host;
 mod interp;
 mod iterate;
 pub mod model;
@@ -14,6 +15,7 @@ mod scope;
 mod store;
 
 pub use convert::{is_space, number_to_string, string_to_number, to_int32, with_number_text};
+pub use host::{Host, Side, Zone};
 pub use interp::{intrinsic, Counts, Halt, Hint, NativeFn, Seen, Vm, FUEL};
 pub use scope::{Args, Local, Property, Scope};
 pub use store::{index_of, names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Own, Store, Word};
