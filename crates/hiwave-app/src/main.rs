@@ -2868,6 +2868,40 @@ fn mac_key_to_vk(key: &rustkit_viewhost::PendingKey) -> (u32, &str) {
     }
 }
 
+/// The same for a key that reaches the window's loop while something on the page is focused.
+#[cfg(target_os = "macos")]
+fn window_key_to_vk(key: &tao::keyboard::Key) -> (u32, String) {
+    use tao::keyboard::Key;
+    let vk = match key {
+        Key::ArrowLeft => 0x25,
+        Key::ArrowRight => 0x27,
+        // A focused `<select>` opens, moves and closes its drop-down with these (CH2.E6).
+        Key::ArrowUp => 0x26,
+        Key::ArrowDown => 0x28,
+        Key::PageUp => 0x21,
+        Key::PageDown => 0x22,
+        Key::Escape => 0x1B,
+        Key::Home => 0x24,
+        Key::End => 0x23,
+        Key::Backspace => 0x08,
+        Key::Delete => 0x2E,
+        Key::Enter => 0x0D,
+        Key::Character(c) => return (0, c.to_string()),
+        _ => 0,
+    };
+    (vk, String::new())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn the_space_bar_is_text_for_a_focused_field() {
+    use tao::keyboard::Key;
+    assert_eq!(window_key_to_vk(&Key::Space), (0, " ".to_string()));
+    assert_eq!(window_key_to_vk(&Key::Character("a")), (0, "a".to_string()));
+    assert_eq!(window_key_to_vk(&Key::Enter), (0x0D, String::new()));
+    assert_eq!(window_key_to_vk(&Key::Shift), (0, String::new()), "no text and no key of the edit model");
+}
+
 /// How long a test waits for something that must happen, before it says that it never did. Generous: it
 /// ends a test that would hang, and a loaded machine must not. Not for a test whose claim is the time.
 #[cfg(all(test, target_os = "macos"))]
@@ -4461,38 +4495,18 @@ fn main() {
                         if view.has_focused_element() {
                             let mods = modifiers.get();
                             let held = (mods.control_key(), mods.shift_key(), mods.alt_key(), mods.super_key());
-                            let (vk, text) = match &key_event.logical_key {
-                                Key::ArrowLeft => (0x25u32, String::new()),
-                                Key::ArrowRight => (0x27, String::new()),
-                                // A focused `<select>` opens, moves and
-                                // closes its drop-down with these (CH2.E6);
-                                // the native key path already maps them.
-                                Key::ArrowUp => (0x26, String::new()),
-                                Key::ArrowDown => (0x28, String::new()),
-                                Key::PageUp => (0x21, String::new()),
-                                Key::PageDown => (0x22, String::new()),
-                                Key::Escape => (0x1B, String::new()),
-                                Key::Home => (0x24, String::new()),
-                                Key::End => (0x23, String::new()),
-                                Key::Backspace => (0x08, String::new()),
-                                Key::Delete => (0x2E, String::new()),
-                                Key::Enter => {
-                                    // Enter in a form field submits it. Done
-                                    // before the edit model sees the key: the
-                                    // model reports Submit but cannot
-                                    // navigate, and swallowing Enter into a
-                                    // single-line field would do nothing
-                                    // visible at all.
-                                    if let Some(url) = view.form_submit_url(held) {
-                                        info!(url = %crate::page_url_for_log(&url), "Form submitted");
-                                        let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
-                                        return;
-                                    }
-                                    (0x0D, String::new())
+                            // Enter in a form field submits it. Done before the
+                            // edit model sees the key: the model reports Submit
+                            // but cannot navigate, and swallowing Enter into a
+                            // single-line field would do nothing visible at all.
+                            if key_event.logical_key == Key::Enter {
+                                if let Some(url) = view.form_submit_url(held) {
+                                    info!(url = %crate::page_url_for_log(&url), "Form submitted");
+                                    let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
+                                    return;
                                 }
-                                Key::Character(c) => (0, c.to_string()),
-                                _ => (0, String::new()),
-                            };
+                            }
+                            let (vk, text) = window_key_to_vk(&key_event.logical_key);
                             if vk != 0 || !text.is_empty() {
                                 if view.handle_text_key_with(vk, &text, held) {
                                     // The edit lives in engine state, so

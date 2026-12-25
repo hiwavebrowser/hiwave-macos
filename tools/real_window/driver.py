@@ -428,6 +428,40 @@ M1_TABS_JS = (
 M1_TABS_LINE = re.compile(r'RustKit chrome IPC body=(\{"cmd":"m1_tabs".*)$', re.M)
 
 
+# Run in the chrome likewise: posts the address bar's text, selection and box whenever they change.
+BAR_JS = (
+    "(function () { var last = null, u = document.getElementById('urlInput');"
+    " setInterval(function () { var b = u.getBoundingClientRect(); var s = JSON.stringify({ cmd: 'rw_bar',"
+    " focused: document.activeElement === u, value: u.value, at: [u.selectionStart, u.selectionEnd],"
+    " box: [b.left, b.top, b.width, b.height] }); if (s === last) return; last = s; window.ipc.postMessage(s); }, 50); })();")
+
+BAR_LINE = re.compile(r'RustKit chrome IPC body=(\{"cmd":"rw_bar".*)$', re.M)
+
+
+def bar_report(log):
+    """The address bar as last posted (see BAR_JS), or None."""
+    lines = BAR_LINE.findall(log)
+    return json.loads(lines[-1]) if lines else None
+
+
+def field_ink(img, box):
+    """Of the one-line text field in `box` (left, top, right, bottom; capture pixels): where the text and its caret end,
+    and the widest empty stretch before that. None when the field shows nothing."""
+    from PIL import Image, ImageChops
+    field = img.crop(tuple(int(v) for v in box))
+    ground = max(field.getcolors(maxcolors=field.width * field.height))[1]
+    ink = ImageChops.difference(field, Image.new("RGB", field.size, ground)).convert("L").point(lambda v: 255 if v > 40 else 0)
+    around = ink.getbbox()
+    if not around:
+        return None
+    ink = ink.crop(around)
+    px, widest, empty = ink.load(), 0, 0
+    for x in range(ink.width):
+        empty = 0 if any(px[x, y] for y in range(ink.height)) else empty + 1
+        widest = max(widest, empty)
+    return around[2], widest
+
+
 def _box(v):
     """A [x, y, w, h] box of numbers, or None."""
     if isinstance(v, list) and len(v) == 4 and all(
@@ -2265,6 +2299,67 @@ class Driver:
         self.hw("menu", pid, "Edit", "Undo")
         value = self.e3_wait_value("a", mark, "")
         self.expect(c, "Edit > Undo undoes it", value == "", repr(value))
+
+    WORDS = ((15, 14, 2), (35, 0, 45, 2, 0))  # the keys of "red" and "panda"
+
+    def e3_space_bar(self):
+        """ADDRESS-BAR-SPACES: the space bar (key code 49, not a posted text) between and after two words, in a page's <input> and in the address bar: the field holds "red panda ", the caret is one space further each time, and the gap is on the screen."""
+        c = "e3_space_bar"
+        started = self.e3_start(c, env={"HIWAVE_RUSTKIT_CHROME_EVAL": BAR_JS})
+        if not started:
+            return
+        pid, w, h = started
+        if not self.e3_focus(c, pid, w, h):
+            return
+        mark = self.fixture.mark()
+
+        def page():
+            seen = [urllib.parse.unquote(p) for p in self.fixture.seen("beacon?e3-a-v=", mark)]
+            return (self.e3_value("a", mark), int(seen[-1].rsplit("-at=", 1)[1])) if seen else None
+
+        def bar():
+            b = bar_report(self.app.log_text())
+            return (b["value"], b["at"][1]) if b and b["focused"] else None
+
+        def page_box(img, scale):  # the one area of the page's pale yellow
+            from PIL import Image, ImageChops
+            off = ImageChops.difference(img, Image.new("RGB", img.size, (255, 255, 224))).convert("L")
+            x0, y0, x1, y1 = off.point(lambda v: 0 if v > 4 else 255).getbbox()
+            return x0 + 4, y0 + 4, x1 - 4, y1 - 4
+
+        def bar_box(img, scale):
+            x, y, bw, bh = bar_report(self.app.log_text())["box"]
+            y += self.TITLE_BAR
+            return [v * scale for v in (x + 4, y + 4, x + bw - 4, y + bh - 4)]
+
+        self.space_bar_in(c, "a page's field", pid, page, page_box)
+        self.hw("key", pid, 37, "cmd")  # Cmd+L: the address bar, its text selected
+        end = time.time() + 5
+        while time.time() < end and bar() is None:
+            time.sleep(0.1)
+        if self.expect(c, "Cmd+L gave the address bar the keyboard", bar() is not None, str(bar())):
+            self.space_bar_in(c, "the address bar", pid, bar, bar_box)
+
+    def space_bar_in(self, c, where, pid, read, box):
+        ink = []
+        for keys, want in ((self.WORDS[0], "red"), ((49,), "red "), (self.WORDS[1], "red panda"), ((49,), "red panda ")):
+            for code in keys:
+                self.hw("key", pid, code)
+            end = time.time() + 3
+            while time.time() < end and read() != (want, len(want)):
+                time.sleep(0.05)
+            self.expect(c, "%s holds %r, the caret at %d" % (where, want, len(want)), read() == (want, len(want)), str(read()))
+            time.sleep(0.4)  # the frame that shows it
+            shot = self.capture(c, "%s-%d" % (where.split()[-1], len(want)))
+            ink.append(field_ink(shot[0], box(*shot[:2])) if shot else None)
+        what = "%s shows a space after each word" % where
+        if not self.can_capture:
+            return self.not_run(c, what, self.why_not("Screen Recording"))
+        if None in ink:
+            return self.expect(c, what, False, "nothing drawn in the field: %s" % ink)
+        first, second, gap = ink[1][0] - ink[0][0], ink[3][0] - ink[2][0], ink[2][1]
+        self.expect(c, what, first >= 3 and abs(first - second) <= 2 and gap >= first - 2,
+                    "the caret moved %d and %d px, %d px lie between the words" % (first, second, gap))
 
     def e3_cmd_key_to_page(self):
         """CH2.E3: a Cmd chord reaches the page's keydown before the menu; a cancelled one stays the page's. Cmd+T is Chromium-reserved: the page never hears it and the tab opens."""
@@ -4538,7 +4633,7 @@ class Driver:
               "e4_chrome_tab", "e19_icon_hover", "e22_focus_ring",
               "a4_shelf", "a4_inspector", "a4_settings", "a4_private",
               "b11_settings_save", "a8_settings_keyboard",
-              "e3_dead_key", "e3_dead_key_no_field", "e3_paste", "e3_cut_copy", "e3_undo", "e3_cmd_key_to_page", "e3_chrome_paste_url",
+              "e3_dead_key", "e3_dead_key_no_field", "e3_paste", "e3_cut_copy", "e3_undo", "e3_space_bar", "e3_cmd_key_to_page", "e3_chrome_paste_url",
               "m1_cmd_w_repeat", "m1_cmd_w_after_clicks", "m1d_tab_shortcuts",
               "m1d_page_keeps_cmd_digits", "m1d_cmd_l_while_loading", "m1e_page_keeps_cmd_l", "m1f_escape_stops_with_sidebar",
               "m1g_cmd_l_slow_listener", "vt_switch_keeps_page", "vt_many_tabs", "cookie_relaunch"]
