@@ -38,7 +38,7 @@ class Bed(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GATE_", "AFTERMATH_", "DISK_"))}
         self.env = {**env, "HOME": str(self.tmp), "GATE_STATE_DIR": str(self.state), "GATE_LEGACY_QUEUE_LINK": "", "GATE_BUSY_DIR": str(self.tmp / "share"),
                     "AFTERMATH_LANES": self.lanes, "AFTERMATH_LANES_LOAD": "100000", "AFTERMATH_LANES_CLEANUP": "0", "ONE_INSTANCE_SETTLE_S": "0.2", "ORDER": str(self.order)}
-        self.limits(LANES_START_GAP_S=0, DISK_BUILD_MIN_GB=0, DISK_SHARD_MIN_GB=0, LANES_BUILDS_MAX=9)
+        self.limits(LANES_START_GAP_S=0, DISK_BUILD_MIN_GB=0, DISK_SHARD_MIN_GB=0, LANES_BUILDS_MAX=9, LANES_FULL_SOON_MIN=0)
         self.ps = []
 
     def tearDown(self):
@@ -237,6 +237,49 @@ class OneBuild(Many):
         self.until(lambda: self.running() == ["a", "b"])
         time.sleep(6)
         self.assertEqual(self.running(), ["a", "b"])
+        self.go.write_text("")
+
+    OWN = 'until [ -e "$GO.%s" ] || [ -e "$GO" ]; do sleep 0.1; done'
+
+    def test_two_builds_run_at_once_but_one_beside_a_full_check_or_shortly_before_a_fixed_run(self):
+        self.limits(LANES_BUILDS_MAX=2)
+        for i, n in enumerate(("a", "b", "c", "d")):
+            self.job(n, self.OWN % n, age=100 - i)
+        self.start()
+        self.until(lambda: "holding: 2 worker builds run" in self.log())
+        self.assertEqual(self.running(), ["a", "b"])
+        self.job("smk-pr2-aaaaaaaa", self.OWN % "smk")
+        self.until(lambda: "holding: 1 worker builds run" in self.log())
+        self.assertEqual(self.running(), ["a", "b"])   # the check waits until one build is left
+        Path("%s.a" % self.go).write_text("")
+        self.until(lambda: self.running() == ["b", "smk-pr2-aaaaaaaa"])
+        time.sleep(6)
+        self.assertEqual(self.running(), ["b", "smk-pr2-aaaaaaaa"])
+        self.limits(LANES_FULL_SOON_MIN=1440)   # some fixed run always comes within a day
+        Path("%s.smk" % self.go).write_text("")
+        self.until(lambda: self.running() == ["b"])
+        time.sleep(6)
+        self.assertEqual(self.running(), ["b"])
+        self.limits(LANES_FULL_SOON_MIN=0)
+        self.until(lambda: self.running() == ["b", "c"])
+        self.go.write_text("")
+
+    def test_two_jobs_never_have_the_same_shared_build_folder(self):
+        self.limits(LANES_BUILDS_MAX=3)
+        def shared(kind):
+            return 'true . "$HOME/repos/gate-tools/scripts/gate/shared_build.sh" %s\n' % kind
+        self.job("e1", self.NO + "\n" + shared("engine") + self.OWN % "e1", age=90)   # it only measures: the folder is still its own
+        self.job("e2", shared("engine") + self.HOLD, age=80)
+        self.job("a1", shared("app") + self.HOLD, age=70)
+        self.job("a2", shared("app") + self.HOLD, age=60)
+        self.job("says", "# not shared_build.sh engine\n" + self.HOLD, age=50)
+        self.start()
+        self.until(lambda: self.running() == ["a1", "e1", "says"])
+        self.until(lambda: "holding: no waiting job may run beside those that run" in self.log())
+        time.sleep(6)
+        self.assertEqual(self.running(), ["a1", "e1", "says"])
+        Path("%s.e1" % self.go).write_text("")
+        self.until(lambda: self.running() == ["a1", "e2", "says"])
         self.go.write_text("")
 
 

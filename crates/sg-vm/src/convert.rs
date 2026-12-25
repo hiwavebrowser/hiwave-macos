@@ -56,7 +56,8 @@ pub fn number_to_string(d: f64) -> String {
     out
 }
 
-fn is_space(c: char) -> bool {
+/// Whether `c` is white space or a line terminator of the language (`StrWhiteSpaceChar`).
+pub fn is_space(c: char) -> bool {
     matches!(c, '\u{9}'..='\u{D}' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}')
 }
 
