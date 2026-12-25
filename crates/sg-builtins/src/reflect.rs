@@ -55,7 +55,8 @@ fn apply<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let f = args.get(0);
-    let new_target = if args.len() > 2 { args.get(2) } else { f };
+    // Called with nothing but the function, V8 finds no `newTarget` either, and refuses that.
+    let new_target = if args.len() == 2 { f } else { args.get(2) };
     for each in [f, new_target] {
         if !cx.is_constructor(each) {
             return Err(complain(cx, "", each, " is not a constructor"));

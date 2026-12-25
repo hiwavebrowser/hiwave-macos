@@ -57,10 +57,9 @@ true [object Boolean]
 TypeError: Symbol is not a constructor
 TypeError: Symbol is not a constructor
 # ok
-==== sg-case 0a999953c9e96849
+==== sg-case 3d7bd0a9b5510098
 true true true true
 prototype,message,cause true
-thrown 'proto'
 thrown 'proto'
 # ok
 ==== sg-case 9b62edd3d799e78c
@@ -87,4 +86,16 @@ TypeError TypeError TypeError TypeError
 true false true true false true false true false false false
 {s: 'pq'}
 true false
+# ok
+==== sg-case bae943f8c3f034e9
+TypeError: undefined is not a constructor
+TypeError: undefined is not a constructor
+{}
+TypeError: 5 is not a constructor
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: undefined is not a constructor
+TypeError: undefined is not a constructor
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: Function.prototype.apply was called on undefined, which is undefined and not a function
 # ok

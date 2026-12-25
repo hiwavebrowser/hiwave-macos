@@ -35,3 +35,38 @@ TypeError
 7
 true
 # ok
+==== sg-case 0cc5098c333a87fc
+empty true,true
+holes true,true
+one false,false
+fixed true,true
+fixed two true,true
+sealed el false,true
+ro length true,true
+named false,false
+fixed named true,true
+accessor el true,true
+slow true,true
+dict true,true
+long true,true
+emptied true,true
+sealed true false true
+5 true
+sub true,true
+# ok
+==== sg-case 6baf8fc192d91080
+sloppy true,true
+strict true,true
+arrow true,true
+ro true,true
+assigned true,true
+read true,true
+method true,true
+bound true,true
+native true,true
+args false,false
+bare args true,true
+string true,true true,true
+error false,false
+object true,true true,true
+# ok

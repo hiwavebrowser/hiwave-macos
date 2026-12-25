@@ -112,7 +112,7 @@ TypeError: Immutable prototype object 'Object.prototype' cannot have their proto
 TypeError: Immutable prototype object 'Object.prototype' cannot have their prototype set
 TypeError: [object Object] is not extensible
 # ok
-==== sg-case b791ee66923039cd
+==== sg-case d06695e2c462ae8b
 TypeError: Cannot convert undefined or null to object
 TypeError: Cannot convert undefined or null to object
 null{constructor: fn Object, __defineGetter__: fn __defineGetter__, __defineSetter__: fn __defineSetter__, hasOwnProperty: fn hasOwnProperty, __lookupGetter__: fn __lookupGetter__, __lookupSetter__: fn __lookupSetter__, isPrototypeOf: fn isPrototypeOf, propertyIsEnumerable: fn propertyIsEnumerable, toString: fn toString, valueOf: fn valueOf, __proto__: accessor, toLocaleString: fn toLocaleString}

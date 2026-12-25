@@ -1,8 +1,9 @@
-==== sg-case 2d2324c96b874694
+==== sg-case 0e2579ce87985ed4
 1
 1
 true
 true
+'object'
 true
 undefined
 undefined

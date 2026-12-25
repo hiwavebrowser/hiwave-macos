@@ -428,7 +428,13 @@ fn test_integrity<S: Store>(cx: &Scope<'_, S>, object: Local, frozen: bool) -> R
         let each = cx.child();
         each.charge(1)?;
         let Some((attrs, ..)) = each.own(object, key)? else { continue };
-        if attrs.configurable() || (frozen && !attrs.accessor() && attrs.writable()) {
+        // V8 does not look at whether an array's `length` can be written, nor a function's own `prototype`.
+        let looked_at = || match key {
+            names::LENGTH => !cx.is_array(object),
+            names::PROTOTYPE => !cx.is_constructor(object) || cx.is_native(object),
+            _ => true,
+        };
+        if attrs.configurable() || (frozen && !attrs.accessor() && attrs.writable() && looked_at()) {
             return Ok(false);
         }
     }

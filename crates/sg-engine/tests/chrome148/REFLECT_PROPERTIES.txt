@@ -71,7 +71,7 @@ TypeError: Object prototype may only be an Object or null: 5
 false
 true
 # ok
-==== sg-case 00318ae73a5bf1dd
+==== sg-case 3bd8f722fe0c8aff
 true true true true
 true true true true
 true true true true
