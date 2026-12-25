@@ -1,11 +1,12 @@
 """GATE-FD-LIMIT: the open-file limit the gate's test programs run under, and how many files each one held.
 
-A login shell on macOS allows 256 open files, and the serial queue's jobs inherit that. The engine's tests start local
-servers whose listening sockets stay open until the test program ends, so the suite's need grows with its tests: batch
-2388 (2026-12-24) was the first full check to cross 256, and its last 101 tests failed with "Too many open files".
+The serial queue's jobs inherit the limit of the Terminal tab their runner was started in: 2560 on Aftermath (a login shell
+over SSH has 256). The engine's tests keep the sockets of their local servers open until the test program ends, most of
+them on purpose (crates/rustkit-engine/src/tests/test_server.rs), so the headless suite needs more with every test added:
+in batch 2388's check (2026-12-24) its last 101 tests failed with "Too many open files", and passed by themselves.
 The gate now raises its own limit to what the lanes runner gives its jobs (aftermath_lanes.sh, LANE-FD-LIMIT).
 
-A higher limit also hides a leak that 256 would have stopped. So every cargo command that runs test programs leaves a
+A higher limit also hides a leak that a low one would have stopped. So every cargo command that runs test programs leaves a
 line in times.txt with the most files one of them held at once: read it next to the line of an earlier run.
 """
 from __future__ import annotations
