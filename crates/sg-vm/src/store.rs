@@ -117,6 +117,9 @@ impl Key {
     pub const UNSCOPABLES: Key = Key::Symbol(12);
     pub const DISPOSE: Key = Key::Symbol(13);
     pub const ASYNC_DISPOSE: Key = Key::Symbol(14);
+    /// A private name of the library's own: what an object that is no error has for a `stack` since it was given one.
+    /// A class's private names have numbers below 2^31, so no program can name it.
+    pub const CAPTURED_STACK: Key = Key::Private(u32::MAX);
 
     /// The names of the well-known symbols as `Symbol` has them, in the order of their numbers.
     pub const WELL_KNOWN: [&'static str; 15] = [
@@ -232,6 +235,11 @@ pub enum Class {
     Arguments,
     /// The global object: its named properties are the globals.
     Global,
+}
+
+impl Class {
+    /// The slots an error is made with.
+    pub const ERROR_SLOTS: u8 = 3;
 }
 
 /// What calling an object runs.

@@ -68,7 +68,6 @@ mod kept {
     pub const NUMBER: usize = LIBRARY + 24;
     #[allow(dead_code)]
     pub const PROMISE: usize = LIBRARY + 26;
-    #[allow(dead_code)]
     pub const REFLECT: usize = LIBRARY + 28;
     #[allow(dead_code)]
     pub const REGEXP: usize = LIBRARY + 30;
