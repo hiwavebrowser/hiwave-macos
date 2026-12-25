@@ -231,9 +231,11 @@ fn intersection<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn difference<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let (set, other) = both(cx, &args, "difference")?;
-    if holds(cx, set, other.size) {
-        let result = copy(cx, Some(set))?;
-        each_of(cx, set, |each, value| {
+    // As in V8 the copy is made before any more of the program's code runs, and is what is gone through: changes to
+    // the set meanwhile do not count.
+    let result = copy(cx, Some(set))?;
+    if holds(cx, result, other.size) {
+        each_of(cx, result, |each, value| {
             if other.has(each, value)? {
                 each.table_remove(result, value)?;
             }
@@ -242,7 +244,6 @@ fn difference<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         return Ok(result);
     }
     let keys = other.keys(cx)?;
-    let result = copy(cx, Some(set))?;
     each_from(cx, &keys, |each, value| each.table_remove(result, value).map(|_| true))?;
     Ok(result)
 }

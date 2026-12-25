@@ -336,15 +336,6 @@ names! {
     JOIN = "join",
 }
 
-/// The heap and object model as the interpreter sees them.
-///
-/// The contract every store keeps, and every caller may rely on:
-///
-/// - Only the methods that return `Result<_, OutOfMemory>` may collect, and a collection may move everything.
-/// - Those methods take the values they need as cells of the register stack, which the collector rewrites; every
-///   other value a caller holds is stale afterwards.
-/// - Every other method never collects.
-/// - The closure given to [`Store::with_string`] never allocates.
 /// Where a walk through a table goes on: at the first entry whose number is not below `number`. An entry's number says
 /// when it was added, counting from the table's making and never starting again, so the walk is right whatever is
 /// added, deleted or cleared meanwhile. `place` is the store's hint where to look first, and may be wrong.
@@ -406,6 +397,16 @@ impl Room {
     }
 }
 
+/// The heap and object model as the interpreter sees them.
+///
+/// The contract every store keeps, and every caller may rely on:
+///
+/// - Only the methods that return `Result<_, OutOfMemory>`, and [`Store::table_remove`], may collect, and a collection
+///   may move everything.
+/// - Those methods take the values they need as cells of the register stack, which the collector rewrites; every
+///   other value a caller holds is stale afterwards.
+/// - Every other method never collects.
+/// - The closure given to [`Store::with_string`] never allocates.
 pub trait Store {
     type V: Word;
 
