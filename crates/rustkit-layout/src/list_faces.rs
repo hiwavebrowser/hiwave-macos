@@ -435,9 +435,16 @@ impl PlacedChars {
             let font = own.as_ref().unwrap_or(primary);
             let stretch: String = chars[start..end].iter().collect();
             let from = kern.len();
-            let mut unit = from;
+            let (mut unit, mut letter) = (from, from);
+            let mut missing = Vec::new();
             for (c, glyph) in chars[start..end].iter().zip(&self.glyphs[start..end]) {
+                if !is_combining_mark(*c) {
+                    letter = unit;
+                }
                 if let Some(glyph) = glyph {
+                    if glyph.glyph == 0 {
+                        missing.push(letter..unit + c.len_utf16());
+                    }
                     glyph_ids[unit] = glyph.glyph;
                     advances[unit].width =
                         if glyph.folded { 0.0 } else { glyph_advance(font, glyph.glyph) as f64 };
@@ -449,6 +456,11 @@ impl PlacedChars {
                 kern.resize(unit, 0.0);
             } else {
                 kern.extend(TextShaper::kerning_deltas(font, &stretch, &advances[from..unit], size));
+                // Core Text sets a letter whose mark the font lacks in another font, so its pen
+                // move is no kerning.
+                for units in missing {
+                    kern[units].fill(0.0);
+                }
             }
             start = end;
         }
