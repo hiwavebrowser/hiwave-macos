@@ -118,20 +118,21 @@ const _: [bool; intrinsic::FLOOR] = claim(claim([false; intrinsic::FLOOR], intri
 mod tests {
     use super::*;
 
-    fn with(name: &'static str, first: usize, count: usize) -> Result<[bool; intrinsic::FLOOR], String> {
-        std::panic::catch_unwind(|| claim(claim(claim([false; intrinsic::FLOOR], intrinsic::TAKEN), kept::TAKEN), &[(name, first, count)]))
+    /// What `claim` says of one more list, `NEW`, when registers 3 and 4 are taken.
+    fn with(first: usize, count: usize) -> Result<[bool; intrinsic::FLOOR], String> {
+        std::panic::catch_unwind(|| claim(claim([false; intrinsic::FLOOR], &[("OLD", 3, 2)]), &[("NEW", first, count)]))
             .map_err(|panic| panic.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| panic.downcast_ref::<String>().cloned()).unwrap_or_default())
     }
 
     #[test]
     fn no_register_is_given_twice() {
-        // Every register of a list counts, not only the first; the last of these is one past the realm's.
-        for (first, count) in [(0, 1), (kept::BUFFER, 1), (kept::BUFFER - 1, 2), (kept::BUFFER + 1, intrinsic::TEMPLATES - kept::BUFFER), (intrinsic::FLOOR, 1)]
-        {
-            assert_eq!(with("NEW", first, count).unwrap_err(), "NEW", "{first}, {count}");
+        // Every register of a list counts, not only the first; the last two go past the realm's.
+        for (first, count) in [(3, 1), (4, 1), (2, 2), (0, 10), (intrinsic::FLOOR, 1), (intrinsic::FLOOR - 1, 2)] {
+            assert_eq!(with(first, count).unwrap_err(), "NEW", "{first}, {count}");
         }
-        let taken = with("NEW", kept::BUFFER + 1, 2).unwrap();
-        assert!(taken[kept::BUFFER + 1] && taken[kept::BUFFER + 2]);
+        let taken = with(5, 2).unwrap();
+        assert_eq!((0..8).map(|at| taken[at]).collect::<Vec<_>>(), [false, false, false, true, true, true, true, false]);
+        assert!(with(intrinsic::FLOOR - 1, 1).unwrap()[intrinsic::FLOOR - 1]);
     }
 
     #[test]
