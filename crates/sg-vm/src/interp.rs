@@ -1047,7 +1047,21 @@ impl<S: Store> Vm<S> {
                     Op::Shl { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shl(y as u32))),
                     Op::Shr { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::int32(x.wrapping_shr(y as u32))),
                     Op::Ushr { d, a, b, fb } => bits!(d, a, b, fb, |x: i32, y: i32| S::V::number((x as u32).wrapping_shr(y as u32).into())),
-                    Op::BitNot { d, a, fb } => bits!(d, a, a, fb, |x: i32, _: i32| S::V::int32(!x)),
+                    Op::BitNot { d, a, fb } => {
+                        // Not through `bits!`, which would turn the one operand into a number twice.
+                        let a = get!(a);
+                        let x = match a.as_int32() {
+                            Some(x) => x,
+                            None => {
+                                see!(fb, seen(a, a));
+                                to_int32(match as_number(a) {
+                                    Some(x) => x,
+                                    None => ok!(self.number_of(a)),
+                                })
+                            }
+                        };
+                        set!(d, S::V::int32(!x));
+                    }
                     Op::Neg { d, a, fb } => {
                         let a = get!(a);
                         if let Some(i) = a.as_int32().filter(|i| *i != 0).and_then(i32::checked_neg) {
