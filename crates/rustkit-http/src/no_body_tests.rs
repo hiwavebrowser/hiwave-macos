@@ -9,6 +9,7 @@ use super::*;
 use std::sync::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::time::timeout;
 
 /// Long enough for loopback, short enough that a hang fails fast.
 const SETTLE: Duration = Duration::from_secs(3);

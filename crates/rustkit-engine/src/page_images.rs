@@ -19,6 +19,7 @@ use rustkit_svg::SvgDocument;
 use url::Url;
 
 use crate::canvas_paint::CanvasSvgs;
+use crate::image_slots::ImageSlots;
 use crate::layout_ctx::{LayoutCtx, ViewLayout};
 use crate::{Engine, EngineViewId};
 
@@ -29,6 +30,8 @@ pub(crate) struct PageImages {
     svgs: RefCell<HashMap<String, SvgDocument>>,
     /// The same, for the canvas image loader.
     pub(crate) canvas_svgs: CanvasSvgs,
+    /// Where the page's images load, its frames' among them.
+    pub(crate) slots: Arc<ImageSlots>,
     /// The top-level page's site; `None` when it has none, and then the next document gets a new store.
     site: Option<String>,
     /// Tells this store from every other in [`Self::generation`].
@@ -39,11 +42,16 @@ pub(crate) struct PageImages {
 impl PageImages {
     /// An empty store that decodes on `decoder`'s threads.
     pub(crate) fn new(decoder: &ImageManager, site: Option<String>) -> Rc<Self> {
+        Self::with_slots(decoder, site, Arc::default())
+    }
+
+    fn with_slots(decoder: &ImageManager, site: Option<String>, slots: Arc<ImageSlots>) -> Rc<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Rc::new(Self {
             manager: Arc::new(decoder.empty_sibling()),
             svgs: RefCell::default(),
             canvas_svgs: Default::default(),
+            slots,
             site,
             serial: NEXT.fetch_add(1, Ordering::Relaxed),
             svg_changes: Cell::new(0),
@@ -56,7 +64,7 @@ impl PageImages {
     pub(crate) fn for_frame(self: &Rc<Self>, decoder: &ImageManager, site: &Option<String>) -> Rc<Self> {
         match self.site == *site {
             true => self.clone(),
-            false => Self::new(decoder, site.clone()),
+            false => Self::with_slots(decoder, site.clone(), self.slots.clone()),
         }
     }
 
