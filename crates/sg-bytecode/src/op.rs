@@ -47,6 +47,8 @@ mod kind {
     pub type Name = u16;
     /// An index in the function's nested functions.
     pub type Fun = u16;
+    /// An index in the function's tagged templates.
+    pub type Tpl = u16;
     /// A slot in an environment, or a count of them.
     pub type Slot = u16;
     /// A register past the 256 an instruction can name.
@@ -73,6 +75,7 @@ pub enum Operand {
     K(u16),
     Name(u16),
     Fun(u16),
+    Tpl(u16),
     Slot(u16),
     Far(u16),
     Fb(u16),
@@ -276,6 +279,9 @@ ops! {
     /// A new object whose prototype is `Object.prototype`.
     NewObject { d: W }
     NewArray { d: W }
+    /// What the function of tagged template `t` is given first: the frozen array of its strings. Each template has one
+    /// array, made when it is first reached and the same ever after.
+    LoadTemplate { d: W, t: Tpl }
     GetProp { d: W, o: R, name: Name, fb: Fb }
     /// An assignment: prototypes are searched for setters and read-only properties. Strict code throws when it fails.
     SetProp { o: R, name: Name, a: R, fb: Fb }
