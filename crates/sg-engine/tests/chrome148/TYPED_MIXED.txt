@@ -1,4 +1,4 @@
-==== sg-case d388d36bbe882755
+==== sg-case 3d2984bce5dba2ab
 [{"0":7,"1":8},{"a":{"0":7,"1":8}},[]] | 
 [7,1] | 
 [7,1,null] | 
@@ -13,9 +13,7 @@
  }
 } | 
 {"0":1,"1":2,"a":3} | 
-TypeError: Converting circular structure to JSON
-    --> starting at object with constructor 'Uint8Array'
-    --- property '1' closes the circle | 
+[1,2,{"0":7,"1":8}] | 
 [Uint8Array[7,8]@0/2,2] | 
 TypeError: Cannot set property length of [object Object] which has only a getter | 
 [1,0] | 

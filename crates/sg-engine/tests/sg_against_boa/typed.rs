@@ -110,11 +110,13 @@ T(()=>{var u=new Uint8Array(3);u.foo=1;u[5]=1;return Reflect.ownKeys(u)});T(()=>
 ];
 
 /// Typed arrays given to `JSON` and to the methods of arrays, and as the prototype of an array with holes.
-const MIXED: &[&str] = &[r#"var u=new Uint8Array([7,8]);function up(o,p){return Object.setPrototypeOf(o,p)}
+const MIXED: &[&str] = &[
+    r#"var u=new Uint8Array([7,8]);function up(o,p){return Object.setPrototypeOf(o,p)}
 T(()=>JSON.stringify([u,{a:u},[]]));T(()=>JSON.stringify(up([,1],u)));T(()=>JSON.stringify(up([,1,,],up([],u))));T(()=>JSON.stringify({a:up([,1],new Uint8Array(0))}));T(()=>JSON.stringify(up({},u)));T(()=>JSON.stringify(Object.assign(new Uint8Array(1),{x:1})));T(()=>JSON.stringify(up(new Uint8Array(1),null)));T(()=>JSON.stringify({b:new Uint8Array(2)},null,1));T(()=>JSON.stringify({0:1,1:2,a:3},new Uint8Array([1])));
-T(()=>JSON.stringify([1,2],(k,v)=>k==='1'?u:v));T(()=>JSON.parse('[1,2]',function(k,v){return k==='0'?u:v}));T(()=>{var a=up([,1],u);var A=[];return [a[0],0 in a,A.indexOf.call(a,7),A.includes.call(a,7),A.join.call(a),A.slice.call(a),A.concat.call(a,[]),[...A.values.call(a)]]});T(()=>{var a=up([,1],u);var r=[];for(var k in a)r.push(k);return r});T(()=>{var a=up([,,3],u);a[0]=5;return [Object.keys(a),u[0],a[0]]});T(()=>{var a=up([],u);a[5]=1;return [a.length,Object.keys(a)]});T(()=>{var a=up([],u);a.push(9);return [a.length,Object.keys(a),u[0]]});
+T(()=>JSON.stringify([1,2,3],(k,v)=>k==='2'?u:v));T(()=>JSON.parse('[1,2]',function(k,v){return k==='0'?u:v}));T(()=>{var a=up([,1],u);var A=[];return [a[0],0 in a,A.indexOf.call(a,7),A.includes.call(a,7),A.join.call(a),A.slice.call(a),A.concat.call(a,[]),[...A.values.call(a)]]});T(()=>{var a=up([,1],u);var r=[];for(var k in a)r.push(k);return r});T(()=>{var a=up([,,3],u);a[0]=5;return [Object.keys(a),u[0],a[0]]});T(()=>{var a=up([],u);a[5]=1;return [a.length,Object.keys(a)]});T(()=>{var a=up([],u);a.push(9);return [a.length,Object.keys(a),u[0]]});
 T(()=>[].slice.call(u));T(()=>[].concat(u).length);T(()=>[].map.call(u,x=>x*2));T(()=>[].indexOf.call(u,8));T(()=>[].push.call(u,1));T(()=>[].pop.call(u));T(()=>[].splice.call(u,0,1));T(()=>[].sort.call(new Uint8Array([3,1,2])));T(()=>[].filter.call(u,x=>x>7));T(()=>[].flat.call([u]).length);T(()=>[].with.call(u,0,5));T(()=>[].copyWithin.call(new Uint8Array([1,2,3]),0,1));T(()=>[].shift.call(new Uint8Array(1)));
-T(()=>Math.max.apply(null,u));T(()=>Object.fromEntries(Object.entries(u)).a);T(()=>JSON.stringify({...u}));T(()=>{var [a,...b]=u;return [a,b]});T(()=>Reflect.apply(Math.max,null,u));T(()=>new Set(u).size);T(()=>JSON.stringify(Object.getOwnPropertyDescriptors(new Uint8Array([1]))));T(()=>Object.groupBy(u,x=>x).a);T(()=>Object.is(u.toString,[].toString))"#];
+T(()=>Math.max.apply(null,u));T(()=>Object.fromEntries(Object.entries(u)).a);T(()=>JSON.stringify({...u}));T(()=>{var [a,...b]=u;return [a,b]});T(()=>Reflect.apply(Math.max,null,u));T(()=>new Set(u).size);T(()=>JSON.stringify(Object.getOwnPropertyDescriptors(new Uint8Array([1]))));T(()=>Object.groupBy(u,x=>x).a);T(()=>Object.is(u.toString,[].toString))"#,
+];
 
 /// Buffers and arrays that change in the middle: while a value, an argument or a key is converted, while a getter runs,
 /// between two steps of an iterator.
@@ -139,6 +141,14 @@ a=[N('a',()=>{a[2]=9;return 1}),N('b',2),3];R(a);a=[N('a',()=>{a[2]=9;return 1})
 a=[1,2,3];R(a,()=>{a[Symbol.iterator]=function(){L.push('own');return [7].values()}});a=[1,2,3];Array.prototype[5]=1;R(a,()=>{a[0]=6});delete Array.prototype[5];Array.prototype[1]=8;a=[1,,3];R(a);a=[1,,3];R(a,()=>{a[1]=5});delete Array.prototype[1];
 a=[Symbol()];R(a);a=[1,2];T(()=>new Uint8Array(a));var e=[1,2,3];T(()=>Uint8Array.from.call(function(n){e[0]=9;e.length=2;return new Uint8Array(n)},e));e=[1,2,3];T(()=>Uint8Array.from.call(function(n){e[1]=9;return new Uint8Array(n)},e));e=[1,2,3];T(()=>Uint8Array.from(e,(v,i)=>{e[2]=50;return v}));var st=new Set([1,2]);R(st,()=>{st.add(3)});R('abc'.split(''));
 var ip=Object.getPrototypeOf([].values()),nx=ip.next;ip.next=function(){L.push('nx');return nx.call(this)};a=[1,2];R(a,()=>{a[0]=9});"#,
+    r#"function mk(n,m){var b=new ArrayBuffer(n===undefined?8:n,{maxByteLength:m||16}),u=new Uint8Array(b);for(var i=0;i<n;i++)u[i]=i+1;return [b,u]}
+function nt(f){var t=function(){}.bind();Object.defineProperty(t,'prototype',{get(){L.push('proto');f();return Uint8Array.prototype}});return t}
+[Uint8Array,Int8Array,Uint8ClampedArray,Int16Array,Float32Array,Float64Array].forEach(k=>[0,3,8,12].forEach(to=>{L.push(k.name,to);T(()=>{var [b,u]=mk(8);return Reflect.construct(k,[u],nt(()=>{b.resize(to);if(to==12)u[9]=99}))});T(()=>{var [b]=mk(8),u=new Uint8Array(b,2,4);return Reflect.construct(k,[u],nt(()=>b.resize(to)))});T(()=>{var [b]=mk(8),u=new Uint16Array(b);return Reflect.construct(k,[u],nt(()=>b.resize(to)))});T(()=>{var [b,u]=mk(8);return Reflect.construct(k,[u],nt(()=>{b.resize(to);b.resize(8)}))});T(()=>{var u=new Uint8Array(4);return Reflect.construct(k,[u],nt(()=>u.buffer.transfer()))})}));
+T(()=>{var u=new Uint8Array(4);u.buffer.transfer();return Reflect.construct(Uint8Array,[u],nt(()=>{}))});T(()=>{var [b]=mk(8),u=new Uint8Array(b,2,4);b.resize(3);return Reflect.construct(Uint8Array,[u],nt(()=>{}))});T(()=>{var [b]=mk(8),u=new Uint8Array(b,2,4);b.resize(3);return Reflect.construct(Uint8Array,[u],nt(()=>{b.resize(8)}))})"#,
+    r#"function nt(f){var t=function(){}.bind();Object.defineProperty(t,'prototype',{get(){L.push('proto');f();return Uint8Array.prototype}});return t}
+var F=[Float32Array,Float64Array,Float16Array,Uint8Array];
+F.forEach(from=>F.forEach(k=>{L.push(from.name,k.name);T(()=>{var z=from.BYTES_PER_ELEMENT,b=new ArrayBuffer(4*z,{maxByteLength:8*z}),u=new from(b);for(var i=0;i<4;i++)u[i]=i+1.5;return Reflect.construct(k,[u],nt(()=>b.resize(2*z)))})}));
+T(()=>{var b=new ArrayBuffer(32,{maxByteLength:64}),u=new Float64Array(b);u[1]=5;return Reflect.construct(Float64Array,[u],nt(()=>b.resize(12)))});T(()=>{var b=new ArrayBuffer(32,{maxByteLength:64}),u=new Float64Array(b);return Reflect.construct(Float64Array,[u],nt(()=>b.resize(0)))});T(()=>{var b=new ArrayBuffer(4,{maxByteLength:64}),u=new Uint8Array(b);return Reflect.construct(Float64Array,[u],nt(()=>{throw 1}))})"#,
 ];
 
 fn check(list: &str, programs: &[&str]) {
