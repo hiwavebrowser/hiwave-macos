@@ -1,0 +1,203 @@
+==== sg-case f3d96307132b4730
+a 1
+x 2
+-- turn 1
+b 1
+y 2
+-- turn 2
+c 1
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case 0d1827889a52553e
+-- turn 1
+-- turn 2
+-- turn 3
+after a returned promise 4
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case 5ac1b5c1dde9f066
+-- turn 1
+then called
+-- turn 2
+after a returned thenable 4
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case 912bcc4af84e3fb9
+-- turn 1
+own then called
+-- turn 2
+-- turn 3
+after a promise with its own then 4
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case e643d2f518ee7366
+-- turn 1
+-- turn 2
+resolved with a promise 4
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case f3f3c9b0ba656bda
+then read
+end of program
+then called
+-- turn 1
+resolved with a thenable 5
+-- turn 2
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case f5b44a65b2f68165
+Promise.resolve of a promise 4
+-- turn 1
+-- turn 2
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case c1cb525714480d7e
+caught 1
+-- turn 1
+then 1
+-- turn 2
+caught late 2
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case 15835aa55e11026c
+finally
+finally of a rejected one
+-- turn 1
+-- turn 2
+-- turn 3
+after finally 1
+caught after finally 2
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case 72198eb338dd6d8c
+-- turn 1
+-- turn 2
+-- turn 3
+after finally that returned a promise 1
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case 71331b1348623565
+-- turn 1
+finally threw 3
+-- turn 2
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case 7103701843816f8c
+end of program
+1 0
+2 0
+3 0
+-- turn 1
+-- turn 2
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case b861444f4512815b
+try 1
+try threw 2
+-- turn 1
+-- turn 2
+try with a promise 3
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case 22dffdb1d36d3391
+-- turn 1
+-- turn 2
+caught 3
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case dbb42633c574f3c3
+job 1
+job 2
+made by job 1
+after job 1
+# throw RangeError
+==== sg-case 3f9966e7404a03cb
+-- turn 1
+inner then
+-- turn 2
+ok 1
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case 4087a94271ef18df
+-- turn 1
+passed through 1
+passed through, rejected 2
+-- turn 2
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok

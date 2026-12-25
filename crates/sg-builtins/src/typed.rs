@@ -9,7 +9,7 @@ use crate::message::{complain, tell, wrong_value, Part};
 use crate::string::text::work;
 use crate::{built, constructor, create_from, element, kept, length_of, link, members, Out};
 use sg_vm::typed::slots::{BUFFER, BYTES, LENGTH, OFFSET};
-use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Local, NativeFn, Scope, Store, View};
+use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, NativeFn, Scope, Store, View};
 
 mod methods;
 mod sorting;
@@ -84,7 +84,9 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     cx.define(proto, cx.key("toString")?, to_string, Attrs::HIDDEN)?;
     let tag = cx.function("get [Symbol.toStringTag]", 0, to_string_tag::<S>)?;
     cx.define_accessor(proto, Key::TO_STRING_TAG, tag, cx.undefined(), Attrs::CONFIGURABLE)?;
-    cx.define(proto, Key::ITERATOR, cx.get_named(proto, "values")?, Attrs::HIDDEN)?;
+    let values = cx.get_named(proto, "values")?;
+    cx.keep(kept::TYPED_VALUES, values);
+    cx.define(proto, Key::ITERATOR, values, Attrs::HIDDEN)?;
     kind::<0, S>(&cx, typed, proto)?;
     kind::<1, S>(&cx, typed, proto)?;
     kind::<2, S>(&cx, typed, proto)?;
@@ -207,29 +209,40 @@ fn construct<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
     Ok(array)
 }
 
-/// Whether `source` is an array and going through it with `iterator` would run no code of the program. V8 does not
-/// iterate then: it takes the length now and the elements once the new array is made, which a getter for the constructor's
-/// `prototype` can tell.
+/// Whether going through `source` with `iterator` would run no code of the program, and `source` is a typed array or an
+/// array of nothing but numbers, `undefined` and holes. Chrome does not iterate then: it takes the length now and the
+/// elements once the new array is made, which a constructor of the program or a getter for `prototype` can tell.
 fn iterates_unseen<S: Store>(cx: &Scope<'_, S>, source: Local, iterator: Local) -> Result<bool, Halt> {
-    if cx.class(source) != Class::Array || !cx.same(iterator, cx.at(intrinsic::ARRAY_VALUES)) {
+    if !cx.is_object(source) {
+        return Ok(false);
+    }
+    let is_array = cx.class(source) == Class::Array;
+    let usual = if is_array { cx.at(intrinsic::ARRAY_VALUES) } else { cx.at(kept::TYPED_VALUES) };
+    if !cx.same(iterator, usual) || (!is_array && cx.view(source).is_none()) {
         return Ok(false);
     }
     let next = cx.own(cx.at(kept::ARRAY_ITERATOR_PROTO), names::NEXT)?;
     if !next.is_some_and(|(attrs, next, _)| !attrs.accessor() && cx.same(next, cx.at(kept::ARRAY_ITERATOR_NEXT))) {
         return Ok(false);
     }
+    if !is_array {
+        return Ok(true);
+    }
+    if !cx.is_extensible(source) {
+        return Ok(false);
+    }
     for i in 0..length_of(cx, source)? {
         let each = cx.child();
         each.charge(1)?;
-        if each.element(source, i as u32)?.is_some() {
-            continue;
-        }
-        let key = element(&each, i)?;
-        let plain = match each.own(source, key)? {
-            Some((attrs, ..)) => !attrs.accessor(),
-            None => !each.has(source, key)?,
+        let value = match each.element(source, i as u32)? {
+            Some(value) => value,
+            None => match each.own(source, element(&each, i)?)? {
+                None => continue,
+                Some((Attrs::DATA, value, _)) => value,
+                Some(_) => return Ok(false),
+            },
         };
-        if !plain {
+        if !matches!(each.kind(value), Kind::Int32 | Kind::Double | Kind::Undefined) {
             return Ok(false);
         }
     }
@@ -397,7 +410,7 @@ fn from<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         return Err(not_iterable(cx, items));
     }
     let iterator = cx.get(items, Key::ITERATOR)?;
-    let source = if cx.is_nullish(iterator) {
+    let source = if cx.is_nullish(iterator) || (cx.is_undefined(map) && iterates_unseen(cx, items, iterator)?) {
         cx.to_object(items)?
     } else if cx.is_callable(iterator) {
         list(cx, items, iterator)?

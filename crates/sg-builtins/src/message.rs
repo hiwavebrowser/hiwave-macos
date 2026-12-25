@@ -1,6 +1,7 @@
 //! What the library's errors say: V8's messages, which name a value of the program in a way of their own.
 use crate::string::text::{length, work, MAX_LENGTH};
 use crate::{absent, kept, Out};
+use sg_vm::typed::slots::BYTES;
 use sg_vm::{intrinsic, names, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
 
 /// Whether a string can hold `name: message` of these lengths, or the one of them that is not empty.
@@ -163,7 +164,11 @@ pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<
         }
     }
     let tag = plain(&scope, value, Key::TO_STRING_TAG)?;
-    let tag = if scope.is_string(tag) { text_of(&scope, tag)? } else { units(class_name(scope.class(value)).to_owned()) };
+    let class = scope.class(value);
+    // A typed array on a resizable buffer is only an object here.
+    let resizable = class.element_size().is_some() && scope.bytes_info(scope.slot(value, BYTES)?).maximum.is_some();
+    let name = class_name(if resizable { Class::Ordinary } else { class });
+    let tag = if scope.is_string(tag) { text_of(&scope, tag)? } else { units(name.to_owned()) };
     let mut text = units("[object ".to_owned());
     text.extend(tag);
     text.push(u16::from(b']'));

@@ -38,16 +38,21 @@ fn target<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>, function: &str) -> R
     }
 }
 
+/// Chrome's error where something that cannot be called is applied to arguments, whoever asks for it.
+pub(crate) fn not_applicable<S: Store>(cx: &Scope<'_, S>, f: Local) -> Halt {
+    let what = match cx.type_of(f) {
+        _ if cx.kind(f) == Kind::Null => "null".to_owned(),
+        "undefined" => "undefined".to_owned(),
+        "object" => "an object".to_owned(),
+        other => format!("a {other}"),
+    };
+    complain(cx, "Function.prototype.apply was called on ", f, &format!(", which is {what} and not a function"))
+}
+
 fn apply<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let f = args.get(0);
     if !cx.is_callable(f) {
-        let what = match cx.type_of(f) {
-            _ if cx.kind(f) == Kind::Null => "null".to_owned(),
-            "undefined" => "undefined".to_owned(),
-            "object" => "an object".to_owned(),
-            other => format!("a {other}"),
-        };
-        return Err(complain(cx, "Function.prototype.apply was called on ", f, &format!(", which is {what} and not a function")));
+        return Err(not_applicable(cx, f));
     }
     let list = list_from(cx, args.get(2), "CreateListFromArrayLike called on non-object")?;
     cx.call(f, args.get(1), &list)

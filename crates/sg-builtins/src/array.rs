@@ -46,12 +46,8 @@ const UNSCOPABLES: &[&str] = &[
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let proto = cx.at(intrinsic::ARRAY_PROTO);
-    let statics = [
-        built("isArray", 1, is_array::<S>),
-        built("from", 1, from::<S>),
-        lacking("fromAsync"),
-        built("of", 0, of::<S>),
-    ];
+    let statics =
+        [built("isArray", 1, is_array::<S>), built("from", 1, from::<S>), lacking("fromAsync"), built("of", 0, of::<S>)];
     let array = constructor(&cx, "Array", 1, construct::<S>, proto, &statics)?;
     cx.keep(kept::ARRAY, array);
     species(&cx, array)?;
@@ -692,13 +688,7 @@ pub(crate) fn to_locale_string_in<'s, S: Store>(
 /// The text of one element that is neither `undefined` nor `null`.
 type TextOf<'f, S> = &'f dyn Fn(&Scope<'_, S>, Local) -> Result<Vec<u16>, Halt>;
 
-fn joined<'s, S: Store>(
-    cx: &'s Scope<'_, S>,
-    o: Local,
-    length: u64,
-    separator: &[u16],
-    text_of: TextOf<'_, S>,
-) -> Out<'s> {
+fn joined<'s, S: Store>(cx: &'s Scope<'_, S>, o: Local, length: u64, separator: &[u16], text_of: TextOf<'_, S>) -> Out<'s> {
     // An array that is being joined already joins as nothing where it meets itself, as in V8: a list of the ones in
     // hand says so.
     let joining = cx.at(kept::JOINING);

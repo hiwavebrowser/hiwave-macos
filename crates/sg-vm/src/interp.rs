@@ -7,6 +7,7 @@
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
 use crate::convert::{string_to_number, to_int32, with_number_text};
 use crate::host::{Around, Host};
+use crate::jobs::{no_resume, Promises, Resume};
 use crate::numeric::{Operands, Operator};
 use crate::scope::{Args, Local, Scope};
 use crate::store::{names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
@@ -58,6 +59,9 @@ pub mod intrinsic {
     pub const ARRAY_VALUES: usize = 21;
     /// For the built-in library: its own objects that are not reachable from a global.
     pub const LIBRARY: usize = 22;
+    /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
+    pub const FIRST_JOB: usize = 94;
+    pub const LAST_JOB: usize = 95;
     /// Where the first frame starts.
     pub const FLOOR: usize = 96;
 }
@@ -201,6 +205,9 @@ pub struct Vm<S: Store> {
     /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
     pub(crate) has_instance: Cell<u32>,
     pub(crate) around: Around,
+    pub(crate) promises: Cell<Promises<S>>,
+    pub(crate) resume: Cell<Resume<S>>,
+    pub(crate) running_jobs: Cell<bool>,
 }
 
 impl<S: Store> Vm<S> {
@@ -224,6 +231,9 @@ impl<S: Store> Vm<S> {
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
             around: Around::default(),
+            promises: Cell::new(Promises::missing()),
+            resume: Cell::new(no_resume),
+            running_jobs: Cell::new(false),
         };
         vm.realm().map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -378,12 +388,18 @@ impl<S: Store> Vm<S> {
         registers[base].set(S::V::undefined());
         registers[base + 1].set(registers[intrinsic::GLOBAL].get());
         self.store.set_top(base + 2);
-        if self.stack.get() == 0 {
-            self.stack.set(stack_address());
-        }
+        self.mark_stack();
         let result = self.execute(self.loaded(main), None, base, 0, false);
         self.store.set_top(base);
         result
+    }
+
+    /// Remembers where the native stack was when the host first came in.
+    #[inline(always)]
+    pub(crate) fn mark_stack(&self) {
+        if self.stack.get() == 0 {
+            self.stack.set(stack_address());
+        }
     }
 
     /// As `run`, counting every instruction from now on.
@@ -690,35 +706,16 @@ impl<S: Store> Vm<S> {
             }
             Op::GetElem { d, o, k, fb: _ } => {
                 let (object, key) = (&r[usize::from(o)], &r[usize::from(k)]);
-                // An array's own element.
-                let fast = match (object.get().is_object(), key.get().as_int32()) {
-                    (true, Some(i)) if i >= 0 => match store.class(object.get()) {
-                        // Its element may be a parameter, which the stored value does not follow.
-                        Class::Arguments => None,
-                        // What is not there is `undefined`, whatever the prototype has.
-                        class if class.element_size().is_some() => Some(self.load_element(object.get(), class, i as u32).unwrap_or(S::V::undefined())),
-                        _ => store.own(object.get(), Key::Index(i as u32)).filter(|p| !p.attrs.accessor()).map(|p| p.value),
-                    },
-                    _ => None,
-                };
-                set!(d, match fast {
+                set!(d, match self.own_element(object.get(), key.get()) {
                     Some(v) => v,
                     None => ok!(self.get_element(object, key)),
                 });
             }
             Op::SetElem { o, k, a, fb: _ } => {
                 let (object, key, value) = (&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)]);
-                // A primitive into a typed array: converting it runs no code, and a place that is not there is no error.
-                if let (true, Some(i @ 0..)) = (object.get().is_object(), key.get().as_int32()) {
-                    let class = store.class(object.get());
-                    if class.element_size().is_some() {
-                        if let Some(d) = primitive_number(store, value.get()) {
-                            self.save_element(object.get(), class, i as u32, d);
-                            return Ok(());
-                        }
-                    }
+                if !self.save_primitive(object.get(), key.get(), value.get()) {
+                    ok!(self.set_element(object, key, value, at.f.flags.strict));
                 }
-                ok!(self.set_element(object, key, value, at.f.flags.strict));
             }
             Op::DefineProp { o, name, a, fb: _ } => {
                 let key = at.consts[usize::from(name)].key;

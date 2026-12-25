@@ -219,3 +219,68 @@ TypeError: Method Map.prototype.get called on incompatible receiver [object Floa
 TypeError: Method Map.prototype.get called on incompatible receiver [object Float16Array] | 
 true | 
 # ok
+==== sg-case a086080f0aef3ce2
+fixed
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int32Array] | 
+[object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver #<Int32Array> | 
+TypeError: Cannot redefine property: 0 | 
+TypeError: Cannot freeze array buffer views with elements | 
+TypeError: Cannot seal array buffer views with elements | 
+track
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+[object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+TypeError: Method Map.prototype.get called on incompatible receiver #<Int32Array> | 
+TypeError: Cannot redefine property: 0 | 
+TypeError: Cannot freeze | 
+TypeError: Cannot seal | 
+part
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+[object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+TypeError: Method Map.prototype.get called on incompatible receiver #<Int32Array> | 
+TypeError: Cannot redefine property: 0 | 
+TypeError: Cannot freeze | 
+TypeError: Cannot seal | 
+shrunk
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+[object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+TypeError: Method Map.prototype.get called on incompatible receiver #<Int32Array> | 
+TypeError: Invalid typed array index | 
+TypeError: Cannot freeze | 
+TypeError: Cannot seal | 
+det
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+[object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+TypeError: Method Map.prototype.get called on incompatible receiver #<Int32Array> | 
+TypeError: Invalid typed array index | 
+TypeError: Cannot freeze | 
+TypeError: Cannot seal | 
+detf
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int32Array] | 
+[object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int32Array] | 
+TypeError: Method Map.prototype.get called on incompatible receiver #<Int32Array> | 
+TypeError: Invalid typed array index | 
+undefined | 
+undefined | 
+TypeError: Method Map.prototype.get called on incompatible receiver #<ArrayBuffer> | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Int32Array] | 
+# ok
