@@ -266,7 +266,7 @@ Skia, BSD-3-Clause (Skia's `LICENSE`, section 5):
   `src/ports/SkScalerContext_mac_ct.cpp`, Copyright 2006 The Android Open Source
   Project.
 - `crates/rustkit-canvas/src/raster.rs` (`unpremultiply`):
-  `src/core/SkUnPreMultiply.h`, Copyright 2008 The Android Open Source Project;
+  `include/core/SkUnPreMultiply.h`, Copyright 2008 The Android Open Source Project;
   `src/core/SkUnPreMultiply.cpp`, Copyright 2011 Google Inc.
 
 Chromium, BSD-3-Clause (Chromium's `LICENSE`, section 5):
@@ -349,6 +349,8 @@ Chromium 148.0.7778.216. Changes: the parts named were rewritten in Rust, in 202
 - The same function: `core/layout/layout_box.cc`.
   - Copyright (C) 1999 Lars Knoll (knoll@kde.org)
   - (C) 1999 Antti Koivisto (koivisto@kde.org)
+  - (C) 2005 Allan Sandfeld Jensen (kde@carewolf.com)
+  - (C) 2005, 2006 Samuel Weinig (sam.weinig@gmail.com)
   - Copyright (C) 2005, 2006, 2007, 2008, 2009, 2010 Apple Inc. All rights
     reserved.
   - Copyright (C) 2013 Adobe Systems Incorporated. All rights reserved.
@@ -4224,7 +4226,7 @@ is compiled into `hiwave` or copied into an app bundle.
     project authors. All rights reserved." BSD-3-Clause. V8's `LICENSE.v8`
     is reproduced in full in section 5.
   - `glibc/`: Rust translations of `s_sin.c`, `branred.c`, `sincostab.c` and
-    their headers (`usncs.h`, `branred.h`, `mydefs.h`, `dla.h`) from glibc's
+    their headers (`usncs.h`, `branred.h`, `mydefs.h`, `endian.h`, `dla.h`) from glibc's
     IBM Accurate Mathematical Library, as carried in V8 14.8's
     `third_party/glibc` (glibc revision
     4e21c2075193e406a92c0d1cb091a7c804fda4d9). Copyright (C) 2001-2022 Free

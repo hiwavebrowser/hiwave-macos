@@ -54,7 +54,7 @@ Unicode's locale data (CLDR 48) and the WHATWG list of HTML character names. Sec
 | Lengths and gaps of dashed borders | `crates/rustkit-layout/src/paint/border_outline.rs` | Blink `platform/graphics/styled_stroke_data.cc` | BSD-3-Clause | The standard leaves the spacing open | `crates/rustkit-layout/src/hit_stack_tests.rs` |
 | Size and place of list bullets and triangles | `crates/rustkit-layout/src/marker.rs` | Blink `core/layout/list/list_marker.cc`, `core/paint/text_fragment_painter.cc` | BSD-3-Clause | The standard leaves both open | `crates/rustkit-engine/src/tests/css_lists_tests.rs` |
 | Length and position of a scrollbar's thumb | `crates/rustkit-layout/src/scroll.rs` | `cc/input/scroll_utils.cc` in Chromium; Blink `core/scroll/scrollbar_theme.cc` | BSD-3-Clause; BSD-2-Clause | The rounding decides which pixels are drawn | `crates/rustkit-engine/src/tests/styled_scrollbar_tests.rs` |
-| Turning canvas pixels back from premultiplied colour | `crates/rustkit-canvas/src/raster.rs` | Skia `src/core/SkUnPreMultiply.h`, `SkUnPreMultiply.cpp` | BSD-3-Clause | `getImageData()` shows the rounding | None of this piece alone |
+| Turning canvas pixels back from premultiplied colour | `crates/rustkit-canvas/src/raster.rs` | Skia `include/core/SkUnPreMultiply.h`, `src/core/SkUnPreMultiply.cpp` | BSD-3-Clause | `getImageData()` shows the rounding | None of this piece alone |
 | Older names of CSS properties, such as `-webkit-box-shadow` | `crates/rustkit-cssparser/src/property_alias.rs`, `crates/rustkit-bindings/src/dom/js/06_inline_style.js` | Blink `core/css/css_properties.json5` (the names only) | BSD-3-Clause | It is a list of names; pages use them | `crates/rustkit-engine/src/tests/css_alias_tests.rs`: Chrome's answers |
 
 ## What this page does not list
@@ -76,7 +76,8 @@ A change that adapts Chrome's code needs all of these, in the same change:
 
 1. a reason that can be stated in a sentence, such as "pages can see the last bit of the result";
 2. a line in a table above;
-3. the notice that the licence asks for: at the top of our file and in THIRD_PARTY_NOTICES.md.
+3. the notice that the licence asks for in THIRD_PARTY_NOTICES.md, and the source file and its licence named in our file:
+   at its top, or beside the piece.
 
 `scripts/tests/test_chrome_derived_code.py` checks part of this: a source file whose opening comment says it is a Rust
 translation or port must be named here, and every file of ours named here must exist. It cannot find an adaptation that

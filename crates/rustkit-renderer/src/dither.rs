@@ -1,7 +1,7 @@
-//! Chrome/Skia-compatible ordered dithering for gradient rendering.
+//! Ordered dithering for gradient rendering.
 //!
-//! This module implements the same ordered dithering patterns used by Chrome/Skia
-//! when quantizing gradients to 8-bit channels. The dither matrices reduce banding
+//! This module implements ordered dithering with Bayer matrices for
+//! quantizing gradients to 8-bit channels. The dither matrices reduce banding
 //! artifacts that occur when smooth gradients are displayed on 8-bit displays.
 //!
 //! # Algorithm
@@ -25,7 +25,8 @@
 //!
 //! # Matrix Selection
 //!
-//! Chrome/Skia selects between different dither matrices based on the gradient's
+//! The choice between matrices is ours (Skia has one 8x8 matrix, equal to
+//! `BAYER_8X8_CLASSIC_XY`, and no such choice). It is made on the gradient's
 //! "slope" - how many device pixels correspond to one 8-bit color step:
 //!
 //! - **BAYER_4X4**: Small gradients (bucket <= 64)
@@ -33,7 +34,7 @@
 //! - **BAYER_8X8_MEDIUM_XY**: Medium ramps (>= 512 pixels per step)
 //! - **BAYER_8X8_CLASSIC_XY**: Steep ramps (< 512 pixels per step)
 
-/// 4x4 Bayer ordered dither matrix used by Chrome/Skia for small gradients.
+/// The textbook 4x4 Bayer ordered dither matrix, for small gradients.
 ///
 /// Values are in the range 0-15. The floating dither offset is:
 /// `dither = (matrix[idx] + 0.5) / 16.0`
@@ -67,7 +68,8 @@ pub const BAYER_8X8_XY: [u8; 64] = [
 /// 8x8 Bayer ordered dither matrix for medium gradient ramps.
 ///
 /// Used when there are >= 512 but < 1024 device pixels per 8-bit color step.
-/// Extracted from Chrome output for a 0→1 ramp over 512px.
+/// Not one of Skia's matrices. It was added as taken from Chrome's output for a
+/// 0→1 ramp over 512px; there is no record of that measurement.
 pub const BAYER_8X8_MEDIUM_XY: [u8; 64] = [
     12, 48, 3, 60, 15, 51, 0, 63,
     32, 28, 44, 19, 35, 31, 47, 16,
@@ -82,7 +84,7 @@ pub const BAYER_8X8_MEDIUM_XY: [u8; 64] = [
 /// Classic 8x8 Bayer matrix for steep gradient ramps.
 ///
 /// Used when there are < 512 device pixels per 8-bit color step.
-/// This is the standard Bayer 8x8 ordered dither pattern.
+/// This is the standard Bayer 8x8 ordered dither pattern, which Skia uses too.
 pub const BAYER_8X8_CLASSIC_XY: [u8; 64] = [
     0, 48, 12, 60, 3, 51, 15, 63,
     32, 16, 44, 28, 35, 19, 47, 31,
@@ -190,7 +192,8 @@ impl DitherMatrix {
 
 /// Quantize a floating-point color value (0-255 range) to u8 with ordered dithering.
 ///
-/// This matches Chrome/Skia's `quantize_dither` function.
+/// The offset is added and the sum truncated. Skia centres its offset on zero
+/// and rounds.
 #[inline(always)]
 pub fn quantize_dither(value: f32, dither: f32) -> u8 {
     ((value + dither) as i32).clamp(0, 255) as u8
