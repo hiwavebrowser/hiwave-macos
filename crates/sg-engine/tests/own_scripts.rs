@@ -5,7 +5,7 @@ use rustkit_js::tape::{self, Entry};
 use rustkit_js::{JsRuntime, JsValue};
 use sg_bytecode::{compile, CompileError, Function, REGEXP_AS_GLOBAL};
 use sg_store::HeapStore;
-use sg_vm::{intrinsic, Args, Attrs, Halt, Key, Local, Scope, Store, Vm};
+use sg_vm::{intrinsic, Args, Attrs, Halt, Key, Local, Scope, Store, Vm, Word};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
@@ -312,6 +312,13 @@ fn play<S: Store>(vm: &Vm<S>, host_names: &str, tape: &[Entry], label: &str, sta
                 }
             }
             cx.define(global, cx.key("__regexp")?, regexp, Attrs::HIDDEN)?;
+            // The rest is there and stops the program once it is called.
+            for name in ["Intl", "eval"] {
+                let e = cx.child();
+                e.define(global, e.key(name)?, e.constructor(name, 0, stops::<S>)?, Attrs::HIDDEN)?;
+            }
+            let array = cx.get_named(global, "Array")?;
+            cx.define(array, cx.key("fromAsync")?, cx.function("Array.fromAsync", 1, stops::<S>)?, Attrs::HIDDEN)?;
             // `new Proxy(target, handler)` is the target: enough to see what comes after it.
             cx.define(global, cx.key("Proxy")?, cx.constructor("Proxy", 2, first::<S>)?, Attrs::HIDDEN)?;
         }
@@ -380,7 +387,7 @@ fn play<S: Store>(vm: &Vm<S>, host_names: &str, tape: &[Entry], label: &str, sta
                             format!("THROW {}", text.unwrap_or_else(|h| format!("{h:?}")))
                         }
                     };
-                    vm.run(program).map(|_| ()).map_err(say)?;
+                    let given = vm.run(program).map(|v| format!("{:?}", v.kind())).map_err(say)?;
                     if *with_host {
                         let cx = vm.scope();
                         let go = || {
@@ -396,16 +403,17 @@ fn play<S: Store>(vm: &Vm<S>, host_names: &str, tape: &[Entry], label: &str, sta
                         drop(cx);
                         result.map_err(say)?;
                     }
-                    vm.run_jobs().map_err(say)
+                    vm.run_jobs().map_err(say)?;
+                    Ok::<String, String>(given)
                 })();
                 let left = ANSWERS.with(|a| a.borrow().len());
                 let how = if *kept { "kept " } else if *with_host { "host " } else { "" };
                 match &end {
-                    Ok(()) => reached.ran += 1,
+                    Ok(_) => reached.ran += 1,
                     Err(e) if e.starts_with("THROW") => reached.threw += 1,
                     Err(_) => reached.stopped += 1,
                 }
-                say!("PLAY {label} {number} {how}{} bytes, {asked} answers, {left} unused: {} | {shown}", text.len(), end.err().unwrap_or_else(|| "ran".into()));
+                say!("PLAY {label} {number} {how}{} bytes, {asked} answers, {left} unused: {} | {shown}", text.len(), end.map_or_else(|e| e, |given| format!("ran, {given}")));
                 OTHER.with(|o| o.borrow().iter().take(3).for_each(|o| say!("PLAY {label} {number}   asked other: {o}")));
             }
         }

@@ -118,7 +118,7 @@
         // `<svg>` that is the outermost `<svg>`'s (Chrome for Testing 148);
         // an event that has no target yet answers its client point. The
         // engine's own events carry the numbers and do not come here.
-        function offsetFrom(e, axis) {
+        var offsetFrom = function offsetFrom(e, axis) {
             var client = axis === 'x' ? e.clientX : e.clientY, t = e.target;
             if (!t || t.nodeType !== 1 || typeof t.getBoundingClientRect !== 'function') return client;
             if (t.namespaceURI === 'http://www.w3.org/2000/svg') {
@@ -128,11 +128,11 @@
             }
             var r = t.getBoundingClientRect();
             return axis === 'x' ? client - r.left - (t.clientLeft || 0) : client - r.top - (t.clientTop || 0);
-        }
+        };
         // layerX / layerY (legacy): from the border edge of the nearest
         // positioned element at or above the target, in page coordinates;
         // the page point when there is none.
-        function layerFrom(e, axis) {
+        var layerFrom = function layerFrom(e, axis) {
             var page = axis === 'x' ? e.pageX : e.pageY;
             for (var n = e.target; n && n.nodeType === 1; n = n.parentNode) {
                 var position = typeof g.getComputedStyle === 'function' ? g.getComputedStyle(n).position : '';
@@ -142,7 +142,7 @@
                 }
             }
             return page;
-        }
+        };
         [['offsetX', offsetFrom, 'x'], ['offsetY', offsetFrom, 'y'], ['layerX', layerFrom, 'x'], ['layerY', layerFrom, 'y']].forEach(function (spec) {
             Object.defineProperty(ME.prototype, spec[0], {
                 get: function () { return spec[1](this, spec[2]); }, configurable: true, enumerable: true

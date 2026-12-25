@@ -510,6 +510,7 @@ impl JsRuntime {
     /// Register `name` in the current realm: called with an inserted module script's `src` (a URL) and its
     /// `integrity` attribute (or null), it answers what to `import()` for it.
     pub fn register_module_script_function(&mut self, name: &str) -> Result<(), crate::JsError> {
+        crate::tape::note(|| crate::tape::Entry::Function { name: name.to_owned(), length: 2, kind: "runner" });
         // Weak: the function is the realm's, and the loader holds realms.
         let loader = Rc::downgrade(&self.modules.loader);
         // SAFETY: the closure captures a weak reference to the loader and nothing the collector would trace.
