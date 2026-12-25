@@ -73,3 +73,18 @@ fn a_refused_close_leaves_the_page_open() {
     assert_eq!(close(&b, "warned = [];"), (true, String::new()));
     assert!(b.take_close_request(), "asked again");
 }
+
+/// Chrome 148: `closed` is the window's own getter, which a page's `var closed` does not
+/// replace and a strict assignment throws on.
+#[test]
+fn a_pages_own_closed_does_not_replace_the_windows() {
+    let b = page(CloseRights::default());
+    let got = b
+        .evaluate(
+            "var closed = 5; var d = Object.getOwnPropertyDescriptor(window, 'closed'); \
+             [closed, typeof d.get, typeof d.set, d.configurable, d.enumerable, \
+              (function () { 'use strict'; try { window.closed = 1; return 'no throw'; } catch (e) { return e.name; } })()].join()",
+        )
+        .unwrap();
+    assert!(matches!(&got, JsValue::String(s) if s == "false,function,undefined,true,true,TypeError"), "{got:?}");
+}
