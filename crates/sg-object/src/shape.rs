@@ -20,6 +20,14 @@ impl ShapeId {
         self.0.get()
     }
 
+    /// The id a header holds; `None` for 0. Any other number names a shape only while that shape is in use.
+    pub const fn from_bits(bits: u32) -> Option<ShapeId> {
+        match NonZeroU32::new(bits) {
+            Some(id) => Some(ShapeId(id)),
+            None => None,
+        }
+    }
+
     fn at(self) -> usize {
         self.0.get() as usize - 1
     }
@@ -340,6 +348,11 @@ impl ShapeTable {
 
     pub fn is_extensible(&self, id: ShapeId) -> bool {
         self.get(id).extensible
+    }
+
+    /// How many properties an object of this shape stores in itself.
+    pub fn inline_slots(&self, id: ShapeId) -> u8 {
+        self.get(id).root.inline_slots
     }
 
     pub fn property_count(&self, id: ShapeId) -> u32 {
