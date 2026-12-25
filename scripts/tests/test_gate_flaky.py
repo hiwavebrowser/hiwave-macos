@@ -196,6 +196,18 @@ class OnTheTip(unittest.TestCase):
         self.assertIn("RED s: NO TESTS ran", ctx.notes)
         self.assertEqual(len(ctx.calls), 1)
 
+    def test_a_test_file_that_held_no_test_is_named_and_the_suite_is_not_green(self):
+        file = "     Running tests/%s.rs (target/debug/deps/%s-1)\n\nrunning %d test\n\ntest result: ok. %d passed; 0 failed; %d ignored; 0 measured; %d filtered out; finished in 0.00s\n"
+        full, gone, ignored, others = file % ("full", "full", 1, 1, 0, 0), file % ("gone", "gone", 0, 0, 0, 0), file % ("later", "later", 2, 0, 2, 0), file % ("asked", "asked", 0, 0, 0, 3)
+        doc = "   Doc-tests x\n\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n"
+        red = (101, cargo_log(["m::a"], ["m::b"], more=full + gone + "error: 1 target failed:\n    `-p x --lib`\n"))
+        for first, more in (((0, full + gone + doc), []), (red, [(0, cargo_log(["m::b"]))] * 5)):   # a rerun does not hide it either
+            ok, ctx = self.go(first, more)
+            self.assertFalse(ok)
+            self.assertTrue(any(n.startswith("RED s: no test in tests/gone.rs (") for n in ctx.notes), ctx.notes)
+        ok, ctx = self.go((0, full + ignored + others + doc), [])
+        self.assertTrue(ok, ctx.notes)
+
     def test_a_batch_keeps_its_own_rule(self):
         ctx = Ctx(self.tmp.name, {"s": (101, cargo_log(["m::a"], ["m::b"]))})
         self.assertFalse(stages.suite("s", self.ARGS, 60)(ctx))
