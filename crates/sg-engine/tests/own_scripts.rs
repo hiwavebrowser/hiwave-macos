@@ -11,6 +11,14 @@ use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
+/// Shown also when the test passes.
+macro_rules! say {
+    ($($t:tt)*) => {{
+        use std::io::Write;
+        writeln!(std::io::stderr(), $($t)*).unwrap()
+    }};
+}
+
 type Out<'s> = Result<Local<'s>, Halt>;
 
 thread_local! {
@@ -167,7 +175,7 @@ fn recorded() -> (String, Vec<Entry>) {
     page.set_document(Rc::new(rustkit_dom::Document::parse_html(html).unwrap())).unwrap();
     for script in PAGE {
         let got = page.evaluate(script);
-        eprintln!("PAGE other engine {:?} {script}", got.map_err(|e| e.to_string()));
+        say!("PAGE other engine {:?} {script}", got.map_err(|e| e.to_string()));
     }
     (host, tape::stop())
 }
@@ -233,17 +241,17 @@ fn each_file_compiles_by_itself() {
             let (mut whole, mut stubs) = (0, 0);
             for (name, text) in &files {
                 match compile(&host_function(text), rustkit_js::SCRIPT_THREAD_STACK_SIZE / 2) {
-                    Err(e) => eprintln!("FILE regexp={stand_in} {name} {} bytes: stops: {}", text.len(), why(e)),
+                    Err(e) => say!("FILE regexp={stand_in} {name} {} bytes: stops: {}", text.len(), why(e)),
                     Ok(main) => {
                         let (mut all, mut functions) = (BTreeMap::new(), 0);
                         not_built(&main, &mut all, &mut functions);
                         whole += u32::from(all.is_empty());
                         stubs += all.values().sum::<u32>();
-                        eprintln!("FILE regexp={stand_in} {name} {} bytes, {functions} functions: {all:?}", text.len());
+                        say!("FILE regexp={stand_in} {name} {} bytes, {functions} functions: {all:?}", text.len());
                     }
                 }
             }
-            eprintln!("FILES regexp={stand_in}: {} units, {whole} whole, {stubs} functions not built", files.len());
+            say!("FILES regexp={stand_in}: {} units, {whole} whole, {stubs} functions not built", files.len());
         }
     });
 }
@@ -269,7 +277,7 @@ struct Reached {
 fn play<S: Store>(vm: &Vm<S>, host_names: &str, tape: &[Entry], label: &str, stand_ins: bool) -> Result<Reached, Halt> {
     sg_builtins::install(vm)?;
     let absent = name_what_is_missing(vm)?;
-    eprintln!("PLAY {label} absent: {}", absent.join(" "));
+    say!("PLAY {label} absent: {}", absent.join(" "));
     {
         let cx = vm.scope();
         let global = cx.at(intrinsic::GLOBAL);
@@ -397,8 +405,8 @@ fn play<S: Store>(vm: &Vm<S>, host_names: &str, tape: &[Entry], label: &str, sta
                     Err(e) if e.starts_with("THROW") => reached.threw += 1,
                     Err(_) => reached.stopped += 1,
                 }
-                eprintln!("PLAY {label} {number} {how}{} bytes, {asked} answers, {left} unused: {} | {shown}", text.len(), end.err().unwrap_or_else(|| "ran".into()));
-                OTHER.with(|o| o.borrow().iter().take(3).for_each(|o| eprintln!("PLAY {label} {number}   asked other: {o}")));
+                say!("PLAY {label} {number} {how}{} bytes, {asked} answers, {left} unused: {} | {shown}", text.len(), end.err().unwrap_or_else(|| "ran".into()));
+                OTHER.with(|o| o.borrow().iter().take(3).for_each(|o| say!("PLAY {label} {number}   asked other: {o}")));
             }
         }
     }
@@ -409,7 +417,7 @@ fn a_pages_setup_runs_with_recorded_answers() {
     on_script_thread(|| {
         let (host, tape) = recorded();
         let count = |f: &dyn Fn(&Entry) -> bool| tape.iter().filter(|e| f(e)).count();
-        eprintln!(
+        say!(
             "TAPE {} scripts, {} functions, {} answers; host object: {host}",
             count(&|e| matches!(e, Entry::Script { .. })),
             count(&|e| matches!(e, Entry::Function { .. })),
@@ -422,8 +430,8 @@ fn a_pages_setup_runs_with_recorded_answers() {
             vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
             let r = play(&vm, &host, &tape, label, stand_ins).map_err(|h| format!("{h:?} {}", MISSING.with(|m| m.borrow().clone())));
             match r {
-                Ok(r) => eprintln!("PLAY {label} END: {} ran, {} threw, {} stopped", r.ran, r.threw, r.stopped),
-                Err(e) => eprintln!("PLAY {label} END: the harness itself stopped: {e}"),
+                Ok(r) => say!("PLAY {label} END: {} ran, {} threw, {} stopped", r.ran, r.threw, r.stopped),
+                Err(e) => say!("PLAY {label} END: the harness itself stopped: {e}"),
             }
         }
     });
