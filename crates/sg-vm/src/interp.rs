@@ -59,10 +59,10 @@ pub mod intrinsic {
     /// For the built-in library: its own objects that are not reachable from a global.
     pub const LIBRARY: usize = 22;
     /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
-    pub const FIRST_JOB: usize = 64;
-    pub const LAST_JOB: usize = 65;
+    pub const FIRST_JOB: usize = 94;
+    pub const LAST_JOB: usize = 95;
     /// Where the first frame starts.
-    pub const FLOOR: usize = 66;
+    pub const FLOOR: usize = 96;
 }
 
 /// Why a run ended early.

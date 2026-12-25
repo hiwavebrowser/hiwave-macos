@@ -83,7 +83,7 @@ mod kept {
     pub const ERROR_TO_STRING: usize = LIBRARY + 38;
     pub const AGGREGATE_ERROR_PROTO: usize = LIBRARY + 39;
     /// The lists of rejected promises, see `promise/rejected.rs`.
-    pub const REJECTED: usize = LIBRARY + 40;
+    pub const REJECTED: usize = LIBRARY + 45;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
