@@ -83,6 +83,16 @@ const STRINGS: &[&str] = &[
     "var s = 'b'; for (var i = 0; i < 100; i++) s += String.fromCharCode(0xd83d, 0xde00); try { Date.prototype.toString.call(Symbol(s)); } catch (e) { var m = e.message, units = []; for (var i = 60; i < m.length; i++) units.push(m.charCodeAt(i).toString(16)); print(m.length, units.join()); } function F() {} try { Date.prototype.toString.call(new F()); } catch (e) { print(e.message); } try { Date.prototype.toString.call(Date.now); } catch (e) { print(e.message); }",
 ];
 
+/// Dates in `JSON.stringify`, by `toJSON` and without it, and back again.
+const JSON: &[&str] = &[
+    "function T(f) { try { return f(); } catch (e) { return e.name + ': ' + e.message; } } var d = new Date(0); print(JSON.stringify(d), JSON.stringify({d: d}), JSON.stringify([d, new Date(8.64e15), new Date(-8.64e15), new Date(NaN)])); print(JSON.stringify([new Date(1e12), {at: new Date(-1)}], null, 1)); print(JSON.stringify({d: new Date(NaN), e: 1}), JSON.stringify(new Date(NaN))); d.x = 1; print(JSON.stringify(d), T(function () { return JSON.stringify(Date.prototype); }), T(function () { return JSON.stringify(Date); }));",
+    "function T(f) { try { return f(); } catch (e) { return e.name + ': ' + e.message; } } var log = []; print(JSON.stringify({a: new Date(5), b: [new Date(6)]}, function (key, value) { log.push(key + ' ' + typeof value + ' ' + (this[key] instanceof Date)); return value; }), log.join()); print(JSON.stringify({a: new Date(5), b: 2}, function (key, value) { return this[key] instanceof Date ? this[key].getTime() : value; })); print(JSON.stringify({a: new Date(5), b: 2}, ['a'])); print(JSON.stringify({a: 1}, function (key, value) { return key === 'a' ? new Date(5) : value; }));",
+    "function T(f) { try { return f(); } catch (e) { return e.name + ': ' + e.message; } } var d = new Date(0); d.toJSON = undefined; d.x = 1; print(JSON.stringify(d), JSON.stringify([d])); d = new Date(0); d.toJSON = function (key) { return 'own ' + key + typeof key; }; print(JSON.stringify(d), JSON.stringify({k: d}), JSON.stringify([d])); class Day extends Date { toISOString() { return 'day'; } } print(JSON.stringify(new Day(0)), JSON.stringify([new Day(NaN)])); class Own extends Date { toJSON(key) { return {key: key, at: super.toJSON()}; } } print(JSON.stringify({a: new Own(7)}));",
+    "function T(f) { try { return f(); } catch (e) { return e.name + ': ' + e.message; } } var d = new Date(0); d.toJSON = undefined; d.x = d; print(T(function () { return JSON.stringify(d); }), T(function () { return JSON.stringify({a: [d]}); })); class Day extends Date {} d = new Day(0); d.toJSON = undefined; d.x = {y: d}; print(T(function () { return JSON.stringify(d); })); d = new Date(0); d.toISOString = function () { throw new RangeError('no'); }; print(T(function () { return JSON.stringify([d]); })); d.toISOString = null; print(T(function () { return JSON.stringify([d]); })); d.valueOf = function () { return Infinity; }; print(T(function () { return JSON.stringify([d]); }));",
+    "function T(f) { try { return f(); } catch (e) { return e.name + ': ' + e.message; } } var made = JSON.stringify({at: new Date(1e12), list: [new Date(0)]}); var read = JSON.parse(made, function (key, value) { return typeof value === 'string' ? new Date(value) : value; }); print(made, read.at.getTime(), read.list[0].getTime(), read.at instanceof Date, JSON.stringify(read) === made); print(T(function () { return JSON.stringify({toJSON: Date.prototype.toJSON}); }), JSON.stringify({toISOString: function () { return 'mine'; }, toJSON: Date.prototype.toJSON}), JSON.stringify({toISOString: function () { return new Date(3); }, toJSON: Date.prototype.toJSON})); print(JSON.parse(JSON.stringify(new Date(-62198755200000))), JSON.parse(JSON.stringify([new Date(253402300800000)]))[0]);",
+    "function T(f) { try { return f(); } catch (e) { return e.name + ': ' + e.message; } } print(T(function () { return new Date(JSON.stringify(new Date(0))).getTime(); }), new Date(JSON.parse(JSON.stringify(new Date(77)))).getTime(), T(function () { return JSON.parse(new Date(0)); }), JSON.stringify('a', null, new Date(0)), JSON.stringify({a: 1}, null, new Date(3))); Date.prototype.toJSON = function () { return 'changed'; }; print(JSON.stringify([new Date(0)])); delete Date.prototype.toJSON; print(JSON.stringify([new Date(0)]));",
+];
+
 /// Days, months and years against each other over all of time, by a generator with fixed seeds.
 const CALENDAR: &[&str] = &[
     "var x = 20; function R(n) { x = (Math.imul(x, 1664525) + 1013904223) >>> 0; return Math.floor(x / 4294967296 * n); } var h = 0, bad = 0; function A(v) { h = (h * 31 + (v === v ? (v % 1000003 + 1000003) : 7)) % 1000000007; } for (var i = 1; i <= 600; i++) { var t = Math.floor((x / 4294967296 * 2 - 1) * (i % 3 ? 8.64e15 : i % 2 ? 4e12 : 7e13)); R(1); var d = new Date(t); var y = d.getUTCFullYear(), m = d.getUTCMonth(), q = d.getUTCDate(); A(y); A(m); A(q); A(d.getUTCDay()); A(d.getUTCHours()); A(d.getUTCMinutes()); A(d.getUTCSeconds()); A(d.getUTCMilliseconds()); var e = new Date(0); e.setUTCFullYear(y, m, q); e.setUTCHours(d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds(), d.getUTCMilliseconds()); if (+e !== t) bad++; if (i % 50 === 0) print(i, h, bad, t, y, m, q); }",
@@ -264,6 +274,11 @@ fn setting_dates_matches_chrome() {
 #[test]
 fn dates_as_text_match_chrome() {
     in_utc("DATE_STRINGS", STRINGS);
+}
+
+#[test]
+fn dates_in_json_match_chrome() {
+    in_utc("DATE_JSON", JSON);
 }
 
 #[test]
