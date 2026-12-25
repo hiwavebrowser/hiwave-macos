@@ -44,13 +44,13 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
             each.keep(kept::ERROR_TO_STRING, each.get(proto, names::TO_STRING)?);
         } else {
             // The other constructors inherit from `Error` itself.
-            each.set_proto(f, each.at(kept::ERROR));
+            each.set_proto(f, each.at(kept::ERROR))?;
         }
     }
     let proto = cx.object_with(cx.at(intrinsic::ERROR_PROTO), Class::Ordinary, 0)?;
     cx.keep(kept::AGGREGATE_ERROR_PROTO, proto);
     let f = constructor(&cx, "AggregateError", 2, aggregate::<S>, proto, &[])?;
-    cx.set_proto(f, cx.at(kept::ERROR));
+    cx.set_proto(f, cx.at(kept::ERROR))?;
     link(&cx, proto, f)?;
     cx.define(proto, names::NAME, cx.string("AggregateError")?, Attrs::HIDDEN)?;
     cx.define(proto, names::MESSAGE, cx.key_value(names::EMPTY)?, Attrs::HIDDEN)?;
@@ -159,7 +159,7 @@ fn capture_stack_trace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Ou
     if !cx.is_object(object) {
         return Err(cx.type_error("invalid_argument"));
     }
-    if !cx.is_extensible(object) {
+    if !cx.is_extensible(object)? {
         return Err(cx.type_error("Cannot define property stack, object is not extensible"));
     }
     let (getter, setter) = (cx.at(intrinsic::STACK_GETTER), cx.at(intrinsic::STACK_SETTER));
