@@ -205,7 +205,7 @@ impl layout_ctx::LayoutCtx {
                 },
             },
         };
-        let marker = ListMarker { kind, style: own.map(Box::new) };
+        let marker = ListMarker::new(kind, own.map(Box::new));
         if style.list_style_inside {
             let mut inside = marker.into_inside_box(&item.style.clone());
             inside.inside_marker = true;
