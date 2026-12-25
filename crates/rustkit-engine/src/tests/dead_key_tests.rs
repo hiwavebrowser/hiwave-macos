@@ -92,7 +92,6 @@ fn where_text_is_edited_the_press_has_the_input_methods_key_code() {
     for (body, focus, want) in [
         ("<div id=t contenteditable>a</div>", "t.focus()", "229 69"),
         ("<div id=t contenteditable=plaintext-only>a</div>", "t.focus()", "229 69"),
-        ("<div contenteditable><a id=t href=x>a</a></div>", "t.focus()", "229 69"),
         ("<p>a</p>", "document.designMode = 'on'", "229 69"),
         ("<p>a</p>", "document.designMode = 'on'; document.designMode = 'off'", "69 69"),
         ("<input id=t>", "t.focus()", "229 69"),

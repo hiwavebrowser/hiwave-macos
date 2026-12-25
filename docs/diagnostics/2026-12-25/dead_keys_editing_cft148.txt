@@ -2,6 +2,8 @@
 # macOS, US layout, real key presses, one local page per line group, focused by a click. "doc" is the document that heard
 # it: the page, or the frame in it. design: document.designMode = 'on'; island: a contenteditable=false button in a
 # contenteditable; framedesign, framebutton: the same in a frame.
+# The last five were focused by script, not by a click: link is a link in a contenteditable, which Chrome does not focus;
+# designoff: designMode switched on and off again; nofocus: a contenteditable that nothing focused.
 editable     click     doc=page type=FOCUS at=div
 editable     Option+e  doc=page type=keydown at=div key=Dead code=KeyE keyCode=229 altKey=True | doc=page type=compositionstart at=div | doc=page type=compositionupdate at=div data=´ | doc=page type=beforeinput at=div isComposing=True data=´ inputType=insertCompositionText | doc=page type=input at=div isComposing=True data=´ inputType=insertCompositionText | doc=page type=keyup at=div key=Dead code=KeyE keyCode=69 isComposing=True altKey=True
 editable     then e    doc=page type=keydown at=div key=é code=KeyE keyCode=229 isComposing=True | doc=page type=compositionupdate at=div data=é | doc=page type=beforeinput at=div isComposing=True data=é inputType=insertCompositionText | doc=page type=input at=div isComposing=True data=é inputType=insertCompositionText | doc=page type=compositionend at=div data=é | doc=page type=keyup at=div key=e code=KeyE keyCode=69
@@ -32,3 +34,13 @@ framedesign  then e    doc=frame type=keydown at=body key=é code=KeyE keyCode=2
 framebutton  click     doc=frame type=FOCUS at=button
 framebutton  Option+e  doc=frame type=keydown at=button key=Dead code=KeyE keyCode=69 altKey=True | doc=frame type=keyup at=button key=Dead code=KeyE keyCode=69 altKey=True
 framebutton  then e    doc=frame type=keydown at=button key=e code=KeyE keyCode=69 | doc=frame type=keypress at=button key=e code=KeyE keyCode=101 | doc=frame type=keyup at=button key=e code=KeyE keyCode=69
+link         Option+e  doc=page type=FOCUS at=body | doc=page type=keydown at=body key=Dead code=KeyE keyCode=69 altKey=True | doc=page type=keyup at=body key=Dead code=KeyE keyCode=69 altKey=True
+link         then e    doc=page type=keydown at=body key=e code=KeyE keyCode=69 | doc=page type=keypress at=body key=e code=KeyE keyCode=101 | doc=page type=keyup at=body key=e code=KeyE keyCode=69
+textarea     Option+e  doc=page type=FOCUS at=textarea | doc=page type=keydown at=textarea key=Dead code=KeyE keyCode=229 altKey=True | doc=page type=compositionstart at=textarea | doc=page type=compositionupdate at=textarea data=´ | doc=page type=beforeinput at=textarea isComposing=True data=´ inputType=insertCompositionText | doc=page type=input at=textarea isComposing=True data=´ inputType=insertCompositionText | doc=page type=keyup at=textarea key=Dead code=KeyE keyCode=69 isComposing=True altKey=True
+textarea     then e    doc=page type=keydown at=textarea key=é code=KeyE keyCode=229 isComposing=True | doc=page type=compositionupdate at=textarea data=é | doc=page type=beforeinput at=textarea isComposing=True data=é inputType=insertCompositionText | doc=page type=input at=textarea isComposing=True data=é inputType=insertCompositionText | doc=page type=compositionend at=textarea data=é | doc=page type=keyup at=textarea key=e code=KeyE keyCode=69
+checkbox     Option+e  doc=page type=FOCUS at=input | doc=page type=keydown at=input key=Dead code=KeyE keyCode=69 altKey=True | doc=page type=keyup at=input key=Dead code=KeyE keyCode=69 altKey=True
+checkbox     then e    doc=page type=keydown at=input key=e code=KeyE keyCode=69 | doc=page type=keypress at=input key=e code=KeyE keyCode=101 | doc=page type=keyup at=input key=e code=KeyE keyCode=69
+designoff    Option+e  doc=page type=FOCUS at=body | doc=page type=keydown at=body key=Dead code=KeyE keyCode=69 altKey=True | doc=page type=keyup at=body key=Dead code=KeyE keyCode=69 altKey=True
+designoff    then e    doc=page type=keydown at=body key=e code=KeyE keyCode=69 | doc=page type=keypress at=body key=e code=KeyE keyCode=101 | doc=page type=keyup at=body key=e code=KeyE keyCode=69
+nofocus      Option+e  doc=page type=FOCUS at=body | doc=page type=keydown at=body key=Dead code=KeyE keyCode=69 altKey=True | doc=page type=keyup at=body key=Dead code=KeyE keyCode=69 altKey=True
+nofocus      then e    doc=page type=keydown at=body key=e code=KeyE keyCode=69 | doc=page type=keypress at=body key=e code=KeyE keyCode=101 | doc=page type=keyup at=body key=e code=KeyE keyCode=69
