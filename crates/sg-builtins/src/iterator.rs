@@ -154,6 +154,11 @@ impl<'s> Iteration<'s> {
         cx.is_callable(self.next)
     }
 
+    /// An iterator the caller got in another way than from an iterable, and its `next`.
+    pub(crate) fn of(iterator: Local<'s>, next: Local<'s>) -> Self {
+        Iteration { iterator, next }
+    }
+
     /// `IteratorStepValue`: the next value, or `None` when the iterator says it is done. `cx` is a scope for this
     /// turn alone, so that a long iteration keeps no more roots than a short one.
     pub(crate) fn step<'a, S: Store>(&self, cx: &'a Scope<'_, S>) -> Result<Option<Local<'a>>, Halt> {
@@ -177,18 +182,18 @@ impl<'s> Iteration<'s> {
         Ok((!done).then_some(result))
     }
 
-    /// `IteratorClose` where nothing went wrong and the function has seen enough.
+    /// `IteratorClose` when the function has its answer before the iterator is done.
     pub(crate) fn finish<S: Store>(&self, cx: &Scope<'_, S>) -> Result<(), Halt> {
-        let scope = cx.child();
-        let method = scope.get(self.iterator, names::RETURN)?;
-        if scope.is_nullish(method) {
+        let method = cx.get(self.iterator, names::RETURN)?;
+        if cx.is_nullish(method) {
             return Ok(());
         }
-        if !scope.is_callable(method) {
-            return Err(wrong_value(&scope, method, " is not a function"));
+        if !cx.is_callable(method) {
+            return Err(wrong_value(cx, method, " is not a function"));
         }
-        if !scope.is_object(scope.call(method, self.iterator, &[])?) {
-            return Err(scope.type_error("return called on non-object"));
+        let result = cx.call(method, self.iterator, &[])?;
+        if !cx.is_object(result) {
+            return Err(cx.type_error("return called on non-object"));
         }
         Ok(())
     }

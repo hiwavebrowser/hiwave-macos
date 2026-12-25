@@ -151,7 +151,7 @@ fn concat<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
             each.define(row, Key::Index(place), item, Attrs::DATA)?;
         }
     }
-    let none = Iteration { iterator: cx.undefined(), next: cx.undefined() };
+    let none = Iteration::of(cx.undefined(), cx.undefined());
     lazy(cx, CONCAT, none, row)
 }
 
@@ -227,7 +227,7 @@ fn this_object<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>, name: &str) -> 
 fn with_function<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, name: &str) -> Result<(Iteration<'s>, Local<'s>), Halt> {
     let (this, f) = (this_object(cx, args, name)?, args.get(0));
     if !cx.is_callable(f) {
-        let unread = Iteration { iterator: this, next: cx.undefined() };
+        let unread = Iteration::of(this, cx.undefined());
         // Chrome's `flatMap` says it of itself.
         let halt = match name {
             "flatMap" => cx.type_error("Iterator.prototype.flatMap is not a function"),
@@ -345,7 +345,7 @@ fn drop<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn with_limit<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, name: &str, kind: i32) -> Out<'s> {
     let (this, given) = (this_object(cx, args, name)?, args.get(0));
-    let unread = Iteration { iterator: this, next: cx.undefined() };
+    let unread = Iteration::of(this, cx.undefined());
     let limit = cx.to_number(given).map_err(|halt| unread.close(cx, halt))?.trunc();
     if limit.is_nan() || limit < 0.0 {
         return Err(unread.close(cx, tell(cx, ErrorKind::Range, &[Part::Value(given), Part::Text(" must be positive")])));
@@ -376,7 +376,7 @@ fn end<S: Store>(cx: &Scope<'_, S>, helper: Local) {
 }
 
 fn iteration_in<'s, S: Store>(cx: &'s Scope<'_, S>, helper: Local, slot: u8) -> Result<Iteration<'s>, Halt> {
-    Ok(Iteration { iterator: cx.slot(helper, slot)?, next: cx.slot(helper, slot + 1)? })
+    Ok(Iteration::of(cx.slot(helper, slot)?, cx.slot(helper, slot + 1)?))
 }
 
 fn put_iteration<S: Store>(cx: &Scope<'_, S>, helper: Local, slot: u8, iteration: Iteration) {
@@ -504,7 +504,7 @@ fn next_flat<'s, S: Store>(cx: &'s Scope<'_, S>, helper: Local) -> Result<Option
                 each.assign(found, value);
                 return Ok(Some(found));
             }
-            put_iteration(&each, helper, INNER, Iteration { iterator: each.undefined(), next: each.undefined() });
+            put_iteration(&each, helper, INNER, Iteration::of(each.undefined(), each.undefined()));
         } else {
             let Some(value) = source.step(&each)? else { return Ok(None) };
             let answer = called(&each, helper, &source, value)?;
@@ -526,7 +526,7 @@ fn next_in_row<'s, S: Store>(cx: &'s Scope<'_, S>, helper: Local) -> Result<Opti
                 each.assign(found, value);
                 return Ok(Some(found));
             }
-            put_iteration(&each, helper, SOURCE, Iteration { iterator: each.undefined(), next: each.undefined() });
+            put_iteration(&each, helper, SOURCE, Iteration::of(each.undefined(), each.undefined()));
         } else {
             let place = each.to_uint32(each.slot(helper, COUNT)?)?;
             if place >= each.array_length(row) {
