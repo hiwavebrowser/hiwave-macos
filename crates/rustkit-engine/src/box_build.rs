@@ -1272,7 +1272,7 @@ impl layout_ctx::LayoutCtx {
                                         c.position,
                                         rustkit_layout::Position::Absolute
                                             | rustkit_layout::Position::Fixed
-                                    )
+                                    ) || c.only_anchors()
                                 })
                             {
                                 Some("a dropped inline keeps its out-of-flow boxes")
@@ -1374,12 +1374,13 @@ impl layout_ctx::LayoutCtx {
                             // positions out of the flow stays: a badge in an
                             // otherwise empty link still paints, at the
                             // link's place, and the line hears nothing of it
-                            // (#689 review, round 3).
+                            // (#689 review, round 3). A positioned inline in it
+                            // stays too: it is the containing block of its own.
                             for out_of_flow in child_box.children.into_iter().filter(|grandchild| {
                                 matches!(
                                     grandchild.position,
                                     rustkit_layout::Position::Absolute | rustkit_layout::Position::Fixed
-                                )
+                                ) || grandchild.only_anchors()
                             }) {
                                 Engine::push_child_hoisting_line_breaks(&mut layout_box.children, out_of_flow);
                             }
@@ -1494,6 +1495,7 @@ impl layout_ctx::LayoutCtx {
                 let out_of_flow = |b: &LayoutBox| {
                     matches!(b.style.position, rustkit_css::Position::Absolute | rustkit_css::Position::Fixed)
                         || matches!(&b.box_type, BoxType::Text(t) if t.is_empty())
+                        || b.is_off_the_line()
                 };
                 for i in 0..n {
                     let prev = (0..i).rev().find(|&j| !out_of_flow(&layout_box.children[j]));
