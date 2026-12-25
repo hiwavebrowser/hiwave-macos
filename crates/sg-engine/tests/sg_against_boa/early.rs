@@ -44,6 +44,11 @@ const RUNS: &[&str] = &[
     "var p, q; ({ __proto__: p, __proto__: q } = { ['__proto__']: 7 }); print(p, q); print((({ __proto__: a, __proto__: b }) => a + b)({ ['__proto__']: 8 })); [{ __proto__: p, __proto__: q }] = [{}]; print(p === Object.prototype, p === q);",
     "class B { static { function a() { return 1; } function a() { return 2; } print(a()); var a; } } var l\\u0065t; for (l\\u0065t of [1, 2]); print(l\\u0065t);",
     "function k(a) { var a; { let a = 1; } function k() {} function k() {} return typeof k; } print(k()); function m() { let a = 1; { let a = 2; print(a); } return a; } print(m());",
+    "function r(e) { let t; switch (true) { case [1].some(function (t) { var e; return t > 1; }): return 'no'; case [e].some(t => t === 5): t = 'yes'; } return t; } print(r(5), r(4)); { let e = 1; switch (e) { case (e => e)(1): print('in', e); } }",
+    "for (var p of ['a = { __proto__: 1, __proto__: 2 }', 'a = { b = 1 }', 'a = [{ b = 1 }]', '{ b = 1 } = {}', 'a = ({ b = 1 } = {})', 'a = { __proto__: 1 }', 'a = () => { ({ b = 1 }); }']) { try { print(p, new Function(p, 'return 1').length); } catch (e) { print(p, e.name); } }",
+    "let t = 1, e = 2; switch (true) { case [1].some(e => e > 1): print('no'); case [1].some(function (e) { var t = e; return t; }): print(t, e); }",
+    "{ let t = 1; switch (true) { case [1].some(t => t): print('block', t); } } class S { static { let t = 1; switch (true) { case (() => { var t = true; return t; })(): print('static', t); } } }",
+    "switch (true) { case (function () { var inside = true; return inside; })(): var outside = 1; } print('inside' in globalThis, 'outside' in globalThis); function g() { switch (true) { case (function () { var own = true; return own; })(): } return typeof own; } print(g());",
 ];
 
 #[test]

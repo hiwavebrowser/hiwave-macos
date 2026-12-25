@@ -27,3 +27,27 @@ function
 2
 1
 # ok
+==== sg-case 569ceb7cfd4d773f
+yes undefined
+in 1
+# ok
+==== sg-case 59c31014cab25500
+a = { __proto__: 1, __proto__: 2 } SyntaxError
+a = { b = 1 } SyntaxError
+a = [{ b = 1 }] SyntaxError
+{ b = 1 } = {} 0
+a = ({ b = 1 } = {}) 0
+a = { __proto__: 1 } 0
+a = () => { ({ b = 1 }); } SyntaxError
+# ok
+==== sg-case b77112f6e906e265
+1 2
+# ok
+==== sg-case 8e1961a4b309ea02
+block 1
+static 1
+# ok
+==== sg-case f92100bd1dead62b
+false true
+undefined
+# ok
