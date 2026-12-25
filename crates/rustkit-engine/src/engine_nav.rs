@@ -222,9 +222,26 @@ impl Engine {
             from,
             policy: own.unwrap_or(referrer.policy),
             user,
+            refers: true,
             armed_at: std::time::Instant::now(),
             after_nav: view.navs_begun,
         });
+        if let Some(i) = view.nav_initiator.borrow().as_ref() {
+            load_source::note(view.app_storage_tab, &i.url, &CookieSite::Navigation { from: Some(i.from.clone()) });
+        }
+    }
+
+    /// [`Self::hold_nav_initiator`] for a submission or an activation that held none itself.
+    pub(crate) fn hold_nav_initiator_if_none(&mut self, id: EngineViewId, url: &str) {
+        let held = self.views.get(&id).is_some_and(|view| {
+            view.nav_initiator
+                .borrow()
+                .as_ref()
+                .is_some_and(|i| i.url.as_str() == url && i.after_nav == view.navs_begun)
+        });
+        if !held {
+            self.hold_nav_initiator(id, url, None);
+        }
     }
 
     /// The tabs the page asked to open since the last call, oldest first (WINDOW-OPEN):
@@ -235,6 +252,16 @@ impl Engine {
             return Vec::new();
         };
         let (requests, blocked) = bindings.take_open_requests();
+        let from = self.views.get(&id).and_then(|v| v.url.clone());
+        // Armed here for an embedder that loads the tab in this view (its one content view).
+        // And noted for each: a tab may load much later, or in another view.
+        for url in requests.iter().filter_map(|r| Url::parse(&r.url).ok()) {
+            let tab = self.views.get(&id).and_then(|v| v.app_storage_tab);
+            load_source::note(tab, &url, &CookieSite::Navigation { from: from.clone() });
+        }
+        if let Some(last) = requests.last() {
+            self.arm_opener(id, &last.url, from.clone());
+        }
         let mut posts = self.views.get(&id).map(|v| std::mem::take(&mut *v.open_posts.borrow_mut())).unwrap_or_default();
         for url in blocked {
             info!(?id, url = %console_log::brief_place(&url), "Blocked popup: no user activation");
@@ -265,7 +292,7 @@ impl Engine {
                     .then(|| posts.iter().position(|(url, _)| *url == r.url))
                     .flatten()
                     .map(|at| posts.remove(at).1);
-                OpenRequest { url: r.url, opener: r.opener, initiator, post }
+                OpenRequest { url: r.url, opener: r.opener, initiator, post, from: from.clone() }
             })
             .collect()
     }
@@ -329,6 +356,54 @@ impl Engine {
             after_nav: view.navs_begun,
         });
         true
+    }
+
+    /// The next load of `url` in view `id` is a tab the page at `from` opened ([`OpenRequest::from`]).
+    pub fn arm_opener(&self, id: EngineViewId, url: &str, from: Option<Url>) {
+        let (Some(view), Ok(url), Some(from)) = (self.views.get(&id), Url::parse(url), from) else {
+            return;
+        };
+        *view.nav_initiator.borrow_mut() = Some(NavInitiator {
+            url,
+            from,
+            policy: ReferrerPolicy::default(),
+            user: false,
+            refers: false,
+            armed_at: std::time::Instant::now(),
+            after_nav: view.navs_begun,
+        });
+    }
+
+    /// Who asks for view `id`'s next load. One that is not told is a page's.
+    pub fn next_load_by(&self, id: EngineViewId, by: LoadBy) {
+        if let Some(view) = self.views.get(&id) {
+            view.load_by.set(Some(by));
+        }
+    }
+
+    /// The next load is this call's own, unless [`Self::next_load_by`] said more.
+    fn direct_load(&self, id: EngineViewId) {
+        if let Some(view) = self.views.get(&id) {
+            view.load_by.set(view.load_by.get().or(Some(LoadBy::Direct)));
+        }
+    }
+
+    /// Who asks for the load of `url` starting in view `id`: `poster` is the page whose form POST it is.
+    fn load_site(&self, id: EngineViewId, url: &Url, poster: Option<&Url>, opener: Option<&NavInitiator>) -> CookieSite {
+        let by = self.views.get(&id).and_then(|view| view.load_by.take());
+        let page = |from: Option<&Url>| CookieSite::Navigation { from: from.cloned() };
+        match (poster, by) {
+            (Some(from), _) => page(Some(from)),
+            (None, Some(LoadBy::Page)) => page(opener.map(|i| &i.from)),
+            (None, Some(LoadBy::User)) => CookieSite::User,
+            (None, Some(LoadBy::Again)) => match opener {
+                Some(i) => page(Some(&i.from)),
+                None => load_source::of(self.views.get(&id).and_then(|v| v.app_storage_tab), url),
+            },
+            (None, Some(LoadBy::Direct)) => opener.map_or(CookieSite::User, |i| page(Some(&i.from))),
+            // Not said: a page's, whichever it is.
+            (None, None) => page(opener.map(|i| &i.from)),
+        }
     }
 
     /// Forget the POST armed for the next load of `url` in view `id` ([`Self::arm_open_post`],
@@ -432,7 +507,9 @@ impl Engine {
         tokio::task::yield_now().await;
     }
 
+    /// Load `url`: the page's that armed it, else the user's ([`LoadBy::Direct`]).
     pub async fn load_url(&mut self, id: EngineViewId, url: Url) -> Result<(), EngineError> {
+        self.direct_load(id);
         self.begin_view_visit(id, url.host_str());
         let _hold = wgate::hold("load");
         self.load_url_with_disposition(id, url, false, false, None, None)
@@ -458,6 +535,7 @@ impl Engine {
         id: EngineViewId,
         url: Url,
     ) -> Result<LoadYield, EngineError> {
+        self.direct_load(id);
         self.begin_view_visit(id, url.host_str());
         let _hold = wgate::hold("load");
         self.load_url_with_disposition(id, url, false, true, None, None)
@@ -473,6 +551,7 @@ impl Engine {
         url: Url,
         nav_id: u64,
     ) -> Result<LoadYield, EngineError> {
+        self.direct_load(id);
         self.begin_view_visit(id, url.host_str());
         let _hold = wgate::hold("load");
         self.load_url_with_disposition(id, url, false, true, Some(nav_id), None)
@@ -548,6 +627,13 @@ impl Engine {
                 .is_some_and(|view| view.control.nav_cancelled(nav_id));
             if nav_id == 0 || newest > nav_id || nav_id < current || cancelled {
                 debug!(?id, nav_id, "Navigation rejected before it started");
+                // It is in the embedder's history all the same: a page's stays a page's when it is loaded again.
+                if let Some(view) = self.views.get(&id) {
+                    if view.load_by.take() == Some(LoadBy::Page) {
+                        let from = view.nav_initiator.borrow().as_ref().filter(|i| i.url == url).map(|i| i.from.clone());
+                        load_source::note(view.app_storage_tab, &url, &CookieSite::Navigation { from });
+                    }
+                }
                 return Ok(LoadYield::Complete);
             }
         }
@@ -669,6 +755,10 @@ impl Engine {
                     i.url == url && i.armed_at.elapsed() < ARMED_POST_TTL && view.navs_begun == i.after_nav + 1
                 })
             });
+        // Before the initiator that is no referrer goes: it still says whose load this is.
+        let cookie_site = self.load_site(id, &url, armed.as_ref().map(|a| &a.from), initiator.as_ref());
+        load_source::note(self.views.get(&id).and_then(|v| v.app_storage_tab), &url, &cookie_site);
+        let initiator = initiator.filter(|i| i.refers);
         // A page can lose the initiator held for it (by starting a second navigation), so none held does
         // not mean the person asked: the embedder says so.
         let asked_by = self.views.get(&id).and_then(|view| view.asked_by.borrow_mut().take());
@@ -705,7 +795,8 @@ impl Engine {
                 None => Request::get(url.clone()),
             },
         }
-        .destination(RequestDestination::Document);
+        .destination(RequestDestination::Document)
+        .cookie_site(cookie_site.clone());
         request.cache_site = rustkit_http::fetch_site::site(&url);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let guard = view
@@ -776,6 +867,7 @@ impl Engine {
                 debug!(?id, from = %url, to = %last, "Navigation redirected");
                 if let Some(view) = self.views.get_mut(&id) {
                     view.navigation.redirected_to(last.clone());
+                    load_source::note(view.app_storage_tab, &last, &cookie_site);
                 }
             }
             last
@@ -1102,10 +1194,12 @@ impl Engine {
             // `document.cookie` is the jar the document's own requests use.
             if let Some(jar) = self.loader.cookie_jar() {
                 let (read, read_url, write_url) = (jar.clone(), url.clone(), url.clone());
+                // A top-level document reads and writes as its own site, however it was reached.
+                let access = CookieSite::of_documents([Some(&url)]).script_access(&url);
                 bindings
                     .set_cookie_access(
-                        Box::new(move || read.header_for(&read_url, true).unwrap_or_default()),
-                        Box::new(move |value| jar.set(&write_url, value, rustkit_http::CookieSource::Script)),
+                        Box::new(move || read.header_for(&read_url, true, access).unwrap_or_default()),
+                        Box::new(move |value| jar.set(&write_url, value, rustkit_http::CookieSource::Script, access)),
                     )
                     .map_err(|e| EngineError::JsError(e.to_string()))?;
             }
@@ -1144,6 +1238,7 @@ impl Engine {
             // (load_html) has none.
             let page_policy = FetchPolicy::for_page(url.clone(), None)
                 .with_cache_site(self.cache_site(id))
+                .with_cookie_site(CookieSite::of_documents([Some(&url)]))
                 .held_to(self.subresource_referrer(id).document);
             // FETCH-REFERRER-POLICY: the page's scripts follow its referrer policy (the header,
             // then a <meta name=referrer> the parse has seen). A meta that script inserts later
@@ -2023,6 +2118,7 @@ impl Engine {
         };
         match target {
             Some(url) => {
+                self.next_load_by(id, LoadBy::Again);
                 self.load_url_with_disposition(id, url, true, false, None, None)
                     .await?;
                 Ok(true)
@@ -2039,6 +2135,7 @@ impl Engine {
         };
         match target {
             Some(url) => {
+                self.next_load_by(id, LoadBy::Again);
                 self.load_url_with_disposition(id, url, true, false, None, None)
                     .await?;
                 Ok(true)
@@ -2057,6 +2154,7 @@ impl Engine {
         };
         match target {
             Some(url) => {
+                self.next_load_by(id, LoadBy::Again);
                 self.load_url_with_disposition(id, url, true, false, None, None)
                     .await?;
                 Ok(true)

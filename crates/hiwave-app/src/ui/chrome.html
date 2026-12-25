@@ -4628,7 +4628,7 @@
                 case 'duplicate': {
                     const tab = currentTabs.find((t) => String(t.id) === String(normalizedTabId));
                     if (tab && tab.url) {
-                        sendIpc('create_tab', { url: tab.url });
+                        sendIpc('duplicate_tab', { id: String(tab.id) });
                     }
                     break;
                 }
@@ -7460,7 +7460,7 @@
                 if (tabActionsPanelTabId) {
                     const tab = currentTabs.find(t => String(t.id) === String(tabActionsPanelTabId));
                     if (tab && tab.url) {
-                        sendIpc('create_tab', { url: tab.url });
+                        sendIpc('duplicate_tab', { id: String(tab.id) });
                     }
                     hideTabActionsPanel();
                 }

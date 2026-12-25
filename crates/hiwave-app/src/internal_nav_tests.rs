@@ -21,12 +21,15 @@ pub(crate) struct RecordingContent {
     pub(crate) loads: RefCell<Vec<String>>,
     /// The URLs the person asked for (`load_asked_by`), and how many loads came before each.
     pub(crate) by_user: RefCell<Vec<(String, usize)>>,
+    /// Who each `load_url` was asked by.
+    asked_by: RefCell<Vec<NavInitiator>>,
     /// How many times the app gave the page the keyboard (`take_keyboard`).
     pub(crate) keyboard_taken: std::cell::Cell<usize>,
 }
 
 impl ContentWebViewOps for RecordingContent {
-    fn load_url(&self, url: &str) -> Result<(), String> {
+    fn load_url(&self, url: &str, by: NavInitiator) -> Result<(), String> {
+        self.asked_by.borrow_mut().push(by);
         self.loads.borrow_mut().push(format!("url {url}"));
         Ok(())
     }
@@ -222,6 +225,35 @@ fn only_the_browsers_own_navigation_is_the_persons() {
             assert_eq!(*content.by_user.borrow(), asked, "{typed}");
         }
     }
+}
+
+/// Which cookies a load sends follows who started it (SameSite): the user, a page, or whoever started the page a
+/// tab shows again.
+#[test]
+fn a_load_says_who_started_it() {
+    use rustkit_engine::LoadBy;
+    for (initiator, by) in [
+        (NavInitiator::Browser, LoadBy::User),
+        (NavInitiator::OtherApp, LoadBy::User),
+        (NavInitiator::Page, LoadBy::Page),
+        (NavInitiator::Shown, LoadBy::Again),
+    ] {
+        let (state, _dir) = state_with_tab(PAGE);
+        let content = RecordingContent::default();
+        navigate_content("http://127.0.0.1/next".into(), initiator, &state, &content, &RecordingChrome::default());
+        assert_eq!(*content.asked_by.borrow(), [initiator]);
+        assert_eq!(initiator.load_by(), by, "{initiator:?}");
+    }
+}
+
+/// A link from another app is the user's, but opens no browser page.
+#[test]
+fn another_app_cannot_open_the_browsers_own_pages() {
+    let (state, _dir) = state_with_tab(PAGE);
+    let content = RecordingContent::default();
+    let outcome = navigate_content("hiwave://settings".into(), NavInitiator::OtherApp, &state, &content, &RecordingChrome::default());
+    assert_eq!(outcome, NavOutcome::Refused);
+    assert!(content.loads.borrow().is_empty());
 }
 
 /// OPEN-URL R2: a `NavigateTab` for a new tab goes to it only while it is the one shown; after a tab

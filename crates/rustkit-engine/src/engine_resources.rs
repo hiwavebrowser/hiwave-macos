@@ -2335,6 +2335,7 @@ impl Engine {
             policy: meta_policy.or(view.header_referrer_policy).unwrap_or_default(),
             site: self.cache_site(id),
             blob: None,
+            cookie_site: self.cookie_site(id),
             // A frame inside an https page is held to it, whatever its own URL (`about:blank`, `data:`).
             document: self.frame_ancestry_urls(id).into_iter().flatten().find(|url| url.scheme() == "https").or_else(|| view.url.clone()),
             image_set: false,

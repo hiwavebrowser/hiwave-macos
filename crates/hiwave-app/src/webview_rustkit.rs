@@ -14,7 +14,7 @@ use super::webview::IWebContent;
 use hiwave_core::{HiWaveError, HiWaveResult};
 use rustkit_engine::{
     connect, content_thread_enabled, ContentThread, DialogAnswer, DialogReply, DialogRequest, EngineBuilder, EngineViewId, FrameCommit,
-    LoadState, PageCmd, PageEndpoint, PageEvent, PageFailure, PageHandle, PageInput, WindowSurface,
+    LoadBy, LoadState, PageCmd, PageEndpoint, PageEvent, PageFailure, PageHandle, PageInput, WindowSurface,
 };
 use rustkit_viewhost::Bounds;
 use std::cell::{Cell, RefCell};
@@ -1261,14 +1261,14 @@ impl RustKitView {
         let step = self.history.borrow().shown.step(delta, *self.loading.borrow());
         let Some((entry, url)) = step else { return false };
         *self.current_url.borrow_mut() = Some(url.to_string());
-        self.load_entry(entry, &url);
+        self.load_entry(entry, &url, LoadBy::Again);
         true
     }
 
-    /// Load `url` and, once its page is there, put it in the tab's history.
-    fn load_entry(&self, entry: Entry, url: &Url) {
+    /// Load `url`, asked for by `by`, and, once its page is there, put it in the tab's history.
+    fn load_entry(&self, entry: Entry, url: &Url, by: LoadBy) {
         self.navigated.set(true);
-        self.load_url_blocking(url.as_str());
+        self.load_url_blocking(url.as_str(), by);
         let mut history = self.history.borrow_mut();
         if self.content.is_some() {
             history.shown.expect(self.accepted_nav.get(), entry, url.clone());
@@ -1306,7 +1306,7 @@ impl RustKitView {
             Some(u) => {
                 // PAGE-RECOVERY: the error page is `about:blank`; this is the address the person sees.
                 *self.current_url.borrow_mut() = Some(u.clone());
-                self.load_url_blocking(&u);
+                self.load_url_blocking(&u, LoadBy::Again);
                 let url = Url::parse(&u).map(String::from).unwrap_or(u);
                 self.history.borrow_mut().shown.asked_again(self.accepted_nav.get(), &url);
                 self.chrome_updates.borrow_mut().history = true;
@@ -1658,6 +1658,11 @@ impl RustKitView {
     /// this view is, VIEW-PER-TAB).
     pub fn arm_open_post(&self, url: &str, post: rustkit_engine::OpenPost) {
         self.submit(PageCmd::ArmOpenPost { url: url.to_string(), post });
+    }
+
+    /// WINDOW-OPEN: this view's next load of `url` is a tab the page at `from` opened (VIEW-PER-TAB).
+    pub fn arm_opener(&self, url: &str, from: Option<Url>) {
+        self.submit(PageCmd::ArmOpener { url: url.to_string(), from });
     }
 
     /// WINDOW-OPEN: forget a POST this view armed for `url`: its new tab loads in another view.
@@ -2026,14 +2031,20 @@ impl RustKitView {
             .map_err(|e| format!("Failed to load HTML: {}", e))
     }
 
-    /// Load URL (WRY compatibility method).
+    /// [`Self::wry_load_url_by`] the user.
+    #[cfg(test)]
     pub fn wry_load_url(&self, url: &str) -> Result<(), String> {
+        self.wry_load_url_by(url, crate::NavInitiator::Browser)
+    }
+
+    /// Load `url`, asked for by `by`.
+    pub(crate) fn wry_load_url_by(&self, url: &str, by: crate::NavInitiator) -> Result<(), String> {
         let parsed = Url::parse(url).map_err(|e| format!("Invalid URL: {}", e))?;
 
         // Update cached URL
         *self.current_url.borrow_mut() = Some(url.to_string());
         let entry = self.history.borrow().shown.entry_for(&parsed, self.replace_next.take());
-        self.load_entry(entry, &parsed);
+        self.load_entry(entry, &parsed, by.load_by());
         Ok(())
     }
 
@@ -2071,7 +2082,7 @@ impl RustKitView {
     /// this returns at once. Flag off, the event loop drives the load
     /// ([`Self::step_load`]); a load already in progress is cancelled first.
     /// Without a live runtime the load runs to its end here, as before.
-    fn load_url_blocking(&self, url: &str) {
+    fn load_url_blocking(&self, url: &str, by: LoadBy) {
         let parsed = match Url::parse(url) {
             Ok(u) => u,
             Err(e) => {
@@ -2087,7 +2098,7 @@ impl RustKitView {
 
         if let Some(thread) = &self.content {
             // Signal cancel and the interrupt before the command is queued.
-            let nav_id = thread.navigate(parsed);
+            let nav_id = thread.navigate_by(parsed, by);
             self.accepted_nav.set(nav_id);
             // Same as New Tab: a script navigation already harvested from
             // the page being replaced must not be taken on the next turn.
@@ -2118,6 +2129,7 @@ impl RustKitView {
             self.submit(PageCmd::Navigate {
                 url: parsed,
                 nav_id: 0,
+                by,
             });
             // The new page's clock starts now: the time the load took is not
             // time its timers have waited.
@@ -2137,7 +2149,7 @@ impl RustKitView {
             };
             // `nav_id` 0 lets the engine allocate the id its cancel path
             // reads.
-            endpoint.navigate(parsed, 0).await;
+            endpoint.navigate(parsed, 0, by).await;
         });
         *self.pending_load.borrow_mut() = Some(PendingLoad {
             future,
@@ -2586,10 +2598,10 @@ impl RustKitView {
                     *self.script_nav.borrow_mut() = Some((url, replace, from_user, nav_id));
                     *self.harvested_initiator.borrow_mut() = initiator;
                 }
-                PageEvent::OpenTab { url, opener, initiator, post, nav_id } => {
+                PageEvent::OpenTab { url, opener, initiator, post, from, nav_id } => {
                     self.open_requests
                         .borrow_mut()
-                        .push((rustkit_engine::OpenRequest { url, opener, initiator, post }, nav_id));
+                        .push((rustkit_engine::OpenRequest { url, opener, initiator, post, from }, nav_id));
                 }
                 PageEvent::Download(file) => self.downloads.borrow_mut().push(file),
                 PageEvent::Focused(focused) => self.page_focused.set(focused),
@@ -2988,7 +3000,7 @@ fn stale_nav(accepted: u64, nav_id: u64) -> bool {
 
 impl IWebContent for RustKitView {
     fn navigate(&mut self, url: &Url) -> HiWaveResult<()> {
-        self.wry_load_url(url.as_str()).map_err(hiwave_core::HiWaveError::WebView)
+        self.wry_load_url_by(url.as_str(), crate::NavInitiator::Browser).map_err(hiwave_core::HiWaveError::WebView)
     }
 
     fn execute_script(&self, script: &str) -> HiWaveResult<String> {
@@ -4335,7 +4347,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         );
         load_and_settle(&view, &base);
         focus_the_field(&view);
-        view.load_url_blocking(&base);
+        view.load_url_blocking(&base, LoadBy::User);
         assert!(!view.page_focused.get(), "a navigation kept the old page's focused field");
         load_and_settle(&view, &base);
         focus_the_field(&view);
@@ -4427,7 +4439,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         load_and_settle(&view, &base);
         let _ = read(&view, &format!("location.href = '{base}elsewhere'; 'sent'"));
         harvest_script_navigation(&view, "elsewhere");
-        view.load_url_blocking(&format!("{base}typed"));
+        view.load_url_blocking(&format!("{base}typed"), LoadBy::User);
         let taken = view.take_script_navigation();
         assert!(
             taken.is_none(),

@@ -198,6 +198,23 @@ enum NavInitiator {
     /// The document in the tab: a link (clicked by the user or by script),
     /// a form submit, `location`, a meta refresh, a new-window request.
     Page,
+    /// Another app's link: the user's own load, as from the address bar, but it opens no browser page.
+    OtherApp,
+    /// The browser loads a page again: a tab or a workspace shown, a tab copied or taken from the shelf. A URL
+    /// not loaded before (a search from a menu) is the user's all the same.
+    Shown,
+}
+
+#[cfg(target_os = "macos")]
+impl NavInitiator {
+    /// Who the load's cookies are for.
+    fn load_by(self) -> rustkit_engine::LoadBy {
+        match self {
+            Self::Browser | Self::OtherApp => rustkit_engine::LoadBy::User,
+            Self::Page => rustkit_engine::LoadBy::Page,
+            Self::Shown => rustkit_engine::LoadBy::Again,
+        }
+    }
 }
 
 /// What [`navigate_content`] did with a navigation.
@@ -817,7 +834,7 @@ fn pump_background_tab(
                 initiator = %view.script_navigation_initiator(),
                 "Background tab navigation"
             );
-            let _ = view.wry_load_url(&url);
+            let _ = view.wry_load_url_by(&url, NavInitiator::Page);
         } else {
             info!(?tab, url = %crate::page_url_for_log(&url), "Background tab navigation not followed (VT1: web URLs only)");
         }
@@ -1378,6 +1395,28 @@ fn command_action_events(result: &serde_json::Value) -> Vec<UserEvent> {
     }
 }
 
+/// The load of a tab the chrome made for `url`: a menu's link, image or search in a new tab, whose URL is the
+/// page's choice, or one of the browser's own pages.
+fn created_tab_event(url: Option<String>) -> UserEvent {
+    match url {
+        Some(url) if is_internal_page_url(&url) => UserEvent::Navigate(url, NavInitiator::Browser),
+        Some(url) => UserEvent::Navigate(url, NavInitiator::Page),
+        None => UserEvent::NewTab,
+    }
+}
+
+/// The active tab's page is shown again: a workspace's tab, or a copy of a tab. `select`: as a selection, so a
+/// tab with a live view of its own does not reload (MULTI-VIEW-TABS).
+fn active_tab_event(state: &Arc<Mutex<AppState>>, select: bool) -> Option<UserEvent> {
+    let mut s = state.lock().ok()?;
+    let (id, url) = s.shell.get_active_tab().map(|tab| (tab.id, tab.url.to_string()))?;
+    if !select {
+        return Some(UserEvent::Navigate(url, NavInitiator::Shown));
+    }
+    s.tab_to_show = Some(id);
+    Some(UserEvent::ShowSelectedTab(id.0))
+}
+
 fn handle_chrome_ipc(
     body: &str,
     chrome_proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
@@ -1421,10 +1460,17 @@ fn handle_chrome_ipc(
                 info!("IPC response: {}", ipc_log_shape(body, &response));
                 let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
                 let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
-                if let Some(u) = nav_url {
-                    let _ = chrome_proxy.send_event(UserEvent::Navigate(u, NavInitiator::Browser));
-                } else {
-                    let _ = chrome_proxy.send_event(UserEvent::NewTab);
+                let _ = chrome_proxy.send_event(created_tab_event(nav_url));
+            }
+            IpcMessage::DuplicateTab { .. } => {
+                let response = ipc::commands::handle_message(&chrome_state, msg);
+                info!("Duplicate tab response: {}", ipc_log_shape(body, &response));
+                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
+                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
+                if matches!(response, ipc::IpcResponse::Success { .. }) {
+                    if let Some(event) = active_tab_event(chrome_state, false) {
+                        let _ = chrome_proxy.send_event(event);
+                    }
                 }
             }
             IpcMessage::CloseTab { .. } => {
@@ -1492,25 +1538,8 @@ fn handle_chrome_ipc(
                 let per_tab = tab_views::view_per_tab_enabled();
                 #[cfg(not(target_os = "macos"))]
                 let per_tab = false;
-                if per_tab {
-                    // MULTI-VIEW-TABS: the workspace's tab is shown as a
-                    // selection, so a tab with a live view does not reload.
-                    let active = chrome_state.lock().ok().and_then(|mut s| {
-                        let id = s.shell.get_active_tab().map(|tab| tab.id)?;
-                        s.tab_to_show = Some(id);
-                        Some(id.0)
-                    });
-                    if let Some(id) = active {
-                        let _ = chrome_proxy.send_event(UserEvent::ShowSelectedTab(id));
-                    }
-                } else {
-                    let active_url = chrome_state
-                        .lock()
-                        .ok()
-                        .and_then(|s| s.shell.get_active_tab().map(|tab| tab.url.to_string()));
-                    if let Some(url) = active_url {
-                        let _ = chrome_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Browser));
-                    }
+                if let Some(event) = active_tab_event(chrome_state, per_tab) {
+                    let _ = chrome_proxy.send_event(event);
                 }
             }
             IpcMessage::DeleteWorkspace { .. } => {
@@ -1559,7 +1588,7 @@ fn handle_chrome_ipc(
                     if let Some(restored) = data.get("restored") {
                         if let Some(url) = restored.get("url").and_then(|v| v.as_str()) {
                             let _ = chrome_proxy
-                                .send_event(UserEvent::Navigate(url.to_string(), NavInitiator::Browser));
+                                .send_event(UserEvent::Navigate(url.to_string(), NavInitiator::Shown));
                         }
                     }
                 }
@@ -2304,6 +2333,9 @@ fn on_open_request(
     open: &rustkit_engine::OpenRequest,
 ) -> Option<hiwave_core::types::TabId> {
     let tab = open_page_tab(state, &open.url);
+    if let Some(tab) = tab {
+        rustkit_engine::note_opened_tab(tab.0, &open.url, open.from.as_ref());
+    }
     views.borrow_mut().note_open_request(opener, open, tab);
     tab
 }
@@ -2419,7 +2451,7 @@ pub(crate) fn show_selected_tab_view(
         info!("Activated tab: TabId({id}) (live)");
     } else {
         info!("Activated tab: TabId({id}) (loading {})", crate::page_url_for_log(&url));
-        if navigate_content(url, NavInitiator::Browser, state, content, chrome) != NavOutcome::Followed {
+        if navigate_content(url, NavInitiator::Shown, state, content, chrome) != NavOutcome::Followed {
             return;
         }
     }
@@ -3151,7 +3183,7 @@ fn navigate_content(
     content: &impl ContentWebViewOps,
     chrome: &impl ChromeUi,
 ) -> NavOutcome {
-    if initiator == NavInitiator::Page && is_internal_page_url(&url) {
+    if matches!(initiator, NavInitiator::Page | NavInitiator::OtherApp) && is_internal_page_url(&url) {
         // As Chrome with `chrome://` from a web page: the page stays, and
         // its console says so.
         info!(url = %crate::page_url_for_log(&url), "Not following a page's navigation to a browser page");
@@ -3223,7 +3255,7 @@ fn navigate_content(
         if initiator == NavInitiator::Browser {
             content.load_asked_by(&full_url, rustkit_engine::AskedBy::User);
         }
-        let loaded = content.load_url(&full_url);
+        let loaded = content.load_url(&full_url, initiator);
         match &loaded {
             // At once: the page's thread may be busy with the page it leaves.
             Ok(()) => chrome_loading(chrome, true),
@@ -4923,7 +4955,7 @@ fn main() {
                                 info!(url = %crate::page_url_for_log(&url), "Opening a link from another app");
                                 let _ = click_proxy.send_event(UserEvent::SyncTabs);
                                 let _ = click_proxy.send_event(UserEvent::SyncWorkspaces);
-                                let _ = click_proxy.send_event(UserEvent::NavigateTab(tab.0, url, NavInitiator::Page));
+                                let _ = click_proxy.send_event(UserEvent::NavigateTab(tab.0, url, NavInitiator::OtherApp));
                             }
                         }
                         if !urls.is_empty() {

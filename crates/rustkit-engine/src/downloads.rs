@@ -165,6 +165,8 @@ fn link_job(request: rustkit_bindings::DownloadRequest, from: &SubresourceReferr
             // Chrome 148 sends `Sec-Fetch-Dest: empty` with `Sec-Fetch-Mode: navigate`.
             let mut fetch = Request::get(url.clone())
                 .referrer_policy(from.policy)
+                // As the plain link: a top-level load of this page's, whatever site the file is on.
+                .cookie_site(CookieSite::Navigation { from: from.cookie_site.asker().cloned() })
                 .container(rustkit_net::Container::Document(from.document.clone()))
                 .header(http::HeaderName::from_static("sec-fetch-mode"), HeaderValue::from_static("navigate"));
             fetch.referrer.clone_from(&from.url);

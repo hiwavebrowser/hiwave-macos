@@ -1,0 +1,471 @@
+{
+ "chrome": "Chrome/148.0.7778.216",
+ "sends": {
+  "typed address": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "link, other site": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "link, same site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "link, same origin": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "link in a new tab, other site": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "link with noreferrer, other site": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "location set by script, other site": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "window.open, other site": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "form GET, other site": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "form POST, other site": [
+   "none",
+   "odd",
+   "plain"
+  ],
+  "form POST, same site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "reload after a link from another site": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "image, other site": [
+   "none"
+  ],
+  "image, same site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "image, same origin": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "script element, other site": [
+   "none"
+  ],
+  "style sheet, other site": [
+   "none"
+  ],
+  "fetch with credentials, other site": [
+   "none"
+  ],
+  "fetch with credentials, same site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "frame, other site": [
+   "none"
+  ],
+  "frame, same site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "image in a same-origin frame of another site page": [
+   "none"
+  ],
+  "frame b in a in b": [
+   "none"
+  ],
+  "image in b in a in b": [
+   "none"
+  ],
+  "image in a frame of another site, page of ours": [
+   "none"
+  ],
+  "link inside a frame, other site page": [
+   "none"
+  ],
+  "image, sandboxed page of our own": [
+   "none"
+  ],
+  "typed address that redirects here from another site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "link on our page through another site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "link on another site through our site": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "image on our page through another site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "image on another site through our site": [
+   "none"
+  ],
+  "form POST on another site through a 307": [
+   "none",
+   "odd",
+   "plain"
+  ],
+  "form POST on another site through a 303": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "location set by script, same site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "meta refresh, other site": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "window.open, same site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "opened window sent on by its opener, other site": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "form POST in a new tab, other site": [
+   "none",
+   "odd",
+   "plain"
+  ],
+  "reload by the page after a link from another site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "reload after a typed address": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "reload after a form POST from another site": [
+   "none",
+   "odd",
+   "plain"
+  ],
+  "back to a page reached from another site": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "back by script from another site to a typed page": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "back by script from another site to a page reached from there": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "link from the http page of the same host": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "form POST from the http page of the same host": [
+   "none",
+   "odd",
+   "plain"
+  ],
+  "image on the http page of the same host": [
+   "none"
+  ],
+  "fetch without a referrer, same origin": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "fetch without a referrer, other site": [
+   "none"
+  ],
+  "fetch default credentials, same site": [],
+  "fetch no-cors, other site": [
+   "none"
+  ],
+  "XHR with credentials, other site": [
+   "none"
+  ],
+  "XHR with credentials, same site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "sendBeacon, other site": [
+   "none"
+  ],
+  "sendBeacon, same site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "EventSource with credentials, other site": [
+   "none"
+  ],
+  "EventSource with credentials, same site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "WebSocket, other site": [
+   "none"
+  ],
+  "WebSocket, same site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "WebSocket, same origin": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "WebSocket, same-origin frame of another site page": [
+   "none"
+  ],
+  "fetch in a worker, other site": [
+   "none"
+  ],
+  "fetch in a worker, same site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "fetch in a worker, same origin": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "fetch in a shared worker, same origin": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "fetch in a same-origin frame of another site page": [
+   "none"
+  ],
+  "form POST inside a frame, other site page": null,
+  "link in a frame on another site to the top": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "link in another site's frame on our page to the top": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "other site's frame on our page navigates itself here": [
+   "none"
+  ],
+  "link on a sandboxed page of our own": [
+   "lax",
+   "none",
+   "odd",
+   "plain"
+  ],
+  "link on a blob page of our own": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ]
+ },
+ "keeps": {
+  "top-level response": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "image on another site": [
+   "none"
+  ],
+  "image on our own site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "frame on another site": [
+   "none"
+  ],
+  "link from another site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "form POST from another site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "script in a frame on another site": [
+   "none"
+  ],
+  "script in the page": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ]
+ },
+ "script_reads": {
+  "page": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "page reached from another site": [
+   "lax",
+   "none",
+   "odd",
+   "plain",
+   "strict"
+  ],
+  "frame on another site": [
+   "none"
+  ],
+  "frame b in a in b": [
+   "none"
+  ]
+ },
+ "grace": {
+  "after 110 s": [
+   "none",
+   "odd",
+   "plain"
+  ],
+  "after 130 s": [
+   "none"
+  ],
+  "after 130 s, set again with the same value": [
+   "none"
+  ],
+  "after 130 s, set again with another value": [
+   "none",
+   "plain"
+  ]
+ }
+}

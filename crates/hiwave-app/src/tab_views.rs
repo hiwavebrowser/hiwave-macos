@@ -88,7 +88,8 @@ pub(crate) struct TabViews {
     finding: Vec<(TabId, FindState, tokio::sync::oneshot::Receiver<Result<String, String>>)>,
     /// WINDOW-OPEN: forms' POSTs to new tabs, each owned by the tab made for it and waiting for
     /// that tab's first load ([`Self::note_open_request`], [`Self::arm_open_post_for`]).
-    open_posts: Vec<(TabId, String, rustkit_engine::OpenPost)>,
+    /// With each, the page that opened the tab; a tab opened without a POST waits here too.
+    open_posts: Vec<(TabId, String, Option<rustkit_engine::OpenPost>, Option<url::Url>)>,
 }
 
 impl TabViews {
@@ -272,16 +273,14 @@ impl TabViews {
         open: &rustkit_engine::OpenRequest,
         tab: Option<TabId>,
     ) {
-        let Some(post) = open.post.as_ref() else {
-            return;
-        };
-        let Some(tab) = tab else {
+        if open.post.is_some() {
             opener.disarm_open_post(&open.url);
+        }
+        let Some(tab) = tab else {
             return;
         };
-        opener.disarm_open_post(&open.url);
-        self.open_posts.retain(|(owner, _, _)| *owner != tab);
-        self.open_posts.push((tab, open.url.clone(), post.clone()));
+        self.open_posts.retain(|(owner, ..)| *owner != tab);
+        self.open_posts.push((tab, open.url.clone(), open.post.clone(), open.from.clone()));
     }
 
     /// The shown view, `tab`'s, is about to load `url`. A POST waiting for `tab` is taken: its first load is the one it was made for, which sends it with its body when the
@@ -290,21 +289,24 @@ impl TabViews {
         let Some(tab) = tab else {
             return;
         };
-        let Some(at) = self.open_posts.iter().position(|(owner, _, _)| *owner == tab) else {
+        let Some(at) = self.open_posts.iter().position(|(owner, ..)| *owner == tab) else {
             return;
         };
-        let (_, waiting, post) = self.open_posts.remove(at);
+        let (_, waiting, post, from) = self.open_posts.remove(at);
         if waiting != url {
             return;
         }
         let UnifiedContentWebView::RustKit(view) = &*self.current;
-        view.arm_open_post(&waiting, post);
+        view.arm_opener(&waiting, from);
+        if let Some(post) = post {
+            view.arm_open_post(&waiting, post);
+        }
     }
 
     /// POSTs waiting for a tab's view (tests).
     #[cfg(test)]
     pub(crate) fn parked_posts(&self) -> usize {
-        self.open_posts.len()
+        self.open_posts.iter().filter(|(_, _, post, _)| post.is_some()).count()
     }
 
     /// The tab's view has a document now: showing it again loads nothing.
@@ -342,14 +344,14 @@ impl TabViews {
             self.find.remove(tab);
         }
         // A POST waiting for a tab closed before it loaded goes with the tab.
-        self.open_posts.retain(|(owner, _, _)| Some(*owner) == active || open(*owner));
+        self.open_posts.retain(|(owner, ..)| Some(*owner) == active || open(*owner));
         gone
     }
 
     /// Drop the POSTs of tabs that are gone (`open` says which still are). With one shared view
     /// this is all `retain` has to do.
     pub(crate) fn retain_posts(&mut self, open: impl Fn(TabId) -> bool) {
-        self.open_posts.retain(|(owner, _, _)| open(*owner));
+        self.open_posts.retain(|(owner, ..)| open(*owner));
     }
 
     /// The live views that are not shown.

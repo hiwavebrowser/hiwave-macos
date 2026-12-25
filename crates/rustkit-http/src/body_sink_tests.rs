@@ -147,13 +147,14 @@ async fn cookies_are_kept_at_the_headers() {
         let (seen, at_headers) = (Arc::new(Mutex::new(None)), jar.clone());
         let (note, asked) = (seen.clone(), url.clone());
         let act = move || {
-            *note.lock().unwrap() = at_headers.header_for(&asked, true);
-            at_headers.set(&asked, "a=newer", CookieSource::Script);
+            *note.lock().unwrap() = at_headers.header_for(&asked, true, SiteAccess::SameSite);
+            at_headers.set(&asked, "a=newer", CookieSource::Script, SiteAccess::SameSite);
         };
         let client = Client::builder().timeout(LONG).build().unwrap().with_cookies(Some(jar.clone())).with_body_sink(Arc::new(Acts { act, keeps }));
-        assert_eq!(client.get(&base).await.is_ok(), keeps);
+        let hooks = RedirectHooks { site: CookieSite::User, ..RedirectHooks::default() };
+        assert_eq!(client.request_with_hooks(http::Method::GET, &base, HeaderMap::new(), None, hooks).await.is_ok(), keeps);
         assert_eq!(seen.lock().unwrap().as_deref(), Some("a=sent"), "whole: {keeps}");
-        assert_eq!(jar.header_for(&url, true).as_deref(), Some("a=newer"), "whole: {keeps}");
+        assert_eq!(jar.header_for(&url, true, SiteAccess::SameSite).as_deref(), Some("a=newer"), "whole: {keeps}");
     }
 }
 

@@ -1125,3 +1125,178 @@ fn a_post_for_a_new_tab_is_sent_once_through_the_app_path() {
         }
     }
 }
+
+/// A server that is two sites, `127.0.0.1` and `localhost`: `/set` sets a Strict and a Lax cookie, `/open` has a
+/// link to a new tab at the first site's `/echo`, and `/echo`'s requests are listed by the cookies they carry.
+fn two_site_server() -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let list = Arc::clone(&seen);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut request = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => request.extend_from_slice(&buf[..n]),
+                }
+            }
+            let head = String::from_utf8_lossy(&request).to_string();
+            let path = head.split(' ').nth(1).unwrap_or("/").to_string();
+            let cookies = head
+                .lines()
+                .find_map(|l| l.split_once(": ").filter(|(n, _)| n.eq_ignore_ascii_case("cookie")))
+                .map(|(_, v)| v.trim().to_string())
+                .unwrap_or_default();
+            if path == "/echo" {
+                list.lock().unwrap().push(cookies);
+            }
+            let set = if path == "/set" {
+                "Set-Cookie: strict=1; SameSite=Strict; Path=/\r\nSet-Cookie: lax=1; SameSite=Lax; Path=/\r\n"
+            } else {
+                ""
+            };
+            let body = format!(
+                "<!doctype html><title>{path}</title><body style='margin:0'>\
+                 <a id=b href='http://127.0.0.1:{port}/echo' target=_blank style='display:block;width:200px;height:40px'>go</a>"
+            );
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\n{set}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (port, seen)
+}
+
+/// A tab another site's page opened stays that page's on every way back to it: a workspace away and back, a copy
+/// of the tab, its first load by selecting it, and a menu's link in a new tab. A typed address is the user's.
+#[test]
+fn a_tab_a_page_opened_is_loaded_as_that_pages() {
+    use crate::ipc::{self, IpcMessage};
+    use crate::{NavInitiator, UserEvent};
+    const PAGES: &str = "lax=1";
+    for mode in MODES {
+        for per_tab in [false, true] {
+            for case in ["workspace", "copy", "select", "menu link", "typed", "typed copy"] {
+                let what = format!("{mode:?} per_tab={per_tab} {case}");
+                let (port, seen) = two_site_server();
+                let (ours, other) = (format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}"));
+                let (state, _dir) = crate::internal_nav_tests::state_with_tab(&format!("{other}/open"));
+                let a = state.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("tab a");
+                let jar = Arc::new(rustkit_net::CookieJar::new());
+                let views = std::cell::RefCell::new(TabViews::new(per_tab, Some(a), make_in(mode, &jar)));
+                let chrome = QuietChrome;
+                let turn = || crate::reconcile_tab_views(&views, &state, || Some(make_in(mode, &jar)), &chrome);
+                let send = |msg: IpcMessage| {
+                    let r = ipc::commands::handle_message(&state, msg);
+                    assert!(matches!(r, ipc::IpcResponse::Success { .. }), "{what}");
+                };
+                // One event as the loop handles it, and the page it shows once loaded.
+                let handle = |event: UserEvent| {
+                    let shown = turn();
+                    match event {
+                        UserEvent::Navigate(url, by) => {
+                            crate::on_navigate(&views, url, by, &state, &*shown, &chrome);
+                        }
+                        UserEvent::NavigateTab(tab, url, by) => {
+                            crate::on_navigate_tab(&views, tab, url, by, &state, &*shown, &chrome);
+                        }
+                        UserEvent::ShowSelectedTab(tab) => {
+                            crate::on_show_selected_tab(&views, &state, &shown, &chrome, tab);
+                        }
+                        other => panic!("{what}: {other:?}"),
+                    }
+                    let deadline = Instant::now() + WAIT;
+                    while rk(&shown).step_load() {
+                        assert!(Instant::now() < deadline, "{what}: the page did not load");
+                    }
+                    shown
+                };
+                let echoes = |n: usize| {
+                    let deadline = Instant::now() + WAIT;
+                    while seen.lock().unwrap().len() < n && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    seen.lock().unwrap().clone()
+                };
+                let typed = |url: String| handle(UserEvent::Navigate(url, NavInitiator::Browser));
+
+                // Our site's cookies, then the other site's page.
+                let shown = typed(format!("{ours}/set"));
+                assert_eq!(read_until(&shown, "document.title", |t| t == "/set"), "/set", "{what}");
+                let shown = typed(format!("{other}/open"));
+                assert_eq!(read_until(&shown, "document.title", |t| t == "/open"), "/open", "{what}");
+                if case == "typed" {
+                    typed(format!("{ours}/echo"));
+                    assert_eq!(echoes(1), ["strict=1; lax=1"], "{what}");
+                    continue;
+                }
+                if case == "typed copy" {
+                    // In a new tab, which has the typed address at once; a tab with a page keeps that page's address
+                    // until the next one has come.
+                    send(IpcMessage::CreateTab { url: None });
+                    typed(format!("{ours}/echo"));
+                    assert_eq!(echoes(1).len(), 1, "{what}");
+                    let id = state.lock().unwrap().shell.get_active_tab().map(|t| t.id.0.to_string()).expect("a tab");
+                    send(IpcMessage::DuplicateTab { id });
+                    handle(crate::active_tab_event(&state, false).expect("the copy"));
+                    assert_eq!(echoes(2), ["strict=1; lax=1", "strict=1; lax=1"], "{what}");
+                    continue;
+                }
+                if case == "menu link" {
+                    send(IpcMessage::CreateTab { url: Some(format!("{ours}/echo")) });
+                    handle(crate::created_tab_event(Some(format!("{ours}/echo"))));
+                    assert_eq!(echoes(1), [PAGES], "{what}");
+                    continue;
+                }
+                // Its link opens tab b at our site.
+                rk(&shown).mouse_down_at_point(50.0, 20.0);
+                rk(&shown).click_at_point(50.0, 20.0);
+                let deadline = Instant::now() + WAIT;
+                let open = loop {
+                    if let Some(open) = rk(&shown).take_open_requests().pop() {
+                        break open;
+                    }
+                    assert!(Instant::now() < deadline, "{what}: no tab was asked for");
+                    std::thread::sleep(Duration::from_millis(20));
+                };
+                let b = crate::on_open_request(&views, &state, rk(&shown), &open).expect("tab b made");
+                let first = UserEvent::NavigateTab(b.0, open.url.clone(), NavInitiator::Page);
+                if case == "select" {
+                    // The user is on tab a before tab b loads, and selects tab b later.
+                    send(IpcMessage::ActivateTab { id: a.0.to_string() });
+                    handle(UserEvent::ShowSelectedTab(a.0));
+                    handle(first);
+                    assert!(seen.lock().unwrap().is_empty(), "{what}: tab b is not shown");
+                    send(IpcMessage::ActivateTab { id: b.0.to_string() });
+                    handle(UserEvent::ShowSelectedTab(b.0));
+                    assert_eq!(echoes(1), [PAGES], "{what}");
+                    continue;
+                }
+                handle(first);
+                assert_eq!(echoes(1), [PAGES], "{what}: the new tab");
+                if case == "copy" {
+                    send(IpcMessage::DuplicateTab { id: b.0.to_string() });
+                    handle(crate::active_tab_event(&state, false).expect("the copy"));
+                    assert_eq!(echoes(2), [PAGES, PAGES], "{what}");
+                    continue;
+                }
+                let home = state.lock().unwrap().shell.get_active_workspace().map(|w| w.id).expect("a workspace");
+                let away = state.lock().unwrap().shell.create_workspace("away".into());
+                send(IpcMessage::ActivateWorkspace { id: away.0.to_string() });
+                send(IpcMessage::CreateTab { url: Some(format!("{ours}/away")) });
+                typed(format!("{ours}/away"));
+                send(IpcMessage::ActivateWorkspace { id: home.0.to_string() });
+                handle(crate::active_tab_event(&state, per_tab).expect("tab b again"));
+                // A tab with a view of its own is not loaded again.
+                let want = if per_tab { vec![PAGES] } else { vec![PAGES, PAGES] };
+                assert_eq!(echoes(want.len()), want, "{what}");
+            }
+        }
+    }
+}

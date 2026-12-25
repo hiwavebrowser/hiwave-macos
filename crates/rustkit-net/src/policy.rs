@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderValue, Method};
-use rustkit_http::{fetch_site, AddressPolicy};
+use rustkit_http::{fetch_site, AddressPolicy, CookieSite};
 use tokio::sync::Semaphore;
 use url::Url;
 
@@ -339,6 +339,8 @@ pub struct FetchPolicy {
     referrer_policy: Mutex<ReferrerPolicy>,
     /// [`Request::cache_site`] of every request: the page's own site.
     cache_site: Option<String>,
+    /// The document's place among its page's documents, for `SameSite` cookies.
+    pub(crate) cookie_site: CookieSite,
     #[cfg(test)]
     address_override: Option<AddressPolicy>,
     /// Tests move the policy's clock on with [`FetchPolicy::advance_clock`].
@@ -568,6 +570,7 @@ impl FetchPolicy {
             preflight: Mutex::new(HashMap::new()),
             referrer_policy: Mutex::new(ReferrerPolicy::default()),
             cache_site: fetch_site::site(&page_url),
+            cookie_site: CookieSite::Unstated,
             limits,
             container: page_url.clone(),
             page_url,
@@ -587,6 +590,13 @@ impl FetchPolicy {
     /// ([`Request::cache_site`]).
     pub fn with_cache_site(mut self, site: Option<String>) -> Self {
         self.cache_site = site;
+        self
+    }
+
+    /// Say whose requests these are ([`CookieSite::of_documents`]); without it they send and keep only
+    /// `SameSite=None` cookies.
+    pub fn with_cookie_site(mut self, site: CookieSite) -> Self {
+        self.cookie_site = site;
         self
     }
 
@@ -1136,6 +1146,7 @@ impl FetchPolicy {
             _ if cross || hop.tainted => CredentialsMode::Omit,
             _ => CredentialsMode::SameOrigin,
         };
+        request.cookie_site = self.cookie_site.clone();
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
         request.container = Container::Document(Some(self.container.clone()));
@@ -1203,6 +1214,7 @@ impl FetchPolicy {
         request.destination = RequestDestination::Fetch;
         request.mode = Some(RequestMode::Cors);
         request.credentials = CredentialsMode::Omit;
+        request.cookie_site = self.cookie_site.clone();
         request.timeout = Some(self.limits.timeout);
         request.referrer = hop.referrer.clone();
         request.container = Container::Document(Some(self.container.clone()));
