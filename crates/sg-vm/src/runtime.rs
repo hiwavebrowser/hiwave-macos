@@ -1013,7 +1013,13 @@ impl<S: Store> Vm<S> {
             return Ok(S::V::number(x + self.to_number(b)?));
         }
         let mut units = self.to_units(a)?;
-        units.extend(self.to_units(b)?);
+        let more = self.to_units(b)?;
+        if units.len() + more.len() > crate::MAX_STRING_LENGTH {
+            return Err(self.error(ErrorKind::Range, "Invalid string length"));
+        }
+        // The copy is work a long loop of small additions never shows otherwise.
+        self.charge(1 + ((units.len() + more.len()) >> 6) as u32)?;
+        units.extend(more);
         self.store.new_string(&units).map_err(OutOfMemory::halt)
     }
 
