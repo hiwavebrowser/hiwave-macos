@@ -81,13 +81,13 @@ pub(crate) fn test_compositor() -> Result<Compositor, rustkit_compositor::Compos
 /// itself, so a test must not keep a GPU engine alive on its own thread while
 /// waiting for such a helper; that would wait on itself.
 ///
-/// Waiting is bounded per holder: when one test has held the guard for
-/// [`test_gpu::MAX_WAIT`] the waiter panics and names it, so a test that
-/// hangs while holding the GPU fails the tests queued behind it loudly
-/// instead of stalling the binary silently. The limit used to be on the
-/// waiter's whole time in the queue: in a full run on a loaded machine the
-/// queue of GPU tests is longer than that, and tests failed naming whichever
-/// test happened to hold the GPU at the time.
+/// The limit is on the holder: a test that has held the guard for
+/// [`test_gpu::HOLD_LIMIT`] is taken to be hung, and the test run ends with
+/// its name, red, instead of stalling the binary silently. A waiter has no
+/// limit of its own. It used to have one (120 s), and on a loaded machine one
+/// slow test that then passed (181 s) failed the 17 queued behind it; before
+/// that the limit was on the waiter's whole time in the queue, and tests
+/// failed naming whichever test happened to hold the GPU at the time.
 #[cfg(test)]
 #[path = "tests/test_gpu.rs"]
 pub(crate) mod test_gpu;
