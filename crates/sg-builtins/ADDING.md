@@ -15,9 +15,9 @@ a program which reads one stops instead of being told the name does not exist.
 - in `src/lib.rs` one thing only: the `#[allow(dead_code)]` on its register's line in `kept` comes off when the
   part uses the register. Its `mod` line, its `install` call and its two registers are there already.
 
-Everything else has no file yet: `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry`, `Proxy`, `Iterator` and
-its helpers, `ArrayBuffer`, `DataView`, the typed arrays, `Atomics`, `Intl`, `Temporal`, the disposable stacks,
-`WebAssembly`, `console`. Their globals are marked as not built by `GLOBALS` in `src/lib.rs`. A part among them
+Everything else has no file yet: `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry`, `Proxy`,
+`ArrayBuffer`, `DataView`, the typed arrays, `Atomics`, `Intl`, `Temporal`, the disposable stacks, `WebAssembly`,
+`console`. Their globals are marked as not built by `GLOBALS` in `src/lib.rs`. A part among them
 starts by asking for its file, its `mod` and `install` lines and its registers.
 
 ## The order of work
@@ -54,11 +54,14 @@ starts by asking for its file, its `mod` and `install` lines and its registers.
 
 - **Going through an iterable**: `iterator::Iteration`. `open` it, call `step` with a scope of its own for each turn
   until that gives `None`, and give an error that came from anything but the iterator itself (a callback, an entry of
-  the wrong kind) to `close`, which returns what to throw. `Object.fromEntries` closes after a step that failed as well,
-  and is alone in that: `Object.groupBy`, `Array.from`, `AggregateError`, `Map`, `Set`, `WeakSet`, `Map.groupBy`,
+  the wrong kind) to `close`, which returns what to throw. Leaving early without an error is `finish`; `direct` is for a
+  value that is the iterator itself. `Object.fromEntries` and `Iterator.concat` close after a step that failed as well,
+  and are alone in that: `Object.groupBy`, `Array.from`, `AggregateError`, `Map`, `Set`, `WeakSet`, `Map.groupBy`,
   `Math.sumPrecise`, the typed arrays and `Promise`'s `all`, `race`, `any` and `allSettled` do not in Chrome 148. The
   messages are the ones Chrome's library gives; the language's own (`for`-`of`, spread) are worded differently and
   are the interpreter's.
+- **A method that a value may have**: `iterator::method`, the language's `GetMethod`, with Chrome's error for what is
+  there and is no function.
 - **A message that names a value**: `message::complain(cx, before, value, after)`. It finds the text Chrome shows for
   the value without running the program's code. Where that cannot be told yet (a function's source) the error is
   thrown without its message, and a program that reads the message stops.

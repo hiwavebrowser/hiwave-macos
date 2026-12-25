@@ -260,6 +260,11 @@ classes! {
     RawJson,
     /// Slot 0 is the time, a number.
     Date,
+    /// What `map` and the other lazy methods of an iterator return, and `Iterator.concat`: eight slots, which
+    /// `iterator/helper.rs` in sg-builtins describes.
+    IteratorHelper,
+    /// What `Iterator.from` puts around an iterator from elsewhere: slot 0 is that, and 1 its `next`.
+    WrappedIterator,
 }
 
 impl Class {
