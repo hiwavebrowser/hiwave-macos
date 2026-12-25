@@ -274,6 +274,8 @@ classes! {
     WrappedIterator,
     /// Slot 0 is its bytes, see `Store::new_bytes`.
     ArrayBuffer,
+    /// Three slots, which `promise/state.rs` in sg-builtins describes.
+    Promise,
     /// Slot 0 is what it will dispose of, as `disposable.rs` in sg-builtins describes, `undefined` once it is disposed.
     DisposableStack,
 }
@@ -343,6 +345,7 @@ names! {
     INDEX = "index",
     INPUT = "input",
     JOIN = "join",
+    THEN = "then",
 }
 
 /// Where a walk through a table goes on: at the first entry whose number is not below `number`. An entry's number says
