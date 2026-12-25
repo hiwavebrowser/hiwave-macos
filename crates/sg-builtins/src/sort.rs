@@ -1,3 +1,11 @@
+// Copyright (c) 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010,
+// 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018 Python Software Foundation;
+// All Rights Reserved
+//
+// This file is a Rust translation, made in 2026, of V8 14.8's `third_party/v8/builtins/array-sort.tq`, itself from
+// CPython's `Objects/listobject.c`, with insertion alone below eight elements. The Python Software Foundation licence
+// it is under is reproduced in THIRD_PARTY_NOTICES.md.
+
 //! The order `Array.prototype.sort` compares in.
 //!
 //! A program can see it: a comparator may count its calls, and one that does not hold to an order (one that answers

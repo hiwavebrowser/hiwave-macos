@@ -55,6 +55,7 @@ fn ascent(style: &ComputedStyle) -> i32 {
 }
 
 /// A shape's box: its x from the marker's start, its y from the font's ascent line, its side.
+// Adapted from Blink `core/layout/list/list_marker.cc`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 fn symbol_rect(symbol: MarkerSymbol, style: &ComputedStyle) -> (f32, f32, f32) {
     let ascent = ascent(style);
     match symbol {
@@ -70,6 +71,7 @@ fn symbol_rect(symbol: MarkerSymbol, style: &ComputedStyle) -> (f32, f32, f32) {
 }
 
 /// How far before the item's content an outside shape starts.
+// Adapted from Blink `core/layout/list/list_marker.cc`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 fn symbol_outset(symbol: MarkerSymbol, style: &ComputedStyle) -> f32 {
     match symbol {
         MarkerSymbol::DisclosureOpen | MarkerSymbol::DisclosureClosed => {
@@ -336,6 +338,7 @@ impl DisplayList {
             MarkerSymbol::Circle => DisplayCommand::StrokeCircle { cx: left + r, cy: top + r, radius: r, color, width: 1.0 },
             MarkerSymbol::Square => DisplayCommand::SolidColor(color, rect),
             MarkerSymbol::DisclosureClosed | MarkerSymbol::DisclosureOpen => {
+                // Adapted from Blink `core/paint/text_fragment_painter.cc`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
                 let points: [(f32, f32); 3] = if symbol == MarkerSymbol::DisclosureClosed {
                     [(0.0, 0.0), (0.86, 0.5), (0.0, 1.0)].map(|(x, y)| (if rtl { 1.0 - x } else { x }, y))
                 } else {

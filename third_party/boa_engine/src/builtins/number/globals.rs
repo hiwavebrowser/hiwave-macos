@@ -152,6 +152,7 @@ fn from_js_str_radix(src: JsStr<'_>, radix: u8) -> Option<f64> {
             let value = (acc | u128::from(sticky)) as f64;
             return Some(if scale == 0 { value } else { value * 2f64.powi(scale) });
         }
+        // Adapted from V8 `src/numbers/conversions.cc`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
         const MAXIMUM_MULTIPLIER: u32 = u32::MAX / 36;
         let (mut result, mut digits) = (0f64, src.clone().peekable());
         while digits.peek().is_some() {

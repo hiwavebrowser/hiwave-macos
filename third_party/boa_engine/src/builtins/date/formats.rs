@@ -10,6 +10,9 @@
 //! - A year of four digits, or a sign and six, may start the string, with `-MM` and `-DD` after it.
 //! - Without a zone the time is local.
 
+// Adapted from V8 14.8, `src/date/dateparser-inl.h`, `dateparser.h` and `dateparser.cc`.
+// Copyright 2011 the V8 project authors. All rights reserved. BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
+
 use super::utils::{make_date, make_day, make_time, time_clip, utc_t};
 use crate::context::HostHooks;
 

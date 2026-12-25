@@ -4039,6 +4039,7 @@ impl ComputedStyle {
     /// 16px, or of 13px for the bare generic `monospace` (the fixed-font
     /// default): Blink's `kStrictFontSizeTable` rows "proportional font
     /// default (16)" and "fixed font default (13)", Chromium 148.
+    // Adapted from Blink `core/css/font_size_functions.cc`, LGPL-2.0-or-later; see THIRD_PARTY_NOTICES.md.
     pub fn font_size_for_keyword(keyword: u8, monospace: bool) -> f32 {
         const PROPORTIONAL: [f32; 8] = [9.0, 10.0, 13.0, 16.0, 18.0, 24.0, 32.0, 48.0];
         const FIXED: [f32; 8] = [9.0, 10.0, 12.0, 13.0, 16.0, 20.0, 26.0, 39.0];
@@ -4052,6 +4053,7 @@ impl ComputedStyle {
     /// absolute is recomputed: a keyword size from the fixed-font (13px) or
     /// proportional (16px) table, anything else (em/% of a keyword) scaled
     /// by 13/16 or 16/13. `font_size` must already be resolved to px.
+    // Adapted from Blink `core/css/resolver/font_builder.cc`, LGPL-2.0-or-later; see THIRD_PARTY_NOTICES.md.
     pub fn apply_fixed_font_default(&mut self, parent: Option<&ComputedStyle>) {
         if self.font_size_absolute {
             return;
