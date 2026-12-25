@@ -1585,6 +1585,38 @@ mod tests {
     }
 
     #[test]
+    fn stop_a_new_navigation_and_close_each_end_the_document_request() {
+        type End = fn(&ContentThread);
+        let ends: [(&str, End); 3] = [
+            ("stop", |page| page.stop()),
+            ("navigate", |page| drop(page.navigate(Url::parse("data:text/html,next").unwrap()))),
+            ("close", |page| page.shutdown()),
+        ];
+        for (name, end) in ends {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                // Never answers: first the request, then the end of the connection.
+                while std::io::Read::read(&mut socket, &mut [0u8; 4096]).is_ok_and(|n| n > 0) {
+                    let _ = tell.send("asked");
+                }
+                let _ = tell.send("closed");
+            });
+            let page = page();
+            page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+            assert_eq!(told.recv_timeout(Duration::from_secs(10)), Ok("asked"), "{name}");
+            end(&page);
+            let mut last = told.recv_timeout(Duration::from_secs(5));
+            while last == Ok("asked") {
+                last = told.recv_timeout(Duration::from_secs(5));
+            }
+            assert_eq!(last, Ok("closed"), "{name}: the request goes on");
+        }
+    }
+
+    #[test]
     fn a_failed_navigation_is_reported_failed_once() {
         // #730 follow-up (e): an empty error response failed in the engine
         // (one Failed) and again in end_uncommitted_nav (a second).

@@ -815,6 +815,12 @@ impl Client {
         self
     }
 
+    /// The same client, with a request ending after `timeout` without a byte.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.config.timeout = timeout;
+        self
+    }
+
     /// The same client with this cookie jar, or with none.
     pub fn with_cookies(mut self, jar: Option<Arc<CookieJar>>) -> Self {
         self.cookies = jar;
