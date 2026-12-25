@@ -45,7 +45,7 @@ TypeError: Cannot perform Array Iterator.prototype.next on a detached or out-of-
 4 | 
 0 | 
 # ok
-==== sg-case b36cec62138eceab
+==== sg-case 67a5576f91f8aef0
 Uint8Array[1,9,3]@0/3 | proto
 Uint8Array[1,2,3]@0/3 | proto
 Uint8Array[1,0,3]@0/3 | proto
@@ -60,18 +60,17 @@ Uint8Array[1,2]@0/2 | proto
 Uint8Array[5,2]@0/2 | proto
 Float64Array[4.5,2.5]@0/16 | proto
 Uint8Array[1,2]@0/2 | proto
-Uint8Array[1,2,3]@0/3 | proto
-Uint8Array[1,2,3]@0/3 | proto
+Uint8Array[6,2,3]@0/3 | proto
 Uint8Array[1,8,3]@0/3 | proto
-Uint8Array[1,8,3]@0/3 | proto
+Uint8Array[1,5,3]@0/3 | proto
 TypeError: Cannot convert a Symbol value to a number | proto
 Uint8Array[1,2]@0/2 | 
-Uint8Array[1,2,3]@0/3 | 
-Uint8Array[1,2,3]@0/3 | 
+Uint8Array[9,2,0]@0/3 | 
+Uint8Array[1,9,3]@0/3 | 
 Uint8Array[1,2,3]@0/3 | 
 Uint8Array[1,2]@0/2 | proto
 Uint8Array[0,0,0]@0/3 | proto
-Uint8Array[1,2]@0/2 | nx nx nx proto
+Uint8Array[1,2,3]@0/3 | proto
 # ok
 ==== sg-case a036860cedcf02e2
 Uint8Array[0,0,0,0,0,0,0,0]@0/8 | Uint8Array 0 proto
