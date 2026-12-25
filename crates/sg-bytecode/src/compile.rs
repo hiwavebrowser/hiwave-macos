@@ -440,43 +440,6 @@ fn nameless_function(e: &Expression) -> bool {
     }
 }
 
-/// Whether every default and computed key in `pattern` is [`closed`].
-fn pattern_is_closed(pattern: &Pattern) -> bool {
-    let key = |name: &PropertyName| !matches!(name, PropertyName::Computed(e) if !closed(e));
-    let default = |init: &Option<Expression>| init.as_ref().is_none_or(closed);
-    match pattern {
-        Pattern::Object(o) => o.bindings().iter().all(|e| match e {
-            ObjectPatternElement::SingleName { name, default_init, .. } => key(name) && default(default_init),
-            ObjectPatternElement::Pattern { name, pattern, default_init } => key(name) && default(default_init) && pattern_is_closed(pattern),
-            ObjectPatternElement::RestProperty { .. } => true,
-            // In an assignment only, never a parameter.
-            ObjectPatternElement::AssignmentPropertyAccess { .. } | ObjectPatternElement::AssignmentRestPropertyAccess { .. } => false,
-        }),
-        Pattern::Array(a) => a.bindings().iter().all(|e| match e {
-            ArrayPatternElement::Elision | ArrayPatternElement::SingleNameRest { .. } => true,
-            ArrayPatternElement::SingleName { default_init, .. } => default(default_init),
-            ArrayPatternElement::Pattern { pattern, default_init } => default(default_init) && pattern_is_closed(pattern),
-            ArrayPatternElement::PatternRest { pattern } => pattern_is_closed(pattern),
-            ArrayPatternElement::PropertyAccess { .. } | ArrayPatternElement::PropertyAccessRest { .. } => false,
-        }),
-    }
-}
-
-/// Whether `e` reads no name and makes no function: literals, and arrays, objects and signs made of them.
-fn closed(e: &Expression) -> bool {
-    match e {
-        Expression::Literal(_) => true,
-        Expression::Parenthesized(p) => closed(p.expression()),
-        Expression::Unary(u) => matches!(u.op(), UnaryOp::Minus | UnaryOp::Plus | UnaryOp::Not | UnaryOp::Void) && closed(u.target()),
-        Expression::ArrayLiteral(a) => a.as_ref().iter().all(|e| e.as_ref().is_none_or(closed)),
-        Expression::ObjectLiteral(o) => o.properties().iter().all(|p| match p {
-            PropertyDefinition::Property(name, value) => !matches!(name, PropertyName::Computed(k) if !closed(k)) && closed(value),
-            _ => false,
-        }),
-        _ => false,
-    }
-}
-
 /// Whether a key is written as a number, which may be `5` or `[5]`: [`Flags::number_key`].
 fn is_number(key: &PropertyName) -> bool {
     matches!(key, PropertyName::Computed(Expression::Literal(l)) if matches!(l.kind(), LiteralKind::Num(_) | LiteralKind::Int(_) | LiteralKind::BigInt(_)))
