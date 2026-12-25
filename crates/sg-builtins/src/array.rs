@@ -46,8 +46,12 @@ const UNSCOPABLES: &[&str] = &[
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let proto = cx.at(intrinsic::ARRAY_PROTO);
-    let statics =
-        [built("isArray", 1, is_array::<S>), built("from", 1, from::<S>), lacking("fromAsync"), built("of", 0, of::<S>)];
+    let statics = [
+        built("isArray", 1, is_array::<S>),
+        built("from", 1, from::<S>),
+        lacking("fromAsync"),
+        built("of", 0, of::<S>),
+    ];
     let array = constructor(&cx, "Array", 1, construct::<S>, proto, &statics)?;
     cx.keep(kept::ARRAY, array);
     species(&cx, array)?;
@@ -468,7 +472,14 @@ fn find_via<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, backwards: bool
 
 /// `FindViaPredicate`: the index or the value, or neither. This and the others with a name in `_in` are the rest of a
 /// method of that name, once it is known what it goes through and how far: a typed array's method goes on here too.
-pub(crate) fn find_in<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, o: Local, length: u64, backwards: bool, index: bool) -> Out<'s> {
+pub(crate) fn find_in<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    args: &Args<'s>,
+    o: Local,
+    length: u64,
+    backwards: bool,
+    index: bool,
+) -> Out<'s> {
     let f = callback(cx, args)?;
     let found = cx.string("")?;
     for i in 0..length {
@@ -661,7 +672,12 @@ fn to_locale_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
     to_locale_string_in(cx, &args, o, length_of(cx, o)?)
 }
 
-pub(crate) fn to_locale_string_in<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, o: Local, length: u64) -> Out<'s> {
+pub(crate) fn to_locale_string_in<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    args: &Args<'s>,
+    o: Local,
+    length: u64,
+) -> Out<'s> {
     let name = cx.key("toLocaleString")?;
     joined(cx, o, length, &[u16::from(b',')], &|scope, value| {
         let method = scope.get(value, name)?;
@@ -676,7 +692,13 @@ pub(crate) fn to_locale_string_in<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Arg
 /// The text of one element that is neither `undefined` nor `null`.
 type TextOf<'f, S> = &'f dyn Fn(&Scope<'_, S>, Local) -> Result<Vec<u16>, Halt>;
 
-fn joined<'s, S: Store>(cx: &'s Scope<'_, S>, o: Local, length: u64, separator: &[u16], text_of: TextOf<'_, S>) -> Out<'s> {
+fn joined<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    o: Local,
+    length: u64,
+    separator: &[u16],
+    text_of: TextOf<'_, S>,
+) -> Out<'s> {
     // An array that is being joined already joins as nothing where it meets itself, as in V8: a list of the ones in
     // hand says so.
     let joining = cx.at(kept::JOINING);
