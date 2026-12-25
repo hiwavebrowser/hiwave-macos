@@ -36,7 +36,7 @@ fn count_up(scope: &Scope<W>, bytes: Local, count: u8) {
 fn bytes_are_zero_and_then_what_was_written() {
     let heap = moving();
     let scope = heap.scope();
-    for (length, maximum) in [(24, None), (24, Some(24)), (24, Some(1 << 40)), (INLINE, None), (INLINE + 1, None)] {
+    for (length, maximum) in [(24, None), (24, Some(24)), (24, Some(1 << 39)), (INLINE, None), (INLINE + 1, None)] {
         let made = scope.alloc_bytes(KIND, length, maximum).unwrap();
         assert_eq!(scope.kind(made), KIND);
         assert_eq!(heap.bytes_info(scope.get(made)), Some(BytesInfo { length, maximum, detached: false }));
