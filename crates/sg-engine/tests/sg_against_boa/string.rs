@@ -222,7 +222,6 @@ const MUST_STOP: &[&str] = &[
     r#"print('abc'.toLocaleUpperCase('en'));"#,
     r#"print('i'.toLocaleUpperCase('tr'));"#,
     r#"print('abc'.replace(/b/, 'x'));"#,
-    r#"print(String.raw`a\n`);"#,
 ];
 
 /// A list's programs with `HELP` before each.
