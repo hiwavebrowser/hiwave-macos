@@ -12,8 +12,7 @@ const TAKEN: &[&str] = &[
     "let t; { let t; switch (1) { case [1].some(t => t): } } print('ran');",
 ];
 
-const REFUSED: &[&str] =
-    &["let t; switch (1) { case 1: var t; } print('ran');", "let t; switch (1) { default: { var t; } } print('ran');"];
+const REFUSED: &[&str] = &["let t; switch (1) { case 1: var t; } print('ran');", "let t; switch (1) { default: { var t; } } print('ran');"];
 
 fn script(source: &str) -> bool {
     Parser::new(Source::from_bytes(source)).parse_script(&Scope::new_global(), &mut Interner::new()).is_ok()

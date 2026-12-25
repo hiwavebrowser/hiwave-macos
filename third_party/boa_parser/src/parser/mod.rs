@@ -294,7 +294,16 @@ impl<'a, R: ReadChar> Parser<'a, R> {
         allow_yield: bool,
         allow_await: bool,
     ) -> ParseResult<FormalParameterList> {
-        FormalParameters::new(allow_yield, allow_await).parse(&mut self.cursor, interner)
+        let parameters =
+            FormalParameters::new(allow_yield, allow_await).parse(&mut self.cursor, interner)?;
+        // HIWAVE PATCH (early-errors): parameters inside a script are checked with the statement they are in.
+        if contains_invalid_object_literal(&parameters) {
+            return Err(Error::lex(LexError::Syntax(
+                "invalid object literal in formal parameters".into(),
+                Position::new(1, 1),
+            )));
+        }
+        Ok(parameters)
     }
 }
 
