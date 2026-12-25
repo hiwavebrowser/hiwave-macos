@@ -1212,14 +1212,14 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                         }
                         other => panic!("{what}: {other:?}"),
                     }
-                    let deadline = Instant::now() + WAIT;
+                    let deadline = Instant::now() + EVENT_LIMIT;
                     while rk(&shown).step_load() {
                         assert!(Instant::now() < deadline, "{what}: the page did not load");
                     }
                     shown
                 };
                 let echoes = |n: usize| {
-                    let deadline = Instant::now() + WAIT;
+                    let deadline = Instant::now() + EVENT_LIMIT;
                     while seen.lock().unwrap().len() < n && Instant::now() < deadline {
                         std::thread::sleep(Duration::from_millis(10));
                     }
@@ -1228,7 +1228,7 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                 let typed = |url: String| handle(UserEvent::Navigate(url, NavInitiator::Browser));
                 // Until the page asked for last is there, and in the tab's history.
                 let arrived = |shown: &UnifiedContentWebView| {
-                    let deadline = Instant::now() + WAIT;
+                    let deadline = Instant::now() + EVENT_LIMIT;
                     loop {
                         let _ = rk(shown).take_chrome_updates();
                         if !rk(shown).step_load() && !rk(shown).page_loading() {
@@ -1303,7 +1303,7 @@ fn a_tab_a_page_opened_is_loaded_as_that_pages() {
                 // Its link opens tab b at our site.
                 rk(&shown).mouse_down_at_point(50.0, 20.0);
                 rk(&shown).click_at_point(50.0, 20.0);
-                let deadline = Instant::now() + WAIT;
+                let deadline = Instant::now() + EVENT_LIMIT;
                 let open = loop {
                     if let Some(open) = rk(&shown).take_open_requests().pop() {
                         break open;
