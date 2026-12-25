@@ -39,6 +39,7 @@ pub(crate) fn refuse<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, message: Opti
 }
 
 /// A part of a message: text, what the program wrote, or a value to be named as [`shown`] does.
+#[derive(Clone, Copy)]
 pub(crate) enum Part<'a, 's> {
     Text(&'a str),
     Units(&'a [u16]),
@@ -60,6 +61,18 @@ pub(crate) fn tell<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, parts: &[Part])
         }
     }
     refuse(cx, kind, Some(&text))
+}
+
+/// Throws the `TypeError` for `method`, which `object` has under `key` where a function is wanted.
+pub(crate) fn wrong_method<S: Store>(cx: &Scope<'_, S>, method: Local, key: Key, object: Local) -> Halt {
+    match key_text(cx, key) {
+        Ok(key) => {
+            let returned = Part::Text("' returned for property '");
+            let parts = [Part::Text("'"), Part::Value(method), returned, Part::Units(&key), Part::Text("' of object '"), Part::Value(object)];
+            tell(cx, ErrorKind::Type, &[&parts[..], &[Part::Text("' is not a function")]].concat())
+        }
+        Err(halt) => halt,
+    }
 }
 
 /// Throws a `TypeError` that names `value` between `before` and `after`.

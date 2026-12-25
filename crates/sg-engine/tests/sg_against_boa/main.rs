@@ -20,6 +20,7 @@ mod functions;
 mod generated;
 mod global;
 mod iteration;
+mod iterator;
 mod json;
 mod limits;
 mod map;

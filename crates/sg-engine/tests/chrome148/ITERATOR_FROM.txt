@@ -1,0 +1,108 @@
+==== sg-case 3a9ae832a2a5dbe4
+TypeError: Iterator.from called on non-object | 
+TypeError: Iterator.from called on non-object | 
+TypeError: Iterator.from called on non-object | 
+TypeError: Iterator.from called on non-object | 
+[[object String Iterator],function,true] | 
+[[object String Iterator],function,true] | 
+[[object String Iterator],function,true] | 
+TypeError: Iterator.from called on non-object | 
+TypeError: undefined is not a function | 
+[[object Array Iterator],function,true] | 
+[[object Array Iterator],function,true] | 
+TypeError: undefined is not a function | 
+TypeError: Iterator.from called on non-object | 
+[a,😀] | 
+[1,2] | 
+false | 
+TypeError: '5' returned for property 'Symbol(Symbol.iterator)' of object '#<Object>' is not a function | 
+TypeError: 's' returned for property 'Symbol(Symbol.iterator)' of object '#<Object>' is not a function | 
+TypeError: '#<Object>' returned for property 'Symbol(Symbol.iterator)' of object '#<Object>' is not a function | 
+TypeError: '[object Array]' returned for property 'Symbol(Symbol.iterator)' of object '#<Object>' is not a function | 
+TypeError: 'Symbol(z)' returned for property 'Symbol(Symbol.iterator)' of object '#<Object>' is not a function | 
+done=undefined,true | 
+done=undefined,true | 
+TypeError: #<Object> is not iterable | 
+TypeError: #<Object> is not iterable | 
+TypeError: #<Object> is not iterable | 
+TypeError: #<Object> is not iterable | 
+threw call | 
+TypeError: number 5 is not a function | 0
+done=undefined,true | 
+threw get | 
+threw get next | 
+TypeError: '5' returned for property 'Symbol(Symbol.iterator)' of object '#<Foo>' is not a function | 
+value,done=1,false | string string
+value,done=1,false | object object
+TypeError: q is not iterable | string
+TypeError: undefined is not a function | object
+# ok
+==== sg-case e5aa0f9043fe993f
+[true,true,false] | a.next b.next
+true | 
+[true] | 
+true | 
+[false,false] | 
+false | 
+done,value=1,false | b.next b() value done
+done=undefined,true | b.return b.return() rdone
+done,value=2,false | b() value done
+done,value=undefined,true | b() value done
+undefined | d.next
+5 | d()
+6 | d.return d.return()
+5 | d()
+undefined | d.next
+threw nx | d()
+threw rt | d.return d.return()
+threw nx | d()
+undefined | d.next
+undefined | d()
+undefined | d.return d.return()
+undefined | d()
+undefined | d.next
+TypeError: number 5 is not a function | 
+TypeError: '5' returned for property 'return' of object '#<Object>' is not a function | d.return
+TypeError: number 5 is not a function | 
+undefined | d.next
+TypeError: object null is not a function | 
+value,done=undefined,true | d.return
+TypeError: object null is not a function | 
+undefined | d.next
+TypeError: undefined is not a function | 
+value,done=undefined,true | d.return
+TypeError: undefined is not a function | 
+undefined | d.next
+TypeError: string "s" is not a function | 
+TypeError: 's' returned for property 'return' of object '#<Object>' is not a function | d.return
+TypeError: string "s" is not a function | 
+undefined | d.next
+TypeError: object is not a function | 
+TypeError: '#<Object>' returned for property 'return' of object '#<Object>' is not a function | d.return
+TypeError: object is not a function | 
+undefined | d.next
+done,value=1,false | d() value done
+value,done=undefined,true | 
+done,value=undefined,true | d() value done
+TypeError: Method %WrapForValidIteratorPrototype%.next called on incompatible receiver undefined | 
+TypeError: Method %WrapForValidIteratorPrototype%.return called on incompatible receiver undefined | 
+TypeError: Method %WrapForValidIteratorPrototype%.next called on incompatible receiver null | 
+TypeError: Method %WrapForValidIteratorPrototype%.return called on incompatible receiver null | 
+TypeError: Method %WrapForValidIteratorPrototype%.next called on incompatible receiver 5 | 
+TypeError: Method %WrapForValidIteratorPrototype%.return called on incompatible receiver 5 | 
+TypeError: Method %WrapForValidIteratorPrototype%.next called on incompatible receiver s | 
+TypeError: Method %WrapForValidIteratorPrototype%.return called on incompatible receiver s | 
+TypeError: Method %WrapForValidIteratorPrototype%.next called on incompatible receiver #<Object> | 
+TypeError: Method %WrapForValidIteratorPrototype%.return called on incompatible receiver #<Object> | 
+TypeError: Method %WrapForValidIteratorPrototype%.next called on incompatible receiver [object Object] | 
+TypeError: Method %WrapForValidIteratorPrototype%.return called on incompatible receiver [object Object] | 
+TypeError: Method %WrapForValidIteratorPrototype%.next called on incompatible receiver [object Object] | 
+TypeError: Method %WrapForValidIteratorPrototype%.return called on incompatible receiver [object Object] | 
+TypeError: Method %WrapForValidIteratorPrototype%.next called on incompatible receiver [object Array Iterator] | 
+TypeError: Method %WrapForValidIteratorPrototype%.return called on incompatible receiver [object Array Iterator] | 
+TypeError: Method %WrapForValidIteratorPrototype%.next called on incompatible receiver [object Iterator Helper] | 
+TypeError: Method %WrapForValidIteratorPrototype%.return called on incompatible receiver [object Iterator Helper] | 
+[2,4,6] | e.next e() done value e() done value e() done value e() done
+1 | f.next f() done value f.return f.return()
+done,value=1,true | 
+# ok
