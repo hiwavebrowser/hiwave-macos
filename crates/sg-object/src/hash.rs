@@ -26,9 +26,14 @@ impl Seed {
         fold(state ^ word, SECOND ^ self.0)
     }
 
+    /// Without this last step neighbouring words fall into few buckets with some seeds.
+    const fn finish(state: u64) -> u32 {
+        (fold(state, FIRST) >> 32) as u32
+    }
+
     /// The hash of a value that is told by one word.
     pub const fn word(self, word: u64) -> u32 {
-        (self.mix(self.0, word) >> 32) as u32
+        Seed::finish(self.mix(self.0, word))
     }
 
     /// The hash of a text: the same for the same units, whatever holds them. Never 0, so that 0 can say it has not
@@ -38,7 +43,7 @@ impl Seed {
         let state = units.chunks(4).fold(start, |state, four| {
             self.mix(state, four.iter().rev().fold(0, |word, &unit| word << 16 | u64::from(unit)))
         });
-        ((state >> 32) as u32).max(1)
+        Seed::finish(state).max(1)
     }
 }
 
@@ -69,13 +74,13 @@ mod tests {
     /// Numbers that follow each other, which programs use most, spread over the buckets as chance would have it.
     #[test]
     fn neighbours_fall_into_different_buckets() {
-        for seed in 0..20 {
+        for seed in 0..100 {
             let seed = Seed::new(seed);
             let used = |hash: &dyn Fn(u64) -> u32| (0..4096).map(|n| hash(n) & 0x1FFF).collect::<HashSet<_>>().len();
             // 4,096 keys in 8,192 buckets by chance: 3,223 of them used, give or take 25.
             let words = used(&|n| seed.word(n));
             let texts = used(&|n| seed.units(&n.to_string().encode_utf16().collect::<Vec<_>>()));
-            assert!((3000..3450).contains(&words) && (3000..3450).contains(&texts), "{words} {texts}");
+            assert!((3100..3350).contains(&words) && (3100..3350).contains(&texts), "{words} {texts}");
         }
     }
 }
