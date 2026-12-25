@@ -3,7 +3,7 @@
 //! The parser's scope analysis says which bindings an inner function captures. Those live in heap environments, one
 //! per scope that has any; every other binding is a register. Anything not built yet is `Unsupported`, never wrong code.
 use crate::asm::{AsmError, Assembler, Label};
-use crate::func::{Flags, Function};
+use crate::func::{Flags, Function, MAX_BIGINT_LIMBS};
 use crate::op::{Imm, Op};
 use crate::NEAR;
 use boa_ast::declaration::{Binding, LexicalDeclaration, Variable};
@@ -2084,7 +2084,13 @@ impl<'a> Body<'a, '_> {
             LiteralKind::Bool(b) => Op::LoadImm { d, v: if *b { Imm::True } else { Imm::False } },
             LiteralKind::Null => Op::LoadImm { d, v: Imm::Null },
             LiteralKind::Undefined => Op::LoadImm { d, v: Imm::Undefined },
-            LiteralKind::BigInt(_) => return unsupported("bigint"),
+            LiteralKind::BigInt(n) => {
+                let limbs: Rc<[u64]> = n.iter_u64_digits().collect();
+                if limbs.len() > MAX_BIGINT_LIMBS {
+                    return unsupported("a bigint literal longer than a bigint can be");
+                }
+                Op::LoadConst { d, k: self.asm.bigint(limbs)? }
+            }
         };
         self.asm.emit(op);
         Ok(())

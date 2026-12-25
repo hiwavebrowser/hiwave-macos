@@ -6,10 +6,11 @@
 //!   1: Return r4
 //! k0: "text"
 //! k1: 1.5
-//! t0: k0/k0 -/k2
+//! k2: ffn
+//! t0: k0/k0 -/k1
 //! handler 0..1 -> 1 r4
 //! ```
-//! Jumps are written as the instruction they reach (`@12`). Nested functions are named by index and not written.
+//! `k2` is the BigInt 255: its digits are hexadecimal. Jumps are written as the instruction they reach (`@12`). Nested functions are named by index and not written.
 //! A tagged template (`t0`) is its parts: the constant of the string, or `-`, and that of how it was written.
 use crate::func::{Const, Function, Handler, Part};
 use crate::op::{Imm, Op, Operand};
@@ -54,6 +55,14 @@ pub(crate) fn write(f: &Function, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match k {
             Const::Double(d) if d.is_nan() => writeln!(out, "k{i}: NaN")?,
             Const::Double(d) => writeln!(out, "k{i}: {d:?}")?,
+            Const::BigInt(limbs) => {
+                let (last, rest) = limbs.split_last().unwrap_or((&0, &[]));
+                write!(out, "k{i}: {last:x}")?;
+                for limb in rest.iter().rev() {
+                    write!(out, "{limb:016x}")?;
+                }
+                out.write_str("n\n")?;
+            }
             Const::Str(s) => {
                 write!(out, "k{i}: \"")?;
                 for &u in s.iter() {
@@ -142,7 +151,10 @@ fn parse_line(f: &mut Function, line: &str) -> Option<()> {
         }
         f.consts.push(match rest.strip_prefix('"') {
             Some(s) => Const::Str(parse_string(s.strip_suffix('"')?)?.into()),
-            None => Const::Double(rest.parse().ok()?),
+            None => match rest.strip_suffix('n') {
+                Some(digits) => Const::BigInt(parse_limbs(digits)?.into()),
+                None => Const::Double(rest.parse().ok()?),
+            },
         });
         return Some(());
     }
@@ -197,6 +209,20 @@ fn parse_operand(role: &str, s: &str, pc: usize) -> Option<Operand> {
         "Rel" => Operand::Rel(i16::try_from(num::<i64>(s, "@")? - pc as i64 - 1).ok()?),
         _ => return None,
     })
+}
+
+fn parse_limbs(digits: &str) -> Option<Vec<u64>> {
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut limbs = Vec::new();
+    for limb in digits.as_bytes().rchunks(16) {
+        limbs.push(u64::from_str_radix(std::str::from_utf8(limb).ok()?, 16).ok()?);
+    }
+    while limbs.last() == Some(&0) {
+        limbs.pop();
+    }
+    Some(limbs)
 }
 
 fn parse_string(mut s: &str) -> Option<Vec<u16>> {

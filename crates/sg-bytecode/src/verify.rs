@@ -12,7 +12,7 @@
 //! Not checked, because only the running program knows: how many environments are open (`Depth`), how many slots
 //! one has (`Slot`), and whether the register an instruction takes as an environment holds one (`LoadEnv`,
 //! `StoreEnv`, `Closure`, `NewEnv`, `CopyEnv`). Whatever runs the code checks those each time, in every tier.
-use crate::func::{Const, Function, Handler};
+use crate::func::{Const, Function, Handler, MAX_BIGINT_LIMBS};
 use crate::op::{Op, Operand};
 use crate::NEAR;
 use std::cmp::Reverse;
@@ -69,6 +69,7 @@ fn verify_one(f: &Function) -> Result<(), VerifyError> {
     shape(usize::from(f.near) <= NEAR && usize::from(f.params) + 2 + usize::from(f.flags.arguments) + usize::from(f.flags.new_target) <= usize::from(f.near))?;
     shape(f.flags.arguments || !f.flags.mapped)?;
     shape(!f.flags.rest || f.params > 0 && !f.flags.mapped)?;
+    shape(f.consts.iter().all(|k| !matches!(k, Const::BigInt(limbs) if limbs.last() == Some(&0) || limbs.len() > MAX_BIGINT_LIMBS)))?;
     shape(!f.code.is_empty() && u32::try_from(f.code.len()).is_ok())?;
     for (pc, &op) in f.code.iter().enumerate() {
         check(f, pc, op).map_err(|fault| VerifyError { at: pc, fault })?;

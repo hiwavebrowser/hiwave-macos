@@ -17,6 +17,8 @@ const SUM: &str = r#"function sum params 1 length 1 near 6 far 1 feedback 3 stri
 k0: "a\u0022\u005c\ud800z"
 k1: -0.0
 k2: NaN
+k3: 1000000000000000fn
+k4: 0n
 handler 0..6 -> 9 r5
 "#;
 
@@ -30,6 +32,7 @@ fn the_text_form_reads_back_as_written() {
     assert_eq!(s[..], [0x61, 0x22, 0x5C, 0xD800, 0x7A]);
     let Const::Double(zero) = f.consts[1] else { panic!("a double") };
     assert!(zero == 0.0 && zero.is_sign_negative());
+    assert_eq!(f.consts[3..], [Const::BigInt([15, 1].into()), Const::BigInt([].into())]);
 }
 
 #[test]
@@ -60,7 +63,7 @@ fn every_instruction_reads_back_as_written() {
 fn text_that_is_not_an_instruction_is_refused_with_its_line() {
     let bad = ["0: Nope r1", "0: Move r1", "0: Move r1, r2, r3", "0: Move r1, k2", "0: Move r256, r1", "1: Move r1, r2", "k1: 2.0", "junk"];
     // A code unit is four hex digits: a sign is not one.
-    for bad in bad.into_iter().chain(["k0: \"\\u+fff\"", "k0: \"\\u12\""]) {
+    for bad in bad.into_iter().chain(["k0: \"\\u+fff\"", "k0: \"\\u12\"", "k0: n", "k0: +fn"]) {
         assert_eq!(assemble(&format!("function f\n{bad}\n")).map_err(|e| e.line), Err(2), "{bad}");
     }
 }
@@ -103,14 +106,18 @@ fn the_verifier_names_the_fault_and_where_it_is() {
     assert_eq!(fault(6, "5: Loop @7"), Some((5, Fault::Jump)));
     assert_eq!(fault(6, "5: JumpTrue r3, @1"), Some((5, Fault::Jump)), "a conditional jump back is not charged");
     assert_eq!(fault(11, "10: Move r3, r3"), Some((10, Fault::FallsOff)));
-    assert_eq!(fault(7, "6: LoadConst r5, k3"), Some((6, Fault::Constant)));
+    assert_eq!(fault(7, "6: LoadConst r5, k5"), Some((6, Fault::Constant)));
     assert_eq!(fault(10, "9: CheckHole r5, k1"), Some((9, Fault::Name)));
+    assert_eq!(fault(10, "9: CheckHole r5, k3"), Some((9, Fault::Name)));
+    let mut longer = assemble(SUM).expect("parses");
+    longer.consts[3] = Const::BigInt([1, 0].into());
+    assert_eq!(verify(&longer).map_err(|e| (e.at, e.fault)), Err((0, Fault::Shape)), "a zero at the end");
     assert_eq!(fault(4, "3: Add r3, r3, r4, fb3"), Some((3, Fault::Feedback)));
     assert_eq!(fault(4, "3: Closure r3, f0, r1"), Some((3, Fault::Function)));
     assert_eq!(fault(4, "3: Call r3, r3, 1, fb0"), None);
     assert_eq!(fault(4, "3: Call r3, r3, 2, fb0"), Some((3, Fault::Register)), "the window ends past the frame");
     for bad in ["handler 2..2 -> 9 r5", "handler 0..12 -> 9 r5", "handler 0..6 -> 11 r5", "handler 0..6 -> 3 r5", "handler 3..6 -> 2 r5", "handler 0..6 -> 9 r6"] {
-        assert_eq!(fault(15, bad), Some((0, Fault::Handler)), "{bad}");
+        assert_eq!(fault(17, bad), Some((0, Fault::Handler)), "{bad}");
     }
     for bad in ["function f params 5 near 6", "function f params 1 near 257", "function f params 254 near 255"] {
         assert_eq!(fault(0, bad), Some((0, Fault::Shape)), "{bad}");
@@ -133,7 +140,7 @@ fn the_verifier_names_the_fault_and_where_it_is() {
 
 /// `SUM` with these handlers in place of its own.
 fn nesting(handlers: &[&str]) -> Option<(usize, Fault)> {
-    let mut lines: Vec<String> = SUM.lines().take(15).map(str::to_owned).collect();
+    let mut lines: Vec<String> = SUM.lines().take(17).map(str::to_owned).collect();
     lines.extend(handlers.iter().map(|h| format!("handler {h} -> 9 r5")));
     verify(&assemble(&lines.join("\n")).expect("parses")).err().map(|e| (e.at, e.fault))
 }

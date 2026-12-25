@@ -1,0 +1,8 @@
+==== sg-case a84103bfcc60921f
+TypeError: Do not know how to serialize a BigInt
+TypeError: Do not know how to serialize a BigInt
+TypeError: Do not know how to serialize a BigInt
+'{"a":"1n"}' '["x"]' '{"2":"b"}' '[1]' 5
+'"object1"' '{"a":"object1a","b":"object2b"}' '["object30"]'
+'"bigint"'
+# ok

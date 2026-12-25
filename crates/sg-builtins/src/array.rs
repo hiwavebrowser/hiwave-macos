@@ -223,8 +223,8 @@ fn callback<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>) -> Result<Local<'s
 }
 
 /// `SameValueZero`.
-fn same_value_zero<S: Store>(cx: &Scope<'_, S>, a: Local, b: Local) -> bool {
-    cx.strict_equal(a, b) || (!cx.strict_equal(a, a) && !cx.strict_equal(b, b))
+fn same_value_zero<S: Store>(cx: &Scope<'_, S>, a: Local, b: Local) -> Result<bool, Halt> {
+    Ok(cx.strict_equal(a, b)? || (!cx.strict_equal(a, a)? && !cx.strict_equal(b, b)?))
 }
 
 // ---- Array ----
@@ -592,7 +592,7 @@ fn includes<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         let scope = cx.child();
         scope.charge(1)?;
         let value = get_at(&scope, o, k)?;
-        if same_value_zero(&scope, value, args.get(0)) {
+        if same_value_zero(&scope, value, args.get(0))? {
             return Ok(cx.boolean(true));
         }
     }
@@ -611,7 +611,7 @@ fn index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         scope.charge(1)?;
         if has_at(&scope, o, k)? {
             let value = get_at(&scope, o, k)?;
-            if scope.strict_equal(value, args.get(0)) {
+            if scope.strict_equal(value, args.get(0))? {
                 return Ok(cx.number(k as f64));
             }
         }
@@ -636,7 +636,7 @@ fn last_index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
         scope.charge(1)?;
         if has_at(&scope, o, k)? {
             let value = get_at(&scope, o, k)?;
-            if scope.strict_equal(value, args.get(0)) {
+            if scope.strict_equal(value, args.get(0))? {
                 return Ok(cx.number(k as f64));
             }
         }
