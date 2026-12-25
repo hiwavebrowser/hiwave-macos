@@ -1,0 +1,61 @@
+==== sg-case 1dbe66bb581862cb
+length number 3 false false true
+name string SuppressedError false false true
+prototype object  false false false
+constructor SuppressedError/3 new true false true
+name string SuppressedError true false true
+message string  true false true
+length number 0 false false true
+name string DisposableStack false false true
+prototype object  false false false
+constructor DisposableStack/0 new true false true
+use use/1 true false true
+dispose dispose/0 true false true
+adopt adopt/2 true false true
+defer defer/1 true false true
+move move/0 true false true
+disposed get get disposed/0 set undefined undefined undefined false true
+Symbol(Symbol.dispose) dispose/0 true false true
+Symbol(Symbol.toStringTag) string DisposableStack false false true
+# ok
+==== sg-case bb4994dc5b694d7b
+true true true true
+true false function function
+true true false true
+true true false true
+# ok
+==== sg-case 4ec2935362b30867
+true [object DisposableStack] true {} true true
+false x
+ok undefined | still
+true
+TypeError: Cannot set property disposed of #<DisposableStack> which has only a getter | 
+TypeError
+# ok
+==== sg-case 4b31d7d3394b9124
+TypeError: Method Map.prototype.get called on incompatible receiver #<DisposableStack> | 
+TypeError: Method Map.prototype.get called on incompatible receiver #<DisposableStack> | 
+TypeError: Method Map.prototype.get called on incompatible receiver #<Object> | 
+TypeError: Method Map.prototype.get called on incompatible receiver #<Object> | 
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object] | 
+ok null | 
+[object Object]
+# ok
+==== sg-case 1fd60488e98c4fd7
+true own [object DisposableStack]
+ok undefined | d
+false true 
+ok undefined | d
+ok undefined | mine
+# ok
+==== sg-case 9b6e8d7272c70c58
+ok own | prototype
+ok own | prototype
+ok true | prototype
+ok own | prototype
+ok own | prototype
+ok own | prototype
+ok true | prototype
+ok own | prototype
+threw no | 
+# ok
