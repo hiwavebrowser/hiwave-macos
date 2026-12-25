@@ -1,8 +1,7 @@
 # Adding a part of the library
 
 A part of the library has one file in `src/`, named after it. These parts are not built yet and have their files
-already: `bigint`, `date`, `global` (the functions of the global object), `json`, `number`, `promise`,
-`reflect`, `regexp`, `string`. Each has an `install` that marks the standard names that are missing, so that
+already: `bigint`, `promise`, `regexp`. Each has an `install` that marks the standard names that are missing, so that
 a program which reads one stops instead of being told the name does not exist.
 
 ## What a part touches

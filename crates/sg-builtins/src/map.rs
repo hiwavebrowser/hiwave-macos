@@ -70,6 +70,7 @@ pub(crate) fn finish<S: Store>(cx: &Scope<'_, S>, of: &Collection, iterator: &st
     cx.define(iterators, Key::TO_STRING_TAG, cx.string(&format!("{} Iterator", of.name))?, Attrs::CONFIGURABLE)
 }
 
+/// `get [Symbol.species]` of a constructor: `this`.
 pub(crate) fn species<S: Store>(cx: &Scope<'_, S>, constructor: Local) -> Result<(), Halt> {
     fn itself<'s, S: Store>(_: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         Ok(args.this())
