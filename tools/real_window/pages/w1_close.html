@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>W1 close</title>
+<style>html, body { margin: 0; height: 100%; } #fill { position: fixed; inset: 0; }</style>
+<div id="fill"></div>
+<script>
+  // WINDOW-CLOSE (w1_window_close): ?role=opener (green) opens a sign-in-like pop-up on a click;
+  // the pop-up (blue) goes on to a second page, as a sign-in does, then closes itself. ?role=typed
+  // (red) goes on to a second page and tries to close itself, which Chrome 148 refuses.
+  var q = new URLSearchParams(location.search), role = q.get('role') || 'opener', step = q.get('step') || '1';
+  document.getElementById('fill').style.background = { opener: '#00ff00', popup: '#0000ff', typed: '#ff0000' }[role];
+  function beacon(name) { fetch('/beacon?w1c-' + name).catch(function () {}); }
+  beacon(role + '-' + step + '-load');
+  function next() { location.href = '/w1_close.html?role=' + role + '&step=2'; }
+  function closeSoon() {
+    setTimeout(function () {
+      window.close();
+      beacon(role + '-closed-' + window.closed);
+      setTimeout(function () { beacon(role + '-later-' + window.closed); }, 1500);
+    }, 600);
+  }
+  if (role === 'opener') {
+    document.addEventListener('click', function () { window.open('/w1_close.html?role=popup'); });
+  } else if (step === '1') {
+    setTimeout(next, 400);
+  } else {
+    closeSoon();
+  }
+</script>
