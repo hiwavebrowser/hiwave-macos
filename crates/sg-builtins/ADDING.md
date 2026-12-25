@@ -54,7 +54,9 @@ starts by asking for its file, its `mod` and `install` lines and its registers.
 
 - **Going through an iterable**: `iterator::Iteration`. `open` it, call `step` with a scope of its own for each turn
   until that gives `None`, and give an error that came from anything but the iterator itself (a callback, an entry of
-  the wrong kind) to `close`, which returns what to throw. `Object.fromEntries` is the example. The messages are the
+  the wrong kind) to `close`, which returns what to throw. `Object.fromEntries` closes after a step that failed as well,
+  and is alone in that: `Object.groupBy`, `Array.from`, `AggregateError`, `Map`, `Set`, `WeakSet`, `Map.groupBy`,
+  `Math.sumPrecise` and the typed arrays do not in Chrome 148. The messages are the
   ones Chrome's library gives; the language's own (`for`-`of`, spread) are worded differently and are the
   interpreter's.
 - **A message that names a value**: `message::complain(cx, before, value, after)`. It finds the text Chrome shows for

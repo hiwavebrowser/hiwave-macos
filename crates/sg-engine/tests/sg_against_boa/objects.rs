@@ -126,6 +126,8 @@ const OBJECT_FROM_ENTRIES: &[&str] = &[
     "Object.defineProperty(Object.prototype, 'sk', {set(v) { print('never'); }, configurable: true}); t(() => Object.fromEntries([['sk', 1]]).sk); var o = Object.fromEntries(Object.entries({b: 1, a: 2, 2: 'x', 1: 'y'}).map(e => [e[0] + e[0], e[1]])); t(() => o); var big = []; for (var i = 0; i < 300; i++) big.push(['k' + i % 200, i]); o = Object.fromEntries(big); print(Object.keys(o).length, o.k0, o.k199, Object.keys(o)[5]);",
     // How a method that belongs to an iterator names what it was called on.
     "var n = Object.getPrototypeOf([].keys()).next; t(() => n.call({})); t(() => n.call()); t(() => n.call(5)); t(() => n.call('s')); t(() => n.call([])); t(() => n.call(Symbol('x'))); t(() => n.call(new Error('m'))); t(() => n.call(Object.create([].keys(), {constructor: {value: Object}}))); t(() => n.call(Object.keys)); t(() => n.call(Math)); t(() => n.call(Object('w')));",
+    // It closes an iterator that failed by itself, too.
+    "var c = (name, it) => { it.return = function () { print('closed', name, this === it); return {}; }; t(() => Object.fromEntries({[Symbol.iterator]() { return it; }})); }; c('no next', {}); c('next 5', {next: 5}); c('next getter', {get next() { throw 'getter'; }}); c('next throws', {next() { throw 'n'; }}); c('result 5', {next() { return 5; }}); c('done throws', {next() { return {get done() { throw 'd'; }}; }}); c('value throws', {next() { return {get value() { throw 'v'; }}; }}); c('done', {next() { return {done: true, get value() { throw 'v'; }}; }}); var bad = {next() { throw 'n'; }, get return() { print('asked'); throw 'r'; }}; t(() => Object.fromEntries({[Symbol.iterator]() { return bad; }}));",
 ];
 
 #[test]

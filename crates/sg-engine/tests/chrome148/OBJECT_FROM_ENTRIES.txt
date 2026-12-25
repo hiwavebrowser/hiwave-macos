@@ -85,3 +85,21 @@ TypeError: Method Array Iterator.prototype.next called on incompatible receiver 
 TypeError: Method Array Iterator.prototype.next called on incompatible receiver #<Object>
 TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object String]
 # ok
+==== sg-case 442ff85362a48ff7
+closed no next true
+TypeError: undefined is not a function
+closed next 5 true
+TypeError: number 5 is not a function
+thrown 'getter'
+closed next throws true
+thrown 'n'
+closed result 5 true
+TypeError: Iterator result 5 is not an object
+closed done throws true
+thrown 'd'
+closed value throws true
+thrown 'v'
+{}
+asked
+thrown 'n'
+# ok

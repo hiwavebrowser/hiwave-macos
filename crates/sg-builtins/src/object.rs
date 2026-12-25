@@ -263,7 +263,8 @@ fn entries<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     enumerable_own(cx, args.get(0), Listed::Entries)
 }
 
-/// `Object.fromEntries`.
+/// `Object.fromEntries`. V8 closes the iterator here whatever goes wrong, also when it is the iterator that failed;
+/// its other functions leave an iterator that failed alone.
 fn from_entries<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     if cx.is_nullish(args.get(0)) {
         return Err(cx.type_error("undefined is not iterable"));
@@ -272,16 +273,18 @@ fn from_entries<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = cx.object()?;
     loop {
         let each = cx.child();
-        let Some(entry) = entries.step(&each)? else { return Ok(object) };
-        let add = || {
+        let add = || -> Result<bool, Halt> {
+            let Some(entry) = entries.step(&each)? else { return Ok(false) };
             if !each.is_object(entry) {
                 return Err(complain(&each, "Iterator value ", entry, " is not an entry object"));
             }
             let (name, value) = (each.get(entry, Key::Index(0))?, each.get(entry, Key::Index(1))?);
-            each.create(object, each.to_key(name)?, value).map(drop)
+            each.create(object, each.to_key(name)?, value)
         };
-        if let Err(halt) = add() {
-            return Err(entries.close(&each, halt));
+        match add() {
+            Ok(true) => {}
+            Ok(false) => return Ok(object),
+            Err(halt) => return Err(entries.close(&each, halt)),
         }
     }
 }
