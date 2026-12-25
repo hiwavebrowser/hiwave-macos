@@ -1,8 +1,10 @@
 //! `Math`.
 //!
 //! Each function does to its number what the fork's does, with the same calls into the platform's mathematics, so
-//! the two give the same digits where the language only asks for an approximation.
-use crate::{absent, global, Out};
+//! the two give the same digits where the language only asks for an approximation. `sin` and `cos` are the
+//! exception: V8 takes them from glibc, and they are computed by glibc's steps in [`crate::glibc`], so their results
+//! have Chrome's bits on every platform.
+use crate::{absent, glibc, global, Out};
 use sg_vm::{Args, Attrs, Halt, Key, NativeFn, Scope, Store};
 use std::f64::consts;
 
@@ -114,7 +116,7 @@ unary! {
     atanh: f64::atanh;
     cbrt: f64::cbrt;
     ceil: f64::ceil;
-    cos: f64::cos;
+    cos: glibc::cos;
     cosh: f64::cosh;
     exp: f64::exp;
     expm1: f64::exp_m1;
@@ -128,7 +130,7 @@ unary! {
     // A half goes up, also below zero, where `f64::round` goes away from zero.
     round: |n| if n.fract() == -0.5 { n.ceil() } else { n.round() };
     sign: |n| if n == 0.0 { n } else { n.signum() };
-    sin: f64::sin;
+    sin: glibc::sin;
     sinh: f64::sinh;
     sqrt: f64::sqrt;
     tan: f64::tan;
