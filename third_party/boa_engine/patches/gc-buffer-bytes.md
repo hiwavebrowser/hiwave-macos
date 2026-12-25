@@ -29,8 +29,8 @@ the larger of 8 x `boxes` (64 to 512 MiB) and half of `buffers` (`buffer_limit` 
 collection walks every live object, so its time follows the boxes. Measured on aftermath (release, CPU
 time of the thread) with buffers in the shared threshold, 100 `getImageData` calls of 1920x1080 (830 MB)
 in recorded pages: 1.5 ms a collection on an empty page (3 MB of boxes), 9 ms on wikipedia (8 MB), 25 to
-57 ms on six others (28 to 63 MB), 5 to 25 collections; a higher floor for the shared threshold changed
-nothing on the large pages, whose threshold compiled code and boxes set. So a large heap
+57 ms on five others (28 to 63 MB), 5 to 25 collections; a higher floor for the shared threshold (128,
+256 MiB) helped the two small heaps and hardly the large ones, whose threshold boxes and compiled code set. So a large heap
 lets more dropped bytes wait, and a small one, where a collection is cheap, does not. Kept
 buffers do not raise what object garbage may pile up.
 
