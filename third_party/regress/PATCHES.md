@@ -94,8 +94,13 @@ All of these are pinned by `crates/rustkit-js/tests/regex_chrome148.rs`: express
 - **`regex-escapes`** (`src/parse.rs`): `\u{...}` is an escape only with `u` or `v`, `\u` takes four digits and no sign,
   and a `\u` after an escaped lead surrogate need not be its trail. Look-ahead is a clone of the input, so
   `boa_parser` passes an iterator that clones cheaply.
-- **`regex-names`** (`src/parse.rs`): a group name may hold characters beyond U+FFFF without `u`.
+- **`regex-names`** (`src/parse.rs`, `src/emit.rs`): a group name may hold characters beyond U+FFFF without `u`, and
+  the names stand by the groups' numbers; upstream listed them as they are emitted, which in a lookbehind is last to
+  first.
+- **`regex-back-references`** (`src/parse.rs`): a reference inside its own group matches the empty string, also after the
+  match went back into the group.
 - **`regex-duplicate-names`** (`Node::BackRefAny`, `Insn::BackRefAny`): `\k<name>` with several groups of that name
-  refers to the one that took part; upstream tried each, and one that took no part always matches.
+  refers to the one that took part; upstream tried each, and one that took no part always matches. Two groups may share
+  a name only in different alternatives of one parenthesis; upstream compared the nesting depth alone.
 - **`regex-surrogates`** (`src/indexing.rs`): with `u`, a back reference does not end inside a surrogate pair.
 - **`regex-syntax`** (`src/parse.rs`): `\b` and `\B` take no quantifier, and `{n,m}` counts to 2^31 - 1.
