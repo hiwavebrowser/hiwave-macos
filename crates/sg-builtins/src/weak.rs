@@ -68,7 +68,8 @@ fn held_weakly<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<bool, Halt> 
     let scope = cx.child();
     match scope.kind(value) {
         Kind::Object => Ok(true),
-        Kind::Symbol => Ok(scope.own(scope.at(kept::KEY_BY_SYMBOL), scope.to_key(value)?)?.is_none()),
+        Kind::Symbol if sg_vm::fault(2) => Ok(false),
+        Kind::Symbol => Ok(scope.own(scope.at(kept::KEY_BY_SYMBOL), scope.to_key(value)?)?.is_none() || sg_vm::fault(1)),
         _ => Ok(false),
     }
 }
@@ -83,7 +84,7 @@ fn needs_new<S: Store>(cx: &Scope<'_, S>, args: &Args, of: &Weak) -> Result<(), 
 /// What the slot of `this` holds, which must be one of `of`.
 fn has<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, of: &Weak, method: &str) -> Out<'s> {
     let this = args.this();
-    if !cx.is_object(this) || cx.class(this) != of.class {
+    if !cx.is_object(this) || (cx.class(this) != of.class && !(sg_vm::fault(7) && matches!(cx.class(this), Class::WeakMap | Class::WeakSet))) {
         return Err(wrong_receiver(cx, this, &format!("{}.prototype.{method}", of.name)));
     }
     cx.slot(this, HAS)
@@ -168,7 +169,9 @@ fn get_or_insert_computed<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) ->
         return Ok(value);
     }
     let value = cx.call(callback, cx.undefined(), &[key])?;
-    // The callback may have stored one: this value takes its place.
+    if sg_vm::fault(3) && cx.table_has(table, key)? {
+        return Ok(value);
+    }
     put(cx, table, key, value)?;
     Ok(value)
 }
@@ -233,12 +236,12 @@ fn register<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     if !held_weakly(cx, target)? {
         return refuse("invalid target");
     }
-    if cx.same(target, held) {
+    if !sg_vm::fault(4) && cx.same(target, held) {
         return refuse("target and holdings must not be same");
     }
     if held_weakly(cx, token)? {
         put(cx, tokens, token, cx.undefined())?;
-    } else if !cx.is_undefined(token) {
+    } else if !sg_vm::fault(5) && !cx.is_undefined(token) {
         return Err(invalid_token(cx, token));
     }
     Ok(cx.undefined())
@@ -250,7 +253,7 @@ fn unregister<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     if !held_weakly(cx, args.get(0))? {
         return Err(invalid_token(cx, args.get(0)));
     }
-    Ok(cx.boolean(cx.table_remove(tokens, args.get(0))?))
+    Ok(cx.boolean(if sg_vm::fault(6) { cx.table_has(tokens, args.get(0))? } else { cx.table_remove(tokens, args.get(0))? }))
 }
 
 fn invalid_token<S: Store>(cx: &Scope<'_, S>, token: Local) -> Halt {

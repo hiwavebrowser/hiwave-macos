@@ -53,3 +53,25 @@ fn references_and_registries_answer_as_in_chrome() {
 fn many_entries_are_found_again() {
     as_chrome_unmoved("WEAK_MANY", showing(WEAK_MANY));
 }
+
+#[test]
+fn planted_faults() {
+    let tests: [(&str, fn()); 4] = [
+        ("shape", the_weak_collections_look_as_in_chrome),
+        ("keys", what_can_be_held_weakly_is_what_chrome_takes),
+        ("ref", references_and_registries_answer_as_in_chrome),
+        ("many", many_entries_are_found_again),
+    ];
+    let mut missed = Vec::new();
+    for n in 0..=7 {
+        sg_vm::FAULT.store(n, std::sync::atomic::Ordering::Relaxed);
+        let seen: Vec<&str> = tests.iter().filter(|(_, test)| std::panic::catch_unwind(test).is_err()).map(|(name, _)| *name).collect();
+        eprintln!("FAULT {n}: {seen:?}");
+        if seen.is_empty() != (n == 0) {
+            missed.push(n);
+        }
+    }
+    sg_vm::FAULT.store(0, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(missed, [0u32; 0]);
+    panic!("all noticed: the lines above say by which test");
+}
