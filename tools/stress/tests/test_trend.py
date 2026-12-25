@@ -116,6 +116,16 @@ def test_a_motionmark_series_starts_again_where_its_frame_changes_size(tmp_path)
     assert "motionmark: frame 900x600 since N0 (not read before): earlier rows are not compared" in out
 
 
+def test_the_other_suites_trends_go_on_where_the_reading_of_sizes_begins(tmp_path):
+    p, rec = tmp_path / "s.jsonl", tmp_path / "r.json"
+    for i, v in enumerate([10, 10, 10, 10, 10, 10, 9.5, 9, 8.5, 8]):
+        sizes = {"TodoMVC": {"box": [800, 600], "viewport": [800, 600], "canvas": None}} if i >= 7 else {}
+        rec.write_text(json.dumps({"suite": "speedometer", "status": "ok", "score": v, "frame_sizes": sizes}))
+        assert trend.main(["add-record", str(p), str(rec), "--landing", "L%d" % i]) == 0
+    out = trend.check(p, {}, None)
+    assert len(trends(out)) == 2 and not any("frame" in l for l in out), out
+
+
 def test_a_score_from_another_frame_size_is_not_added(tmp_path, capsys):
     rec, p = tmp_path / "r.json", tmp_path / "s.jsonl"
     rec.write_text(json.dumps(framed("L1", 630, [300, 150])))

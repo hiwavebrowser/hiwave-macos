@@ -896,6 +896,21 @@ def test_a_motionmark_score_from_another_frame_size_is_not_comparable():
     assert run.not_comparable("speedometer", sized("TodoMVC", [300, 150])) is None
 
 
+def test_a_run_in_another_frame_size_is_no_score_in_a_comparison(tmp_path):
+    for i, s in enumerate([630.0, 631.0, 632.0]):
+        record(tmp_path, "motionmark", "base", s, i)
+        f = tmp_path / ("motionmark_base_%d.json" % i)
+        f.write_text(json.dumps({**json.loads(f.read_text()), "not_comparable": "frame 300x150, not 900x600: Suits"}))
+        record(tmp_path, "motionmark", "cand", s - 120, i)
+    code, rows = compare(tmp_path)
+    r = rows["motionmark"]
+    assert code == 1 and r["verdict"].startswith("NOT COMPARABLE (base 3, candidate 0"), rows
+    assert "median" not in r["base"] and r["cand"]["n_ok"] == 3, rows
+    p = subprocess.run([sys.executable, str(HERE / "report.py"), str(tmp_path)], capture_output=True, text=True)
+    line = [l for l in p.stdout.splitlines() if l.startswith("motionmark") and " base " in l][0]
+    assert "other frame size" in line and "631" not in line, p.stdout
+
+
 @pytest.mark.skipif(not __import__("shutil").which("node"), reason="node is not installed")
 def test_the_reporter_reads_the_frame_a_motionmark_test_drew_in(tmp_path):
     page = tmp_path / "page.js"

@@ -87,7 +87,10 @@ def value_of(record: dict):
 
 
 def frame_of(record: dict) -> str | None:
-    """The one viewport every test of a run.py record drew in, as "900x600"; None when it was not read or differs."""
+    """The one viewport every test of a MotionMark record drew in, as "900x600"; None when it was not read or differs, and
+    for the other suites, whose work does not depend on it (their series would start again where the reading began)."""
+    if record.get("suite") != "motionmark":
+        return None
     seen = {tuple((size or {}).get("viewport") or ()) for size in (record.get("frame_sizes") or {}).values()}
     one = seen.pop() if len(seen) == 1 else ()
     return "%sx%s" % one if len(one) == 2 else None
