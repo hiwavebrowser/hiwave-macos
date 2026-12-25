@@ -1779,8 +1779,8 @@ impl SvgRect {
             height: (y2 - y1).abs(),
         };
 
-        // Fill: a plain rect when it is one of whole pixels, which has no edge to antialias.
-        let whole = |v: f32| (v - v.round()).abs() < 1.0 / 256.0;
+        // Fill: a plain rect when it is one of whole device pixels, which has no edge to antialias.
+        let whole = |v: f32| (v - rustkit_css::device_scale::round(v)).abs() < 1.0 / 256.0;
         let upright = transform.b == 0.0 && transform.c == 0.0;
         match style.fill_color() {
             Some(color) if upright && [x1, y1, x2, y2].into_iter().all(whole) => {

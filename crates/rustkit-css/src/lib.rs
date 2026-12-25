@@ -3147,7 +3147,7 @@ impl Outline {
             None => 3.0,
             Some(width) => width.to_px(font_size, root_font_size, 0.0).max(0.0),
         };
-        if px > 0.0 { px.floor().max(1.0) } else { 0.0 }
+        device_scale::line_width(px)
     }
 
     /// The offset as Chromium computes it, floored to a 64th of a pixel.
@@ -4443,6 +4443,8 @@ pub use mask::Mask;
 
 pub mod registered_property;
 pub use registered_property::{PropertyRegistry, Registration, TypedValue};
+
+pub mod device_scale;
 
 pub mod font_face;
 pub mod font_options;

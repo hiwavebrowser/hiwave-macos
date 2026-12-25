@@ -137,7 +137,7 @@ struct HitReach {
 
 /// `line`, `height` high about its middle, the leading above it in whole pixels as in layout.
 fn centred_in(line: &Rect, height: f32) -> Rect {
-    Rect { y: line.y + ((line.height - height) / 2.0).floor(), height, ..*line }
+    Rect { y: line.y + rustkit_css::device_scale::floor((line.height - height) / 2.0), height, ..*line }
 }
 
 /// Whether two things are on one line: the middle of the lower one is beside the other.

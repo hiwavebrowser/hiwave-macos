@@ -1374,8 +1374,10 @@ pub fn smooth_behavior_of(plain: &[u8], smoothed: &[u8]) -> SmoothBehavior {
     behavior
 }
 
-/// The largest side of a glyph's bitmap, on either axis: what the renderer's atlas keeps of one.
-pub const MAX_GLYPH_SIDE: u32 = 256;
+/// The largest side of a glyph's bitmap, on either axis: what the renderer's atlas keeps of one. In
+/// device px: a 130 px heading on a Retina display is 260. The atlas (2048 a side) holds four of the
+/// largest; past that it starts over, as for any page with more glyphs than fit.
+pub const MAX_GLYPH_SIDE: u32 = 1000;
 
 /// The part of a `width` x `height` glyph bitmap that is drawn, its top left, and the CG y (from the
 /// bottom) that keeps the glyph where it was in it.
@@ -2494,13 +2496,14 @@ mod tests {
                 ("no glyph", rasterizer.rasterize_fallback('\u{10FFFF}'), 1),
             ] {
                 let (bitmap, w, h, ..) = raster.unwrap_or_else(|| panic!("{what} at {size}"));
-                assert!(w <= 256 && h <= 256, "{what} at {size}: {w}x{h}");
+                assert!(w <= MAX_GLYPH_SIDE && h <= MAX_GLYPH_SIDE, "{what} at {size}: {w}x{h}");
                 assert_eq!(bitmap.len(), w as usize * h as usize * bytes, "{what} at {size}");
             }
         }
         // Glyphs that fit are drawn as before; one that does not keeps its top left.
-        assert_eq!(kept_part(256, 256, 40.0), (256, 256, 40.0));
-        assert_eq!(kept_part(300, 356, 40.0), (256, 256, -60.0));
+        let side = MAX_GLYPH_SIDE;
+        assert_eq!(kept_part(side, side, 40.0), (side, side, 40.0));
+        assert_eq!(kept_part(side + 44, side + 100, 40.0), (side, side, -60.0));
     }
 
     #[test]

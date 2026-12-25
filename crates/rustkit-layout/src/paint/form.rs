@@ -123,7 +123,7 @@ impl DisplayList {
                 Length::Percent(_) | Length::Auto => Some(1.0),
                 w => {
                     let px = w.to_px(font_size, self.root_font_size, 0.0).max(0.0);
-                    Some(if px > 0.0 && px < 1.0 { 1.0 } else { px.floor() })
+                    Some(rustkit_css::device_scale::line_width(px))
                 }
             }
         };

@@ -4,6 +4,7 @@ mod clip;
 mod command;
 mod form;
 mod path_shape;
+mod scale;
 mod text;
 
 pub use background::{background_tiles, MAX_BACKGROUND_TILES};
@@ -11,6 +12,7 @@ pub use clip::{clip_gradient_polygon, clip_polygon, clip_vector_command, path_co
 pub(crate) use clip::{parse_length, ShapeClip};
 #[cfg(test)]
 pub(crate) use border_outline::border_dash_pattern;
+pub use scale::{scale_command, scale_commands};
 pub use command::{
     BackgroundRepeat, BackgroundSize, BorderRadius, CornerRadius, DisplayCommand, ImageDrawRect,
     ObjectFit, TextDecorationStyleValue, tint_mask_commands,
@@ -23,7 +25,7 @@ use crate::{
     filter_color_matrix, filter_steps, panel, retained_text, scroll, BoxType, LayoutBox,
     PaintCommands, Position, Rect,
 };
-use rustkit_css::{Color, Float, Length};
+use rustkit_css::{device_scale as device, Color, Float, Length};
 use std::collections::HashMap;
 
 /// One box's outline, built and waiting to be painted.
@@ -951,10 +953,10 @@ impl DisplayList {
         let span = |start: f32, end: f32| {
             let (from, to) = (start - reach, end + reach);
             if to - from >= 2.0 * width {
-                (from.round(), to.round())
+                (device::round(from), device::round(to))
             } else {
                 let middle = (start + end) / 2.0;
-                ((middle - width).round(), (middle + width).round())
+                (device::round(middle - width), device::round(middle + width))
             }
         };
         let (left, right) = span(border_box.x, border_box.right());
@@ -991,7 +993,7 @@ impl DisplayList {
                 outline_ring(&mut out, outer, width, [color; 4], radius)
             }
             Style::Double => {
-                let stroke = (width / 3.0).round();
+                let stroke = device::round(width / 3.0);
                 outline_ring(&mut out, outer, stroke, [color; 4], radius);
                 let inner = width - stroke;
                 outline_ring(&mut out, inset(outer, inner), stroke, [color; 4], shrunk(radius, inner));
@@ -1001,7 +1003,7 @@ impl DisplayList {
             }
             Style::Groove | Style::Ridge => {
                 let (near, far) = if s.outline.style == Style::Groove { (dark, light) } else { (light, dark) };
-                let outer_part = (width / 2.0).ceil();
+                let outer_part = device::ceil(width / 2.0);
                 outline_ring(&mut out, outer, outer_part, [near, far, far, near], radius);
                 outline_ring(
                     &mut out,
