@@ -110,6 +110,18 @@ mod tests {
         assert!(for_url(&Url::parse("about:blank").unwrap()).is_empty());
     }
 
+    /// WEATHER-ADBLOCK (2026-12-24): the Admiral bootstrap on weather.com, nowhere else.
+    #[test]
+    fn the_weather_rule_is_for_weather_com_and_its_subdomains_only() {
+        let rule = vec!["\"__apEarlyInstalled\"".to_string()];
+        for host in ["weather.com", "www.weather.com", "WEATHER.com.", "radar.weather.com"] {
+            assert_eq!(for_host(host), rule, "{host}");
+        }
+        for host in ["notweather.com", "weather.com.evil.example", "weather.co.uk", "www.yahoo.com", ""] {
+            assert!(!for_host(host).contains(&rule[0]), "{host}");
+        }
+    }
+
     #[test]
     fn a_regex_or_malformed_rule_is_an_error_not_a_rule_that_matches_nothing() {
         let error = parse("example.com##^script:has-text(/adshield\\d+/)").unwrap_err();
