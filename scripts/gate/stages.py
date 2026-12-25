@@ -34,6 +34,7 @@ import smoke
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import capture_settle  # noqa: E402
+import chrome_board  # noqa: E402
 import replayset  # noqa: E402
 from runner import disk_free_gb, hid_idle_s, load1, prune_target
 
@@ -576,6 +577,7 @@ def board_diff(a: dict, b: dict) -> list[dict]:
 def board_run(ctx, arm: str, binary: Path, only: str | None = None) -> dict:
     work = ctx.dir / ("board-work" if arm == "head" else "board-%s-work" % arm)
     argv = [sys.executable, "scripts/chrome_board.py", "--parity-capture", binary, "--out", ctx.dir / ("board-" + arm), "--work", work]
+    (ctx.dir / ("board-" + arm) / "board.json").unlink(missing_ok=True)   # a stage run again must not read the last one's rows
     if only:
         argv += ["--only", only]
     rc = ctx.sh("board-" + arm, argv, env={"PARITY_CHROME_PATH": str(ctx.store.chrome)}, timeout_s=3600)
@@ -583,20 +585,63 @@ def board_run(ctx, arm: str, binary: Path, only: str | None = None) -> dict:
     return board_rows(work)
 
 
+BOARD_FIELDS = ("page", "state", "size", "status", "pixel_diff_pct", "geometry_diffs")   # what chrome_board.green_rule reads
+
+
+def board_states(path: Path) -> dict:
+    """{row: (green?, "pixels, geometry")} of a board.json, by chrome_board.py's own rule. Nothing is green by default: a
+    file that is missing or has no rows, and a row without a field the rule reads, raise ValueError."""
+    try:
+        rows = json.loads(path.read_text())["rows"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ValueError("%s has no readable rows (%s)" % (path.name, type(e).__name__)) from e
+    if not rows:
+        raise ValueError("%s has no rows" % path.name)
+    out = {}
+    for r in rows:
+        lacks = [f for f in BOARD_FIELDS + (("join_failures",) if r.get("status") == "ok" else ()) if f not in r]
+        if lacks:
+            raise ValueError("a row of %s has no %s" % (path.name, ", ".join(lacks)))
+        out["%s/%s/%s" % (r["page"], r["state"], r["size"])] = (chrome_board.row_is_green(r), "%s %% pixels, %s geometry differences%s" % (
+            r["pixel_diff_pct"], r["geometry_diffs"], "" if r["status"] == "ok" else ", " + r["status"]))
+    return out
+
+
+def board_green(ctx) -> bool:
+    """The rows against Chrome: one that is red here and was green on the base, or whose base is not known, is RED."""
+    try:
+        head = board_states(ctx.dir / "board-head" / "board.json")
+    except ValueError as e:
+        ctx.log("RED board: not judged: %s" % e)
+        return False
+    red = [k for k in head if not head[k][0]]
+    ctx.note("board green %d/%d" % (len(head) - len(red), len(head)))
+    if not red:
+        return True
+    try:
+        base, why = board_states(ctx.store.bank(ctx.batch.previous) / "board.json"), ""
+    except ValueError as e:
+        base, why = {}, "the base is not known: %s" % e
+    ok = True
+    for k in red:
+        if k in base and not base[k][0]:
+            ctx.note("board row %s: red on the base too (%s; base %s)" % (k, head[k][1], base[k][1]))
+            continue
+        ctx.log("RED board row %s: %s (%s)" % (k, head[k][1], why or ("green on the base: " + base[k][1] if k in base else "a new row")))
+        ok = False
+    return ok
+
+
 def stage_board(ctx) -> bool:
     head = board_run(ctx, "head", ctx.dir / "bins/parity-capture")
     base = board_rows(ctx.store.bank(ctx.batch.previous) / "board-work")
     mv = board_diff(base, head)
     ctx.note("board: rows %d base, %d head; RustKit bytes differ on %d rows" % (len(base), len(head), len(mv)))
-    bj = ctx.dir / "board-head" / "board.json"
-    if bj.exists():
-        rows = json.loads(bj.read_text()).get("rows", [])
-        red = [r for r in rows if not r.get("green", True)]
-        ctx.note("board green %d/%d" % (len(rows) - len(red), len(rows)))
+    green = board_green(ctx)
     if not mv:
         log_unused_rulings(ctx, ctx.rulings(), "board", set())
-        return True
-    return attribute(ctx, "board", mv, lambda arm, binary: board_run(ctx, arm, binary), board_diff)
+        return green
+    return attribute(ctx, "board", mv, lambda arm, binary: board_run(ctx, arm, binary), board_diff) and green
 
 
 # ------------------------------------------------------------------ 19-site A/B (A,B,A,B per site)
