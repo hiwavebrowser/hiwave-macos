@@ -1,6 +1,6 @@
 //! What outlines filled with a gradient cost to draw.
 
-use super::scroll_cost_tests::{draw, gpu, renderer};
+use super::scroll_cost_tests::{draw, gpu, renderer, text};
 use super::*;
 use rustkit_layout::{path_data::Segment, PathPaint, PathShape};
 
@@ -146,4 +146,72 @@ fn places_taken_over_in_the_middle_of_a_frame_draw_what_an_empty_atlas_does() {
     }
     let (held, _) = kept.path_masks.held();
     assert!(held < SHAPES * 3, "{held} masks held: none has given up its place");
+}
+
+/// Text, an image, a box, a gradient and a second outline, each under and over an outline, in every order of three
+/// and with an outline between: the picture is the one a flush before every command gives.
+#[test]
+fn what_is_under_and_over_an_outline_stays_there() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let (mut r, mut one_by_one) = (renderer(&gpu), renderer(&gpu));
+    for r in [&mut r, &mut one_by_one] {
+        r.upload_image("a.png", 16, 16, &[30u8, 120, 200, 255].repeat(16 * 16)).unwrap();
+    }
+    one_by_one.max_batch_bytes = 1;
+    let image = |x: f32, y: f32| {
+        let rect = Rect::new(x + 6.0, y + 6.0, 16.0, 16.0);
+        DisplayCommand::Image {
+            url: "a.png".to_string(),
+            src_rect: None,
+            dest_rect: rect,
+            object_fit: ObjectFit::Fill,
+            content_box: rect,
+            object_position: (0.5, 0.5),
+            object_position_offset: (0.0, 0.0),
+            opacity: 1.0,
+            current_color: Color::BLACK,
+        }
+    };
+    let gradient = |x: f32, y: f32| DisplayCommand::LinearGradient {
+        rect: Rect::new(x + 4.0, y + 10.0, 24.0, 8.0),
+        direction: rustkit_css::GradientDirection::ToRight,
+        stops: vec![rustkit_css::ColorStop::new(Color::BLACK, None), rustkit_css::ColorStop::new(Color::WHITE, None)],
+        repeating: false,
+        border_radius: Default::default(),
+    };
+    let outline = |x: f32, y: f32, d: f32, color: Color| {
+        let points = [(x + d, y + d), (x + 26.0, y + 3.0), (x + 23.0, y + 25.0), (x + 2.0, y + 21.0)];
+        let shape = PathShape::new(vec![points.map(Segment::Line).to_vec()], false, false).expect("a shape");
+        DisplayCommand::FillPath { shape: Arc::new(shape), paint: PathPaint::Color(color) }
+    };
+    let thing = |kind: usize, x: f32, y: f32| match kind {
+        0 => outline(x, y, 0.0, Color::new(200, 30, 30, 1.0)),
+        1 => outline(x + 5.0, y + 4.0, 3.0, Color::new(30, 30, 200, 0.5)),
+        2 => text("MWMW", x, y + 4.0, Color::new(0, 120, 0, 1.0)),
+        3 => image(x, y),
+        4 => DisplayCommand::SolidColor(Color::new(240, 200, 0, 1.0), Rect::new(x + 9.0, y + 2.0, 8.0, 22.0)),
+        5 => gradient(x, y),
+        _ => DisplayCommand::FillRect { rect: Rect::new(x + 2.0, y + 12.0, 20.0, 5.0), color: Color::new(0, 200, 200, 1.0) },
+    };
+    const KINDS: usize = 7;
+    let orders: Vec<[usize; 3]> = (0..KINDS.pow(3)).map(|n| [n / 49, n / 7 % 7, n % 7]).filter(|o| o.contains(&0)).collect();
+    let place = |n: usize| (10.0 + (n % 24) as f32 * 42.0, 10.0 + (n / 24) as f32 * 42.0);
+    let paper = DisplayCommand::SolidColor(Color::WHITE, Rect::new(0.0, 0.0, W, H));
+    // Each order in a frame of its own, so that no other flushes for it; then all of them in one.
+    let one = |n: usize, order: &[usize; 3]| order.map(|kind| thing(kind, place(n).0, place(n).1));
+    let mut lists: Vec<(String, Vec<DisplayCommand>)> =
+        orders.iter().enumerate().map(|(n, o)| (format!("{o:?}"), one(n, o).to_vec())).collect();
+    lists.push(("all, one after the other".into(), orders.iter().enumerate().flat_map(|(n, o)| one(n, o)).collect()));
+    let layer = |k: usize| orders.iter().enumerate().map(move |(n, o)| thing(o[k], place(n).0, place(n).1));
+    lists.push(("all, the lowest first".into(), (0..3).flat_map(layer).collect()));
+    for (name, mut list) in lists {
+        list.insert(0, paper.clone());
+        let (batched, single) = (draw(&gpu, &mut r, &list, (0.0, 0.0)), draw(&gpu, &mut one_by_one, &list, (0.0, 0.0)));
+        assert!(batched == single, "{name}: {} px differ", batched.chunks(4).zip(single.chunks(4)).filter(|(a, b)| a != b).count());
+        let flushes = [&r, &one_by_one].map(|r| r.last_frame_stats().batch_flushes);
+        assert!(flushes[0] < flushes[1], "{name}: {flushes:?}");
+    }
 }

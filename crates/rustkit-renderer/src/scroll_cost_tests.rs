@@ -60,7 +60,7 @@ pub(super) fn renderer(gpu: &Gpu) -> Renderer {
     r
 }
 
-fn text(s: &str, x: f32, y: f32, color: Color) -> DisplayCommand {
+pub(super) fn text(s: &str, x: f32, y: f32, color: Color) -> DisplayCommand {
     DisplayCommand::Text {
         text: s.to_string(),
         x,
