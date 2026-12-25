@@ -224,7 +224,7 @@ impl LayoutBox {
             // A line at a float's very edge: not decided by rounding.
             let (left, right) = floats.available_width(top + 0.01, around.width);
             let content = self.dimensions.content;
-            if self.style.direction == Direction::Rtl {
+            if self.style.logical_flow.direction == Direction::Rtl {
                 content.right() - (around.x + right)
             } else {
                 around.x + left - content.x
@@ -268,7 +268,7 @@ impl DisplayList {
     }
 
     fn paint_marker(&mut self, item: &LayoutBox, marker: &ListMarker, style: &ComputedStyle) {
-        let rtl = item.style.direction == Direction::Rtl;
+        let rtl = item.style.logical_flow.direction == Direction::Rtl;
         if item.style.display == Display::InlineBlock && item.node_id.is_none() {
             // The box of an inside shape: as tall as the ascent.
             if let MarkerKind::Symbol(symbol) = marker.kind {
