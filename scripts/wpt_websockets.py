@@ -130,7 +130,10 @@ def run(args):
                         from wpt_chrome import page_command
                         command = page_command(url, args.timeout)
                     else:
-                        command = [args.host.resolve(strict=True), "--wpt", "--url", url, "--timeout-ms", str(args.timeout * 1000)]
+                        # Timers in real time, as in the app: a capture's own run 5 s ahead inside the load, before any
+                        # answer of a socket is heard.
+                        command = [args.host.resolve(strict=True), "--wpt", "--url", url, "--timeout-ms", str(args.timeout * 1000),
+                                   "--timer-horizon-ms", "0"]
                     print(json.dumps(run_page(command, page, limit), ensure_ascii=False), file=output, flush=True)
             server.shutdown()
     finally:
