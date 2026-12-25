@@ -16,6 +16,8 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod template;
+
 /// Back-edges and calls between two looks at the interrupt word.
 pub const FUEL: u32 = 4096;
 /// Frames in one run of the loop before a call is a `RangeError`.
