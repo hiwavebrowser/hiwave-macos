@@ -67,6 +67,30 @@ fn near(want: &str, got: &str) -> bool {
         })
 }
 
+#[test]
+fn near_takes_last_digits_and_nothing_else() {
+    assert!(near("sin 0.5984721441039564 x", "sin 0.5984721441039565 x"));
+    assert!(near("Infinity -Infinity NaN -0 0", "Infinity -Infinity NaN -0 0"));
+    for (want, got) in [
+        ("Infinity", "1.5"),
+        ("1.5", "Infinity"),
+        ("-Infinity", "-1e300"),
+        ("-1e300", "-Infinity"),
+        ("Infinity", "-Infinity"),
+        ("0", "-0"),
+        ("-0", "0"),
+        ("NaN", "1"),
+        ("1", "NaN"),
+        ("NaN", "Infinity"),
+        ("1", "1.0000001"),
+        ("1", "-1"),
+        ("1 2", "1"),
+        ("a", "1"),
+    ] {
+        assert!(!near(want, got), "{want} against {got}");
+    }
+}
+
 /// As [`as_chrome`], with `agree` to say whether an answer is as good as the recorded one.
 fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
     if let Ok(dir) = std::env::var("SG_CORPUS_DIR") {
