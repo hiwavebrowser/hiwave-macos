@@ -40,6 +40,9 @@ const PROGRAMS: &[&str] = &[
      print(s.length, s[39].description, o[s[17]], Symbol.for('a') === Symbol.for('a'), Symbol.keyFor(Symbol.for('b')));",
     "var s = Symbol(); var w = Object(s); var o = {}; o[w] = 1; var f = { [Symbol.iterator]() {} }; \
      print(typeof w, o[s], f[Symbol.iterator].name, String(s === w.valueOf()), Symbol.iterator.description);",
+    // Array iterators (a class of their own), spread and the rest parameter.
+    "function f(...r) { return r.length } var a = [1, 2, 3]; var s = ''; for (var x of a) s += x; var i = a.entries(); \
+     print(s, f(...a, ...a), [...a.keys()].join(), i.next().value.join(), Object.prototype.toString.call(i));",
     "var keep = []; for (var i = 0; i < 300; i++) keep.push({ n: i, s: 'item ' + i }); print(keep[299].s);",
 ];
 

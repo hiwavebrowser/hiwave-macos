@@ -48,21 +48,6 @@ const SCRIPT: i32 = 1;
 const SCRIPT_WITH_THIS: i32 = 2;
 const NATIVE: i32 = 3;
 
-/// [`Class`] by the byte a shape keeps.
-const CLASSES: [Class; 11] = [
-    Class::Ordinary,
-    Class::Array,
-    Class::Function,
-    Class::Error,
-    Class::Boolean,
-    Class::Number,
-    Class::String,
-    Class::Symbol,
-    Class::BigInt,
-    Class::Arguments,
-    Class::Global,
-];
-
 /// A named property of the global object: kept here, so that a global can be read by its number.
 struct Global {
     atom: u32,
@@ -242,7 +227,7 @@ impl HeapStore {
 
     fn class_of(&self, scope: &Scope<Raw>, object: Local) -> Class {
         let shapes = self.shapes.borrow();
-        CLASSES[usize::from(shapes.class(object::shape(scope, object)))]
+        Class::from_u8(shapes.class(object::shape(scope, object))).expect("a class the store was given")
     }
 
     /// The atom of `key` when it names a global: a name, on the global object.
