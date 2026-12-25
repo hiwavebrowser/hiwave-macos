@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::{InterceptHandler, LoaderConfig, RequestInterceptor};
-use rustkit_http::{CookieJar, CookieSource};
+use rustkit_http::{CookieJar, CookieSource, SiteAccess};
 use std::sync::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -235,10 +235,14 @@ async fn a_redirect_leads_nowhere() {
 async fn cookies_go_to_the_pages_own_origin_only() {
     let s = server().await;
     let jar = Arc::new(CookieJar::default());
-    jar.set(&u(&format!("http://127.0.0.1:{}/", s.port)), "c=1", CookieSource::Http);
+    jar.set(&u(&format!("http://127.0.0.1:{}/", s.port)), "c=1", CookieSource::Http, SiteAccess::SameSite);
     let l = loader_with(LoaderConfig { cookie_jar: Some(jar), ..LoaderConfig::default() }, None);
-    for (page, sent) in [(format!("http://127.0.0.1:{}/", s.port), true), ("http://a.test/".into(), false)] {
-        let (_handle, _) = start(&allow_loopback(FetchPolicy::for_page(u(&page), None)), &l, s.url());
+    let own = format!("http://127.0.0.1:{}/", s.port);
+    // The last: the page's own origin, but in a frame on another site's page.
+    for (page, top, sent) in [(own.clone(), None, true), ("http://a.test/".into(), None, false), (own, Some("http://a.test/"), false)] {
+        let (url, top) = (u(&page), top.map(u));
+        let site = CookieSite::of_documents(top.iter().chain([&url]).map(Some));
+        let (_handle, _) = start(&allow_loopback(FetchPolicy::for_page(url.clone(), None).with_cookie_site(site)), &l, s.url());
         let (_, head) = s.asked().await;
         assert_eq!(head.contains("Cookie: c=1"), sent, "{page}: {head}");
         assert!(head.contains(&format!("\r\nOrigin: {}\r\n", u(&page).origin().ascii_serialization())), "{head}");

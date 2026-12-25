@@ -3,7 +3,7 @@
 //!
 //! A socket is held to what a fetch() is: mixed content, the address rules of
 //! [`crate::policy`], the shield (as `$websocket`), the page's request budget, and cookies to the
-//! page's own origin only. A WebSocket has no CORS: the server judges the `Origin` it is sent.
+//! page's own origin only, as `SameSite` lets them. A WebSocket has no CORS: the server judges the `Origin` it is sent.
 //! `connect-src` is enforced here for sockets, as Chrome 148 matches it
 //! (docs/diagnostics/2026-12-21/websocket_cft148.json); fetch() and XHR do not enforce the page's CSP yet.
 
@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use rustkit_http::websocket::{http_url, line, Budget, Handshake, Opened};
 pub use rustkit_http::websocket::{Command, Handle, Incoming};
-use rustkit_http::AddressPolicy;
+use rustkit_http::{AddressPolicy, CookieSite};
 use tokio::sync::Semaphore;
 use url::Url;
 
@@ -180,7 +180,7 @@ impl FetchPolicy {
         let mut page = self.cancel.subscribe();
         let same_origin = self.page_url.origin() == target.origin();
         let origin = self.page_origin.serialize();
-        let open = loader.open_web_socket(request, &self.page_url, &origin, self.address_policy(&target), same_origin);
+        let open = loader.open_web_socket(request, &self.page_url, &origin, &self.cookie_site, self.address_policy(&target), same_origin);
         tokio::select! {
             biased;
             _ = async { let _ = page.wait_for(|c| *c).await; } => Err(Denial::Cancelled),
@@ -225,6 +225,7 @@ impl ResourceLoader {
         request: &WebSocketRequest,
         page: &Url,
         origin: &str,
+        site: &CookieSite,
         address_policy: AddressPolicy,
         with_cookies: bool,
     ) -> Result<Opened, NetError> {
@@ -255,7 +256,7 @@ impl ResourceLoader {
         if !with_cookies {
             client = client.with_cookies(None);
         }
-        let ask = Handshake { url: &request.url, origin, protocols: &request.protocols, accept_language: &self.config.accept_language };
+        let ask = Handshake { url: &request.url, origin, protocols: &request.protocols, accept_language: &self.config.accept_language, site };
         Ok(client.open_websocket(&ask).await?)
     }
 }

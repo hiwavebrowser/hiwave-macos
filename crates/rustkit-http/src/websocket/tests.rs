@@ -2,6 +2,7 @@
 //! What Chrome 148 does is in docs/diagnostics/2026-12-21/websocket_cft148.json.
 
 use super::*;
+use crate::SiteAccess;
 use tokio::net::{TcpListener, TcpStream};
 
 const GUARD: Duration = Duration::from_secs(20);
@@ -74,7 +75,7 @@ fn start_with(server: &Server, protocols: &[&str], budget: Arc<Budget>) -> Handl
     let (url, protocols) = (server.url.clone(), protocols.iter().map(|p| p.to_string()).collect::<Vec<_>>());
     tokio::spawn(line.run(async move {
         let client = Client::new().unwrap();
-        let ask = Handshake { url: &url, origin: "http://page.test", protocols: &protocols, accept_language: "en-US" };
+        let ask = Handshake { url: &url, origin: "http://page.test", protocols: &protocols, accept_language: "en-US", site: &CookieSite::Unstated };
         client.open_websocket(&ask).await.map_err(|_| Incoming::failure())
     }));
     handle
@@ -192,20 +193,27 @@ async fn the_subprotocol_is_one_of_those_asked_for() {
 
 #[tokio::test]
 async fn cookies_go_and_come_as_for_the_http_url() {
-    let s = server().await;
-    let jar = Arc::new(crate::CookieJar::default());
-    let page = http_url(&s.url).unwrap();
-    jar.set(&page, "c=1; HttpOnly", CookieSource::Http);
-    let client = Client::new().unwrap().with_cookies(Some(jar.clone()));
-    let url = s.url.clone();
-    let asking = tokio::spawn(async move {
-        client.open_websocket(&Handshake { url: &url, origin: "null", protocols: &[], accept_language: "en" }).await.map(|_| ())
-    });
-    let (mut sock, head) = s.accept().await;
-    assert_eq!(header(&head, "Cookie"), Some("c=1"));
-    sock.write_all(answer(&head).replace("\r\n\r\n", "\r\nSet-Cookie: w=5\r\n\r\n").as_bytes()).await.unwrap();
-    asking.await.unwrap().unwrap();
-    assert_eq!(jar.header_for(&page, true).as_deref(), Some("w=5"));
+    // Asked by the page itself, and by another site's: a cookie without `SameSite` is not for that one (Chrome 148,
+    // samesite_cases.json "WebSocket, other site"), neither to send nor to keep.
+    for ours in [true, false] {
+        let s = server().await;
+        let jar = Arc::new(crate::CookieJar::default());
+        let page = http_url(&s.url).unwrap();
+        jar.set(&page, "c=1; HttpOnly", CookieSource::Http, SiteAccess::SameSite);
+        let client = Client::new().unwrap().with_cookies(Some(jar.clone()));
+        let url = s.url.clone();
+        let other = Url::parse("http://other.test/").unwrap();
+        let site = CookieSite::of_documents([Some(if ours { &page } else { &other })]);
+        let asking = tokio::spawn(async move {
+            let ask = Handshake { url: &url, origin: "null", protocols: &[], accept_language: "en", site: &site };
+            client.open_websocket(&ask).await.map(|_| ())
+        });
+        let (mut sock, head) = s.accept().await;
+        assert_eq!(header(&head, "Cookie"), ours.then_some("c=1"));
+        sock.write_all(answer(&head).replace("\r\n\r\n", "\r\nSet-Cookie: w=5\r\n\r\n").as_bytes()).await.unwrap();
+        asking.await.unwrap().unwrap();
+        assert_eq!(jar.header_for(&page, true, SiteAccess::SameSite).as_deref(), ours.then_some("w=5"));
+    }
 }
 
 #[tokio::test]

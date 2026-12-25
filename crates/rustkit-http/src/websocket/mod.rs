@@ -17,12 +17,13 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use http::header::{self, HeaderMap, HeaderValue};
+use http::Method;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio_rustls::rustls::crypto::SecureRandom;
 use tokio::sync::{mpsc, oneshot, Notify, OwnedSemaphorePermit, Semaphore};
 use url::Url;
 
-use crate::{parse_status_line, Client, CookieSource, HttpError};
+use crate::{parse_status_line, Client, CookieSite, CookieSource, HttpError};
 use frame::{Decoder, Event, Opcode};
 
 /// The most a server may answer before its first frame.
@@ -47,6 +48,8 @@ pub struct Handshake<'a> {
     pub origin: &'a str,
     pub protocols: &'a [String],
     pub accept_language: &'a str,
+    /// Who asks, for `SameSite` cookies.
+    pub site: &'a CookieSite,
 }
 
 /// The http(s) URL a WebSocket URL's connection, cookies and origin go by.
@@ -108,7 +111,8 @@ impl Client {
         };
 
         let key = base64::engine::general_purpose::STANDARD.encode(random::<16>()?);
-        let cookie = self.cookies.as_ref().and_then(|jar| jar.header_for(&target, false));
+        let access = ask.site.access(&target, &Method::GET);
+        let cookie = self.cookies.as_ref().and_then(|jar| jar.header_for(&target, false, access));
         let head = request_head(&self.config.user_agent, ask, &target, &key, cookie.as_deref());
         io.write_all(&head).await?;
         io.flush().await?;
@@ -116,7 +120,7 @@ impl Client {
         let (status, headers, early) = read_head(&mut io).await?;
         if let Some(jar) = &self.cookies {
             for value in headers.get_all(header::SET_COOKIE).iter().filter_map(|v| v.to_str().ok()) {
-                jar.set(&target, value, CookieSource::Http);
+                jar.set(&target, value, CookieSource::Http, access);
             }
         }
         let protocol = check_answer(status, &headers, &key, ask.protocols)?;
