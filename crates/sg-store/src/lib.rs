@@ -92,6 +92,7 @@ pub struct HeapStore {
     atom_numbers: RefCell<HashMap<Box<[u16]>, u32>>,
     global_numbers: RefCell<HashMap<u32, u32>>,
     stamp: Cell<u64>,
+    walked: Rc<Cell<u64>>,
 }
 
 fn oom(_: sg_heap::OutOfMemory) -> OutOfMemory {
@@ -153,6 +154,7 @@ impl HeapStore {
             atom_numbers: RefCell::default(),
             global_numbers: RefCell::default(),
             stamp: Cell::new(0),
+            walked: Rc::default(),
         };
         for (i, text) in names::TEXTS.iter().enumerate() {
             let atom = store.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
@@ -163,6 +165,16 @@ impl HeapStore {
 
     pub fn counters(&self) -> Counters {
         self.heap.counters()
+    }
+
+    /// How many keys and element slots have been walked so far, for tests that bound the work of an operation. It
+    /// stays readable after the store has gone into an interpreter.
+    pub fn walked(&self) -> Rc<Cell<u64>> {
+        self.walked.clone()
+    }
+
+    fn count_walked(&self, more: u64) {
+        self.walked.set(self.walked.get() + more);
     }
 
     /// Runs `f` on a handle of `value`, which must point at a live object of this heap or at nothing.
@@ -574,6 +586,7 @@ impl Store for HeapStore {
             let shapes = self.shapes.borrow();
             self.with(object, |scope, object| object::own_keys(scope, &shapes, object, &mut keys));
         }
+        self.count_walked(keys.len() as u64);
         let indices = keys.iter().take_while(|k| k.as_index().is_some()).count();
         out.extend(keys[..indices].iter().copied().map(vm_key));
         match self.class(object) {

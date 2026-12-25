@@ -340,3 +340,29 @@ fn indices_far_apart_are_not_kept_as_elements() {
     let allocated = heap.counters().allocated_bytes;
     assert!(allocated < 1 << 20, "{allocated} bytes for 2,000 properties");
 }
+
+#[test]
+fn an_index_refused_as_an_element_again_and_again_stays_quick() {
+    let heap: Heap<Value> = Heap::new(Config::default());
+    let scope = heap.scope();
+    let mut shapes = ShapeTable::new();
+    let root = shapes.root(ROOT);
+    let object = object::new(&scope, root, &shapes, 0).unwrap();
+    let inner = scope.child();
+    let one = inner.immediate(Value::int32(1));
+    for i in 0..131_000 {
+        object::define_data(&inner, &mut shapes, object, index(i), DATA, one).unwrap();
+    }
+    for i in 0..130_999 {
+        object::remove(&inner, &mut shapes, object, index(i));
+    }
+    // Just past what the elements array holds, with one element left in it.
+    let clock = std::time::Instant::now();
+    for _ in 0..2_000 {
+        object::define_data(&inner, &mut shapes, object, index(131_500), DATA, one).unwrap();
+        object::remove(&inner, &mut shapes, object, index(131_500));
+        // Far above a healthy run (milliseconds), far below one that reads every element each time.
+        assert!(clock.elapsed().as_secs() < 5, "too slow");
+    }
+    assert!(object::get(&inner, &shapes, object, index(130_999)).is_some());
+}

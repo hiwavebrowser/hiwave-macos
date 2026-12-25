@@ -43,8 +43,25 @@ const PROGRAMS: &[&str] = &[
     // Array iterators (a class of their own), spread and the rest parameter.
     "function f(...r) { return r.length } var a = [1, 2, 3]; var s = ''; for (var x of a) s += x; var i = a.entries(); \
      print(s, f(...a, ...a), [...a.keys()].join(), i.next().value.join(), Object.prototype.toString.call(i));",
+    // A shorter length: elements, far indices, and one that cannot be deleted.
+    "var a = []; for (var i = 0; i < 40; i++) a[i] = i; a[9000] = 1; a.pop(); a.length = 30; a.pop(); print(a.length, a[28], a[29]); \
+     Object.defineProperty(a, 7, { value: 'fixed', configurable: false }); a[5000] = 2; a.length = 0; print(a.length, a[7], a[8]); \
+     a.length = 12; a[11] = 3; print(a.length, a.join());",
     "var keep = []; for (var i = 0; i < 300; i++) keep.push({ n: i, s: 'item ' + i }); print(keep[299].s);",
 ];
+
+#[test]
+fn a_shorter_length_walks_only_what_it_removes() {
+    let store = HeapStore::new(1 << 14, 0);
+    let walked = store.walked();
+    let said = run(
+        store,
+        "var a = []; for (var i = 0; i < 5000; i++) a[i] = i; for (var j = 0; j < 200; j++) a.pop(); \
+         a.length = 4000; a.length = 9000; print(a.length, a[3999]);",
+    );
+    assert!(said.contains("9000 3999"), "{said}");
+    assert!(walked.get() < 2_000, "walked {}", walked.get());
+}
 
 #[test]
 fn programs_end_as_on_the_stand_in() {
