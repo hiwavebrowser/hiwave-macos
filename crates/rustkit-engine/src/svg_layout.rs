@@ -329,6 +329,8 @@ impl layout_ctx::LayoutCtx {
         state: &SvgElementState,
         previous: Option<(&SvgElementState, &HashMap<usize, SvgPaintStyle>)>,
     ) -> HashMap<usize, SvgPaintStyle> {
+        #[cfg(test)]
+        SVG_PAINT_MAPS.with(|c| c.set(c.get() + 1));
         // The same sheet list the cascade builds (#984 third HOLD): `<style>`
         // and `<link>` sheets in document order, each link under its media.
         let inline_owned = self.inline_sheets(document, lay, javascript_enabled);

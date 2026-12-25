@@ -250,3 +250,118 @@ fn a_has_hover_rule_still_colours_the_icon() {
     crate::hover_restyle_tests::hover(&mut engine, view, NOWHERE);
     assert_eq!(path_fills(&engine, view), vec![BLACK], "left");
 }
+
+/// Two buttons whose icons take the hover in each way a paint rule or an
+/// attribute can read it, and three icons that never change.
+const READS: &str = concat!(
+    "<!doctype html><style>body{margin:0;height:300px}",
+    "button{display:block;width:60px;height:40px;padding:0;border:0;margin:0}",
+    "svg path{fill:rgb(0,0,0)}",
+    "RULES",
+    "</style>",
+    "<section><button id=b1><svg width=20 height=20><path d='M0 0H20V20H0Z' ATTR/></svg></button>",
+    "<button id=b2><svg width=20 height=20><path d='M0 0H20V20H0Z' ATTR/></svg></button>",
+    "<p><svg width=20 height=20><path d='M0 0H20V20H0Z'/></svg>",
+    "<svg width=20 height=20><path d='M0 0H20V20H0Z'/></svg>",
+    "<svg width=20 height=20><path d='M0 0H20V20H0Z'/></svg></p></section>",
+);
+
+const ON_B2: (f32, f32) = (30.0, 60.0);
+
+fn reads(rules: &str, attr: &str) -> String {
+    READS.replace("RULES", rules).replace("ATTR", attr)
+}
+
+/// The page's rules by how the hover reaches the icon: a paint rule, a
+/// custom property an attribute reads, one a paint rule reads, a later
+/// sibling, `:has`.
+fn ways() -> [(&'static str, String); 5] {
+    [
+        ("rule", reads("#b1:hover svg path{fill:rgb(255,0,0)}#b2:hover svg path{fill:rgb(0,0,255)}", "")),
+        (
+            "attribute",
+            reads(
+                "button{--ink:rgb(0,0,0)}#b1:hover{--ink:rgb(255,0,0)}#b2:hover{--ink:rgb(0,0,255)}",
+                "fill='var(--ink)'",
+            )
+            .replace("svg path{fill:rgb(0,0,0)}", "p path{fill:rgb(0,0,0)}"),
+        ),
+        (
+            "property",
+            reads(
+                "#b1:hover{--ink:rgb(255,0,0)}#b2:hover{--ink:rgb(0,0,255)}button svg path{fill:var(--ink,black)}",
+                "",
+            ),
+        ),
+        (
+            "sibling",
+            reads(
+                "#b1:hover svg path{fill:rgb(255,0,0)}#b2:hover svg path{fill:rgb(0,0,255)}#b1:hover ~ p path{fill:rgb(0,128,0)}",
+                "",
+            ),
+        ),
+        (
+            "has",
+            reads(
+                "#b1:hover svg path{fill:rgb(255,0,0)}#b2:hover svg path{fill:rgb(0,0,255)}section:has(#b2:hover) p path{fill:rgb(0,128,0)}",
+                "",
+            ),
+        ),
+    ]
+}
+
+/// What the page paints when nothing is kept from an earlier pass.
+fn list_by_a_fresh_build(engine: &mut Engine, view: EngineViewId) -> String {
+    engine.lctx.svg_prepass.replace(Default::default());
+    engine.lctx.svg_paint_styles.replace(Default::default());
+    crate::svg_prepass::clear_custom();
+    list_by_a_full_relayout(engine, view)
+}
+
+/// SVG-PAINT-TWO-STATES: a pointer restyle asks for the paint map of the
+/// new state, the old one and the new one again. Only one map was kept, so
+/// each move of the pointer worked out three.
+#[test]
+fn a_hover_works_out_one_paint_map() {
+    for (way, html) in ways() {
+        let (mut engine, view) = page(&html);
+        crate::hover_restyle_tests::hover(&mut engine, view, ON_B1);
+        for (step, at) in [("b2", ON_B2), ("away", NOWHERE), ("b1", ON_B1), ("away", NOWHERE)] {
+            let skip = skipped(&engine, view);
+            let before = SVG_PAINT_MAPS.with(std::cell::Cell::get);
+            crate::hover_restyle_tests::hover(&mut engine, view, at);
+            let maps = SVG_PAINT_MAPS.with(std::cell::Cell::get) - before;
+            assert_eq!(skipped(&engine, view), skip + 1, "{way}, to {step}: the short path");
+            assert_eq!(maps, 1, "{way}, to {step}: paint maps worked out");
+        }
+    }
+}
+
+/// The picture after each move of the pointer is the one a build from
+/// nothing gives. The path has more states than are kept, goes back to
+/// earlier ones, and changes the document on the way.
+#[test]
+fn the_picture_after_a_hover_is_a_fresh_builds() {
+    for (way, html) in ways() {
+        let (mut engine, view) = page(&html);
+        let mut icons = Vec::new();
+        for (n, at) in [ON_B1, ON_B2, ON_B1, NOWHERE, ON_B2, NOWHERE, ON_B1, NOWHERE].into_iter().enumerate() {
+            if n == 5 {
+                let made = "var p=document.querySelector('p');p.insertBefore(p.lastElementChild,p.firstElementChild);\
+                            document.getElementById('b1').setAttribute('title','t')";
+                engine.execute_script(view, made).expect("script");
+                engine.relayout(view).expect("relayout");
+            }
+            crate::hover_restyle_tests::hover(&mut engine, view, at);
+            icons.push(path_fills(&engine, view)[..2].to_vec());
+            let painted = list(&engine, view);
+            if n % 2 == 1 {
+                // Every other step only, so the steps between go on from what was kept.
+                assert_eq!(painted, list_by_a_fresh_build(&mut engine, view), "{way}, step {n}");
+            }
+        }
+        let (b1, b2, none) = (vec![RED, BLACK], vec![BLACK, BLUE], vec![BLACK, BLACK]);
+        let want = [&b1, &b2, &b1, &none, &b2, &none, &b1, &none].map(Clone::clone);
+        assert_eq!(icons, want, "{way}");
+    }
+}
