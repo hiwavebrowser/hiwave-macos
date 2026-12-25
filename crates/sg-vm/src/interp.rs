@@ -1299,10 +1299,9 @@ impl<S: Store> Vm<S> {
         }
     }
 
-    /// A new error object of `kind`, as the pending exception.
-    #[cold]
     /// Throws an error of `kind` whose message is `message`: Chrome's text for this place, word for word, with a
-    /// program in the recorded list `VM_MESSAGES` that shows it.
+    /// program in a recorded list that shows it.
+    #[cold]
     pub(crate) fn error(&self, kind: ErrorKind, message: &str) -> Halt {
         self.raise(kind, Some(message))
     }
@@ -1317,6 +1316,8 @@ impl<S: Store> Vm<S> {
         self.raise(kind, None)
     }
 
+    /// A new error object of `kind`, as the pending exception, with `message` or with the marker of what is not built.
+    #[cold]
     fn raise(&self, kind: ErrorKind, message: Option<&str>) -> Halt {
         let cx = Scope::open(self);
         let made = (|| {
