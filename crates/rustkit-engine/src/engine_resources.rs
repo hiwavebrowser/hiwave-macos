@@ -20,6 +20,9 @@ pub(crate) fn image_svg(mut svg: rustkit_svg::SvgDocument) -> rustkit_svg::SvgDo
     svg
 }
 
+/// The largest image body, as for script bodies (`FetchLimits::max_response_bytes`). A larger one is a failed load.
+pub(crate) const IMAGE_BODY_MAX: usize = 64 * 1024 * 1024;
+
 /// A raster image for `url`, fetched like every other subresource: through
 /// the resource loader, so the shield sees the request, it carries the
 /// Referer the document's policy allows, and it ends when the server falls
@@ -45,7 +48,7 @@ pub(crate) async fn fetch_raster_image(
     }
     let guard = inspector
         .and_then(|(inspector, initiator)| inspector.begin_request(&url, "GET", ResourceType::Image, Some(initiator)));
-    let response = match loader.fetch(referrer.get_for(url.clone(), RequestDestination::Image)).await {
+    let response = match loader.fetch_capped(referrer.get_for(url.clone(), RequestDestination::Image), IMAGE_BODY_MAX).await {
         Ok(response) => {
             if let Some(slot) = slot.filter(|_| response.over_http2) {
                 slot.answered_over_http2();
@@ -1677,7 +1680,7 @@ impl Engine {
         if svg {
             info!(url = %url_for_log(&url), "Loading SVG image");
             let guard = inspector.begin_request(&url, "GET", ResourceType::Image, Some(initiator));
-            let fetched = loader.fetch(referrer.get_for(url.clone(), RequestDestination::Image)).await;
+            let fetched = loader.fetch_capped(referrer.get_for(url.clone(), RequestDestination::Image), IMAGE_BODY_MAX).await;
             if let Some(slot) = slot.as_ref().filter(|_| fetched.as_ref().is_ok_and(|response| response.over_http2)) {
                 slot.answered_over_http2();
             }
