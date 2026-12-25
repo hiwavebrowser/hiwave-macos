@@ -19,6 +19,8 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     // calls under way.
     link(&cx, proto, function)?;
     members(&cx, proto, &on_prototype)?;
+    let has_instance = cx.has_instance_function()?;
+    cx.define(proto, Key::HAS_INSTANCE, has_instance, Attrs::NONE)?;
     for name in ["arguments", "caller"] {
         let each = cx.child();
         let getter = each.function(&format!("get {name}"), 0, caller_or_arguments::<S>)?;
