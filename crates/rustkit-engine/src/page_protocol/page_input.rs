@@ -23,6 +23,10 @@ impl InputState {
         Self { document, app_owned: false, button_down: false, pressed_before: false }
     }
 
+    pub(super) fn document(&self) -> u64 {
+        self.document
+    }
+
     pub(super) fn pressed(&mut self) {
         (self.button_down, self.pressed_before) = (true, false);
     }

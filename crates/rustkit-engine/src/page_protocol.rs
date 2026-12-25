@@ -1388,7 +1388,7 @@ impl EndpointSide {
         let Some(document) = engine.view_control(self.view).map(|control| control.committed_nav()) else {
             return;
         };
-        if document == self.input.document {
+        if document == self.input.document() {
             return;
         }
         hold.store(2, Ordering::SeqCst);
