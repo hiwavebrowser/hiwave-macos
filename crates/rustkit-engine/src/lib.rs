@@ -19,7 +19,7 @@ use std::sync::Arc;
 use rustkit_bindings::{DomBindings, DomDirty};
 // Re-export IpcMessage for external use
 pub use rustkit_bindings::IpcMessage;
-pub use rustkit_bindings::{DialogAnswer, DialogKind, DialogRequest};
+pub use rustkit_bindings::{CloseRights, DialogAnswer, DialogKind, DialogRequest};
 /// The network identity profile (docs/NETWORK_IDENTITY.md).
 pub use rustkit_http::identity;
 /// The clipboard edit commands use (CH2.E1); a platform one plugs in with
@@ -2659,6 +2659,9 @@ struct ViewState {
     page_hidden: bool,
     /// VT2: what the page's bindings last heard of its sound (`set_page_audible`).
     page_audible: bool,
+    /// WINDOW-CLOSE: what the embedder said about the view's tab ([`Engine::set_close_rights`]);
+    /// every new document gets it.
+    close_rights: CloseRights,
     /// Headless bounds (only set for headless views, None for window-based views).
     headless_bounds: Option<Bounds>,
     /// The page zoom (#988, `page_zoom`): points per CSS px. A frame has its page's.
@@ -4636,6 +4639,7 @@ impl Engine {
             view_blurred: false,
             page_hidden: false,
             page_audible: false,
+            close_rights: CloseRights::default(),
             headless_bounds,
             zoom: 1.0,
             backing: 1.0,
