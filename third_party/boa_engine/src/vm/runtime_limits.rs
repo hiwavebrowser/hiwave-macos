@@ -39,6 +39,11 @@ pub struct RuntimeLimits {
     ///
     /// HIWAVE PATCH (STR-10)
     catchable_stack_overflow: bool,
+
+    /// The most bytes one match of a regular expression takes to remember its way back.
+    ///
+    /// HIWAVE PATCH (regex-memory)
+    regexp_memory: usize,
 }
 
 impl Default for RuntimeLimits {
@@ -57,6 +62,7 @@ impl Default for RuntimeLimits {
             native_stack: crate::native_stack::DEFAULT_BUDGET, // HIWAVE PATCH (native recursion)
 
             catchable_stack_overflow: false, // HIWAVE PATCH (STR-10)
+            regexp_memory: regress::Memory::LIMIT, // HIWAVE PATCH (regex-memory)
             backtrace_limit: 50,
             stack_size: 64 * 1024,
         }
@@ -75,6 +81,19 @@ impl RuntimeLimits {
     #[inline]
     pub fn set_catchable_stack_overflow(&mut self, value: bool) {
         self.catchable_stack_overflow = value;
+    }
+
+    /// The most bytes one match takes to remember its way back; beyond it the match throws a `RangeError`.
+    #[inline]
+    #[must_use]
+    pub const fn regexp_memory(&self) -> usize {
+        self.regexp_memory
+    }
+
+    /// Set the most bytes one match takes to remember its way back.
+    #[inline]
+    pub fn set_regexp_memory(&mut self, bytes: usize) {
+        self.regexp_memory = bytes;
     }
 
     /// Return the loop iteration limit.

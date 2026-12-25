@@ -52,7 +52,8 @@ pub type IP = usize;
 /// Representation of a loop.
 #[derive(Debug, Copy, Clone)]
 pub struct LoopData<Position: PositionType> {
-    pub iters: usize,
+    /// HIWAVE PATCH (regex-memory): 32 bits, see `emit.rs`.
+    pub iters: u32,
     pub entry: Position,
 }
 

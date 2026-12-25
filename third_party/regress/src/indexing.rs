@@ -2,7 +2,7 @@ use crate::bytesearch;
 use crate::cursor::Direction;
 use crate::matchers::{self, CharProperties};
 #[cfg(feature = "utf16")]
-use crate::position::IndexPosition;
+use crate::position::{IndexPosition, MAX_LENGTH};
 use crate::position::{DefPosition, PositionType};
 use crate::util::{is_utf8_continuation, utf8_w2, utf8_w3, utf8_w4};
 use core::convert::TryInto;
@@ -862,6 +862,7 @@ pub struct Utf16Input<'a> {
 #[cfg(feature = "utf16")]
 impl<'a> Utf16Input<'a> {
     pub fn new(s: &'a [u16], unicode: bool) -> Self {
+        assert!(s.len() <= MAX_LENGTH, "Too long an input");
         Self { input: s, unicode }
     }
 
@@ -886,6 +887,14 @@ impl<'a> Utf16Input<'a> {
         b >= Self::SURROGATE_LOW_START && b <= Self::SURROGATE_LOW_END
     }
 
+    /// Whether `pos` is between the two halves of a surrogate pair.
+    fn is_inside_pair(&self, pos: <Self as InputIndexer>::Position) -> bool {
+        let at = self.pos_to_offset(pos);
+        at > 0
+            && self.input.get(at - 1).copied().is_some_and(Self::is_high_surrogate)
+            && self.input.get(at).copied().is_some_and(Self::is_low_surrogate)
+    }
+
     #[inline(always)]
     fn code_point_from_surrogates(high: u16, low: u16) -> u32 {
         (((high & 0x3ff) as u32) << 10 | (low & 0x3ff) as u32) + 0x1_0000
@@ -894,7 +903,7 @@ impl<'a> Utf16Input<'a> {
 
 #[cfg(feature = "utf16")]
 impl<'a> InputIndexer for Utf16Input<'a> {
-    type Position = IndexPosition<'a>;
+    type Position = IndexPosition<'static>;
     type Element = u32;
     type CharProps = matchers::Utf16CharProperties;
     const CODE_UNITS_ARE_BYTES: bool = false;
@@ -1105,7 +1114,8 @@ impl<'a> InputIndexer for Utf16Input<'a> {
         let new_range = &self.input[self.pos_to_offset(start)..self.pos_to_offset(end)];
         let old_range = &self.input[self.pos_to_offset(range.start)..self.pos_to_offset(range.end)];
 
-        new_range == old_range
+        // HIWAVE PATCH (regex-surrogates): what was captured is whole characters, and so is what it matches.
+        new_range == old_range && !self.is_inside_pair(*pos)
     }
 
     fn match_bytes<const N: usize, Dir: Direction>(
@@ -1119,15 +1129,25 @@ impl<'a> InputIndexer for Utf16Input<'a> {
 }
 
 #[cfg(feature = "utf16")]
+/// A unit of a [`Ucs2Input`]: two bytes, or one for a text whose characters are all below U+0100.
+/// HIWAVE PATCH (regex-one-byte)
+pub trait CodeUnit: core::fmt::Debug + Copy + Eq + Into<u32> {}
+#[cfg(feature = "utf16")]
+impl CodeUnit for u8 {}
+#[cfg(feature = "utf16")]
+impl CodeUnit for u16 {}
+
+#[cfg(feature = "utf16")]
 #[derive(Debug, Copy, Clone)]
-pub struct Ucs2Input<'a> {
-    input: &'a [u16],
+pub struct Ucs2Input<'a, U = u16> {
+    input: &'a [U],
     unicode: bool,
 }
 
 #[cfg(feature = "utf16")]
-impl<'a> Ucs2Input<'a> {
-    pub fn new(s: &'a [u16], unicode: bool) -> Self {
+impl<'a, U: CodeUnit> Ucs2Input<'a, U> {
+    pub fn new(s: &'a [U], unicode: bool) -> Self {
+        assert!(s.len() <= MAX_LENGTH, "Too long an input");
         Self { input: s, unicode }
     }
 
@@ -1139,8 +1159,8 @@ impl<'a> Ucs2Input<'a> {
 }
 
 #[cfg(feature = "utf16")]
-impl<'a> InputIndexer for Ucs2Input<'a> {
-    type Position = IndexPosition<'a>;
+impl<'a, U: CodeUnit> InputIndexer for Ucs2Input<'a, U> {
+    type Position = IndexPosition<'static>;
     type Element = u32;
     type CharProps = matchers::Utf16CharProperties;
     const CODE_UNITS_ARE_BYTES: bool = false;
@@ -1151,7 +1171,7 @@ impl<'a> InputIndexer for Ucs2Input<'a> {
     }
 
     #[inline(always)]
-    fn subinput(&self, range: ops::Range<Self::Position>) -> Ucs2Input<'a> {
+    fn subinput(&self, range: ops::Range<Self::Position>) -> Ucs2Input<'a, U> {
         self.debug_assert_valid_pos(range.start);
         self.debug_assert_valid_pos(range.end);
         debug_assert!(range.end >= range.start);
