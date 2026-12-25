@@ -6457,7 +6457,7 @@ impl Renderer {
             match self.glyph_cache.get_or_rasterize_run_glyph(
                 &self.queue,
                 &key_for(glyph.glyph_id, *phase),
-                run.font_size,
+                run.shaped_size,
             ) {
                 Some(entry) => entries.push(entry),
                 // Its place stays empty; the run is drawn.

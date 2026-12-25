@@ -83,6 +83,7 @@ fn scale(command: &mut DisplayCommand, z: f32) {
             px(z, &mut [x, y, font_size]);
             advances.iter_mut().flatten().chain(ascent).for_each(|v| *v *= z);
             if let Some(run) = run {
+                // Not `shaped_size`: the run's face is found by it.
                 let run = Arc::make_mut(run);
                 px(z, &mut [&mut run.font_size, &mut run.ascent, &mut run.descent, &mut run.leading]);
                 for g in &mut run.glyphs {

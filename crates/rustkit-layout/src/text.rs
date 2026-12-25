@@ -551,8 +551,10 @@ pub struct RunGlyph {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GlyphRun {
     pub face: FaceIdentity,
-    /// Size in CSS px.
+    /// Size it is drawn at: CSS px, or device px in a scaled list (`scale_command`).
     pub font_size: f32,
+    /// Size it was shaped at, in CSS px at every scale: `face` is held under it.
+    pub shaped_size: f32,
     pub font_weight: FontWeight,
     pub font_style: FontStyle,
     pub font_stretch: FontStretch,
@@ -646,6 +648,7 @@ impl GlyphRun {
         Some(GlyphRun {
             face,
             font_size: run.font_size,
+            shaped_size: run.font_size,
             font_weight: run.font_weight,
             font_style: run.font_style,
             font_stretch: run.font_stretch,
