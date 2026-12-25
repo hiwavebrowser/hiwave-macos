@@ -56,12 +56,14 @@ fn as_chrome(list: &str, programs: Vec<String>) {
 }
 
 /// Whether `got` is `want` but for the last digits of its numbers: the same words, and where two differ both are
-/// numbers within a few units in the last place of each other.
+/// numbers of one sign (a zero and a negative zero are not) within a few units in the last place of each other.
 fn near(want: &str, got: &str) -> bool {
     let (want, got): (Vec<&str>, Vec<&str>) = (want.split([' ', '\n']).collect(), got.split([' ', '\n']).collect());
     want.len() == got.len()
         && want.iter().zip(&got).all(|(a, b)| {
-            a == b || matches!((a.parse::<f64>(), b.parse::<f64>()), (Ok(x), Ok(y)) if (x - y).abs() <= 4.0 * f64::EPSILON * x.abs().max(y.abs()))
+            a == b
+                || matches!((a.parse::<f64>(), b.parse::<f64>()), (Ok(x), Ok(y))
+                    if x.is_sign_negative() == y.is_sign_negative() && (x - y).abs() <= 4.0 * f64::EPSILON * x.abs().max(y.abs()))
         })
 }
 
@@ -736,7 +738,7 @@ const FUNCTION_NAMES: &[&str] = &[
 ];
 
 #[test]
-fn a_function_in_a_literal_is_named_as_the_fork_names_it() {
+fn a_function_in_a_literal_is_named_as_chrome_names_it() {
     as_chrome("FUNCTION_NAMES", FUNCTION_NAMES.iter().map(|p| (*p).to_owned()).collect());
 }
 
@@ -1265,7 +1267,7 @@ fn names_come_in_the_order_chrome_gives_them() {
 
 /// `Math` and `Boolean`: what they are, how arguments are taken, and the functions whose answers are exact.
 const MATH_AND_BOOLEAN: &[&str] = &[
-    // Math: no argument, one, and more than two. (The tables of every function are in `MATH_DIGITS`.)
+    // Math: no argument, one, and more than two. (The tables of every function are in `MATH_EXACT` and `MATH_DIGITS`.)
     "print(Math.max(), Math.min(), Math.hypot(), Math.hypot(3), Math.hypot(-3), Math.hypot(3, 4, 12), Math.hypot(NaN, Infinity), Math.hypot(Infinity, NaN), Math.hypot(1e200, 1e200), Math.hypot(1, 1, 1, 1), Math.max(1, 3, 2), Math.min(1, -3, 2), Math.max(1, NaN, 3), Math.min(NaN), 1 / Math.max(-0, 0), 1 / Math.max(0, -0), 1 / Math.min(0, -0), 1 / Math.min(-0, -0), Math.pow(2, 0.5), Math.pow(-8, 1 / 3), Math.pow(2, -1074), Math.pow(10, 308), Math.pow(10, 309), Math.pow(-2, 3), Math.pow(NaN, 0), Math.pow(1, NaN), Math.pow(-1, Infinity), Math.pow(0, -1), 1 / Math.pow(-0, 3), Math.pow(-0, -3), Math.imul(0xffffffff, 5), Math.imul(2, 2147483648.5), Math.clz32(-1), Math.clz32(0.9), Math.clz32(4294967297));",
     // What is given: every argument becomes a number, in order, before anything is worked out.
     "var log = []; function v(n, x) { return {valueOf: function () { log.push(n); return x; }}; } print(Math.max(v('a', 1), v('b', NaN), v('c', 3)), Math.min(v('d', NaN), v('e', 2)), Math.hypot(v('f', Infinity), v('g', NaN)), Math.atan2(v('h', 1), v('i', 1)), Math.pow(v('j', 2), v('k', 3)), Math.imul(v('l', 2), v('m', 3)), log.join(''));",
@@ -1298,14 +1300,27 @@ fn math_and_boolean_answer_as_chrome_does() {
     as_chrome("MATH_AND_BOOLEAN", MATH_AND_BOOLEAN.iter().map(|p| (*p).to_owned()).collect());
 }
 
-/// Every function of `Math` over a table of numbers. The language asks only for an approximation of most of them, and
-/// V8 has its own code for those where this engine calls the platform's: the last digits differ, here and there,
-/// and differently on each platform. A known difference from Chrome until the engine has the same code; until
-/// then the answers must be Chrome's to within a few units in the last place.
+/// The functions of `Math` whose answer is exact, over a table of numbers: one digit off, or a zero of the wrong
+/// sign, is an error.
+const MATH_EXACT: &[&str] = &[
+    "var fs = ['abs', 'ceil', 'clz32']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 67108865, -67108865, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
+    "var fs = ['floor', 'fround', 'round', 'sign', 'sqrt', 'trunc']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, -0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 4503599627370497, -4503599627370497, 9007199254740991, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789, 16777217, 3.4e38, 3.5e38, 1e-46]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
+    "var fs = ['imul', 'max', 'min']; var vs = [0, -0, 1, -1, 2, -2, 0.5, 3, 1e308, 5e-324, 4294967295, 2147483647, -2147483648, 65537, Infinity, -Infinity, NaN]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { for (var k = 0; k < vs.length; k++) { var v = Math[fs[i]](vs[j], vs[k]); r.push(1 / v === -Infinity ? '-0' : v); } } print(fs[i], r.join(' ')); }",
+];
+
+#[test]
+fn the_exact_functions_of_math_answer_as_chrome_does() {
+    as_chrome("MATH_EXACT", MATH_EXACT.iter().map(|p| (*p).to_owned()).collect());
+}
+
+/// The functions of `Math` the language asks only an approximation of, over a table of numbers. V8 has its own code
+/// for them where this engine calls the platform's: the last digits differ, here and there, and differently on each
+/// platform. A known difference from Chrome until the engine has the same code; until then the answers must be
+/// Chrome's to within a few units in the last place, with the sign of every zero.
 const MATH_DIGITS: &[&str] = &[
-    "var fs = ['abs', 'acos', 'acosh', 'asin', 'asinh', 'atan', 'atanh', 'cbrt', 'ceil', 'clz32', 'cos', 'cosh', 'exp', 'expm1']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 67108865, -67108865, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
-    "var fs = ['floor', 'fround', 'log', 'log1p', 'log10', 'log2', 'round', 'sign', 'sin', 'sinh', 'sqrt', 'tan', 'tanh', 'trunc']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, -0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 4503599627370497, -4503599627370497, 9007199254740991, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789, 16777217, 3.4e38, 3.5e38, 1e-46]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
-    "var fs = ['atan2', 'pow', 'imul', 'max', 'min', 'hypot']; var vs = [0, -0, 1, -1, 2, -2, 0.5, 3, 1e308, 5e-324, 4294967295, 2147483647, -2147483648, 65537, Infinity, -Infinity, NaN]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { for (var k = 0; k < vs.length; k++) { var v = Math[fs[i]](vs[j], vs[k]); r.push(1 / v === -Infinity ? '-0' : v); } } print(fs[i], r.join(' ')); }",
+    "var fs = ['acos', 'acosh', 'asin', 'asinh', 'atan', 'atanh', 'cbrt', 'cos', 'cosh', 'exp', 'expm1']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 67108865, -67108865, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
+    "var fs = ['log', 'log1p', 'log10', 'log2', 'sin', 'sinh', 'tan', 'tanh']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, -0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 4503599627370497, -4503599627370497, 9007199254740991, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789, 16777217, 3.4e38, 3.5e38, 1e-46]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
+    "var fs = ['atan2', 'pow', 'hypot']; var vs = [0, -0, 1, -1, 2, -2, 0.5, 3, 1e308, 5e-324, 4294967295, 2147483647, -2147483648, 65537, Infinity, -Infinity, NaN]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { for (var k = 0; k < vs.length; k++) { var v = Math[fs[i]](vs[j], vs[k]); r.push(1 / v === -Infinity ? '-0' : v); } } print(fs[i], r.join(' ')); }",
 ];
 
 #[test]
@@ -1368,6 +1383,8 @@ const GLOBAL_ORDER: &[&str] = &[
     "Object.defineProperty(globalThis, 'zn', {value: 1, writable: false, enumerable: false, configurable: false}); function zs() {} function zn() {} var zt;",
     "zm = 1; var zk; function zm() {} var zj; var s = []; for (var k in globalThis) if (k[0] === 'z') s.push(k + ':' + typeof globalThis[k]); print(s); var d = Object.getOwnPropertyDescriptor(globalThis, 'zk'); print(d.writable, d.enumerable, d.configurable); d = Object.getOwnPropertyDescriptor(globalThis, 'zm'); print(d.value, d.writable, d.enumerable, d.configurable);",
     "var za = 1; if (true) { var zc = 2; } for (var zd = 0; zd < 1; zd++) { var ze; } try { var zg; } catch (e) { var zh; } finally { var zi; } function zf() { var zz; } switch (1) { case 1: var zj; } l: { var zk; } for (var zl in {}) { var zm; } while (false) { var zn; } do { var zo; } while (false); var s = []; for (var k in globalThis) if (k[0] === 'z') s.push(k); print(s);",
+    // A function with the name of a global of the language keeps that global's place, built yet or not.
+    listing!("var za = 1; function Map() {} var zb; function Math() {} Object.defineProperty(globalThis, 'Map', {enumerable: true}); Object.defineProperty(globalThis, 'Math', {enumerable: true}); print(F_(Object.keys(globalThis)).join(' ')); print(typeof Map, typeof Math);"),
 ];
 
 #[test]

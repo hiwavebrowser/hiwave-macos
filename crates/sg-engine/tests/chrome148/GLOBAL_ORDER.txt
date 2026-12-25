@@ -24,3 +24,7 @@ true true true
 ==== sg-case 30d2caa67d673d66
 za,zc,zd,ze,zg,zh,zi,zf,zj,zk,zl,zm,zn,zo
 # ok
+==== sg-case 7e0d4c1ff41e5b67
+Math Map print S_ F_ za zb
+function function
+# ok
