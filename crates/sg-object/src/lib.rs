@@ -6,10 +6,13 @@
 //! object's own shape, holds any.
 #![forbid(unsafe_code)]
 
+mod hash;
 mod key;
 pub mod object;
 mod shape;
+pub mod table;
 
+pub use hash::Seed;
 pub use key::PropertyKey;
 pub use object::{Elements, Own};
 pub use shape::{Added, Attributes, Property, ProtoId, Root, ShapeId, ShapeTable, SlotIndex, MAX_PROPERTIES};
