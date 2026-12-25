@@ -3,7 +3,7 @@
 use sg_bytecode::compile;
 use sg_store::HeapStore;
 use sg_vm::model::Model;
-use sg_vm::{Store, Vm};
+use sg_vm::{Halt, Store, Vm};
 use std::time::Instant;
 
 fn run<S: Store>(store: S, source: &str) -> String {
@@ -78,5 +78,20 @@ fn programs_end_the_same_with_a_collection_at_every_allocation() {
         let clock = Instant::now();
         assert_eq!(run(HeapStore::new(1 << 14, 1), source), expected, "{source}");
         println!("{:?} {}", clock.elapsed(), &source[..source.len().min(60)]);
+    }
+}
+
+/// This store keeps no tables yet. The program stops: it is not told of an error it could catch.
+#[test]
+fn a_map_or_set_stops_the_program() {
+    for source in ["new Map();", "try { new Set([1]); } catch (e) {} print('went on');", "Map.groupBy([1], x => x);"] {
+        let mut vm = Vm::new(HeapStore::new(1 << 14, 0)).expect("an empty heap has room");
+        assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
+        vm.set_native_stack(1 << 20);
+        let main = compile(source, 1 << 20).unwrap_or_else(|e| panic!("{e:?}: {source}"));
+        let program = vm.load(&main).expect("good bytecode");
+        let end = vm.run(program).map(|_| ());
+        assert!(matches!(end, Err(Halt::Unsupported("a map or set on a store without tables"))), "{end:?}: {source}");
+        assert!(vm.output().is_empty(), "{source}");
     }
 }

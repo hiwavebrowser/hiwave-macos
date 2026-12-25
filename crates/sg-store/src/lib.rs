@@ -5,8 +5,8 @@
 //! prototype and what a function or an array carries), then its internal slots. Strings are data objects and
 //! environments are plain slot objects, as are symbols (a description and a number). Each method opens the outermost scope and closes it before it returns.
 //!
-//! Not built yet: the prototype is a slot and not part of the shape, the shape table is never swept, and atoms and
-//! symbols are kept for good.
+//! Not built yet: the tables of maps and sets, so a program that makes one stops; the prototype is a slot and not
+//! part of the shape, the shape table is never swept, and atoms and symbols are kept for good.
 #![forbid(unsafe_code)]
 
 mod value;
@@ -16,7 +16,7 @@ pub use value::Value;
 use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, STRING, SYMBOL};
 use sg_object::{object, Attributes, PropertyKey, Root, ShapeTable};
 use sg_value::Value as Raw;
-use sg_vm::{names, Attrs, Callable, Class, Key, Kind, OutOfMemory, Own, Store, Word};
+use sg_vm::{names, Attrs, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Store, Word};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -290,6 +290,7 @@ fn handle<'s>(scope: &'s Scope<Raw>, value: Raw) -> Local<'s> {
 
 impl Store for HeapStore {
     type V = Value;
+    const TABLES: bool = false;
 
     fn registers(&self) -> &[Cell<Value>] {
         &self.roots.registers
@@ -629,6 +630,30 @@ impl Store for HeapStore {
 
     fn freeze_length(&self, array: Value) {
         self.set_fixed(array, B, Raw::bool(false));
+    }
+
+    // Not built yet, and never called: see `TABLES`.
+
+    fn table_len(&self, _: Value) -> u32 {
+        0
+    }
+
+    fn table_get(&self, _: Value, _: Value) -> Option<Value> {
+        None
+    }
+
+    fn table_put(&self, _: &Cell<Value>, _: &Cell<Value>, _: &Cell<Value>) -> Result<Put, OutOfMemory> {
+        Ok(Put::Full)
+    }
+
+    fn table_remove(&self, _: &Cell<Value>, _: &Cell<Value>) -> bool {
+        false
+    }
+
+    fn table_clear(&self, _: Value) {}
+
+    fn table_next(&self, _: Value, _: Cursor) -> Option<(Value, Value, Cursor)> {
+        None
     }
 
     fn global(&self, atom: u32) -> u32 {
