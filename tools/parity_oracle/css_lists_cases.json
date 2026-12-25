@@ -646,7 +646,7 @@
   },
   {
    "name": "style quotes",
-   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}</style><ol style='quotes:\"a\" \"b\"'><li></li></ol><p></p><p style=\"quotes:none\"></p><p style=\"quotes:auto\"></p><p style='quotes:\"a\"'></p><p style='quotes:\"a\" \"b\" \"c\" \"d\"'></p>",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ol,ul,p{margin:0;padding:0;font:inherit}i,u,q,b,s{font:inherit;text-decoration:none}u{float:left;clear:left}.m{float:left;clear:left}.odd{quotes:\"a\"}</style><ol style='quotes:\"a\" \"b\"'><li></li></ol><p></p><p style=\"quotes:none\"></p><p style=\"quotes:auto\"></p><p class=odd></p><p style='quotes:\"a\" \"b\" \"c\" \"d\"'></p>",
    "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('li,p'),function(e){return getComputedStyle(e).quotes}).join('|')+'|'+CSS.supports('quotes','\"a\" \"b\"')+CSS.supports('quotes','auto')})()",
    "chrome": "\"a\" \"b\"|auto|none|auto|auto|\"a\" \"b\" \"c\" \"d\"|truetrue"
   },

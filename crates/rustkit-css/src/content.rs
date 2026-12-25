@@ -239,7 +239,7 @@ pub(crate) fn string_token(chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
 
 #[cfg(test)]
 mod tests {
-    use super::content_string;
+    use super::{content_pieces, content_string, Piece, Quotes};
 
     #[test]
     fn hex_escapes() {
