@@ -85,7 +85,8 @@ mod kept {
     pub const BUFFER: usize = LIBRARY + 40;
     /// The lists of rejected promises, see `promise/rejected.rs`.
     pub const REJECTED: usize = LIBRARY + 45;
-    /// `%ArrayIteratorPrototype%.next` as the realm made it.
+    /// `%TypedArray%.prototype.values`, which is its iterator too, and `%ArrayIteratorPrototype%.next`, as the realm made them.
+    pub const TYPED_VALUES: usize = LIBRARY + 50;
     pub const ARRAY_ITERATOR_NEXT: usize = LIBRARY + 51;
     /// The prototypes of the ten typed arrays, in the order of `typed::KINDS`. The last is `LIBRARY + 61`.
     pub const TYPED: usize = LIBRARY + 52;
