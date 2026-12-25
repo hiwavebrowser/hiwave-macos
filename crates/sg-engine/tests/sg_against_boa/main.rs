@@ -37,6 +37,7 @@ mod reviewed;
 mod set;
 mod string;
 mod symbols;
+mod weak;
 
 fn on_script_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     rustkit_js::spawn_script_thread("sg-against-boa", f).expect("thread").join().expect("engine panicked")
