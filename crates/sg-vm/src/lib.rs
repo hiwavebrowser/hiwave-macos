@@ -10,6 +10,7 @@ mod host;
 mod interp;
 mod iterate;
 pub mod model;
+mod numeric;
 mod runtime;
 mod scope;
 mod store;

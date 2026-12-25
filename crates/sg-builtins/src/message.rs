@@ -185,6 +185,7 @@ fn class_name(class: Class) -> &'static str {
         Class::Set => "Set",
         Class::MapIterator => "Map Iterator",
         Class::SetIterator => "Set Iterator",
+        Class::ArrayBuffer => "ArrayBuffer",
         Class::Uint8Array => "Uint8Array",
         Class::Int8Array => "Int8Array",
         Class::Uint16Array => "Uint16Array",

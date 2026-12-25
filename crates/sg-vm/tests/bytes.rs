@@ -1,6 +1,8 @@
 //! The bytes behind an `ArrayBuffer`, in the stand-in store, against plain vectors.
 use sg_vm::model::Model;
-use sg_vm::{BytesInfo, OutOfMemory, Store, Word};
+use sg_vm::{BytesInfo, Halt, OutOfMemory, Store, Vm, Word};
+use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
 
 /// Each register below this one holds some bytes.
 const PIECES: usize = 6;
@@ -144,7 +146,13 @@ fn dropped_bytes_are_collected() {
 /// Maximums take no memory, but all of them together have a limit. Dropped and detached ones no longer count.
 #[test]
 fn maximums_have_a_limit_together() {
-    let store = Model::new(4096, 0);
+    // Also with a collection at every allocation: it counts anew, and must not miss what is just being made.
+    for stress in [0, 1] {
+        maximums_of(&Model::new(4096, stress));
+    }
+}
+
+fn maximums_of(store: &Model) {
     let registers = store.registers();
     let most: u64 = 1 << 34;
     let fill = || {
@@ -157,7 +165,7 @@ fn maximums_have_a_limit_together() {
         made
     };
     let made = fill();
-    assert!(made > 1, "{made}");
+    assert_eq!(made as u64 * most, 1 << 40);
     // One given away with its maximum makes no room, one given away without it does.
     let moved = store.transfer_bytes(&registers[0], 0, Some(most)).expect("the same maximum").expect("not detached");
     registers[0].set(moved);
@@ -169,4 +177,24 @@ fn maximums_have_a_limit_together() {
     assert!(store.new_bytes(100, None).is_ok(), "one without a maximum is not concerned");
     store.set_top(0);
     assert_eq!(fill(), made);
+}
+
+/// Each can take a collection, so a program that does nothing else still stops when it is told to.
+#[test]
+fn what_makes_or_changes_bytes_looks_at_the_interrupt_word() {
+    let mut vm = Vm::new(Model::new(4096, 0)).expect("an empty heap has room");
+    for word in [1, 7] {
+        vm.set_interrupt(Arc::new(AtomicU64::new(word)), 7);
+        let cx = vm.scope();
+        let bytes = cx.new_bytes(4, Some(8));
+        if word == 7 {
+            assert_eq!(bytes.err(), Some(Halt::Interrupted));
+            assert_eq!(cx.new_bytes(1 << 40, None).err(), Some(Halt::Interrupted));
+            continue;
+        }
+        let bytes = bytes.expect("not told to stop").expect("room");
+        assert_eq!(cx.set_bytes_length(bytes, 6), Ok(true));
+        assert!(cx.new_bytes(1 << 40, None).expect("not told to stop").is_none());
+        assert!(cx.transfer_bytes(bytes, 6, None).expect("not told to stop").is_some());
+    }
 }

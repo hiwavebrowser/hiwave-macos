@@ -434,9 +434,16 @@ impl Room {
 /// - Those methods take the values they need as cells of the register stack, which the collector rewrites; every
 ///   other value a caller holds is stale afterwards.
 /// - Every other method never collects.
-/// - The closure given to [`Store::with_string`] never allocates.
+/// - The closure given to [`Store::with_string`] or [`Store::with_bigint`] never allocates.
 pub trait Store {
     type V: Word;
+
+    /// Whether this store keeps the tables of maps and sets. In one that does not, making a [`Class::Map`] or
+    /// [`Class::Set`] stops the program, so its `table_` methods are never called.
+    const TABLES: bool;
+    /// Whether it keeps the bytes of buffers. In one that does not, making a [`Class::ArrayBuffer`] or a typed
+    /// array stops the program, so its `_bytes` methods are never called.
+    const BYTES: bool;
 
     /// The register stack. The collector reads and rewrites the part below `top`, so all of that must be valid.
     fn registers(&self) -> &[Cell<Self::V>];
@@ -446,6 +453,13 @@ pub trait Store {
     fn new_string(&self, units: &[u16]) -> Result<Self::V, OutOfMemory>;
     /// Reads a string's code units.
     fn with_string<R>(&self, string: Self::V, f: impl FnOnce(&[u16]) -> R) -> R;
+    /// A BigInt: its sign and its magnitude as 64-bit limbs, the least significant first and the last not zero. Zero has
+    /// no limbs and is not negative. There are never more than `sg_bigint::MAX_LIMBS`.
+    fn new_bigint(&self, negative: bool, limbs: &[u64]) -> Result<Self::V, OutOfMemory>;
+    /// Reads a BigInt as [`Store::new_bigint`] was given it.
+    fn with_bigint<R>(&self, bigint: Self::V, f: impl FnOnce(bool, &[u64]) -> R) -> R;
+    /// Keeps a new BigInt for good, for a constant of a program: a number for [`Store::atom`].
+    fn keep_bigint(&self, negative: bool, limbs: &[u64]) -> Result<u32, OutOfMemory>;
     /// A symbol that is the same as no other. `description` holds a string or `undefined`. Symbols are numbered from
     /// 0 in the order they are made, going up by one, so the order the realm makes the well-known ones in fixes
     /// their keys ([`Key::ITERATOR`] and the rest). `OutOfMemory` also when the numbers run out.
@@ -466,7 +480,7 @@ pub trait Store {
     /// Keeps a string for good and returns its number: the same number for the same units. A string that is an array
     /// index may be interned, but it is never a [`Key::Name`].
     fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory>;
-    /// The string with this number.
+    /// The string or BigInt kept under this number.
     fn atom(&self, atom: u32) -> Self::V;
 
     /// `slots` holes inside `outer`: an environment, or a function that stands for the one it closed over.
@@ -506,8 +520,38 @@ pub trait Store {
     fn length(&self, array: Self::V) -> u32;
     /// Sets it, and forgets every index at or above it.
     fn set_length(&self, array: Self::V, length: u32);
+    /// The highest index at or above `from` that is an own property and not configurable.
+    fn last_fixed_index(&self, array: Self::V, from: u32) -> Option<u32> {
+        let mut keys = Vec::new();
+        self.own_keys(array, &mut keys);
+        keys.into_iter().rev().find_map(|key| match key {
+            Key::Index(i) if i >= from && self.own(array, key).is_some_and(|p| !p.attrs.configurable()) => Some(i),
+            _ => None,
+        })
+    }
     fn length_writable(&self, array: Self::V) -> bool;
     fn freeze_length(&self, array: Self::V);
+
+    /// Lends the row an object keeps its elements in, so that many can be read with no property lookup for each. A value
+    /// in `row[i]` is that of the object's own property `i`, a data property that is writable, enumerable and
+    /// configurable.
+    ///
+    /// A hole in the row means: look it up the general way. It says nothing about whether the property exists. The
+    /// object may keep it elsewhere (an accessor, an element that is not writable, enumerable and configurable, one far
+    /// past the others), or a prototype may have it. The same goes for an index past the end of the row, whatever
+    /// `length` says.
+    ///
+    /// `None` when the object answers for its index properties itself: a string wrapper, an arguments object that shares
+    /// its parameters, a typed array, a proxy. A store may always answer `None`, as this body does.
+    ///
+    /// What a caller keeps to:
+    ///
+    /// - `f` neither allocates in the store, nor changes anything in it, nor runs the program's code. The row is gone
+    ///   when `f` returns.
+    /// - After any code of the program has run (a callback, a getter), the row is asked for again.
+    fn with_elements<R>(&self, _object: Self::V, _f: impl FnOnce(&[Self::V]) -> R) -> Option<R> {
+        None
+    }
 
     // The table of a [`Class::Map`] or [`Class::Set`]: entries of a key and a value, in the order they were added.
     // Two keys are the same when they are the same value, but for this: numbers are compared as numbers, whatever

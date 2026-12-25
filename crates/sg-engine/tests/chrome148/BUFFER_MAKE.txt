@@ -50,7 +50,7 @@ RangeError: Invalid array buffer max length | get prototype
 true 3 true 2
 true true
 # ok
-==== sg-case e74c533f8576772c
+==== sg-case c99540d1df1cb82d
 RangeError: Array buffer allocation failed | 33.00000000016795
 RangeError: Array buffer allocation failed | 34
 RangeError: Invalid array buffer length | 36
@@ -113,6 +113,57 @@ RangeError: Invalid array buffer max length | max 281474976710656
 RangeError: Invalid array buffer max length | max 9007199254740991
 RangeError: Invalid array buffer max length | max Infinity
 RangeError: Invalid array buffer max length | max -Infinity
+RangeError: Invalid array buffer length | long 34359738368 len proto
+RangeError: Invalid array buffer max length | len get max max
+RangeError: Invalid array buffer max length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | long 9007199254740991 len proto
+RangeError: Invalid array buffer max length | len get max max
+RangeError: Invalid array buffer max length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | long 9007199254740992 len proto
+RangeError: Invalid array buffer max length | len get max max
+RangeError: Invalid array buffer max length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | long 1152921504606847000 len proto
+RangeError: Invalid array buffer max length | len get max max
+RangeError: Invalid array buffer max length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer length | long Infinity len proto
+RangeError: Invalid array buffer max length | len get max max
+RangeError: Invalid array buffer max length | len max proto
+RangeError: Invalid array buffer length | len max proto
+RangeError: Invalid array buffer max length | len max
+RangeError: Invalid array buffer length | long -1 len
+RangeError: Invalid array buffer length | len
+RangeError: Invalid array buffer max length | len max
+RangeError: Invalid array buffer length | len
+RangeError: Invalid array buffer length | len
+RangeError: Invalid array buffer length | long -Infinity len
+RangeError: Invalid array buffer length | len
+RangeError: Invalid array buffer max length | len max
+RangeError: Invalid array buffer length | len
+RangeError: Invalid array buffer length | len
+RangeError: Invalid array buffer max length | 34359738367 16383
+RangeError: Invalid array buffer max length | 34359738367 1
+RangeError: Invalid array buffer max length | 34359738367 0
+RangeError: Invalid array buffer max length | 16384 16383
+RangeError: Invalid array buffer max length | 16384 1
+RangeError: Invalid array buffer max length | 16384 0
+RangeError: Invalid array buffer length | 16383 16383
+RangeError: Invalid array buffer length | 16383 1
+RangeError: Invalid array buffer max length | 16383 0
+RangeError: Invalid array buffer max length | 1 16383
+RangeError: Invalid array buffer length | 1 1
+RangeError: Invalid array buffer max length | 1 0
+RangeError: Invalid array buffer max length | 0 16383
+RangeError: Invalid array buffer max length | 0 1
+RangeError: Invalid array buffer length | 0 0
+TypeError: Method Map.prototype.get called on incompatible receiver [object ArrayBuffer] | 
 # ok
 ==== sg-case c26061cf86cf9179
 RangeError: Invalid array buffer length | 34359738368

@@ -4,10 +4,11 @@
 //! gives them out and takes them all back when it ends. Nothing here hands out a heap value that outlives the next
 //! allocation: [`Scope::peek`] is for tests of kind and for numbers.
 use crate::host::{Side, Zone};
-use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, RESERVE};
+use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, FUEL, RESERVE};
 use crate::runtime::Descriptor;
 use crate::store::{Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
 use crate::typed::{slots, View};
+use sg_bigint::{BigInt, Error, Meter, Ref};
 use std::cell::Cell;
 use std::marker::PhantomData;
 
@@ -276,6 +277,31 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().class(self.peek(object))
     }
 
+    // ---- bigints ----
+
+    /// A result of `sg_bigint` as a value, or as the error it is in Chrome. `Error::NotAnInteger` is the caller's to
+    /// word.
+    pub fn bigint(&self, result: Result<BigInt, Error>) -> R<Local<'_>> {
+        let v = self.vm.new_bigint(result)?;
+        self.root(v)
+    }
+
+    /// Runs `f` on a BigInt with the meter its work is charged to. `f` must allocate nothing in the store. Panics if it is
+    /// not a BigInt.
+    pub fn with_bigint<T>(&self, bigint: Local, f: impl FnOnce(Ref, &mut Meter) -> T) -> T {
+        self.vm.with_bigint(self.peek(bigint), f)
+    }
+
+    /// What to return for an error of `sg_bigint`, as in [`Scope::bigint`].
+    pub fn bigint_error(&self, error: Error) -> Halt {
+        self.vm.bigint_error(error)
+    }
+
+    /// `StringToBigInt`: `None` for a text that is no BigInt.
+    pub fn parse_bigint(&self, string: Local) -> R<Option<BigInt>> {
+        self.vm.parse_bigint(self.peek(string))
+    }
+
     // ---- keys ----
 
     /// The key for a name, interning it.
@@ -320,6 +346,12 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// A new object. `proto` is an object or `null`.
     pub fn object_with(&self, proto: Local, class: Class, slots: u8) -> R<Local<'_>> {
+        if !S::TABLES && matches!(class, Class::Map | Class::Set) {
+            return Err(Halt::Unsupported("a map or set on a store without tables"));
+        }
+        if !S::BYTES && (class == Class::ArrayBuffer || class.element_size().is_some()) {
+            return Err(Halt::Unsupported("an ArrayBuffer on a store without bytes"));
+        }
         let v = self.store().new_object(self.cell(proto)?, class, slots).map_err(OutOfMemory::halt)?;
         self.root(v)
     }
@@ -410,6 +442,16 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(v)
     }
 
+    /// The value of an object's own element `index` with no property lookup, where the store lends it
+    /// ([`Store::with_elements`]). `None` says nothing about the element: it is then asked for the general way.
+    pub fn element(&self, object: Local, index: u32) -> R<Option<Local<'_>>> {
+        let value = self.store().with_elements(self.peek(object), |row| row.get(index as usize).copied()).flatten();
+        match value.filter(|v| v.kind() != Kind::Hole) {
+            Some(value) => self.root(value).map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// `[[Get]]` of an object, with `receiver` as the `this` of a getter.
     pub fn get_as(&self, object: Local, key: Key, receiver: Local) -> R<Local<'_>> {
         let v = self.vm.get_from(self.peek(object), key, self.cell(receiver)?)?;
@@ -467,14 +509,19 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.define_own(self.cell(object)?, key, &desc)
     }
 
-    /// `SameValue`.
-    pub fn same_value(&self, a: Local, b: Local) -> bool {
+    /// `SameValue`. It can stop, because two BigInts may be long.
+    pub fn same_value(&self, a: Local, b: Local) -> R<bool> {
         self.vm.same_value(self.peek(a), self.peek(b))
     }
 
-    /// `IsStrictlyEqual`.
-    pub fn strict_equal(&self, a: Local, b: Local) -> bool {
-        self.vm.strict_equal(self.peek(a), self.peek(b)).unwrap_or(false)
+    /// `IsStrictlyEqual`. It can stop, as [`Scope::same_value`] can.
+    pub fn strict_equal(&self, a: Local, b: Local) -> R<bool> {
+        self.vm.strict_equal(self.peek(a), self.peek(b))
+    }
+
+    /// [`Scope::strict_equal`], for a value of a row the store lends ([`Store::with_elements`]). It can stop too.
+    pub fn strict_equal_to(&self, a: Local, b: S::V) -> R<bool> {
+        self.vm.strict_equal(self.peek(a), b)
     }
 
     /// `CreateDataProperty`: `false` when the object refuses.
@@ -515,11 +562,14 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().table_len(self.peek(table))
     }
 
-    /// Every key on its way to a table comes through here. No store compares bigints by value yet, so one stops the
-    /// program.
+    /// Every key on its way to a table comes through here, to be charged for: a BigInt is a key by its value, which may
+    /// be long.
     fn table_key<'k>(&self, key: Local<'k>) -> R<Local<'k>> {
         match self.kind(key) {
-            Kind::BigInt => Err(Halt::Unsupported("a bigint as the key of a map or set")),
+            Kind::BigInt => {
+                self.charge(self.with_bigint(key, |x, _| x.units()))?;
+                Ok(key)
+            }
             _ => Ok(key),
         }
     }
@@ -556,10 +606,12 @@ impl<'v, S: Store> Scope<'v, S> {
         Ok(Some((self.root(key)?, self.root(value)?, after)))
     }
 
-    // ---- bytes: see `Store` ----
+    // ---- bytes: see `Store`. What makes or moves them can take a whole collection, also when it is refused, so each
+    // time the interrupt word is looked at ----
 
     /// `None` when there is no memory for them.
     pub fn new_bytes(&self, length: u64, maximum: Option<u64>) -> R<Option<Local<'_>>> {
+        self.charge(FUEL)?;
         self.store().new_bytes(length, maximum).ok().map(|bytes| self.root(bytes)).transpose()
     }
 
@@ -569,11 +621,13 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// Whether they have this length now: not when there is no memory, nor when they cannot be that long.
     pub fn set_bytes_length(&self, bytes: Local, length: u64) -> R<bool> {
+        self.charge(FUEL)?;
         Ok(self.store().set_bytes_length(self.cell(bytes)?, length).unwrap_or(false))
     }
 
     /// Moves them to new ones. `None`, and nothing changed, when there is no memory, or they are detached.
     pub fn transfer_bytes(&self, bytes: Local, length: u64, maximum: Option<u64>) -> R<Option<Local<'_>>> {
+        self.charge(FUEL)?;
         let new = self.store().transfer_bytes(self.cell(bytes)?, length, maximum);
         new.ok().flatten().map(|bytes| self.root(bytes)).transpose()
     }
@@ -791,6 +845,12 @@ impl<'v, S: Store> Scope<'v, S> {
             Some(d) => Ok(d),
             None => self.vm.to_number(self.cell(value)?),
         }
+    }
+
+    /// `ToNumeric`: a number, or a BigInt as it is.
+    pub fn to_numeric(&self, value: Local) -> R<Local<'_>> {
+        let v = self.vm.numeric(self.peek(value))?;
+        self.root(v)
     }
 
     /// `ToIntegerOrInfinity`.
