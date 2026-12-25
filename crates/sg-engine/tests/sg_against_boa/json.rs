@@ -48,6 +48,8 @@ for (var i = 0; i < before.length; i++) for (var k = 0; k < next.length; k++) P(
 var next = ['{', '}', '[', ']', ',', ':', '"', '1', '-', '.', 'E', 'f', '\\', '\t', '\u001f', 'ÿ', '日'];
 for (var i = 0; i < before.length; i++) for (var k = 0; k < next.length; k++) P(before[i] + next[k] + ' ~');"#,
     r#"var s = '['; for (var i = 0; i < 300; i++) s += i + ','; P(s + 'x]'); P(s + '1 2]'); P(s); P(s + ']'); P(s + '"abc'); s = '[\n'; for (i = 0; i < 300; i++) s += i + ',\n'; P(s + 'x]'); P(s + '  "\\q"]'); P(s + '{"a":1,}]'); P(s + '1]]');"#,
+    r#"var u = ['\u007f', '\u0080', '\u00ff', '\u0100', '\u0101', '\u2028', '\ud800', '\uffff', '\u0162', '\u0175', '\u0122']; for (var i = 0; i < u.length; i++) { P('"\\' + u[i] + '"'); P('"\\u' + u[i] + '"'); P('"\\u00' + u[i] + '"'); P('"abc\\' + u[i] + ' and a long text after it"'); P('{"\\' + u[i] + '":1}'); }
+P('"\\\u0100'); P('"\\u0\u0131"'); P('\u0100'); P('"\u0100\\x"'); P('"\u0100\\\u0100"');"#,
 ];
 
 #[test]
@@ -68,7 +70,6 @@ const JSON_PARSE: &[&str] = &[
     r#"var o = JSON.parse('{"1000000":1,"5":2,"x":3,"4":4,"3":5}'); print(JSON.stringify(o)); var s = '{'; for (var i = 0; i < 60; i++) s += (i ? ',' : '') + '"' + (59 - i) + '":' + i; o = JSON.parse(s + '}'); print(Object.keys(o).join(), o[0], o[59]);"#,
     r#"var o = JSON.parse('{"constructor":1,"toString":2,"valueOf":3,"hasOwnProperty":4,"length":5,"prototype":6,"toJSON":7}'); print(Object.keys(o).join(), o.constructor, o.toString, o.length); print(JSON.stringify(o));"#,
     r#"Object.defineProperty(Object.prototype, 'a', {set: function () { print('set'); }, get: function () { return 'got'; }, configurable: true}); Object.defineProperty(Array.prototype, '0', {set: function () { print('set 0'); }, configurable: true}); var o = JSON.parse('{"a":1}'), l = JSON.parse('[5,6]'); print(Object.getOwnPropertyDescriptor(o, 'a').value, l.length, Object.getOwnPropertyDescriptor(l, '0').value);"#,
-    r#"Object.freeze(Object.prototype); Object.freeze(Array.prototype); print(JSON.stringify(JSON.parse('{"toString":1,"x":[1,2]}')));"#,
     r#"var a = JSON.parse('[1,"b",null,true,[],{}]'); print(Array.isArray(a), a.length, Object.getPrototypeOf(a) === Array.prototype, Object.getOwnPropertyNames(a).join()); var d = Object.getOwnPropertyDescriptor(a, 0); print(d.value, d.writable, d.enumerable, d.configurable); d = Object.getOwnPropertyDescriptor(a, 'length'); print(d.value, d.writable, d.enumerable, d.configurable); a.push(1); a[9] = 1; print(a.length); var o = JSON.parse('{"a":1}'); d = Object.getOwnPropertyDescriptor(o, 'a'); print(d.writable, d.enumerable, d.configurable, Object.isExtensible(o), Object.getPrototypeOf(o) === Object.prototype); o.b = 2; delete o.a; print(JSON.stringify(o));"#,
     r#"Array = function () { print('Array'); }; Object = function () { print('Object'); }; print(JSON.stringify(JSON.parse('[{"a":[]}]')));"#,
     r#"var v = JSON.parse('"\\"\\\\\\/\\b\\f\\n\\r\\t\\u0041\\u00e9\\u20ac\\u0000"'); print(v.length, JSON.stringify(v), v === '"\\/\b\f\n\r\tA\u00e9\u20ac\0'); v = JSON.parse('"/"'); print(v); v = JSON.parse('"\\u000a\\u000A\\uABCD\\uabcd\\uAbCd"'); print(v.length, v[2] === v[3], v[3] === v[4]); print(JSON.parse('"a\u2028b\u2029c\u007f"').length);"#,
@@ -148,6 +149,7 @@ const JSON_STRINGIFY: &[&str] = &[
     r#"S([0.1, 0.1 + 0.2, 1 / 3, 1e300, 1e-300, 5e-324, 1.7976931348623157e308, 100, 1e20, 1e21, 123e-20, 4294967296, 2147483647, -2147483648, -1e-7, 0.000001]); S({a: -1.5, b: 1e21}); S([1e21], null, 2);"#,
     r#"function N() { try { print(JSON.stringify.apply(undefined, arguments)); } catch (e) { print(e.name, e instanceof TypeError); } } var o = {}; o.a = o; N(o); var a = [1]; a[1] = a; N(a); o = {x: {y: [0, {}]}}; o.x.y[1].z = o.x; N(o); N([o]); N(o, null, 1); N(o, function (k, v) { return v; }); N(o, ['x']); N(o, ['x', 'y', 'z']); N({a: 1}, function (k, v) { return k === 'a' ? this : v; }); o = {b: {toJSON: function () { return o; }}}; N(o); o = {a: 1, toJSON: function () { return {b: [this.a]}; }}; o.self = o; N(o); var s = {v: 1}; N([s, s, {s: s, t: [s]}]); class A { constructor() { this.me = this; } } N(new A()); o = Object.create(null); o.o = {o: o}; N(o); var d = {}, at = d; for (var i = 0; i < 300; i++) at = at.n = {}; N(d); at.n = d; N(d); at.n = at; N(d); at.n = s; N(d); var r = []; o = {get g() { r.push('g'); return 1; }}; o.o = o; N(o); print(r.join()); N([s, s]);"#,
     r#"var a = []; a[0] = a; C(a); a = [1, 2]; a[2] = [a]; C(a); C([1, [a]]); a = [[[[[0]]]]]; a[0][0][0][0][0] = a; C(a); a[0][0][0][0][0] = a[0]; C(a); a = [[[[[[0]]]]]]; a[0][0][0][0][0][0] = a; C(a); C(a, null, 2); C(a, function (k, v) { return v; }); a = []; a[10] = a; C(a); (function () { arguments[0] = arguments; C(arguments); C([arguments]); })(1); (function () { 'use strict'; arguments[1] = [arguments]; C(arguments); arguments.name = arguments; delete arguments[1]; C(arguments); })(1, 2); (function () { arguments[''] = arguments; Object.setPrototypeOf(arguments, null); C(arguments); })();"#,
+    r#"S({a: 1, b: [], c: {d: [2]}}, null, 0.9); S({a: 1}, null, new Number(0.5)); S({a: 1}, null, 5e-324); S({a: 1}, null, -0.5); S({a: 1}, null, 1.5); S({a: 1}, ['a'], 0.9); S([[1], {}], function (k, v) { return v; }, 0.1); S([], null, 0.9); S([[]], null, 0.9);"#,
 ];
 
 #[test]
@@ -252,6 +254,7 @@ const JSON_LATER: &[&str] = &[
     r#"print(eval('(' + JSON.stringify({a: '\u2028\u2029'}) + ')').a.length); function* g() { yield JSON.parse('[1]'); } for (var v of g()) print(JSON.stringify(v)); async function f() { try { JSON.parse('{'); } catch (e) { print(e.message); } await 0; print(JSON.stringify({done: true})); } f();"#,
     r#"var s = 'x'.repeat(1 << 28); try { print(JSON.stringify([s, s, s]).length); } catch (e) { print(e.name, e.message); }"#,
     r#"C(new (function () { this.x = this; })()); C(new (class { constructor() { this.x = this; } })()); var n = {}; n.K = function () { this.x = this; }; C(new n.K());"#,
+    r#"Object.freeze(Object.prototype); Object.freeze(Array.prototype); print(JSON.stringify(JSON.parse('{"toString":1,"x":[1,2]}')));"#,
 ];
 
 #[test]

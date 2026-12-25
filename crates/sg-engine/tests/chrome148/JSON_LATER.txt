@@ -142,3 +142,6 @@ TypeError: Converting circular structure to JSON
     --> starting at object with constructor 'n.K'
     --- property 'x' closes the circle
 # ok
+==== sg-case 82132289114933a4
+{"toString":1,"x":[1,2]}
+# ok

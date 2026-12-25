@@ -123,9 +123,6 @@ constructor,toString,valueOf,hasOwnProperty,length,prototype,toJSON 1 2 5
 ==== sg-case 68b4cf6170f534cd
 1 2 5
 # ok
-==== sg-case 82132289114933a4
-{"toString":1,"x":[1,2]}
-# ok
 ==== sg-case f90871db838bb77d
 true 6 true 0,1,2,3,4,5,length
 1 true true true
