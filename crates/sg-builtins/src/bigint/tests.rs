@@ -104,7 +104,7 @@ const OPERATORS: [(&str, Operator); 8] =
 #[test]
 fn operators() {
     let cases = section("operators");
-    assert_eq!(cases.len(), 18 * 18 + 260 + 32 * 4);
+    assert_eq!(cases.len(), 18 * 18 + 260 + 32 * 4 + 90);
     for case in cases {
         let (a, b) = (value(case[0]), value(case[1]));
         for ((name, operator), expected) in OPERATORS.iter().zip(&case[2..10]) {
@@ -217,6 +217,11 @@ fn strings_and_literals() {
             assert_eq!(read_answer(parse(&bytes, &mut go())), case[1], "{} in Latin-1", case[0]);
         }
     }
+    // So many digits of 1234567890 again and again.
+    for case in section("from long string") {
+        let digits: Vec<u8> = b"1234567890".iter().copied().cycle().take(case[0].parse().unwrap()).collect();
+        assert_eq!(read_answer(parse(&digits, &mut go())), case[1], "{} digits", case[0]);
+    }
     for case in section("literal") {
         assert_eq!(read_answer(parse_literal(&unquote(case[0]), &mut go())), case[1], "{}", case[0]);
     }
@@ -247,18 +252,43 @@ fn to_strings() {
     }
 }
 
+#[test]
+fn a_radix_there_is_not() {
+    for case in section("bad radix") {
+        for x in ["1", "-r1x3"] {
+            let text = to_string(value(x).as_ref(), case[0].parse().unwrap(), &mut go());
+            assert_eq!(format!("!{:?}", text.unwrap_err()), case[1], "radix {}", case[0]);
+        }
+    }
+}
+
 /// Stopped after any amount of work, an operation says so and nothing else; what it announces grows with the work.
 #[test]
 fn a_meter_stops_every_long_operation() {
     let (a, b) = (value("r1x900"), value("-r3x400"));
     let digits = "7".repeat(9000);
+    let hex = format!("0x{digits}");
     let y = BigInt::from(6u64);
+    let next = inc(a.as_ref(), &mut go()).unwrap();
     type Work<'a> = Box<dyn Fn(&mut Meter) -> Result<(), Error> + 'a>;
     let mut all: Vec<(&str, u64, Work)> = vec![
         ("**", 10_000, Box::new(|m| pow(a.as_ref(), y.as_ref(), m).map(drop))),
         ("to string", 1000, Box::new(|m| to_string(a.as_ref(), 10, m).map(drop))),
         ("from string", 500, Box::new(|m| parse(digits.as_bytes(), m).map(drop))),
         ("~", 28, Box::new(|m| bit_not(a.as_ref(), m).map(drop))),
+        ("-x", 28, Box::new(|m| neg(a.as_ref(), m).map(drop))),
+        ("++", 28, Box::new(|m| inc(a.as_ref(), m).map(drop))),
+        ("--", 28, Box::new(|m| dec(a.as_ref(), m).map(drop))),
+        ("/ by one longer in the lowest limb", 28, Box::new(|m| div(a.as_ref(), next.as_ref(), m).map(drop))),
+        ("% by the same", 28, Box::new(|m| rem(a.as_ref(), next.as_ref(), m).map(drop))),
+        (">>", 28, Box::new(|m| shr(a.as_ref(), y.as_ref(), m).map(drop))),
+        ("asUintN", 10, Box::new(|m| as_uint_n(30_000, a.as_ref(), m).map(drop))),
+        ("literal", 280, Box::new(|m| parse_literal(digits.as_bytes(), m).map(drop))),
+        ("hexadecimal string", 280, Box::new(|m| parse(hex.as_bytes(), m).map(drop))),
+        ("hexadecimal literal", 280, Box::new(|m| parse_literal(hex.as_bytes(), m).map(drop))),
+        ("to string in radix 2", 1700, Box::new(|m| to_string(a.as_ref(), 2, m).map(drop))),
+        ("to string in radix 8", 590, Box::new(|m| to_string(a.as_ref(), 8, m).map(drop))),
+        ("to string in radix 16", 440, Box::new(|m| to_string(a.as_ref(), 16, m).map(drop))),
         ("<<", 28, Box::new(|m| shl(a.as_ref(), y.as_ref(), m).map(drop))),
         ("asIntN", 10, Box::new(|m| as_int_n(30_000, a.as_ref(), m).map(drop))),
     ];
@@ -289,12 +319,48 @@ fn a_meter_stops_every_long_operation() {
 }
 
 #[test]
-fn a_ref_takes_any_limbs() {
-    assert!(Ref::new(true, &[0, 0]) == BigInt::ZERO.as_ref());
-    assert_eq!(Ref::new(true, &[5, 0]).limbs(), [5]);
-    assert_eq!(answer(rem(Ref::new(true, &[7, 0, 0]), Ref::new(false, &[0, 0]), &mut go())), "!DivisionByZero");
+fn a_ref_takes_any_limbs_up_to_the_limit() {
+    let new = |negative, limbs| Ref::new(negative, limbs).unwrap();
+    assert!(new(true, &[0, 0]) == BigInt::ZERO.as_ref());
+    assert_eq!(new(true, &[5, 0]).limbs(), [5]);
+    assert_eq!(answer(rem(new(true, &[7, 0, 0]), new(false, &[0, 0]), &mut go())), "!DivisionByZero");
     assert_eq!(show(&BigInt::from(i64::MIN)), "-8000000000000000");
     assert_eq!(show(&BigInt::from(u64::MAX)), "ffffffffffffffff");
+    let mut limbs = vec![0; MAX_LIMBS + 1];
+    limbs[MAX_LIMBS - 1] = 1;
+    assert_eq!(Ref::new(false, &limbs).map(|x| x.bit_length()), Ok(MAX_BITS - 63));
+    limbs[MAX_LIMBS] = 1;
+    assert_eq!(Ref::new(false, &limbs), Err(Error::TooBig));
+}
+
+/// The meter is asked before anything is allocated for a result, so an operation that never asks allocated nothing.
+#[test]
+fn two_limbs_never_ask_the_meter() {
+    let short = |x: &BigInt| x.as_ref().limbs().len() <= 2;
+    let mut asked = 0;
+    let mut pairs = 0;
+    for case in section("operators") {
+        let (a, b) = (value(case[0]), value(case[1]));
+        if !short(&a) || !short(&b) {
+            continue;
+        }
+        for (name, operator) in OPERATORS {
+            let result = operator(a.as_ref(), b.as_ref(), &mut |_| {
+                asked += 1;
+                true
+            });
+            assert!(asked == 0 || result.is_ok_and(|x| !short(&x)), "{} {name} {} asked", case[0], case[1]);
+            asked = 0;
+            pairs += 1;
+        }
+    }
+    assert!(pairs >= 8 * (14 * 14 + 90), "{pairs} pairs");
+    let long = value("-r5x900");
+    for bits in 0..=128 {
+        let never = &mut |_: u32| -> bool { panic!("asked for {bits} bits") };
+        as_uint_n(bits, long.as_ref(), never).unwrap();
+        as_int_n(bits, long.as_ref(), never).unwrap();
+    }
 }
 
 /// Values of 128 MiB: the last ones Chrome makes and the first ones it does not.
@@ -320,6 +386,13 @@ fn limits() {
         text.resize(prefix.len() + count, digit);
         text
     };
+    // The operands are announced before they are read, also where the answer is an error.
+    let one = int(1);
+    for (operator, x, y) in
+        [(add as Operator, top, one.as_ref()), (add, minus_top, minus_max), (div, top, max), (rem, minus_top, max)]
+    {
+        assert_eq!(answer(operator(x, y, &mut |_| false)), "!Stopped");
+    }
     let mut done = 0;
     for case in section("limits") {
         let i = |x: i64| int(x);

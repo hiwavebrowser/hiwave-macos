@@ -33,12 +33,17 @@ fn combine(
     x: Ref,
     y: Ref,
     op: impl Fn(u64, u64) -> u64,
-    small: impl Fn(i128, i128) -> i128,
+    small: impl Fn(u128, u128) -> u128,
     may_grow: bool,
     meter: &mut Meter,
 ) -> Result<BigInt, Error> {
-    if let (Some(a), Some(b)) = (x.small_signed(), y.small_signed()) {
-        return Ok(BigInt::from_i128(small(a, b)));
+    let negative = op(sign_limb(x), sign_limb(y)) != 0;
+    if x.limbs.len() <= 2 && y.limbs.len() <= 2 {
+        // As below, on the lowest 128 bits; those above are the signs. Only -2^128 has no room.
+        let value = small(low_128(128, x), low_128(128, y));
+        if !negative || value != 0 {
+            return Ok(BigInt::from_u128(negative, if negative { value.wrapping_neg() } else { value }));
+        }
     }
     let len = x.limbs.len().max(y.limbs.len());
     if may_grow && len >= MAX_LIMBS && !x.is_zero() && !y.is_zero() {
@@ -46,7 +51,6 @@ fn combine(
     }
     charge(meter, len)?;
     let mut out: Vec<u64> = complement(x).zip(complement(y)).take(len + 1).map(|(a, b)| op(a, b)).collect();
-    let negative = op(sign_limb(x), sign_limb(y)) != 0;
     if negative {
         limbs::negate(&mut out);
     }
@@ -95,11 +99,11 @@ fn shift(x: Ref, y: Ref, left: bool, meter: &mut Meter) -> Result<BigInt, Error>
 
 /// `x << by`, where `x` is not zero.
 pub fn shift_left(x: Ref, by: u64, meter: &mut Meter) -> Result<BigInt, Error> {
-    if let (Some(low), 0..=63) = (x.small(), by) {
-        return Ok(BigInt::from_u128(x.negative, u128::from(low) << by));
-    }
     if by > MAX_BITS || x.bit_length() + by > MAX_BITS {
         return Err(Error::TooBig);
+    }
+    if let Some(magnitude) = x.two_limbs().filter(|_| x.bit_length() + by <= 128) {
+        return Ok(BigInt::from_u128(x.negative, magnitude << by));
     }
     let zeros = (by / 64) as usize;
     charge(meter, zeros + x.limbs.len())?;
@@ -114,13 +118,15 @@ pub fn shift_left(x: Ref, by: u64, meter: &mut Meter) -> Result<BigInt, Error> {
     Ok(BigInt::from_vec(x.negative, out))
 }
 
-/// `x >> by`, where `x` is not zero.
+/// `x >> by`, where neither is zero.
 fn shift_right(x: Ref, by: u64, meter: &mut Meter) -> Result<BigInt, Error> {
     if by >= x.bit_length() {
         return Ok(BigInt::from_i128(-i128::from(x.negative)));
     }
-    if let Some(value) = x.small_signed() {
-        return Ok(BigInt::from_i128(value >> by));
+    if let Some(magnitude) = x.two_limbs() {
+        // As below. `by` is from 1 to 127, so there is room for the 1.
+        let lost = magnitude & ((1 << by) - 1) != 0;
+        return Ok(BigInt::from_u128(x.negative, (magnitude >> by) + u128::from(x.negative && lost)));
     }
     let (dropped, kept) = x.limbs.split_at((by / 64) as usize);
     charge(meter, x.limbs.len())?;
@@ -137,6 +143,9 @@ fn shift_right(x: Ref, by: u64, meter: &mut Meter) -> Result<BigInt, Error> {
 /// `BigInt.asUintN(bits, x)`; the engine has made an index of `bits`. A negative `x` has as many bits as are asked
 /// for: Chrome 148 takes 1073741760 with `-5n` and refuses 1073741761.
 pub fn as_uint_n(bits: u64, x: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
+    if bits <= 128 {
+        return Ok(BigInt::from_u128(false, low_128(bits, x)));
+    }
     if !x.negative && x.bit_length() <= bits {
         return x.copy(meter);
     }
@@ -148,12 +157,18 @@ pub fn as_uint_n(bits: u64, x: Ref, meter: &mut Meter) -> Result<BigInt, Error> 
 
 /// `BigInt.asIntN(bits, x)`; the engine has made an index of `bits`.
 pub fn as_int_n(bits: u64, x: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
-    if x.bit_length() < bits {
-        return x.copy(meter);
-    }
     let Some(sign_bit) = bits.checked_sub(1) else {
         return Ok(BigInt::ZERO);
     };
+    if bits <= 128 {
+        let value = low_128(bits, x);
+        let negative = value >> sign_bit == 1;
+        let magnitude = if negative { value.wrapping_neg() & (u128::MAX >> (128 - bits)) } else { value };
+        return Ok(BigInt::from_u128(negative, magnitude));
+    }
+    if x.bit_length() < bits {
+        return x.copy(meter);
+    }
     // Not more than the bits of `x`, so within the limit.
     let mut out = low_bits(bits, x, meter)?;
     let negative = out.last().is_some_and(|top| top >> (sign_bit % 64) & 1 == 1);
@@ -162,6 +177,17 @@ pub fn as_int_n(bits: u64, x: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
         mask_top(&mut out, bits);
     }
     Ok(BigInt::from_vec(negative, out))
+}
+
+/// The lowest `bits` bits of the two's complement, at most 128. Only the lowest two limbs of `x` have a part in them.
+fn low_128(bits: u64, x: Ref) -> u128 {
+    let limb = |i: usize| x.limbs.get(i).copied().unwrap_or(0);
+    let magnitude = limbs::wide(limb(1), limb(0));
+    let value = if x.negative { magnitude.wrapping_neg() } else { magnitude };
+    match bits {
+        0 => 0,
+        _ => value & (u128::MAX >> (128 - bits)),
+    }
 }
 
 /// The lowest `bits` bits of the two's complement, at most [`MAX_BITS`], in as many limbs as they need.

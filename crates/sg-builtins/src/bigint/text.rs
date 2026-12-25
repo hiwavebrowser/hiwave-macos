@@ -12,8 +12,9 @@ struct Radix {
 }
 
 impl Radix {
+    /// `radix` is from 2 to 36.
     fn new(radix: u32) -> Radix {
-        let radix = u64::from(radix.clamp(2, 36));
+        let radix = u64::from(radix);
         let (mut digits, mut chunk) = (1, radix);
         while let Some(next) = chunk.checked_mul(radix) {
             (digits, chunk) = (digits + 1, next);
@@ -193,8 +194,11 @@ fn combine(digits: Vec<u64>, chunk: u64, meter: &mut Meter) -> Result<Vec<u64>, 
     Ok(groups.pop().unwrap_or_default())
 }
 
-/// `x.toString(radix)`, for a radix from 2 to 36.
+/// `x.toString(radix)`; [`Error::BadRadix`] for one that is not from 2 to 36.
 pub fn to_string(x: Ref, radix: u32, meter: &mut Meter) -> Result<String, Error> {
+    if !(2..=36).contains(&radix) {
+        return Err(Error::BadRadix);
+    }
     let radix = Radix::new(radix);
     if let Some(mut value) = x.small() {
         // The digits from the last one back; 64 and a sign are the most there can be.
@@ -331,7 +335,7 @@ impl Writer {
     }
 
     fn write_small(&self, mut x: Vec<u64>, width: usize, out: &mut Vec<u8>, meter: &mut Meter) -> Result<(), Error> {
-        charge(meter, x.len() * x.len() / 2)?;
+        charge(meter, x.len() * x.len() / 2 + width)?;
         let start = out.len();
         while !x.is_empty() {
             let mut chunk = self.by.div_rem(&mut x);

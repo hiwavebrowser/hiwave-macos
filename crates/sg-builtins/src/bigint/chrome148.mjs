@@ -43,7 +43,7 @@ function record() {
   };
   const errors = {
     'Maximum BigInt size exceeded': '!TooBig', 'Division by zero': '!DivisionByZero', 'Invalid string length': '!StringTooLong',
-    'Exponent must be positive': '!NegativeExponent',
+    'Exponent must be positive': '!NegativeExponent', 'toString() radix argument must be between 2 and 36': '!BadRadix',
   };
   const ask = (f) => {
     let answer;
@@ -86,6 +86,12 @@ function record() {
     row(a, b, ...operators(value(a), value(b)));
   }
 
+  // One or two limbs with one or two.
+  for (let i = 0; i < 90; i++) {
+    const a = `${i & 4 ? '-' : ''}r${9000 + 2 * i}x${1 + (i & 1)}`, b = `${i & 8 ? '-' : ''}r${9001 + 2 * i}x${1 + (i >> 1 & 1)}`;
+    row(a, b, ...operators(value(a), value(b)));
+  }
+
   // q * b + r for the smallest and the largest remainder, and one below a multiple.
   section('exact division');
   for (const [m, n] of [...lengths, [1, 1], [2, 1], [1, 2], [2, 2], [3, 2], [2, 5], [7, 3], [5, 5], [50, 120], [60, 61]]) for (let i = 0; i < 3; i++) {
@@ -109,7 +115,7 @@ function record() {
 
   section('shifts');
   for (const x of ['0', '1', '-1', '5', '-5', '8000000000000000', '-8000000000000000', 'ffffffffffffffff', '-ffffffffffffffff', '-10000000000000000', '-ffffffffffffffffffffffffffffffff',
-    '-100000000000000000000000000000001', 'r1x3', '-r2x3', '-r4x4', '-r5x7'])
+    '-100000000000000000000000000000001', 'r1x2', '-r2x2', '-r4x2', 'r5x2', 'r1x3', '-r2x3', '-r4x4', '-r5x7'])
     for (const n of [0n, 1n, 4n, 63n, 64n, 65n, 127n, 128n, 129n, 200n, 448n, p(30) - 65n, p(30), p(64), p(130)]) {
       const v = value(x);
       // What would make a very long value is asked for under `limits`.
@@ -119,7 +125,7 @@ function record() {
 
   section('wrap');
   for (const x of ['0', '1', '-1', '5', '-5', '80', '-80', '-81', '7fffffffffffffff', '8000000000000000', '-8000000000000000', '-8000000000000001', 'ffffffffffffffff', '-ffffffffffffffff',
-    '10000000000000000', '-10000000000000000', '80000000000000000000000000000000', '-80000000000000000000000000000000', '-80000000000000000000000000000001', 'r1x3', '-r2x3', 'r4x4', '-r5x7'])
+    '10000000000000000', '-10000000000000000', '80000000000000000000000000000000', '-80000000000000000000000000000000', '-80000000000000000000000000000001', 'r1x2', '-r2x2', '-r4x2', 'r5x2', 'r1x3', '-r2x3', 'r4x4', '-r5x7', '-r2x40'])
     for (const n of [0, 1, 2, 8, 31, 32, 63, 64, 65, 127, 128, 129, 192, 200, 448, 2 ** 30, 2 ** 53 - 1])
       row(x, n, ask(() => BigInt.asUintN(n, value(x))), ask(() => BigInt.asIntN(n, value(x))));
 
@@ -155,6 +161,12 @@ function record() {
     '0o777777777777777777777', '0o1000000000000000000000', '0o1777777777777777777777', '0o2000000000000000000000', '0o' + '7654321'.repeat(30), '0b1' + '0'.repeat(63), '0b1' + '0'.repeat(64), '0b1' + '01'.repeat(80), '0x' + '123456789abcdefABCDEF0'.repeat(9),
     '1234567890'.repeat(12), '1' + '0'.repeat(300),
   ]) row(quote(s), ask(() => BigInt(s)));
+  // Lengths on both sides of whole groups of 256 chunks of 19 digits, for odd and even numbers of groups.
+  section('from long string');
+  for (const groups of [1, 2, 3, 4, 5, 6, 7, 9]) for (const more of [0, 1, 1000]) {
+    const digits = groups * 256 * 19 + more;
+    row(digits, ask(() => BigInt('1234567890'.repeat(digits / 10 + 1).slice(0, digits))));
+  }
   section('literal');
   for (const s of ['0', '1', '12_345', '1_2_3', '0xF_F', '0Xab', '0b1_01', '0B1', '0o7_7', '0O10', '18446744073709551616', '1_8446744073709551616', '0xffff_ffff_ffff_ffff_ffff', '9'.repeat(100), '0x0'])
     row(quote(s), ask(() => (0, eval)(s + 'n')));
@@ -169,6 +181,9 @@ function record() {
   }
   // With many zeros between the digits, at both sides of every split.
   for (const e of [100, 456, 457, 912, 5000]) for (const d of [-1n, 0n, 1n]) row(`d${e}`, hex(d), written((10n ** BigInt(e) + d).toString()));
+
+  section('bad radix');
+  for (const radix of [0, 1, 37, 4294967295]) row(radix, ask(() => (5n).toString(radix)));
 
   // Values of 128 MiB. An answer: its sign, its length in bits and its lowest 64 bits.
   section('limits');

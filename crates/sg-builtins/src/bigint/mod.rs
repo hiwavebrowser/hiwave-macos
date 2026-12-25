@@ -1,8 +1,9 @@
 //! BigInt arithmetic, with nothing of the engine in it.
 //!
 //! An operand is a [`Ref`]: a sign and a slice of 64-bit limbs, the least significant first, wherever they are held.
-//! A result is a [`BigInt`] in ordinary memory, for the caller to copy to where it wants it; up to two limbs are held
-//! in place, so arithmetic on small values allocates nothing.
+//! A result is a [`BigInt`] in ordinary memory, for the caller to copy to where it wants it. Up to two limbs are held in
+//! place: an operator whose operands and result have no more than that allocates nothing, and neither do [`as_int_n`]
+//! and [`as_uint_n`] to 128 bits or fewer, however long the operand is.
 //!
 //! **Errors.** [`Error`] says what went wrong and the engine words it. The limits are Chrome 148's, measured, and
 //! some are tighter than the size of the exact result: see [`add`], [`mul`] and [`bit_and`].
@@ -47,12 +48,17 @@ pub enum Error {
     NotAnInteger,
     /// `RangeError: Invalid string length`
     StringTooLong,
+    /// `RangeError: toString() radix argument must be between 2 and 36`
+    BadRadix,
     /// The [`Meter`] said to stop. This is not for the program to see.
     Stopped,
 }
 
 /// Told of work about to be done, in units; answers whether to go on. A unit is some 32 products of two limbs or
 /// steps along an operand, about as long as a turn of a small loop in a program.
+///
+/// The operands are borrowed while it runs, so it must not touch the memory they are in: no allocation in the engine's
+/// heap, and no collection.
 pub type Meter<'a> = dyn FnMut(u32) -> bool + 'a;
 
 const LIMBS_PER_UNIT: usize = 32;
@@ -75,8 +81,16 @@ pub struct Ref<'a> {
 }
 
 impl<'a> Ref<'a> {
-    /// Any limbs will do: zeros at the end are dropped.
-    pub fn new(negative: bool, limbs: &'a [u64]) -> Ref<'a> {
+    /// Zeros at the end are dropped. [`Error::TooBig`] for more than [`MAX_LIMBS`] after that, which no result has.
+    pub fn new(negative: bool, limbs: &'a [u64]) -> Result<Ref<'a>, Error> {
+        let value = Ref::of(negative, limbs);
+        if value.limbs.len() > MAX_LIMBS {
+            return Err(Error::TooBig);
+        }
+        Ok(value)
+    }
+
+    fn of(negative: bool, limbs: &'a [u64]) -> Ref<'a> {
         let limbs = limbs::trim(limbs);
         Ref { negative: negative && !limbs.is_empty(), limbs }
     }
@@ -128,19 +142,25 @@ impl<'a> Ref<'a> {
         }
     }
 
-    /// The value, if its magnitude is one limb or zero.
+    /// The magnitude, if it is two limbs or fewer.
     #[inline]
-    fn small_signed(self) -> Option<i128> {
-        let magnitude = i128::from(self.small()?);
-        Some(if self.negative { -magnitude } else { magnitude })
+    fn two_limbs(self) -> Option<u128> {
+        match *self.limbs {
+            [] => Some(0),
+            [low] => Some(u128::from(low)),
+            [low, high] => Some(limbs::wide(high, low)),
+            _ => None,
+        }
     }
 
     fn with_sign(self, negative: bool) -> Ref<'a> {
-        Ref::new(negative, self.limbs)
+        Ref::of(negative, self.limbs)
     }
 
     fn copy(self, meter: &mut Meter) -> Result<BigInt, Error> {
-        charge(meter, self.limbs.len())?;
+        if self.limbs.len() > 2 {
+            charge(meter, self.limbs.len())?;
+        }
         Ok(BigInt::from_slice(self.negative, self.limbs))
     }
 }
@@ -252,12 +272,12 @@ pub fn sub(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
 /// `x++`. Unlike `x + 1n` this is refused only when the result itself does not fit. Measured in Chrome 148 with `++`
 /// and `--` on the shortest and the longest value of [`MAX_LIMBS`].
 pub fn inc(x: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
-    sum(x, Ref::new(false, &[1]), true, meter)
+    sum(x, Ref::of(false, &[1]), true, meter)
 }
 
 /// `x--`, with the limit of [`inc`].
 pub fn dec(x: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
-    sum(x, Ref::new(true, &[1]), true, meter)
+    sum(x, Ref::of(true, &[1]), true, meter)
 }
 
 /// `-x`
@@ -267,8 +287,17 @@ pub fn neg(x: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
 
 /// `exact`: the limit is on the result, and not on the operands' length.
 fn sum(x: Ref, y: Ref, exact: bool, meter: &mut Meter) -> Result<BigInt, Error> {
-    if let (Some(a), Some(b)) = (x.small_signed(), y.small_signed()) {
-        return Ok(BigInt::from_i128(a + b));
+    if let (Some(a), Some(b)) = (x.two_limbs(), y.two_limbs()) {
+        // As below, except that a carry out of two limbs is left to it.
+        match (x.negative == y.negative, a.checked_sub(b)) {
+            (true, _) => {
+                if let Some(sum) = a.checked_add(b) {
+                    return Ok(BigInt::from_u128(x.negative, sum));
+                }
+            }
+            (false, Some(rest)) => return Ok(BigInt::from_u128(x.negative, rest)),
+            (false, None) => return Ok(BigInt::from_u128(y.negative, b - a)),
+        }
     }
     if y.is_zero() {
         return x.copy(meter);
@@ -276,10 +305,10 @@ fn sum(x: Ref, y: Ref, exact: bool, meter: &mut Meter) -> Result<BigInt, Error> 
     if x.is_zero() {
         return y.copy(meter);
     }
+    let len = x.limbs.len().max(y.limbs.len());
+    charge(meter, len)?;
     let (long, short) = if limbs::cmp(x.limbs, y.limbs).is_lt() { (y, x) } else { (x, y) };
-    let len = long.limbs.len();
     if x.negative != y.negative {
-        charge(meter, len)?;
         let mut out = long.limbs.to_vec();
         limbs::sub(&mut out, short.limbs);
         return Ok(BigInt::from_vec(long.negative, out));
@@ -287,7 +316,6 @@ fn sum(x: Ref, y: Ref, exact: bool, meter: &mut Meter) -> Result<BigInt, Error> 
     if !exact && len >= MAX_LIMBS {
         return Err(Error::TooBig);
     }
-    charge(meter, len)?;
     let mut out = Vec::with_capacity(len + 1);
     out.extend_from_slice(long.limbs);
     if limbs::add(&mut out, short.limbs) {
@@ -307,6 +335,9 @@ pub fn mul(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
     if let (Some(a), Some(b)) = (x.small(), y.small()) {
         return Ok(BigInt::from_u128(negative, u128::from(a) * u128::from(b)));
     }
+    if let Some(product) = x.two_limbs().zip(y.two_limbs()).and_then(|(a, b)| a.checked_mul(b)) {
+        return Ok(BigInt::from_u128(negative, product));
+    }
     if x.is_zero() || y.is_zero() {
         return Ok(BigInt::ZERO);
     }
@@ -323,9 +354,14 @@ pub fn div(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
         let quotient = a.checked_div(b).ok_or(Error::DivisionByZero)?;
         return Ok(BigInt::from_u128(negative, u128::from(quotient)));
     }
+    if let (Some(a), Some(b)) = (x.two_limbs(), y.two_limbs()) {
+        return Ok(BigInt::from_u128(negative, a.checked_div(b).ok_or(Error::DivisionByZero)?));
+    }
     if y.is_zero() {
         return Err(Error::DivisionByZero);
     }
+    // What the comparison reads at most.
+    charge(meter, x.limbs.len().min(y.limbs.len()))?;
     if limbs::cmp(x.limbs, y.limbs).is_lt() {
         return Ok(BigInt::ZERO);
     }
@@ -338,9 +374,14 @@ pub fn rem(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
         let rest = a.checked_rem(b).ok_or(Error::DivisionByZero)?;
         return Ok(BigInt::from_u128(x.negative, u128::from(rest)));
     }
+    if let (Some(a), Some(b)) = (x.two_limbs(), y.two_limbs()) {
+        return Ok(BigInt::from_u128(x.negative, a.checked_rem(b).ok_or(Error::DivisionByZero)?));
+    }
     if y.is_zero() {
         return Err(Error::DivisionByZero);
     }
+    // What the comparison reads at most.
+    charge(meter, x.limbs.len().min(y.limbs.len()))?;
     if limbs::cmp(x.limbs, y.limbs).is_lt() {
         return x.copy(meter);
     }
@@ -376,7 +417,7 @@ pub fn pow(x: Ref, y: Ref, meter: &mut Meter) -> Result<BigInt, Error> {
         return Err(Error::TooBig);
     }
     if x.limbs == [2] {
-        return bits::shift_left(Ref::new(x.negative && odd, &[1]), n, meter);
+        return bits::shift_left(Ref::of(x.negative && odd, &[1]), n, meter);
     }
     let mut result = BigInt::from(1_u64);
     let mut square = x.copy(meter)?;
