@@ -49,3 +49,42 @@ fn text_beside_a_span_in_a_webkit_box_is_painted() {
     assert_eq!(texts, ["one", "two"]);
     assert!(!commands.iter().any(|c| matches!(c, DisplayCommand::PushOpacity(_))));
 }
+
+/// The inline children of a `-webkit-box` share lines, so the spaces between them stay. The offset
+/// of the last letter from the first is what a block gives the same line. Chrome 148: "one two" at
+/// 39.14 in both; two spans with only white space between them touch in a `-webkit-box`.
+#[test]
+fn spaces_between_the_inline_children_of_a_webkit_box_stay() {
+    let engine = Engine::new(EngineConfig::default()).expect("engine");
+    let offset = |display: &str, body: &str| {
+        let html = format!("<!doctype html><div style='display:{display};font:16px/20px Arial'>{body}</div>");
+        let document = Rc::new(Document::parse_html(&html).expect("parse"));
+        let mut layout = engine.build_layout_from_document(&document, &[]);
+        layout.layout(&Dimensions { content: Rect::new(0.0, 0.0, 800.0, 0.0), ..Default::default() });
+        // The place of each text's first glyph that is not a space.
+        let at: Vec<f32> = DisplayList::build(&layout)
+            .commands
+            .iter()
+            .filter_map(|c| match c {
+                DisplayCommand::Text { text, x, advances, .. } if !text.trim().is_empty() => {
+                    let spaces = text.chars().take_while(|c| *c == ' ').count();
+                    Some(x + advances.iter().flatten().take(spaces).sum::<f32>())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(at.len(), 2, "{display}: {body}");
+        at[1] - at[0]
+    };
+    for (body, same_line) in [
+        ("one <span>two</span>", "one <span>two</span>"),
+        (" one <span>two </span>", "one <span>two</span>"),
+        ("<span>a </span> <span>b</span>", "<span>a </span><span>b</span>"),
+        ("<span>a</span> <span> b</span>", "<span>a</span><span> b</span>"),
+        ("<span>a </span><span> b</span>", "<span>a </span><span>b</span>"),
+        ("<span>a</span> <span>b</span>", "<span>a</span><span>b</span>"),
+    ] {
+        let (got, want) = (offset("-webkit-box", body), offset("block", same_line));
+        assert!((got - want).abs() < 0.1, "{body}: {got}, a block {want}");
+    }
+}

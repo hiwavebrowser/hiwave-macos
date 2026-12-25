@@ -166,7 +166,14 @@ fn drop_emptied(boxes: &mut Vec<LayoutBox>, dropped: &mut Vec<LayoutBox>) {
 pub(crate) fn settle(parent: &mut LayoutBox) -> Vec<LayoutBox> {
     let mut dropped = Vec::new();
     let display = parent.style.display;
-    let went = if display.is_flex() || display.is_grid() {
+    if parent.style.is_webkit_flexbox() {
+        // Its inline children share lines, but white space alone makes no box there and takes no
+        // space from its neighbours: `<i>a</i> <i> b</i>` reads "a b" (Chrome 148).
+        parent.children.retain(|c| {
+            !(collapsible(c) && matches!(&c.box_type, BoxType::Text(t) if t.chars().all(|c| c == ' ')))
+        });
+    }
+    let went = if parent.style.blockifies_children() {
         // Each child is an item of its own (a text is one in an anonymous box), and stays one.
         for child in &mut parent.children {
             if settle_run(std::slice::from_mut(child), Beside::Open) {
