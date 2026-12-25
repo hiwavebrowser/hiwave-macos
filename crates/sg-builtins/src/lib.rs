@@ -10,7 +10,7 @@
 #![forbid(unsafe_code)]
 
 mod array;
-mod bigint;
+pub mod bigint;
 mod boolean;
 mod date;
 mod error;
