@@ -137,6 +137,9 @@ mod button_background_tests;
 #[cfg(test)]
 #[path = "tests/text_transform_layout_tests.rs"]
 mod text_transform_layout_tests;
+mod downloads;
+pub use downloads::{AskedBy, PageDownload};
+pub use rustkit_net::download;
 mod drag_drop;
 mod tab_focus;
 mod select_popup;
@@ -157,6 +160,7 @@ mod incremental_layout;
 mod forced_reuse;
 mod background_patch;
 mod root_restyle;
+mod edge_spaces;
 #[cfg(test)]
 #[path = "tests/restyle_invalidation_tests.rs"]
 mod restyle_invalidation_tests;
@@ -179,6 +183,8 @@ mod painted_region_tests;
 mod transparent_frame_tests;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub use presenter::WindowSurface;
+mod page_zoom;
+pub use page_zoom::{zoom_step_down, zoom_step_up, SiteZooms};
 mod page_protocol;
 pub use page_protocol::{
     connect, content_turn_wait, LiveClock, DevtoolsAnswer, DevtoolsQuery, DialogReply, LoadState, PageCmd, PageEndpoint,
@@ -265,6 +271,13 @@ pub fn delete_site_storage(dir: &std::path::Path) -> Result<(), String> {
 pub fn flush_site_storage() -> bool {
     web_storage::flush()
 }
+/// SITE-STORAGE: at exit, write what is queued and close the files, so a run started right after
+/// gets them at once instead of when this process is gone. IndexedDB closes first: it is on disk
+/// only while `localStorage` holds the profile. `false` when a writer did not stop in time.
+pub fn close_site_storage() -> bool {
+    let idb = rustkit_idb::service::set_dir(None);
+    web_storage::set_dir(None).is_ok() && idb.is_ok()
+}
 /// The `sessionStorage` areas kept for the app's tab `app_tab` (tests).
 #[doc(hidden)]
 pub fn storage_tab_session_areas(app_tab: u64) -> usize {
@@ -312,6 +325,9 @@ mod nav_initiator_metadata_tests;
 #[path = "tests/negative_calc_tests.rs"]
 mod negative_calc_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/cookie_site_tests.rs"]
+mod cookie_site_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/nested_body_tests.rs"]
 mod nested_body_tests;
 mod inspector_page;
@@ -355,9 +371,13 @@ pub use inspector::{
 };
 pub use rustkit_bindings::MutationKind;
 mod script_net;
+mod web_sockets;
 mod module_prefetch;
 mod layout_ctx;
 mod svg_prepass;
+#[cfg(test)]
+#[path = "tests/web_socket_tests.rs"]
+mod web_socket_tests;
 #[cfg(test)]
 #[path = "tests/test_server.rs"]
 mod test_server;
@@ -394,6 +414,8 @@ mod frame_round_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/clock_at_present_tests.rs"]
 mod clock_at_present_tests;
+mod load_source;
+pub use load_source::{copy_load_sources, note_opened_tab, LoadBy};
 mod script_cors;
 mod script_error_detail;
 #[cfg(test)]
@@ -402,6 +424,9 @@ mod window_error_event_tests;
 #[cfg(test)]
 #[path = "tests/focus_shown_tests.rs"]
 mod focus_shown_tests;
+#[cfg(test)]
+#[path = "tests/autofocus_tests.rs"]
+mod autofocus_tests;
 #[cfg(test)]
 #[path = "tests/frame_canvas_tests.rs"]
 mod frame_canvas_tests;
@@ -588,14 +613,29 @@ mod sync_xhr_tests;
 #[path = "tests/inline_mid_line_tests.rs"]
 mod inline_mid_line_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/wrapped_link_click_tests.rs"]
+mod wrapped_link_click_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/link_hit_grid_tests.rs"]
+mod link_hit_grid_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_hit_cost_tests.rs"]
+mod inline_hit_cost_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/inline_out_of_flow_tests.rs"]
 mod inline_out_of_flow_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_wrap_tests.rs"]
+mod inline_wrap_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/logical_size_tests.rs"]
 mod logical_size_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/window_event_path_tests.rs"]
 mod window_event_path_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/download_tests.rs"]
+mod download_tests;
 #[cfg(all(test, feature = "headless"))]
 #[path = "tests/document_type_tests.rs"]
 mod document_type_tests;
@@ -1271,6 +1311,9 @@ mod hidden_tiles_build_tests;
 #[path = "tests/retained_style_tests.rs"]
 mod retained_style_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/page_zoom_tests.rs"]
+mod page_zoom_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/paint_only_web_font_tests.rs"]
 mod paint_only_web_font_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1339,6 +1382,7 @@ pub use script_budget::{
     SCRIPT_LAYOUT_UNITS_PER_ELEMENT, forced_layout_elements, js_bytecode_ops, js_work_units,
 };
 mod engine_live;
+mod lists;
 mod engine_anim_frame;
 mod engine_scripts;
 mod engine_script_flush;
@@ -1624,6 +1668,9 @@ mod grid_flexible_row_tests;
 #[path = "tests/grid_order_tests.rs"]
 mod grid_order_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/inline_edge_space_tests.rs"]
+mod inline_edge_space_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/place_shorthand_tests.rs"]
 mod place_shorthand_tests;
 #[cfg(all(test, target_os = "macos", feature = "headless"))]
@@ -1895,7 +1942,7 @@ mod clip_path_shape_tests;
 mod script_global_lexical_tests;
 use rustkit_net::document_type::DocumentType;
 use rustkit_net::policy::FetchPolicy;
-use rustkit_net::{LoaderConfig, NetError, ReferrerPolicy, Request, RequestDestination, ResourceLoader};
+use rustkit_net::{CookieSite, LoaderConfig, NetError, ReferrerPolicy, Request, RequestDestination, ResourceLoader};
 pub use rustkit_renderer::RenderStats;
 #[cfg(windows)]
 pub use rustkit_renderer::CaptureMetadata as ScreenshotMetadata;
@@ -1957,7 +2004,7 @@ pub enum EngineEvent {
     /// Navigation started.
     NavigationStarted { view_id: EngineViewId, url: Url },
     /// Navigation committed (first bytes received).
-    NavigationCommitted { view_id: EngineViewId, url: Url },
+    NavigationCommitted { view_id: EngineViewId, url: Url, nav_id: u64 },
     /// Page fully loaded.
     PageLoaded {
         view_id: EngineViewId,
@@ -1989,8 +2036,6 @@ pub enum EngineEvent {
     },
     /// View received focus.
     ViewFocused { view_id: EngineViewId },
-    /// Download started.
-    DownloadStarted { url: Url, filename: String },
     /// Image loaded.
     ImageLoaded {
         view_id: EngineViewId,
@@ -2039,6 +2084,8 @@ struct SubresourceReferrer {
     site: Option<String>,
     /// What is behind the `blob:` URL this load is of ([`Engine::blob_of`]).
     blob: Option<(bytes::Bytes, String)>,
+    /// The document's place among its page's documents, for `SameSite` cookies.
+    cookie_site: CookieSite,
     /// The document whose security the requests are held to: this one, or the https one above it.
     document: Option<Url>,
     /// The images asked for were picked from a `srcset` or a `<picture>`.
@@ -2051,6 +2098,7 @@ impl SubresourceReferrer {
     fn get_for(&self, url: Url, destination: RequestDestination) -> Request {
         let mut request = Request::get(url)
             .referrer_policy(self.policy)
+            .cookie_site(self.cookie_site.clone())
             .container(rustkit_net::Container::Document(self.document.clone()))
             .destination(destination);
         request.cache_site = self.site.clone();
@@ -2075,9 +2123,10 @@ impl SubresourceReferrer {
 /// gradient lane caps at 50 per axis; this is the same total.
 const MAX_SVG_BACKGROUND_TILES: usize = 2500;
 
-/// The nearest whole pixel, a half going up. Chrome's are the screen's; here a CSS px is one when this runs.
+/// The nearest whole pixel of the screen, a half going up, in CSS px (`rustkit_css::device_scale`).
 fn whole_px(v: f32) -> f32 {
-    (v + 0.5).floor()
+    let scale = rustkit_css::device_scale::get();
+    (v * scale + 0.5).floor() / scale
 }
 
 /// `rect` with its sides at whole pixels: where Chrome paints an image, a background or a mask.
@@ -2135,7 +2184,8 @@ fn svg_background_commands(
     let mut commands = vec![rustkit_layout::DisplayCommand::PushClip(rect)];
     for tile in tiles {
         // A tile under a pixel would round away.
-        let to = if tile.width < 1.0 || tile.height < 1.0 { tile } else { whole_px_rect(tile) };
+        let pixel = 1.0 / rustkit_css::device_scale::get();
+        let to = if tile.width < pixel || tile.height < pixel { tile } else { whole_px_rect(tile) };
         // A standalone SVG document: `currentColor` is the initial black.
         for command in svg.render_onto((tile.width, tile.height), to, rustkit_css::Color::BLACK) {
             rustkit_layout::clip_vector_command(command, rect, &mut commands);
@@ -2309,6 +2359,8 @@ struct DocState {
     /// Script requests the live loop has started for the current document
     /// and not yet delivered.
     live_requests: Vec<script_net::LiveRequest>,
+    /// The current document's WebSockets.
+    web_sockets: Vec<web_sockets::Socket>,
     /// Modules a dynamic `import()` asked for after the load that the live
     /// loop has started and not yet supplied, and how many it has started
     /// for the current document (the page's module cap).
@@ -2377,9 +2429,18 @@ struct DocState {
     /// Who started the navigation the embedder was last handed (`take_script_navigation*`), for the load of
     /// that URL: its Sec-Fetch-Site, Sec-Fetch-User and Referer (NAV-INITIATOR-METADATA).
     nav_initiator: std::cell::RefCell<Option<NavInitiator>>,
+    /// Who asks for the next load ([`Engine::next_load_by`]), taken by it.
+    load_by: std::cell::Cell<Option<LoadBy>>,
     /// WINDOW-OPEN: the bodies of POST forms aimed at a new tab, by action URL, until
     /// [`Engine::take_open_requests`] hands them out with their requests.
     open_posts: std::cell::RefCell<Vec<(String, OpenPost)>>,
+    /// Files navigations of this view were answered with, by the URL asked for, until [`Engine::take_downloads`].
+    downloads: std::cell::RefCell<Vec<(Url, rustkit_net::DownloadJob)>>,
+    /// Files this tab saved since the person last did something in it, and the number of the activation
+    /// they were counted from ([`Engine::may_save`]). Kept across documents.
+    saved_since: std::cell::Cell<(u64, u32)>,
+    /// Who the embedder says asked for the next load, and its URL ([`Engine::load_asked_by`]).
+    asked_by: std::cell::RefCell<Option<(Url, AskedBy)>>,
     /// Navigations this view has begun (`begin_nav_as`): an armed POST is for the next one only.
     navs_begun: u64,
     /// Causes noted since the last relayout (see `relayout_cause`).
@@ -2425,6 +2486,8 @@ struct NavInitiator {
     policy: ReferrerPolicy,
     /// The page had transient user activation when the navigation was taken (a click, a key press).
     user: bool,
+    /// The request says so in its Referer and Fetch Metadata too. A new tab's (WINDOW-OPEN) only decides cookies.
+    refers: bool,
     armed_at: std::time::Instant,
     after_nav: u64,
 }
@@ -2585,6 +2648,12 @@ struct ViewState {
     page_audible: bool,
     /// Headless bounds (only set for headless views, None for window-based views).
     headless_bounds: Option<Bounds>,
+    /// The page zoom (#988, `page_zoom`): points per CSS px. A frame has its page's.
+    zoom: f32,
+    /// Device px per point: the display's scale.
+    backing: f32,
+    /// A frame's view: its bounds are CSS px, not the window's.
+    bounds_are_css: bool,
     /// Bounds the view was given since its last layout (`set_view_bounds`):
     /// the next live turn lays out once, at these, and fires `resize`.
     pending_resize: Option<Bounds>,
@@ -2861,6 +2930,7 @@ impl ViewState {
         self.canvas_paints.clear();
         // The last document's requests are nobody's now.
         self.live_requests.clear();
+        self.web_sockets.clear();
         self.live_modules.clear();
         self.live_modules_started = 0;
         self.live_images.clear();
@@ -3006,15 +3076,23 @@ pub struct EngineConfig {
     /// unless `HIWAVE_WEBASSEMBLY=1`: defining it changes what real pages do
     /// (they take their wasm path), and W1 has stated gaps (no memory grow).
     pub webassembly: bool,
+    /// `WebSocket` in every realm with the script network. On unless `HIWAVE_WEBSOCKET=0`; to ship it off,
+    /// make the default `== Some("1")`, as for `webassembly`.
+    pub web_socket: bool,
     /// With nested contexts on: pre-built spare frames, so a frame inserted
     /// by script has its about:blank document at once (JETSTREAM-IFRAME-SYNC).
     /// On by default; tests can set this to `false` to compare late attach.
     pub frame_spares: bool,
     /// Optional replay proxy URL (test-only, for deterministic HAR replay).
     pub replay_proxy: Option<Url>,
+    /// See `rustkit_net::LoaderConfig::any_loopback_web_socket`: for test hosts only.
+    pub any_loopback_web_socket: bool,
     /// A cookie jar shared with other engines (MULTI-VIEW-TABS: the app's one
     /// jar for every tab). `None`: the engine's loader keeps a jar of its own.
     pub cookie_jar: Option<Arc<rustkit_net::CookieJar>>,
+    /// Each site's page zoom, shared with other engines and the app (#988): a document starts at
+    /// its site's. `None`: a view keeps the zoom it was given ([`Engine::set_view_zoom`]).
+    pub site_zooms: Option<SiteZooms>,
     /// Stop a page script that is still running when `script_budget_ms` is
     /// spent, at its next call into the host (a read or write of the
     /// document: most DOM methods; a property the bindings keep in script
@@ -3110,9 +3188,12 @@ impl Default for EngineConfig {
             // frames in a built app or parity-capture before the flip.
             nested_contexts: std::env::var("HIWAVE_NESTED_CONTEXTS").ok().as_deref() == Some("1"),
             webassembly: std::env::var("HIWAVE_WEBASSEMBLY").ok().as_deref() == Some("1"),
+            web_socket: std::env::var("HIWAVE_WEBSOCKET").ok().as_deref() != Some("0"),
             frame_spares: true,
             replay_proxy: None,
+            any_loopback_web_socket: false,
             cookie_jar: None,
+            site_zooms: None,
             interrupt_scripts_at_budget: false,
             live_turn_budget_ms: 5_000,
             live_script_stop_ms: None,
@@ -3683,7 +3764,7 @@ thread_local! {
 /// holding a view borrow can use it.
 fn image_env_of(config: &EngineConfig, viewport: Option<(f32, f32)>) -> image_source::Env {
     let (w, h) = viewport.unwrap_or((800.0, 600.0));
-    image_source::Env { viewport_w: w, viewport_h: h, dpr: config.device_pixel_ratio.max(0.1) }
+    image_source::Env { viewport_w: w, viewport_h: h, dpr: (config.device_pixel_ratio * rustkit_css::device_scale::get()).max(0.1) }
 }
 
 /// Opens a turn of script on `bindings` for the watchdog, which stops it
@@ -4243,6 +4324,9 @@ pub struct OpenRequest {
     /// embedder that loads the tab in another view arms it there first
     /// ([`Engine::arm_open_post`]).
     pub post: Option<OpenPost>,
+    /// The page that asked, for the tab's cookies: armed on the view that asked, as `post` is; an embedder
+    /// that loads the tab in another view arms it there first ([`Engine::arm_opener`]).
+    pub from: Option<Url>,
 }
 
 /// The POST a form sends to the tab it opens ([`OpenRequest::post`]).
@@ -4354,6 +4438,7 @@ impl Engine {
             user_agent: config.user_agent.clone(),
             cookies_enabled: config.cookies_enabled,
             replay_proxy: config.replay_proxy.clone(),
+            any_loopback_web_socket: config.any_loopback_web_socket,
             cookie_jar: config.cookie_jar.clone(),
             ..Default::default()
         };
@@ -4473,6 +4558,7 @@ impl Engine {
                 images_planned_for: 0,
                 script_policy: None,
                 live_requests: Vec::new(),
+                web_sockets: Vec::new(),
                 live_modules: Vec::new(),
                 live_modules_started: 0,
                 live_images: Vec::new(),
@@ -4490,7 +4576,11 @@ impl Engine {
                 load_tail: None,
                 armed_post: std::cell::RefCell::new(None),
                 nav_initiator: std::cell::RefCell::new(None),
+                load_by: std::cell::Cell::new(None),
                 open_posts: std::cell::RefCell::new(Vec::new()),
+                downloads: std::cell::RefCell::default(),
+                saved_since: std::cell::Cell::default(),
+                asked_by: std::cell::RefCell::default(),
                 navs_begun: 0,
                 relayout_pending: PendingCauses::default(),
                 relayout_stats: RelayoutStats::default(),
@@ -4535,6 +4625,9 @@ impl Engine {
             page_hidden: false,
             page_audible: false,
             headless_bounds,
+            zoom: 1.0,
+            backing: 1.0,
+            bounds_are_css: false,
             pending_resize: None,
             announced_viewport: None,
             inspector: Inspector::new(&self.config.inspector),
@@ -4749,13 +4842,14 @@ impl Engine {
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let viewhost_id = view.viewhost_id;
         let is_headless = view.headless_bounds.is_some();
+        let backing = view.backing;
 
-        debug!(?id, ?bounds, is_headless, "Resizing view");
+        debug!(?id, ?bounds, is_headless, backing, "Resizing view");
 
         // A frame's document has no texture of its own (its page's frame draws it), so its size has no
         // texture's limits: it may be 0x0, or past the GPU's largest.
         if let Some(presenter) = self.presenter.as_mut().filter(|_| !view.framed) {
-            presenter.apply_bounds(viewhost_id, is_headless, bounds)?;
+            presenter.apply_bounds(viewhost_id, is_headless, bounds, backing)?;
         }
 
         if is_headless {
@@ -4806,12 +4900,13 @@ impl Engine {
             self.relayout_for(id, RelayoutCause::Resize)?;
         }
 
+        let css = self.enter_zoom(id, bounds);
         if let Some(view) = self.views.get_mut(&id) {
             // As `fire_mouse`: a document being left hears no `resize`;
             // `innerWidth`/`innerHeight` are kept current all the same.
             let leaving = view.control.stops_all();
             if let Some(bindings) = view.doc.bindings.as_ref().filter(|_| !view.doc.script_retired) {
-                let sized = bindings.set_dimensions(bounds.width as f64, bounds.height as f64);
+                let sized = bindings.set_dimensions(page_zoom::whole_px(css.0), page_zoom::whole_px(css.1));
                 if leaving {
                     debug!(?id, "Resize event not dispatched: the document is being left");
                 } else {
@@ -5035,12 +5130,8 @@ impl Engine {
             return false;
         };
         jar.clear();
+        load_source::clear();
         true
-    }
-
-    /// Get the download manager.
-    pub fn download_manager(&self) -> Arc<rustkit_net::DownloadManager> {
-        self.loader.download_manager()
     }
 
     /// Get GPU info.
@@ -5522,6 +5613,10 @@ mod css_wide_tests;
 #[path = "tests/css_value_pages_tests.rs"]
 mod css_value_pages_tests;
 
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/text_align_computed_tests.rs"]
+mod text_align_computed_tests;
+
 #[cfg(test)]
 #[path = "tests/color_space_tests.rs"]
 mod color_space_tests;
@@ -5567,6 +5662,15 @@ mod logical_property_tests;
 // The two-value form was handed whole to `parse_length`, which fails on
 // it, so `gap: 10px 20px` set neither (nested layout matrix,
 // `gap-two-value-shorthand-dropped`).
+#[cfg(test)]
+#[path = "tests/css_cases.rs"]
+mod css_cases;
+#[cfg(test)]
+#[path = "tests/css_alias_tests.rs"]
+mod css_alias_tests;
+#[cfg(test)]
+#[path = "tests/css_lists_tests.rs"]
+mod css_lists_tests;
 #[cfg(test)]
 #[path = "tests/gap_shorthand_tests.rs"]
 mod gap_shorthand_tests;
@@ -5753,6 +5857,9 @@ mod walk_smalls_tests;
 #[cfg(test)]
 #[path = "tests/grid_item_child_abspos_tests.rs"]
 mod grid_item_child_abspos_tests;
+#[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_track_lengths_tests.rs"]
+mod grid_track_lengths_tests;
 
 // Needs a headless view: `cargo test -p rustkit-engine --features headless`.
 #[cfg(all(test, target_os = "macos", feature = "headless"))]

@@ -277,7 +277,7 @@ async fn a_cache_hit_is_held_to_its_redirects() {
             redirect_chain: chain.clone(),
             any_address: false,
         };
-        for cookies in [false, true] {
+        for cookies in [None, Some(rustkit_http::SiteAccess::CrossSite)] {
             loader.cache().put(crate::CacheKey::new(&start, "https://page.test", cookies), cached.clone());
         }
         for (destination, may) in [(RequestDestination::Script, script_may), (RequestDestination::Image, true)] {

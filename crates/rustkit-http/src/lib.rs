@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Version};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio_rustls::rustls::pki_types::ServerName;
 use thiserror::Error;
@@ -24,7 +25,11 @@ use url::Url;
 
 mod addr;
 pub mod cookies;
+pub mod same_site;
 pub mod fetch_site;
+pub mod websocket;
+#[cfg(test)]
+mod body_sink_tests;
 #[cfg(test)]
 mod cookies_persist_tests;
 #[cfg(test)]
@@ -33,7 +38,8 @@ mod host_header_tests;
 mod no_body_tests;
 #[cfg(test)]
 mod redirect_method_tests;
-pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie};
+pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie, SameSite};
+pub use same_site::{CookieSite, SiteAccess};
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};
 
 /// The request that follows a redirect (Fetch "HTTP-redirect fetch", step 12), as Chrome 148 sends
@@ -91,6 +97,8 @@ pub struct RedirectHooks {
     pub referer: Option<RefererRule>,
     pub check: Option<HopCheck>,
     pub cookies: Option<CookieRule>,
+    /// Who asks, for `SameSite`. The default sends and keeps only `SameSite=None` cookies.
+    pub site: CookieSite,
     /// The request is in cors mode (a script's fetch or XHR): its Origin follows the chain ([`OriginChain`]): a
     /// redirected GET carries it once any URL has been cross-origin to the request's origin, `null` once a hop
     /// taints it. A navigation (a form POST) or a no-cors request sends none on a GET a 301/302/303 makes of its
@@ -343,6 +351,14 @@ pub enum HttpError {
 
     #[error("Response headers exceed {0} bytes")]
     HeadersTooLarge(usize),
+}
+
+async fn tls_handshake(connector: &TlsConnector, host: &str, stream: TcpStream) -> Result<tokio_rustls::client::TlsStream<TcpStream>, HttpError> {
+    // A URL writes an IPv6 address in brackets; the certificate check takes the address alone.
+    let name = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    let server_name = ServerName::try_from(name.to_string())
+        .map_err(|e| HttpError::TlsError(format!("invalid server name: {e}")))?;
+    connector.connect(server_name, stream).await.map_err(handshake_error)
 }
 
 /// A failed handshake as our error. rustls writes a name mismatch with the host asked for and every
@@ -647,6 +663,8 @@ pub struct Client {
     address_policy: AddressPolicy,
     resolver: Arc<dyn Resolve>,
     max_body: Option<usize>,
+    /// Where a response body goes as it arrives, instead of being kept ([`BodySink`]).
+    sink: Option<Arc<SinkSlot>>,
     /// Where `Set-Cookie` goes and `Cookie` comes from, at every hop; `None`
     /// sends and keeps no cookies.
     cookies: Option<Arc<CookieJar>>,
@@ -686,6 +704,7 @@ impl Client {
             address_policy: AddressPolicy::default(),
             resolver: Arc::new(SystemResolver),
             max_body: None,
+            sink: None,
             cookies: None,
             tls_connector: Arc::new(std::sync::Mutex::new(None)),
         })
@@ -735,23 +754,20 @@ impl Client {
         stream: tokio::net::TcpStream,
     ) -> Result<(tokio_rustls::client::TlsStream<tokio::net::TcpStream>, NegotiatedProtocol), HttpError>
     {
-        // A URL writes an IPv6 address in brackets; the certificate check takes the address alone.
-        let name = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
-        let server_name = ServerName::try_from(name.to_string())
-            .map_err(|e| HttpError::TlsError(format!("invalid server name: {e}")))?;
-
-        let tls_stream = self
-            .tls_connector()
-            .await?
-            .connect(server_name, stream)
-            .await
-            .map_err(handshake_error)?;
+        let tls_stream = tls_handshake(&self.tls_connector().await?, host, stream).await?;
 
         let negotiated = match tls_stream.get_ref().1.alpn_protocol() {
             Some(b"h2") => NegotiatedProtocol::H2,
             _ => NegotiatedProtocol::Http1,
         };
         Ok((tls_stream, negotiated))
+    }
+
+    /// TLS that offers HTTP/1.1 alone: an `Upgrade` has no meaning in HTTP/2.
+    async fn connect_tls_http1(&self, host: &str, stream: TcpStream) -> Result<tokio_rustls::client::TlsStream<TcpStream>, HttpError> {
+        let mut config = (**self.tls_connector().await?.config()).clone();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        tls_handshake(&TlsConnector::from(Arc::new(config)), host, stream).await
     }
 
     /// Create a client builder.
@@ -809,6 +825,14 @@ impl Client {
     /// than `max` bytes with [`HttpError::BodyTooLarge`].
     pub fn with_max_body(mut self, max: usize) -> Self {
         self.max_body = Some(max);
+        self
+    }
+
+    /// The same client, offering each response's body to `sink` as it arrives. The client's timeout
+    /// then limits the time without a byte written, not the whole exchange: a download of any
+    /// length may take as long as it keeps arriving.
+    pub fn with_body_sink(mut self, sink: Arc<dyn BodySink>) -> Self {
+        self.sink = Some(Arc::new(SinkSlot { sink, wrote: AtomicU64::new(0), jar: std::sync::Mutex::default() }));
         self
     }
 
@@ -896,26 +920,31 @@ impl Client {
 
         // The jar's cookies for this hop, if the hop sends any; a caller's own Cookie header stands.
         let jar = self.cookies.as_ref().filter(|_| hooks.cookies.as_ref().is_none_or(|sends| sends(&url)));
+        let access = hooks.site.access(&url, &method);
         let mut headers = headers;
         if let Some(jar) = jar {
             if !headers.contains_key(http::header::COOKIE) {
-                if let Some(value) = jar.header_for(&url, false).and_then(|v| HeaderValue::from_str(&v).ok()) {
+                if let Some(value) = jar.header_for(&url, false, access).and_then(|v| HeaderValue::from_str(&v).ok()) {
                     headers.insert(http::header::COOKIE, value);
                 }
             }
         }
 
+        if let Some(slot) = &self.sink {
+            *slot.jar() = jar.cloned().map(|jar| (jar, access));
+        }
         let (status, response) = self.send_once(host, port, &method, &url, &headers, &body).await;
         debug!(target: "rustkit_http::answers", "{}", answer_line(&method, &url, status, response.is_ok()));
         let response = response?;
 
         // Every hop's Set-Cookie is kept, a redirect's included (a hop that sends no cookies keeps none).
-        if let Some(jar) = jar {
-            for value in response.headers.get_all(http::header::SET_COOKIE) {
-                if let Ok(value) = value.to_str() {
-                    jar.set(&url, value, CookieSource::Http);
-                }
-            }
+        // With a sink they may be kept already ([`SinkSlot::takes`]).
+        let jar = match &self.sink {
+            Some(slot) => slot.jar().take(),
+            None => jar.cloned().map(|jar| (jar, access)),
+        };
+        if let Some((jar, access)) = jar {
+            keep_cookies(&jar, &url, &response.headers, access);
         }
 
         // Handle redirects
@@ -928,6 +957,9 @@ impl Client {
                 if let Some(check) = &hooks.check {
                     check(&url, &hop_origin(chain.as_ref(), &headers), &response.headers)
                         .map_err(HttpError::RedirectRefused)?;
+                }
+                if self.sink.as_ref().is_some_and(|slot| !slot.sink.follows(&redirect_url)) {
+                    return Err(HttpError::RedirectRefused("the body is not wanted from there".into()));
                 }
                 debug!(from = %url, to = %redirect_url, "Following redirect");
                 // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
@@ -962,8 +994,9 @@ impl Client {
         })
     }
 
-    /// Connects, sends and reads the answer, all within the timeout. The status is there as soon as
-    /// the headers came, also if the body then failed.
+    /// Connects, sends and reads the answer, all within the timeout; with a sink it limits the time without
+    /// a byte written ([`Self::with_body_sink`]). The status is there as soon as the headers came, also if
+    /// the body then failed.
     async fn send_once(
         &self,
         host: &str,
@@ -974,14 +1007,28 @@ impl Client {
         body: &Option<Bytes>,
     ) -> (Option<StatusCode>, Result<RawResponse, HttpError>) {
         let status = Arc::new(std::sync::OnceLock::new());
-        let sent = timeout(self.config.timeout, async {
+        let exchange = async {
             match url.scheme() {
                 "https" => self.request_https(host, port, method, url, headers, body).await,
                 "http" => self.request_http(host, port, method, url, headers, body).await,
                 scheme => Err(HttpError::UnsupportedScheme(scheme.to_string())),
             }
-        });
-        let response = ANSWERED.scope(status.clone(), sent).await.map_err(|_| HttpError::Timeout).and_then(|r| r);
+        };
+        let sent = async {
+            let Some(slot) = &self.sink else {
+                return timeout(self.config.timeout, exchange).await.map_err(|_| HttpError::Timeout)?;
+            };
+            let mut exchange = std::pin::pin!(exchange);
+            loop {
+                let before = slot.wrote.load(Ordering::Relaxed);
+                match timeout(self.config.timeout, exchange.as_mut()).await {
+                    Ok(done) => return done,
+                    Err(_) if slot.wrote.load(Ordering::Relaxed) != before => {}
+                    Err(_) => return Err(HttpError::Timeout),
+                }
+            }
+        };
+        let response = ANSWERED.scope(status.clone(), sent).await;
         (status.get().copied(), response)
     }
 
@@ -1085,6 +1132,22 @@ impl Client {
         }
 
         let mut recv = response.into_body();
+        if let Some(slot) = self.sink.as_ref().filter(|slot| slot.takes(url, status, &response_headers)) {
+            let mut encoded_len = 0;
+            while let Some(chunk) = recv.data().await {
+                let chunk = chunk.map_err(|e| HttpError::InvalidResponse(format!("h2 body read: {e}")))?;
+                slot.write(&chunk)?;
+                encoded_len += chunk.len() as u64;
+                let _ = recv.flow_control().release_capacity(chunk.len());
+            }
+            return Ok(RawResponse {
+                status,
+                version: Version::HTTP_2,
+                headers: response_headers,
+                body: Bytes::new(),
+                encoded_len,
+            });
+        }
         let mut collected: Vec<u8> = Vec::new();
         while let Some(chunk) = recv.data().await {
             let chunk = chunk.map_err(|e| HttpError::InvalidResponse(format!("h2 body read: {e}")))?;
@@ -1310,6 +1373,8 @@ image/avif,image/webp,*/*;q=0.8",
         // Its headers are kept as sent, so no decoding either.
         let (body, encoded_len) = if response_has_no_body(method, status) {
             (Bytes::new(), 0)
+        } else if let Some(slot) = self.sink.as_ref().filter(|slot| slot.takes(url, status, &response_headers)) {
+            (Bytes::new(), sink_body(&mut reader, &response_headers, slot).await?)
         } else {
             let body = read_body(&mut reader, &response_headers, self.max_body).await?;
             let encoded_len = body.len() as u64;
@@ -1888,6 +1953,117 @@ async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
     Ok(Bytes::from(buf))
 }
 
+/// Takes a response's body as it arrives ([`Client::with_body_sink`]): for a download, which may be
+/// larger than memory and slower than a page's timeout.
+pub trait BodySink: Send + Sync {
+    /// The head of a response that has a body and no `Content-Encoding`. True takes the body
+    /// ([`Self::write`], and the [`Response`] has none); false leaves it to be kept as usual.
+    fn begin(&self, url: &Url, status: StatusCode, headers: &HeaderMap) -> bool;
+    /// The next bytes. An error ends the request with it.
+    fn write(&self, chunk: &[u8]) -> std::io::Result<()>;
+    /// A redirect to `to`, before it is asked. False ends the request with [`HttpError::RedirectRefused`].
+    fn follows(&self, _to: &Url) -> bool {
+        true
+    }
+}
+
+struct SinkSlot {
+    sink: Arc<dyn BodySink>,
+    /// How often the sink was written to: a changed count is a transfer that has not stalled.
+    wrote: AtomicU64,
+    /// Where this hop's cookies go, until they are kept, and which it may set.
+    jar: std::sync::Mutex<Option<(Arc<CookieJar>, SiteAccess)>>,
+}
+
+fn keep_cookies(jar: &CookieJar, url: &Url, headers: &HeaderMap, access: SiteAccess) {
+    for value in headers.get_all(http::header::SET_COOKIE) {
+        if let Ok(value) = value.to_str() {
+            jar.set(url, value, CookieSource::Http, access);
+        }
+    }
+}
+
+impl SinkSlot {
+    fn takes(&self, url: &Url, status: StatusCode, headers: &HeaderMap) -> bool {
+        if headers.contains_key(http::header::CONTENT_ENCODING) {
+            return false;
+        }
+        // Kept now and not after the body, which may be long, or never read to its end.
+        if let Some((jar, access)) = self.jar().take() {
+            keep_cookies(&jar, url, headers, access);
+        }
+        let takes = self.sink.begin(url, status, headers);
+        if takes {
+            // The sink may have waited for the user: that is no stall.
+            self.wrote.fetch_add(1, Ordering::Relaxed);
+        }
+        takes
+    }
+
+    fn jar(&self) -> std::sync::MutexGuard<'_, Option<(Arc<CookieJar>, SiteAccess)>> {
+        self.jar.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write(&self, chunk: &[u8]) -> Result<(), HttpError> {
+        self.wrote.fetch_add(1, Ordering::Relaxed);
+        Ok(self.sink.write(chunk)?)
+    }
+}
+
+/// [`read_body`] into a sink: the body's length. A body cut short is an error (a page shows what
+/// arrived; a file with its end missing is not the file).
+async fn sink_body<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    headers: &HeaderMap,
+    slot: &SinkSlot,
+) -> Result<u64, HttpError> {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let chunked = header("transfer-encoding").is_some_and(|te| te.to_ascii_lowercase().contains("chunked"));
+    let mut total = 0;
+    if !chunked {
+        let length = header("content-length").and_then(|s| s.trim().parse::<u64>().ok());
+        return copy_to_sink(reader, length, slot).await;
+    }
+    loop {
+        let mut line = String::new();
+        // A chunk-size line is short; a server that never ends one does not grow this buffer.
+        if (&mut *reader).take(4096).read_line(&mut line).await? == 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
+        let size = u64::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16)
+            .map_err(|_| HttpError::InvalidResponse("Invalid chunk size".to_string()))?;
+        if size == 0 {
+            return Ok(total);
+        }
+        total += copy_to_sink(reader, Some(size), slot).await?;
+        let mut crlf = [0u8; 2];
+        reader.read_exact(&mut crlf).await?;
+    }
+}
+
+/// Copy `length` bytes, or to the end of the stream, to the sink.
+async fn copy_to_sink<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    length: Option<u64>,
+    slot: &SinkSlot,
+) -> Result<u64, HttpError> {
+    let mut copied: u64 = 0;
+    let mut buffer = vec![0u8; 64 * 1024];
+    while length.is_none_or(|length| copied < length) {
+        let room = length.map_or(buffer.len(), |length| (length - copied).min(buffer.len() as u64) as usize);
+        let n = reader.read(&mut buffer[..room]).await?;
+        if n == 0 {
+            match length {
+                Some(_) => return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into()),
+                None => break,
+            }
+        }
+        slot.write(&buffer[..n])?;
+        copied += n as u64;
+    }
+    Ok(copied)
+}
+
 /// Read chunked transfer encoding body.
 async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
@@ -2179,7 +2355,7 @@ fn answered(status: StatusCode) {
 
 /// How a request was answered: status (`failed` if no headers came), method, host and path, and
 /// whether the body did not arrive whole. No query, user name or header. A path can still hold
-/// something private: look before passing such a log on. Downloads ([`Client::get_streaming`]) are
+/// something private: look before passing such a log on. What [`Client::get_streaming`] fetches is
 /// not listed. `RUST_LOG=off,rustkit_http::answers=debug` logs these lines alone.
 fn answer_line(method: &Method, url: &Url, status: Option<StatusCode>, whole: bool) -> String {
     let answer = status.map_or("failed".to_string(), |s| s.as_u16().to_string());
@@ -2387,7 +2563,8 @@ mod tests {
         let client = ClientBuilder::new().cookie_store(true).build().expect("client");
 
         // Regular HTTP/1.1 response: all three Set-Cookie headers preserved and stored in jar.
-        let resp = rt.block_on(client.get(url.as_str())).expect("get");
+        let hooks = RedirectHooks { site: CookieSite::User, ..RedirectHooks::default() };
+        let resp = rt.block_on(client.request_with_hooks(Method::GET, url.as_str(), HeaderMap::new(), None, hooks)).expect("get");
         let set_cookies: Vec<&str> = resp
             .headers
             .get_all(http::header::SET_COOKIE)
@@ -2397,7 +2574,7 @@ mod tests {
         assert_eq!(set_cookies.len(), 3, "all Set-Cookie headers must be preserved: {set_cookies:?}");
         let jar = client.cookie_jar().expect("jar");
         assert_eq!(
-            jar.header_for(&url, false).as_deref(),
+            jar.header_for(&url, false, SiteAccess::SameSite).as_deref(),
             Some("first=1; second=2; third=3")
         );
 

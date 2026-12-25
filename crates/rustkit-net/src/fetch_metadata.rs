@@ -67,7 +67,8 @@ pub fn dest(destination: RequestDestination) -> &'static str {
         RequestDestination::Font => "font",
         RequestDestination::Video => "video",
         RequestDestination::Audio => "audio",
-        RequestDestination::Fetch | RequestDestination::Xhr | RequestDestination::Other => "empty",
+        // A WebSocket's handshake carries no Fetch Metadata; it does not come here.
+        RequestDestination::Fetch | RequestDestination::Xhr | RequestDestination::WebSocket | RequestDestination::Other => "empty",
     }
 }
 

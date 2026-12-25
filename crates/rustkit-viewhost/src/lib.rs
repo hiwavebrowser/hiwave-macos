@@ -52,7 +52,7 @@ pub fn begin_key_equivalent(_token: u64) -> bool {
     true
 }
 #[cfg(target_os = "macos")]
-pub use macos::{raise_raw_view_above, raise_raw_view_to_front, set_raw_view_hidden, set_raw_view_region, set_raw_view_transparent};
+pub use macos::{raise_raw_view_above, raw_view_backing_scale, raise_raw_view_to_front, set_raw_view_hidden, set_raw_view_region, set_raw_view_transparent};
 pub use input_queue::{
     drain_input, drain_input_view, instant_of_native_event, retire_view_input, set_text_input_state,
     text_input_state, EditAction,
@@ -433,6 +433,32 @@ pub(crate) fn tab_pressed(mac_keycode: u16) {
     if mac_keycode == TAB_KEYCODE {
         TAB_UP_OWED.with(|owed| owed.set(false));
     }
+}
+
+thread_local! {
+    /// The keys held down, each with the view that heard its press.
+    static PRESSED_IN: std::cell::RefCell<Vec<(u16, ViewId)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `view` heard a key go down.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn key_pressed_in(mac_keycode: u16, view: ViewId) {
+    PRESSED_IN.with(|held| {
+        let mut held = held.borrow_mut();
+        held.retain(|(k, _)| *k != mac_keycode);
+        held.push((mac_keycode, view));
+    });
+}
+
+/// Whether `view` may hear this key's release: not when another view heard its press. Return in the address bar hands
+/// the keyboard to the page, and a search field in the page being left would take the release as its own.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn key_released_in(mac_keycode: u16, view: ViewId) -> bool {
+    PRESSED_IN.with(|held| {
+        let mut held = held.borrow_mut();
+        let at = held.iter().position(|(k, _)| *k == mac_keycode);
+        at.map(|at| held.swap_remove(at)).is_none_or(|(_, pressed)| pressed == view)
+    })
 }
 
 /// Move an existing `NSView` and clip its layer. Does not touch the engine,
@@ -2012,6 +2038,21 @@ mod tests {
         tab_pressed(0);
         tab_pressed(48);
         assert!(!take_tab_up(48), "a later Tab press owns its own release");
+    }
+
+    #[test]
+    fn a_release_is_for_the_view_that_heard_the_press() {
+        let (bar, page) = (ViewId::new(), ViewId::new());
+        assert!(key_released_in(36, page), "a press nobody noted");
+        key_pressed_in(36, bar);
+        key_pressed_in(0, page);
+        assert!(!key_released_in(36, page), "pressed in the bar");
+        assert!(key_released_in(36, page), "once");
+        assert!(key_released_in(0, page));
+        // A release that never came: the next press says whose the key is.
+        key_pressed_in(36, bar);
+        key_pressed_in(36, page);
+        assert!(key_released_in(36, page));
     }
 
     #[test]

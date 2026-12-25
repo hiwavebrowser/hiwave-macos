@@ -10,8 +10,16 @@ This file only summarizes them.
 
 ## [Unreleased]
 
-Everything merged into `develop` since V1.7.0. See the merged pull requests
-linked above.
+Everything merged into `develop` since V1.7.0, except the fix released in
+V1.7.1. See the merged pull requests linked above.
+
+## [V1.7.1] - 2026-12-24
+
+V1.7.0 with one fix and the new version number.
+
+- Drawing: a frame with very many render passes is sent to the graphics card in
+  parts (#2335).
+- HiWave reports itself to sites as 1.7.1; V1.7.0 still reported 1.6.0.
 
 ## [V1.7.0] - 2026-12-12
 
@@ -97,7 +105,8 @@ Updated about page.
 
 First public release.
 
-[Unreleased]: https://github.com/hiwavebrowser/hiwave-macos/compare/V1.7.0...develop
+[Unreleased]: https://github.com/hiwavebrowser/hiwave-macos/compare/V1.7.1...develop
+[V1.7.1]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.7.1
 [V1.7.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.7.0
 [V1.6.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.6.0
 [V1.5.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.5.0

@@ -16,9 +16,9 @@ pub enum ContentWebView {
 
 #[cfg(target_os = "macos")]
 impl ContentWebViewOps for ContentWebView {
-    fn load_url(&self, url: &str) -> Result<(), String> {
+    fn load_url(&self, url: &str, by: crate::NavInitiator) -> Result<(), String> {
         match self {
-            ContentWebView::RustKit(v) => v.wry_load_url(url),
+            ContentWebView::RustKit(v) => v.wry_load_url_by(url, by),
         }
     }
 
@@ -63,6 +63,12 @@ impl ContentWebViewOps for ContentWebView {
     fn set_storage_tab(&self, tab: u64) -> bool {
         match self {
             ContentWebView::RustKit(v) => v.set_storage_tab(tab),
+        }
+    }
+
+    fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        match self {
+            ContentWebView::RustKit(v) => v.load_asked_by(url, by),
         }
     }
 }

@@ -54,9 +54,11 @@ pub(crate) fn note_location(url: &str, replace: bool) {
     hook(url, replace);
 }
 mod net_bridge;
+mod web_socket;
 pub use broadcast_host::set_wake as set_broadcast_wake;
 pub use dom::editing::SharedEditStates;
 pub use net_bridge::{NetDelivery, NetRequest};
+pub use web_socket::{SocketCommand, SocketItem};
 pub use rustkit_js::{FetchedModule, ModuleHandle, ModuleState};
 #[cfg(test)]
 mod net_bridge_tests;
@@ -84,6 +86,8 @@ mod dnd_tests;
 mod web_beacon_tests;
 #[cfg(test)]
 mod web_blob_tests;
+#[cfg(test)]
+mod web_socket_tests;
 #[cfg(test)]
 mod web_utils_tests;
 #[cfg(test)]
@@ -118,6 +122,8 @@ mod attr_write_cost_tests;
 mod style_set_cost_tests;
 #[cfg(test)]
 mod native_style_tests;
+#[cfg(test)]
+mod css_alias_tests;
 mod inline_style;
 #[cfg(test)]
 mod style_write_cost_tests;
@@ -239,6 +245,7 @@ mod bookkeeping_paths_tests;
 mod broadcast_host;
 mod web_canvas;
 mod web_media;
+mod web_download;
 mod web_open;
 mod worker_host;
 #[cfg(test)]
@@ -266,6 +273,7 @@ pub mod events;
 pub use rustkit_canvas as canvas;
 pub use web_dialogs::{DialogAnswer, DialogHandler, DialogKind, DialogRequest};
 pub use web_media::{MediaCall, MediaCanPlay};
+pub use web_download::{by_attribute as downloads_by_attribute, DownloadRequest};
 pub use web_open::OpenRequest;
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
 #[doc(hidden)]
@@ -660,18 +668,18 @@ delete globalThis.__rustkit_app_read;
 /// never told its focus) reads the host object's own property.
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
-    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "buildMediaControls", "builtins",
+    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "autofocus", "becomeFrame", "blobRecord", "buildMediaControls", "builtins",
     "canvasCall", "canvasSlot", "compose", "cookieAccess", "customForm",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
-    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
+    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "fragmentTarget", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
-    "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
+    "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "cssAliasCount", "cssAliasValue", "cssCanonicalName", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
     "nodeSlot", "now", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
-    "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
+    "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks", "ws",
     // STYLE-IN: the parsed CSS property list and the declarations' traps, shared with web_cssom.js.
     "parsedCssProperty", "styleTraps",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
@@ -2467,9 +2475,13 @@ pub struct DomBindings {
     workers: worker_host::Guard,
     /// The tabs script asked to open, and the popups it was refused (see `web_open`).
     open: web_open::SharedOpen,
+    /// The files links asked to save (see `web_download`).
+    downloads: web_download::SharedDownloads,
     /// This press's `pointerdown` activated the page: its compatibility `mousedown`
     /// does not activate it again (one press is one activation, R1 on #1850).
     press_activated: std::cell::Cell<bool>,
+    /// What the page asked of its WebSockets (see `web_socket`).
+    sockets: web_socket::SharedSocketQueue,
     /// Takes this page's BroadcastChannels out of the hub when it goes away (see `broadcast_host`).
     broadcast: broadcast_host::Guard,
     /// Above 0 while the document is being unloaded: no dialog is shown
@@ -2966,6 +2978,8 @@ impl DomBindings {
         // (web_open.rs); web_history.js takes the functions.
         let open = web_open::SharedOpen::default();
         web_open::install(&mut *runtime, &open, &edit)?;
+        // `<a download>`: the files the page asks to save (web_download.rs); the same file takes it.
+        let downloads = web_download::install(&mut *runtime, page.realm)?;
         // history (pushState/replaceState/popstate) and the anchor URL parts;
         // needs the interface objects and window's EventTarget (web_history.js).
         runtime.install_with_host(include_str!("web_history.js"))?;
@@ -3061,7 +3075,9 @@ impl DomBindings {
             media,
             workers,
             open,
+            downloads,
             press_activated: std::cell::Cell::new(false),
+            sockets: Default::default(),
             broadcast,
             unloading: Rc::new(std::cell::Cell::new(0)),
         })
@@ -3566,6 +3582,11 @@ impl DomBindings {
         self.media.borrow_mut().activated = true;
     }
 
+    /// The page's last user activation, numbered across all pages; 0 when it has had none.
+    pub fn last_activation(&self) -> u64 {
+        self.edit.last_activation.get()
+    }
+
     /// Whether the page has transient user activation.
     pub fn has_transient_activation(&self) -> bool {
         self.edit.has_activation()
@@ -3591,6 +3612,17 @@ impl DomBindings {
     pub fn request_open(&self, url: &str, opener: bool, kind: &str) {
         let mut state = self.open.borrow_mut();
         state.push(OpenRequest { url: url.to_string(), opener, kind: kind.to_string(), frames: Vec::new() });
+    }
+
+    /// The files the page's `<a download>` links asked to save since the last call, oldest first.
+    pub fn take_download_requests(&self) -> Vec<DownloadRequest> {
+        self.downloads.take()
+    }
+
+    /// A person's click on a link with a `download` attribute (`name`) that saves its URL
+    /// ([`downloads_by_attribute`]).
+    pub fn request_download(&self, url: &str, name: &str) {
+        self.downloads.request(url, name);
     }
 
     /// Note a popup refused for want of a user activation.
@@ -4484,6 +4516,7 @@ impl DomBindings {
         self.window.borrow_mut().location = location.clone();
         *self.inherited_origin.borrow_mut() = None;
         self.canvases.borrow_mut().origin = Some(url.origin());
+        self.downloads.set_document(url);
         // The file an `error` event names for code with no script of its own.
         self.runtime.borrow_mut().set_document_url(url.as_str());
 
@@ -4534,13 +4567,15 @@ impl DomBindings {
         window.inner_height = height;
         window.outer_width = width;
         window.outer_height = height;
+        let dpr = f64::from(rustkit_css::device_scale::get());
+        window.device_pixel_ratio = dpr;
         drop(window);
 
         let mut runtime = self.runtime.borrow_mut();
         runtime.evaluate_script(&format!(
             "window.innerWidth = {}; window.innerHeight = {}; \
-             window.outerWidth = {}; window.outerHeight = {};",
-            width, height, width, height
+             window.outerWidth = {}; window.outerHeight = {}; window.devicePixelRatio = {};",
+            width, height, width, height, dpr
         ))?;
 
         Ok(())

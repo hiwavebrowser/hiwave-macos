@@ -175,7 +175,7 @@ pub(crate) fn differences() -> u32 {
 pub(crate) struct Stamp {
     document: Same<Document>,
     dom: u64,
-    bounds: (u32, u32),
+    bounds: (f32, f32),
     url: Option<url::Url>,
     viewport: Option<(u32, u32)>,
     dpr: u32,
@@ -208,7 +208,7 @@ impl Stamp {
         lay: &ViewLayout,
         document: &Rc<Document>,
         building: &BuildView,
-        bounds: (u32, u32),
+        bounds: (f32, f32),
     ) -> Stamp {
         let anims = lay.animations.borrow();
         Stamp {
@@ -428,7 +428,7 @@ impl ForcedTree {
         lay: &ViewLayout,
         document: &Rc<Document>,
         building: &BuildView,
-        bounds: (u32, u32),
+        bounds: (f32, f32),
     ) -> &'static str {
         animations_refuse(lay).unwrap_or_else(|| {
             let now = Stamp::take(lctx, lay, document, building, bounds);

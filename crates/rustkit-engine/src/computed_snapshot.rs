@@ -689,24 +689,29 @@ impl layout_ctx::LayoutCtx {
     /// `note_boxless_style`, marking the note as a hidden subtree's
     /// (`BoxlessStyle::hidden`) when `hidden`.
     pub(crate) fn note_boxless_style_as(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>, hidden: bool, svg: bool) {
+        self.with_building_lay(|lay| lay.note_boxless_style(box_, parent, hidden, svg));
+    }
+}
+
+impl layout_ctx::ViewLayout {
+    /// `LayoutCtx::note_boxless_style_as` for this view, in or out of a build.
+    pub(crate) fn note_boxless_style(&self, box_: &LayoutBox, parent: Option<&ComputedStyle>, hidden: bool, svg: bool) {
         let Some(node) = box_.node_id else {
             return;
         };
-        self.with_building_lay(|lay| {
-            let own_vars = parent.is_none_or(|p| {
-                !Arc::ptr_eq(&p.custom_properties, &box_.style.custom_properties)
-            });
-            let mut noted = LayoutBox::new(BoxType::Block, box_.style.clone());
-            noted.node_id = Some(node);
-            lay.boxless_styles
-                .borrow_mut()
-                .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars, hidden, svg });
-            if hidden {
-                lay.hidden_styles.held.set(true);
-            }
-        });
+        let own_vars = parent.is_none_or(|p| !Arc::ptr_eq(&p.custom_properties, &box_.style.custom_properties));
+        let mut noted = LayoutBox::new(BoxType::Block, box_.style.clone());
+        noted.node_id = Some(node);
+        self.boxless_styles
+            .borrow_mut()
+            .insert(node, layout_ctx::BoxlessStyle { box_: noted, own_vars, hidden, svg });
+        if hidden {
+            self.hidden_styles.held.set(true);
+        }
     }
+}
 
+impl layout_ctx::LayoutCtx {
     /// `<head>`'s computed style (`display: none` whatever is declared:
     /// it never generates a box here) and its subtree's, for script
     /// (YAHOO-Y1). `root_ancestor` is `<html>`'s chain entry.
@@ -901,7 +906,7 @@ impl layout_ctx::LayoutCtx {
             if out_of_flow {
                 child_style.float = rustkit_css::Float::None;
             }
-            let is_item = style.display.is_flex() || style.display.is_grid();
+            let is_item = style.blockifies_children();
             if is_item || out_of_flow || child_style.float != rustkit_css::Float::None {
                 child_style.display = child_style.display.blockified();
             }
@@ -1755,13 +1760,17 @@ pub(crate) fn computed_style_lines(b: &LayoutBox) -> String {
         ("line-height", line_height),
         ("letter-spacing", letter_spacing),
         ("text-align", css_keyword(&format!("{:?}", s.text_align))),
+        ("direction", css_keyword(&format!("{:?}", s.logical_flow.direction))),
         ("text-transform", css_keyword(&format!("{:?}", s.text_transform))),
         ("white-space", css_keyword(&format!("{:?}", s.white_space))),
-        ("flex-direction", css_keyword(&format!("{:?}", s.flex_direction))),
+        ("flex-direction", css_keyword(&format!("{:?}", s.with_authored_flex().flex_direction))),
         // A string in double quotes, `"` and `\` escaped; `normal` with no
         // string (Chrome 148 reads `none` on an element as `normal` too).
         // netflix's form picks its layout from it.
         ("content", match &s.content {
+            Some(_) if s.content_counters.is_some() => {
+                s.content_counters.as_ref().map(|c| c.0.clone()).unwrap_or_default()
+            }
             Some(text) => css_string(text),
             None => "normal".to_string(),
         }),

@@ -14,7 +14,7 @@ use super::webview::IWebContent;
 use hiwave_core::{HiWaveError, HiWaveResult};
 use rustkit_engine::{
     connect, content_thread_enabled, ContentThread, DialogAnswer, DialogReply, DialogRequest, EngineBuilder, EngineViewId, FrameCommit,
-    LoadState, PageCmd, PageEndpoint, PageEvent, PageFailure, PageHandle, PageInput, WindowSurface,
+    LoadBy, LoadState, PageCmd, PageEndpoint, PageEvent, PageFailure, PageHandle, PageInput, WindowSurface,
 };
 use rustkit_viewhost::Bounds;
 use std::cell::{Cell, RefCell};
@@ -161,6 +161,8 @@ pub struct RustKitView {
     /// The tabs the page asked to open, harvested on the content-thread path with the
     /// navigation id they came from, until taken (WINDOW-OPEN).
     open_requests: RefCell<Vec<(rustkit_engine::OpenRequest, u64)>>,
+    /// The files the page asked to save, until taken.
+    downloads: RefCell<Vec<rustkit_engine::PageDownload>>,
     /// The initiator of the navigation `script_nav` holds, until it is taken.
     harvested_initiator: RefCell<String>,
     /// Newest commit whose navigation is still the one on screen.
@@ -204,8 +206,8 @@ pub struct RustKitView {
     /// documents it loads with `load_html_internal` get the app bridge.
     /// A content view never does.
     app_owned: Cell<bool>,
-    /// Current zoom level.
-    zoom_level: RefCell<f64>,
+    /// Device px per point the page was last told of.
+    backing: Cell<f64>,
     /// What the page was last told about being shown ([`Self::set_page_visible`]).
     visible: RefCell<bool>,
     /// Loading state.
@@ -707,7 +709,8 @@ pub(crate) fn clear_saved_cookies(data_dir: &std::path::Path) -> Result<(), Stri
 /// `Event::LoopDestroyed` after the main window's `CloseRequested`, finds nothing left to do.
 #[cfg(not(test))]
 pub(crate) fn close_profile_on_exit() {
-    if !rustkit_engine::flush_site_storage() {
+    // Closed, not only flushed: a quick restart then gets the file at once.
+    if !rustkit_engine::close_site_storage() {
         warn!("site storage: localStorage writes did not finish before exit");
     }
     let profile = {
@@ -832,6 +835,16 @@ pub struct ContentShield {
     pub exceptions: hiwave_shield::SiteExceptions,
 }
 
+thread_local! {
+    static KEYBOARD_MOVES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How often the app gave the keyboard to a view of its window: a click, a shortcut, a load. An answer that comes late
+/// compares it.
+pub(crate) fn keyboard_moves() -> u64 {
+    KEYBOARD_MOVES.with(std::cell::Cell::get)
+}
+
 impl RustKitView {
     /// An app-owned page's view (chrome, shelf, Inspector, settings): no
     /// shield, no shared cookie jar.
@@ -914,16 +927,10 @@ impl RustKitView {
             )
         };
 
-        let view = Self::from_parts(
-            handle,
-            endpoint,
-            content,
-            surface,
-            view_id,
-            counter_clone,
-            host_view,
-        );
-        view.recovery.bounds.set(Some(bounds));
+        let view = Self::from_parts(handle, endpoint, content, surface, view_id, counter_clone, host_view);
+        // The first document is laid out at the display's scale, not laid out twice.
+        view.set_bounds_internal(bounds)?;
+        info!(scale = view.backing.get(), width = bounds.width, height = bounds.height, "Display scale (size in points)");
         Ok(view)
     }
 
@@ -1016,6 +1023,7 @@ impl RustKitView {
             script_nav: RefCell::new(None),
             script_nav_initiator: RefCell::new(String::new()),
             open_requests: RefCell::new(Vec::new()),
+            downloads: RefCell::default(),
             harvested_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
             clear_at: Cell::new(None),
@@ -1034,7 +1042,7 @@ impl RustKitView {
             internal_reads: RefCell::new(Vec::new()),
             dialog: RefCell::new(None),
             app_owned: Cell::new(false),
-            zoom_level: RefCell::new(1.0),
+            backing: Cell::new(1.0),
             visible: RefCell::new(true),
             loading: RefCell::new(false),
             page_focused: std::cell::Cell::new(false),
@@ -1140,6 +1148,10 @@ impl RustKitView {
                 PageEvent::InternalRead { payload, nav_id } => {
                     self.internal_reads.borrow_mut().push((*nav_id, payload.clone()));
                 }
+                PageEvent::Download(file) => self.downloads.borrow_mut().push(file.clone()),
+                PageEvent::LoadState { state: LoadState::Committed, nav_id } => {
+                    self.history.borrow_mut().shown.brought_by(*nav_id);
+                }
                 _ => self.pointer_event(event),
             }
         }
@@ -1171,6 +1183,7 @@ impl RustKitView {
         if !self.is_open() {
             return None;
         }
+        self.follow_display();
         if self.content.is_some() {
             // The content thread pumps itself. This thread only reads what
             // the page has already published.
@@ -1246,20 +1259,24 @@ impl RustKitView {
         let step = self.history.borrow().shown.step(delta, *self.loading.borrow());
         let Some((entry, url)) = step else { return false };
         *self.current_url.borrow_mut() = Some(url.to_string());
-        self.load_entry(entry, &url);
+        let by = LoadBy::repeating(self.history.borrow().shown.load_of(entry));
+        self.load_entry(entry, &url, by);
         true
     }
 
-    /// Load `url` and, once its page is there, put it in the tab's history.
-    fn load_entry(&self, entry: Entry, url: &Url) {
+    /// Load `url`, asked for by `by`, and, once its page is there, put it in the tab's history.
+    fn load_entry(&self, entry: Entry, url: &Url, by: LoadBy) {
         self.navigated.set(true);
-        self.load_url_blocking(url.as_str());
-        let mut history = self.history.borrow_mut();
         if self.content.is_some() {
-            history.shown.expect(self.accepted_nav.get(), entry, url.clone());
+            self.load_url_blocking(url.as_str(), by);
+            self.history.borrow_mut().shown.expect(self.accepted_nav.get(), entry, url.clone());
         } else {
-            // Flag off nothing reads the page's reports.
-            history.shown.apply(entry, url.clone());
+            // Flag off the address does not wait for its page. The page says which load brought it (`drop_events`);
+            // what the one before it said is read first.
+            self.cancel_load();
+            self.drop_events();
+            self.history.borrow_mut().shown.apply_unseen(entry, url.clone());
+            self.load_url_blocking(url.as_str(), by);
         }
         self.chrome_updates.borrow_mut().history = true;
     }
@@ -1267,6 +1284,20 @@ impl RustKitView {
     /// Whether this view was sent to any URL yet.
     pub fn has_navigated(&self) -> bool {
         self.navigated.get()
+    }
+
+    /// A load answered with a file to save is no page: Reload, Back and Forward would ask for the file again.
+    /// With a page on screen the content thread has already said so (`PageEvent::Url`).
+    fn undo_load(&self, file: &rustkit_engine::PageDownload) {
+        let Some(asked) = file.navigation() else { return };
+        let is_last = self.current_url.borrow().as_deref().is_some_and(|url| Url::parse(url).is_ok_and(|url| url == *asked));
+        if !is_last {
+            return;
+        }
+        let mut history = self.history.borrow_mut();
+        history.shown.undo_unseen();
+        self.current_url.replace(history.shown.current().filter(|_| !file.leaves_no_page()).map(Url::to_string));
+        self.chrome_updates.borrow_mut().history = true;
     }
 
     /// Reload the current page.
@@ -1277,7 +1308,8 @@ impl RustKitView {
             Some(u) => {
                 // PAGE-RECOVERY: the error page is `about:blank`; this is the address the person sees.
                 *self.current_url.borrow_mut() = Some(u.clone());
-                self.load_url_blocking(&u);
+                let load = Url::parse(&u).ok().and_then(|url| self.history.borrow().shown.load_again(&url));
+                self.load_url_blocking(&u, LoadBy::repeating(load));
                 let url = Url::parse(&u).map(String::from).unwrap_or(u);
                 self.history.borrow_mut().shown.asked_again(self.accepted_nav.get(), &url);
                 self.chrome_updates.borrow_mut().history = true;
@@ -1297,6 +1329,13 @@ impl RustKitView {
             self.wheel_mark.set(Some(rustkit_engine::InputMark { at: event.at, seq: event.seq, kind }));
         } else {
             self.submit(PageCmd::NoteInput { at: event.at, seq: event.seq, kind });
+        }
+    }
+
+    /// Who asked for `url`, queued ahead of its load as [`Self::set_storage_tab`] is.
+    pub fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        if let Ok(url) = Url::parse(url) {
+            self.submit_queued(PageCmd::LoadAskedBy { url, by });
         }
     }
 
@@ -1333,8 +1372,10 @@ impl RustKitView {
         self.page_tab.get()
     }
 
-    /// Route OS keyboard delivery to the content view (first responder).
+    /// Route OS keyboard delivery to the content view (first responder). Away from the chrome, the address bar must let
+    /// go of the focus too (`address_bar::bar_lets_go`).
     pub fn grab_keyboard(&self) {
+        KEYBOARD_MOVES.with(|n| n.set(n.get() + 1));
         if let Some(surface) = &self.surface {
             surface.borrow().grab_keyboard();
             return;
@@ -1354,6 +1395,12 @@ impl RustKitView {
         shift: bool,
         alt: bool,
     ) -> bool {
+        self.handle_text_key_with(key_code, key, (ctrl, shift, alt, false))
+    }
+
+    /// [`Self::handle_text_key`] with Cmd told apart from Ctrl: `mods` is (ctrl, shift, alt, meta).
+    pub fn handle_text_key_with(&self, key_code: u32, key: &str, mods: (bool, bool, bool, bool)) -> bool {
+        let (ctrl, shift, alt, meta) = mods;
         if self.content.is_some() {
             // The page scrolls an unhandled key itself. Returning before
             // the reply arrives tells the window not to scroll as well.
@@ -1364,6 +1411,7 @@ impl RustKitView {
                 ctrl,
                 shift,
                 alt,
+                meta,
                 reply,
             }));
             return true;
@@ -1375,6 +1423,7 @@ impl RustKitView {
                 ctrl,
                 shift,
                 alt,
+                meta,
                 reply,
             })
         })
@@ -1420,13 +1469,14 @@ impl RustKitView {
     /// and this is the URL to navigate to when its form submits. `None`
     /// when there is no form, a listener cancelled, or the form is not a
     /// GET.
-    pub fn form_submit_url(&self) -> Option<String> {
+    pub fn form_submit_url(&self, mods: (bool, bool, bool, bool)) -> Option<String> {
         if self.content.is_some() {
             // Enter is a key. The page submits the focused form and emits
             // NavigateRequested; this does not wait for that URL.
             return None;
         }
-        self.ask(|reply| PageCmd::Input(PageInput::FormSubmit { reply }))
+        let (ctrl, shift, alt, meta) = mods;
+        self.ask(|reply| PageCmd::Input(PageInput::FormSubmit { ctrl, shift, alt, meta, reply }))
             .flatten()
     }
 
@@ -1613,9 +1663,26 @@ impl RustKitView {
         self.submit(PageCmd::ArmOpenPost { url: url.to_string(), post });
     }
 
+    /// WINDOW-OPEN: this view's next load of `url` is a tab the page at `from` opened (VIEW-PER-TAB).
+    pub fn arm_opener(&self, url: &str, from: Option<Url>) {
+        self.submit(PageCmd::ArmOpener { url: url.to_string(), from });
+    }
+
     /// WINDOW-OPEN: forget a POST this view armed for `url`: its new tab loads in another view.
     pub fn disarm_open_post(&self, url: &str) {
         self.submit(PageCmd::DisarmOpenPost { url: url.to_string() });
+    }
+
+    /// The files the page asked to save since the last call, oldest first.
+    pub fn take_downloads(&self) -> Vec<rustkit_engine::PageDownload> {
+        if self.content.is_some() {
+            self.harvest();
+        }
+        let files = self.downloads.take();
+        for file in &files {
+            self.undo_load(file);
+        }
+        files
     }
 
     pub fn take_open_requests(&self) -> Vec<rustkit_engine::OpenRequest> {
@@ -1922,8 +1989,9 @@ impl RustKitView {
         if !self.is_open() {
             return Ok(());
         }
+        let scale = self.live_backing();
+        self.backing.set(scale);
         self.recovery.bounds.set(Some(bounds));
-        let scale = *self.zoom_level.borrow();
         if let Some(thread) = &self.content {
             if let Some(surface) = &self.surface {
                 surface
@@ -1956,6 +2024,30 @@ impl RustKitView {
         }
     }
 
+    /// Device px per point of the display this view's window is on.
+    fn live_backing(&self) -> f64 {
+        #[cfg(feature = "test-hooks")]
+        if let Some(scale) = std::env::var("HIWAVE_TEST_BACKING").ok().and_then(|v| v.parse().ok()) {
+            return scale;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(scale) = rustkit_viewhost::raw_view_backing_scale(self.host_view) {
+            return scale;
+        }
+        self.backing.get()
+    }
+
+    /// The window moved to a display of another scale: the page is laid out and drawn for it.
+    fn follow_display(&self) {
+        let (from, to) = (self.backing.get(), self.live_backing());
+        if to != from {
+            if let Some(bounds) = self.recovery.bounds.get() {
+                info!(from, to, width = bounds.width, height = bounds.height, "Display scale changed (size in points)");
+                let _ = self.set_bounds_internal(bounds);
+            }
+        }
+    }
+
     /// Get the current title.
     pub fn title(&self) -> Option<String> {
         self.current_title.borrow().clone()
@@ -1967,14 +2059,20 @@ impl RustKitView {
             .map_err(|e| format!("Failed to load HTML: {}", e))
     }
 
-    /// Load URL (WRY compatibility method).
+    /// [`Self::wry_load_url_by`] the user.
+    #[cfg(test)]
     pub fn wry_load_url(&self, url: &str) -> Result<(), String> {
+        self.wry_load_url_by(url, crate::NavInitiator::Browser)
+    }
+
+    /// Load `url`, asked for by `by`.
+    pub(crate) fn wry_load_url_by(&self, url: &str, by: crate::NavInitiator) -> Result<(), String> {
         let parsed = Url::parse(url).map_err(|e| format!("Invalid URL: {}", e))?;
 
         // Update cached URL
         *self.current_url.borrow_mut() = Some(url.to_string());
         let entry = self.history.borrow().shown.entry_for(&parsed, self.replace_next.take());
-        self.load_entry(entry, &parsed);
+        self.load_entry(entry, &parsed, by.load_by());
         Ok(())
     }
 
@@ -2012,7 +2110,7 @@ impl RustKitView {
     /// this returns at once. Flag off, the event loop drives the load
     /// ([`Self::step_load`]); a load already in progress is cancelled first.
     /// Without a live runtime the load runs to its end here, as before.
-    fn load_url_blocking(&self, url: &str) {
+    fn load_url_blocking(&self, url: &str, by: LoadBy) {
         let parsed = match Url::parse(url) {
             Ok(u) => u,
             Err(e) => {
@@ -2028,7 +2126,7 @@ impl RustKitView {
 
         if let Some(thread) = &self.content {
             // Signal cancel and the interrupt before the command is queued.
-            let nav_id = thread.navigate(parsed);
+            let nav_id = thread.navigate_by(parsed, by);
             self.accepted_nav.set(nav_id);
             // Same as New Tab: a script navigation already harvested from
             // the page being replaced must not be taken on the next turn.
@@ -2059,6 +2157,7 @@ impl RustKitView {
             self.submit(PageCmd::Navigate {
                 url: parsed,
                 nav_id: 0,
+                by,
             });
             // The new page's clock starts now: the time the load took is not
             // time its timers have waited.
@@ -2078,7 +2177,7 @@ impl RustKitView {
             };
             // `nav_id` 0 lets the engine allocate the id its cancel path
             // reads.
-            endpoint.navigate(parsed, 0).await;
+            endpoint.navigate(parsed, 0, by).await;
         });
         *self.pending_load.borrow_mut() = Some(PendingLoad {
             future,
@@ -2416,7 +2515,8 @@ impl RustKitView {
         self.context_menu.set(None);
         self.ipc_inbox.borrow_mut().clear();
         self.internal_reads.borrow_mut().clear();
-        thread.resize(bounds, *self.zoom_level.borrow());
+        self.backing.set(self.live_backing());
+        thread.resize(bounds, self.backing.get());
         if self.app_owned.get() {
             thread.set_app_owned(true);
         }
@@ -2527,11 +2627,12 @@ impl RustKitView {
                     *self.script_nav.borrow_mut() = Some((url, replace, from_user, nav_id));
                     *self.harvested_initiator.borrow_mut() = initiator;
                 }
-                PageEvent::OpenTab { url, opener, initiator, post, nav_id } => {
+                PageEvent::OpenTab { url, opener, initiator, post, from, nav_id } => {
                     self.open_requests
                         .borrow_mut()
-                        .push((rustkit_engine::OpenRequest { url, opener, initiator, post }, nav_id));
+                        .push((rustkit_engine::OpenRequest { url, opener, initiator, post, from }, nav_id));
                 }
+                PageEvent::Download(file) => self.downloads.borrow_mut().push(file),
                 PageEvent::Focused(focused) => self.page_focused.set(focused),
                 PageEvent::TextFocused(text) => self.page_text_focused.set(text),
                 PageEvent::Ipc { payload, .. } => self.ipc_inbox.borrow_mut().push(payload),
@@ -2899,7 +3000,9 @@ fn stale(accepted: u64, event: &PageEvent) -> bool {
         | PageEvent::Ipc { nav_id, .. }
         | PageEvent::InternalRead { nav_id, .. } => *nav_id,
         PageEvent::Commit(commit) => commit.nav_generation,
-        PageEvent::Focused(_)
+        // Asked for before the page was left: the person still wants the file.
+        PageEvent::Download(_)
+        | PageEvent::Focused(_)
         | PageEvent::TextFocused(_)
         | PageEvent::KeyEquivalentDone { .. }
         | PageEvent::TextInput(_)
@@ -2926,7 +3029,7 @@ fn stale_nav(accepted: u64, nav_id: u64) -> bool {
 
 impl IWebContent for RustKitView {
     fn navigate(&mut self, url: &Url) -> HiWaveResult<()> {
-        self.wry_load_url(url.as_str()).map_err(hiwave_core::HiWaveError::WebView)
+        self.wry_load_url_by(url.as_str(), crate::NavInitiator::Browser).map_err(hiwave_core::HiWaveError::WebView)
     }
 
     fn execute_script(&self, script: &str) -> HiWaveResult<String> {
@@ -4273,7 +4376,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         );
         load_and_settle(&view, &base);
         focus_the_field(&view);
-        view.load_url_blocking(&base);
+        view.load_url_blocking(&base, LoadBy::User);
         assert!(!view.page_focused.get(), "a navigation kept the old page's focused field");
         load_and_settle(&view, &base);
         focus_the_field(&view);
@@ -4365,7 +4468,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         load_and_settle(&view, &base);
         let _ = read(&view, &format!("location.href = '{base}elsewhere'; 'sent'"));
         harvest_script_navigation(&view, "elsewhere");
-        view.load_url_blocking(&format!("{base}typed"));
+        view.load_url_blocking(&format!("{base}typed"), LoadBy::User);
         let taken = view.take_script_navigation();
         assert!(
             taken.is_none(),
