@@ -1,0 +1,68 @@
+==== sg-case 309136dd5ba7ed81
+5 -5 0 9007199254740992 9007199254740996 8.98846567431158e+307 Infinity -Infinity 5 6 Infinity 1.7976931348623157e+308
+object 8 7.0
+9
+TypeError: Number.prototype.toString requires that 'this' be a Number
+# ok
+==== sg-case ea57f9274468cc68
+abs TypeError 1
+floor TypeError 1
+max TypeError TypeError
+pow TypeError TypeError
+sqrt TypeError 1
+round TypeError 1
+sign TypeError 1
+imul TypeError TypeError
+clz32 TypeError 31
+fround TypeError 1
+hypot TypeError TypeError
+min TypeError TypeError
+atan2 TypeError TypeError
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+false false false false 12 12 12 100000000000000000000
+# ok
+==== sg-case 0dd153e0ab816d07
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+1 a|b a2b1 a2b2 001 true true 0 132
+# ok
+==== sg-case 827f0ba20c8ca9c6
+1 true
+TypeError: Failed to set the 'length' property on 'Array': Cannot convert a BigInt value to a number
+TypeError: Failed to set the 'length' property on 'Array': Cannot convert a BigInt value to a number
+1,2,3 6 9,16 false  0 1,2 2 1 2,1 2
+# ok
+==== sg-case 10bb26f02fe344b1
+0 0 true true 1 false 2 a,1 false
+TypeError: Object prototype may only be an Object or null: 1
+TypeError: Object.defineProperty called on non-object
+TypeError: Object prototype may only be an Object or null: 1
+1 true a false true false
+# ok
+==== sg-case 3333b9fc3dfffddd
+TypeError TypeError TypeError
+undefined: undefined
+5n
+1 2 Symbol(3) 4
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: Reflect.ownKeys called on non-object
+TypeError: Cannot read properties of null (reading '1')
+TypeError: Cannot set properties of undefined (setting '1')
+# ok
+==== sg-case 23dadaf3f2d0dbac
+object bigint object bigint
+1n 2n
+1n 2n 2
+3n
+1,2 undefined 2
+# ok
