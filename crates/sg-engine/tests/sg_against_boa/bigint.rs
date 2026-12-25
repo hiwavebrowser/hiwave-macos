@@ -162,3 +162,37 @@ fn json_answers_as_chrome_does() {
 fn what_bigint_lacks_stops_the_program() {
     must_stop(MUST_STOP);
 }
+
+/// Work on a long BigInt is work, wherever it is done: in an operator, a comparison, a conversion or a table's key.
+#[test]
+fn one_operation_on_a_long_bigint_stops_at_the_interrupt_word() {
+    use sg_vm::{model::Model, Halt, Vm};
+    use std::sync::{atomic::AtomicU64, Arc};
+    for (work, long) in [
+        ("typeof x; x ? 1 : 2; x == 1; x < 1.5; x === 1n", false),
+        ("x + y", true),
+        ("x * y", true),
+        ("x / 3n", true),
+        ("-x", true),
+        ("~x", true),
+        ("var z = x; z++", true),
+        ("x == y", true),
+        ("x === y", true),
+        ("x < y", true),
+        // These two say what it took to the next call.
+        ("Object.is(x, y); Object.is(x, y)", true),
+        ("[x].includes(y); [x].includes(y)", true),
+        ("String(x)", true),
+        ("BigInt.asIntN(90000000, x)", true),
+        ("new Set([x])", true),
+    ] {
+        let mut vm = Vm::new(Model::new(1 << 17, 0)).unwrap();
+        assert!(sg_builtins::install(&vm).is_ok());
+        let load = |vm: &Vm<Model>, source: &str| vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compiles")).expect("verifies");
+        let make = load(&vm, "var x = 1n << 80000000n, y = 1n << 80000000n;");
+        assert!(vm.run(make).is_ok(), "nothing interrupts this one");
+        vm.set_interrupt(Arc::new(AtomicU64::new(7)), 7);
+        let program = load(&vm, work);
+        assert_eq!(matches!(vm.run(program), Err(Halt::Interrupted)), long, "{work}");
+    }
+}
