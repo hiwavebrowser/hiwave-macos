@@ -9,6 +9,7 @@ mod array;
 mod boolean;
 mod error;
 mod function;
+mod iterator;
 mod glibc;
 mod math;
 mod object;
@@ -35,6 +36,9 @@ mod kept {
     /// `Symbol.for`'s registry: an object with a symbol by each key, and one with the key by each symbol.
     pub const SYMBOL_BY_KEY: usize = LIBRARY + 12;
     pub const KEY_BY_SYMBOL: usize = LIBRARY + 13;
+    /// `%IteratorPrototype%` and `%ArrayIteratorPrototype%`.
+    pub const ITERATOR_PROTO: usize = LIBRARY + 14;
+    pub const ARRAY_ITERATOR_PROTO: usize = LIBRARY + 15;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built

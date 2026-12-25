@@ -7,6 +7,7 @@
 
 mod convert;
 mod interp;
+mod iterate;
 pub mod model;
 mod runtime;
 mod scope;
