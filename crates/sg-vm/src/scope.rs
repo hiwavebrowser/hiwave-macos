@@ -526,10 +526,11 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.native_name(self.peek(value))
     }
 
-    /// The name a function was written with, which is what Chrome's messages call it (`#<Name>` for an object it
-    /// constructed) whatever its `name` holds: the one in the source, also of what an anonymous function is assigned
-    /// to there, or the one a function in native code was made with. A computed key gives none. A bound function has
-    /// its target's after `bound `. `None` for a function without a name, and for what is no function.
+    /// The name a function was written with: the one in the source, also that of what an anonymous function is
+    /// assigned to there, or the one a function in native code was made with. A computed key gives none, and a bound
+    /// function has its target's after `bound `. `None` for a function without a name, and for what is no function.
+    /// Where Chrome's messages call an object `#<Name>` this is its constructor's, whatever `name` holds. (The
+    /// message of `JSON.stringify` on a cycle goes by another rule, which reads `name`.)
     pub fn written_name(&self, function: Local) -> R<Option<Vec<u16>>> {
         let (store, mut at, mut name) = (self.store(), self.peek(function), Vec::new());
         // Nothing here allocates, so `at` stays good.

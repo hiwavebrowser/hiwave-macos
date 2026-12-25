@@ -82,7 +82,7 @@ fn shown<'s>(cx: &'s Scope<'_, Model>, args: Args<'s>) -> Result<Local<'s>, Halt
 #[test]
 fn a_function_is_shown_by_the_name_it_was_written_with() {
     let programs = WRITTEN_NAMES.iter().map(|p| format!("{SHOWN}{p}")).collect();
-    with_engine("WRITTEN_NAMES", "WRITTEN_NAMES", programs, |want, got| want == got, |stress| {
+    as_chrome_in("WRITTEN_NAMES", programs, |stress| {
         let mut engine = SgEngine::with_stress(stress);
         engine.add_function("shown", 1, shown);
         engine
