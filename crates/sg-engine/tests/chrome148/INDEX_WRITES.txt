@@ -1756,7 +1756,7 @@ TypeError: Cannot assign to read only property 'length' of object '[object Array
 4 | 0:1 2:3 3:'x' #4
 5 | 2:'x' 3:'y' 4:'z' length:5
 # ok
-==== sg-case bc754e268d473cbc
+==== sg-case 93ae15ae5ef2f19e
 nothing | 1 | 4 | 0:0 1:1 2:2 3:'a' #4
 nothing | 2 | 5 | 0:0 1:1 2:2 3:'a' #5
 nothing | 3 | 6 | 0:0 1:1 2:2 3:'a' 5:'c' #6
