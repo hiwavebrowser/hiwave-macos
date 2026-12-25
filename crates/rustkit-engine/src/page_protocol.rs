@@ -335,6 +335,38 @@ impl PageInput {
     }
 }
 
+impl PageInput {
+    /// Whether a person's pointer or keyboard (or an assistive client) made it on the page they saw; the
+    /// rest are the window's own questions and notices.
+    fn is_made_on_the_page(&self) -> bool {
+        match self {
+            PageInput::Accessibility(_)
+            | PageInput::TextKey { .. }
+            | PageInput::KeyUp { .. }
+            | PageInput::DeadKey { .. }
+            | PageInput::MouseDown { .. }
+            | PageInput::SecondaryDown { .. }
+            | PageInput::SecondaryUp { .. }
+            | PageInput::MouseMove { .. }
+            | PageInput::MouseLeave
+            | PageInput::Click { .. }
+            | PageInput::FocusAt { .. }
+            | PageInput::Scroll { .. }
+            | PageInput::ScrollAt { .. }
+            | PageInput::FormSubmit { .. }
+            | PageInput::CommandKey { .. }
+            | PageInput::Ime(_)
+            | PageInput::Edit(_) => true,
+            PageInput::LinkAt { .. }
+            | PageInput::TakeNavigation { .. }
+            | PageInput::TakeOpenRequests { .. }
+            | PageInput::HasFocus { .. }
+            | PageInput::HasTextFocus { .. }
+            | PageInput::TabFocus { .. } => false,
+        }
+    }
+}
+
 /// Input and the synchronous questions the window still asks.
 ///
 /// The ones that return a value keep a oneshot so the window's current
@@ -688,6 +720,13 @@ pub(crate) struct EndpointSide {
     /// navigation, Stop, Close, a live turn) and every command after
     /// the first of them, in order. Read before the channel.
     deferred: VecDeque<PageCmd>,
+    /// The navigation whose document input goes to. Input that waits when another document takes the
+    /// view was made on the page before it and is dropped ([`Self::leave_input_behind`]).
+    input_for: u64,
+    /// The primary button is down.
+    button_down: bool,
+    /// The primary button went down on the page before this one: its release is no click here.
+    pressed_before: bool,
     /// A command served at a safe point asked to leave the page (a
     /// followed link, a submit, a script navigation).
     asked_to_leave: std::cell::Cell<bool>,
@@ -715,6 +754,8 @@ pub(crate) fn adopt(
     events: Sender<PageEvent>,
 ) -> PageEndpoint {
     let engine_events = engine.take_event_receiver();
+    // A view that has its document already is one the window shows.
+    let input_for = engine.view_control(view).map_or(0, |control| control.committed_nav());
     PageEndpoint {
         engine,
         side: EndpointSide {
@@ -733,6 +774,9 @@ pub(crate) fn adopt(
             failed_nav: 0,
             devtools_counters: Arc::default(),
             deferred: VecDeque::new(),
+            input_for,
+            button_down: false,
+            pressed_before: false,
             asked_to_leave: std::cell::Cell::new(false),
             accessibility: false,
             last_accessibility: None,
@@ -809,7 +853,7 @@ impl EndpointSide {
     /// its own runtime, as the view did before this protocol.
     pub fn drain(&mut self, engine: &mut Engine, live: Option<&tokio::runtime::Runtime>) {
         loop {
-            match self.rx.try_recv() {
+            match self.deferred.pop_front().map_or_else(|| self.rx.try_recv(), Ok) {
                 Ok(cmd) => self.apply(engine, cmd, live),
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }
@@ -1129,6 +1173,7 @@ impl EndpointSide {
             }
             PageInput::DeadKey { code, up, mods } => engine.handle_dead_key(view, code, up, mods),
             PageInput::MouseDown { x, y, clicks, shift } => {
+                (self.button_down, self.pressed_before) = (true, false);
                 engine.mouse_down_with(view, x, y, clicks.max(1), shift);
             }
             PageInput::SecondaryDown { x, y } => {
@@ -1140,7 +1185,13 @@ impl EndpointSide {
             PageInput::MouseMove { x, y } => engine.mouse_move_at_point(view, x, y),
             PageInput::MouseLeave => engine.mouse_leave(view),
             PageInput::Click { x, y, reply } => {
-                let outcome = engine.click_at_point(view, x, y);
+                self.button_down = false;
+                let outcome = if std::mem::take(&mut self.pressed_before) {
+                    engine.release_at_point(view, x, y);
+                    crate::ClickOutcome::default()
+                } else {
+                    engine.click_at_point(view, x, y)
+                };
                 if let Some(url) = outcome.navigate.clone() {
                     let nav_id = engine.nav_id(view).unwrap_or(0);
                     self.emit(PageEvent::NavigateRequested {
@@ -1296,7 +1347,6 @@ impl EndpointSide {
     /// returns, as before.
     async fn load_yielding(&mut self, engine: &mut Engine, url: Url, nav_id: u64, serve: bool) {
         let view = self.view;
-        let wake = self.wake_window;
         // Whose document is on screen while this load goes on. The window
         // drops what an older navigation said once it has asked for a newer
         // one, so it may not have heard.
@@ -1314,11 +1364,7 @@ impl EndpointSide {
                 let nav_id = (nav_id != 0).then_some(nav_id);
                 engine.load_url_serving(view, url, nav_id, lend).await
             });
-            let forward = |side: &std::cell::RefCell<&mut EndpointSide>| {
-                let mut side = side.borrow_mut();
-                let side = &mut **side;
-                forward_events(&mut side.engine_events, &side.events, &mut side.last_commit, &mut side.failed_nav, nav_id, wake, side.visible);
-            };
+            let forward = |side: &std::cell::RefCell<&mut EndpointSide>| side.borrow_mut().forward_events(nav_id);
             loop {
                 // Polled on the runtime's waker via the sleep below: a fetch
                 // that completes during the sleep is observed on the next poll.
@@ -1358,6 +1404,7 @@ impl EndpointSide {
     /// asked to leave the page.
     fn serve_mid_load(&mut self, engine: &mut Engine) -> crate::Served {
         let mut served = crate::Served::default();
+        self.leave_input_behind(engine, false);
         for _ in 0..64 {
             match self.rx.try_recv() {
                 Ok(cmd) => self.deferred.push_back(cmd),
@@ -1467,7 +1514,62 @@ impl EndpointSide {
         engine.load_tail_open(self.view)
     }
 
+    /// The view has a document the window has no frame of: what a person did meanwhile, they did on the
+    /// page before. It is dropped here, and what follows too until the window gets the frame
+    /// ([`Self::input_goes_to`]) or the load is over.
+    fn leave_input_behind(&mut self, engine: &Engine, load_over: bool) {
+        let Some(document) = engine.view_control(self.view).map(|control| control.committed_nav()) else {
+            return;
+        };
+        if load_over {
+            self.input_goes_to(document);
+        } else if document != self.input_for {
+            self.drop_waiting_input();
+        }
+    }
+
+    /// The window is about to show `document`: input is made on it from now on. Called before its first
+    /// frame is sent, so what waits was made on the page before. Navigation ids grow, and a late frame
+    /// of an older document changes nothing.
+    fn input_goes_to(&mut self, document: u64) {
+        if document > self.input_for {
+            self.drop_waiting_input();
+            self.input_for = document;
+        }
+    }
+
+    /// Drop the pointer and key input that waits; the rest keeps its order.
+    fn drop_waiting_input(&mut self) {
+        while let Ok(cmd) = self.rx.try_recv() {
+            self.deferred.push_back(cmd);
+        }
+        let mut dropped = 0usize;
+        for cmd in std::mem::take(&mut self.deferred) {
+            match cmd {
+                PageCmd::Input(input) if input.is_made_on_the_page() => {
+                    dropped += 1;
+                    match input {
+                        PageInput::MouseDown { .. } => self.button_down = true,
+                        PageInput::Click { .. } => self.button_down = false,
+                        PageInput::CommandKey { key, token, .. } => {
+                            // The menu takes a chord the page does not claim; an edit belongs to the page before too.
+                            let claimed = matches!(key.to_ascii_lowercase().as_str(), "v" | "x" | "z");
+                            self.emit(PageEvent::KeyEquivalentDone { token, claimed });
+                        }
+                        _ => {}
+                    }
+                }
+                other => self.deferred.push_back(other),
+            }
+        }
+        self.pressed_before = self.button_down;
+        if dropped > 0 {
+            tracing::info!(dropped, "Input made on the page before this one dropped");
+        }
+    }
+
     fn after_page_change(&mut self, engine: &mut Engine) {
+        self.leave_input_behind(engine, true);
         self.translate_engine_events(engine);
         self.publish_commit(engine);
         self.report_focus(engine);
@@ -1597,17 +1699,24 @@ impl EndpointSide {
     }
 
     fn translate_engine_events(&mut self, engine: &mut Engine) {
-        let nav_id = engine.nav_id(self.view).unwrap_or(0);
-        let wake = self.wake_window;
-        forward_events(
-            &mut self.engine_events,
-            &self.events,
-            &mut self.last_commit,
-            &mut self.failed_nav,
-            nav_id,
-            wake,
-            self.visible,
-        );
+        self.forward_events(engine.nav_id(self.view).unwrap_or(0));
+    }
+
+    /// Send the window what the engine reported since the last time.
+    fn forward_events(&mut self, nav_id: u64) {
+        let pending = translate_events(&mut self.engine_events, &mut self.last_commit, &mut self.failed_nav, nav_id, self.visible);
+        if pending.is_empty() {
+            return;
+        }
+        for event in pending {
+            if let PageEvent::Commit(commit) = &event {
+                self.input_goes_to(commit.document);
+            }
+            let _ = self.events.send(event);
+        }
+        if self.wake_window {
+            crate::script_net::poke_live_turn();
+        }
     }
 
     fn publish_commit(&mut self, engine: &mut Engine) {
@@ -1628,6 +1737,7 @@ impl EndpointSide {
         let key = (commit.nav_generation, commit.generation, commit.scroll_offset);
         if self.last_commit != Some(key) {
             self.last_commit = Some(key);
+            self.input_goes_to(commit.document);
             self.emit(PageEvent::Commit(commit));
         }
         self.report_accessibility(engine);
@@ -2374,20 +2484,18 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
     }
 }
 
-fn forward_events(
+fn translate_events(
     engine_events: &mut Option<tokio::sync::mpsc::UnboundedReceiver<EngineEvent>>,
-    tx: &Sender<PageEvent>,
     last_commit: &mut Option<(u64, u64, (f32, f32))>,
     failed_nav: &mut u64,
     nav_id: u64,
-    wake: bool,
     // VT2: false while the page is hidden: its frames are not sent (`SetVisible` sends the frame).
     paint: bool,
-) {
-    let Some(rx) = engine_events.as_mut() else {
-        return;
-    };
+) -> Vec<PageEvent> {
     let mut pending = Vec::new();
+    let Some(rx) = engine_events.as_mut() else {
+        return pending;
+    };
     while let Ok(event) = rx.try_recv() {
         let mapped = match event {
             // No URL: the document on screen is still the one before.
@@ -2455,15 +2563,7 @@ fn forward_events(
         };
         pending.extend(mapped);
     }
-    if pending.is_empty() {
-        return;
-    }
-    for event in pending {
-        let _ = tx.send(event);
-    }
-    if wake {
-        crate::script_net::poke_live_turn();
-    }
+    pending
 }
 
 /// A 60 Hz frame, in microseconds: wheel steps whose marks fall in one

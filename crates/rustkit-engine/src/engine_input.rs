@@ -1473,6 +1473,16 @@ impl Engine {
         })
     }
 
+    /// A primary-button release whose press this document never had: `pointerup` and `mouseup`, no `click` (Chrome 148).
+    pub(crate) fn release_at_point(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) {
+        let _hold = wgate::hold("release");
+        self.dispatch_mouse_at_point(id, "pointerup", viewport_x, viewport_y);
+        if !self.disabled_control_at_point(id, viewport_x, viewport_y) {
+            self.dispatch_mouse_at_point(id, "mouseup", viewport_x, viewport_y);
+        }
+        self.settle_pointer_restyle(id);
+    }
+
     /// Deliver a primary-button release at VIEWPORT coordinates: `pointerup`,
     /// `mouseup`, then `click` at the element under the point, then the click's
     /// default actions (focus, link navigation) unless a listener called
