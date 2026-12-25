@@ -131,7 +131,7 @@ fn delete_at<S: Store>(cx: &Scope<'_, S>, object: Local, index: u64) -> Result<(
     if scope.delete(object, key)? {
         Ok(())
     } else {
-        Err(complain_after(&scope, around("Cannot delete property '", &key_text(&scope, key)?, "' of "), object, ""))
+        Err(complain_after(&scope, &around("Cannot delete property '", &key_text(&scope, key)?, "' of "), object, ""))
     }
 }
 
@@ -155,7 +155,7 @@ fn around(before: &str, middle: &[u16], after: &str) -> Vec<u16> {
 fn read_only<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<Halt, Halt> {
     let before =
         around("Cannot assign to read only property '", &key_text(cx, key)?, &format!("' of {} '", cx.type_of(object)));
-    Ok(complain_after(cx, before, object, "'"))
+    Ok(complain_after(cx, &before, object, "'"))
 }
 
 /// The error for a `[[Set]]` that answered `false`. V8 names the object that has the getter, and otherwise the one
@@ -166,7 +166,7 @@ fn set_refused<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<H
     match found {
         Some(attrs) if attrs.accessor() => Ok(complain_after(
             cx,
-            around("Cannot set property ", &key_text(cx, key)?, " of "),
+            &around("Cannot set property ", &key_text(cx, key)?, " of "),
             holder,
             " which has only a getter",
         )),
