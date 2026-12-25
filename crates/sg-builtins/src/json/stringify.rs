@@ -1,6 +1,6 @@
 //! `JSON.stringify` for any value, and what both of its ways write with.
 use super::plain::{plain, Left, Reading};
-use super::{enumerable, push, register, throw, too_deep, Keys, Level, CHUNK, MAX_LENGTH, RAW_JSON, STRINGIFY_DEPTH, UNITS_PER_CHARGE};
+use super::{enumerable, push, register, throw, too_deep, Keys, Level, Open, CHUNK, MAX_LENGTH, NEAR, RAW_JSON, STRINGIFY_DEPTH, UNITS_PER_CHARGE};
 use crate::{element, kept, length_of, Out};
 use sg_vm::{intrinsic, names, number_to_string, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store, Word};
 use std::collections::HashSet;
@@ -32,7 +32,7 @@ pub(super) fn write<'s, const FAST: bool, S: Store>(cx: &'s Scope<'_, S>, value:
     let holder = cx.object()?;
     cx.define(holder, names::EMPTY, value, Attrs::DATA)?;
     let replacer = call.then_some(replacer);
-    let (register, open, raw) = (register(cx)?, cx.array()?, cx.key(RAW_JSON)?);
+    let (register, open, raw) = (register(cx)?, Open::new(NEAR), cx.key(RAW_JSON)?);
     let writer = Writer { cx, holder, value: register, open, replacer, list, gap, to_json, raw, limit, levels: Vec::new(), out: Vec::new() };
     match writer.write()? {
         Some(text) => cx.string_units(&text),
@@ -167,7 +167,7 @@ struct Writer<'a, 'v, S: Store> {
     holder: Local<'a>,
     value: Local<'a>,
     /// The holders of the containers under way: the first is the object round the whole value.
-    open: Local<'a>,
+    open: Open<'a>,
     replacer: Option<Local<'a>>,
     list: Option<Rc<[Key]>>,
     gap: Option<Vec<u16>>,
@@ -202,8 +202,7 @@ impl<S: Store> Writer<'_, '_, S> {
                 self.line();
             }
             self.out.push(u16::from(if array { b']' } else { b'}' }));
-            let each = self.cx.child();
-            self.cx.assign(self.holder, each.get(self.open, Key::Index(self.levels.len() as u32))?);
+            self.open.take(self.cx, self.levels.len(), self.holder)?;
         }
         if self.out.len() > self.limit {
             return Err(self.cx.range_error("Invalid string length"));
@@ -314,7 +313,8 @@ impl<S: Store> Writer<'_, '_, S> {
                 None => enumerable(&each, self.value)?,
             })
         };
-        each.define(self.open, Key::Index(self.levels.len() as u32), self.holder, Attrs::DATA)?;
+        drop(each);
+        self.open.put(cx, self.levels.len(), self.holder)?;
         cx.assign(self.holder, self.value);
         self.levels.push((Level { key, keys, at: 0 }, false));
         self.out.push(u16::from(if array { b'[' } else { b'{' }));
@@ -326,7 +326,7 @@ impl<S: Store> Writer<'_, '_, S> {
         if i == self.levels.len() {
             return self.cx.peek(self.holder);
         }
-        self.cx.store().own(self.cx.peek(self.open), Key::Index(i as u32)).map_or(S::V::undefined(), |own| own.value)
+        self.open.peek(self.cx, i)
     }
 
     /// The error for a value that is container `first` again, as the property `key` of the innermost: the way round,

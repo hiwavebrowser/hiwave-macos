@@ -1,5 +1,5 @@
 //! `JSON.parse` and its reviver, and `JSON.rawJSON`, which reads one primitive.
-use super::{enumerable, push, register, throw, too_deep, Keys, Level, CHUNK, RAW_JSON, REVIVE_DEPTH, UNITS_PER_CHARGE};
+use super::{enumerable, push, register, throw, too_deep, Keys, Level, Open, CHUNK, NEAR, RAW_JSON, REVIVE_DEPTH, UNITS_PER_CHARGE};
 use crate::{length_of, Out};
 use sg_vm::{names, string_to_number, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope, Store};
 use std::ops::Range;
@@ -357,13 +357,13 @@ impl<'a, 'v, 't, S: Store> Reader<'a, 'v, 't, S> {
 }
 
 /// The value `text` writes. `FAST` is how it is always read; without it nothing is taken for known, each string goes
-/// through the decoder, each number through the language's own conversion, and each property is made as an assignment
-/// makes one. The answer is the same: nobody else has the objects yet, so nothing can refuse a property or see it come.
+/// through the decoder, each number through the language's own conversion, no container has a register of its own, and
+/// each property is made as an assignment makes one. The answer is the same: nobody else has the objects yet, so nothing can refuse a property or see it come.
 ///
 /// With a `log`, where each value stands in the text is kept there for the reviver.
 pub(super) fn read<'s, const FAST: bool, S: Store>(cx: &'s Scope<'_, S>, text: &[u16], mut log: Option<&mut Log<'_>>) -> Out<'s> {
     // The container under way, the last value finished, and the containers round the one under way.
-    let (current, value, open) = (register(cx)?, register(cx)?, cx.array()?);
+    let (current, value, mut open) = (register(cx)?, register(cx)?, Open::new(if FAST { NEAR } else { 0 }));
     // The key in each open container of what is being read, and whether the container is an array.
     let mut levels: Vec<(Key, bool)> = Vec::new();
     let mut r = Reader::new(cx, text);
@@ -399,10 +399,13 @@ pub(super) fn read<'s, const FAST: bool, S: Store>(cx: &'s Scope<'_, S>, text: &
                 let made = if array { each.array()? } else { each.object()? };
                 r.space()?;
                 if !r.eat(if array { b']' } else { b'}' }) {
+                    // The last value is in its container already, so its register is free.
+                    cx.assign(value, made);
+                    drop(each);
                     if let Some(depth) = levels.len().checked_sub(1) {
-                        each.define(open, Key::Index(depth as u32), current, Attrs::DATA)?;
+                        open.put(cx, depth, current)?;
                     }
-                    cx.assign(current, made);
+                    cx.assign(current, value);
                     if let Some(log) = &mut log {
                         log.marks.push(log.waiting.len());
                     }
@@ -452,7 +455,7 @@ pub(super) fn read<'s, const FAST: bool, S: Store>(cx: &'s Scope<'_, S>, text: &
             container = true;
             levels.pop();
             if let Some(depth) = levels.len().checked_sub(1) {
-                cx.assign(current, each.get(open, Key::Index(depth as u32))?);
+                open.take(cx, depth, current)?;
             }
         }
     }
@@ -529,7 +532,7 @@ impl<'l> Log<'l> {
 /// container itself. Its third argument has the text of a primitive that still is the value that was read.
 fn revive<'s, S: Store>(cx: &'s Scope<'_, S>, reviver: Local, text: &[u16], log: &Log<'_>, whole: Local) -> Out<'s> {
     // What has the property at hand, its value, and the holders of the containers under way.
-    let (holder, value, open) = (cx.object()?, register(cx)?, cx.array()?);
+    let (holder, value, mut open) = (cx.object()?, register(cx)?, Open::new(NEAR));
     cx.define(holder, names::EMPTY, whole, Attrs::DATA)?;
     let source = cx.key("source")?;
     let mut levels: Vec<(Level, Option<u32>)> = Vec::new();
@@ -545,16 +548,18 @@ fn revive<'s, S: Store>(cx: &'s Scope<'_, S>, reviver: Local, text: &[u16], log:
             }
         }
         let mut finished = !each.is_object(value);
-        if !finished {
+        if finished {
+            drop(each);
+        } else {
             if levels.len() == REVIVE_DEPTH {
                 return Err(too_deep(cx));
             }
             let keys = if each.is_array(value) { Keys::Below(length_of(&each, value)?) } else { Keys::These(enumerable(&each, value)?) };
-            each.define(open, Key::Index(levels.len() as u32), holder, Attrs::DATA)?;
+            drop(each);
+            open.put(cx, levels.len(), holder)?;
             levels.push((Level { key, keys, at: 0 }, record));
             cx.assign(holder, value);
         }
-        drop(each);
         // Until there is a next property to go to.
         loop {
             let each = cx.child();
@@ -586,7 +591,7 @@ fn revive<'s, S: Store>(cx: &'s Scope<'_, S>, reviver: Local, text: &[u16], log:
             finished = true;
             levels.pop();
             cx.assign(value, holder);
-            cx.assign(holder, each.get(open, Key::Index(levels.len() as u32))?);
+            open.take(cx, levels.len(), holder)?;
         }
     }
 }

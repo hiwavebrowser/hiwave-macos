@@ -196,6 +196,29 @@ fn both_ways_read_and_write_the_same() {
     }
 }
 
+/// On both sides of the depth up to which a container has a register, with something after each inner container.
+#[test]
+fn both_ways_read_and_write_the_same_at_every_depth() {
+    for stress in [0, 1] {
+        let (vm, _word) = realm(stress);
+        let cx = vm.scope();
+        for depth in [1, NEAR - 1, NEAR, NEAR + 1, NEAR + 2, 2 * NEAR + 5] {
+            let mut text = String::from("1");
+            for i in 0..depth {
+                text = if i % 3 == 0 { format!("{{\"a\":{text},\"b\":{i}}}") } else { format!("[{i},{text},[{i}]]") };
+            }
+            // Twice, so that the registers are used again.
+            let text: Vec<u16> = format!("[{text},{text}]").encode_utf16().collect();
+            assert_eq!(parsed::<true, _>(&cx, &text), parsed::<false, _>(&cx, &text), "{depth}");
+            let each = cx.child();
+            let value = read::<true, _>(&each, &text, None).unwrap();
+            // `describe` shows a string like this.
+            let same = format!("{text:?}");
+            assert!(written::<true, _>(&each, value) == same && written::<false, _>(&each, value) == same, "{depth}");
+        }
+    }
+}
+
 fn seven<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
     Ok(cx.int(7))
 }
