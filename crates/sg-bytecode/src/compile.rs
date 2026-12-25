@@ -34,6 +34,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod iteration;
+use iteration::Bind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompileError {
@@ -333,13 +334,6 @@ struct Body<'a, 'b> {
     derived: bool,
     /// Set for the function or class compiled next: [`Flags::number_key`].
     number_key: bool,
-}
-
-/// How the names of a pattern take their values: as an assignment does, or as their declaration.
-#[derive(Clone, Copy, PartialEq)]
-enum Bind {
-    Assign,
-    Init,
 }
 
 /// A property of an object: both in registers, or the name a constant.
@@ -1461,9 +1455,7 @@ impl<'a> Body<'a, '_> {
         // parameter's pattern is a parameter expression as well: the parameters after it are not ready while it runs,
         // and the body's names are not in its scope. The scopes this compiles from were made by that flag, so such an
         // expression is taken only where it reads no name at all, which is where the two cannot differ.
-        if !split && params.as_ref().iter().any(|p| matches!(p.variable().binding(), Binding::Pattern(pattern) if !pattern_is_closed(pattern))) {
-            return unsupported("an expression that reads a name, inside a parameter's pattern");
-        }
+        iteration::closed_patterns(params, split)?;
         let vars = var_declared_names(body);
         let functions = last_functions(var_scoped_declarations(body))?;
         // `arguments` is the object unless the name is a parameter's, or (with no default expressions) a function's

@@ -435,8 +435,24 @@ impl<'a> Body<'a, '_> {
     }
 }
 
+/// How the names of a pattern take their values: as an assignment does, or as their declaration.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Bind {
+    Assign,
+    Init,
+}
+
+/// Stops at a parameter's pattern with an expression in it that reads a name, where the parameters have no
+/// default of their own (`split`) to say that they hold expressions.
+pub(super) fn closed_patterns(params: &FormalParameterList, split: bool) -> R {
+    if !split && params.as_ref().iter().any(|p| matches!(p.variable().binding(), Binding::Pattern(pattern) if !pattern_is_closed(pattern))) {
+        return unsupported("an expression that reads a name, inside a parameter's pattern");
+    }
+    Ok(())
+}
+
 /// Whether every default and computed key in `pattern` is [`closed`].
-pub(super) fn pattern_is_closed(pattern: &Pattern) -> bool {
+fn pattern_is_closed(pattern: &Pattern) -> bool {
     let key = |name: &PropertyName| !matches!(name, PropertyName::Computed(e) if !closed(e));
     let default = |init: &Option<Expression>| init.as_ref().is_none_or(closed);
     match pattern {
