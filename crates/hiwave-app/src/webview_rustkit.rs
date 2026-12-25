@@ -1465,6 +1465,11 @@ impl RustKitView {
         }));
     }
 
+    /// A dead key with no text field to compose in: the page hears it by name and place, and nothing is typed.
+    pub fn handle_dead_key(&self, code: &'static str, up: bool, mods: (bool, bool, bool)) {
+        self.submit(PageCmd::Input(PageInput::DeadKey { code, up, mods }));
+    }
+
     /// Enter in the focused field: the page hears `keydown` and `submit`,
     /// and this is the URL to navigate to when its form submits. `None`
     /// when there is no form, a listener cancelled, or the form is not a

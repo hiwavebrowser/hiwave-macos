@@ -54,6 +54,8 @@ pub struct PendingKey {
     pub cmd: bool,
     pub shift: bool,
     pub alt: bool,
+    /// A dead key with no text field to compose in: its `KeyboardEvent.code` (`dead_key.rs`).
+    pub dead: Option<&'static str>,
 }
 
 /// A wheel turn or trackpad swipe over the content view.
@@ -373,6 +375,7 @@ mod tests {
             cmd: false,
             shift: false,
             alt: false,
+            dead: None,
         })
     }
 
