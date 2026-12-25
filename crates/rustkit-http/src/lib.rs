@@ -38,6 +38,8 @@ mod host_header_tests;
 mod no_body_tests;
 #[cfg(test)]
 mod redirect_method_tests;
+#[cfg(test)]
+mod silence_tests;
 pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie, SameSite};
 pub use same_site::{CookieSite, SiteAccess};
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};

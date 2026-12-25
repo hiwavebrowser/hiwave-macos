@@ -1150,6 +1150,9 @@ mod image_budget_tests;
 #[path = "tests/image_load_event_tests.rs"]
 mod image_load_event_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/image_slots_tests.rs"]
+mod image_slots_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/scroll_paints_first_tests.rs"]
 mod scroll_paints_first_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -3068,12 +3071,15 @@ pub struct EngineConfig {
     /// Device pixel ratio an image's `srcset` is selected for (E54b): 1.0 for the headless and
     /// parity captures, the display's scale in the app. Not a layout scale: boxes stay in CSS px.
     pub device_pixel_ratio: f32,
-    /// Wall-clock budget for each subresource phase of a load (stylesheets,
-    /// then web fonts, then images). A fetch not finished when its phase's
-    /// budget runs out is dropped, and the page renders without it. The
-    /// network client's own timeout (30s) equals the real-site board's
-    /// whole capture budget, so one stalled stylesheet used to blank the page.
+    /// How long a load waits for each subresource phase (stylesheets, then
+    /// web fonts, then images). The page renders without what is still out
+    /// then; a stylesheet or an image goes on and is put in when it arrives,
+    /// a font is dropped. The network client's own limit (30s) equals the
+    /// real-site board's whole capture budget, so one stalled stylesheet
+    /// used to blank the page.
     pub subresource_budget_ms: u64,
+    /// How long a request of the loader may go without a byte before it ends as failed.
+    pub network_silence_ms: u64,
     /// Register the script-network bridge on pages loaded from a URL, so
     /// the page's `XMLHttpRequest`/`fetch` (built on the bridge) can reach
     /// the network, always under the page's `FetchPolicy`. Off: those
@@ -3200,6 +3206,7 @@ impl Default for EngineConfig {
             script_size_limits: ScriptSizeLimits::default(),
             device_pixel_ratio: 1.0,
             subresource_budget_ms: 8_000,
+            network_silence_ms: 30_000,
             script_network_enabled: true,
             script_network_rounds: 8,
             // Off unless `HIWAVE_NESTED_CONTEXTS=1`: the switch for trying
@@ -4450,6 +4457,7 @@ impl Engine {
             replay_proxy: config.replay_proxy.clone(),
             any_loopback_web_socket: config.any_loopback_web_socket,
             cookie_jar: config.cookie_jar.clone(),
+            default_timeout: std::time::Duration::from_millis(config.network_silence_ms),
             ..Default::default()
         };
         let loader = Arc::new(
