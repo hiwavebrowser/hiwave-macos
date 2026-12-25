@@ -34,6 +34,7 @@ mod sort;
 mod string;
 mod symbol;
 
+pub use promise::{announce, end_of_turn, late_handlers};
 use sg_vm::{intrinsic, kept, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
 /// What a native function returns.

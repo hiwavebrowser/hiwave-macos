@@ -380,21 +380,19 @@ fn a_document_that_cannot_be_reached_is_a_connect_failure() {
 }
 
 #[test]
-fn an_image_past_the_subresource_budget_is_over_budget() {
+fn an_image_whose_server_falls_silent_is_a_timeout() {
     let server = serve(vec![
         Route::html("/", "<html><body><img src=\"/slow.png\"></body></html>"),
-        png("/slow.png").delay(1500),
+        png("/slow.png").delay(4000),
     ]);
-    let config = EngineConfig { subresource_budget_ms: 200, ..EngineConfig::default() };
+    let config = EngineConfig { subresource_budget_ms: 200, network_silence_ms: 1_000, ..EngineConfig::default() };
     let (mut engine, view) = engine(config, None);
     let rt = runtime();
     rt.block_on(engine.load_url(view, server.url("/"))).unwrap();
-    // The image's budget starts when it takes a load slot, a little after
-    // the load's own wait began, so the load can return with the image
-    // still out: its `over_budget` failure is recorded when its budget ends,
-    // on the network runtime. Wait for that, not for a wall-clock guess
-    // (FLK1: read at once, the record was missing on a busy machine). The
-    // server answers at 1.5 s; the failure is due at about 0.2 s.
+    // The load returns with the image still out: its failure is recorded on
+    // the network runtime when the silence has lasted. Wait for that, not for
+    // a wall-clock guess (FLK1). The server answers at 4 s; the failure is
+    // due at about 1 s.
     let started = std::time::Instant::now();
     let answered = |engine: &Engine| {
         outcomes(&records(engine, view), server.port).iter().any(|l| l.starts_with("image /slow.png") && l.contains(" -> "))
@@ -406,7 +404,7 @@ fn an_image_past_the_subresource_budget_is_over_budget() {
     }
     let records = records(&engine, view);
     assert_each_request_answered_once(&records);
-    assert!(outcomes(&records, server.port).contains(&"image /slow.png by=parser -> failed over_budget".to_string()));
+    assert!(outcomes(&records, server.port).contains(&"image /slow.png by=parser -> failed timeout".to_string()));
 }
 
 #[test]

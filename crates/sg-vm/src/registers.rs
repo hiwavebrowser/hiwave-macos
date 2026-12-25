@@ -43,6 +43,9 @@ pub mod intrinsic {
         ARRAY_VALUES: 21, 1;
         /// An array of the arrays that tagged templates give their functions, once there is one.
         TEMPLATES: 93, 1;
+        /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
+        FIRST_JOB: 94, 1;
+        LAST_JOB: 95, 1;
     }
     /// Where the first frame starts.
     pub const FLOOR: usize = 96;
@@ -71,6 +74,7 @@ pub mod kept {
         JSON: 42, 2;
         MAP: 44, 2;
         NUMBER: 46, 2;
+        /// `Promise.prototype` and `Promise`.
         PROMISE: 48, 2;
         /// The prototypes of what an iterator's lazy methods and `Iterator.from` make.
         ITERATOR_HELPER_PROTO: 50, 1;
@@ -85,6 +89,8 @@ pub mod kept {
         ERROR_TO_STRING: 60, 1;
         AGGREGATE_ERROR_PROTO: 61, 1;
         BUFFER: 62, 1;
+        /// The lists of rejected promises, see `promise/rejected.rs`.
+        REJECTED: 67, 1;
     }
 }
 

@@ -7,6 +7,7 @@
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
 use crate::convert::{string_to_number, to_int32, with_number_text};
 use crate::host::{Around, Host};
+use crate::jobs::{no_resume, Promises, Resume};
 use crate::numeric::{Operands, Operator};
 pub(crate) use crate::registers::intrinsic;
 use crate::scope::{Args, Local, Scope};
@@ -170,6 +171,9 @@ pub struct Vm<S: Store> {
     /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
     pub(crate) has_instance: Cell<u32>,
     pub(crate) around: Around,
+    pub(crate) promises: Cell<Promises<S>>,
+    pub(crate) resume: Cell<Resume<S>>,
+    pub(crate) running_jobs: Cell<bool>,
 }
 
 impl<S: Store> Vm<S> {
@@ -193,6 +197,9 @@ impl<S: Store> Vm<S> {
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
             around: Around::default(),
+            promises: Cell::new(Promises::missing()),
+            resume: Cell::new(no_resume),
+            running_jobs: Cell::new(false),
         };
         vm.realm().map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -348,12 +355,18 @@ impl<S: Store> Vm<S> {
         registers[base].set(S::V::undefined());
         registers[base + 1].set(registers[intrinsic::GLOBAL].get());
         self.store.set_top(base + 2);
-        if self.stack.get() == 0 {
-            self.stack.set(stack_address());
-        }
+        self.mark_stack();
         let result = self.execute(self.loaded(main), None, base, 0, false);
         self.store.set_top(base);
         result
+    }
+
+    /// Remembers where the native stack was when the host first came in.
+    #[inline(always)]
+    pub(crate) fn mark_stack(&self) {
+        if self.stack.get() == 0 {
+            self.stack.set(stack_address());
+        }
     }
 
     /// As `run`, counting every instruction from now on.
