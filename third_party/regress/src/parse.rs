@@ -290,6 +290,17 @@ where
     })
 }
 
+/// The value of an escape's hexadecimal digits, or `None` when `text` is anything else.
+///
+/// HIWAVE PATCH (digits-without-sign): `from_str_radix` alone takes a leading `+` for part of the number, so
+/// `/\u+041/` matched an `A`.
+fn hex_value(text: &str) -> Option<u32> {
+    if !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(text, 16).ok()
+}
+
 fn make_cat(nodes: ir::NodeList) -> ir::Node {
     match nodes.len() {
         0 => ir::Node::Empty,
@@ -1765,8 +1776,8 @@ where
                 }
             }
 
-            match u32::from_str_radix(&s, 16) {
-                Ok(u) => {
+            match hex_value(&s) {
+                Some(u) => {
                     if u > 0x10_FFFF {
                         self.input = orig_input;
                         None
@@ -1791,16 +1802,18 @@ where
                     return None;
                 }
             }
-            match u16::from_str_radix(&s, 16) {
-                Ok(u) => {
+            match hex_value(&s).and_then(|u| u16::try_from(u).ok()) {
+                Some(u) => {
                     if (0xD800..=0xDBFF).contains(&u) {
                         // Found a high surrogate. Try to parse a low surrogate next
                         // to see if we can rebuild the original `char`
 
+                        // HIWAVE PATCH (digits-without-sign): what is given back when no low surrogate
+                        // follows starts at the `\u`, which is an escape of its own.
+                        orig_input = self.input.clone();
                         if !self.try_consume_str("\\u") {
                             return Some(u as u32);
                         }
-                        orig_input = self.input.clone();
 
                         // A poor man's try block to handle the backtracking
                         // in a single place instead of every time we want to return.
@@ -1813,7 +1826,7 @@ where
                                 s.push(c);
                             }
 
-                            let uu = u16::from_str_radix(&s, 16).ok()?;
+                            let uu = u16::try_from(hex_value(&s)?).ok()?;
                             let ch = char::decode_utf16([u, uu]).next()?.ok()?;
                             Some(u32::from(ch))
                         })();
