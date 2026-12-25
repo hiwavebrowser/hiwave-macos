@@ -1,0 +1,214 @@
+//! `Intl.Locale` for tags of a language, a script and a region. A calendar, a numbering system and the other extensions
+//! stop the program, so an object of the class never has any, and what tells of them is always `undefined`.
+use super::{is_language, is_region, is_script, retag, Options, Tag, OTHER_TAG};
+use crate::iterator::wrong_receiver;
+use crate::string::text::{length, work};
+use crate::{absent, built, create_from, kept, link, members, Out};
+use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, NativeFn, Scope, Store, TagForm};
+
+const PROTO: usize = kept::LOCALE;
+/// The slot of an object of the class: its tag, in its canonical form.
+const TAG: u8 = 0;
+const SLOTS: u8 = 1;
+
+pub(super) fn install<S: Store>(cx: &Scope<'_, S>, intl: Local) -> Result<(), Halt> {
+    let cx = cx.child();
+    let proto = cx.object()?;
+    cx.keep(PROTO, proto);
+    let maker = cx.constructor("Locale", 1, construct::<S>)?;
+    cx.define(maker, names::PROTOTYPE, proto, Attrs::NONE)?;
+    cx.define(intl, cx.key("Locale")?, maker, Attrs::HIDDEN)?;
+    link(&cx, proto, maker)?;
+    let methods = [
+        built("toString", 0, to_string::<S>),
+        built("maximize", 0, maximize::<S>),
+        built("minimize", 0, minimize::<S>),
+    ];
+    members(&cx, proto, &methods)?;
+    let getters: [(&str, NativeFn<S>); 11] = [
+        ("language", language::<S>),
+        ("script", script::<S>),
+        ("region", region::<S>),
+        ("baseName", base_name::<S>),
+        ("calendar", calendar::<S>),
+        ("caseFirst", case_first::<S>),
+        ("collation", collation::<S>),
+        ("firstDayOfWeek", first_day_of_week::<S>),
+        ("hourCycle", hour_cycle::<S>),
+        ("numeric", numeric::<S>),
+        ("numberingSystem", numbering_system::<S>),
+    ];
+    for (name, getter) in getters {
+        let each = cx.child();
+        let getter = each.function(&format!("get {name}"), 0, getter)?;
+        each.define_accessor(proto, each.key(name)?, getter, each.undefined(), Attrs::CONFIGURABLE)?;
+    }
+    absent(
+        &cx,
+        proto,
+        &[
+            "getCalendars",
+            "getCollations",
+            "getHourCycles",
+            "getNumberingSystems",
+            "getTimeZones",
+            "getTextInfo",
+            "getWeekInfo",
+        ],
+    )?;
+    cx.define(proto, Key::TO_STRING_TAG, cx.string("Intl.Locale")?, Attrs::CONFIGURABLE)
+}
+
+/// The tag of `value` if it is an object of the class.
+pub(super) fn tag_of<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local) -> Result<Option<Local<'s>>, Halt> {
+    if cx.is_object(value) && cx.class(value) == Class::Locale {
+        cx.slot(value, TAG).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    const MISSING: &str = "First argument to Intl.Locale constructor can't be empty or missing";
+    const WRONG: &str = "Incorrect locale information provided";
+    if args.new_target().is_none() {
+        return Err(cx.type_error("Constructor Intl.Locale requires 'new'"));
+    }
+    let made = create_from(cx, &args, PROTO, Class::Locale, SLOTS)?;
+    cx.set_slot(made, TAG, cx.undefined());
+    let given = args.get(0);
+    if !cx.is_string(given) && !cx.is_object(given) {
+        return Err(cx.type_error(MISSING));
+    }
+    let given = match tag_of(cx, given)? {
+        Some(tag) => tag,
+        None => cx.to_string(given)?,
+    };
+    let options = Options::new(cx, args.get(1), "Intl.Locale")?;
+    cx.charge(work(length(cx, given)))?;
+    let units = cx.units(given);
+    if units.is_empty() {
+        return Err(cx.range_error(MISSING));
+    }
+    let tag = match Tag::read(&units) {
+        Tag::Simple(tag) => tag,
+        Tag::Wrong => return Err(cx.range_error(WRONG)),
+        Tag::Other => return Err(OTHER_TAG),
+    };
+    let tag = retag(cx, TagForm::Canonical, &tag)?;
+    let part = |name: &str, is: fn(&str) -> bool| -> Result<Option<String>, Halt> {
+        let value = options.get(name)?;
+        if cx.is_undefined(value) {
+            return Ok(None);
+        }
+        let text = String::from_utf16_lossy(&cx.to_units(value)?);
+        if is(&text) {
+            Ok(Some(text))
+        } else {
+            Err(cx.range_error(WRONG))
+        }
+    };
+    let new = [part("language", is_language)?, part("script", is_script)?, part("region", is_region)?];
+    for name in ["calendar", "collation", "firstDayOfWeek", "hourCycle", "caseFirst", "numeric", "numberingSystem"] {
+        if !cx.is_undefined(options.get(name)?) {
+            return Err(Halt::Unsupported("a locale with a calendar, an hour cycle or the like"));
+        }
+    }
+    let tag = if new.iter().all(Option::is_none) {
+        tag
+    } else {
+        let parts = Parts::of(&tag);
+        let old = [Some(parts.language), parts.script, parts.region];
+        let all: Vec<&str> = new.iter().zip(old).filter_map(|(new, old)| new.as_deref().or(old)).collect();
+        retag(cx, TagForm::Canonical, &all.join("-"))?
+    };
+    cx.set_slot(made, TAG, cx.string(&tag)?);
+    Ok(made)
+}
+
+/// The parts of a canonical tag.
+struct Parts<'a> {
+    language: &'a str,
+    script: Option<&'a str>,
+    region: Option<&'a str>,
+}
+
+impl<'a> Parts<'a> {
+    fn of(tag: &'a str) -> Parts<'a> {
+        let mut parts = tag.split('-').peekable();
+        let language = parts.next().unwrap_or(tag);
+        let script = parts.next_if(|part| is_script(part));
+        Parts { language, script, region: parts.next() }
+    }
+}
+
+/// The tag of `this`, for the property or method `name`.
+fn own_tag<S: Store>(cx: &Scope<'_, S>, args: &Args, name: &str) -> Result<String, Halt> {
+    let scope = cx.child();
+    match tag_of(&scope, args.this())? {
+        Some(tag) => Ok(String::from_utf16_lossy(&scope.units(tag))),
+        None => Err(wrong_receiver(cx, args.this(), &format!("Intl.Locale.prototype.{name}"))),
+    }
+}
+
+fn maybe<'s, S: Store>(cx: &'s Scope<'_, S>, text: Option<&str>) -> Out<'s> {
+    text.map_or_else(|| Ok(cx.undefined()), |text| cx.string(text))
+}
+
+fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    cx.string(&own_tag(cx, &args, "toString")?)
+}
+
+fn base_name<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    cx.string(&own_tag(cx, &args, "baseName")?)
+}
+
+fn language<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    cx.string(Parts::of(&own_tag(cx, &args, "language")?).language)
+}
+
+fn script<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    maybe(cx, Parts::of(&own_tag(cx, &args, "script")?).script)
+}
+
+fn region<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    maybe(cx, Parts::of(&own_tag(cx, &args, "region")?).region)
+}
+
+/// The getters for what only an extension of the tag could give.
+macro_rules! without {
+    ($($name:ident: $asked:literal;)*) => {$(
+        fn $name<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+            own_tag(cx, &args, $asked).map(|_| cx.undefined())
+        }
+    )*};
+}
+
+without! {
+    calendar: "calendar";
+    case_first: "caseFirst";
+    collation: "collation";
+    first_day_of_week: "firstDayOfWeek";
+    hour_cycle: "hourCycle";
+    numbering_system: "numberingSystem";
+}
+
+fn numeric<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    own_tag(cx, &args, "numeric").map(|_| cx.boolean(false))
+}
+
+/// A new object with the tag of `this` in the form `form`.
+fn changed<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, name: &str, form: TagForm) -> Out<'s> {
+    let tag = retag(cx, form, &own_tag(cx, args, name)?)?;
+    let made = cx.object_with(cx.at(PROTO), Class::Locale, SLOTS)?;
+    cx.set_slot(made, TAG, cx.string(&tag)?);
+    Ok(made)
+}
+
+fn maximize<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    changed(cx, &args, "maximize", TagForm::Likely)
+}
+
+fn minimize<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    changed(cx, &args, "minimize", TagForm::Short)
+}

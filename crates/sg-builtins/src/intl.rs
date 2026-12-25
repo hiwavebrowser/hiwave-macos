@@ -5,13 +5,14 @@
 //! the program, because English in its place would be a wrong answer. Without a language a program gets the host's
 //! ([`sg_vm::Host::locale`]); it is never read from the system.
 mod decimal;
+mod locale;
 pub(crate) mod number_format;
 mod plural_rules;
 
 use crate::message::{tell, Part};
 use crate::string::text::{length, work};
-use crate::{absent, element, global, length_of};
-use sg_vm::{Attrs, ErrorKind, Halt, Key, Local, Scope, Store};
+use crate::{absent, built, element, global, length_of, members, Out};
+use sg_vm::{Args, Attrs, ErrorKind, Halt, Key, Local, Scope, Store, TagForm};
 
 /// Its names in Chrome's order.
 const NAMES: [&str; 13] = [
@@ -35,6 +36,8 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let intl = cx.object()?;
     for name in NAMES {
         match name {
+            "getCanonicalLocales" => members(&cx, intl, &[built(name, 1, get_canonical_locales::<S>)])?,
+            "Locale" => locale::install(&cx, intl)?,
             "NumberFormat" => number_format::install(&cx, intl)?,
             "PluralRules" => plural_rules::install(&cx, intl)?,
             _ => absent(&cx, intl, &[name])?,
@@ -51,60 +54,160 @@ const OTHER_LANGUAGE: Halt = Halt::Unsupported("a language other than English");
 /// The locale for the `locales` a program gave, as its place in [`ENGLISH`]. Every tag is looked at, as a wrong one is an
 /// error wherever it stands; the first decides.
 fn locale<S: Store>(cx: &Scope<'_, S>, locales: Local) -> Result<usize, Halt> {
-    let scope = cx.child();
-    if scope.is_string(locales) {
-        return language(&scope, locales)?.ok_or(OTHER_LANGUAGE);
+    let mut first = None;
+    each_tag(cx, locales, |cx, tag| {
+        let found = language(cx, tag)?;
+        first.get_or_insert(found);
+        Ok(())
+    })?;
+    if let Some(first) = first {
+        return first.ok_or(OTHER_LANGUAGE);
     }
-    if !scope.is_undefined(locales) {
-        if scope.is_nullish(locales) {
-            return Err(scope.type_error("Cannot convert undefined or null to object"));
-        }
-        let list = scope.to_object(locales)?;
-        let mut first = None;
-        for i in 0..length_of(&scope, list)? {
-            scope.charge(1)?;
-            let each = scope.child();
-            let key = element(&each, i)?;
-            if !each.has(list, key)? {
-                continue;
-            }
-            let tag = each.get(list, key)?;
-            if !each.is_string(tag) && !each.is_object(tag) {
-                return Err(each.type_error("Language ID should be string or object."));
-            }
-            let found = language(&each, each.to_string(tag)?)?;
-            first.get_or_insert(found);
-        }
-        if let Some(first) = first {
-            return first.ok_or(OTHER_LANGUAGE);
-        }
-    }
-    let hosts = scope.locale().and_then(|locale| ENGLISH.iter().position(|name| *name == locale));
+    let hosts = cx.locale().and_then(|locale| ENGLISH.iter().position(|name| *name == locale));
     hosts.ok_or(Halt::Unsupported("the locale of a host that gives none, or another than English"))
 }
 
+/// Hands `visit` the text of every tag in what a program gave as `locales`: nothing, a tag, or a list of them.
+fn each_tag<S: Store>(
+    cx: &Scope<'_, S>,
+    locales: Local,
+    mut visit: impl FnMut(&Scope<'_, S>, Local) -> Result<(), Halt>,
+) -> Result<(), Halt> {
+    let scope = cx.child();
+    if scope.is_undefined(locales) {
+        return Ok(());
+    }
+    if scope.is_string(locales) {
+        return visit(&scope, locales);
+    }
+    if let Some(tag) = locale::tag_of(&scope, locales)? {
+        return visit(&scope, tag);
+    }
+    if scope.is_nullish(locales) {
+        return Err(scope.type_error("Cannot convert undefined or null to object"));
+    }
+    let list = scope.to_object(locales)?;
+    for i in 0..length_of(&scope, list)? {
+        scope.charge(1)?;
+        let each = scope.child();
+        let key = element(&each, i)?;
+        if !each.has(list, key)? {
+            continue;
+        }
+        let tag = each.get(list, key)?;
+        if !each.is_string(tag) && !each.is_object(tag) {
+            return Err(each.type_error("Language ID should be string or object."));
+        }
+        let tag = match locale::tag_of(&each, tag)? {
+            Some(tag) => tag,
+            None => each.to_string(tag)?,
+        };
+        visit(&each, tag)?;
+    }
+    Ok(())
+}
+
+/// What a text is as a language tag.
+enum Tag {
+    /// A language, and perhaps a script and a region.
+    Simple(String),
+    /// No tag at all.
+    Wrong,
+    /// More than that, right or wrong.
+    Other,
+}
+
+impl Tag {
+    fn read(units: &[u16]) -> Tag {
+        let text = String::from_utf16_lossy(units);
+        let mut parts = text.split('-').peekable();
+        if !parts.next().is_some_and(is_language) {
+            return Tag::Wrong;
+        }
+        parts.next_if(|part| is_script(part));
+        parts.next_if(|part| is_region(part));
+        if parts.next().is_some() {
+            Tag::Other
+        } else {
+            Tag::Simple(text)
+        }
+    }
+}
+
+fn is_language(text: &str) -> bool {
+    matches!(text.len(), 2 | 3 | 5..=8) && text.bytes().all(|c| c.is_ascii_alphabetic())
+}
+
+fn is_script(text: &str) -> bool {
+    text.len() == 4 && text.bytes().all(|c| c.is_ascii_alphabetic())
+}
+
+fn is_region(text: &str) -> bool {
+    let all = |is: fn(&u8) -> bool| text.as_bytes().iter().all(is);
+    text.len() == 2 && all(u8::is_ascii_alphabetic) || text.len() == 3 && all(u8::is_ascii_digit)
+}
+
+const OTHER_TAG: Halt = Halt::Unsupported("a language tag with more than a language, a script and a region");
+
 /// The place in [`ENGLISH`] of the locale `tag` names, or `None` for another language. Throws for what is no language at
-/// all. A tag with more to it than a language and a region is not judged here.
+/// all.
 fn language<S: Store>(cx: &Scope<'_, S>, tag: Local) -> Result<Option<usize>, Halt> {
     cx.charge(work(length(cx, tag)))?;
     let units = cx.units(tag);
-    let is = |name: &&str| {
-        name.len() == units.len()
-            && name.bytes().zip(&units).all(|(c, unit)| u8::try_from(*unit).is_ok_and(|u| u.eq_ignore_ascii_case(&c)))
-    };
-    if let Some(at) = ENGLISH.iter().position(is) {
-        return Ok(Some(at));
+    match Tag::read(&units) {
+        Tag::Simple(text) => Ok(ENGLISH.iter().position(|name| name.eq_ignore_ascii_case(&text))),
+        Tag::Wrong => Err(invalid(cx, "Invalid language tag: ", &units)),
+        Tag::Other => Err(OTHER_TAG),
     }
-    let mut parts = units.split(|unit| *unit == u16::from(b'-'));
-    let letters = |part: &[u16]| part.iter().all(|unit| u8::try_from(*unit).is_ok_and(|c| c.is_ascii_alphabetic()));
-    if !parts.next().is_some_and(|part| matches!(part.len(), 2 | 3 | 5..=8) && letters(part)) {
-        return Err(invalid(cx, "Invalid language tag: ", &units));
+}
+
+/// `tag` in one of its forms, from the one who knows them all.
+fn retag<S: Store>(cx: &Scope<'_, S>, form: TagForm, tag: &str) -> Result<String, Halt> {
+    cx.retag(form, tag).ok_or(Halt::Unsupported("the forms of a language tag"))
+}
+
+/// `CanonicalizeLocaleList`.
+fn canonical_list<S: Store>(cx: &Scope<'_, S>, locales: Local) -> Result<Vec<String>, Halt> {
+    let mut list = Vec::new();
+    each_tag(cx, locales, |cx, tag| {
+        cx.charge(work(length(cx, tag)))?;
+        let units = cx.units(tag);
+        let tag = match Tag::read(&units) {
+            Tag::Simple(text) => retag(cx, TagForm::Canonical, &text)?,
+            Tag::Wrong => return Err(invalid(cx, "Invalid language tag: ", &units)),
+            Tag::Other => return Err(OTHER_TAG),
+        };
+        cx.charge(work(list.len()))?;
+        if !list.contains(&tag) {
+            list.push(tag);
+        }
+        Ok(())
+    })?;
+    Ok(list)
+}
+
+fn array_of<'s, S: Store>(cx: &'s Scope<'_, S>, texts: &[String]) -> Out<'s> {
+    let list = cx.array()?;
+    for (i, text) in (0..).zip(texts) {
+        let each = cx.child();
+        each.create(list, Key::Index(i), each.string(text)?)?;
     }
-    match (parts.next(), parts.next()) {
-        (None, _) => Ok(None),
-        (Some(region), None) if region.len() == 2 && letters(region) => Ok(None),
-        _ => Err(OTHER_LANGUAGE),
+    Ok(list)
+}
+
+fn get_canonical_locales<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    array_of(cx, &canonical_list(cx, args.get(0))?)
+}
+
+/// `supportedLocalesOf` of the constructor whose function `asker` names. Chrome has many languages, so one that is not
+/// English is not left out: it stops the program.
+fn supported_locales_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, asker: &'static str) -> Out<'s> {
+    let list = canonical_list(cx, args.get(0))?;
+    Options::new(cx, args.get(1), asker)?.one_of("localeMatcher", &["best fit", "lookup"])?;
+    if list.iter().any(|tag| !ENGLISH.contains(&tag.as_str())) {
+        return Err(OTHER_LANGUAGE);
     }
+    array_of(cx, &list)
 }
 
 /// The `RangeError` for a text that cannot be what it has to be. Chrome puts it into the message in a way that changes a

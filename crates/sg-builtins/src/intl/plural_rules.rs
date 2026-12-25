@@ -1,6 +1,6 @@
 //! `Intl.PluralRules` in English: which form of a word goes with a number, as in `1 day` and `2 days`, or `1st` and `2nd`.
 use super::number_format::{read_digits, Digits, Number, Settings, Size, COMPACT, COMPACT_LONG, NOTATIONS};
-use super::{locale, Options, ENGLISH};
+use super::{locale, supported_locales_of, Options, ENGLISH};
 use crate::iterator::wrong_receiver;
 use crate::{built, create_from, kept, lacking, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, Scope, Store};
@@ -17,7 +17,7 @@ pub(super) fn install<S: Store>(cx: &Scope<'_, S>, intl: Local) -> Result<(), Ha
     cx.keep(PROTO, proto);
     let maker = cx.constructor("PluralRules", 0, construct::<S>)?;
     cx.define(maker, names::PROTOTYPE, proto, Attrs::NONE)?;
-    members(&cx, maker, &[lacking("supportedLocalesOf")])?;
+    members(&cx, maker, &[built("supportedLocalesOf", 1, supported::<S>)])?;
     cx.define(intl, cx.key("PluralRules")?, maker, Attrs::HIDDEN)?;
     link(&cx, proto, maker)?;
     members(
@@ -50,6 +50,10 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     cx.set_slot(made, SETTINGS, cx.int(settings.packed()));
     cx.set_slot(made, ORDINAL, cx.boolean(ordinal));
     Ok(made)
+}
+
+fn supported<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    supported_locales_of(cx, &args, "Intl.PluralRules.supportedLocalesOf")
 }
 
 /// What `this` was told.

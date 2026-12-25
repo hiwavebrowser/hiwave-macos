@@ -3,10 +3,10 @@
 //! Built: the styles `decimal` and `percent`, the notations `standard` and `compact`, digits, grouping and signs. Other
 //! styles, notations and ways of rounding stop the program, once their options were read.
 use super::decimal::{exponent, Decimal};
-use super::{invalid, locale, within, Options, ENGLISH};
+use super::{invalid, locale, supported_locales_of, within, Options, ENGLISH};
 use crate::iterator::wrong_receiver;
 use crate::string::text::{length, work};
-use crate::{absent, built, create_from, kept, lacking, link, members, Out};
+use crate::{absent, built, create_from, kept, link, members, Out};
 use sg_vm::{
     is_space, names, string_to_number, with_number_text, Args, Attrs, Class, Halt, Hint, Key, Kind, Local, Scope, Store,
 };
@@ -23,7 +23,7 @@ pub(super) fn install<S: Store>(cx: &Scope<'_, S>, intl: Local) -> Result<(), Ha
     cx.keep(PROTO, proto);
     let maker = cx.constructor("NumberFormat", 0, construct::<S>)?;
     cx.define(maker, names::PROTOTYPE, proto, Attrs::NONE)?;
-    members(&cx, maker, &[lacking("supportedLocalesOf")])?;
+    members(&cx, maker, &[built("supportedLocalesOf", 1, supported::<S>)])?;
     cx.define(intl, cx.key("NumberFormat")?, maker, Attrs::HIDDEN)?;
     link(&cx, proto, maker)?;
     members(
@@ -486,6 +486,10 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     cx.set_slot(made, SETTINGS, cx.int(settings.packed()));
     cx.set_slot(made, BOUND, cx.undefined());
     Ok(made)
+}
+
+fn supported<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    supported_locales_of(cx, &args, "Intl.NumberFormat.supportedLocalesOf")
 }
 
 fn is_format<S: Store>(cx: &Scope<'_, S>, value: Local) -> bool {

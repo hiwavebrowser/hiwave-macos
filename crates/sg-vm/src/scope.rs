@@ -3,7 +3,7 @@
 //! A [`Local`] names a register above the running frames, so the collector keeps what it holds current. A [`Scope`]
 //! gives them out and takes them all back when it ends. Nothing here hands out a heap value that outlives the next
 //! allocation: [`Scope::peek`] is for tests of kind and for numbers.
-use crate::host::{Side, Zone};
+use crate::host::{Side, TagForm, Zone};
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, FUEL, RESERVE};
 use crate::runtime::Descriptor;
 use crate::store::{Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
@@ -811,6 +811,11 @@ impl<'v, S: Store> Scope<'v, S> {
     /// The order of two texts in `locale`, where something was given that knows it ([`crate::Vm::set_collate`]).
     pub fn collate(&self, locale: &str, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
         self.vm.around.collate.get()?(locale, a, b)
+    }
+
+    /// A language tag in one of its forms, where something was given that knows them ([`crate::Vm::set_retag`]).
+    pub fn retag(&self, form: TagForm, tag: &str) -> Option<String> {
+        self.vm.around.retag.get()?(form, tag)
     }
 
     /// Hands `read` the local time zone at `at`, a time on `side`'s clock.

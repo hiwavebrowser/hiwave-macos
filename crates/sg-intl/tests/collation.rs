@@ -1,22 +1,11 @@
 //! The order of texts against Chrome for Testing 148.0.7778.216. The recorded files have one hash for each block of
 //! characters, for each 500 pairs of random texts and for each 50 pairs with runs of marks; the programs that made them
 //! are in chrome148/record.js.
+mod recorded;
+
+use recorded::{Hash, Random};
 use sg_intl::compare;
 use std::cmp::Ordering;
-
-struct Hash(u32);
-
-impl Hash {
-    fn new() -> Self {
-        Hash(2_166_136_261)
-    }
-
-    fn put(&mut self, x: u32) {
-        for part in [x & 255, x >> 8] {
-            self.0 = (self.0 ^ part).wrapping_mul(16_777_619);
-        }
-    }
-}
 
 fn order(a: &[u16], b: &[u16]) -> Ordering {
     compare("en", a, b).unwrap_or_else(|| panic!("no answer: {a:x?} {b:x?}"))
@@ -46,14 +35,7 @@ fn characters_are_in_chromes_order() {
     assert!(bad.is_empty(), "{} blocks differ: {}", bad.len(), bad.join(" "));
 }
 
-struct Random(u32);
-
 impl Random {
-    fn next(&mut self, n: u32) -> u32 {
-        self.0 = self.0.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-        (self.0 >> 8) % n
-    }
-
     fn one(&mut self, (from, to): (u32, u32)) -> u32 {
         from + self.next(to - from + 1)
     }

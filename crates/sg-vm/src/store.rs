@@ -280,6 +280,8 @@ classes! {
     NumberFormat,
     /// Two slots, which `intl/plural_rules.rs` in sg-builtins describes.
     PluralRules,
+    /// One slot: the language tag, in its canonical form.
+    Locale,
 }
 
 impl Class {

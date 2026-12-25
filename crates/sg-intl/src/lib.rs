@@ -1,9 +1,13 @@
 //! What the library needs to know of languages. The library itself has no dependencies; this crate holds ICU4X and the
 //! locale data, and [`install`] gives a realm what it can answer.
 //!
-//! **English only, by a list.** Another language gets no answer, which stops the program: English in its place would be
-//! a wrong answer. Neither the locale nor the time zone is ever read from the system here. They are the host's to give.
+//! **English only, by a list.** A text in another language gets no answer, which stops the program: English in its place
+//! would be a wrong answer. What languages are called is known for all of them. Neither the locale nor the time zone is ever read from the system here. They are the host's to give.
 #![forbid(unsafe_code)]
+mod tags;
+
+pub use tags::retag;
+
 use icu_collator::{options::CollatorOptions, Collator, CollatorPreferences};
 use icu_normalizer::properties::{CanonicalCombiningClassMap, CanonicalCombiningClassMapBorrowed};
 use sg_vm::{Store, Vm};
@@ -11,6 +15,7 @@ use std::cmp::Ordering;
 
 pub fn install<S: Store>(vm: &Vm<S>) {
     vm.set_collate(compare);
+    vm.set_retag(retag);
 }
 
 /// The locales whose answers were compared with Chrome's.

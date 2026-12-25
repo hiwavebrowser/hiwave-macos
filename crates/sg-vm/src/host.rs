@@ -45,11 +45,26 @@ pub trait Host {
 /// The order of two texts in a locale, or `None` where it is not known.
 pub type Collate = fn(locale: &str, a: &[u16], b: &[u16]) -> Option<Ordering>;
 
+/// The forms of a language tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TagForm {
+    /// The one way to write it: `zh-hant-tw` is `zh-Hant-TW`, and `iw` is `he`.
+    Canonical,
+    /// With the script and the region it most likely has.
+    Likely,
+    /// Without the script and the region it would have anyway.
+    Short,
+}
+
+/// A language tag in one of its forms, or `None` where that is not known.
+pub type Retag = fn(form: TagForm, tag: &str) -> Option<String>;
+
 /// The host, and its last answer for each side: programs ask about one stretch of time again and again.
 #[derive(Default)]
 pub(crate) struct Around {
     pub(crate) host: Option<Box<dyn Host>>,
     pub(crate) collate: Cell<Option<Collate>>,
+    pub(crate) retag: Cell<Option<Retag>>,
     utc: RefCell<Option<Zone>>,
     local: RefCell<Option<Zone>>,
 }
