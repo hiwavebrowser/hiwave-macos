@@ -65,3 +65,17 @@ object bigint object bigint
 3n
 1,2 undefined 2
 # ok
+==== sg-case e7aa15e43bd7f9af
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+TypeError: Failed to set the 'length' property on 'Array': Cannot convert a Symbol value to a number
+1,2
+0
+RangeError: mine
+# ok
