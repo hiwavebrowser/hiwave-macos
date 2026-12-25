@@ -411,7 +411,7 @@ impl Room {
 /// - Those methods take the values they need as cells of the register stack, which the collector rewrites; every
 ///   other value a caller holds is stale afterwards.
 /// - Every other method never collects.
-/// - The closure given to [`Store::with_string`] never allocates.
+/// - The closure given to [`Store::with_string`] or [`Store::with_bigint`] never allocates.
 pub trait Store {
     type V: Word;
 
@@ -423,6 +423,13 @@ pub trait Store {
     fn new_string(&self, units: &[u16]) -> Result<Self::V, OutOfMemory>;
     /// Reads a string's code units.
     fn with_string<R>(&self, string: Self::V, f: impl FnOnce(&[u16]) -> R) -> R;
+    /// A BigInt: its sign and its magnitude as 64-bit limbs, the least significant first and the last not zero. Zero has
+    /// no limbs and is not negative. There are never more than `sg_bigint::MAX_LIMBS`.
+    fn new_bigint(&self, negative: bool, limbs: &[u64]) -> Result<Self::V, OutOfMemory>;
+    /// Reads a BigInt as [`Store::new_bigint`] was given it.
+    fn with_bigint<R>(&self, bigint: Self::V, f: impl FnOnce(bool, &[u64]) -> R) -> R;
+    /// Keeps a new BigInt for good, for a constant of a program: a number for [`Store::atom`].
+    fn keep_bigint(&self, negative: bool, limbs: &[u64]) -> Result<u32, OutOfMemory>;
     /// A symbol that is the same as no other. `description` holds a string or `undefined`. Symbols are numbered from
     /// 0 in the order they are made, going up by one, so the order the realm makes the well-known ones in fixes
     /// their keys ([`Key::ITERATOR`] and the rest). `OutOfMemory` also when the numbers run out.
@@ -443,7 +450,7 @@ pub trait Store {
     /// Keeps a string for good and returns its number: the same number for the same units. A string that is an array
     /// index may be interned, but it is never a [`Key::Name`].
     fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory>;
-    /// The string with this number.
+    /// The string or BigInt kept under this number.
     fn atom(&self, atom: u32) -> Self::V;
 
     /// `slots` holes inside `outer`: an environment, or a function that stands for the one it closed over.

@@ -217,8 +217,8 @@ fn callback<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>) -> Result<Local<'s
 }
 
 /// `SameValueZero`.
-fn same_value_zero<S: Store>(cx: &Scope<'_, S>, a: Local, b: Local) -> bool {
-    cx.strict_equal(a, b) || (!cx.strict_equal(a, a) && !cx.strict_equal(b, b))
+fn same_value_zero<S: Store>(cx: &Scope<'_, S>, a: Local, b: Local) -> Result<bool, Halt> {
+    Ok(cx.strict_equal(a, b)? || (!cx.strict_equal(a, a)? && !cx.strict_equal(b, b)?))
 }
 
 // ---- Array ----
@@ -572,11 +572,13 @@ fn includes<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         return Ok(cx.boolean(false));
     }
     let from = relative(cx, args.get(1), length)?;
-    let nan = !cx.strict_equal(args.get(0), args.get(0));
-    let is_it = |v: S::V| cx.strict_equal_to(args.get(0), v) || nan && v.as_f64().is_some_and(f64::is_nan);
+    let nan = !cx.strict_equal(args.get(0), args.get(0))?;
+    let is_it = |v: S::V| -> Result<bool, Halt> {
+        Ok(cx.strict_equal_to(args.get(0), v)? || nan && v.as_f64().is_some_and(f64::is_nan))
+    };
     let found = seek(cx, o, from, length, is_it, |scope, k| {
         let value = get_at(scope, o, k)?;
-        Ok(same_value_zero(scope, value, args.get(0)))
+        same_value_zero(scope, value, args.get(0))
     })?;
     Ok(cx.boolean(found.is_some()))
 }
@@ -594,9 +596,9 @@ fn index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         from,
         length,
         |v| cx.strict_equal_to(args.get(0), v),
-        |scope, k| {
-            let value = find_at(scope, o, k)?;
-            Ok(value.is_some_and(|value| scope.strict_equal(value, args.get(0))))
+        |scope, k| match find_at(scope, o, k)? {
+            Some(value) => scope.strict_equal(value, args.get(0)),
+            None => Ok(false),
         },
     )?;
     Ok(found.map_or(cx.int(-1), |k| cx.number(k as f64)))
@@ -618,7 +620,7 @@ fn last_index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
         let scope = cx.child();
         scope.charge(1)?;
         if let Some(value) = find_at(&scope, o, k)? {
-            if scope.strict_equal(value, args.get(0)) {
+            if scope.strict_equal(value, args.get(0))? {
                 return Ok(cx.number(k as f64));
             }
         }

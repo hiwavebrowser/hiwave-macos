@@ -45,7 +45,7 @@ pub(super) fn seek<S: Store>(
     object: Local,
     from: u64,
     to: u64,
-    is_it: impl Fn(S::V) -> bool,
+    is_it: impl Fn(S::V) -> Result<bool, Halt>,
     general: impl Fn(&Scope<'_, S>, u64) -> Result<bool, Halt>,
 ) -> Result<Option<u64>, Halt> {
     let mut k = from;
@@ -54,14 +54,20 @@ pub(super) fn seek<S: Store>(
         // How many of the next elements were lent and are not it, and whether the one after them is.
         let (passed, found) = cx
             .store()
-            .with_elements(cx.peek(object), |row| {
+            .with_elements(cx.peek(object), |row| -> Result<(usize, bool), Halt> {
                 let row = row.get(k as usize..).unwrap_or_default();
                 let row = &row[..row.len().min(most)];
-                match row.iter().position(|&v| v.kind() == Kind::Hole || is_it(v)) {
-                    Some(i) => (i, row[i].kind() != Kind::Hole),
-                    None => (row.len(), false),
+                for (i, &v) in row.iter().enumerate() {
+                    if v.kind() == Kind::Hole {
+                        return Ok((i, false));
+                    }
+                    if is_it(v)? {
+                        return Ok((i, true));
+                    }
                 }
+                Ok((row.len(), false))
             })
+            .transpose()?
             .unwrap_or_default();
         cx.charge(passed as u32 + 1)?;
         k += passed as u64;
