@@ -13,13 +13,9 @@
 //! shape, the shape table is never swept, and atoms and symbols are kept for good.
 #![forbid(unsafe_code)]
 
-mod value;
-
-pub use value::Value;
-
 use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, BIGINT, STRING, SYMBOL};
 use sg_object::{object, table, Attributes, PropertyKey, Root, Seed, ShapeTable};
-use sg_value::Value as Raw;
+use sg_value::Value;
 use sg_vm::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -61,8 +57,8 @@ struct Global {
     atom: u32,
     present: bool,
     attrs: Attrs,
-    value: Raw,
-    setter: Raw,
+    value: Value,
+    setter: Value,
     /// When it was last added: the order `own_keys` gives.
     stamp: u64,
 }
@@ -72,16 +68,16 @@ struct Roots {
     registers: Box<[Cell<Value>]>,
     top: Cell<usize>,
     pending: Cell<Value>,
-    atoms: RefCell<Vec<Raw>>,
+    atoms: RefCell<Vec<Value>>,
     /// Every symbol ever made, by its number. A key may be held where no store sees it, so none is let go.
-    symbols: RefCell<Vec<Raw>>,
+    symbols: RefCell<Vec<Value>>,
     globals: RefCell<Vec<Global>>,
 }
 
-impl RootSource<Raw> for Roots {
-    fn visit(&self, visit: &mut dyn FnMut(Raw) -> Raw) {
+impl RootSource<Value> for Roots {
+    fn visit(&self, visit: &mut dyn FnMut(Value) -> Value) {
         for cell in self.registers[..self.top.get()].iter().chain([&self.pending]) {
-            cell.set(Value(visit(cell.get().0)));
+            cell.set(visit(cell.get()));
         }
         for atom in self.atoms.borrow_mut().iter_mut().chain(self.symbols.borrow_mut().iter_mut()) {
             *atom = visit(*atom);
@@ -94,7 +90,7 @@ impl RootSource<Raw> for Roots {
 }
 
 pub struct HeapStore {
-    heap: Heap<Raw>,
+    heap: Heap<Value>,
     shapes: RefCell<ShapeTable>,
     roots: Rc<Roots>,
     atom_numbers: RefCell<HashMap<Box<[u16]>, u32>>,
@@ -204,19 +200,19 @@ impl HeapStore {
     }
 
     /// Runs `f` on a handle of `value`, which must point at a live object of this heap or at nothing.
-    fn with<R>(&self, value: Value, f: impl FnOnce(&Scope<Raw>, Local) -> R) -> R {
+    fn with<R>(&self, value: Value, f: impl FnOnce(&Scope<Value>, Local) -> R) -> R {
         let scope = self.heap.scope();
-        let local = handle(&scope, value.0);
+        let local = handle(&scope, value);
         f(&scope, local)
     }
 
     /// The store's own slot `index` of an object.
-    fn fixed(&self, object: Value, index: u32) -> Raw {
+    fn fixed(&self, object: Value, index: u32) -> Value {
         let shapes = self.shapes.borrow();
         self.with(object, |scope, object| object::extra(scope, &shapes, object, index))
     }
 
-    fn set_fixed(&self, object: Value, index: u32, value: Raw) {
+    fn set_fixed(&self, object: Value, index: u32, value: Value) {
         let shapes = self.shapes.borrow();
         self.with(object, |scope, object| {
             let value = handle(scope, value);
@@ -227,7 +223,7 @@ impl HeapStore {
     /// A new object holding `proto`, with `slots` internal slots after the store's.
     fn object<'s>(
         &self,
-        scope: &'s Scope<Raw>,
+        scope: &'s Scope<Value>,
         proto: Local,
         class: Class,
         slots: u8,
@@ -237,13 +233,13 @@ impl HeapStore {
         let object = object::new(scope, shape, &shapes, FIXED + u32::from(slots)).map_err(oom)?;
         object::set_extra(scope, &shapes, object, PROTO, proto);
         if class == Class::Array {
-            object::set_extra(scope, &shapes, object, A, handle(scope, Raw::int32(0)));
+            object::set_extra(scope, &shapes, object, A, handle(scope, Value::int32(0)));
         }
         Ok(object)
     }
 
     /// The environment `value` holds or, for a function, stands for.
-    fn env_of<'s>(&self, scope: &'s Scope<Raw>, value: Local<'s>) -> Local<'s> {
+    fn env_of<'s>(&self, scope: &'s Scope<Value>, value: Local<'s>) -> Local<'s> {
         let raw = scope.get(value);
         if raw.kind() != sg_value::Kind::Object || scope.kind(value) != object::OBJECT_KIND {
             return value;
@@ -255,7 +251,7 @@ impl HeapStore {
     }
 
     /// The environment `depth` out from `env`.
-    fn env_at<'s>(&self, scope: &'s Scope<Raw>, env: Local<'s>, depth: u8) -> Local<'s> {
+    fn env_at<'s>(&self, scope: &'s Scope<Value>, env: Local<'s>, depth: u8) -> Local<'s> {
         let env = self.env_of(scope, env);
         for _ in 0..depth {
             scope.load_into(env, env, 0);
@@ -263,7 +259,7 @@ impl HeapStore {
         env
     }
 
-    fn class_of(&self, scope: &Scope<Raw>, object: Local) -> Class {
+    fn class_of(&self, scope: &Scope<Value>, object: Local) -> Class {
         let shapes = self.shapes.borrow();
         Class::from_u8(shapes.class(object::shape(scope, object))).expect("a class the store was given")
     }
@@ -285,19 +281,19 @@ impl HeapStore {
         if let Key::Index(i) = key {
             let array = object.get();
             if self.class(array) == Class::Array && i >= self.length(array) {
-                self.set_fixed(array, A, Raw::number(f64::from(i) + 1.0));
+                self.set_fixed(array, A, Value::number(f64::from(i) + 1.0));
             }
         }
     }
 
     /// The table of a map or set, unless it has none.
-    fn table_of<'s>(&self, scope: &'s Scope<Raw>, map: Local) -> Option<Local<'s>> {
+    fn table_of<'s>(&self, scope: &'s Scope<Value>, map: Local) -> Option<Local<'s>> {
         let table = object::extra(scope, &self.shapes.borrow(), map, A);
         table.is_heap_pointer().then(|| handle(scope, table))
     }
 
     /// The number the next entry of a map or set gets. Below 2^53: a program cannot add that many.
-    fn next_number(&self, scope: &Scope<Raw>, map: Local) -> u64 {
+    fn next_number(&self, scope: &Scope<Value>, map: Local) -> u64 {
         let number = object::extra(scope, &self.shapes.borrow(), map, B);
         number.as_int32().map(f64::from).or_else(|| number.as_f64()).unwrap_or(0.0) as u64
     }
@@ -305,7 +301,7 @@ impl HeapStore {
     /// Gives a map or set a table with `places` places and the live entries of `old`. Without memory it keeps `old`.
     fn remake<'s>(
         &self,
-        scope: &'s Scope<Raw>,
+        scope: &'s Scope<Value>,
         map: Local,
         old: Option<Local>,
         places: u32,
@@ -316,7 +312,7 @@ impl HeapStore {
         Ok(new)
     }
 
-    fn define_global(&self, atom: u32, attrs: Attrs, value: Raw, setter: Raw) {
+    fn define_global(&self, atom: u32, attrs: Attrs, value: Value, setter: Value) {
         let number = self.global(atom) as usize;
         self.stamp.set(self.stamp.get() + 1);
         let global = &mut self.roots.globals.borrow_mut()[number];
@@ -326,17 +322,17 @@ impl HeapStore {
         (global.present, global.attrs, global.value, global.setter) = (true, attrs, value, setter);
     }
 
-    fn allocate_env(&self, scope: &Scope<Raw>, outer: Local, slots: u32) -> Result<Value, OutOfMemory> {
+    fn allocate_env(&self, scope: &Scope<Value>, outer: Local, slots: u32) -> Result<Value, OutOfMemory> {
         let env = scope.alloc(ENV_KIND, slots + 1).map_err(oom)?;
         scope.store(env, 0, outer);
-        let hole = handle(scope, Raw::hole());
+        let hole = handle(scope, Value::hole());
         (1..=slots).for_each(|i| scope.store(env, i, hole));
-        Ok(Value(scope.get(env)))
+        Ok(scope.get(env))
     }
 }
 
 /// A handle on a value the interpreter holds.
-fn handle<'s>(scope: &'s Scope<Raw>, value: Raw) -> Local<'s> {
+fn handle<'s>(scope: &'s Scope<Value>, value: Value) -> Local<'s> {
     scope.checked(value).expect("a value that is stale or not of this heap")
 }
 
@@ -345,15 +341,15 @@ fn limbs(word: u64) -> u32 {
     word as u32 >> 1
 }
 
-fn room(scope: &Scope<Raw>, table: Local) -> Room {
+fn room(scope: &Scope<Value>, table: Local) -> Room {
     let table::Size { places, used, live } = table::size(scope, table);
     Room { places, used, live }
 }
 
 /// A key in the form an entry holds it: a number in its one form, where 0 is never negative.
-fn table_key<'s>(scope: &'s Scope<Raw>, key: Value) -> Local<'s> {
-    let number = key.0.as_int32().map(f64::from).or_else(|| key.0.as_f64());
-    handle(scope, number.map_or(key.0, |d| Raw::number(d + 0.0)))
+fn table_key<'s>(scope: &'s Scope<Value>, key: Value) -> Local<'s> {
+    let number = key.as_int32().map(f64::from).or_else(|| key.as_f64());
+    handle(scope, number.map_or(key, |d| Value::number(d + 0.0)))
 }
 
 /// What this store knows of the keys in its tables.
@@ -361,14 +357,14 @@ struct TableKeys<'a>(&'a HeapStore);
 
 impl TableKeys<'_> {
     /// Lends the units of a string.
-    fn units<R>(&self, scope: &Scope<Raw>, string: Local, f: impl FnOnce(&[u16]) -> R) -> R {
+    fn units<R>(&self, scope: &Scope<Value>, string: Local, f: impl FnOnce(&[u16]) -> R) -> R {
         let length = scope.data(string, 0) as u32;
         self.0.heap.lend_units(scope.get(string), 1, length, f).expect("the units of a string")
     }
 }
 
 impl table::Keys for TableKeys<'_> {
-    fn hash(&self, scope: &Scope<Raw>, key: Local) -> u32 {
+    fn hash(&self, scope: &Scope<Value>, key: Local) -> u32 {
         let HeapStore { seed, identity, .. } = self.0;
         let value = scope.get(key);
         match value.kind() {
@@ -392,7 +388,7 @@ impl table::Keys for TableKeys<'_> {
         }
     }
 
-    fn equal(&self, scope: &Scope<Raw>, a: Local, b: Local) -> bool {
+    fn equal(&self, scope: &Scope<Value>, a: Local, b: Local) -> bool {
         let kind = scope.get(a).kind();
         if !matches!(kind, sg_value::Kind::String | sg_value::Kind::BigInt) || scope.get(b).kind() != kind {
             return false;
@@ -436,13 +432,13 @@ impl Store for HeapStore {
             let word = four.iter().rev().fold(0, |word, &unit| word << 16 | u64::from(unit));
             scope.set_data(string, i, word);
         }
-        Ok(Value(scope.get(string)))
+        Ok(scope.get(string))
     }
 
     /// `f` gets a copy of the units, so nothing of the heap is borrowed while it runs.
     fn with_string<R>(&self, string: Value, f: impl FnOnce(&[u16]) -> R) -> R {
-        assert_eq!(self.heap.kind_of(string.0), Some(STRING_KIND), "not a string");
-        let word = |i| self.heap.read_data(string.0, i).expect("a word of the string");
+        assert_eq!(self.heap.kind_of(string), Some(STRING_KIND), "not a string");
+        let word = |i| self.heap.read_data(string, i).expect("a word of the string");
         let length = word(0) as u32 as usize;
         let mut units = Vec::with_capacity(length);
         for i in 0..length {
@@ -460,13 +456,13 @@ impl Store for HeapStore {
         for (i, &limb) in (1..).zip(limbs) {
             scope.set_data(bigint, i, limb);
         }
-        Ok(Value(scope.get(bigint)))
+        Ok(scope.get(bigint))
     }
 
     /// `f` gets a copy of the limbs, as with a string's units.
     fn with_bigint<R>(&self, bigint: Value, f: impl FnOnce(bool, &[u64]) -> R) -> R {
-        assert_eq!(self.heap.kind_of(bigint.0), Some(BIGINT_KIND), "not a bigint");
-        let word = |i| self.heap.read_data(bigint.0, i).expect("a word of the bigint");
+        assert_eq!(self.heap.kind_of(bigint), Some(BIGINT_KIND), "not a bigint");
+        let word = |i| self.heap.read_data(bigint, i).expect("a word of the bigint");
         let head = word(0);
         let limbs: Vec<u64> = (1..=limbs(head)).map(word).collect();
         f(head & 1 == 1, &limbs)
@@ -476,35 +472,35 @@ impl Store for HeapStore {
         let bigint = self.new_bigint(negative, limbs)?;
         let mut atoms = self.roots.atoms.borrow_mut();
         let atom = u32::try_from(atoms.len()).map_err(|_| OutOfMemory)?;
-        atoms.push(bigint.0);
+        atoms.push(bigint);
         Ok(atom)
     }
 
     fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
         let number = u32::try_from(self.roots.symbols.borrow().len()).map_err(|_| OutOfMemory)?;
         let scope = self.heap.scope();
-        let description = handle(&scope, description.get().0);
+        let description = handle(&scope, description.get());
         let symbol = scope.alloc(SYMBOL_KIND, 2).map_err(oom)?;
         scope.store(symbol, DESCRIPTION, description);
-        scope.store(symbol, NUMBER, handle(&scope, Raw::int32(number as i32)));
+        scope.store(symbol, NUMBER, handle(&scope, Value::int32(number as i32)));
         self.roots.symbols.borrow_mut().push(scope.get(symbol));
-        Ok(Value(scope.get(symbol)))
+        Ok(scope.get(symbol))
     }
 
     fn symbol_key(&self, symbol: Value) -> Key {
-        assert_eq!(self.heap.kind_of(symbol.0), Some(SYMBOL_KIND), "not a symbol");
-        let number = self.heap.read_slot(symbol.0, NUMBER).and_then(|n| n.as_int32());
+        assert_eq!(self.heap.kind_of(symbol), Some(SYMBOL_KIND), "not a symbol");
+        let number = self.heap.read_slot(symbol, NUMBER).and_then(|n| n.as_int32());
         Key::Symbol(number.expect("a symbol's number") as u32)
     }
 
     fn key_symbol(&self, key: Key) -> Value {
         let Key::Symbol(number) = key else { panic!("not a symbol's key") };
-        Value(self.roots.symbols.borrow()[number as usize])
+        self.roots.symbols.borrow()[number as usize]
     }
 
     fn symbol_description(&self, symbol: Value) -> Value {
-        assert_eq!(self.heap.kind_of(symbol.0), Some(SYMBOL_KIND), "not a symbol");
-        Value(self.heap.read_slot(symbol.0, DESCRIPTION).expect("a symbol's description"))
+        assert_eq!(self.heap.kind_of(symbol), Some(SYMBOL_KIND), "not a symbol");
+        self.heap.read_slot(symbol, DESCRIPTION).expect("a symbol's description")
     }
 
     fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory> {
@@ -513,25 +509,25 @@ impl Store for HeapStore {
         }
         let string = self.new_string(units)?;
         let mut atoms = self.roots.atoms.borrow_mut();
-        atoms.push(string.0);
+        atoms.push(string);
         let atom = u32::try_from(atoms.len() - 1).map_err(|_| OutOfMemory)?;
         self.atom_numbers.borrow_mut().insert(units.into(), atom);
         Ok(atom)
     }
 
     fn atom(&self, atom: u32) -> Value {
-        Value(self.roots.atoms.borrow()[atom as usize])
+        self.roots.atoms.borrow()[atom as usize]
     }
 
     fn new_env(&self, outer: &Cell<Value>, slots: u16) -> Result<Value, OutOfMemory> {
         let scope = self.heap.scope();
-        let outer = self.env_of(&scope, handle(&scope, outer.get().0));
+        let outer = self.env_of(&scope, handle(&scope, outer.get()));
         self.allocate_env(&scope, outer, slots.into())
     }
 
     fn copy_env(&self, env: &Cell<Value>) -> Result<Value, OutOfMemory> {
         let scope = self.heap.scope();
-        let from = handle(&scope, env.get().0);
+        let from = handle(&scope, env.get());
         assert_eq!(scope.kind(from), ENV_KIND, "not an environment");
         let copy = scope.alloc(ENV_KIND, scope.slots(from)).map_err(oom)?;
         for i in 0..scope.slots(from) {
@@ -539,20 +535,20 @@ impl Store for HeapStore {
             let value = each.load(from, i);
             each.store(copy, i, value);
         }
-        Ok(Value(scope.get(copy)))
+        Ok(scope.get(copy))
     }
 
     fn env_get(&self, env: Value, depth: u8, slot: u16) -> Value {
         self.with(env, |scope, env| {
             let at = self.env_at(scope, env, depth);
-            Value(scope.peek(at, u32::from(slot) + 1))
+            scope.peek(at, u32::from(slot) + 1)
         })
     }
 
     fn env_set(&self, env: Value, depth: u8, slot: u16, value: Value) {
         self.with(env, |scope, env| {
             let at = self.env_at(scope, env, depth);
-            scope.store(at, u32::from(slot) + 1, handle(scope, value.0));
+            scope.store(at, u32::from(slot) + 1, handle(scope, value));
         });
     }
 
@@ -564,33 +560,33 @@ impl Store for HeapStore {
         proto: &Cell<Value>,
     ) -> Result<Value, OutOfMemory> {
         let scope = self.heap.scope();
-        let env = self.env_of(&scope, handle(&scope, env.get().0));
-        let this = this.map(|this| handle(&scope, this.get().0));
-        let proto = handle(&scope, proto.get().0);
+        let env = self.env_of(&scope, handle(&scope, env.get()));
+        let this = this.map(|this| handle(&scope, this.get()));
+        let proto = handle(&scope, proto.get());
         let function = self.object(&scope, proto, Class::Function, 0)?;
         let shapes = self.shapes.borrow();
         let tag = if this.is_some() { SCRIPT_WITH_THIS } else { SCRIPT };
-        object::set_extra(&scope, &shapes, function, TAG, handle(&scope, Raw::int32(tag)));
-        object::set_extra(&scope, &shapes, function, A, handle(&scope, Raw::int32(code as i32)));
+        object::set_extra(&scope, &shapes, function, TAG, handle(&scope, Value::int32(tag)));
+        object::set_extra(&scope, &shapes, function, A, handle(&scope, Value::int32(code as i32)));
         object::set_extra(&scope, &shapes, function, B, env);
         if let Some(this) = this {
             object::set_extra(&scope, &shapes, function, C, this);
         }
-        Ok(Value(scope.get(function)))
+        Ok(scope.get(function))
     }
 
     fn new_native(&self, native: u32, proto: &Cell<Value>, slots: u8) -> Result<Value, OutOfMemory> {
         let scope = self.heap.scope();
-        let proto = handle(&scope, proto.get().0);
+        let proto = handle(&scope, proto.get());
         let function = self.object(&scope, proto, Class::Function, slots)?;
         let shapes = self.shapes.borrow();
-        object::set_extra(&scope, &shapes, function, TAG, handle(&scope, Raw::int32(NATIVE)));
-        object::set_extra(&scope, &shapes, function, A, handle(&scope, Raw::int32(native as i32)));
-        Ok(Value(scope.get(function)))
+        object::set_extra(&scope, &shapes, function, TAG, handle(&scope, Value::int32(NATIVE)));
+        object::set_extra(&scope, &shapes, function, A, handle(&scope, Value::int32(native as i32)));
+        Ok(scope.get(function))
     }
 
     fn callable(&self, object: Value) -> Option<Callable<Value>> {
-        if object.kind() != Kind::Object || self.heap.kind_of(object.0) != Some(object::OBJECT_KIND) {
+        if Word::kind(object) != Kind::Object || self.heap.kind_of(object) != Some(object::OBJECT_KIND) {
             return None;
         }
         let tag = self.fixed(object, TAG).as_int32()?;
@@ -598,15 +594,15 @@ impl Store for HeapStore {
         Some(match tag {
             NATIVE => Callable::Native(code),
             SCRIPT => Callable::Script { code, this: None },
-            _ => Callable::Script { code, this: Some(Value(self.fixed(object, C))) },
+            _ => Callable::Script { code, this: Some(self.fixed(object, C)) },
         })
     }
 
     fn new_object(&self, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
         let scope = self.heap.scope();
-        let proto = handle(&scope, proto.get().0);
+        let proto = handle(&scope, proto.get());
         let object = self.object(&scope, proto, class, slots)?;
-        Ok(Value(scope.get(object)))
+        Ok(scope.get(object))
     }
 
     fn class(&self, object: Value) -> Class {
@@ -614,19 +610,19 @@ impl Store for HeapStore {
     }
 
     fn slot(&self, object: Value, slot: u8) -> Value {
-        Value(self.fixed(object, FIXED + u32::from(slot)))
+        self.fixed(object, FIXED + u32::from(slot))
     }
 
     fn set_slot(&self, object: Value, slot: u8, value: Value) {
-        self.set_fixed(object, FIXED + u32::from(slot), value.0);
+        self.set_fixed(object, FIXED + u32::from(slot), value);
     }
 
     fn proto(&self, object: Value) -> Value {
-        Value(self.fixed(object, PROTO))
+        self.fixed(object, PROTO)
     }
 
     fn set_proto(&self, object: Value, proto: Value) {
-        self.set_fixed(object, PROTO, proto.0);
+        self.set_fixed(object, PROTO, proto);
     }
 
     fn extensible(&self, object: Value) -> bool {
@@ -647,15 +643,15 @@ impl Store for HeapStore {
             let number = *self.global_numbers.borrow().get(&atom)?;
             let globals = self.roots.globals.borrow();
             let g = &globals[number as usize];
-            return g.present.then_some(Own { attrs: g.attrs, value: Value(g.value), setter: Value(g.setter) });
+            return g.present.then_some(Own { attrs: g.attrs, value: g.value, setter: g.setter });
         }
         if self.is_array_length(object, key) {
             let attrs = if self.length_writable(object) { Attrs::WRITABLE } else { Attrs::NONE };
-            return Some(Own { attrs, value: Value(self.fixed(object, A)), setter: Value::undefined() });
+            return Some(Own { attrs, value: self.fixed(object, A), setter: Value::undefined() });
         }
         let shapes = self.shapes.borrow();
         let own = self.with(object, |scope, object| object::get(scope, &shapes, object, property_key(key)))?;
-        Some(Own { attrs: attrs(own.attributes), value: Value(own.value), setter: Value(own.setter) })
+        Some(Own { attrs: attrs(own.attributes), value: own.value, setter: own.setter })
     }
 
     fn define_data(
@@ -667,13 +663,13 @@ impl Store for HeapStore {
     ) -> Result<(), OutOfMemory> {
         debug_assert!(!attrs.accessor());
         if let Some(atom) = self.global_atom(object.get(), key) {
-            self.define_global(atom, attrs, value.get().0, Raw::undefined());
+            self.define_global(atom, attrs, value.get(), Value::undefined());
             return Ok(());
         }
         {
             let scope = self.heap.scope();
-            let target = handle(&scope, object.get().0);
-            let value = handle(&scope, value.get().0);
+            let target = handle(&scope, object.get());
+            let value = handle(&scope, value.get());
             let mut shapes = self.shapes.borrow_mut();
             object::define_data(&scope, &mut shapes, target, property_key(key), attributes(attrs), value)
                 .map_err(oom)?;
@@ -692,14 +688,14 @@ impl Store for HeapStore {
     ) -> Result<(), OutOfMemory> {
         debug_assert!(attrs.accessor());
         if let Some(atom) = self.global_atom(object.get(), key) {
-            self.define_global(atom, attrs, getter.get().0, setter.get().0);
+            self.define_global(atom, attrs, getter.get(), setter.get());
             return Ok(());
         }
         {
             let scope = self.heap.scope();
-            let target = handle(&scope, object.get().0);
-            let getter = handle(&scope, getter.get().0);
-            let setter = handle(&scope, setter.get().0);
+            let target = handle(&scope, object.get());
+            let getter = handle(&scope, getter.get());
+            let setter = handle(&scope, setter.get());
             let mut shapes = self.shapes.borrow_mut();
             object::define_accessor(&scope, &mut shapes, target, property_key(key), attributes(attrs), getter, setter)
                 .map_err(oom)?;
@@ -711,12 +707,12 @@ impl Store for HeapStore {
     fn put(&self, object: Value, key: Key, value: Value) {
         if let Some(atom) = self.global_atom(object, key) {
             let number = self.global(atom) as usize;
-            self.roots.globals.borrow_mut()[number].value = value.0;
+            self.roots.globals.borrow_mut()[number].value = value;
             return;
         }
         let shapes = self.shapes.borrow();
         self.with(object, |scope, object| {
-            let value = handle(scope, value.0);
+            let value = handle(scope, value);
             object::put(scope, &shapes, object, property_key(key), value);
         });
     }
@@ -725,7 +721,7 @@ impl Store for HeapStore {
         if let Some(atom) = self.global_atom(object, key) {
             let number = self.global(atom) as usize;
             let g = &mut self.roots.globals.borrow_mut()[number];
-            (g.present, g.value, g.setter) = (false, Raw::hole(), Raw::undefined());
+            (g.present, g.value, g.setter) = (false, Value::hole(), Value::undefined());
             return;
         }
         let mut shapes = self.shapes.borrow_mut();
@@ -767,7 +763,7 @@ impl Store for HeapStore {
             let walked = self.with(array, |scope, array| object::truncate(scope, &mut shapes, array, length));
             self.count_walked(walked);
         }
-        self.set_fixed(array, A, Raw::number(length.into()));
+        self.set_fixed(array, A, Value::number(length.into()));
     }
 
     fn last_fixed_index(&self, array: Value, from: u32) -> Option<u32> {
@@ -780,7 +776,7 @@ impl Store for HeapStore {
     }
 
     fn freeze_length(&self, array: Value) {
-        self.set_fixed(array, B, Raw::bool(false));
+        self.set_fixed(array, B, Value::bool(false));
     }
 
     fn table_len(&self, table: Value) -> u32 {
@@ -791,15 +787,15 @@ impl Store for HeapStore {
         self.with(table, |scope, map| {
             let table = self.table_of(scope, map)?;
             let place = table::find(scope, &TableKeys(self), table, table_key(scope, key))?;
-            Some(Value(table::value(scope, table, place)))
+            Some(table::value(scope, table, place))
         })
     }
 
     fn table_put(&self, table: &Cell<Value>, key: &Cell<Value>, value: &Cell<Value>) -> Result<Put, OutOfMemory> {
         let scope = self.heap.scope();
         let keys = TableKeys(self);
-        let map = handle(&scope, table.get().0);
-        let (key, value) = (table_key(&scope, key.get()), handle(&scope, value.get().0));
+        let map = handle(&scope, table.get());
+        let (key, value) = (table_key(&scope, key.get()), handle(&scope, value.get()));
         let old = self.table_of(&scope, map);
         if let Some((table, place)) = old.and_then(|table| Some((table, table::find(&scope, &keys, table, key)?))) {
             table::set_value(&scope, table, place, value);
@@ -813,14 +809,14 @@ impl Store for HeapStore {
             _ => self.remake(&scope, map, old, places)?,
         };
         table::append(&scope, &keys, table, key, value, number);
-        let next = handle(&scope, Raw::number((number + 1) as f64));
+        let next = handle(&scope, Value::number((number + 1) as f64));
         object::set_extra(&scope, &self.shapes.borrow(), map, B, next);
         Ok(Put::Done)
     }
 
     fn table_remove(&self, table: &Cell<Value>, key: &Cell<Value>) -> bool {
         let scope = self.heap.scope();
-        let map = handle(&scope, table.get().0);
+        let map = handle(&scope, table.get());
         let Some(table) = self.table_of(&scope, map) else { return false };
         let key = table_key(&scope, key.get());
         let Some(place) = table::find(&scope, &TableKeys(self), table, key) else { return false };
@@ -834,14 +830,14 @@ impl Store for HeapStore {
     }
 
     fn table_clear(&self, table: Value) {
-        self.set_fixed(table, A, Raw::undefined());
+        self.set_fixed(table, A, Value::undefined());
     }
 
     fn table_next(&self, table: Value, from: Cursor) -> Option<(Value, Value, Cursor)> {
         self.with(table, |scope, map| {
             let entry = table::next(scope, self.table_of(scope, map)?, from.number, from.place)?;
             let after = Cursor { number: entry.number + 1, place: entry.place + 1 };
-            Some((Value(entry.key), Value(entry.value), after))
+            Some((entry.key, entry.value, after))
         })
     }
 
@@ -878,8 +874,8 @@ impl Store for HeapStore {
     fn global(&self, atom: u32) -> u32 {
         *self.global_numbers.borrow_mut().entry(atom).or_insert_with(|| {
             let mut globals = self.roots.globals.borrow_mut();
-            let undefined = Raw::undefined();
-            let value = Raw::hole();
+            let undefined = Value::undefined();
+            let value = Value::hole();
             globals.push(Global { atom, present: false, attrs: Attrs::NONE, value, setter: undefined, stamp: 0 });
             u32::try_from(globals.len() - 1).expect("fewer than 2^32 globals")
         })
@@ -888,7 +884,7 @@ impl Store for HeapStore {
     fn global_get(&self, global: u32) -> Value {
         let g = &self.roots.globals.borrow()[global as usize];
         if g.present && !g.attrs.accessor() {
-            Value(g.value)
+            g.value
         } else {
             Value::hole()
         }
@@ -898,7 +894,7 @@ impl Store for HeapStore {
         let g = &mut self.roots.globals.borrow_mut()[global as usize];
         let plain = g.present && !g.attrs.accessor() && g.attrs.writable();
         if plain {
-            g.value = value.0;
+            g.value = value;
         }
         plain
     }
