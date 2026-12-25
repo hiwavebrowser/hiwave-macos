@@ -134,6 +134,11 @@ fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bo
 
 /// As [`against_chrome`], with the answers read from `tests/chrome148/<file>.txt`.
 fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
+    with_engine(list, file, programs, agree, SgEngine::with_stress);
+}
+
+/// As [`against_recorded`], in the engines `engine` makes; it is told how often the heap is to move.
+fn with_engine(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool, engine: impl Fn(u32) -> SgEngine + Send + 'static) {
     against_recorded_at(list, file, programs, agree, &[0, 1]);
 }
 
@@ -162,7 +167,7 @@ fn against_recorded_at(list: &str, file: &str, programs: Vec<String>, agree: fn(
                 continue;
             }
             for &stress in stresses {
-                let got = SgEngine::with_stress(stress).try_run(&source).map(|o| o.render());
+                let got = engine(stress).try_run(&source).map(|o| o.render());
                 if !got.as_deref().is_ok_and(|got| agree(&want, got)) {
                     bad.push(format!("--- stress {stress}\n{source}\n--- chrome\n{want}--- sg\n{got:?}\n"));
                 }

@@ -5,7 +5,7 @@
 //! allocation: [`Scope::peek`] is for tests of kind and for numbers.
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, RESERVE};
 use crate::runtime::Descriptor;
-use crate::store::{Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
+use crate::store::{Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
 use std::cell::Cell;
 use std::marker::PhantomData;
 
@@ -524,6 +524,26 @@ impl<'v, S: Store> Scope<'v, S> {
     /// for a program's function.
     pub fn native_name(&self, value: Local) -> Option<String> {
         self.vm.native_name(self.peek(value))
+    }
+
+    /// The name a function was written with, which is what Chrome's messages call it (`#<Name>` for an object it
+    /// constructed) whatever its `name` holds: the one in the source, also of what an anonymous function is assigned
+    /// to there, or the one a function in native code was made with. A computed key gives none. A bound function has
+    /// its target's after `bound `. `None` for a function without a name, and for what is no function.
+    pub fn written_name(&self, function: Local) -> R<Option<Vec<u16>>> {
+        let (store, mut at, mut name) = (self.store(), self.peek(function), Vec::new());
+        // Nothing here allocates, so `at` stays good.
+        while let Some(target) = self.vm.stands_for(at) {
+            self.vm.charge(1)?;
+            name.extend("bound ".encode_utf16());
+            at = target;
+        }
+        match store.callable(at) {
+            Some(Callable::Script { code, .. }) => store.with_string(store.atom(self.vm.loaded(code).name), |units| name.extend_from_slice(units)),
+            Some(Callable::Native(_)) => name.extend(self.vm.native_name(at).unwrap_or_default().encode_utf16()),
+            None => {}
+        }
+        Ok((!name.is_empty()).then_some(name))
     }
 
     /// `IsConstructor`.

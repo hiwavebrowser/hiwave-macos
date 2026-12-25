@@ -1,0 +1,69 @@
+==== sg-case 1973e2aa84d3d924
+#<decl> #<ne> [object Object] [object Object]
+#<va> #<aa> #<la> #<pa> #<own>
+#<asg>
+#<asg>
+#<lo>
+#<lo>
+#<q> #<r>
+#<w>
+# ok
+==== sg-case e25ccabb3dbf8df0
+#<p> #<a> #<m> #<5> #<6> #<1000> #<0.5> #<x y> #<q r> [object Object] #<C> #<own> #<b>
+#<get g> #<set g>
+[object Object]
+# ok
+==== sg-case eeb0e50a3e76c484
+[object Object] [object Object] [object Object] [object Object] [object Object] #<own> #<D>
+c1 d1 e1 [s] h
+[object Object]
+# ok
+==== sg-case ee589cd12efe06d8
+[object Object] [object Object] [object Object] [object Object] [object Object] [object Object]
+[object Object] [object Object]
+# ok
+==== sg-case 629fda99cad2ddc4
+#<K> #<KC> #<KU> [object Object] #<Q> [object Object]
+#<KE> #<KD> #<In> #<KX>
+#<KS> #<KT> #<KV> zz
+# ok
+==== sg-case 56ba2aa438577d88
+#<m> #<im> #<get g> #<#p> [object Object] #<q w> #<7>
+# ok
+==== sg-case fbfefa5f417a2f5c
+#<f> #<a> #<C> #<D> #<p> #<own> #<G> #<q w> #<7> [object Object] [object Object]
+#<f> #<a> #<C> [object Object] #<8>
+f a C n p own q w 7 y1 Z f i1 8
+length,name,prototype length,name,prototype length,name,prototype
+# ok
+==== sg-case 55e6011ed37d9d99
+#<#f> #<#g> #f #g
+#<#a> #<#b> #a #b
+#<#C> #<#D> #C #D
+# ok
+==== sg-case 3df1bbe5168895cd
+#<bound decl> #<bound > #<bound bound decl> #<bound K> #<bound max> #<bound arrow> #<bound > #<bound >
+#<bound > bound c1 #<bound get g>
+# ok
+==== sg-case 15a59981cd4b3385
+#<Object> #<Array> #<TypeError> #<Function> #<max> #<toString> #<get __proto__> #<set __proto__> #<values> #<[Symbol.hasInstance]> #<get [Symbol.species]> [object Object]
+# ok
+==== sg-case 2b2b6438019666c9
+renamed #<ren>
+#<bound ren> bound changed
+anonymous given one [object Object]
+a number #<num>
+#<bound num>
+empty #<em>
+getter #<ge>
+#<del>
+bound renamed #<bound ren>
+#<bound bound ren> bound zz
+library #<min>
+# ok
+==== sg-case 035003f4a55cae78
+#<bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound bound F>
+# ok
+==== sg-case 24a2600ebb41cd86
+[object Object] [object Object] [object Object] [object Object] [object Object] [object Object] [object Object] [object Object]
+# ok

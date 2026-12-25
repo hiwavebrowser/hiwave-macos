@@ -1,5 +1,7 @@
 //! Function names and `new.target`.
 use super::*;
+use sg_vm::model::Model;
+use sg_vm::{Args, Halt, Local, Scope};
 
 /// The `name` of a function made by a literal's method, accessor or property. Chrome for Testing 148.0.7778.216
 /// answers all eight the same.
@@ -45,4 +47,44 @@ const NEW_TARGET: &[&str] = &[
 #[test]
 fn new_target_answers_as_chrome_does() {
     as_chrome("NEW_TARGET", NEW_TARGET.iter().map(|p| (*p).to_owned()).collect());
+}
+
+/// Defines `S`, which says what Chrome's messages call an object whose `constructor` is `f`. The test gives its
+/// engines a `shown` that answers from `Scope::written_name`; Chrome has none and reads a message of its own.
+const SHOWN: &str = "var S = typeof shown === 'function' ? shown : function (f) { var o = {}; Object.defineProperty(o, 'constructor', {value: f}); try { Date.prototype.toString.call(o); } catch (e) { return e.message.slice(63); } }; ";
+
+/// The name a function was written with, for functions of every kind; `name` is printed where it is another.
+const WRITTEN_NAMES: &[&str] = &[
+    "function decl() {} print(S(decl), S(function ne() {}), S(function () {}), S(() => 0)); var va = function () {}; var aa = () => 0; let la = function () {}; const pa = (function () {}); var other = function own() {}; print(S(va), S(aa), S(la), S(pa), S(other)); var asg; asg = function () {}; print(S(asg)); asg = () => 0; print(S(asg)); var lo; lo ??= function () {}; print(S(lo)); lo = null; lo ||= () => 0; print(S(lo)); (function (q = function () {}, r = () => 0) { print(S(q), S(r)); })(); for (var w = function () {}; ;) { print(S(w)); break; }",
+    "var o = {p: function () {}, a: () => 0, m() {}, get g() { return 1; }, set g(v) {}, 5: function () {}, 6() {}, 1e3() {}, .5: function () {}, 'x y'() {}, 'q r': function () {}, '': function () {}, C: class {}, n: function own() {}, i: {b: function () {}}}; print(S(o.p), S(o.a), S(o.m), S(o[5]), S(o[6]), S(o[1000]), S(o[0.5]), S(o['x y']), S(o['q r']), S(o['']), S(o.C), S(o.n), S(o.i.b)); var d = Object.getOwnPropertyDescriptor(o, 'g'); print(S(d.get), S(d.set)); print(S(Object.getPrototypeOf({__proto__: function () {}})));",
+    "var s = Symbol('s'); var o = {['c' + 1]: function () {}, ['d' + 1]() {}, ['e' + 1]: () => 0, get ['g' + 1]() { return 1; }, [s]: function () {}, ['h']: class {}, ['own']: function own() {}, ['C']: class D {}}; print(S(o.c1), S(o.d1), S(o.e1), S(o[s]), S(o.h), S(o.own), S(o.C)); print(o.c1.name, o.d1.name, o.e1.name, o[s].name, o.h.name); print(S(Object.getOwnPropertyDescriptor(o, 'g1').get));",
+    "var z = {}; z.w = function () {}; z['u'] = () => 0; z.k = class {}; print(S(z.w), S(z.u), S(z.k), S((0, function () {})), S([function () {}][0]), S((function () { return function () {}; })())); function Ob() { this.f = function () {}; } Ob.prototype.m = function () {}; print(S(new Ob().f), S(Ob.prototype.m));",
+    "class K {} class KC { constructor() {} } class KU extends K {} print(S(K), S(KC), S(KU), S(class {}), S(class Q {}), S(class { constructor() {} })); var KE = class {}; let KD = class { constructor() {} }; const KN = class In {}; var KX; KX = class extends K {}; print(S(KE), S(KD), S(KN), S(KX)); class KS { static name() {} } class KT { static name = 'zz'; } var KV = class { static name() {} }; print(S(KS), S(KT), S(KV), KT.name);",
+    "class H { static m() {} im() {} static get g() { return 1; } #p() {} get #q() { return 1; } static ['x' + 1]() {} static 'q w'() {} 7() {} gp() { return this.#p; } } print(S(H.m), S(H.prototype.im), S(Object.getOwnPropertyDescriptor(H, 'g').get), S(new H().gp()), S(H.x1), S(H['q w']), S(H.prototype[7]));",
+    "class H { static f = function () {}; static a = () => 0; static C = class {}; static D = class { constructor() {} static name = 'n'; }; static p = (function () {}); static n = function own() {}; static E = class G {}; static 'q w' = () => 0; static 7 = function () {}; static ['y' + 1] = function () {}; static ['Z'] = class {}; f = function () {}; a = () => 0; C = class {}; ['i' + 1] = () => 0; 8 = function () {}; } var h = new H(); print(S(H.f), S(H.a), S(H.C), S(H.D), S(H.p), S(H.n), S(H.E), S(H['q w']), S(H[7]), S(H.y1), S(H.Z)); print(S(h.f), S(h.a), S(h.C), S(h.i1), S(h[8])); print(H.f.name, H.a.name, H.C.name, H.D.name, H.p.name, H.n.name, H['q w'].name, H[7].name, H.y1.name, H.Z.name, h.f.name, h.i1.name, h[8].name); print(Object.getOwnPropertyNames(H.f).join(), Object.getOwnPropertyNames(H.C).join(), Object.getOwnPropertyNames(H.y1).join());",
+    "class H { static #f = function () {}; static #a = () => 0; static #C = class {}; #g = function () {}; #b = () => 0; #D = class {}; static s() { return [H.#f, H.#a, H.#C]; } i() { return [this.#g, this.#b, this.#D]; } } var l = H.s(), m = new H().i(); for (var i = 0; i < 3; i++) print(S(l[i]), S(m[i]), l[i].name, m[i].name);",
+    "function decl() {} class K {} var arrow = () => 0; print(S(decl.bind()), S((function () {}).bind()), S(decl.bind().bind(1, 2)), S(K.bind()), S(Math.max.bind()), S(arrow.bind()), S((() => 0).bind()), S(Function.prototype.bind())); var o = {['c' + 1]() {}, get g() { return 1; }}; print(S(o.c1.bind()), o.c1.bind().name, S(Object.getOwnPropertyDescriptor(o, 'g').get.bind()));",
+    "print(S(Object), S(Array), S(TypeError), S(Function), S(Math.max), S(Object.prototype.toString), S(Object.getOwnPropertyDescriptor(Object.prototype, '__proto__').get), S(Object.getOwnPropertyDescriptor(Object.prototype, '__proto__').set), S(Array.prototype[Symbol.iterator]), S(Function.prototype[Symbol.hasInstance]), S(Object.getOwnPropertyDescriptor(Array, Symbol.species).get), S(Function.prototype));",
+    "function N(l, f, v) { Object.defineProperty(f, 'name', v); print(l, S(f)); } function ren() {} N('renamed', ren, {value: 'changed'}); print(S(ren.bind()), ren.bind().name); N('anonymous given one', (function () { return function () {}; })(), {value: 'given'}); function num() {} N('a number', num, {value: 5}); print(S(num.bind())); function em() {} N('empty', em, {value: ''}); function ge() {} N('getter', ge, {get: function () { print('ran'); return 'g'; }}); function del() {} delete del.name; print(S(del)); var b = ren.bind(); N('bound renamed', b, {value: 'zz'}); print(S(b.bind()), b.bind().name); N('library', Math.min, {value: 'most'});",
+    "function F() {} var f = F; for (var i = 0; i < 40; i++) f = f.bind(); print(S(f));",
+    "print(S(undefined), S(null), S(5), S('x'), S({}), S([]), S(Symbol('q')), S({name: 'n'}));",
+];
+
+/// `S` for an engine: Chrome shows an object by its constructor's name, or as any other when that has none.
+fn shown<'s>(cx: &'s Scope<'_, Model>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(name) = cx.written_name(args.get(0))? else { return cx.string("[object Object]") };
+    let mut text: Vec<u16> = "#<".encode_utf16().collect();
+    text.extend(name);
+    text.push(u16::from(b'>'));
+    cx.string_units(&text)
+}
+
+#[test]
+fn a_function_is_shown_by_the_name_it_was_written_with() {
+    let programs = WRITTEN_NAMES.iter().map(|p| format!("{SHOWN}{p}")).collect();
+    with_engine("WRITTEN_NAMES", "WRITTEN_NAMES", programs, |want, got| want == got, |stress| {
+        let mut engine = SgEngine::with_stress(stress);
+        engine.add_function("shown", 1, shown);
+        engine
+    });
 }
