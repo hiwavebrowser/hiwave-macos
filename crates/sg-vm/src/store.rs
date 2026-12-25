@@ -99,11 +99,43 @@ pub enum Key {
 }
 
 impl Key {
-    /// `Symbol.iterator`, kept before any symbol can be made: an arguments object has a property by this key, and no
-    /// program can name it yet. When symbols are built its value becomes `Array.prototype.values`.
+    /// The well-known symbols. The realm makes them first, in the order of [`Key::WELL_KNOWN`], so each has the
+    /// number written here.
     pub const ITERATOR: Key = Key::Symbol(0);
-    /// `Symbol.toStringTag`, likewise: the name `Object.prototype.toString` gives an object that has one.
+    /// The name `Object.prototype.toString` gives an object that has one.
     pub const TO_STRING_TAG: Key = Key::Symbol(1);
+    pub const ASYNC_ITERATOR: Key = Key::Symbol(2);
+    pub const HAS_INSTANCE: Key = Key::Symbol(3);
+    pub const IS_CONCAT_SPREADABLE: Key = Key::Symbol(4);
+    pub const MATCH: Key = Key::Symbol(5);
+    pub const MATCH_ALL: Key = Key::Symbol(6);
+    pub const REPLACE: Key = Key::Symbol(7);
+    pub const SEARCH: Key = Key::Symbol(8);
+    pub const SPECIES: Key = Key::Symbol(9);
+    pub const SPLIT: Key = Key::Symbol(10);
+    pub const TO_PRIMITIVE: Key = Key::Symbol(11);
+    pub const UNSCOPABLES: Key = Key::Symbol(12);
+    pub const DISPOSE: Key = Key::Symbol(13);
+    pub const ASYNC_DISPOSE: Key = Key::Symbol(14);
+
+    /// The names of the well-known symbols as `Symbol` has them, in the order of their numbers.
+    pub const WELL_KNOWN: [&'static str; 15] = [
+        "iterator",
+        "toStringTag",
+        "asyncIterator",
+        "hasInstance",
+        "isConcatSpreadable",
+        "match",
+        "matchAll",
+        "replace",
+        "search",
+        "species",
+        "split",
+        "toPrimitive",
+        "unscopables",
+        "dispose",
+        "asyncDispose",
+    ];
 
     /// The key a string names: an index when it is the decimal form of one.
     pub fn of_units(units: &[u16], intern: impl FnOnce(&[u16]) -> Result<u32, OutOfMemory>) -> Result<Key, OutOfMemory> {
@@ -259,9 +291,13 @@ names! {
 
 /// The heap and object model as the interpreter sees them.
 ///
-/// Methods that return `Result<_, OutOfMemory>` may collect, and a collection may move everything. They take what
-/// they need as cells of the register stack, which the collector rewrites; every other value a caller holds is stale
-/// afterwards. The other methods never collect.
+/// The contract every store keeps, and every caller may rely on:
+///
+/// - Only the methods that return `Result<_, OutOfMemory>` may collect, and a collection may move everything.
+/// - Those methods take the values they need as cells of the register stack, which the collector rewrites; every
+///   other value a caller holds is stale afterwards.
+/// - Every other method never collects.
+/// - The closure given to [`Store::with_string`] never allocates.
 pub trait Store {
     type V: Word;
 
@@ -273,6 +309,18 @@ pub trait Store {
     fn new_string(&self, units: &[u16]) -> Result<Self::V, OutOfMemory>;
     /// Reads a string's code units.
     fn with_string<R>(&self, string: Self::V, f: impl FnOnce(&[u16]) -> R) -> R;
+    /// A symbol that is the same as no other. `description` holds a string or `undefined`. Symbols are numbered from
+    /// 0 in the order they are made, going up by one, so the order the realm makes the well-known ones in fixes
+    /// their keys ([`Key::ITERATOR`] and the rest). A number is never given to a second symbol while a value or a
+    /// property key with it exists. `OutOfMemory` also when the numbers run out.
+    fn new_symbol(&self, description: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
+    /// The key a symbol is as a property's name: the same for the life of the symbol.
+    fn symbol_key(&self, symbol: Self::V) -> Key;
+    /// The symbol a [`Key::Symbol`] names. Only for a number that has been made; it may panic for another.
+    fn key_symbol(&self, key: Key) -> Self::V;
+    /// The string a symbol was made with, or `undefined`.
+    fn symbol_description(&self, symbol: Self::V) -> Self::V;
+
     /// Keeps a string for good and returns its number: the same number for the same units. A string that is an array
     /// index may be interned, but it is never a [`Key::Name`].
     fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory>;

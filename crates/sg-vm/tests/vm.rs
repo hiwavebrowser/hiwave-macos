@@ -167,3 +167,40 @@ fn numbers_print_and_read_as_the_language_says() {
         assert_eq!(to_int32(d), i, "{d}");
     }
 }
+
+/// The store's symbols, with the heap moving at every allocation: numbered from 0 in the order made, each its own
+/// value, and a key gives its symbol back, with its description, however many collections went by.
+#[test]
+fn a_symbols_number_and_description_outlive_every_collection() {
+    use sg_vm::{Key, Kind};
+    let store = Model::new(64, 1);
+    store.set_top(8);
+    let r = store.registers();
+    let units: Vec<u16> = "first".encode_utf16().collect();
+    r[0].set(store.new_string(&units).unwrap());
+    r[1].set(store.new_symbol(&r[0]).unwrap());
+    r[2].set(Value::undefined());
+    r[3].set(store.new_symbol(&r[2]).unwrap());
+    r[4].set(store.new_symbol(&r[0]).unwrap());
+    assert_eq!(r[1].get().kind(), Kind::Symbol);
+    assert_eq!([1, 3, 4].map(|i| store.symbol_key(r[i].get())), [Key::Symbol(0), Key::Symbol(1), Key::Symbol(2)]);
+    assert_ne!(r[1].get().bits(), r[4].get().bits());
+    // Nothing on the register stack holds the symbols now: only their numbers keep them.
+    for i in [0, 1, 3, 4] {
+        r[i].set(Value::undefined());
+    }
+    for _ in 0..3 {
+        r[5].set(store.new_string(&[120]).unwrap());
+    }
+    assert!(store.collections() >= 3);
+    for round in 0..2 {
+        let first = store.key_symbol(Key::Symbol(0));
+        assert_eq!(store.symbol_key(first), Key::Symbol(0), "round {round}");
+        assert_eq!(store.with_string(store.symbol_description(first), <[u16]>::to_vec), units, "round {round}");
+        assert!(store.symbol_description(store.key_symbol(Key::Symbol(1))).is_undefined(), "round {round}");
+        assert_eq!(store.symbol_key(store.key_symbol(Key::Symbol(2))), Key::Symbol(2), "round {round}");
+        r[5].set(store.new_string(&[121]).unwrap());
+    }
+    r[6].set(store.new_symbol(&r[2]).unwrap());
+    assert_eq!(store.symbol_key(r[6].get()), Key::Symbol(3));
+}
