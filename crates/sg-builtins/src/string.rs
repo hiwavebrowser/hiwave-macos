@@ -8,8 +8,9 @@ pub(crate) mod search;
 pub(crate) mod text;
 
 use crate::iterator::{result, wrong_receiver};
+use crate::message::{tell, wrong_value, Part};
 use crate::{built, constructor, create_from, element, kept, length_of, link, members, Out};
-use sg_vm::{intrinsic, names, number_to_string, Args, Attrs, Class, Halt, Key, Kind, Local, Scope, Store};
+use sg_vm::{intrinsic, names, number_to_string, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
 use text::{each, fill, length, lend, too_long, unit, work, Filler, Lent, Unit, MAX_LENGTH};
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
@@ -230,50 +231,6 @@ impl<'s> Gathered<'s> {
             Ok(())
         })
     }
-}
-
-/// How V8 names a value in an error's text, for the values where that asks nothing of the program.
-fn described<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<String, Halt> {
-    let unknown = Halt::Unsupported("the text of an error about this value");
-    Ok(match cx.kind(value) {
-        Kind::Undefined => "undefined".to_owned(),
-        Kind::Null => "null".to_owned(),
-        Kind::Bool => cx.to_boolean(value).to_string(),
-        Kind::Int32 | Kind::Double => number_to_string(cx.to_number(value)?),
-        // An error's text is UTF-8 on its way here.
-        Kind::String => lend(cx, value, |t| char::decode_utf16((0..t.len()).map(|i| t.at(i))).collect::<Result<String, _>>()).map_err(|_| unknown)?,
-        Kind::Object if cx.is_array(value) => {
-            let scope = cx.child();
-            let (array, object) = (scope.at(intrinsic::ARRAY_PROTO), scope.at(intrinsic::OBJECT_PROTO));
-            let mut plain = scope.same(scope.proto(value)?, array)
-                && scope.same(scope.proto(array)?, object)
-                && !scope.has_own(value, names::TO_STRING)?
-                && matches!(scope.own(array, names::TO_STRING)?, Some((attrs, now, _))
-                    if !attrs.accessor() && !scope.same(now, scope.at(kept::OBJECT_TO_STRING)));
-            for holder in [value, array, object] {
-                plain = plain && !scope.has_own(holder, Key::TO_STRING_TAG)?;
-            }
-            if !plain {
-                return Err(unknown);
-            }
-            "[object Array]".to_owned()
-        }
-        Kind::Object if cx.class(value) == Class::Ordinary => {
-            let scope = cx.child();
-            let proto = scope.at(intrinsic::OBJECT_PROTO);
-            let as_made = |key, original| Ok::<_, Halt>(matches!(scope.own(proto, key)?, Some((_, now, _)) if scope.same(now, scope.at(original))));
-            let plain = scope.same(scope.proto(value)?, proto)
-                && !scope.has_own(value, names::TO_STRING)?
-                && !scope.has_own(value, names::CONSTRUCTOR)?
-                && as_made(names::TO_STRING, kept::OBJECT_TO_STRING)?
-                && as_made(names::CONSTRUCTOR, kept::OBJECT)?;
-            if !plain {
-                return Err(unknown);
-            }
-            "#<Object>".to_owned()
-        }
-        _ => return Err(unknown),
-    })
 }
 
 // ---- `String` ----
@@ -532,8 +489,7 @@ fn repeat<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let text = this_string(cx, &args, "repeat")?;
     let times = cx.to_integer(args.get(0))?;
     if !(0.0..f64::INFINITY).contains(&times) {
-        let value = described(cx, args.get(0))?;
-        return Err(cx.range_error(&format!("Invalid count value: {value}")));
+        return Err(tell(cx, ErrorKind::Range, &[Part::Text("Invalid count value: "), Part::Value(args.get(0))]));
     }
     let len = length(cx, text);
     if times == 1.0 {
@@ -665,21 +621,12 @@ fn method_of<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key, symbol
     if cx.is_callable(method) {
         return Ok(Some(method));
     }
-    Err(cx.type_error(&if quoting {
-        let (value, holder) = (described(cx, method)?, described(cx, object)?);
-        format!("'{value}' returned for property 'Symbol(Symbol.{symbol})' of object '{holder}' is not a function")
+    Err(if quoting {
+        let property = format!("' returned for property 'Symbol(Symbol.{symbol})' of object '");
+        tell(cx, ErrorKind::Type, &[Part::Text("'"), Part::Value(method), Part::Text(&property), Part::Value(object), Part::Text("' is not a function")])
     } else {
-        match cx.kind(method) {
-            Kind::String => {
-                // V8 writes a long one's start only.
-                let len = length(cx, method);
-                let (start, rest) = (cut(cx, method, 0, len.min(100))?, if len > 100 { "<...>" } else { "" });
-                format!("string \"{}{rest}\" is not a function", described(cx, start)?)
-            }
-            Kind::Int32 | Kind::Double | Kind::Bool => format!("{} {} is not a function", cx.type_of(method), described(cx, method)?),
-            _ => format!("{} is not a function", cx.type_of(method)),
-        }
-    }))
+        wrong_value(cx, method, " is not a function")
+    })
 }
 
 /// `replaceAll` and `matchAll` want a regular expression that is global.
