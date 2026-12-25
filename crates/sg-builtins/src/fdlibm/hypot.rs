@@ -1,15 +1,9 @@
-// The following is adapted from fdlibm (http://www.netlib.org/fdlibm).
+// Copyright 2019 the V8 project authors. All rights reserved. Use of this
+// source code is governed by a BSD-style license that can be found in the
+// LICENSE file.
 //
-// ====================================================
-// Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
-//
-// Developed at SunSoft, a Sun Microsystems, Inc. business.
-// Permission to use, copy, modify, and distribute this
-// software is freely granted, provided that this notice
-// is preserved.
-// ====================================================
-//
-// This file follows V8 14.8's `src/base/ieee754.cc`, fdlibm as modified by the V8 project authors.
+// This file is a Rust translation, made in 2026, of `Math.hypot` in V8 14.8's `src/builtins/math.tq`. V8's licence
+// (BSD-3-Clause, `LICENSE.v8`) is reproduced in THIRD_PARTY_NOTICES.md.
 
 //! `hypot`. Unlike the rest of this directory it is not from fdlibm: it follows `Math.hypot` in V8 14.8's
 //! `src/builtins/math.tq`, and is kept here with the other functions that must agree with Chrome bit for bit.

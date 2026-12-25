@@ -9,7 +9,12 @@
 // is preserved.
 // ====================================================
 //
-// This file follows V8 14.8's `src/base/ieee754.cc`, fdlibm as modified by the V8 project authors.
+// The original source code covered by the above license above has been
+// modified significantly by Google Inc.
+// Copyright 2016 the V8 project authors. All rights reserved.
+//
+// This file is a Rust translation, made in 2026, of parts of V8 14.8's `src/base/ieee754.cc`. V8's licence
+// (BSD-3-Clause, `LICENSE.v8`) is reproduced in THIRD_PARTY_NOTICES.md.
 
 //! The approximated functions of `Math`, computed the way V8 computes them, so that every result has the same bits
 //! as Chrome's on every platform.
