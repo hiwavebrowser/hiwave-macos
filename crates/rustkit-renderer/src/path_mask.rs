@@ -113,6 +113,9 @@ pub(crate) struct Work {
     pub pieces: u64,
     /// Gradient bands gone through (`path_draw`).
     pub bands: u64,
+    /// Writes to the atlas's texture, and their bytes (`path_draw`).
+    pub writes: u64,
+    pub written: u64,
 }
 
 pub(crate) struct PathMasks {
@@ -968,6 +971,39 @@ mod tests {
             assert_eq!(coverage(&masks, &pieces, 9, 9), 255, "outline {i}");
         }
         assert!(distinct.len() > 1800, "{} outlines", distinct.len());
+    }
+
+    /// The passes of a frame are submitted in parts and its masks written in rows, so a place drawn from must stay as
+    /// it is until the frame ends.
+    #[test]
+    fn a_place_drawn_from_in_a_frame_is_not_written_in_it_again() {
+        let turned = |i: usize| {
+            let (sin, cos) = (i as f32 / 50.0).sin_cos();
+            polygon(&[(-24.0, -24.0), (24.0, -24.0), (24.0, 24.0), (-24.0, 24.0)].map(|(x, y)| (x * cos - y * sin, x * sin + y * cos)))
+        };
+        let at = [1.0, 0.0, 0.0, 1.0, 100.0, 100.0];
+        let mut masks = PathMasks::default();
+        let mut taken_over = 0;
+        let mut written = std::collections::HashSet::new();
+        for frame in 0..12 {
+            masks.begin_frame();
+            // More than the atlas holds in the last ones.
+            let count = if frame < 9 { 500 } else { 2200 };
+            let mut drawn = std::collections::HashSet::new();
+            for i in 0..count {
+                let i = frame * 300 + i;
+                for shape in [icon(i), turned(i)] {
+                    masks.uploads.clear();
+                    let (_, pieces) = masks.mask(&shape, at, VIEW).expect("drawn");
+                    for up in &masks.uploads {
+                        assert!(!drawn.contains(&(up.x, up.y)), "frame {frame}: {} {} is drawn from", up.x, up.y);
+                        taken_over += usize::from(!written.insert((up.x, up.y)));
+                    }
+                    drawn.extend(pieces.iter().filter_map(|p| p.texel).map(|(x, y)| (u32::from(x), u32::from(y))));
+                }
+            }
+        }
+        assert!(taken_over > 1000, "{taken_over} places taken over");
     }
 
     #[test]
