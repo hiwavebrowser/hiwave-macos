@@ -159,9 +159,9 @@ fn numbers_half_way_between_two_texts_give_the_text_they_gave_before() {
     assert!(ties > 1_000, "only {ties} of them were half way");
 }
 
-/// The same over some millions: `cargo test --release -p sg-vm --test number_text -- --ignored`.
+/// The same over some millions: `cargo test -p sg-vm --test number_text -- --ignored`.
 #[test]
-#[ignore = "takes minutes without optimizations"]
+#[ignore = "takes half a minute"]
 fn millions_of_numbers_give_the_text_they_gave_before() {
     check("any bits", random(3_000_000).map(f64::from_bits));
     check("every length", random(1_000_000).map(any_length));
