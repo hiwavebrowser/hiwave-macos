@@ -121,3 +121,13 @@ const STRING_LIMIT: &[&str] = &[
 fn a_string_longer_than_chromes_longest_is_a_range_error() {
     as_chrome_unmoved("STRING_LIMIT", STRING_LIMIT.iter().map(|p| (*p).to_owned()).collect());
 }
+
+/// `~` turns its operand into a number once.
+const BIT_NOT: &[&str] = &[
+    "var n = 0; var o = { valueOf() { n++; return 5; } }; print(~o, n); var m = 0; var p = { [Symbol.toPrimitive]() { m++; return '7'; } }; print(~p, m, ~'3', ~null, ~undefined, ~2.9, ~-0, ~4294967296.5, ~true); try { ~Symbol(); } catch (e) { print(e.name); }",
+];
+
+#[test]
+fn bitwise_not_converts_its_operand_once() {
+    as_chrome("BIT_NOT", BIT_NOT.iter().map(|p| (*p).to_owned()).collect());
+}
