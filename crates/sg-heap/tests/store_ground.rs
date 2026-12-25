@@ -152,3 +152,32 @@ fn the_shape_word_moves_with_the_object() {
     assert!(heap.set_shape_of(value, 7));
     assert_eq!(scope.shape(object), 7);
 }
+
+#[test]
+fn a_young_object_that_only_a_dead_old_one_held_is_refused_after_a_full_collection() {
+    let heap: Heap<W> = Heap::new(Config { nursery_bytes: 512, stress: u32::MAX, ..Config::default() });
+    let registers = registers(&heap, 3);
+    let new = |kind| {
+        let scope = heap.scope();
+        let value = scope.get(scope.alloc(kind, 1).unwrap());
+        value
+    };
+    registers.0[0].set(new(1));
+    registers.0[1].set(new(2));
+    heap.scavenge();
+    heap.scavenge();
+    // Where the first survivor of the next scavenge but one will be.
+    registers.0[2].set(new(3));
+    heap.scavenge();
+    let there = registers.0[2].get();
+    registers.0[2].set(NONE);
+    heap.scavenge();
+    let (holder, held) = (registers.0[0].get(), registers.0[1].get());
+    let young = new(3);
+    assert!(heap.write_slot(holder, 0, young) && heap.write_slot(young, 0, held));
+    registers.0.iter().for_each(|cell| cell.set(NONE));
+    // The scavenge copies the young object, because the dead holder is still remembered; the sweep then frees what
+    // it points at.
+    heap.collect();
+    assert_eq!((heap.kind_of(there), heap.read_slot(there, 0)), (None, None));
+}
