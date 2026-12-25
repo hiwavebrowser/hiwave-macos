@@ -69,3 +69,19 @@ Getter must be a function: [object Symbol]
 Getter must be a function: [object Object]
 Getter must be a function: x
 # ok
+==== sg-case 1fa2e4883f7ec689
+TypeError: Cannot assign to read only property 'name' of function 'function keys() { [native code] }'
+TypeError: Cannot assign to read only property 'length' of function 'function keys() { [native code] }'
+TypeError: Cannot assign to read only property 'name' of object '[object Object]'
+TypeError: Cannot assign to read only property 'name' of function 'function values() { [native code] }'
+TypeError: Cannot add property extra, object is not extensible
+fn apply
+TypeError: Cannot set property half of function entries() { [native code] } which has only a getter
+TypeError: Cannot set property half of function entries() { [native code] } which has only a getter
+TypeError: Cannot assign to read only property 'Symbol(d)' of function 'function is() { [native code] }'
+TypeError: Cannot assign to read only property 'prototype' of function 'function Array() { [native code] }'
+TypeError: Cannot assign to read only property 'name' of function 'function () { [native code] }'
+TypeError: '1' returned for property 'Symbol(Symbol.replace)' of object 'function hasOwn() { [native code] }' is not a function
+TypeError: function is() { [native code] } is not extensible
+TypeError: Cannot define property more, object is not extensible
+# ok
