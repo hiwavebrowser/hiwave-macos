@@ -36,14 +36,16 @@ impl Seed {
         Seed::finish(self.mix(self.0, word))
     }
 
-    /// The hash of a text: the same for the same units, whatever holds them. Never 0, so that 0 can say it has not
-    /// been worked out.
+    /// The hash of a value that is told by several words, of which the first says how many. Never 0, so that 0 can say
+    /// it has not been worked out.
+    pub fn words(self, words: impl Iterator<Item = u64>) -> u32 {
+        Seed::finish(words.fold(self.0, |state, word| self.mix(state, word))).max(1)
+    }
+
+    /// The hash of a text: the same for the same units, whatever holds them. Never 0 either.
     pub fn units(self, units: &[u16]) -> u32 {
-        let start = self.mix(self.0, units.len() as u64);
-        let state = units.chunks(4).fold(start, |state, four| {
-            self.mix(state, four.iter().rev().fold(0, |word, &unit| word << 16 | u64::from(unit)))
-        });
-        Seed::finish(state).max(1)
+        let fours = units.chunks(4).map(|four| four.iter().rev().fold(0, |word, &unit| word << 16 | u64::from(unit)));
+        self.words(std::iter::once(units.len() as u64).chain(fours))
     }
 }
 

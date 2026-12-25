@@ -2,11 +2,12 @@
 //! stand-in the two are compared with.
 //!
 //! Every object is an `sg_object` object with [`FIXED`] slots of the store's own after its properties (the
-//! prototype and what a function or an array carries), then its internal slots. Strings are data objects and
-//! environments are plain slot objects, as are symbols (a description and a number). Each method opens the outermost scope and closes it before it returns.
+//! prototype and what a function or an array carries), then its internal slots. Strings and BigInts are data
+//! objects and environments are plain slot objects, as are symbols (a description and a number). Each method opens
+//! the outermost scope and closes it before it returns.
 //!
-//! A map or set has its table (`sg_object::table`) beside its other slots. The low half of a string's first word is
-//! its length and the high half its hash, 0 until it is asked for.
+//! A map or set has its table (`sg_object::table`) beside its other slots. The low half of a string's or
+//! BigInt's first word tells its length, and the high half is its hash, 0 until it is asked for.
 //!
 //! Not built yet: the prototype is a slot and not part of the shape, the shape table is never swept, and atoms and symbols are kept for good.
 #![forbid(unsafe_code)]
@@ -15,7 +16,7 @@ mod value;
 
 pub use value::Value;
 
-use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, STRING, SYMBOL};
+use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, BIGINT, STRING, SYMBOL};
 use sg_object::{object, table, Attributes, PropertyKey, Root, Seed, ShapeTable};
 use sg_value::Value as Raw;
 use sg_vm::{names, Attrs, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
@@ -27,6 +28,8 @@ use std::rc::Rc;
 const ENV_KIND: u16 = object::FIRST_FREE_KIND;
 const STRING_KIND: u16 = STRING | 1;
 const SYMBOL_KIND: u16 = SYMBOL | 1;
+/// The low half of word 0 is twice the number of limbs, plus 1 for a negative value; the limbs follow.
+const BIGINT_KIND: u16 = BIGINT | 1;
 
 // A symbol's slots.
 const DESCRIPTION: u32 = 0;
@@ -336,6 +339,11 @@ fn handle<'s>(scope: &'s Scope<Raw>, value: Raw) -> Local<'s> {
     scope.checked(value).expect("a value that is stale or not of this heap")
 }
 
+/// How many limbs a BigInt with this first word has.
+fn limbs(word: u64) -> u32 {
+    word as u32 >> 1
+}
+
 fn room(scope: &Scope<Raw>, table: Local) -> Room {
     let table::Size { places, used, live } = table::size(scope, table);
     Room { places, used, live }
@@ -363,32 +371,38 @@ impl table::Keys for TableKeys<'_> {
         let HeapStore { seed, identity, .. } = self.0;
         let value = scope.get(key);
         match value.kind() {
-            sg_value::Kind::String => {
+            sg_value::Kind::String | sg_value::Kind::BigInt => {
                 let word = scope.data(key, 0);
                 let known = (word >> 32) as u32;
                 if known != 0 {
                     return known;
                 }
-                let hash = self.units(scope, key, |units| seed.units(units));
+                let hash = if value.kind() == sg_value::Kind::String {
+                    self.units(scope, key, |units| seed.units(units))
+                } else {
+                    seed.words((0..=limbs(word)).map(|i| scope.data(key, i)))
+                };
                 scope.set_data(key, 0, word | u64::from(hash) << 32);
                 hash
             }
             sg_value::Kind::Symbol => seed.word(scope.peek(key, NUMBER).bits()),
             sg_value::Kind::Object => seed.word(object::identity(scope, key, identity).into()),
-            // `Scope::table_key` lets none through until they are compared by value.
-            sg_value::Kind::BigInt => 0,
             _ => seed.word(value.bits()),
         }
     }
 
     fn equal(&self, scope: &Scope<Raw>, a: Local, b: Local) -> bool {
-        if scope.get(a).kind() != sg_value::Kind::String {
+        let kind = scope.get(a).kind();
+        if !matches!(kind, sg_value::Kind::String | sg_value::Kind::BigInt) || scope.get(b).kind() != kind {
             return false;
         }
         let (one, two) = (scope.data(a, 0), scope.data(b, 0));
-        // Two hashes that are both known and differ say it without the units.
+        // Two hashes that are both known and differ say it without the rest.
         if one as u32 != two as u32 || (one >> 32 != 0 && two >> 32 != 0 && one != two) {
             return false;
+        }
+        if kind == sg_value::Kind::BigInt {
+            return (1..=limbs(one)).all(|i| scope.data(a, i) == scope.data(b, i));
         }
         self.units(scope, a, |a| self.units(scope, b, |b| a == b))
     }
@@ -433,6 +447,35 @@ impl Store for HeapStore {
             units.push((word(1 + (i / 4) as u32) >> (16 * (i % 4))) as u16);
         }
         f(&units)
+    }
+
+    fn new_bigint(&self, negative: bool, limbs: &[u64]) -> Result<Value, OutOfMemory> {
+        debug_assert!(limbs.last() != Some(&0) && !(negative && limbs.is_empty()), "not in the one form a bigint has");
+        let words = u32::try_from(limbs.len()).ok().and_then(|n| n.checked_add(1)).ok_or(OutOfMemory)?;
+        let scope = self.heap.scope();
+        let bigint = scope.alloc_data(BIGINT_KIND, words).map_err(oom)?;
+        scope.set_data(bigint, 0, (limbs.len() as u64) << 1 | u64::from(negative));
+        for (i, &limb) in (1..).zip(limbs) {
+            scope.set_data(bigint, i, limb);
+        }
+        Ok(Value(scope.get(bigint)))
+    }
+
+    /// `f` gets a copy of the limbs, as with a string's units.
+    fn with_bigint<R>(&self, bigint: Value, f: impl FnOnce(bool, &[u64]) -> R) -> R {
+        assert_eq!(self.heap.kind_of(bigint.0), Some(BIGINT_KIND), "not a bigint");
+        let word = |i| self.heap.read_data(bigint.0, i).expect("a word of the bigint");
+        let head = word(0);
+        let limbs: Vec<u64> = (1..=limbs(head)).map(word).collect();
+        f(head & 1 == 1, &limbs)
+    }
+
+    fn keep_bigint(&self, negative: bool, limbs: &[u64]) -> Result<u32, OutOfMemory> {
+        let bigint = self.new_bigint(negative, limbs)?;
+        let mut atoms = self.roots.atoms.borrow_mut();
+        let atom = u32::try_from(atoms.len()).map_err(|_| OutOfMemory)?;
+        atoms.push(bigint.0);
+        Ok(atom)
     }
 
     fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {

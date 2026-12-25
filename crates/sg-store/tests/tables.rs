@@ -29,6 +29,11 @@ fn run<S: Store>(store: S, source: &str) -> String {
 }
 
 const PROGRAMS: &[&str] = &[
+    // BigInts are keys by their value: signs, limbs that differ in one place, and each one made anew.
+    "var m = new Map(), n = 0, big = i => (1n << BigInt(i * 7)) * (i % 2 ? 1n : -1n); for (var i = 0; i < 200; i++) m.set(big(i), i); \
+     for (i = 0; i < 200; i++) if (m.get(big(i)) === i && !m.has(-big(i)) && !m.has(big(i) + 1n) && !m.has(String(big(i)))) n++; \
+     print(n, m.size, m.get(0n), m.set(0n, 'zero').get(-0n), m.has(0), m.delete(big(9)), m.has(big(9)), m.size); \
+     var s = new Set([1n, 1, '1', 2n - 1n]); for (i = 0; i < 60; i++) s.add(BigInt(i)); print(s.size, [...s].slice(0, 6).map(x => typeof x).join());",
     // Every kind of key in a table large enough to have its keys hashed.
     "var o = {}, f = function () {}, y = Symbol('y'), m = new Map(); \
      [o, f, y, null, undefined, true, false, NaN, 0, 1.5, 'a', '', '1', 1, Infinity, -1].forEach((k, i) => m.set(k, i)); \
