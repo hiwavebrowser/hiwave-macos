@@ -3162,7 +3162,12 @@ mod tests {
             assert!(Instant::now() < end, "the next document never committed");
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(seen.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == "/late.js"), "the next page is still loading");
+        // The document commits before its script is asked for. The load stays open until that script arrives.
+        let script_by = Instant::now() + Duration::from_secs(5);
+        while !seen.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == "/late.js") {
+            assert!(Instant::now() < script_by, "the next page never asked for its script");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         click(&page, 10.0, 10.0);
         assert_eq!(heard(&page), "String(\"/next||false|\")");
         release.store(true, Ordering::Release);
