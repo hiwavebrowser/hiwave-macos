@@ -2321,11 +2321,15 @@ class Driver:
             b = bar_report(self.app.log_text())
             return (b["value"], b["at"][1]) if b and b["focused"] else None
 
-        def page_box(img, scale):  # the one area of the page's pale yellow
-            from PIL import Image, ImageChops
-            off = ImageChops.difference(img, Image.new("RGB", img.size, (255, 255, 224))).convert("L")
-            x0, y0, x1, y1 = off.point(lambda v: 0 if v > 4 else 255).getbbox()
-            return x0 + 4, y0 + 4, x1 - 4, y1 - 4
+        def page_box(img, scale):  # from the point the click hit to the field's edges, clear of its text
+            def edge(x, y, dx, dy):
+                start = img.getpixel((x, y))
+                while 0 <= x + dx < img.width and 0 <= y + dy < img.height and img.getpixel((x + dx, y + dy)) == start:
+                    x, y = x + dx, y + dy
+                return x, y
+            x, y = int(w * 0.7 * scale), int(h * 0.35 * scale)
+            top, bottom = edge(x, y, 0, -1)[1] + 4, edge(x, y, 0, 1)[1] - 4
+            return edge(x, top, -1, 0)[0] + 4, top, edge(x, top, 1, 0)[0] - 4, bottom
 
         def bar_box(img, scale):
             x, y, bw, bh = bar_report(self.app.log_text())["box"]
