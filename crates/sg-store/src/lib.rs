@@ -9,7 +9,8 @@
 //! A map or set has its table (`sg_object::table`) beside its other slots. The low half of a string's or
 //! BigInt's first word tells its length, and the high half is its hash, 0 until it is asked for.
 //!
-//! Not built yet: the prototype is a slot and not part of the shape, the shape table is never swept, and atoms and symbols are kept for good.
+//! Not built yet: the bytes of buffers, so a program that makes one stops; the prototype is a slot and not part of the
+//! shape, the shape table is never swept, and atoms and symbols are kept for good.
 #![forbid(unsafe_code)]
 
 mod value;
@@ -19,7 +20,7 @@ pub use value::Value;
 use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, BIGINT, STRING, SYMBOL};
 use sg_object::{object, table, Attributes, PropertyKey, Root, Seed, ShapeTable};
 use sg_value::Value as Raw;
-use sg_vm::{names, Attrs, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
+use sg_vm::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
@@ -411,6 +412,7 @@ impl table::Keys for TableKeys<'_> {
 impl Store for HeapStore {
     type V = Value;
     const TABLES: bool = true;
+    const BYTES: bool = false;
 
     fn registers(&self) -> &[Cell<Value>] {
         &self.roots.registers
@@ -841,6 +843,36 @@ impl Store for HeapStore {
             let after = Cursor { number: entry.number + 1, place: entry.place + 1 };
             Some((Value(entry.key), Value(entry.value), after))
         })
+    }
+
+    // Not built yet, and never called: see `BYTES`.
+
+    fn new_bytes(&self, _: u64, _: Option<u64>) -> Result<Value, OutOfMemory> {
+        Err(OutOfMemory)
+    }
+
+    fn bytes_info(&self, _: Value) -> BytesInfo {
+        BytesInfo { length: 0, maximum: None, detached: true }
+    }
+
+    fn set_bytes_length(&self, _: &Cell<Value>, _: u64) -> Result<bool, OutOfMemory> {
+        Ok(false)
+    }
+
+    fn transfer_bytes(&self, _: &Cell<Value>, _: u64, _: Option<u64>) -> Result<Option<Value>, OutOfMemory> {
+        Ok(None)
+    }
+
+    fn copy_bytes(&self, _: (Value, u64), _: (Value, u64), _: u64) -> bool {
+        false
+    }
+
+    fn read_bytes<const N: usize>(&self, _: Value, _: u64) -> Option<[u8; N]> {
+        None
+    }
+
+    fn write_bytes<const N: usize>(&self, _: Value, _: u64, _: [u8; N]) -> bool {
+        false
     }
 
     fn global(&self, atom: u32) -> u32 {

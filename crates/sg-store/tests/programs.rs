@@ -3,7 +3,7 @@
 use sg_bytecode::compile;
 use sg_store::HeapStore;
 use sg_vm::model::Model;
-use sg_vm::{Kind, Store, Vm, Word};
+use sg_vm::{Halt, Kind, Store, Vm, Word};
 use std::time::Instant;
 
 fn run<S: Store>(store: S, source: &str) -> String {
@@ -120,4 +120,19 @@ fn a_bigint_reads_back_as_it_was_made() {
     let text: Vec<u16> = "after them".encode_utf16().collect();
     let atom = store.intern(&text).expect("room");
     assert!(store.with_string(store.atom(atom), |units| units == text));
+}
+
+/// This store keeps no bytes of a buffer yet. The program stops: it is not told of an error it could catch.
+#[test]
+fn a_buffer_stops_the_program() {
+    for source in ["new ArrayBuffer();", "try { new ArrayBuffer(8, {maxByteLength: 9}); } catch (e) {} print('went on');", "class B extends ArrayBuffer {} new B(1);"] {
+        let mut vm = Vm::new(HeapStore::new(1 << 14, 0)).expect("an empty heap has room");
+        assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
+        vm.set_native_stack(1 << 20);
+        let main = compile(source, 1 << 20).unwrap_or_else(|e| panic!("{e:?}: {source}"));
+        let program = vm.load(&main).expect("good bytecode");
+        let end = vm.run(program).map(|_| ());
+        assert!(matches!(end, Err(Halt::Unsupported("an ArrayBuffer on a store without bytes"))), "{end:?}: {source}");
+        assert!(vm.output().is_empty(), "{source}");
+    }
 }
