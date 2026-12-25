@@ -5592,6 +5592,10 @@ mod tests {
         assert_ne!(after, before, "the installed set's tag moves with it");
         loader.rule_order.set(&site, keys.to_vec());
         assert_eq!(loader.rule_order.version(), after, "the same order again is no change");
+        // A frame of the page declares its own: they come last, the page's keep their order.
+        loader.insert_loaded(FontCacheKey::new(site.clone(), &face("Frame", "/f.ttf")), vec![]);
+        loader.rule_order.set(&site, vec![FontCacheKey::new(site.clone(), &face("Frame", "/f.ttf"))]);
+        assert_eq!(names(), vec!["Mid", "Zeta", "Alpha", "Frame"]);
     }
 
     #[test]

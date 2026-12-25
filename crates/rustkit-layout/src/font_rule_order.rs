@@ -13,11 +13,21 @@ type Places = Arc<HashMap<FontCacheKey, usize>>;
 pub struct FontRuleOrder(RwLock<(u64, HashMap<TopLevelSite, Places>)>);
 
 impl FontRuleOrder {
-    /// The faces `partition`'s document declares, in the order its sheets do.
+    /// The faces a document of `partition` declares, in the order its sheets do. They come after the
+    /// faces its other documents declared (a page and its frames share a partition), which keep
+    /// their own order.
     pub fn set(&self, partition: &TopLevelSite, keys: Vec<FontCacheKey>) {
-        let places: HashMap<FontCacheKey, usize> = keys.into_iter().enumerate().map(|(i, k)| (k, i)).collect();
+        // A key declared twice stands at its last place.
+        let declared: HashMap<FontCacheKey, usize> = keys.into_iter().enumerate().map(|(i, k)| (k, i)).collect();
         let mut order = self.0.write().unwrap();
-        if order.1.get(partition).map(|p| &**p) != Some(&places) {
+        let before = order.1.get(partition).cloned().unwrap_or_default();
+        let mut others: Vec<_> = before.iter().filter(|(k, _)| !declared.contains_key(*k)).collect();
+        others.sort_by_key(|(_, place)| **place);
+        let mut own: Vec<_> = declared.iter().collect();
+        own.sort_by_key(|(_, place)| **place);
+        let places: HashMap<FontCacheKey, usize> =
+            others.into_iter().chain(own).enumerate().map(|(i, (k, _))| (k.clone(), i)).collect();
+        if *before != places {
             order.0 += 1;
             order.1.insert(partition.clone(), Arc::new(places));
         }
