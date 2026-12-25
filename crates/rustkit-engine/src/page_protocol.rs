@@ -318,6 +318,7 @@ impl PageInput {
             }
             PageInput::TextKey { .. }
             | PageInput::KeyUp { .. }
+            | PageInput::DeadKey { .. }
             | PageInput::MouseLeave
             | PageInput::FormSubmit { .. }
             | PageInput::TakeNavigation { .. }
@@ -360,6 +361,8 @@ pub enum PageInput {
         shift: bool,
         alt: bool,
     },
+    /// A dead key with no text field to compose in, pressed or released (`up`); `mods` is (ctrl, shift, alt).
+    DeadKey { code: &'static str, up: bool, mods: (bool, bool, bool) },
     /// A primary-button press: the `clicks`-th of a multi-click (AppKit's
     /// `clickCount`), with Shift held or not.
     MouseDown { x: f32, y: f32, clicks: u32, shift: bool },
@@ -1124,6 +1127,7 @@ impl EndpointSide {
             PageInput::KeyUp { key_code, key, ctrl, shift, alt } => {
                 engine.handle_key_up(view, key_code, &key, ctrl, shift, alt);
             }
+            PageInput::DeadKey { code, up, mods } => engine.handle_dead_key(view, code, up, mods),
             PageInput::MouseDown { x, y, clicks, shift } => {
                 engine.mouse_down_with(view, x, y, clicks.max(1), shift);
             }

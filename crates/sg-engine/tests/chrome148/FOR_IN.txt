@@ -1,0 +1,291 @@
+==== sg-case 25cf1e4fe96edc0f
+0:string,1:string,b:string,a:string
+# ok
+==== sg-case 1db4adc886542e4e
+2,10,4294967294,b,-1,01,4294967295
+# ok
+==== sg-case d18f91ce70165955
+b=3,c=4,a=1
+# ok
+==== sg-case aa8d127cc93ec32d
+z
+# ok
+==== sg-case 34ea6967f989ab8e
+w,1,0
+# ok
+==== sg-case 2ac40246ff796f29
+0,2,x
+0,2,x,0,zz,yy
+# ok
+==== sg-case e9d5a1508430255f
+0,1,0,1,5,x
+# ok
+==== sg-case 1b789f7d437a3417
+undefined
+undefined
+# ok
+==== sg-case 47d76dcad5360a56
+0,1
+p
+end
+# ok
+==== sg-case 79fb7f7366e44200
+z1,z2,z3
+# ok
+==== sg-case 4099752f37561e9c
+44850 300
+# ok
+==== sg-case a915618af0f55fb2
+a
+c
+# ok
+==== sg-case 4430ef37e3c969af
+a
+a,x0
+# ok
+==== sg-case ffc6070243d24ed5
+a
+b
+# ok
+==== sg-case 0d7091eae81ed8eb
+a
+# ok
+==== sg-case 2071fec0c2e764e1
+a
+b
+c
+a
+# ok
+==== sg-case 79a376bb9e398ccd
+q
+# ok
+==== sg-case 91c54f9cfd1b8573
+b
+a
+b
+a
+# ok
+==== sg-case fb4799f8fa1ffad7
+0
+0,0
+# ok
+==== sg-case 39e8e1fd399b38a7
+a
+b
+z
+# ok
+==== sg-case b6a83f3b6b8e25ec
+b b
+# ok
+==== sg-case a387466124ab89c3
+a b
+c
+TypeError
+# ok
+==== sg-case bf1aafd847d13c0b
+a!,c!
+# ok
+==== sg-case ce2801654b56ddc5
+ReferenceError
+a
+outer
+# ok
+==== sg-case 7a8b177e71b95d9d
+ReferenceError
+ReferenceError
+# ok
+==== sg-case 1932701c2e7ee92c
+b
+p,q 2
+# ok
+==== sg-case a345e571734b9d3f
+target,lhs,body a
+# ok
+==== sg-case 6ae92b1094d1774a
+set a
+set b
+TypeError
+untouched
+# ok
+==== sg-case 79b0a14be4058413
+a
+TypeError
+# ok
+==== sg-case 2379c2edbfc9cc9a
+5
+init
+a
+# ok
+==== sg-case 62620c6534e84860
+b,b ,
+# ok
+==== sg-case f23ba3738fa1ee2e
+xpyp
+# ok
+==== sg-case c69c81ee3fc5f807
+fin
+a none
+# ok
+==== sg-case 2749e51a4a2e3241
+a a
+32
+# ok
+==== sg-case fd5884cb0f8cd683
+bc
+b
+# ok
+==== sg-case 2ce43e83e65723a8
+ab0,ab1
+3
+# ok
+==== sg-case 19c303f1970f8bae
+a! b!
+4
+# ok
+==== sg-case 387cb2211c195ceb
+a
+# ok
+==== sg-case 9106c2b80d930c9f
+h 1
+a
+# ok
+==== sg-case 0bc701a6566735ed
+a
+ b
+  c
+# ok
+==== sg-case 0e43ce3a1026e323
+q,p
+# ok
+==== sg-case 92e8f9d63fd384bf
+x,y
+# ok
+==== sg-case 0a9e64366e20d14c
+1,5
+# ok
+==== sg-case b860909b9706258d
+0=1,1=2
+# ok
+==== sg-case bb304400436f1644
+a,c
+# ok
+==== sg-case bbb6a43e5ba7682c
+a
+b
+# ok
+==== sg-case 617c4adad24b01ba
+2 a b
+# ok
+==== sg-case 0d7091eae81ed8eb
+a
+# ok
+==== sg-case 8ac06fb4ab0312e8
+a
+b
+c
+# ok
+==== sg-case 124c83a8a12dd366
+a
+# ok
+==== sg-case dc31ec523ac41c1d
+a
+b
+c
+# ok
+==== sg-case a803d7e938e6d7d7
+a
+b
+a
+b
+# ok
+==== sg-case d2f58dca63fe4b0e
+a
+b
+z
+# ok
+==== sg-case 7c4989c790a6d90f
+a
+b
+# ok
+==== sg-case 0f08c86ce66c5ded
+a
+# ok
+==== sg-case 4cf9dc8450502833
+a
+m
+# ok
+==== sg-case af3e28c47af98bc0
+0
+0
+1
+2
+# ok
+==== sg-case cc2553a3cc096b52
+0 string
+2 string
+x string
+# ok
+==== sg-case e564016c050a16c8
+1
+2
+b
+a
+0
+c
+# ok
+==== sg-case bec2f1d972ffbd2c
+1 2
+# ok
+==== sg-case b9f48457b28c382b
+a
+b
+z
+# ok
+==== sg-case 461add86a67820db
+a
+b
+x
+# ok
+==== sg-case 0fa8210d6361a6c2
+a
+b
+c
+# ok
+==== sg-case d65216febd7b9349
+a
+zz
+zz
+zz
+a
+# ok
+==== sg-case ba8a50e557fe5f0d
+0
+2
+q
+# ok
+==== sg-case 4be4cf06f4646b9c
+a,a,b,b,a,b
+# ok
+==== sg-case 9118b3b5a9b693f7
+g
+h
+h
+g
+# ok
+==== sg-case 66dd42557fa5adf7
+a
+b
+c
+a
+b
+c
+# ok
+==== sg-case 9926101c0b7f824f
+a
+b
+c
+# ok
+==== sg-case 9c0e70249ed2760c
+3
+a
+# ok

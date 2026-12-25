@@ -28,50 +28,52 @@ mod kept {
     pub const ERROR: usize = LIBRARY + 3;
     /// `Object.prototype.toString` as the realm made it, whatever the property holds later.
     pub const OBJECT_TO_STRING: usize = LIBRARY + 10;
-    /// The getter of every property that stands for a built-in that is not there yet.
-    pub const ABSENT: usize = LIBRARY + 11;
     /// The arrays `join` is at work on, outermost first.
-    pub const JOINING: usize = LIBRARY + 12;
+    pub const JOINING: usize = LIBRARY + 11;
 }
 
-/// Every global of the library, in the order the fork's global object has them (`Intl` where a build with it puts
-/// it). Each starts as a name that is not built yet: reading one stops the program as unsupported, since a program
-/// that asks whether `Map` exists must not be told that it does not. What is built then takes its place in the
-/// order. After these comes `print`.
+/// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
+/// yet: reading one stops the program as unsupported, since a program that asks whether `Map` exists must not be
+/// told that it does not. What is built then takes its place in the order; the four the realm made already are
+/// moved to theirs. After these comes `print`.
 const GLOBALS: &[&str] = &[
-    "Function", "Object", "Math", "JSON", "Array", "Proxy", "ArrayBuffer", "SharedArrayBuffer", "BigInt", "Boolean", "Date",
-    "DataView", "Map", "isFinite", "isNaN", "parseInt", "parseFloat", "Number", "eval", "Set", "String", "RegExp",
-    "TypedArray", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array",
-    "BigInt64Array", "BigUint64Array", "Float16Array", "Float32Array", "Float64Array", "Symbol", "Error", "RangeError",
-    "ReferenceError", "TypeError", "SyntaxError", "EvalError", "URIError", "AggregateError", "SuppressedError",
-    "DisposableStack", "AsyncDisposableStack", "Reflect", "Promise", "encodeURI", "encodeURIComponent", "decodeURI",
-    "decodeURIComponent", "WeakRef", "WeakMap", "WeakSet", "Iterator", "Atomics", "FinalizationRegistry", "escape",
-    "unescape", "Intl", "Temporal", "console",
+    "Object", "Function", "Array", "Number", "parseFloat", "parseInt", "Infinity", "NaN", "undefined", "Boolean", "String",
+    "Symbol", "Date", "Promise", "RegExp", "Error", "AggregateError", "EvalError", "RangeError", "ReferenceError",
+    "SyntaxError", "TypeError", "URIError", "globalThis", "JSON", "Math", "Intl", "ArrayBuffer", "Atomics", "Uint8Array",
+    "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "BigUint64Array", "BigInt64Array",
+    "Uint8ClampedArray", "Float32Array", "Float64Array", "DataView", "Map", "BigInt", "Set", "Iterator", "WeakMap", "WeakSet",
+    "Proxy", "Reflect", "FinalizationRegistry", "WeakRef", "decodeURI", "decodeURIComponent", "encodeURI",
+    "encodeURIComponent", "escape", "unescape", "eval", "isFinite", "isNaN", "console", "Temporal", "SuppressedError",
+    "DisposableStack", "AsyncDisposableStack", "Float16Array", "WebAssembly",
 ];
 
-/// What the prototypes of the primitives have in the language and not here yet, in the fork's order. Without these a
+/// What the prototypes of the primitives have in the language and not here yet, in V8's order. Without these a
 /// program that calls `(5).toFixed(2)` would be told there is no such function, or be handed `Object.prototype`'s
 /// `toString`.
 const ABSENT_ON_STRINGS: &[&str] = &[
-    "trimStart", "trimEnd", "charAt", "charCodeAt", "codePointAt", "toString", "concat", "repeat", "slice", "startsWith",
-    "endsWith", "includes", "indexOf", "isWellFormed", "lastIndexOf", "localeCompare", "match", "normalize", "padEnd",
-    "padStart", "trim", "toLowerCase", "toUpperCase", "toWellFormed", "toLocaleLowerCase", "toLocaleUpperCase", "substring",
-    "split", "valueOf", "matchAll", "replace", "replaceAll", "search", "at", "trimLeft", "trimRight", "substr", "anchor",
-    "big", "blink", "bold", "fixed", "fontcolor", "fontsize", "italics", "link", "small", "strike", "sub", "sup",
-    "constructor",
+    "constructor", "anchor", "at", "big", "blink", "bold", "charAt", "charCodeAt", "codePointAt", "concat", "endsWith",
+    "fontcolor", "fontsize", "fixed", "includes", "indexOf", "isWellFormed", "italics", "lastIndexOf", "link", "localeCompare",
+    "match", "matchAll", "normalize", "padEnd", "padStart", "repeat", "replace", "replaceAll", "search", "slice", "small",
+    "split", "strike", "sub", "substr", "substring", "sup", "startsWith", "toString", "toWellFormed", "trim", "trimStart",
+    "trimLeft", "trimEnd", "trimRight", "toLocaleLowerCase", "toLocaleUpperCase", "toLowerCase", "toUpperCase", "valueOf",
 ];
-const ABSENT_ON_NUMBERS: &[&str] = &["toExponential", "toFixed", "toLocaleString", "toPrecision", "toString", "valueOf", "constructor"];
-const ABSENT_ON_SYMBOLS: &[&str] = &["toString", "valueOf", "description", "constructor"];
-const ABSENT_ON_BIGINTS: &[&str] = &["toString", "toLocaleString", "valueOf", "constructor"];
+const ABSENT_ON_NUMBERS: &[&str] = &["constructor", "toExponential", "toFixed", "toPrecision", "toString", "valueOf", "toLocaleString"];
+const ABSENT_ON_SYMBOLS: &[&str] = &["constructor", "toString", "valueOf", "description"];
+const ABSENT_ON_BIGINTS: &[&str] = &["constructor", "toLocaleString", "toString", "valueOf"];
 
 /// Adds the library to `vm`'s realm. Call it once, before any program runs.
 pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     let cx = vm.scope();
-    let getter = cx.function("", 0, absent_read::<S>)?;
-    cx.keep(kept::ABSENT, getter);
     cx.keep(kept::JOINING, cx.array()?);
     let global = cx.at(intrinsic::GLOBAL);
-    absent(&cx, global, GLOBALS)?;
+    for name in GLOBALS {
+        let key = cx.key(name)?;
+        if cx.has_own(global, key)? {
+            cx.move_last(global, key)?;
+        } else {
+            absent(&cx, global, &[name])?;
+        }
+    }
     function::install(&cx)?;
     object::install(&cx)?;
     error::install(&cx)?;
@@ -82,10 +84,8 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     absent(&cx, cx.at(intrinsic::NUMBER_PROTO), ABSENT_ON_NUMBERS)?;
     absent(&cx, cx.at(intrinsic::SYMBOL_PROTO), ABSENT_ON_SYMBOLS)?;
     absent(&cx, cx.at(intrinsic::BIGINT_PROTO), ABSENT_ON_BIGINTS)?;
-    // The realm made `print` before any of these; the fork's shell adds it after them.
-    let print = cx.get(global, names::PRINT)?;
-    cx.delete(global, names::PRINT)?;
-    cx.define(global, names::PRINT, print, Attrs::DATA)
+    // The realm made `print` before any of these; a shell adds it after them.
+    cx.move_last(global, names::PRINT)
 }
 
 /// Marks each of `names` on `object` as a standard property that is not built yet. Reading it stops the program as
@@ -93,7 +93,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
 /// assigning to the real one would, where that can be known.
 fn absent<S: Store>(cx: &Scope<'_, S>, object: Local, names: &[&str]) -> Result<(), Halt> {
     let scope = cx.child();
-    let getter = scope.at(kept::ABSENT);
+    let getter = scope.at(intrinsic::NOT_BUILT);
     for name in names {
         let each = scope.child();
         let setter = each.closure("", 1, absent_write::<S>, false, 2)?;
@@ -104,14 +104,10 @@ fn absent<S: Store>(cx: &Scope<'_, S>, object: Local, names: &[&str]) -> Result<
     Ok(())
 }
 
-fn absent_read<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
-    Err(Halt::Unsupported("a built-in that is not there yet"))
-}
-
 /// Whether `object`'s own property `key` stands for a built-in that is not there yet.
 fn is_absent<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<bool, Halt> {
     let scope = cx.child();
-    Ok(matches!(scope.own(object, key)?, Some((attrs, getter, _)) if attrs.accessor() && scope.same(getter, scope.at(kept::ABSENT))))
+    Ok(matches!(scope.own(object, key)?, Some((attrs, getter, _)) if attrs.accessor() && scope.same(getter, scope.at(intrinsic::NOT_BUILT))))
 }
 
 /// The real property is a writable, configurable data property that is not enumerable. Assigning to it on the object
@@ -153,7 +149,7 @@ fn lacking<S: Store>(name: &str) -> Member<'_, S> {
     (name, None)
 }
 
-/// Gives `object` each of `members`, in that order: the order is the fork's, and a program can list an object's names.
+/// Gives `object` each of `members`, in that order: the order is V8's, and a program can list an object's names.
 fn members<S: Store>(cx: &Scope<'_, S>, object: Local, members: &[Member<'_, S>]) -> Result<(), Halt> {
     for (name, member) in members {
         match member {
@@ -164,25 +160,13 @@ fn members<S: Store>(cx: &Scope<'_, S>, object: Local, members: &[Member<'_, S>]
     Ok(())
 }
 
-/// Moves a function's `length` and `name`, which it was made with, behind whatever `between` adds: where the fork's
-/// built-in functions that have other properties keep them.
-fn names_last<S: Store>(cx: &Scope<'_, S>, function: Local, between: impl FnOnce() -> Result<(), Halt>) -> Result<(), Halt> {
-    let scope = cx.child();
-    let (length, name) = (scope.get(function, names::LENGTH)?, scope.get(function, names::NAME)?);
-    scope.delete(function, names::LENGTH)?;
-    scope.delete(function, names::NAME)?;
-    between()?;
-    scope.define(function, names::LENGTH, length, Attrs::CONFIGURABLE)?;
-    scope.define(function, names::NAME, name, Attrs::CONFIGURABLE)
-}
-
 /// Makes `value` the global `name`, as a built-in global is: writable and configurable, not enumerable.
 fn global<S: Store>(cx: &Scope<'_, S>, name: &str, value: Local) -> Result<(), Halt> {
     cx.define(cx.at(intrinsic::GLOBAL), cx.key(name)?, value, Attrs::HIDDEN)
 }
 
-/// A constructor named `name`, as the global of that name: its `statics`, then `length`, `name` and a `prototype`
-/// that is `proto`. The caller gives `proto` its `constructor` ([`link`]) when the prototype's other names are in.
+/// A constructor named `name`, as the global of that name: `length` and `name`, a `prototype` that is `proto`, and
+/// then its `statics`. The caller gives `proto` its `constructor` ([`link`]) before the prototype's other names.
 fn constructor<'s, S: Store>(
     cx: &'s Scope<'_, S>,
     name: &str,
@@ -192,15 +176,13 @@ fn constructor<'s, S: Store>(
     statics: &[Member<'_, S>],
 ) -> Out<'s> {
     let f = cx.constructor(name, length, function)?;
-    if !statics.is_empty() {
-        names_last(cx, f, || members(cx, f, statics))?;
-    }
     cx.define(f, names::PROTOTYPE, proto, Attrs::NONE)?;
+    members(cx, f, statics)?;
     global(cx, name, f)?;
     Ok(f)
 }
 
-/// `proto.constructor`, which the fork's prototypes have after their methods.
+/// `proto.constructor`, which V8's prototypes have before their methods.
 fn link<S: Store>(cx: &Scope<'_, S>, proto: Local, constructor: Local) -> Result<(), Halt> {
     cx.define(proto, names::CONSTRUCTOR, constructor, Attrs::HIDDEN)
 }

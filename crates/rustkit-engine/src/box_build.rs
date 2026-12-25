@@ -2011,6 +2011,7 @@ impl layout_ctx::LayoutCtx {
             pseudo_style.visibility = parent.visibility;
             pseudo_style.pointer_events = parent.pointer_events;
             pseudo_style.cursor = parent.cursor;
+            pseudo_style.quotes = parent.quotes.clone();
         }
 
         // Sort by cascade layer, then specificity (a, b, c); the sort is
@@ -2169,7 +2170,10 @@ impl Engine {
     /// The box half of `create_pseudo_element`, from the cascaded style.
     pub(crate) fn pseudo_element_box(pseudo_style: ComputedStyle) -> Option<LayoutBox> {
         // Only create pseudo-element if content property is set
-        let content = pseudo_style.content.as_ref()?;
+        let mut content = pseudo_style.content.clone()?;
+        if let Some(pieces) = &pseudo_style.content_counters {
+            content = lists::unnumbered(&pieces.1, &pseudo_style.quotes);
+        }
         // `display: none` generates no box (CSS Display 3 §2.5). It used to
         // fall to the Block arm below, and an abspos one painted (reddit's
         // interstitial disc over its logo).
@@ -2194,7 +2198,8 @@ impl Engine {
         if !content.is_empty() {
             let mut text_style = pseudo_style.clone();
             text_style.content = None;
-            let text_box = LayoutBox::new(BoxType::Text(content.clone()), text_style);
+            text_style.content_counters = None;
+            let text_box = LayoutBox::new(BoxType::Text(content), text_style);
             pseudo_box.children.push(text_box);
         }
 

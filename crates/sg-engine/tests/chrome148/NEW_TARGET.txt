@@ -1,0 +1,44 @@
+==== sg-case 537c7e5ca94372ce
+true undefined function F true
+# ok
+==== sg-case 15351a8769c5d87d
+undefined undefined undefined object
+# ok
+==== sg-case 81c5381678e11685
+undefined true undefined
+# ok
+==== sg-case 04ded8b2c361ee03
+undefined true
+# ok
+==== sg-case b4f3f91d55d47e02
+true true undefined undefined
+# ok
+==== sg-case 4aea8c4467a3815d
+true,2,1,2,object false,1,1,,object
+# ok
+==== sg-case 8a327bef2292d61e
+true false true true
+true
+# ok
+==== sg-case d14b1768cbd7d877
+true true true
+# ok
+==== sg-case f80c0fd331cf1195
+true 2 1 2 true
+# ok
+==== sg-case 3ea0d312b8f54ed9
+undefined false true
+# ok
+==== sg-case f306780e3f4d24b0
+undefined undefined undefined false
+TypeError
+# ok
+==== sg-case f4ff5e4207f4fe32
+5,true 5,false
+# ok
+==== sg-case 28297e9e277bd62f
+true,true false,true
+# ok
+==== sg-case 1912fe5ccf8fdc63
+3 true
+# ok

@@ -1,0 +1,80 @@
+==== sg-case 6800e6aaee2d54e4
+-Infinity Infinity 0 3 3 13 Infinity Infinity 1.414213562373095e+200 2 3 -3 NaN NaN Infinity Infinity -Infinity -Infinity 1.4142135623730951 NaN 5e-324 1e+308 Infinity -8 1 NaN NaN Infinity -Infinity -Infinity -5 0 0 32 31
+# ok
+==== sg-case 9fabb76e412ea428
+NaN NaN Infinity 0.7853981633974483 8 6 abcdefghijklm
+# ok
+==== sg-case 7c5111e4d8acbf65
+12 0 NaN NaN 0 5 NaN NaN 1 31 NaN 2 4 7
+# ok
+==== sg-case 51e6083f2e427f53
+RangeError
+5
+TypeError
+# ok
+==== sg-case 802f5b66e545a751
+abs acos acosh asin asinh atan atanh atan2 ceil cbrt expm1 clz32 cos cosh exp floor fround hypot imul log log1p log2 log10 max min pow random round sign sin sinh sqrt tan tanh trunc E LN10 LN2 LOG10E LOG2E PI SQRT1_2 SQRT2 f16round sumPrecise
+[object Math] [object Math] object true true 0
+# ok
+==== sg-case df838ba78bccb19f
+E 2.718281828459045 false false false
+LN10 2.302585092994046 false false false
+LN2 0.6931471805599453 false false false
+LOG10E 0.4342944819032518 false false false
+LOG2E 1.4426950408889634 false false false
+PI 3.141592653589793 false false false
+SQRT1_2 0.7071067811865476 false false false
+SQRT2 1.4142135623730951 false false false
+3.141592653589793 false
+# ok
+==== sg-case 422ab1083eeec5cb
+abs1wcundefinedtrue acos1wcundefinedtrue acosh1wcundefinedtrue asin1wcundefinedtrue asinh1wcundefinedtrue atan1wcundefinedtrue atanh1wcundefinedtrue atan22wcundefinedtrue cbrt1wcundefinedtrue ceil1wcundefinedtrue clz321wcundefinedtrue cos1wcundefinedtrue cosh1wcundefinedtrue exp1wcundefinedtrue expm11wcundefinedtrue floor1wcundefinedtrue fround1wcundefinedtrue hypot2wcundefinedtrue imul2wcundefinedtrue log1wcundefinedtrue log1p1wcundefinedtrue log101wcundefinedtrue log21wcundefinedtrue max2wcundefinedtrue min2wcundefinedtrue pow2wcundefinedtrue round1wcundefinedtrue sign1wcundefinedtrue sin1wcundefinedtrue sinh1wcundefinedtrue sqrt1wcundefinedtrue tan1wcundefinedtrue tanh1wcundefinedtrue trunc1wcundefinedtrue
+# ok
+==== sg-case 39032370f78ca594
+true false true true
+TypeError
+TypeError
+TypeError
+3 4 6
+# ok
+==== sg-case 14354a20a4d10981
+mine
+1 true undefined -1
+# ok
+==== sg-case ad8627922214c391
+false false false false false false false false true true true true true true true true
+# ok
+==== sg-case 76bc448aea18a365
+object false true false true 1 2 truthy true false [object Boolean] true true true
+# ok
+==== sg-case 403fcc70b2ad0a48
+true false true true true object true false 0
+# ok
+==== sg-case 793bbb22ecf8ca5e
+length name prototype | constructor toString valueOf 1 Boolean function true true [object Boolean] false false true
+# ok
+==== sg-case ce990bddc992c06a
+false false false
+true false true 0 0 toString
+true false true
+# ok
+==== sg-case 5f9838910c7e5ba0
+TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError true false
+# ok
+==== sg-case b64e2be617d2ee58
+TypeError
+false true boolean
+1 true true x,valueOf
+# ok
+==== sg-case 5fef2711f741477e
+yes no object boolean
+# ok
+==== sg-case c7c51181123ffa65
+0 -0 1 -1 1.5 0.0999755859375 1.0009765625 1 1.0009765625 1.001953125 65504 65504 Infinity Infinity -Infinity 0 5.960464477539063e-8 0 5.960464477539063e-8 1.1920928955078125e-7 0.00006103515625 0.00006097555160522461 Infinity 0 Infinity -Infinity NaN 3.140625 -1.099609375 1337 1 f16round NaN 1.5
+# ok
+==== sg-case c7c421530621696f
+number true true 0 0 random
+# ok
+==== sg-case 4d7c2f91b342a434
+true true true true 666 435 1024
+# ok
