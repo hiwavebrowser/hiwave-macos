@@ -823,6 +823,7 @@ impl<S: Store> Vm<S> {
                     store.set_slot(get!(a), 0, get!(env));
                 }
             }
+            Op::NotBuilt {} => return Err(Halt::Unsupported(at.f.not_built.unwrap_or("a function that is not built"))),
             Op::CheckObject { a } => {
                 let v = get!(a);
                 if v.is_nullish() {
@@ -1267,7 +1268,7 @@ impl<S: Store> Vm<S> {
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
-                    | Op::IteratorClose { .. } => ok!(self.object_op(op, r, &at)),
+                    | Op::IteratorClose { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
                 }
                 continue 'run;
