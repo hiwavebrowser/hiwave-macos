@@ -7,6 +7,7 @@ use crate::host::{Side, Zone};
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, FUEL, RESERVE};
 use crate::runtime::Descriptor;
 use crate::store::{Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
+use sg_bigint::{BigInt, Error, Meter, Ref};
 use std::cell::Cell;
 use std::marker::PhantomData;
 
@@ -275,6 +276,31 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().class(self.peek(object))
     }
 
+    // ---- bigints ----
+
+    /// A result of `sg_bigint` as a value, or as the error it is in Chrome. `Error::NotAnInteger` is the caller's to
+    /// word.
+    pub fn bigint(&self, result: Result<BigInt, Error>) -> R<Local<'_>> {
+        let v = self.vm.new_bigint(result)?;
+        self.root(v)
+    }
+
+    /// Runs `f` on a BigInt with the meter its work is charged to. `f` must allocate nothing in the store. Panics if it is
+    /// not a BigInt.
+    pub fn with_bigint<T>(&self, bigint: Local, f: impl FnOnce(Ref, &mut Meter) -> T) -> T {
+        self.vm.with_bigint(self.peek(bigint), f)
+    }
+
+    /// What to return for an error of `sg_bigint`, as in [`Scope::bigint`].
+    pub fn bigint_error(&self, error: Error) -> Halt {
+        self.vm.bigint_error(error)
+    }
+
+    /// `StringToBigInt`: `None` for a text that is no BigInt.
+    pub fn parse_bigint(&self, string: Local) -> R<Option<BigInt>> {
+        self.vm.parse_bigint(self.peek(string))
+    }
+
     // ---- keys ----
 
     /// The key for a name, interning it.
@@ -467,14 +493,14 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.define_own(self.cell(object)?, key, &desc)
     }
 
-    /// `SameValue`.
-    pub fn same_value(&self, a: Local, b: Local) -> bool {
+    /// `SameValue`. It can stop, because two BigInts may be long.
+    pub fn same_value(&self, a: Local, b: Local) -> R<bool> {
         self.vm.same_value(self.peek(a), self.peek(b))
     }
 
-    /// `IsStrictlyEqual`.
-    pub fn strict_equal(&self, a: Local, b: Local) -> bool {
-        self.vm.strict_equal(self.peek(a), self.peek(b)).unwrap_or(false)
+    /// `IsStrictlyEqual`. It can stop, as [`Scope::same_value`] can.
+    pub fn strict_equal(&self, a: Local, b: Local) -> R<bool> {
+        self.vm.strict_equal(self.peek(a), self.peek(b))
     }
 
     /// `CreateDataProperty`: `false` when the object refuses.
@@ -515,11 +541,14 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().table_len(self.peek(table))
     }
 
-    /// Every key on its way to a table comes through here. No store compares bigints by value yet, so one stops the
-    /// program.
+    /// Every key on its way to a table comes through here, to be charged for: a BigInt is a key by its value, which may
+    /// be long.
     fn table_key<'k>(&self, key: Local<'k>) -> R<Local<'k>> {
         match self.kind(key) {
-            Kind::BigInt => Err(Halt::Unsupported("a bigint as the key of a map or set")),
+            Kind::BigInt => {
+                self.charge(self.with_bigint(key, |x, _| x.units()))?;
+                Ok(key)
+            }
             _ => Ok(key),
         }
     }
@@ -776,6 +805,12 @@ impl<'v, S: Store> Scope<'v, S> {
             Some(d) => Ok(d),
             None => self.vm.to_number(self.cell(value)?),
         }
+    }
+
+    /// `ToNumeric`: a number, or a BigInt as it is.
+    pub fn to_numeric(&self, value: Local) -> R<Local<'_>> {
+        let v = self.vm.numeric(self.peek(value))?;
+        self.root(v)
     }
 
     /// `ToIntegerOrInfinity`.

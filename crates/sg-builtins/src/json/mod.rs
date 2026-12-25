@@ -1,13 +1,13 @@
 //! `JSON`.
 //!
 //! Neither direction recurses: a text or a value nested a million deep takes memory, not stack. What is open at a
-//! moment is kept in an array on the heap, so the registers in use do not grow with the depth either.
+//! moment is kept by [`Open`]: the outer levels in registers while there are enough, the rest in an array on the heap.
 //!
 //! `parse.rs` has one way through and some shortcuts on it (`read`'s `FAST`). `stringify.rs` first tries the pass in
 //! `plain.rs`, which only reads, and starts again with its general way when that meets anything a program could
 //! notice. `tests.rs` holds the short ways against the long ones.
 use crate::{absent, built, element, global, members, Out};
-use sg_vm::{intrinsic, names, Attrs, ErrorKind, Halt, Key, Local, Scope, Store};
+use sg_vm::{intrinsic, names, Attrs, ErrorKind, Halt, Key, Local, Scope, Store, Word, MAX_STRING_LENGTH as MAX_LENGTH};
 use std::rc::Rc;
 
 mod parse;
@@ -23,8 +23,6 @@ use stringify::{is_raw_json, stringify};
 /// of this size and depend on its stack; past them the answer is a `RangeError` there as here.
 const REVIVE_DEPTH: usize = 3000;
 const STRINGIFY_DEPTH: usize = 5000;
-/// The longest string there can be in V8.
-const MAX_LENGTH: usize = (1 << 29) - 24;
 /// Code units passed over between two looks at the budget, and how many of them take one unit of it.
 const CHUNK: usize = 4096;
 const UNITS_PER_CHARGE: usize = 16;
@@ -45,6 +43,74 @@ const RAW_JSON: &str = "rawJSON";
 /// A register to be assigned to. What it holds first does not matter.
 fn register<'s, S: Store>(cx: &'s Scope<'_, S>) -> Out<'s> {
     cx.proto(cx.at(intrinsic::OBJECT_PROTO))
+}
+
+/// How many open containers have a register each. More than the pages we know nest, and few enough to be nothing to
+/// the collector, which goes through all registers in use.
+const NEAR: usize = 128;
+/// The registers that must be free for a container to be given one. Native code is promised far fewer than `NEAR`, and
+/// may be called where recursion has all but filled the stack; so many are left for the calls made from here.
+const ROOM: usize = 320;
+
+/// The containers under way round the innermost, by depth. The registers are made when a depth is first come to, so
+/// a flat value costs none.
+struct Open<'s> {
+    near: Vec<Local<'s>>,
+    limit: usize,
+    /// An array of the others. Once it is there no more registers are made.
+    far: Option<Local<'s>>,
+}
+
+impl<'s> Open<'s> {
+    fn new(limit: usize) -> Self {
+        Open { near: Vec::new(), limit, far: None }
+    }
+
+    /// Keeps `container`, a register, at `depth`: at most one deeper than was ever kept. No scope inside `cx` may be
+    /// open.
+    fn put<S: Store>(&mut self, cx: &'s Scope<'_, S>, depth: usize, container: Local) -> Result<(), Halt> {
+        if let Some(there) = self.near.get(depth) {
+            cx.assign(*there, container);
+            return Ok(());
+        }
+        let store = cx.store();
+        if self.far.is_none() && depth < self.limit && store.registers().len() - store.top() > ROOM {
+            let there = register(cx)?;
+            cx.assign(there, container);
+            self.near.push(there);
+            return Ok(());
+        }
+        let far = match self.far {
+            Some(far) => far,
+            None => *self.far.insert(cx.array()?),
+        };
+        cx.child().define(far, self.place(depth), container, Attrs::DATA)
+    }
+
+    /// Makes the register `to` hold the container at `depth`.
+    fn take<S: Store>(&self, cx: &Scope<'_, S>, depth: usize, to: Local) -> Result<(), Halt> {
+        if let Some(there) = self.near.get(depth) {
+            cx.assign(to, *there);
+            return Ok(());
+        }
+        let far = self.far.ok_or(Halt::Unsupported("a container that was not kept"))?;
+        let each = cx.child();
+        cx.assign(to, each.get(far, self.place(depth))?);
+        Ok(())
+    }
+
+    /// The container at `depth`, to compare it.
+    fn peek<S: Store>(&self, cx: &Scope<'_, S>, depth: usize) -> S::V {
+        if let Some(there) = self.near.get(depth) {
+            return cx.peek(*there);
+        }
+        let own = self.far.and_then(|far| cx.store().own(cx.peek(far), self.place(depth)));
+        own.map_or(S::V::undefined(), |own| own.value)
+    }
+
+    fn place(&self, depth: usize) -> Key {
+        Key::Index((depth - self.near.len()) as u32)
+    }
 }
 
 fn push(out: &mut Vec<u16>, text: &str) {

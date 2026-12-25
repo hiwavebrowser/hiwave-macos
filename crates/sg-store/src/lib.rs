@@ -2,8 +2,9 @@
 //! stand-in the two are compared with.
 //!
 //! Every object is an `sg_object` object with [`FIXED`] slots of the store's own after its properties (the
-//! prototype and what a function or an array carries), then its internal slots. Strings are data objects and
-//! environments are plain slot objects, as are symbols (a description and a number). Each method opens the outermost scope and closes it before it returns.
+//! prototype and what a function or an array carries), then its internal slots. Strings and BigInts are data
+//! objects and environments are plain slot objects, as are symbols (a description and a number). Each method opens
+//! the outermost scope and closes it before it returns.
 //!
 //! Not built yet: the tables of maps and sets and the bytes of buffers, so a program that makes one stops; the prototype is a slot and not
 //! part of the shape, the shape table is never swept, and atoms and symbols are kept for good.
@@ -13,7 +14,7 @@ mod value;
 
 pub use value::Value;
 
-use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, STRING, SYMBOL};
+use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, BIGINT, STRING, SYMBOL};
 use sg_object::{object, Attributes, PropertyKey, Root, ShapeTable};
 use sg_value::Value as Raw;
 use sg_vm::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Store, Word};
@@ -24,6 +25,8 @@ use std::rc::Rc;
 const ENV_KIND: u16 = object::FIRST_FREE_KIND;
 const STRING_KIND: u16 = STRING | 1;
 const SYMBOL_KIND: u16 = SYMBOL | 1;
+/// Word 0 is twice the number of limbs, plus 1 for a negative value; the limbs follow.
+const BIGINT_KIND: u16 = BIGINT | 1;
 
 // A symbol's slots.
 const DESCRIPTION: u32 = 0;
@@ -328,6 +331,35 @@ impl Store for HeapStore {
             units.push((word(1 + (i / 4) as u32) >> (16 * (i % 4))) as u16);
         }
         f(&units)
+    }
+
+    fn new_bigint(&self, negative: bool, limbs: &[u64]) -> Result<Value, OutOfMemory> {
+        debug_assert!(limbs.last() != Some(&0) && !(negative && limbs.is_empty()), "not in the one form a bigint has");
+        let words = u32::try_from(limbs.len()).ok().and_then(|n| n.checked_add(1)).ok_or(OutOfMemory)?;
+        let scope = self.heap.scope();
+        let bigint = scope.alloc_data(BIGINT_KIND, words).map_err(oom)?;
+        scope.set_data(bigint, 0, (limbs.len() as u64) << 1 | u64::from(negative));
+        for (i, &limb) in (1..).zip(limbs) {
+            scope.set_data(bigint, i, limb);
+        }
+        Ok(Value(scope.get(bigint)))
+    }
+
+    /// `f` gets a copy of the limbs, as with a string's units.
+    fn with_bigint<R>(&self, bigint: Value, f: impl FnOnce(bool, &[u64]) -> R) -> R {
+        assert_eq!(self.heap.kind_of(bigint.0), Some(BIGINT_KIND), "not a bigint");
+        let word = |i| self.heap.read_data(bigint.0, i).expect("a word of the bigint");
+        let head = word(0);
+        let limbs: Vec<u64> = (1..=(head >> 1) as u32).map(word).collect();
+        f(head & 1 == 1, &limbs)
+    }
+
+    fn keep_bigint(&self, negative: bool, limbs: &[u64]) -> Result<u32, OutOfMemory> {
+        let bigint = self.new_bigint(negative, limbs)?;
+        let mut atoms = self.roots.atoms.borrow_mut();
+        let atom = u32::try_from(atoms.len()).map_err(|_| OutOfMemory)?;
+        atoms.push(bigint.0);
+        Ok(atom)
     }
 
     fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
