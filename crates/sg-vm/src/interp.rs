@@ -7,6 +7,7 @@
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
 use crate::convert::{string_to_number, to_int32, with_number_text};
 use crate::host::{Around, Host};
+use crate::jobs::{no_resume, Promises, Resume};
 use crate::numeric::{Operands, Operator};
 use crate::scope::{Args, Local, Scope};
 use crate::store::{names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
@@ -58,6 +59,9 @@ pub mod intrinsic {
     pub const ARRAY_VALUES: usize = 21;
     /// For the built-in library: its own objects that are not reachable from a global.
     pub const LIBRARY: usize = 22;
+    /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
+    pub const FIRST_JOB: usize = 94;
+    pub const LAST_JOB: usize = 95;
     /// Where the first frame starts.
     pub const FLOOR: usize = 96;
 }
@@ -201,6 +205,9 @@ pub struct Vm<S: Store> {
     /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
     pub(crate) has_instance: Cell<u32>,
     pub(crate) around: Around,
+    pub(crate) promises: Cell<Promises<S>>,
+    pub(crate) resume: Cell<Resume<S>>,
+    pub(crate) running_jobs: Cell<bool>,
 }
 
 impl<S: Store> Vm<S> {
@@ -224,6 +231,9 @@ impl<S: Store> Vm<S> {
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
             around: Around::default(),
+            promises: Cell::new(Promises::missing()),
+            resume: Cell::new(no_resume),
+            running_jobs: Cell::new(false),
         };
         vm.realm().map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -378,12 +388,18 @@ impl<S: Store> Vm<S> {
         registers[base].set(S::V::undefined());
         registers[base + 1].set(registers[intrinsic::GLOBAL].get());
         self.store.set_top(base + 2);
-        if self.stack.get() == 0 {
-            self.stack.set(stack_address());
-        }
+        self.mark_stack();
         let result = self.execute(self.loaded(main), None, base, 0, false);
         self.store.set_top(base);
         result
+    }
+
+    /// Remembers where the native stack was when the host first came in.
+    #[inline(always)]
+    pub(crate) fn mark_stack(&self) {
+        if self.stack.get() == 0 {
+            self.stack.set(stack_address());
+        }
     }
 
     /// As `run`, counting every instruction from now on.

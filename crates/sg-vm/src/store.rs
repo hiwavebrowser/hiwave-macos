@@ -272,6 +272,10 @@ classes! {
     IteratorHelper,
     /// What `Iterator.from` puts around an iterator from elsewhere: slot 0 is that, and 1 its `next`.
     WrappedIterator,
+    /// Slot 0 is its bytes, see `Store::new_bytes`.
+    ArrayBuffer,
+    /// Three slots, which `promise/state.rs` in sg-builtins describes.
+    Promise,
     /// These four are described in `weak.rs` of sg-builtins. One slot each: a map with the entries, a set with them, the
     /// target, and a set.
     WeakMap,
@@ -345,6 +349,7 @@ names! {
     INDEX = "index",
     INPUT = "input",
     JOIN = "join",
+    THEN = "then",
 }
 
 /// Where a walk through a table goes on: at the first entry whose number is not below `number`. An entry's number says
@@ -363,6 +368,16 @@ pub enum Put {
     Done,
     /// The table takes no further key ([`Room`]). It is as it was.
     Full,
+}
+
+/// What a store says of bytes ([`Store::new_bytes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BytesInfo {
+    pub length: u64,
+    /// The longest they can be made, if they were made to change their length.
+    pub maximum: Option<u64>,
+    /// They were given to others: the length is 0 for good, and so is a maximum.
+    pub detached: bool,
 }
 
 /// How large a table is. A deleted entry keeps its place until the table is made anew, and a table at its largest
@@ -424,6 +439,9 @@ pub trait Store {
     /// Whether this store keeps the tables of maps and sets. In one that does not, making a [`Class::Map`] or
     /// [`Class::Set`] stops the program, so its `table_` methods are never called.
     const TABLES: bool;
+    /// Whether it keeps the bytes of buffers. In one that does not, making a [`Class::ArrayBuffer`] stops the program,
+    /// so its `_bytes` methods are never called.
+    const BYTES: bool;
 
     /// The register stack. The collector reads and rewrites the part below `top`, so all of that must be valid.
     fn registers(&self) -> &[Cell<Self::V>];
@@ -512,6 +530,27 @@ pub trait Store {
     fn length_writable(&self, array: Self::V) -> bool;
     fn freeze_length(&self, array: Self::V);
 
+    /// Lends the row an object keeps its elements in, so that many can be read with no property lookup for each. A value
+    /// in `row[i]` is that of the object's own property `i`, a data property that is writable, enumerable and
+    /// configurable.
+    ///
+    /// A hole in the row means: look it up the general way. It says nothing about whether the property exists. The
+    /// object may keep it elsewhere (an accessor, an element that is not writable, enumerable and configurable, one far
+    /// past the others), or a prototype may have it. The same goes for an index past the end of the row, whatever
+    /// `length` says.
+    ///
+    /// `None` when the object answers for its index properties itself: a string wrapper, an arguments object that shares
+    /// its parameters, a typed array, a proxy. A store may always answer `None`, as this body does.
+    ///
+    /// What a caller keeps to:
+    ///
+    /// - `f` neither allocates in the store, nor changes anything in it, nor runs the program's code. The row is gone
+    ///   when `f` returns.
+    /// - After any code of the program has run (a callback, a getter), the row is asked for again.
+    fn with_elements<R>(&self, _object: Self::V, _f: impl FnOnce(&[Self::V]) -> R) -> Option<R> {
+        None
+    }
+
     // The table of a [`Class::Map`] or [`Class::Set`]: entries of a key and a value, in the order they were added.
     // Two keys are the same when they are the same value, but for this: numbers are compared as numbers, whatever
     // form they have, with 0 the same as -0 and NaN the same as itself; strings by their units; bigints by value.
@@ -529,6 +568,27 @@ pub trait Store {
     fn table_clear(&self, table: Self::V);
     /// The next entry from the cursor on, as its key and value, and the cursor for the one after it.
     fn table_next(&self, table: Self::V, from: Cursor) -> Option<(Self::V, Self::V, Cursor)>;
+
+    // Bytes: what is behind an `ArrayBuffer`. They are a value of their own, which points into the heap and lives in
+    // a slot or register like any other, but is no object of the program and takes no other method than these.
+    /// `length` zero bytes, whose length can be changed later if there is a `maximum`. That takes no
+    /// memory, but there is a limit to what all of them come to. `OutOfMemory` is an answer here, not the end of the
+    /// program: the store refuses what is too long for it.
+    fn new_bytes(&self, length: u64, maximum: Option<u64>) -> Result<Self::V, OutOfMemory>;
+    fn bytes_info(&self, bytes: Self::V) -> BytesInfo;
+    /// Changes the length; new bytes are zero, also where there were others before. `Ok(false)`, and nothing changes,
+    /// without a maximum, above it, and when they are detached.
+    fn set_bytes_length(&self, bytes: &Cell<Self::V>, length: u64) -> Result<bool, OutOfMemory>;
+    /// Moves the bytes to new ones of this length, which end early or go on with zeros, and detaches the old. `Ok(None)`
+    /// if they were detached already. After `OutOfMemory` they are as they were.
+    fn transfer_bytes(&self, bytes: &Cell<Self::V>, length: u64, maximum: Option<u64>) -> Result<Option<Self::V>, OutOfMemory>;
+    /// Copies `count` bytes from one place to another, which may overlap. `false`, and nothing is copied, if either
+    /// ends before that.
+    fn copy_bytes(&self, from: (Self::V, u64), to: (Self::V, u64), count: u64) -> bool;
+    /// The `N` bytes from `at`, or `None` if they end before that.
+    fn read_bytes<const N: usize>(&self, bytes: Self::V, at: u64) -> Option<[u8; N]>;
+    /// Stores `value` from `at` on; `false`, and nothing is stored, if they end before that.
+    fn write_bytes<const N: usize>(&self, bytes: Self::V, at: u64, value: [u8; N]) -> bool;
 
     /// The number of the global named by this interned string; its value is the hole until something defines it.
     fn global(&self, atom: u32) -> u32;

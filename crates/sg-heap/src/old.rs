@@ -3,6 +3,7 @@
 //! A page is always a row of objects and free chunks with no gap, so a sweep can walk it. A free chunk is one
 //! word, `FREE` with its length in the slot-count bits, and then unused words.
 
+use crate::bytes::Blocks;
 use crate::space::{self, Space};
 use crate::{header_slots, OutOfMemory, HEADER_WORDS, LARGE_BYTES, MARKED, PAGE_BYTES, POISON};
 use std::collections::BTreeMap;
@@ -29,7 +30,8 @@ pub(crate) struct OldSpace {
     large: BTreeMap<u64, Space>,
     /// Free chunks as (address, words), by size class.
     free: [Vec<(u64, usize)>; class(PAGE_WORDS) + 1],
-    /// Bytes of objects, dead ones included until they are swept.
+    pub(crate) blocks: Blocks,
+    /// Bytes of objects and their blocks, dead ones included until they are swept.
     used: usize,
     mapped: usize,
 }
@@ -41,6 +43,12 @@ impl OldSpace {
 
     pub(crate) fn mapped_bytes(&self) -> usize {
         self.mapped
+    }
+
+    /// Counts a block that was added, or, below 0, one that was removed.
+    pub(crate) fn count_block(&mut self, bytes: isize) {
+        self.used = self.used.checked_add_signed(bytes).expect("a block that was counted");
+        self.mapped = self.mapped.checked_add_signed(bytes).expect("a block that was counted");
     }
 
     /// Room for an object of `words` words. The caller writes its header before anything walks the page.
@@ -107,6 +115,8 @@ impl OldSpace {
     /// to the system. `poison` overwrites the freed memory. Returns the bytes of the freed objects.
     pub(crate) fn sweep(&mut self, poison: bool) -> usize {
         let before = self.used;
+        let blocks = self.blocks.sweep();
+        self.count_block(-(blocks as isize));
         self.free.iter_mut().for_each(Vec::clear);
         let mut large = std::mem::take(&mut self.large);
         large.retain(|_, space| {

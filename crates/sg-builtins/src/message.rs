@@ -187,6 +187,7 @@ fn class_name(class: Class) -> &'static str {
         Class::WeakSet => "WeakSet",
         Class::MapIterator => "Map Iterator",
         Class::SetIterator => "Set Iterator",
+        Class::ArrayBuffer => "ArrayBuffer",
         Class::ArrayIterator => "Array Iterator",
         _ => "Object",
     }
