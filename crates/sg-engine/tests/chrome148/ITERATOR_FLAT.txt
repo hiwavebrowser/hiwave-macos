@@ -1,0 +1,250 @@
+==== sg-case 29590f8f0d111015
+TypeError: Iterator.prototype.flatMap called on non-object | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=x,false | a.next a() done value
+value,done=y,false | 
+value,done=x,false | a() done value
+value,done=undefined,true | a.return a.return()
+TypeError: Iterator.prototype.flatMap called on non-object | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: Iterator.prototype.flatMap called on non-object | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: Iterator.prototype.flatMap called on non-object | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: Iterator.prototype.flatMap called on non-object | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: Iterator.prototype.flatMap called on non-object | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: undefined is not a function | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=7,false | a.next a() done value
+value,done=7,false | a() done value
+value,done=undefined,true | a() done
+value,done=undefined,true | 
+value,done=undefined,true | a.next a() done value a() done value a() done
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=[1,2],false | a.next a() done value
+value,done=[1,2],false | a() done value
+value,done=undefined,true | a() done
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value
+value,done=2,false | 
+value,done=undefined,true | a() done value a() done
+value,done=undefined,true | 
+value,done=undefined,true | a.next a() done value a() done value a() done
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | a.next a() done value a() done value a() done
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | a.next a() done value a() done value a() done
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: '5' returned for property 'Symbol(Symbol.iterator)' of object '#<Object>' is not a function | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: 's' returned for property 'Symbol(Symbol.iterator)' of object '#<Object>' is not a function | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: '#<Object>' returned for property 'Symbol(Symbol.iterator)' of object '#<Object>' is not a function | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: #<Object> is not iterable | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: #<Object> is not iterable | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+threw iterator | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+threw get iterator | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+threw get next | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: number 5 is not a function | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: Iterator result 5 is not an object | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=8,false | a.next a() done value 0
+value,done=8,false | a() done value 0
+value,done=undefined,true | a() done
+value,done=undefined,true | 
+TypeError: Iterator.prototype.flatMap called on non-object | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: Iterator.prototype.flatMap called on non-object | a.next a() done value a.return
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: undefined is not a function | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: undefined is not a function | a.next a() done value a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | a.next a() done value a() done value a() done
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | a.next a() done value a() done value a() done
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=undefined,true | 
+# ok
+==== sg-case c439deac75822ae2
+value,done=1,false | a.next a() done value b.next b() done value
+value,done=undefined,true | b.return b.return() a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+threw a.rt | b.return b.return() a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: return called on non-object | b.return b.return() a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+value,done=undefined,true | b.return b.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: number 5 is not a function | b.return b.return() a.return
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+threw b.rt | b.return b.return() a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+threw b.rt | b.return b.return() a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+threw b.rt | b.return b.return() a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+threw b.rt | b.return b.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+threw b.rt | b.return b.return() a.return
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: return called on non-object | b.return b.return() a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: return called on non-object | b.return b.return() a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: return called on non-object | b.return b.return() a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: return called on non-object | b.return b.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: return called on non-object | b.return b.return() a.return
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+value,done=undefined,true | a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+threw a.rt | a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: return called on non-object | a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: number 5 is not a function | a.return
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: number 5 is not a function | b.return a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: number 5 is not a function | b.return a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: number 5 is not a function | b.return a.return a.return()
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: number 5 is not a function | b.return
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b.next b() done value
+TypeError: number 5 is not a function | b.return a.return
+value,done=undefined,true | 
+threw b.nx | a.next a() done value b.next b() a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+threw b.nx | a.next a() done value b.next b() a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: Iterator result 5 is not an object | a.next a() done value b.next b() a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: Iterator result 5 is not an object | a.next a() done value b.next b() a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: number 5 is not a function | a.next a() done value b.next a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+TypeError: number 5 is not a function | a.next a() done value b.next a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+threw b.done | a.next a() done value b.next b() a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+threw b.done | a.next a() done value b.next b() a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+threw b.value | a.next a() done value b.next b() a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+threw b.value | a.next a() done value b.next b() a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value b1.next b1() done value
+value,done=-1,false | b1() done value
+value,done=3,false | b1() done a() done value a() done value b3.next b3() done value
+value,done=-3,false | b3() done value
+value,done=undefined,true | b3() done a() done
+value,done=undefined,true | 
+value,done=1,false | a.next a() done value
+value,done=undefined,true | a.return a.return()
+value,done=undefined,true | 
+value,done=undefined,true | a.next a() done value b.next b() done a() done
+value,done=undefined,true | 
+[1,[2],[3]] | 
+[1,2,4,3,6,9] | 
+# ok

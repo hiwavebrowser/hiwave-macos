@@ -267,6 +267,11 @@ classes! {
     /// [`Cursor`]; 3 what it gives, as in an array's iterator.
     MapIterator,
     SetIterator,
+    /// What `map` and the other lazy methods of an iterator return, and `Iterator.concat`: eight slots, which
+    /// `iterator/helper.rs` in sg-builtins describes.
+    IteratorHelper,
+    /// What `Iterator.from` puts around an iterator from elsewhere: slot 0 is that, and 1 its `next`.
+    WrappedIterator,
 }
 
 impl Class {
@@ -410,6 +415,10 @@ impl Room {
 pub trait Store {
     type V: Word;
 
+    /// Whether this store keeps the tables of maps and sets. In one that does not, making a [`Class::Map`] or
+    /// [`Class::Set`] stops the program, so its `table_` methods are never called.
+    const TABLES: bool;
+
     /// The register stack. The collector reads and rewrites the part below `top`, so all of that must be valid.
     fn registers(&self) -> &[Cell<Self::V>];
     fn set_top(&self, top: usize);
@@ -478,6 +487,15 @@ pub trait Store {
     fn length(&self, array: Self::V) -> u32;
     /// Sets it, and forgets every index at or above it.
     fn set_length(&self, array: Self::V, length: u32);
+    /// The highest index at or above `from` that is an own property and not configurable.
+    fn last_fixed_index(&self, array: Self::V, from: u32) -> Option<u32> {
+        let mut keys = Vec::new();
+        self.own_keys(array, &mut keys);
+        keys.into_iter().rev().find_map(|key| match key {
+            Key::Index(i) if i >= from && self.own(array, key).is_some_and(|p| !p.attrs.configurable()) => Some(i),
+            _ => None,
+        })
+    }
     fn length_writable(&self, array: Self::V) -> bool;
     fn freeze_length(&self, array: Self::V);
 

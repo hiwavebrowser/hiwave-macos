@@ -8,7 +8,7 @@ pub(crate) mod search;
 pub(crate) mod text;
 
 use crate::iterator::{result, wrong_receiver};
-use crate::message::{tell, wrong_value, Part};
+use crate::message::{tell, wrong_method, wrong_value, Part};
 use crate::{built, constructor, create_from, element, kept, length_of, link, members, Out};
 use sg_vm::{intrinsic, names, number_to_string, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
 use text::{each, fill, length, lend, too_long, unit, work, Filler, Lent, Unit, MAX_LENGTH};
@@ -613,7 +613,7 @@ fn ends_with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 /// `object[key]`, a method that takes over from `String`'s own; `None` where it is `undefined` or `null`. `quoting` is
 /// which of V8's two texts the error for any other value has.
-fn method_of<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key, symbol: &str, quoting: bool) -> Result<Option<Local<'s>>, Halt> {
+fn method_of<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key, quoting: bool) -> Result<Option<Local<'s>>, Halt> {
     let method = cx.get(object, key)?;
     if cx.is_nullish(method) {
         return Ok(None);
@@ -621,12 +621,7 @@ fn method_of<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key, symbol
     if cx.is_callable(method) {
         return Ok(Some(method));
     }
-    Err(if quoting {
-        let property = format!("' returned for property 'Symbol(Symbol.{symbol})' of object '");
-        tell(cx, ErrorKind::Type, &[Part::Text("'"), Part::Value(method), Part::Text(&property), Part::Value(object), Part::Text("' is not a function")])
-    } else {
-        wrong_value(cx, method, " is not a function")
-    })
+    Err(if quoting { wrong_method(cx, method, key, object) } else { wrong_value(cx, method, " is not a function") })
 }
 
 /// `replaceAll` and `matchAll` want a regular expression that is global.
@@ -657,7 +652,7 @@ fn by_pattern<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, name: &str, k
         if name == "matchAll" {
             global_only(cx, pattern, name)?;
         }
-        if let Some(method) = method_of(cx, pattern, key, name, name != "matchAll")? {
+        if let Some(method) = method_of(cx, pattern, key, name != "matchAll")? {
             return cx.call(method, pattern, &[this]);
         }
     }
@@ -682,7 +677,7 @@ fn search_<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 fn split<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let (this, separator, limit) = (coercible(cx, &args, "split")?, args.get(0), args.get(1));
     if cx.is_object(separator) {
-        if let Some(method) = method_of(cx, separator, Key::SPLIT, "split", false)? {
+        if let Some(method) = method_of(cx, separator, Key::SPLIT, false)? {
             return cx.call(method, separator, &[this, limit]);
         }
     }
@@ -736,7 +731,7 @@ fn replaced<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, name: &str, all
         if all {
             global_only(cx, pattern, name)?;
         }
-        if let Some(method) = method_of(cx, pattern, Key::REPLACE, "replace", all)? {
+        if let Some(method) = method_of(cx, pattern, Key::REPLACE, all)? {
             return cx.call(method, pattern, &[this, by]);
         }
     }
