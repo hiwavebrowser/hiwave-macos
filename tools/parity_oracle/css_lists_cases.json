@@ -487,6 +487,48 @@
    "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,li,h2,h3{margin:0;padding:0;font:inherit;list-style:decimal inside}i,u{display:table;font-style:normal;text-decoration:none}i::before{content:counter(list-item)}</style><ol start=99><li><i></i></li><li value=7><i></i></li></ol><ol reversed start=10><li><i></i></li><li><i></i></li></ol>",
    "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('i'),function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')})()",
    "chrome": "17.8 26.7 17.8 8.9"
+  },
+  {
+   "name": "number not in scope over a string",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}i{float:left}i::before{content:\"lower\"}i::before{content:counter(c)}</style><i class=m></i>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')})()",
+   "chrome": "8.9"
+  },
+  {
+   "name": "number beside spaces",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}h2{counter-increment:c}h2::before{content:counter(c) \". \"}p::before{content:\" \" counter(c)}</style><h2><b class=m>T</b></h2><h2> <b class=m>T</b></h2><p><b class=m>T</b></p><p> <b class=m>T</b></p>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().x.toFixed(1)}).join(' ')})()",
+   "chrome": "17.5 17.5 8.9 13.1"
+  },
+  {
+   "name": "number between words",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}b{counter-increment:c 41}b::before{content:counter(c) \" \"}</style><p>x <b></b><i class=m>y</i></p><p>x <b></b> <i class=m>y</i></p><p>x<b></b> <i class=m>y</i></p>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().x.toFixed(1)}).join(' ')})()",
+   "chrome": "34.7 34.7 30.3"
+  },
+  {
+   "name": "number with spaces at the ends of a line",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}h2{float:left;clear:left;counter-increment:c}h2::before{content:\"  \" counter(c) \" \"}h2::after{content:\" (\" counter(c) \") \"}</style><h2 class=m>x</h2><h2 class=m> x </h2><h2 class=m></h2>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')})()",
+   "chrome": "45.4 45.4 32.9"
+  },
+  {
+   "name": "number spaces kept by white-space",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}h2{float:left;clear:left;white-space:pre;counter-increment:c}h2::before{content:\" \" counter(c) \" \"}</style><h2 class=m>x</h2><h2 class=m></h2>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')})()",
+   "chrome": "25.8 17.8"
+  },
+  {
+   "name": "box inside marker counter",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}ol{list-style:inside}li::marker{content:\"(\" counter(list-item) \") \"}</style><ol start=9><li><b class=m>T</b></li><li><b class=m>T</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().x.toFixed(1)}).join(' ')})()",
+   "chrome": "24.0 32.9"
+  },
+  {
+   "name": "box inside marker string of a numbered list",
+   "html": "<!doctype html><style>body{margin:0;font:16px/20px Arial}ul,ol,h2,p{margin:0;padding:0;font:inherit}b,i{font:inherit}ol{list-style:inside decimal}li::marker{content:\"xyz\"}</style><ol><li><b class=m>T</b></li></ol>",
+   "js": "(function(){return Array.prototype.map.call(document.querySelectorAll('.m'),function(e){return e.getBoundingClientRect().x.toFixed(1)}).join(' ')})()",
+   "chrome": "24.0"
   }
  ]
 }

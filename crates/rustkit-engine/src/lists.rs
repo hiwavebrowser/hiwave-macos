@@ -251,6 +251,40 @@ fn counts(b: &LayoutBox) -> bool {
         || b.children.iter().any(counts)
 }
 
+/// The text of `pieces` before any counter is known: each is 0.
+pub(crate) fn unnumbered(pieces: &[Piece]) -> String {
+    text_of(&HashMap::new(), pieces)
+}
+
+/// The text of `pieces` with `counters` in scope; one that is not is 0.
+fn text_of(counters: &HashMap<Arc<str>, Vec<Counter>>, pieces: &[Piece]) -> String {
+    let mut out = String::new();
+    for piece in pieces {
+        match piece {
+            Piece::Text(text) => out.push_str(text),
+            Piece::Counter { name, separator, style } => {
+                let values = counters.get(name).map(Vec::as_slice).unwrap_or(&[]);
+                match (separator, values.last()) {
+                    (_, None) => out.push_str(&counter_text(0, style)),
+                    (None, Some(c)) => out.push_str(&counter_text(c.value, style)),
+                    (Some(separator), _) => {
+                        let shown: Vec<String> = values.iter().map(|c| counter_text(c.value, style)).collect();
+                        out.push_str(&shown.join(&**separator));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `text` without the edge spaces `edge_spaces::settle` took from `shown`, the run it is for.
+fn edged_as(text: &str, shown: &str) -> String {
+    let text = if shown.starts_with(' ') { text } else { text.trim_start_matches(' ') };
+    let text = if shown.ends_with(' ') { text } else { text.trim_end_matches(' ') };
+    text.to_string()
+}
+
 /// Write the number of every list marker and counter of `root`'s tree.
 pub(crate) fn number_tree(root: &mut LayoutBox) {
     if counts(root) {
@@ -293,7 +327,7 @@ impl Numbering {
             let text = self.content(&content.1);
             for run in &mut b.children {
                 if let BoxType::Text(shown) = &mut run.box_type {
-                    *shown = text;
+                    *shown = edged_as(&text, shown);
                     break;
                 }
             }
@@ -397,24 +431,8 @@ impl Numbering {
         stack.last_mut().expect("pushed")
     }
 
-    fn value(&self, name: &str) -> i32 {
-        self.counters.get(name).and_then(|s| s.last()).map_or(0, |c| c.value)
-    }
-
     fn content(&self, pieces: &[Piece]) -> String {
-        let mut out = String::new();
-        for piece in pieces {
-            match piece {
-                Piece::Text(text) => out.push_str(text),
-                Piece::Counter { name, separator: None, style } => out.push_str(&counter_text(self.value(name), style)),
-                Piece::Counter { name, separator: Some(separator), style } => {
-                    let values = self.counters.get(name).map(Vec::as_slice).unwrap_or(&[]);
-                    let shown: Vec<String> = values.iter().map(|c| counter_text(c.value, style)).collect();
-                    out.push_str(&if shown.is_empty() { counter_text(0, style) } else { shown.join(separator) });
-                }
-            }
-        }
-        out
+        text_of(&self.counters, pieces)
     }
 }
 
