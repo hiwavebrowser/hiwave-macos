@@ -18,7 +18,7 @@
 use super::*;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 use std::sync::{Arc, Mutex};
 
 type Seen = Arc<Mutex<HashMap<String, String>>>;
@@ -308,13 +308,9 @@ s.src = "data:text/javascript,log.push('ran inserted')"; document.head.appendChi
     }
 }
 
-/// What differs from Chrome, whatever `crossorigin` says: blob: URLs do not reach the image, stylesheet and module
-/// loaders. One that starts to match fails the test, so the list cannot go stale.
-const GAPS: &[&str] = &[
-    "image blob none", "image blob anonymous", "image blob use-credentials",
-    "sheet blob none", "sheet blob anonymous", "sheet blob use-credentials",
-    "import blob",
-];
+/// What differs from Chrome, whatever `crossorigin` says: blob: URLs do not reach the module loader.
+/// One that starts to match fails the test, so the list cannot go stale.
+const GAPS: &[&str] = &["import blob"];
 
 /// data: and blob: URLs as scripts, sheets, images, fonts, fetch(), XHR and import(), each with every
 /// `crossorigin`: what Chrome 148 makes of them (docs/diagnostics/2026-12-21/data_blob_crossorigin_cft148.json).

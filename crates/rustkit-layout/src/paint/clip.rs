@@ -82,6 +82,16 @@ pub fn clip_vector_command(
                 out.push(C::GradientPolygon { points, colors });
             }
         }
+        // The renderer clips these against its stack: one across the edge keeps its outline, and with it
+        // the coverage already worked out for it.
+        C::FillPath { ref shape, .. } => {
+            let b = shape.bounds();
+            match place((b.x, b.y, b.x + b.width, b.y + b.height)) {
+                Some(true) => out.push(command),
+                Some(false) => out.extend([C::PushClip(clip), command, C::PopClip]),
+                None => {}
+            }
+        }
         C::FillRect { rect, color } => {
             let (x0, y0) = (rect.x.max(left), rect.y.max(top));
             let (x1, y1) = ((rect.x + rect.width).min(right), (rect.y + rect.height).min(bottom));

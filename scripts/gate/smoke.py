@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -22,6 +23,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import limits  # noqa: E402
+import parse  # noqa: E402
 import paths  # noqa: E402
 
 REPO_SLUG = os.environ.get("SMOKE_REPO", "hiwavebrowser/hiwave-macos")
@@ -94,7 +96,12 @@ def run(cmd: list, log: Path, cwd: Path, env: dict, timeout_s: int) -> tuple[int
             if isinstance(e, subprocess.TimeoutExpired):
                 raise Deadline("%s passed its %ds limit" % (" ".join(cmd[:4]), timeout_s)) from None
             raise
-    return rc, time.time() - t0
+    cut = parse.cut_short(log.read_text(errors="replace")) if rc == 0 else []
+    if cut:   # cargo calls a test program that ended with exit code 0 in the middle of its suite a success
+        say("RED %s: %s" % (log.stem, "; ".join(cut)))
+        with open(log, "a") as f:
+            f.write("error: test failed: %s\n" % "; ".join(cut))
+    return rc or 101 * bool(cut), time.time() - t0
 
 
 def mins(s: float) -> str:
@@ -102,6 +109,8 @@ def mins(s: float) -> str:
 
 
 def save(out: Path, st: dict) -> None:
+    if GROUP and "group" in st:   # for the green file: which crates' suites ran here
+        st["group"]["ran"] = GROUP["ran"] = {r["step"][len("test-"):]: r["tests"] for r in st["results"] if r["step"].startswith("test-") and r["tests"]}
     (out / "smoke.json").write_text(json.dumps(st, indent=1))
 
 
@@ -131,7 +140,7 @@ def failed_tests(text: str, cargo: bool) -> list[str]:
               for n in OWN_RESULT.findall(part)]
     results, red = len(RESULT.findall(text)), len(re.findall(r"^test result: FAILED", text, re.M))
     ended = FAILED_TARGETS.findall(text) == [str(red)] if cargo else results == 1
-    if not lists or len(lists) != red or not ended or any(len(names) != n for names, n in lists):
+    if not lists or len(lists) != red or not ended or parse.cut_short(text) or any(len(names) != n for names, n in lists):
         return []
     return sorted({t for names, _ in lists for t in names})
 
@@ -139,6 +148,16 @@ def failed_tests(text: str, cargo: bool) -> list[str]:
 HELD_UP = re.compile(r"^thread '(\S+)'(?: \(\d+\))? panicked at \S*test_gpu\.rs:\d+:\d+:\nGPU test guard: waited \d+s for `(\S+)` to finish with the "
                      r"GPU; that test is hung or kept a GPU engine alive while waiting on a helper thread$", re.M)
 HELD_UP_MAX = 40   # more than this is a hung GPU, not one slow test
+# The guard since #2369 makes no test wait-and-fail: HELD_UP is the line of heads before it. A holder past its limit ends
+# the test program with exit 101 and this line, before the program's result.
+GPU_HUNG = re.compile(r"^GPU test guard: `(\S+)` has held the GPU for \d+\.\d s, past its limit of \d+\.\d s: it is hung, or keeps a "
+                      r"GPU engine alive while waiting on a helper thread\. Ending the test run\.$", re.M)
+
+
+def hung_on_gpu(text: str) -> list[str]:
+    """The tests the engine's GPU guard ended the run for. Their program has no result, so failed_tests is [] and nothing
+    runs again or is settled (here, in flaky.rerun, or on the tip); this names them, and a hang is red even if read alone."""
+    return sorted(set(GPU_HUNG.findall(text)))
 
 
 def held_up(text: str) -> dict[str, str]:
@@ -152,6 +171,12 @@ def held_up(text: str) -> dict[str, str]:
             if re.search(r"^test %s (\.\.\. FAILED|has been running for over \d+ seconds)$" % re.escape(by), text, re.M):
                 out[test] = by
     return out
+
+
+def may_be_settled(open_: dict, crate: str, tests: list, held: dict) -> bool:
+    """Whether Repaired.settle may still forgive these: every one is listed, or gave up waiting for a listed one."""
+    waited = [t for t in tests if (crate, t) not in open_ and (crate, held.get(t)) in open_]
+    return bool(tests) and len(waited) <= HELD_UP_MAX and all((crate, t) in open_ or t in waited for t in tests)
 
 
 class Repaired:
@@ -234,6 +259,51 @@ def build_env(a, wt: Path, target: str | None = None) -> dict:
     return env
 
 
+class Reds:
+    """Says a red when it happens: the check goes on for half an hour after it, and nobody looked (g9, 2026-12-24). One `RED`
+    line in the job's log and in gate-state/red.log (one file for all checks, to wake on), the group's file, the statuses."""
+
+    def __init__(self, a, out: Path, sha: str):
+        self.a, self.out, self.sha, self.said = a, out, sha, []
+        self.lock, self.over = threading.Lock(), threading.Event()
+
+    def say(self, step: str, tests: list) -> None:
+        with self.lock:
+            if step in self.said or self.over.is_set():
+                return
+            self.said.append(step)
+            what = "%s: %s" % (step, ", ".join(tests[:5]) + (" and %d more" % (len(tests) - 5) if len(tests) > 5 else "") if tests else "see its log")
+            say("RED %s" % what)
+            try:   # saying it is extra: a file that cannot be written must not end the check, nor this thread
+                with open(qdir_of().parent / "red.log", "a") as f:   # GATE_STATE_DIR/red.log
+                    f.write("%s RED %s %s\n" % (time.strftime("%F %T"), self.out.name, what))
+                if GROUP:
+                    import group
+                    group.note_red(GROUP["name"], what)
+            except (OSError, ValueError) as e:
+                say("this red is not noted everywhere: %s: %s" % (type(e).__name__, e))
+            post(self.sha, "pending", "RED so far: %s; the rest still runs" % ", ".join(self.said), self.a.post)
+
+    def watch(self, h: dict, open_: dict) -> None:
+        """The lane shards end long before this job reads their logs (finish_sharded)."""
+        left = [n for n, _ in h.get("jobs", [])[1:]]
+        while left and not self.over.wait(20):
+            for n in list(left):
+                log = qdir_of() / "done" / (n + ".log")
+                text = log.read_text(errors="replace") if log.exists() else ""
+                m = re.search(r"^EXIT (\S+)", text, re.M)
+                if not m:
+                    continue
+                left.remove(n)
+                tests = failed_tests(text, cargo=False)
+                if m[1] != "0" and (hung_on_gpu(text) or not may_be_settled(open_, h["crate"], tests, held_up(text))):   # a repaired test runs again by itself first
+                    self.say(n, tests or ["%s held the GPU past its limit" % t for t in hung_on_gpu(text)])
+
+    def end(self) -> None:
+        with self.lock:   # whoever posts the result does so after the last "pending"
+            self.over.set()
+
+
 def lane(a) -> int:
     t0 = time.time()
     wt, out = Path(a.wt), Path(a.out)
@@ -255,12 +325,19 @@ def lane(a) -> int:
     if GROUP:
         st["group"], st["target"] = dict(GROUP), env["CARGO_TARGET_DIR"]
     post(sha, "pending", "running: build and suites", a.post)
-    pl = paths.plan(paths.changed(wt, base, sha), wt, metadata=metadata(wt, env))
+    md = metadata(wt, env)
+    pl = paths.plan(paths.changed(wt, base, sha), wt, metadata=md)
     if GROUP.get("window"):   # asked for by whoever cut the group: the whole window set, whatever the paths say
         pl["smoke"] = [s for s in paths.SMOKE if s in pl["smoke"] or s in ("startup", "realwindow")]
+    if GROUP.get("after"):   # a repair after a red: the suites it cannot change are taken over
+        pl = group.rest(pl, wt, md)
+        st["group"] = dict(GROUP)
     st["plan"] = {k: pl[k] for k in ("stages", "smoke", "tip_gate", "workspace", "touched", "edited", "suites")}
     save(out, st)
     say("plan: smoke %s; tip gate %s; suites %s" % (pl["smoke"], pl["tip_gate"], [s["crate"] for s in pl["suites"]]))
+    if bare := paths.testless(wt, sha, paths.changed(wt, base, sha)):   # known now, not after half an hour (ran_nothing)
+        say("WARNING: this changes %s, which has no test: 0 tests ran is red" % ", ".join(bare))
+        post(sha, "pending", "running: build and suites; will end red: no test in %s" % ", ".join(bare), a.post)
     if not pl["smoke"]:
         post(sha, "success", "CI only (docs/scripts paths); tip gate: %s" % (", ".join(pl["tip_gate"]) or "none"), a.post)
         return 0
@@ -273,7 +350,10 @@ def lane(a) -> int:
     steps += [("build-window-%s" % s["crate"], shlex.split(s["window_args"]) + ["--no-run"], None) for s in window_tests]
     failed, total, repaired = [], 0, Repaired(wt, sha, out)
     st["settled"] = repaired.settled
+    reds = a.reds = Reds(a, out, sha)
     sharded = [start_sharded(s, wt, out, env, t0, st["run_id"]) for s in pl["suites"] if s["args"] and s.get("shards", 1) >= 2]
+    for h in sharded:
+        threading.Thread(target=reds.watch, args=(h, repaired.open), daemon=True).start()
     for name, cmd, crate in steps:
         left = LANE_DEADLINE_S - (time.time() - t0)
         if left <= 0:
@@ -289,6 +369,7 @@ def lane(a) -> int:
                 ["nice", "-n", "10", "cargo", *cmd, "--", "--exact", t], to, wt, env, max(1, int(LANE_DEADLINE_S - (time.time() - t0))))[0]) if crate else ""
             if why is not None:
                 failed.append(name + why)
+                reds.say(name, failed_tests(log.read_text(errors="replace"), cargo=True) if crate else [])
         elif crate and ran_nothing(crate, n, pl):
             failed.append("%s (0 tests ran)" % name)
         total += n or 0
@@ -299,9 +380,13 @@ def lane(a) -> int:
                               "wall_s": round(time.time() - ts)})
         save(out, st)
         failed += bad
+        for b in bad:
+            log = out / "logs" / (b.split()[0] + ".log")
+            reds.say(b.split()[0], failed_tests(log.read_text(errors="replace"), cargo=False) if log.exists() else [])
         if ran_nothing(h["crate"], n, pl):
             failed.append("test-%s (0 tests ran)" % h["crate"])
         total += n
+    reds.end()
     if not failed and pl["suites"] and total == 0 and not window_tests:
         failed.append("suites (0 tests ran)")
     if failed:
@@ -324,6 +409,8 @@ def lane(a) -> int:
     st["target"] = env["CARGO_TARGET_DIR"]
     st["lane_s"], st["lane_tests"] = round(time.time() - t0), total
     save(out, st)
+    if not getattr(a, "lane_only", False):
+        trim(a, out, st, env)
     post(sha, "pending", "%d tests green in %s%s; real window queued" % (total, mins(st["lane_s"]), settled_note(repaired.settled)), a.post)
     return 0 if getattr(a, "lane_only", False) else queue_window(a, out)
 
@@ -370,6 +457,105 @@ def cargo_env(wt: Path) -> str:
     return "".join("export %s=%s\n" % (k, shlex.quote(str(v))) for k, v in vals.items() if v is not None)
 
 
+def built_tests(stdout: str) -> list[tuple[str, str, str, Path]]:
+    """[(name, kind, binary, package folder)] of the test binaries in a `cargo test --no-run --message-format=json` output."""
+    out = []
+    for line in stdout.splitlines():
+        try:
+            m = json.loads(line)
+        except ValueError:
+            continue
+        if m.get("reason") == "compiler-artifact" and m.get("executable") and (m.get("profile") or {}).get("test"):
+            out.append((m["target"]["name"], "lib" if "lib" in m["target"]["kind"] else "test", m["executable"], Path(m["manifest_path"]).parent))
+    return out
+
+
+def keep_window_tests(suites: list[str], wt: Path, out: Path, env: dict) -> list[str]:
+    """What the window phase needs of a build for its window tests: the binaries, put into <out>/bins, and one script per
+    suite that runs them by path and writes cargo's own lines (the readers of the log know those). -> the scripts.
+    RuntimeError when one of the tests has no binary: the build stays then, and the window phase uses cargo."""
+    scripts, bins = [], out / "bins"
+    bins.mkdir(exist_ok=True)
+    for i, args in enumerate(suites):
+        r = subprocess.run(["cargo", *shlex.split(args), "--no-run", "--message-format=json-render-diagnostics"], cwd=str(wt), env=env,
+                           capture_output=True, text=True, timeout=900)
+        want, crate = re.findall(r"--test (\S+)", args), re.search(r"-p (\S+)", args).group(1)
+        got = {n: (exe, pkg) for n, kind, exe, pkg in built_tests(r.stdout) if kind == "test"}
+        if r.returncode or not want or sorted(got) != sorted(want):
+            raise RuntimeError("%s: rc %d, binaries of %s, asked for %s" % (crate, r.returncode, sorted(got), sorted(want)))
+        q, body = shlex.quote, "#!/bin/bash\n# %s\nrc=0\n%s" % (args, cargo_env(wt))
+        for n in want:
+            exe, pkg = got[n]
+            to = bins / Path(exe).name
+            to.unlink(missing_ok=True)
+            try:
+                os.link(exe, to)
+            except OSError:
+                shutil.copy2(exe, to)
+            body += ("export CARGO_MANIFEST_DIR=%s CARGO_PKG_NAME=%s; cd %s || exit 4\n"
+                     "if [ -x %s ]; then echo %s; %s || { rc=101; echo %s; }; else rc=4; echo %s; fi\n") % (
+                q(str(pkg)), q(crate), q(str(pkg)), q(str(to)), q("     Running tests/%s.rs (%s)" % (n, to)), q(str(to)),
+                q("error: test failed, to rerun pass `-p %s --test %s`" % (crate, n)), q("error: %s is gone, not run: %s" % (n, to)))
+        f = bins / ("window-tests-%d.sh" % i)
+        f.write_text(body + "exit $rc\n")
+        scripts.append(str(f))
+    return scripts
+
+
+def drop_build(target: Path) -> None:
+    """The lane part's build, 3 to 12 GB: with a system dialog open a dozen of them waited for their window phase at once."""
+    free, t0 = shutil.disk_usage(target.parent).free, time.time()
+    gone = target.with_name(target.name + ".gone")
+    try:
+        shutil.rmtree(gone, ignore_errors=True)   # a stopped run may have left one
+        target.rename(gone)
+        shutil.rmtree(gone, ignore_errors=True)
+    except OSError as e:   # the space only; what the window phase needs is in place
+        say("the build could not be removed: %s: %s" % (type(e).__name__, e))
+        return
+    say("the build is gone, the window phase has what it needs: %.1f GB freed in %.0f s" % (
+        (shutil.disk_usage(target.parent).free - free) / 2**30, time.time() - t0))
+
+
+def trim(a, out: Path, st: dict, env: dict, busy=None) -> bool:
+    """Keep the window phase's binaries and let the build go; only a build this job owns (--remove-after). busy(target): who
+    still uses it, asked when `window_bins` is saved already: a window phase that starts after that reads it."""
+    target = Path(st["target"])
+    if str(target) not in (getattr(a, "remove_after", None) or []) or not target.is_dir():
+        return False
+    try:
+        st["window_bins"] = keep_window_tests(st["window_tests"], Path(a.wt), out, env)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+        say("the build stays for the window phase: %s: %s" % (type(e).__name__, str(e)[:300]))
+        return False
+    save(out, st)
+    if busy and (who := busy(target)):
+        say("the build stays: %s" % who)
+        return False
+    drop_build(target)
+    return True
+
+
+def trim_waiting(a) -> int:
+    """`smoke.py trim`. A window phase that runs, or only waits for the screen, keeps the smoke.json it began with and writes
+    it back when it gives up: its build stays (in_use finds it by its arguments)."""
+    import cleanup
+    out = Path(a.out)
+    st = json.loads((out / "smoke.json").read_text())
+    if "lane_s" not in st or st.get("failed") or not Path(st["target"]).is_dir():
+        say("nothing to trim: its lane part is not done and green, or its build is gone")
+        return 1
+    jobs = [f for pat in ("-w*.cmd", "-w*.cmd.held") for f in qdir_of().glob(out.name + pat)]
+    tools = [m.group(1) for f in jobs for m in [re.search(r"(\S+/smoke\.py) window ", f.read_text())] if m]
+    if not tools or any("window_bins" not in Path(t).read_text() for t in tools):   # an older one would build it all again, with the window held
+        say("not trimmed: %s" % ("the tool copy of its window phase does not know window_bins" if tools else "no window phase of it waits"))
+        return 1
+    if st["window"] and not os.access(out / "bins/hiwave-th", os.X_OK):
+        say("not trimmed: bins/hiwave-th is not there")
+        return 1
+    return 0 if trim(a, out, st, build_env(a, Path(a.wt), st["target"]), cleanup.in_use) else 1
+
+
 SHARDS: dict[str, str] = {}   # lane shard job name -> its test binary, for stop_shards
 
 
@@ -384,18 +570,11 @@ def start_sharded(s: dict, wt: Path, out: Path, env: dict, t0: float, run_id: st
     if r.returncode:
         return {"crate": crate, "bad": ["build-%s rc %d" % (crate, r.returncode)]}
     lib_bin, others, pkg_dir = None, [], None
-    for line in r.stdout.splitlines():
-        try:
-            m = json.loads(line)
-        except ValueError:
-            continue
-        # `cargo test -p <crate>` builds test executables for that crate only
-        if m.get("reason") == "compiler-artifact" and m.get("executable") and (m.get("profile") or {}).get("test"):
-            pkg_dir = Path(m["manifest_path"]).parent
-            if "lib" in m["target"]["kind"]:
-                lib_bin = m["executable"]
-            else:
-                others.append(m["executable"])
+    for _, kind, exe, pkg_dir in built_tests(r.stdout):   # `cargo test -p <crate>` builds test executables for that crate only
+        if kind == "lib":
+            lib_bin = exe
+        else:
+            others.append(exe)
     if not lib_bin:
         return {"crate": crate, "bad": ["build-%s: no lib test binary" % crate]}
     names = [l[:-len(": test")] for l in subprocess.run([lib_bin, "--list", "--format", "terse"], cwd=str(pkg_dir),
@@ -532,7 +711,9 @@ def finish_sharded(h: dict, wt: Path, out: Path, env: dict, t0: float, repaired:
                 f.write_text(h["script"](to.stem, "one", [t]))
                 return run(["bash", str(f)], to, wt, env, max(1, int(LANE_DEADLINE_S - (time.time() - t0))))[0]
             text = (out / "logs" / (name + ".log")).read_text(errors="replace")
-            why = repaired.settle(crate, failed_tests(text, cargo=False), alone, held_up(text)) if repaired and rc == 101 and got == want else ""
+            hung = hung_on_gpu(text)
+            why = (" (%s held the GPU past its limit; the run ended)" % ", ".join(t.rsplit("::", 1)[-1][:50] for t in hung) if hung else
+                   repaired.settle(crate, failed_tests(text, cargo=False), alone, held_up(text)) if repaired and rc == 101 and got == want else "")
             if why is not None:
                 bad.append("%s rc %d%s" % (name, rc, why))
         elif got != want:
@@ -673,7 +854,15 @@ def cover_reason() -> str:
 
 
 class Covered(Exception):
-    """Another program's window is in the way: this is not the PR's failure."""
+    """Another program's window, or a person at the machine, is in the way: this is not the PR's failure."""
+
+
+def clear_test_area(until: float) -> None:
+    """Return when nothing covers the test area; Covered after COVER_WAIT_S."""
+    try:
+        wait_for(cover_reason, "test area", min(until, time.time() + COVER_WAIT_S))
+    except Deadline as e:
+        raise Covered(str(e)) from None
 
 
 def dropped_checks(wt: Path, base: str, unknown: list) -> list:
@@ -717,6 +906,7 @@ def window(a) -> int:
         # SMOKE_WINDOW_EXCLUSIVE=1 puts up gate.smoke, which new lane and CI jobs wait on, and waits for the lanes.
         exclusive = os.environ.get("SMOKE_WINDOW_EXCLUSIVE") == "1"
         load_max = store.load_max if exclusive else SHARED_LOAD_MAX
+        clear_test_area(until)   # before any other wait: three minutes without input under a dialog are lost
         while True:   # re-check it names us: another taker may race
             wait_for(lambda: "a timed run or another smoke holds the machine" if timed_holds(share, me) else "", "marker", until)
             if not exclusive:
@@ -740,11 +930,7 @@ def window(a) -> int:
             post(sha, "failure", "held: display asleep or screen locked; real window not run", a.post)
             return 3
         while True:
-            cover_until = min(until, time.time() + COVER_WAIT_S)
-            try:
-                wait_for(cover_reason, "test area", cover_until)
-            except Deadline as e:
-                raise Covered(str(e)) from None
+            clear_test_area(until)   # again: one may have come up during the wait
             wait_for(busy, "lock", until)
             try:
                 store.lock.mkdir()
@@ -762,10 +948,10 @@ def window(a) -> int:
             locked = False
             store.lock.rmdir()
     except Covered as e:
-        st["covered"] = st.get("covered", 0) + 1
+        st["covered"], st["seen"] = st.get("covered", 0) + 1, st.get("seen") or "seen before that" in str(e)
         save(out, st)
         if st["covered"] > COVER_TRIES:
-            post(sha, "failure", "held, no check failed: %s (%d times)" % (e, COVER_TRIES), a.post)
+            post(sha, "failure", "held%s: %s (%d times)" % ("" if st["seen"] else ", no check failed", e, COVER_TRIES), a.post)
             return 3
         post(sha, "pending", "waiting: %s" % e, a.post)
         a.pr = st["pr"]
@@ -791,14 +977,32 @@ def window(a) -> int:
 
 
 def run_window(a, out: Path, st: dict, store, checks: list, run_id: str, t_wait: float, t0: float) -> int:
+    from runner import hid_idle_s
     sha, failed, timing = st["sha"], [], []
     env = {**os.environ, "CARGO_TARGET_DIR": st["target"], "CARGO_INCREMENTAL": "0"}
     for i, args in enumerate(st.get("window_tests", [])):   # integration tests that open a window, built in the lane
-        rc, secs = run(["cargo", *shlex.split(args)], out / "logs" / ("window-test-%d.log" % i), Path(a.wt), env, DRIVER_S)
+        if not st.get("window_bins") and not Path(st["target"]).is_dir():   # cargo would build it all again, with the window held
+            failed.append("window tests not run, their build is gone: %s" % args.split(" --test ", 1)[-1])
+            continue
+        cmd = ["bash", st["window_bins"][i]] if st.get("window_bins") else ["cargo", *shlex.split(args)]
+        rc, secs = run(cmd, out / "logs" / ("window-test-%d.log" % i), Path(a.wt), env, DRIVER_S)
         n = tests_run(out / "logs" / ("window-test-%d.log" % i))
         say("window tests `%s` rc %d, %d tests in %s" % (args, rc, n, mins(secs)))
         if rc or n == 0:
             failed.append("window tests %s" % args.split(" --test ", 1)[-1])
+        else:   # here is a display: a test that skips itself for want of one is no pass
+            failed += parse.window_test_faults((out / "logs" / ("window-test-%d.log" % i)).read_text(errors="replace"),
+                                               re.findall(r"--test (\S+)", args))
+    if failed and (why := cover_reason()):   # one came up while they ran: that is not the PR's failure
+        raise Covered("%s; seen before that: %s" % (why, "; ".join(failed)))
+    if checks and st.get("window_tests") and hid_idle_s() < HID_IDLE_S:   # the driver's own guard asks for 30 s only
+        if failed:   # a result, whoever is at the machine now: said at once, the driver's checks not run
+            post(sha, "failure", "%s; then stopped: the machine is in use" % "; ".join(failed), a.post)
+            return 1
+        try:
+            wait_for(lambda: "HID idle < %d s" % HID_IDLE_S if hid_idle_s() < HID_IDLE_S else "", "machine in use", time.time() + 600)
+        except Deadline as e:
+            raise Covered(str(e)) from None
     rw = out / ("rw-%s" % run_id)   # this run's own dir: an older result.json cannot be read as this run's
     checks, unknown = known_checks(Path(a.wt), checks) if checks else ([], [])
     if unknown:
@@ -886,6 +1090,8 @@ def guarded(fn, a) -> int:
         old = signal.signal(signal.SIGTERM, signal.SIG_IGN)   # a second SIGTERM must not cut the stop short
         try:
             say("%s: %s" % (type(e).__name__, e))
+            if getattr(a, "reds", None):
+                a.reds.end()
             for line in stop_shards():
                 say(line)
             if a.posted_sha:
@@ -923,6 +1129,10 @@ def main(argv=None) -> int:
     w.add_argument("--wt", required=True)
     w.add_argument("--post", action="store_true")
     w.add_argument("--remove-after", action="append", help="a path of this run's own to delete when it ends")
+    tr = sub.add_parser("trim", help="a check whose window phase waits: keep what that needs, let its build go")
+    tr.add_argument("--out", required=True)
+    tr.add_argument("--wt", required=True)
+    tr.add_argument("--remove-after", action="append", required=True, help="the build; nothing else is touched")
     pl = sub.add_parser("plan", help="print the plan for a PR's checkout without running anything")
     pl.add_argument("--wt", required=True)
     pl.add_argument("--base", required=True)
@@ -933,6 +1143,8 @@ def main(argv=None) -> int:
         md = json.loads(Path(a.metadata).read_text()) if a.metadata else None
         print(json.dumps(paths.plan(paths.changed(Path(a.wt), a.base, a.head), Path(a.wt), metadata=md), indent=1))
         return 0
+    if a.cmd == "trim":   # never through guarded(): that removes every --remove-after path at the end
+        return trim_waiting(a)
     stop_on_sigterm()
     return guarded(lane if a.cmd == "lane" else window, a)
 

@@ -12,7 +12,7 @@
 
 use super::*;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 
 const CHROME_URLENC: &str = r####"method=POST
 path=/echo

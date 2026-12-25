@@ -1,6 +1,7 @@
 # Tests that fail on GitHub's ubuntu runners on a develop that is green on macOS. remote_suites.py reports them as
 # NOT JUDGED instead of failed. One a line: <crate> <test>, and `sometimes` for one that fails only in some runs.
-# Two causes, both missing parts of our own Linux build that no package adds; each test is under its own.
+# Three causes, each with its tests under it: two are missing parts of our own Linux build that no package adds, the
+# third is the software GPU driver.
 # A test here can still break for a second reason unseen: run it with @mac when you change what it covers.
 # When a listed test passes, the script says so: delete its line.
 # Engine tests: these 136 and no others failed on develop 710242cbd (2026-12-24, run 51530979145).
@@ -23,6 +24,9 @@ rustkit-layout word_shape_cache_tests::a_run_longer_than_core_text_kerns_is_shap
 rustkit-layout word_shape_cache_tests::a_system_face_is_probed_off_the_layout_thread sometimes
 rustkit-layout word_shape_cache_tests::a_web_face_is_probed_off_the_layout_thread_with_this_threads_fonts
 rustkit-layout word_shape_cache_tests::a_web_font_under_a_family_name_has_its_own_words
+# Added since: #2290's case file sets text in Arial; a line is 16 px tall here, 18 in Chrome, and li-menu's text is narrower
+# (38 of 125 cases differ, only in text heights and widths; run 51624348677).
+rustkit-engine abspos_containing_width_tests::out_of_flow_boxes_take_their_containing_block_as_in_chrome
 rustkit-engine block_replaced_margin_tests::an_inline_img_is_unchanged
 rustkit-engine button_fit_content_tests::a_block_or_grid_button_with_a_child_is_as_wide_as_its_content
 rustkit-engine button_fit_content_tests::a_button_with_element_children_shrinks_to_fit_content
@@ -80,6 +84,19 @@ rustkit-engine unicode_range_web_font_tests::a_weight_with_no_covering_subset_fa
 rustkit-engine unicode_range_web_font_tests::cjk_only_text_stays_in_the_subset_that_covers_it
 rustkit-engine unicode_range_web_font_tests::latin_text_uses_the_subset_whose_unicode_range_covers_it
 rustkit-engine wrapped_span_strut_tests::a_wrapped_smaller_span_with_the_struts_ascent_is_unchanged
+# On develop 0580dc5a5 this one's document is 2496 px tall, not 2500 (run 51583272489).
+parity-capture tests::an_empty_viewport_band_below_content_is_r9
+
+# GRADIENTS. ubuntu draws with a software Vulkan driver (mesa's llvmpipe). A gradient baked into a texture there differs
+# by 1 colour level from the same gradient drawn as quads, and these tests ask for equal bytes. On a Mac's GPU they are
+# equal. Develop 7f4c5e975 failed these seven and no others, by at most 1 level, in every run (run 51557725977).
+rustkit-renderer gradient_bake_tests::gradient_bake_a_centred_gradient_resized_over_ten_frames_stays_fine_and_out_of_the_cache
+rustkit-renderer gradient_bake_tests::gradient_bake_a_live_resize_inserts_once_it_holds
+rustkit-renderer gradient_bake_tests::gradient_bake_an_animated_gradient_draws_fine_every_frame_and_never_evicts_a_static_one
+rustkit-renderer gradient_bake_tests::gradient_bake_matches_the_quads_byte_for_byte_at_whole_pixels_and_within_1_lsb_elsewhere
+rustkit-renderer gradient_bake_tests::gradient_bake_once_at_every_scroll_offset
+rustkit-renderer gradient_bake_tests::gradient_bake_paints_in_list_order_under_and_over_its_neighbours
+rustkit-renderer gradient_bake_tests::gradient_bake_tiles_a_long_thin_gradient_past_the_texture_limit
 
 # MEDIA. Playback and decoding are AVFoundation, macOS only (rustkit-media, `avf`), so no video or audio loads.
 # Do not add to these. Since 2026-12-24 a media test asks the engine for a decoder first (`needs_decoder`,

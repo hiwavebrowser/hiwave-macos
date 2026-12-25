@@ -1,0 +1,5 @@
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"foo<!--</xmp>--></xmp>","output":[["Character","foo<!--"],["EndTag","xmp"],["Character","-->"],["EndTag","xmp"]]}
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"foo<!-->baz</xmp>","output":[["Character","foo<!-->baz"],["EndTag","xmp"]]}
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"foo<!--></xmp><!-->baz</xmp>","output":[["Character","foo<!-->"],["EndTag","xmp"],["Comment",""],["Character","baz"],["EndTag","xmp"]]}
+{"initialStates":["RCDATA state"],"lastStartTag":"xmp","input":" &amp; <!-- &amp; --> &amp; </xmp>","output":[["Character"," & <!-- & --> & "],["EndTag","xmp"]]}
+{"initialStates":["RCDATA state","RAWTEXT state"],"lastStartTag":"xmp","input":"foo<!-- x --x>x-- >x--!>x--<></xmp>","output":[["Character","foo<!-- x --x>x-- >x--!>x--<>"],["EndTag","xmp"]]}

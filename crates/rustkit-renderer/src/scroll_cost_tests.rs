@@ -14,7 +14,7 @@ const VIEW_W: u32 = 1024;
 const VIEW_H: u32 = 768;
 const ROW_H: f32 = 20.0;
 
-struct Gpu {
+pub(super) struct Gpu {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
     adapter: String,
@@ -22,7 +22,7 @@ struct Gpu {
 }
 
 /// One device per test (the renderer's tests share no GPU state).
-fn gpu() -> Option<Gpu> {
+pub(super) fn gpu() -> Option<Gpu> {
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
         backends: wgpu::Backends::all(),
         ..Default::default()
@@ -54,7 +54,7 @@ fn gpu() -> Option<Gpu> {
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
-fn renderer(gpu: &Gpu) -> Renderer {
+pub(super) fn renderer(gpu: &Gpu) -> Renderer {
     let mut r = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT).expect("renderer");
     r.set_viewport_size(VIEW_W, VIEW_H);
     r
@@ -224,7 +224,7 @@ fn upload_images(r: &mut Renderer) {
 }
 
 /// The frame's pixels (BGRA).
-fn draw(gpu: &Gpu, r: &mut Renderer, list: &[DisplayCommand], scroll: (f32, f32)) -> Vec<u8> {
+pub(super) fn draw(gpu: &Gpu, r: &mut Renderer, list: &[DisplayCommand], scroll: (f32, f32)) -> Vec<u8> {
     let (texture, view) = screenshot::create_offscreen_target(&gpu.device, VIEW_W, VIEW_H, FORMAT);
     r.set_scroll_offset(scroll);
     r.execute(list, &view).expect("execute");
@@ -2001,4 +2001,89 @@ fn off_screen_gradients_shadows_and_shapes_cost_no_quads() {
             list.len() - near.len()
         );
     }
+}
+
+/// A 20 px icon with its corner at `(x, y)`, one side moved by `bend`.
+fn icon(x: f32, y: f32, bend: f32, color: Color) -> DisplayCommand {
+    use rustkit_layout::path_data::Segment;
+    let outline = vec![
+        Segment::Line((x, y)),
+        Segment::Line((x + 20.0, y + bend)),
+        Segment::Cubic((x + 18.0, y + 9.0), (x + 15.0, y + 14.0), (x + 10.0, y + 20.0)),
+    ];
+    let shape = rustkit_layout::PathShape::new(vec![outline], false, false).expect("a shape");
+    DisplayCommand::FillPath { shape: Arc::new(shape), paint: rustkit_layout::PathPaint::Color(color) }
+}
+
+#[test]
+fn a_page_of_icons_is_one_draw_and_their_masks_are_kept() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut r = renderer(&gpu);
+    let icons = |bend: f32| -> Vec<DisplayCommand> {
+        (0..1000)
+            .map(|i| icon((i % 40) as f32 * 25.0, (i / 40) as f32 * 25.0, bend, Color::new((i % 256) as u8, 0, 0, 1.0)))
+            .collect()
+    };
+    let list = icons(4.0);
+    draw(&gpu, &mut r, &list, (0.0, 0.0));
+    let first = r.last_frame_stats();
+    assert_eq!((first.path_masks_rasterized, first.quads, first.draws), (1, 1000, 1));
+    // Four vertices and six indices an icon.
+    assert_eq!(first.bytes_uploaded, 1000 * (4 * 32 + 6 * 4));
+    // A scroll by parts of a pixel lands on whole ones.
+    for step in 0..60 {
+        draw(&gpu, &mut r, &list, (0.0, step as f32 * 1.3));
+        assert_eq!(r.last_frame_stats().path_masks_rasterized, 0, "at step {step}");
+    }
+    // One that moves every frame costs its own mask and no other.
+    for frame in 0..60 {
+        let mut list = list.clone();
+        list.push(icon(500.0, 700.0, 5.0 + frame as f32 / 8.0, Color::BLACK));
+        draw(&gpu, &mut r, &list, (0.0, 0.0));
+        let stats = r.last_frame_stats();
+        assert_eq!((stats.path_masks_rasterized, stats.draws), (1, 1), "frame {frame}");
+        assert!(stats.path_mask_texels <= 34 * 34);
+    }
+}
+
+#[test]
+fn outlines_keep_their_place_among_the_other_shapes() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let grey = |v: u8| Color::new(v, v, v, 1.0);
+    let mut r = renderer(&gpu);
+    let stroke = DisplayCommand::Line { x1: 100.0, y1: 105.0, x2: 130.0, y2: 105.0, color: grey(200), width: 4.0 };
+    let list = vec![
+        fill(90.0, 90.0, 50.0, 50.0, grey(100)),
+        icon(100.0, 100.0, 0.0, grey(0)),
+        stroke,
+        icon(103.0, 100.0, 0.0, grey(50)),
+        fill(108.0, 101.0, 4.0, 2.0, grey(150)),
+        // Cut by a clip, and faded.
+        DisplayCommand::PushClip(Rect::new(300.0, 100.0, 10.0, 30.0)),
+        icon(300.0, 100.0, 0.0, grey(0)),
+        DisplayCommand::PopClip,
+        DisplayCommand::PushOpacity(0.5),
+        icon(400.0, 100.0, 0.0, grey(0)),
+        DisplayCommand::PopOpacity,
+    ];
+    let px = draw(&gpu, &mut r, &list, (0.0, 0.0));
+    let at = |x: usize, y: usize| px[(y * VIEW_W as usize + x) * 4];
+    assert_eq!(at(95, 95), 100, "the box");
+    assert_eq!(at(102, 101), 0, "the first icon over it");
+    assert_eq!(at(127, 105), 200, "the line past both icons");
+    assert_eq!(at(104, 104), 200, "the line over the first icon");
+    assert_eq!(at(112, 105), 50, "the second icon over the line");
+    assert_eq!(at(109, 101), 150, "the second box over the second icon");
+    assert_eq!((at(305, 102), at(312, 102)), (0, 255), "cut at the clip's edge");
+    assert!((127..=128).contains(&at(410, 102)), "half faded: {}", at(410, 102));
+    // The line joins the icons' batch; only the box over an icon needs a flush.
+    let without: Vec<DisplayCommand> = list[..4].to_vec();
+    draw(&gpu, &mut r, &without, (0.0, 0.0));
+    assert_eq!(r.last_frame_stats().batch_flushes, 1);
 }

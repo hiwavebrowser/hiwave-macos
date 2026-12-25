@@ -76,6 +76,7 @@ fn commit_with(list: Arc<rustkit_layout::DisplayList>) -> crate::presenter::Fram
     crate::presenter::FrameCommit {
         generation: 2,
         nav_generation: 1,
+        document: 1,
         list: Some(list),
         root_scrollbar: None,
         wheel: Default::default(),
@@ -88,6 +89,7 @@ fn commit_with(list: Arc<rustkit_layout::DisplayList>) -> crate::presenter::Fram
         canvas: [1.0; 4],
         modal_popup: false,
         web_fonts: Default::default(),
+        images: None,
         page_work: None,
     }
 }

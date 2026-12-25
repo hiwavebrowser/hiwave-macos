@@ -35,6 +35,8 @@ mod frame_policy_tests;
 pub mod har;
 pub mod intercept;
 mod mixed_content;
+#[cfg(test)]
+mod redirect_intercept_tests;
 pub mod policy;
 pub mod security;
 
@@ -106,8 +108,9 @@ pub fn str_url_for_log(text: &str) -> String {
 /// The Referer a request sends: its referrer as its policy allows for its URL (never the raw referrer URL).
 /// CORS-HOP-STOP: the check every redirect of a CORS request (cors mode, with an `Origin`) must pass before it is
 /// followed (Fetch §4.4: a cors request's every response is CORS-checked once it has left its origin). A hop in
-/// the request's own origin, still sent that origin, needs none; any other is checked against the `Origin` it was
-/// sent (`null` once a hop tainted it). `None` for every other request.
+/// the request's own origin, made for that origin, needs none; any other is checked against the Origin its chain
+/// gives it (`rustkit_http::hop_origin`: `null` once a hop tainted it; a same-origin GET that went without the
+/// header is still untainted, #2068 R1). `None` for every other request.
 /// #1967 R1: a `same-origin` request's cookies, judged on every hop as Fetch does: sent while every hop so far is
 /// in the request's origin (its document's), and on no hop once one has left it (the response is no longer
 /// `basic`). `None` (the client's jar decides alone) for a navigation, an `include` or an `omit` request:
@@ -136,8 +139,7 @@ fn cors_hop_check(request: &Request) -> Option<rustkit_http::HopCheck> {
     }
     let initiator = request.headers.get(http::header::ORIGIN)?.to_str().ok()?.to_string();
     let include = request.credentials == CredentialsMode::Include;
-    Some(std::sync::Arc::new(move |url: &Url, sent: &HeaderMap, response: &HeaderMap| {
-        let origin = sent.get(http::header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("null");
+    Some(std::sync::Arc::new(move |url: &Url, origin: &str, response: &HeaderMap| {
         if origin != "null" && url.origin().ascii_serialization() == initiator {
             return Ok(());
         }
@@ -200,22 +202,46 @@ fn admit_hop(request: &Request, next: &Url) -> Result<(), NetError> {
     }
 }
 
-/// The checks a redirect passes before its target is asked: the CORS check on the hop that answered, then
-/// [`admit_hop`] on its target, whose refusal goes to `refused`.
-fn hop_check(request: &Request, refused: &Arc<std::sync::Mutex<Option<NetError>>>) -> Option<rustkit_http::HopCheck> {
+type Interceptor = Arc<RwLock<RequestInterceptor>>;
+
+/// Everything a redirect's target is put to before it is asked for: mixed content, then the interceptor.
+/// A navigation is neither's business. `cached`: the redirect is a cached response's.
+fn vet_hop(request: &Request, next: &Url, interceptor: Option<&Interceptor>, cached: bool) -> Result<(), NetError> {
+    if request.destination == RequestDestination::Document {
+        return Ok(());
+    }
+    admit_hop(request, next)?;
+    let Some(interceptor) = interceptor else { return Ok(()) };
+    // Nothing writes to it once the loader is made; if that changes, a hop nobody could judge is refused.
+    let verdict = interceptor.try_read().map_err(|_| None).and_then(|i| i.permits_hop(request, next, cached));
+    verdict.map_err(|reason| {
+        let list = reason.as_ref().map_or("", |r| r.list.as_str());
+        warn!(url = %origin_for_log(next), %list, "Redirect blocked by interceptor");
+        NetError::Blocked(reason)
+    })
+}
+
+/// The checks a redirect passes before its target is asked: the CORS check on the hop that answered, against the
+/// Origin its chain gives it, then [`vet_hop`] on its target, whose refusal goes to `refused`. The second is held to
+/// the document and the request's own type, whatever the chain did to the Origin.
+fn hop_check(
+    request: &Request,
+    interceptor: Option<&Interceptor>,
+    refused: &Arc<std::sync::Mutex<Option<NetError>>>,
+) -> Option<rustkit_http::HopCheck> {
     let cors = cors_hop_check(request);
-    if !matches!(request.container, Container::Document(Some(_))) || request.destination == RequestDestination::Document {
+    if request.destination == RequestDestination::Document {
         return cors;
     }
     let mut asked = request.clone();
-    (asked.body, asked.headers) = (None, HeaderMap::new());
-    let refused = refused.clone();
-    Some(Arc::new(move |url: &Url, sent: &HeaderMap, response: &HeaderMap| {
+    asked.body = None;
+    let (refused, interceptor) = (refused.clone(), interceptor.cloned());
+    Some(Arc::new(move |url: &Url, origin: &str, response: &HeaderMap| {
         if let Some(cors) = &cors {
-            cors(url, sent, response)?;
+            cors(url, origin, response)?;
         }
         let next = response.get(http::header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|to| url.join(to).ok());
-        next.map_or(Ok(()), |next| admit_hop(&asked, &next)).map_err(|why| {
+        next.map_or(Ok(()), |next| vet_hop(&asked, &next, interceptor.as_ref(), false)).map_err(|why| {
             let text = why.to_string();
             *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
             text
@@ -389,6 +415,12 @@ pub struct Request {
     /// clicked, a form they submitted, a click handler's `location` change. It sends `Sec-Fetch-User: ?1`;
     /// without it only a navigation no document started (one the user typed) does (NAV-INITIATOR-METADATA).
     pub user_activation: bool,
+    /// The site of the top-level page this is for: its part of the memory cache. Without one the response is
+    /// neither stored nor looked up.
+    pub cache_site: Option<String>,
+    /// What is behind a `blob:` URL: its bytes and content type. The page's blob store lives with its script, which the
+    /// loader cannot reach, so whoever makes the request reads the store. A `blob:` request without it fails.
+    pub blob: Option<(Bytes, String)>,
 }
 
 impl Request {
@@ -410,6 +442,8 @@ impl Request {
             image_set: false,
             is_replay_proxied: false,
             user_activation: false,
+            cache_site: None,
+            blob: None,
         }
     }
 
@@ -437,7 +471,15 @@ impl Request {
             image_set: false,
             is_replay_proxied: false,
             user_activation: false,
+            cache_site: None,
+            blob: None,
         }
+    }
+
+    /// Keep the response, and look for one, in `site`'s part of the memory cache.
+    pub fn cached_for(mut self, site: &str) -> Self {
+        self.cache_site = Some(site.to_string());
+        self
     }
 
     /// Add a header.
@@ -842,7 +884,7 @@ impl Default for LoaderConfig {
 pub struct ResourceLoader {
     client: HttpClient,
     config: LoaderConfig,
-    interceptor: Option<Arc<RwLock<RequestInterceptor>>>,
+    interceptor: Option<Interceptor>,
     download_manager: Arc<DownloadManager>,
     cache: Arc<MemoryCache>,
 }
@@ -938,6 +980,15 @@ impl ResourceLoader {
     /// Fetch a URL.
     pub async fn fetch(&self, request: Request) -> Result<Response, NetError> {
         self.fetch_limited(request, None).await
+    }
+
+    /// Whether the request filter lets `request` through now: for a caller that would answer it from a store of
+    /// its own. `false` when the filter is being changed.
+    pub fn permits(&self, request: &Request) -> bool {
+        let Some(filter) = &self.interceptor else { return true };
+        let Ok(filter) = filter.try_read() else { return false };
+        filter.permits_origin(&request.url)
+            && !matches!(filter.judge(request), InterceptAction::Block | InterceptAction::BlockedBy(_))
     }
 
     /// [`fetch`](Self::fetch), refusing a response body larger than `max_body` bytes
@@ -1045,8 +1096,14 @@ impl ResourceLoader {
         // the replay proxy and the interceptor: a `data:` URL is not a
         // request, so the shield never sees one (it logged "Failed to create
         // request" for each of reddit's `data:` scripts) and cannot block it.
-        if request.url.scheme() == "data" {
-            let (content_type, body) = decode_data_url(request.url.as_str())?;
+        if matches!(request.url.scheme(), "data" | "blob") {
+            let (content_type, body) = if request.url.scheme() == "data" {
+                let (content_type, body) = decode_data_url(request.url.as_str())?;
+                (content_type, Bytes::from(body))
+            } else {
+                let (body, content_type) = request.blob.ok_or_else(|| NetError::RequestFailed("no blob behind this URL".into()))?;
+                (content_type, body)
+            };
             let mut headers = HeaderMap::new();
             if let Ok(v) = HeaderValue::try_from(content_type.as_str()) {
                 headers.insert(HeaderName::from_static("content-type"), v);
@@ -1062,7 +1119,7 @@ impl ResourceLoader {
                 encoded_body_size: None,
                 redirect_chain: Vec::new(),
                 redirect_headers: Vec::new(),
-                body: ResponseBody::Full(Bytes::from(body)),
+                body: ResponseBody::Full(body),
             });
         }
 
@@ -1111,12 +1168,24 @@ impl ResourceLoader {
                 let mut current = request.clone();
                 let mut chain: Vec<(Url, StatusCode)> = Vec::new();
                 let mut chain_headers: Vec<HeaderMap> = Vec::new();
+                // A cors request's Origin across the chain, as the HTTP client keeps it live (ORIGIN-REDIRECT-CHAIN).
+                // It starts from the first hop's headers once Fetch Metadata has set them (a font's Origin is the
+                // page's, set there), as live (#2068 R1).
+                let cors = fetch_metadata::mode(&request) == "cors";
+                let mut origin_chain: Option<rustkit_http::OriginChain> = None;
                 loop {
                     let mut req = current.clone();
                     req.is_replay_proxied = true;
                     // Fetch Metadata against the original URL, as live: past this point `req.url` is the
                     // loopback proxy, and `apply` keeps what is set here.
                     fetch_metadata::apply(&current, &mut req.headers);
+                    if cors && chain.is_empty() {
+                        origin_chain = rustkit_http::OriginChain::start(&req.headers, &current.url);
+                    } else if origin_chain.is_some() && !current.headers.contains_key(http::header::ORIGIN) {
+                        // The chain sends no Origin on this hop (a GET still in the request's origin): Fetch
+                        // Metadata must not put the page's back.
+                        req.headers.remove(http::header::ORIGIN);
+                    }
                     let site = fetch_metadata::site_of(&req.headers).unwrap_or(rustkit_http::fetch_site::CROSS_SITE);
                     let orig_url_str = req.url.to_string();
                     if let Ok(val) = HeaderValue::try_from(orig_url_str.as_str()) {
@@ -1160,10 +1229,10 @@ impl ResourceLoader {
                             // CORS-HOP-STOP, as the HTTP client does live: a hop that fails a CORS request's
                             // check ends the chain before its target is asked.
                             if let Some(check) = cors_hop_check(&request) {
-                                check(&current.url, &sent, &response.headers)
+                                check(&current.url, &rustkit_http::hop_origin(origin_chain.as_ref(), &sent), &response.headers)
                                     .map_err(|why| NetError::HttpError(rustkit_http::HttpError::RedirectRefused(why)))?;
                             }
-                            admit_hop(&request, &next_url)?;
+                            vet_hop(&request, &next_url, self.interceptor.as_ref(), false)?;
                             // Each hop keeps the origin restriction (the WPT harness): before hops were
                             // followed here, the address policy refused a foreign one (R1 on #1683).
                             if let Some(interceptor) = &self.interceptor {
@@ -1188,7 +1257,7 @@ impl ResourceLoader {
                                 &current.url,
                                 &next_url,
                                 None,
-                                fetch_metadata::mode(&current) == "cors",
+                                origin_chain.as_mut(),
                             );
                             headers.remove(http::header::REFERER);
                             current = Request::get(next_url);
@@ -1222,7 +1291,7 @@ impl ResourceLoader {
         // An unsafe method (a form POST) to a URL makes the cached GET of that URL stale
         // (RFC 9111 4.4): the page after a submit must not be the one from before it.
         if !matches!(request.method, Method::GET | Method::HEAD | Method::OPTIONS | Method::TRACE) {
-            self.cache.remove(&CacheKey::new(&request.url));
+            self.cache.remove_url(&request.url);
         }
 
         // Check cache for GET requests
@@ -1230,14 +1299,16 @@ impl ResourceLoader {
         // alone: the entry may be a no-cors load's, without the Access-Control-Allow-Origin a request with
         // an Origin gets (#1967). It is not stored either: the next no-cors load fetches its own.
         let cors = request.headers.contains_key(http::header::ORIGIN);
-        let cache_key = if use_cache && !cors && request.method == Method::GET && self.cache.enabled() {
-            let key = CacheKey::new(&request.url);
+        let site = request.cache_site.as_deref().filter(|_| use_cache && !cors && request.method == Method::GET);
+        let cache_key = if let Some(site) = site.filter(|_| self.cache.enabled()) {
+            let key = CacheKey::new(&request.url, site, sends_cookies(&request) && client.cookie_jar().is_some());
             // What a load of its own would check, a hit must not skip: a client that vets each redirect itself
             // gets the redirect, and one that vets addresses connects.
             let hit = self.cache.get(&key).filter(|hit| {
                 (hit.redirect_chain.is_empty() || client.follows_redirects())
                     && (!hit.any_address || client.reaches_any_address())
-                    && hops_of(hit).all(|hop| admit_hop(&request, hop).is_ok())
+                    && hit.body.len() <= client.body_limit()
+                    && hops_of(hit).all(|hop| vet_hop(&request, hop, self.interceptor.as_ref(), true).is_ok())
             });
             if let Some(cached) = hit {
                 debug!(url = %request.url, "Serving from cache");
@@ -1307,7 +1378,7 @@ impl ResourceLoader {
                 request.body.clone(),
                 rustkit_http::RedirectHooks {
                     referer: rule,
-                    check: hop_check(&request, &refused),
+                    check: hop_check(&request, self.interceptor.as_ref(), &refused),
                     cookies: cookies_per_hop(&request),
                     cors: fetch_metadata::mode(&request) == "cors",
                 },
@@ -1346,7 +1417,15 @@ impl ResourceLoader {
         // keeps every ranged request out; this also covers a server that sends 206
         // unasked).
         if let Some(key) = cache_key {
-            if http_response.status.is_success() && http_response.status != StatusCode::PARTIAL_CONTENT {
+            // One whose redirects left the first URL's site is not kept: what the last site answered can depend on
+            // who asked, which the key does not say.
+            let one_site = http_response
+                .redirect_chain
+                .iter()
+                .map(|(hop, _)| hop)
+                .chain([&url])
+                .all(|hop| rustkit_http::fetch_site::same_site(&request.url, hop));
+            if one_site && http_response.status.is_success() && http_response.status != StatusCode::PARTIAL_CONTENT {
                 use std::time::Instant;
                 
                 // Determine TTL from Cache-Control, falling back to the
@@ -2311,7 +2390,7 @@ mod partial_content_cache_tests {
     }
 
     fn ranged(url: &Url) -> Request {
-        Request::unprompted(url.clone()).header(http::header::RANGE, HeaderValue::from_static("bytes=0-3"))
+        Request::unprompted(url.clone()).cached_for("https://site.test").header(http::header::RANGE, HeaderValue::from_static("bytes=0-3"))
     }
 
     #[test]
@@ -2324,7 +2403,7 @@ mod partial_content_cache_tests {
             let part = loader.fetch(ranged(&url)).await.expect("ranged fetch");
             assert_eq!(part.status, http::StatusCode::PARTIAL_CONTENT);
             assert_eq!(part.text().await.unwrap(), &WHOLE[0..4]);
-            let whole = loader.fetch(Request::unprompted(url.clone())).await.expect("whole fetch");
+            let whole = loader.fetch(Request::unprompted(url.clone()).cached_for("https://site.test")).await.expect("whole fetch");
             assert!(!whole.from_cache, "the 206 answered a request for the whole resource from the cache");
             assert_eq!(whole.status, http::StatusCode::OK);
             assert_eq!(whole.text().await.unwrap(), WHOLE);
@@ -2368,11 +2447,11 @@ mod unsafe_method_invalidates_cache_tests {
             let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
             let url = Url::parse(&format!("{}/page", server.uri())).unwrap();
             let client = loader.client.clone();
-            loader.fetch_with(Request::unprompted(url.clone()), &client, true).await.expect("first").text().await.unwrap();
-            assert!(loader.fetch_with(Request::unprompted(url.clone()), &client, true).await.expect("second").from_cache, "the premise: a repeat GET is served from the cache");
+            loader.fetch_with(Request::unprompted(url.clone()).cached_for("https://site.test"), &client, true).await.expect("first").text().await.unwrap();
+            assert!(loader.fetch_with(Request::unprompted(url.clone()).cached_for("https://site.test"), &client, true).await.expect("second").from_cache, "the premise: a repeat GET is served from the cache");
             let post = Request::post(url.clone(), bytes::Bytes::from_static(b"a=1")).container(Container::Browser);
             loader.fetch_with(post, &client, true).await.expect("post");
-            assert!(!loader.fetch_with(Request::unprompted(url.clone()), &client, true).await.expect("after the post").from_cache, "the GET after a POST came from the cache");
+            assert!(!loader.fetch_with(Request::unprompted(url.clone()).cached_for("https://site.test"), &client, true).await.expect("after the post").from_cache, "the GET after a POST came from the cache");
         });
     }
 }
@@ -2448,12 +2527,12 @@ mod cors_request_cache_tests {
             let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
             let url = Url::parse(&format!("{}/s.js", server.uri())).unwrap();
             let client = loader.client.clone();
-            loader.fetch_with(Request::unprompted(url.clone()), &client, true).await.expect("no-cors").text().await.unwrap();
+            loader.fetch_with(Request::unprompted(url.clone()).cached_for("https://site.test"), &client, true).await.expect("no-cors").text().await.unwrap();
             assert!(
-                loader.fetch_with(Request::unprompted(url.clone()), &client, true).await.expect("again").from_cache,
+                loader.fetch_with(Request::unprompted(url.clone()).cached_for("https://site.test"), &client, true).await.expect("again").from_cache,
                 "the premise: a repeat GET is served from the cache"
             );
-            let cors = Request::unprompted(url.clone()).header(http::header::ORIGIN, HeaderValue::from_static("https://a.test"));
+            let cors = Request::unprompted(url.clone()).cached_for("https://site.test").header(http::header::ORIGIN, HeaderValue::from_static("https://a.test"));
             let response = loader.fetch_with(cors, &client, true).await.expect("cors");
             assert!(!response.from_cache, "a CORS request was answered from the cache");
             assert_eq!(response.headers.get("access-control-allow-origin").map(|v| v.to_str().unwrap()), Some("*"));
@@ -2491,7 +2570,8 @@ mod cache_hit_checks_tests {
             let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
             let url = Url::parse(&format!("{}/kept.css", server.uri())).unwrap();
             for from_cache in [false, true] {
-                assert_eq!(loader.fetch(Request::unprompted(url.clone())).await.unwrap().from_cache, from_cache);
+                let request = Request::unprompted(url.clone()).cached_for("https://site.test");
+                assert_eq!(loader.fetch(request).await.unwrap().from_cache, from_cache);
             }
         });
     }
@@ -2502,7 +2582,7 @@ mod cache_hit_checks_tests {
             let (server, loader) = server().await;
             let url = |p: &str| Url::parse(&format!("{}{p}", server.uri())).unwrap();
             for from_cache in [false, true] {
-                let r = loader.fetch(Request::unprompted(url("/start.css"))).await.unwrap();
+                let r = loader.fetch(Request::unprompted(url("/start.css")).cached_for("https://site.test")).await.unwrap();
                 assert_eq!((r.from_cache, &r.url), (from_cache, &url("/end.css")));
                 assert_eq!(r.redirect_chain, vec![(url("/start.css"), StatusCode::FOUND)]);
                 assert_eq!(r.redirect_headers.len(), 1);
@@ -2515,9 +2595,9 @@ mod cache_hit_checks_tests {
         run(async {
             let (server, loader) = server().await;
             let url = Url::parse(&format!("{}/start.css", server.uri())).unwrap();
-            loader.fetch(Request::unprompted(url.clone())).await.unwrap();
+            loader.fetch(Request::unprompted(url.clone()).cached_for("https://site.test")).await.unwrap();
             let client = loader.client.clone().with_follow_redirects(false);
-            let r = loader.fetch_with(Request::unprompted(url), &client, true).await.unwrap();
+            let r = loader.fetch_with(Request::unprompted(url).cached_for("https://site.test"), &client, true).await.unwrap();
             assert_eq!((r.status, r.from_cache), (StatusCode::FOUND, false));
         });
     }
@@ -2527,16 +2607,103 @@ mod cache_hit_checks_tests {
         run(async {
             let (server, loader) = server().await;
             let url = Url::parse(&format!("{}/end.css", server.uri())).unwrap();
-            loader.fetch(Request::unprompted(url.clone())).await.unwrap();
+            loader.fetch(Request::unprompted(url.clone()).cached_for("https://site.test")).await.unwrap();
             let allows = |yes: bool| rustkit_http::AddressPolicy::Custom(Arc::new(move |_: &std::net::SocketAddr| yes));
             let refused = loader.client.clone().with_address_policy(allows(false));
-            assert!(loader.fetch_with(Request::unprompted(url.clone()), &refused, true).await.is_err());
+            assert!(loader.fetch_with(Request::unprompted(url.clone()).cached_for("https://site.test"), &refused, true).await.is_err());
             // Its own answer is kept for the next one.
             let vetted = loader.client.clone().with_address_policy(allows(true));
             for from_cache in [false, true] {
-                assert_eq!(loader.fetch_with(Request::unprompted(url.clone()), &vetted, true).await.unwrap().from_cache, from_cache);
+                assert_eq!(loader.fetch_with(Request::unprompted(url.clone()).cached_for("https://site.test"), &vetted, true).await.unwrap().from_cache, from_cache);
             }
         });
+    }
+}
+
+/// The memory cache is divided by the top-level page's site and by whether cookies went out, as Chrome's is.
+#[cfg(test)]
+mod cache_partition_tests {
+    use super::*;
+    use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
+
+    async fn server() -> (MockServer, ResourceLoader, Url) {
+        let server = MockServer::start().await;
+        let answer = ResponseTemplate::new(200).insert_header("cache-control", "max-age=600").set_body_string("body");
+        Mock::given(path("/x")).respond_with(answer).mount(&server).await;
+        let url = Url::parse(&format!("{}/x", server.uri())).unwrap();
+        (server, ResourceLoader::new(LoaderConfig::default()).unwrap(), url)
+    }
+
+    async fn hit(loader: &ResourceLoader, request: Request) -> bool {
+        loader.fetch(request).await.unwrap().from_cache
+    }
+
+    #[tokio::test]
+    async fn each_site_and_each_cookie_mode_loads_for_itself() {
+        let (_server, loader, url) = server().await;
+        let get = |site: &str| Request::unprompted(url.clone()).cached_for(site);
+        for from_cache in [false, true] {
+            for site in ["https://a.test", "https://b.test", "http://a.test", "https://a.test cross-site frame"] {
+                assert_eq!(hit(&loader, get(site)).await, from_cache, "{site}");
+            }
+            let mut bare = get("https://a.test");
+            bare.credentials = CredentialsMode::Omit;
+            // As `fetch` sends one to a public host; to this one, a private address, it would skip the cache.
+            let client = loader.client.clone().with_cookies(None);
+            assert_eq!(loader.fetch_with(bare, &client, true).await.unwrap().from_cache, from_cache, "without cookies");
+        }
+        // A request that names no site is not cached, and finds nothing.
+        for _ in 0..2 {
+            assert!(!hit(&loader, Request::unprompted(url.clone())).await);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_post_makes_every_sites_entry_stale() {
+        let (server, loader, url) = server().await;
+        Mock::given(wiremock::matchers::method("POST")).respond_with(ResponseTemplate::new(200)).mount(&server).await;
+        let get = |site: &str| Request::unprompted(url.clone()).cached_for(site);
+        for site in ["https://a.test", "https://b.test"] {
+            hit(&loader, get(site)).await;
+        }
+        loader.fetch(Request::post(url.clone(), Bytes::from_static(b"x")).container(Container::Browser)).await.unwrap();
+        assert!(!hit(&loader, get("https://a.test")).await);
+        assert!(!hit(&loader, get("https://b.test")).await);
+    }
+
+    #[tokio::test]
+    async fn a_response_whose_redirects_left_the_site_is_not_kept() {
+        let (server, loader, url) = server().await;
+        // Another site on the same server: a host with no registrable domain is a site of its own.
+        let other = url.as_str().replace("127.0.0.1", "localhost");
+        for (from, to) in [("/away", other.as_str()), ("/near", "/x")] {
+            Mock::given(path(from)).respond_with(ResponseTemplate::new(302).insert_header("location", to)).mount(&server).await;
+        }
+        let get = |p: &str| Request::unprompted(url.join(p).unwrap()).cached_for("https://a.test");
+        for from_cache in [false, true] {
+            assert_eq!(hit(&loader, get("/near")).await, from_cache);
+            assert!(!hit(&loader, get("/away")).await);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_hit_is_no_larger_than_its_client_takes() {
+        let (_server, loader, url) = server().await;
+        let get = || Request::unprompted(url.clone()).cached_for("https://a.test");
+        loader.fetch(get()).await.unwrap();
+        let small = loader.client.clone().with_max_body(2);
+        assert!(loader.fetch_with(get(), &small, true).await.is_err());
+    }
+
+    #[test]
+    fn a_loader_says_what_its_filter_lets_through() {
+        let asks = |url: &str| Request::unprompted(Url::parse(url).unwrap());
+        let mut filter = RequestInterceptor::new();
+        filter.block(crate::intercept::UrlPattern::prefix("http://refused.test/"));
+        let loader = ResourceLoader::with_interceptor(LoaderConfig::default(), Some(filter)).unwrap();
+        assert!(loader.permits(&asks("http://taken.test/a.png")));
+        assert!(!loader.permits(&asks("http://refused.test/a.png")));
+        assert!(ResourceLoader::new(LoaderConfig::default()).unwrap().permits(&asks("http://refused.test/a.png")));
     }
 }
 
@@ -2603,6 +2770,238 @@ mod cors_hop_stop_tests {
                 .collect();
             assert_eq!(asked, ["http://b.test/bare"]);
         });
+    }
+}
+
+/// ORIGIN-REDIRECT-CHAIN (#2068 R1 6423985552): each redirect of a CORS request is checked against the Origin the
+/// request's chain gives it (`rustkit_http::OriginChain`), not against the header the hop happened to carry. A
+/// cors GET or POST redirected within its own origin goes on without an Origin (Chrome 148: A > 302 A > 302 B
+/// sends none to A); that hop is still untainted, so its redirect needs no CORS check, and the request reaches B
+/// with Origin A. The nine Chrome rows of rustkit-http's `redirect_method_tests` hold here too, with the hop check
+/// on. Live and under replay; under replay the chain starts from the Origin Fetch Metadata gives the request (a
+/// font's). Run by `cargo test -p rustkit-net --lib`.
+#[cfg(test)]
+mod cors_chain_hop_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    type Log = Arc<Mutex<Vec<(char, String, String)>>>;
+
+    /// `/h/<code>/<host[:port]>/<rest>` redirects with `code` to `http://<host[:port]>/<rest>`; anything else is a
+    /// 200. Every final response allows any origin; a redirect does only when `allow` (the page's own origin's
+    /// redirects do not: a same-origin hop needs no CORS check).
+    fn reply(path: &str, allow: bool) -> ResponseTemplate {
+        let hop = path.strip_prefix("/h/").and_then(|rest| rest.split_once('/'));
+        match hop.and_then(|(code, next)| code.parse::<u16>().ok().map(|c| (c, next))) {
+            Some((code, next)) => {
+                let t = ResponseTemplate::new(code).insert_header("location", format!("http://{next}").as_str());
+                if allow { t.insert_header("access-control-allow-origin", "*") } else { t }
+            }
+            None => ResponseTemplate::new(200).insert_header("access-control-allow-origin", "*").set_body_string("ok"),
+        }
+    }
+
+    fn origin_of(r: &wiremock::Request) -> Option<String> {
+        r.headers.get("origin").and_then(|v| v.to_str().ok()).map(str::to_string)
+    }
+
+    async fn live_server(letter: char, allow: bool, log: Log) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(move |r: &wiremock::Request| {
+                log.lock().unwrap().push((letter, r.method.to_string(), origin_of(r).unwrap_or_else(|| "-".into())));
+                reply(r.url.path(), allow)
+            })
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn rows(want: &[(char, &str, &str)]) -> Vec<(char, String, String)> {
+        want.iter().map(|(c, m, o)| (*c, m.to_string(), o.to_string())).collect()
+    }
+
+    /// One live chain from a page on A, in cors mode with the hop check on: `start` then each hop's status and
+    /// target. The redirected requests, `(origin letter, method, Origin)` with A's and B's origins written `A`/`B`.
+    async fn live_chain(method: Method, start: char, hops: &[(u16, char)]) -> Result<Vec<(char, String, String)>, String> {
+        let log: Log = Arc::new(Mutex::new(Vec::new()));
+        let a = live_server('A', false, log.clone()).await;
+        let b = live_server('B', true, log.clone()).await;
+        let host = |c: char| if c == 'A' { a.address().to_string() } else { b.address().to_string() };
+        let mut path = "end".to_string();
+        for (code, to) in hops.iter().rev() {
+            path = format!("h/{code}/{}/{path}", host(*to));
+        }
+        let mut r = Request::get(Url::parse(&format!("http://{}/{path}", host(start))).unwrap())
+            .header(http::header::ORIGIN, HeaderValue::from_str(&a.uri()).unwrap());
+        r.mode = Some(policy::RequestMode::Cors);
+        r.container = Container::Document(Some(Url::parse(&a.uri()).unwrap()));
+        r.destination = RequestDestination::Script;
+        if method == Method::POST {
+            r.destination = RequestDestination::Fetch;
+            r.body = Some(Bytes::from_static(b"a=1"));
+        }
+        r.method = method;
+        let loader = ResourceLoader::new(LoaderConfig::default()).unwrap();
+        let fetched = tokio::time::timeout(Duration::from_secs(5), loader.fetch(r)).await.expect("request hung");
+        let seen: Vec<_> = log.lock().unwrap().iter().skip(1).cloned().collect();
+        let name = |o: String| if o == a.uri() { "A".into() } else if o == b.uri() { "B".into() } else { o };
+        let seen = seen.into_iter().map(|(c, m, o)| (c, m, name(o))).collect();
+        fetched.map(|_| seen).map_err(|e| e.to_string())
+    }
+
+    fn block_on<F: std::future::Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(f)
+    }
+
+    #[test]
+    fn a_cors_request_redirected_within_its_origin_then_out_passes_each_hop_check() {
+        block_on(async {
+            let chain = [(302, 'A'), (302, 'B')];
+            let want = rows(&[('A', "GET", "-"), ('B', "GET", "A")]);
+            assert_eq!(live_chain(Method::GET, 'A', &chain).await, Ok(want.clone()), "<script crossorigin> GET A > 302 A > 302 B");
+            assert_eq!(live_chain(Method::POST, 'A', &chain).await, Ok(want), "cors POST A > 302 A > 302 B");
+        });
+    }
+
+    #[test]
+    fn the_chrome_rows_keep_their_origins_with_the_hop_check_on() {
+        block_on(async {
+            // Chrome 148, the nine rows of rustkit-http's redirect_method_tests (cors POST from a page on A).
+            let cases: [(char, &[(u16, char)], &[(char, &str, &str)]); 9] = [
+                ('A', &[(302, 'B')], &[('B', "GET", "A")]),
+                ('A', &[(303, 'B')], &[('B', "GET", "A")]),
+                ('A', &[(307, 'B')], &[('B', "POST", "A")]),
+                ('A', &[(302, 'A'), (302, 'B')], &[('A', "GET", "-"), ('B', "GET", "A")]),
+                ('B', &[(302, 'A')], &[('A', "GET", "null")]),
+                ('B', &[(307, 'A')], &[('A', "POST", "null")]),
+                ('B', &[(302, 'B')], &[('B', "GET", "A")]),
+                ('A', &[(302, 'A')], &[('A', "GET", "-")]),
+                ('B', &[(302, 'B'), (302, 'A')], &[('B', "GET", "A"), ('A', "GET", "null")]),
+            ];
+            for (start, hops, want) in cases {
+                assert_eq!(live_chain(Method::POST, start, hops).await, Ok(rows(want)), "{start} {hops:?}");
+            }
+        });
+    }
+
+    /// One chain under replay, on `http://a.test` (the page) and `http://b.test`: a stand-in replay proxy answers by
+    /// `x-original-url`, as tools/replay/server.py reads it.
+    async fn replay_chain(mut r: Request, hops: &[(u16, char)]) -> Result<Vec<(char, String, String)>, String> {
+        let log: Log = Arc::new(Mutex::new(Vec::new()));
+        let server = MockServer::start().await;
+        let l = log.clone();
+        Mock::given(wiremock::matchers::any())
+            .respond_with(move |q: &wiremock::Request| {
+                let original = q.headers.get("x-original-url").and_then(|v| v.to_str().ok()).and_then(|u| Url::parse(u).ok());
+                let original = original.expect("x-original-url");
+                let letter = if original.host_str() == Some("a.test") { 'A' } else { 'B' };
+                let origin = match origin_of(q).as_deref() {
+                    None => "-".to_string(),
+                    Some("http://a.test") => "A".to_string(),
+                    Some("http://b.test") => "B".to_string(),
+                    Some(o) => o.to_string(),
+                };
+                l.lock().unwrap().push((letter, q.method.to_string(), origin));
+                reply(original.path(), letter == 'B')
+            })
+            .mount(&server)
+            .await;
+        let mut path = "end".to_string();
+        for (code, to) in hops.iter().rev() {
+            path = format!("h/{code}/{}.test/{path}", to.to_ascii_lowercase());
+        }
+        r.url = r.url.join(&format!("/{path}")).unwrap();
+        let mut config = LoaderConfig::default();
+        config.replay_proxy = Some(Url::parse(&server.uri()).unwrap());
+        let loader = ResourceLoader::new(config).unwrap();
+        let fetched = tokio::time::timeout(Duration::from_secs(5), loader.fetch(r)).await.expect("request hung");
+        let seen = log.lock().unwrap().iter().skip(1).cloned().collect();
+        fetched.map(|_| seen).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn under_replay_a_cors_request_redirected_within_its_origin_then_out_passes_each_hop_check() {
+        block_on(async {
+            let script = |method: Method| {
+                let mut r = Request::get(Url::parse("http://a.test/").unwrap())
+                    .header(http::header::ORIGIN, HeaderValue::from_static("http://a.test"));
+                r.mode = Some(policy::RequestMode::Cors);
+                r.container = Container::Document(Some(Url::parse("http://a.test/page").unwrap()));
+                r.destination = RequestDestination::Script;
+                if method == Method::POST {
+                    r.destination = RequestDestination::Fetch;
+                    r.body = Some(Bytes::from_static(b"a=1"));
+                }
+                r.method = method;
+                r
+            };
+            let chain = [(302, 'A'), (302, 'B')];
+            let want = rows(&[('A', "GET", "-"), ('B', "GET", "A")]);
+            assert_eq!(replay_chain(script(Method::GET), &chain).await, Ok(want.clone()), "GET A > 302 A > 302 B");
+            assert_eq!(replay_chain(script(Method::POST), &chain).await, Ok(want), "POST A > 302 A > 302 B");
+        });
+    }
+
+    #[test]
+    fn under_replay_a_font_follows_the_chain_of_the_origin_fetch_metadata_gives_it() {
+        block_on(async {
+            // A font's Origin is the page's, from Fetch Metadata (it sets none itself): its chain starts there, as
+            // live. B > 302 A taints it (Chrome 148: `null`); A > 302 A sends none, then A to B.
+            let font = |start: &str| {
+                let mut r = Request::get(Url::parse(start).unwrap());
+                r.destination = RequestDestination::Font;
+                r.referrer = Some(Url::parse("http://a.test/page").unwrap());
+                r.container = Container::Document(r.referrer.clone());
+                r
+            };
+            assert_eq!(replay_chain(font("http://b.test/"), &[(302, 'A')]).await, Ok(rows(&[('A', "GET", "null")])), "B > 302 A");
+            assert_eq!(
+                replay_chain(font("http://a.test/"), &[(302, 'A'), (302, 'B')]).await,
+                Ok(rows(&[('A', "GET", "-"), ('B', "GET", "A")])),
+                "A > 302 A > 302 B"
+            );
+        });
+    }
+
+    /// Both checks of a hop, on an https page: the CORS one goes by the Origin it is given, and the mixed content
+    /// one by where the hop leads, whatever that Origin is.
+    #[test]
+    fn a_hop_is_judged_by_its_chains_origin_and_by_the_page() {
+        let page = Url::parse("https://a.test/page").unwrap();
+        let mut r = Request::get(Url::parse("https://a.test/s.js").unwrap())
+            .header(http::header::ORIGIN, HeaderValue::from_static("https://a.test"));
+        r.mode = Some(policy::RequestMode::Cors);
+        r.destination = RequestDestination::Script;
+        r.credentials = CredentialsMode::SameOrigin;
+        r.container = Container::Document(Some(page));
+        let refused = Arc::new(Mutex::new(None));
+        let check = hop_check(&r, None, &refused).expect("a check");
+        let ask = |hop: &str, origin: &str, allow: Option<&'static str>, to: &'static str| {
+            let mut response = HeaderMap::new();
+            response.insert(http::header::LOCATION, HeaderValue::from_static(to));
+            if let Some(allow) = allow {
+                response.insert("access-control-allow-origin", HeaderValue::from_static(allow));
+            }
+            let passed = check(&Url::parse(hop).unwrap(), origin, &response).is_ok();
+            let mixed = matches!(refused.lock().unwrap().take(), Some(NetError::MixedContent));
+            (passed, mixed)
+        };
+        const A: &str = "https://a.test";
+        // In the page's own origin, untainted: no CORS answer is needed.
+        assert_eq!(ask("https://a.test/s.js", A, None, "https://b.test/s.js"), (true, false));
+        // Back there after a hop that tainted the chain: one is.
+        assert_eq!(ask("https://a.test/s.js", "null", None, "https://a.test/t.js"), (false, false));
+        assert_eq!(ask("https://a.test/s.js", "null", Some(A), "https://a.test/t.js"), (false, false));
+        assert_eq!(ask("https://a.test/s.js", "null", Some("null"), "https://a.test/t.js"), (true, false));
+        // At another origin: the page's Origin has to be allowed.
+        assert_eq!(ask("https://b.test/s.js", A, None, "https://b.test/t.js"), (false, false));
+        assert_eq!(ask("https://b.test/s.js", A, Some(A), "https://b.test/t.js"), (true, false));
+        // To plain http: refused for each Origin.
+        for (hop, origin, allow) in [("https://a.test/s.js", A, None), ("https://b.test/s.js", A, Some("*")), ("https://a.test/s.js", "null", Some("*"))] {
+            assert_eq!(ask(hop, origin, allow, "http://b.test/s.js"), (false, true), "{hop} {origin}");
+        }
     }
 }
 

@@ -22,7 +22,7 @@ const TOGETHER: usize = 3;
 
 /// Hold every request until [`TOGETHER`] were open at once, one thread per connection.
 fn holding_font_server() -> (u16, Arc<(Mutex<Held>, Condvar)>) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let held = Arc::new((Mutex::new(Held::default()), Condvar::new()));
     let shared = held.clone();

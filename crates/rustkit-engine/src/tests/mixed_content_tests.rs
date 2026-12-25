@@ -7,7 +7,7 @@
 
 use super::*;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 use std::sync::{Arc, Mutex};
 
 const PAGE: &str = "https://page.test/";

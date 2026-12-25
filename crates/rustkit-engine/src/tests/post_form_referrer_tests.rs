@@ -19,7 +19,7 @@
 
 use super::*;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 
 fn serve() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

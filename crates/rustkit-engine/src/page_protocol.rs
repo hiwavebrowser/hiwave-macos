@@ -42,6 +42,10 @@ pub enum LoadState {
     Failed { error: String },
 }
 
+/// How long [`PageCmd::HoldUntil`] holds a page no test lets go.
+#[cfg(test)]
+const HOLD_GIVES_UP: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// What the window side asks the page to do.
 ///
 /// Commands that answer something carry a oneshot. On this PR the endpoint
@@ -180,10 +184,22 @@ pub enum PageCmd {
     /// meanwhile).
     #[cfg(test)]
     Block(u64),
+    /// Test hook: hold the page thread until the test lets it go, so "this call does not wait for the
+    /// page" is shown by the call returning at all, at any machine load. `held` hears once it is held.
+    /// A page never let go (the call did wait) goes on after [`HOLD_GIVES_UP`] and says so in `gave_up`.
+    #[cfg(test)]
+    HoldUntil {
+        held: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+        gave_up: Arc<std::sync::atomic::AtomicBool>,
+    },
     /// Test hook: panic the page thread while it holds the view's
     /// Inspector lock (T6 R1 condition 2).
     #[cfg(test)]
     PanicHoldingInspector,
+    /// Test hook: panic the page thread.
+    #[cfg(test)]
+    Panic,
 }
 
 /// What the Inspector asks the page. Node ids are the document's raw
@@ -500,6 +516,7 @@ fn waiting_dialog_handler(
     events: Sender<PageEvent>,
     control: Arc<rustkit_js::ViewControl>,
     wake_window: bool,
+    progress: Option<Arc<crate::page_health::Progress>>,
 ) -> crate::EngineDialogHandler {
     std::rc::Rc::new(move |_view, request: &crate::DialogRequest| {
         let (tx, rx) = mpsc::channel();
@@ -512,6 +529,8 @@ fn waiting_dialog_handler(
         if wake_window {
             crate::script_net::poke_live_turn();
         }
+        // A page waiting for the person is not a hung page.
+        let _waiting = progress.as_ref().map(|p| p.wait());
         let answer = loop {
             if control.stops_all() {
                 tracing::info!("Dialog given up: the page was stopped");
@@ -557,6 +576,8 @@ pub struct PageEndpoint {
 /// at its safe points (LAT15): the commands are read and applied here,
 /// with the engine the load passes in.
 pub(crate) struct EndpointSide {
+    /// Content thread: told on every turn that the page still moves.
+    progress: Option<Arc<crate::page_health::Progress>>,
     rx: Receiver<PageCmd>,
     events: Sender<PageEvent>,
     engine_events: Option<tokio::sync::mpsc::UnboundedReceiver<EngineEvent>>,
@@ -624,6 +645,7 @@ pub(crate) fn adopt(
     PageEndpoint {
         engine,
         side: EndpointSide {
+            progress: None,
             rx,
             events,
             engine_events,
@@ -785,7 +807,20 @@ impl EndpointSide {
                 self.report_ipc(engine);
             }
             PageCmd::SetVisible { visible } => {
+                let shown = visible && !self.visible;
                 self.visible = visible;
+                engine.set_page_hidden(self.view, !visible);
+                if shown {
+                    // VT2: nothing was painted while hidden; the first shown frame is current, at
+                    // the size the window gave it meanwhile (a resize queued just before the show).
+                    if let Err(e) = engine.flush_pending_resize(self.view) {
+                        tracing::debug!(error = %e, "layout after a resize failed");
+                    }
+                    if let Err(e) = engine.render_view(self.view) {
+                        tracing::debug!(error = %e, "the frame on showing the page failed");
+                    }
+                    self.publish_commit(engine);
+                }
             }
             PageCmd::ClearCookies => {
                 engine.clear_cookies();
@@ -809,6 +844,8 @@ impl EndpointSide {
                 let _ = reply.send(turn);
                 self.after_page_change(engine);
             }
+            // VT2: a hidden page paints nothing (its tab is behind another, its window minimised).
+            PageCmd::Render { .. } if !self.visible => {}
             PageCmd::Render { every } => {
                 if let Err(e) = engine.flush_pending_resize(self.view) {
                     tracing::debug!(error = %e, "layout after a resize failed");
@@ -890,6 +927,15 @@ impl EndpointSide {
             }
             #[cfg(test)]
             PageCmd::Block(ms) => std::thread::sleep(std::time::Duration::from_millis(ms)),
+            #[cfg(test)]
+            PageCmd::Panic => panic!("a page thread panic (test)"),
+            #[cfg(test)]
+            PageCmd::HoldUntil { held, release, gave_up } => {
+                let _ = held.send(());
+                if release.recv_timeout(HOLD_GIVES_UP) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                    gave_up.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
             #[cfg(test)]
             PageCmd::PanicHoldingInspector => {
                 if let Some(inspector) = engine.inspector(self.view) {
@@ -1178,7 +1224,7 @@ impl EndpointSide {
             let forward = |side: &std::cell::RefCell<&mut EndpointSide>| {
                 let mut side = side.borrow_mut();
                 let side = &mut **side;
-                forward_events(&mut side.engine_events, &side.events, &mut side.last_commit, &mut side.failed_nav, nav_id, wake);
+                forward_events(&mut side.engine_events, &side.events, &mut side.last_commit, &mut side.failed_nav, nav_id, wake, side.visible);
             };
             loop {
                 // Polled on the runtime's waker via the sleep below: a fetch
@@ -1457,10 +1503,16 @@ impl EndpointSide {
             &mut self.failed_nav,
             nav_id,
             wake,
+            self.visible,
         );
     }
 
     fn publish_commit(&mut self, engine: &mut Engine) {
+        // VT2: a hidden page presents nothing; showing it publishes its frame (`SetVisible`).
+        if !self.visible {
+            self.report_accessibility(engine);
+            return;
+        }
         let Some(commit) = engine.latest_commit(self.view).cloned() else {
             return;
         };
@@ -1581,6 +1633,9 @@ impl EndpointSide {
     /// with adjacent resizes, renders, live turns, moves and wheel steps
     /// collapsed. Clicks and keys keep their order.
     pub(crate) fn drain_coalesced(&mut self) -> Vec<PageCmd> {
+        if let Some(progress) = &self.progress {
+            progress.moved();
+        }
         let mut batch: Vec<PageCmd> = self.deferred.drain(..).collect();
         for _ in 0..64 {
             match self.rx.try_recv() {
@@ -2102,9 +2157,14 @@ impl PageEndpoint {
     /// has a thread of its own (the content thread): on the window's thread
     /// the wait would hold the window, so there the engine keeps no handler
     /// and no dialog is shown.
+    /// Call before [`Self::enable_dialogs`]: a dialog's wait is marked in it.
+    pub(crate) fn set_progress(&mut self, progress: Arc<crate::page_health::Progress>) {
+        self.side.progress = Some(progress);
+    }
+
     pub(crate) fn enable_dialogs(&mut self) {
         let Some(control) = self.engine.view_control(self.side.view) else { return };
-        let handler = waiting_dialog_handler(self.side.events.clone(), control, self.side.wake_window);
+        let handler = waiting_dialog_handler(self.side.events.clone(), control, self.side.wake_window, self.side.progress.clone());
         self.engine.set_dialog_handler(Some(handler));
     }
 
@@ -2202,7 +2262,7 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::SetHostReentry { .. }
         | PageCmd::InstallReentryProbe { .. } => false,
         #[cfg(test)]
-        PageCmd::Block(_) | PageCmd::PanicHoldingInspector => false,
+        PageCmd::Block(_) | PageCmd::HoldUntil { .. } | PageCmd::PanicHoldingInspector | PageCmd::Panic => false,
     }
 }
 
@@ -2213,6 +2273,8 @@ fn forward_events(
     failed_nav: &mut u64,
     nav_id: u64,
     wake: bool,
+    // VT2: false while the page is hidden: its frames are not sent (`SetVisible` sends the frame).
+    paint: bool,
 ) {
     let Some(rx) = engine_events.as_mut() else {
         return;
@@ -2264,7 +2326,7 @@ fn forward_events(
             }
             EngineEvent::ViewFocused { .. } => vec![PageEvent::Focused(true)],
             EngineEvent::FrameCommitted(commit) => {
-                if commit.list.is_none() {
+                if commit.list.is_none() || !paint {
                     Vec::new()
                 } else {
                     let key = (commit.nav_generation, commit.generation, commit.scroll_offset);
@@ -2592,6 +2654,34 @@ mod tests {
         endpoint.drain(None);
         assert_eq!(handle.last_sent_nav_id(), 1);
         let _ = handle.drain_events();
+    }
+
+    /// VT2 (R2 on #2128): a resize queued just before a hidden page is shown, with no turn
+    /// between, is laid out for the first shown frame; that frame is not the old size's.
+    #[test]
+    fn a_resize_queued_just_before_showing_is_in_the_first_shown_frame() {
+        let (handle, mut endpoint) = pair();
+        let (tx, _loaded) = oneshot::channel();
+        handle.send(PageCmd::LoadHtml {
+            html: "<div style='height:2000px'>a</div>".into(),
+            nav_id: 0,
+            internal_page: false,
+            reply: tx,
+        });
+        handle.send(PageCmd::Render { every: false });
+        endpoint.drain(None);
+        handle.send(PageCmd::SetVisible { visible: false });
+        endpoint.drain(None);
+        let _ = handle.drain_events();
+        let (tx, _resized) = oneshot::channel();
+        handle.send(PageCmd::Resize { bounds: Bounds { x: 0, y: 0, width: 600, height: 500 }, scale: 1.0, reply: tx });
+        handle.send(PageCmd::SetVisible { visible: true });
+        endpoint.drain(None);
+        let first = handle.drain_events().into_iter().find_map(|event| match event {
+            PageEvent::Commit(commit) => Some(commit.laid_out_for),
+            _ => None,
+        });
+        assert_eq!(first, Some((600, 500)), "the first frame after showing");
     }
 
     /// CLOCK3: the window thread's live turn (`PumpLive`, the loop with the

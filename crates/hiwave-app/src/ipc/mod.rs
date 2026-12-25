@@ -11,6 +11,11 @@ pub mod commands;
 use serde::{Deserialize, Serialize};
 use serde_json;
 
+/// What is wrong with a JSON text, without its values: serde's own message quotes them.
+pub fn json_fault(err: &serde_json::Error) -> String {
+    format!("{:?} error at line {} column {}", err.classify(), err.line(), err.column())
+}
+
 /// IPC message from JavaScript to Rust
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -96,6 +101,9 @@ pub enum IpcMessage {
     },
     OpenCommandPalette,
     CloseCommandPalette,
+
+    /// Delete the crash reports saved on this computer (CRASH-REPORTS).
+    DeleteCrashReports,
 
     // Shield (ad blocking)
     GetShieldStats,
@@ -565,3 +573,15 @@ pub const JS_BRIDGE: &str = r#"
     console.log('Zen IPC bridge initialized');
 })();
 "#;
+
+#[cfg(test)]
+mod json_fault_tests {
+    use super::json_fault;
+
+    #[test]
+    fn a_json_fault_does_not_quote_the_value() {
+        let err = serde_json::from_str::<u32>("\n\"Wombat plan\"").unwrap_err();
+        assert!(err.to_string().contains("Wombat"), "{err}");
+        assert_eq!(json_fault(&err), "Data error at line 2 column 13");
+    }
+}

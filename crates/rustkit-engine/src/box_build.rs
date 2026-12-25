@@ -226,19 +226,14 @@ impl layout_ctx::LayoutCtx {
                     let env = image_source::Env { viewport_w: vw, viewport_h: vh, dpr: self.building_dpr().max(0.1) };
                     let pick = Engine::pick_image_source(node, attributes, &env);
                     let density = pick.as_ref().map_or(1.0, |p| p.density);
-                    let src = pick.map(|p| p.url).unwrap_or_default();
 
                     // Parse explicit dimensions from attributes: HTML
                     // dimension values, so `245px` is 245, `7xyz` 7, `50%` a
                     // percentage and `+20` nothing (IMG-ATTR-UNITS). Only a
                     // plain number was read, as `f32::parse` reads it.
-                    let hint = |name: &str| {
-                        attributes
-                            .get(name)
-                            .and_then(|v| html_dimension(v, false))
-                            .and_then(|v| rustkit_css::parse_length(&v))
-                    };
+                    let hint = |name: &str| Engine::image_dimension(node, attributes, pick.as_ref(), name);
                     let (width_hint, height_hint) = (hint("width"), hint("height"));
+                    let src = pick.map(|p| p.url).unwrap_or_default();
                     // The px ones also stand in for a natural size the
                     // image does not have yet; a percentage cannot.
                     let px = |l: &Option<rustkit_css::Length>| match l {
@@ -334,22 +329,12 @@ impl layout_ctx::LayoutCtx {
                 // script draws on its 2D context replaces the image command
                 // in the display list (canvas_paint).
                 // <iframe> (nested browsing contexts, Stage 3): a replaced
-                // element, 300x150 without width/height (which are
-                // presentational hints here), whose paint is its frame's
-                // display list (`frame_key`).
+                // element, 300x150 with no ratio, whose paint is its frame's
+                // display list (`frame_key`). Its width/height attributes are
+                // hints in the cascade (`frame_presentational_hints`).
                 if tag_lower == "iframe" && self.nested_contexts.get() {
-                    let attr = |name: &str| {
-                        attributes
-                            .get(name)
-                            .and_then(|v| v.trim().trim_end_matches("px").parse::<f32>().ok())
-                            .filter(|v| *v >= 0.0)
-                    };
                     let mut b = LayoutBox::new(
-                        BoxType::Image {
-                            url: frame_key(node.id.raw()),
-                            natural_width: attr("width").unwrap_or(300.0),
-                            natural_height: attr("height").unwrap_or(150.0),
-                        },
+                        BoxType::Image { url: frame_key(node.id.raw()), natural_width: 300.0, natural_height: 150.0 },
                         style.clone(),
                     );
                     Engine::transfer_positioning(&mut b, &style);
@@ -397,7 +382,12 @@ impl layout_ctx::LayoutCtx {
                         .then(|| Engine::video_poster_target(attributes, self.building_base_url().as_ref()))
                         .flatten()
                         .map(|(_, u)| u);
-                    let cached = target.as_ref().and_then(|u| self.image_manager.get_cached(u));
+                    let answer = target.as_ref().and_then(|u| match blob_images::is_blob_url(u.as_str()) {
+                        true => self.with_building_lay(|lay| lay.blob_images.borrow().answer(node.id.raw(), u.as_str())).flatten(),
+                        false => Some(true),
+                    });
+                    let target = target.filter(|_| answer != Some(false));
+                    let cached = target.as_ref().filter(|_| answer.is_some()).and_then(|u| self.images().manager.get_cached(u));
                     // A poster still on its way (or that never comes) changes the box when it lands, and a reused
                     // tree refreshes only `<img>` boxes: such a build is not kept. One built from a cached poster is.
                     if target.is_some() && cached.is_none() {
@@ -1282,7 +1272,7 @@ impl layout_ctx::LayoutCtx {
                                         c.position,
                                         rustkit_layout::Position::Absolute
                                             | rustkit_layout::Position::Fixed
-                                    )
+                                    ) || c.only_anchors()
                                 })
                             {
                                 Some("a dropped inline keeps its out-of-flow boxes")
@@ -1384,12 +1374,13 @@ impl layout_ctx::LayoutCtx {
                             // positions out of the flow stays: a badge in an
                             // otherwise empty link still paints, at the
                             // link's place, and the line hears nothing of it
-                            // (#689 review, round 3).
+                            // (#689 review, round 3). A positioned inline in it
+                            // stays too: it is the containing block of its own.
                             for out_of_flow in child_box.children.into_iter().filter(|grandchild| {
                                 matches!(
                                     grandchild.position,
                                     rustkit_layout::Position::Absolute | rustkit_layout::Position::Fixed
-                                )
+                                ) || grandchild.only_anchors()
                             }) {
                                 Engine::push_child_hoisting_line_breaks(&mut layout_box.children, out_of_flow);
                             }
@@ -1504,6 +1495,7 @@ impl layout_ctx::LayoutCtx {
                 let out_of_flow = |b: &LayoutBox| {
                     matches!(b.style.position, rustkit_css::Position::Absolute | rustkit_css::Position::Fixed)
                         || matches!(&b.box_type, BoxType::Text(t) if t.is_empty())
+                        || b.is_off_the_line()
                 };
                 for i in 0..n {
                     let prev = (0..i).rev().find(|&j| !out_of_flow(&layout_box.children[j]));
@@ -2047,6 +2039,7 @@ impl layout_ctx::LayoutCtx {
         // `line-height`. They started from the initial values, so pseudo
         // text was always black 16px in the default face.
         let _border_style_declared = BorderStyleDeclaredScope::enter(pseudo);
+        let _css_wide = css_wide::CssWideScope::enter();
         let mut pseudo_style = ComputedStyle::new();
         // `display` is not inherited, but its initial value is `inline`, not
         // `Display`'s Rust default (Block). A pseudo with no `display` was an

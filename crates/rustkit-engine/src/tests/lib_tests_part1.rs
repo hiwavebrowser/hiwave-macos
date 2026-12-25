@@ -92,7 +92,10 @@ fn test_engine_builder() {
 fn load_html_does_not_inherit_the_previous_documents_stylesheets() {
     let mut engine = match EngineBuilder::new().javascript_enabled(false).build() {
         Ok(e) => e,
-        Err(_) => return, // no GPU adapter in this environment; nothing to assert
+        Err(_) => {
+            eprintln!("SKIPPED: no GPU adapter");
+            return;
+        }
     };
     let bounds = rustkit_viewhost::Bounds {
         x: 0,
@@ -102,7 +105,10 @@ fn load_html_does_not_inherit_the_previous_documents_stylesheets() {
     };
     let id = match engine.create_headless_view(bounds) {
         Ok(id) => id,
-        Err(_) => return,
+        Err(_) => {
+            eprintln!("SKIPPED: no GPU adapter");
+            return;
+        }
     };
 
     // Stand in for "a previous document brought stylesheets with it".
@@ -147,6 +153,7 @@ fn layout_only_engine() -> Option<Engine> {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -436,8 +443,7 @@ fn inline_svg_use_resolves_a_target_in_another_svg() {
         svg.render(0.0, 0.0, 50.0, 50.0)
             .iter()
             .filter(|c| match c {
-                rustkit_layout::DisplayCommand::FillPolygon { color, .. }
-                | rustkit_layout::DisplayCommand::FillCircle { color, .. } => {
+                rustkit_layout::DisplayCommand::FillPath { paint: rustkit_layout::PathPaint::Color(color), .. } => {
                     (color.r, color.g, color.b) == (0, 128, 0)
                 }
                 _ => false,
@@ -934,6 +940,7 @@ fn test_layout_tree_from_document() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -1008,6 +1015,7 @@ fn br_inside_an_inline_is_hoisted_to_the_block_flow() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -1099,6 +1107,7 @@ fn test_focus_within_does_not_match_in_the_static_frame() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -1316,6 +1325,7 @@ fn test_sibling_combinators_and_positional_pseudo_classes() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -1413,6 +1423,7 @@ fn test_display_list_generation() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -1530,6 +1541,7 @@ fn test_em_font_size_absolutizes_against_parent() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,
@@ -1611,6 +1623,7 @@ fn test_font_weight_numeric_and_relative_values_compute() {
         presenter: Some(Presenter::layout_only(compositor)),
         page_commits: HashMap::new(),
         media_backend: None,
+        script_filter: None,
         dialogs: Rc::default(),
         nav_seq: Arc::new(AtomicU64::new(0)),
         host_reentry_override: None,

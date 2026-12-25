@@ -8,7 +8,7 @@ use rustkit_js::{JsRuntime, JsValue};
 use rustkit_net::policy::FetchPolicy;
 use rustkit_net::{LoaderConfig, ResourceLoader};
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

@@ -36,6 +36,18 @@ pub trait InterceptHandler: Send + Sync {
     /// Called for each request. Return the action to take.
     fn intercept(&self, request: &Request) -> InterceptAction;
 
+    /// Called for each URL a redirect leads a request on to, with the request as it now stands. The same
+    /// question; a handler that counts requests overrides this, since it is not a new one.
+    fn intercept_hop(&self, request: &Request) -> InterceptAction {
+        self.intercept(request)
+    }
+
+    /// The same question about where the redirects of a cached response led. Refused, the request goes to the
+    /// network and is asked about there, so a handler that counts what it blocks overrides this too.
+    fn judge(&self, request: &Request) -> InterceptAction {
+        self.intercept_hop(request)
+    }
+
     /// The view's top-level document is now `url` (after redirects). The shield keys its per-site
     /// exceptions on it: a subresource's referrer can be an iframe, not the page.
     fn top_level_committed(&self, _url: &Url) {}
@@ -137,6 +149,7 @@ pub enum RuleAction {
 }
 
 /// Request interceptor with configurable rules.
+#[derive(Clone)]
 pub struct RequestInterceptor {
     allowed_origin: Option<url::Origin>,
     rules: Vec<InterceptRule>,
@@ -222,12 +235,37 @@ impl RequestInterceptor {
 
     /// Intercept a request.
     pub async fn intercept(&self, request: &Request) -> InterceptAction {
+        self.decide(request, |handler, request| handler.intercept(request))
+    }
+
+    /// The verdict for a caller that loads nothing now: nothing is counted ([`InterceptHandler::judge`]).
+    pub(crate) fn judge(&self, request: &Request) -> InterceptAction {
+        self.decide(request, |handler, request| handler.judge(request))
+    }
+
+    /// Whether a request that is under way may go on to `next`, where a redirect leads: the same question as
+    /// for its first URL, with its own type and document. A redirect cannot be sent elsewhere or rewritten:
+    /// a rule that would do that refuses it. `cached`: an earlier request was led there ([`InterceptHandler::judge`]).
+    pub(crate) fn permits_hop(&self, request: &Request, next: &Url, cached: bool) -> Result<(), Option<BlockReason>> {
+        let mut hop = request.clone();
+        hop.url = next.clone();
+        let ask = |handler: &dyn InterceptHandler, hop: &Request| match cached {
+            true => handler.judge(hop),
+            false => handler.intercept_hop(hop),
+        };
+        match self.decide(&hop, ask) {
+            InterceptAction::Allow => Ok(()),
+            InterceptAction::BlockedBy(reason) => Err(Some(reason)),
+            InterceptAction::Block | InterceptAction::Redirect(_) | InterceptAction::Modify(_) => Err(None),
+        }
+    }
+
+    fn decide(&self, request: &Request, ask: impl Fn(&dyn InterceptHandler, &Request) -> InterceptAction) -> InterceptAction {
         trace!(url = %crate::origin_for_log(&request.url), "Intercepting request");
 
         // Check custom handlers first
         for handler in &self.handlers {
-            let action = handler.intercept(request);
-            match action {
+            match ask(handler.as_ref(), request) {
                 InterceptAction::Allow => continue,
                 other => {
                     debug!(url = %crate::origin_for_log(&request.url), action = ?other, "Handler intercepted");
@@ -288,6 +326,8 @@ mod tests {
             image_set: false,
             is_replay_proxied: false,
             user_activation: false,
+            cache_site: None,
+            blob: None,
         }
     }
 
