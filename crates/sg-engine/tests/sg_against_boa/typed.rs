@@ -116,6 +116,31 @@ T(()=>JSON.stringify([1,2],(k,v)=>k==='1'?u:v));T(()=>JSON.parse('[1,2]',functio
 T(()=>[].slice.call(u));T(()=>[].concat(u).length);T(()=>[].map.call(u,x=>x*2));T(()=>[].indexOf.call(u,8));T(()=>[].push.call(u,1));T(()=>[].pop.call(u));T(()=>[].splice.call(u,0,1));T(()=>[].sort.call(new Uint8Array([3,1,2])));T(()=>[].filter.call(u,x=>x>7));T(()=>[].flat.call([u]).length);T(()=>[].with.call(u,0,5));T(()=>[].copyWithin.call(new Uint8Array([1,2,3]),0,1));T(()=>[].shift.call(new Uint8Array(1)));
 T(()=>Math.max.apply(null,u));T(()=>Object.fromEntries(Object.entries(u)).a);T(()=>JSON.stringify({...u}));T(()=>{var [a,...b]=u;return [a,b]});T(()=>Reflect.apply(Math.max,null,u));T(()=>new Set(u).size);T(()=>JSON.stringify(Object.getOwnPropertyDescriptors(new Uint8Array([1]))));T(()=>Object.groupBy(u,x=>x).a);T(()=>Object.is(u.toString,[].toString))"#];
 
+/// Buffers and arrays that change in the middle: while a value, an argument or a key is converted, while a getter runs,
+/// between two steps of an iterator.
+const MIDWAY: &[&str] = &[
+    r#"function mk(n,m){var b=new ArrayBuffer(n===undefined?8:n,{maxByteLength:m||16});return [b,new Uint8Array(b)]}
+T(()=>{var [b,u]=mk();u[3]=N('v',()=>{b.transfer();return 5});return [u.length,u[3]]});T(()=>{var [b,u]=mk();u[3]=N('v',()=>{b.resize(2);return 5});b.resize(8);return u});T(()=>{var [b,u]=mk(2);u[3]=N('v',()=>{b.resize(8);return 5});return u});T(()=>{var u=new Uint8Array(4),c;u[1]=N('v',()=>{c=u.buffer.transfer();return 5});return [u.length,new Uint8Array(c)]});
+T(()=>{var [b,u]=mk();u[1]+=N('v',()=>{b.transfer();return 5});return u.length});T(()=>{var [b,u]=mk();return Reflect.set(u,1,N('v',()=>{b.transfer();return 5}))});T(()=>{var [b,u]=mk(),o={};return [Reflect.set(o,1,N('v',5),u),u[1],o[1]]});T(()=>{var [b,u]=mk();return Reflect.set({},1,N('v',()=>{b.resize(1);return 5}),u)});T(()=>{'use strict';var [b,u]=mk();u[1]=N('v',()=>{b.resize(0);return 5});return u.length});T(()=>{var [b,u]=mk();u['-0']=N('v',()=>{b.transfer();return 5});return b.detached})"#,
+    r#"function mk(n,m){var b=new ArrayBuffer(n===undefined?8:n,{maxByteLength:m||16});return [b,new Uint8Array(b)]}
+T(()=>{var [b,u]=mk();Object.defineProperty(u,1,{value:N('v',()=>{b.transfer();return 5})});return u.length});T(()=>{var [b,u]=mk();return Reflect.defineProperty(u,1,{value:N('v',()=>{b.resize(1);return 5})})});T(()=>{var [b,u]=mk();return Reflect.defineProperty(u,1,{get value(){L.push('get');b.transfer();return 5}})});T(()=>{var [b,u]=mk(1);return [Reflect.defineProperty(u,1,{get value(){L.push('get');b.resize(4);return 5}}),u[1]]})"#,
+    r#"function mk(n,m){var b=new ArrayBuffer(n===undefined?8:n,{maxByteLength:m||16});return [b,new Uint8Array(b)]}
+T(()=>{var [b]=mk();return new Uint8Array(b,0,N('len',()=>{b.transfer();return 1}))});T(()=>{var [b]=mk();return new Uint8Array(b,0,N('len',()=>{b.resize(2);return 4}))});T(()=>{var [b]=mk(2);return new Uint8Array(b,0,N('len',()=>{b.resize(8);return 4}))});T(()=>{var [b]=mk();return new Uint8Array(b,N('off',()=>{b.resize(2);return 4}))});T(()=>{var [b]=mk();return new Uint8Array(b,N('off',()=>{b.resize(2);return 2}))});T(()=>{var b=new ArrayBuffer(8);return new Uint32Array(b,N('off',()=>{b.transfer();return 2}))})"#,
+    r#"function mk(n,m){var b=new ArrayBuffer(n===undefined?8:n,{maxByteLength:m||16});return [b,new Uint8Array(b)]}
+function nt(f){var t=function(){}.bind();Object.defineProperty(t,'prototype',{get(){L.push('proto');f();return Uint8Array.prototype}});return t}
+T(()=>{var [b]=mk();return Reflect.construct(Uint8Array,[b],nt(()=>b.transfer()))});T(()=>{var [b]=mk();return Reflect.construct(Uint8Array,[b,0,4],nt(()=>b.resize(2)))});T(()=>{var [b]=mk();return Reflect.construct(Uint8Array,[b],nt(()=>b.resize(2)))});T(()=>{var [b,u]=mk();return Reflect.construct(Uint8Array,[u],nt(()=>b.transfer()))});T(()=>{var [b,u]=mk();return Reflect.construct(Int16Array,[u],nt(()=>b.resize(3))).length});T(()=>{var a=[1,2,3];return Reflect.construct(Uint8Array,[a],nt(()=>{a.length=1}))});T(()=>{var a={length:2,0:1,1:2};return Reflect.construct(Uint8Array,[a],nt(()=>{a.length=5}))})"#,
+    r#"function mk(n,m){var b=new ArrayBuffer(n===undefined?8:n,{maxByteLength:m||16});return [b,new Uint8Array(b)]}
+T(()=>{var [b,u]=mk();return [u[3],u[N('k',()=>{b.transfer();return 3})]]});T(()=>{var [b,u]=mk();u[{toString(){L.push('k');b.resize(1);return '3'}}]=N('v',5);b.resize(8);return u});T(()=>{var [b,u]=mk(),r=[];for(var k in u){r.push(k);if(k==='2')b.resize(5)}return r});T(()=>{var [b,u]=mk(4),r=[];for(var x of u){r.push(x);if(r.length===2)b.resize(3)}return r});T(()=>{var [b,u]=mk(4),r=0;for(var x of u){r++;if(r===2)b.transfer()}return r});
+T(()=>{var [b,u]=mk(2),[c,w]=mk(4);return [].map.call(u,(x,i)=>{if(!i)b.resize(1);return i})});T(()=>JSON.stringify([1,2],(k,v)=>v));T(()=>{var [b,u]=mk(4);return JSON.stringify(u,(k,v)=>{if(k==='1')b.resize(2);return v})});T(()=>{var [b,u]=mk(4),n=0;return Object.entries(u).length});T(()=>{var [b,u]=mk(4);return Object.assign({},u,{get x(){b.transfer();return 1}},u)[3]})"#,
+    r#"function nt(f){var t=function(){}.bind();Object.defineProperty(t,'prototype',{get(){L.push('proto');f&&f();return Uint8Array.prototype}});return t}
+function R(a,f,k){T(()=>Reflect.construct(k||Uint8Array,[a],nt(f)))}
+var a=[1,2,3];R(a,()=>{a[1]=9});a=[1,2,3];R(a,()=>{a.push(4)});a=[1,,3];R(a);a=[1,,3];R(a,()=>{a[1]=5});a=[1,2,3];Object.defineProperty(a,1,{get(){L.push('g1');return 7}});R(a);a=[1,2,3];R(a,()=>{Object.defineProperty(a,1,{get(){L.push('g1');return 7}})});
+a=[N('a',()=>{a[2]=9;return 1}),N('b',2),3];R(a);a=[N('a',()=>{a[2]=9;return 1}),,3];R(a);a=[1,2];a.x=1;R(a,()=>{a[0]=4});a=[1,2,3];a.__proto__={__proto__:Array.prototype,1:8};delete a[1];R(a);a=[1,2,3];class S extends Array{}R(S.of(1,2),()=>{});var s=S.of(1,2);R(s,()=>{s[0]=5});a=[1.5,2.5];R(a,()=>{a[0]=4.5},Float64Array);a=Object.freeze([1,2]);R(a);
+a=[1,2,3];R(a,()=>{a[Symbol.iterator]=function(){L.push('own');return [7].values()}});a=[1,2,3];Array.prototype[5]=1;R(a,()=>{a[0]=6});delete Array.prototype[5];Array.prototype[1]=8;a=[1,,3];R(a);a=[1,,3];R(a,()=>{a[1]=5});delete Array.prototype[1];
+a=[Symbol()];R(a);a=[1,2];T(()=>new Uint8Array(a));var e=[1,2,3];T(()=>Uint8Array.from.call(function(n){e[0]=9;e.length=2;return new Uint8Array(n)},e));e=[1,2,3];T(()=>Uint8Array.from.call(function(n){e[1]=9;return new Uint8Array(n)},e));e=[1,2,3];T(()=>Uint8Array.from(e,(v,i)=>{e[2]=50;return v}));var st=new Set([1,2]);R(st,()=>{st.add(3)});R('abc'.split(''));
+var ip=Object.getPrototypeOf([].values()),nx=ip.next;ip.next=function(){L.push('nx');return nx.call(this)};a=[1,2];R(a,()=>{a[0]=9});"#,
+];
+
 fn check(list: &str, programs: &[&str]) {
     as_chrome(list, programs.iter().map(|p| format!("{PRELUDE}{p}")).collect());
 }
@@ -153,4 +178,9 @@ fn going_through_one_is_as_in_chrome() {
 #[test]
 fn json_and_array_methods_take_them_as_in_chrome() {
     check("TYPED_MIXED", MIXED);
+}
+
+#[test]
+fn what_changes_midway_is_seen_as_in_chrome() {
+    check("TYPED_MIDWAY", MIDWAY);
 }
