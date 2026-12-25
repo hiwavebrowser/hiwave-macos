@@ -2857,44 +2857,45 @@ mod tests {
     /// the user has left. Only one in the same portion was seen: eight pointer steps of 1.8 s each ran
     /// before a navigation on a heavy page.
     #[test]
-    fn a_navigation_or_close_drops_the_pointer_input_left_of_the_portion_at_work() {
-        for closes in [false, true] {
-            let page = page();
-            let mut loaded = page.load_html("<body style='margin:0'><a href='https://next.test/' style='display:block;height:100px'>next</a>");
-            assert!(wait_recv(&mut loaded, Duration::from_secs(60)).unwrap().is_ok());
-            let hold = || {
-                let ((held, is_held), (let_go, release)) = (mpsc::channel(), mpsc::channel());
-                page.enqueue(PageCmd::HoldUntil { held, release, gave_up: Arc::default() });
-                (is_held, let_go)
-            };
-            let on = |is_held: mpsc::Receiver<()>| is_held.recv_timeout(Duration::from_secs(60)).expect("the page is held");
-            let click = || {
-                let (reply, outcome) = oneshot::channel();
-                page.enqueue(PageCmd::Input(PageInput::Click { x: 20.0, y: 20.0, reply }));
-                outcome
-            };
-            // What waits behind the first hold is one portion: the second hold, a click, the third, a click.
-            let (first, go) = hold();
-            on(first);
-            let (second, go_second) = hold();
-            let mut before = click();
-            let (third, go_third) = hold();
-            let mut after = click();
-            drop(go);
-            on(second);
-            drop(go_second);
-            on(third);
-            if closes {
-                page.shutdown();
-            } else {
-                let _next = page.load_html("<p>next</p>");
-            }
-            drop(go_third);
-            let before = wait_recv(&mut before, Duration::from_secs(60)).expect("an answer");
-            assert!(before.navigate.is_some(), "closes {closes}: with nothing to leave for, a click counts");
-            let after = wait_recv(&mut after, Duration::from_secs(60)).expect("an answer");
-            assert!(after.navigate.is_none(), "closes {closes}: the click ran on the page being left: {after:?}");
-        }
+    fn a_navigation_drops_the_pointer_input_left_of_the_portion_at_work() {
+        click_left_behind(|page| drop(page.load_html("<p>next</p>")));
+    }
+
+    #[test]
+    fn a_close_drops_the_pointer_input_left_of_the_portion_at_work() {
+        click_left_behind(ContentThread::shutdown);
+    }
+
+    /// `leave` comes while the page works on a portion with a click still in it: that click does nothing.
+    fn click_left_behind(leave: impl FnOnce(&ContentThread)) {
+        let page = page();
+        let mut loaded = page.load_html("<body style='margin:0'><a href='https://next.test/' style='display:block;height:100px'>next</a>");
+        assert!(wait_recv(&mut loaded, Duration::from_secs(60)).unwrap().is_ok());
+        let hold = || {
+            let ((held, is_held), (let_go, release)) = (mpsc::channel(), mpsc::channel());
+            page.enqueue(PageCmd::HoldUntil { held, release, gave_up: Arc::default() });
+            (is_held, let_go)
+        };
+        let on = |is_held: mpsc::Receiver<()>| is_held.recv_timeout(Duration::from_secs(60)).expect("the page is held");
+        let click = || {
+            let (reply, outcome) = oneshot::channel();
+            page.enqueue(PageCmd::Input(PageInput::Click { x: 20.0, y: 20.0, reply }));
+            outcome
+        };
+        // What waits behind the first hold is one portion: a click, the second hold, a click.
+        let (first, go) = hold();
+        on(first);
+        let mut before = click();
+        let (second, go_second) = hold();
+        let mut after = click();
+        drop(go);
+        on(second);
+        leave(&page);
+        drop(go_second);
+        let before = wait_recv(&mut before, Duration::from_secs(60)).expect("an answer");
+        assert!(before.navigate.is_some(), "with nothing to leave for, a click counts");
+        let after = wait_recv(&mut after, Duration::from_secs(60)).expect("an answer");
+        assert!(after.navigate.is_none(), "the click ran on the page being left: {after:?}");
     }
 
     fn poll_until(page: &ContentThread, budget: Duration, mut done: impl FnMut(&[PageEvent]) -> bool) -> Vec<PageEvent> {
