@@ -3,7 +3,7 @@
 use sg_bytecode::compile;
 use sg_store::HeapStore;
 use sg_vm::model::Model;
-use sg_vm::{Halt, Store, Vm};
+use sg_vm::{Store, Vm};
 
 #[path = "../../sg-vm/tests/tables.rs"]
 mod of_the_stand_in;
@@ -18,14 +18,14 @@ fn a_table_on_the_heap_does_what_a_list_would() {
     }
 }
 
-fn run<S: Store>(store: S, source: &str) -> (String, Result<(), Halt>) {
+fn run<S: Store>(store: S, source: &str) -> String {
     let mut vm = Vm::new(store).expect("an empty heap has room");
     assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
     vm.set_native_stack(1 << 20);
     let main = compile(source, 1 << 20).unwrap_or_else(|e| panic!("{e:?}: {source}"));
     let program = vm.load(&main).expect("good bytecode");
-    let end = vm.run(program).map(|_| ());
-    (format!("{:?} {:?}", vm.output(), vm.thrown_name()), end)
+    let end = vm.run(program).map(|_| ()).map_err(|_| vm.thrown_name());
+    format!("{:?} {end:?}", vm.output())
 }
 
 const PROGRAMS: &[&str] = &[
@@ -59,7 +59,7 @@ const PROGRAMS: &[&str] = &[
 fn programs_end_as_on_the_stand_in_with_every_seed() {
     for source in PROGRAMS {
         let expected = run(Model::new(1 << 14, 0), source);
-        assert!(expected.1.is_ok(), "{expected:?}: {source}");
+        assert!(expected.ends_with("Ok(())"), "{expected}: {source}");
         for seed in 0..8 {
             assert_eq!(run(HeapStore::with_seed(1 << 14, 0, seed), source), expected, "seed {seed}: {source}");
         }
@@ -74,16 +74,7 @@ fn a_full_table_refuses_as_on_the_stand_in() {
                   for (i = 0; i < 31; i++) s.delete(i); try { s.add('x'); } catch (e) { print(e.message); } s.delete(31); \
                   s.add('x'); print(s.size, [...s][0]); var m = new Map(); try { for (;;) m.set({}, 1); } catch (e) { print(m.size, e.message); }";
     let expected = run(Model::new(1 << 14, 0).with_table_most(64), source);
-    assert!(expected.0.contains("maximum size exceeded"), "{expected:?}");
+    assert!(expected.contains("maximum size exceeded"), "{expected}");
     assert_eq!(run(HeapStore::with_seed(1 << 14, 0, 3).with_table_most(64), source), expected);
     assert_eq!(run(HeapStore::with_seed(1 << 14, 1, 3).with_table_most(64), source), expected);
-}
-
-/// Until bigints are compared by value.
-#[test]
-fn a_bigint_as_a_key_stops_the_program() {
-    for source in ["new Map([[1n, 2]]);", "try { new Set().has(1n); } catch (e) {} print('went on');"] {
-        let (_, end) = run(HeapStore::new(1 << 14, 0), source);
-        assert!(matches!(end, Err(Halt::Unsupported("a bigint as the key of a map or set"))), "{end:?}: {source}");
-    }
 }
