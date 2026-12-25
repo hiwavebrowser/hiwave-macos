@@ -7,7 +7,6 @@ use crate::iterator::{not_iterable, Iteration};
 use crate::map::species;
 use crate::message::{key_text, register, tell, wrong_value, Part};
 use crate::object::{about_key, is_length, is_writable, refused_assignment};
-use crate::string::text::MAX_LENGTH as LONGEST_STRING;
 use crate::{built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store, Word};
 
@@ -695,7 +694,8 @@ fn join_all<'s, S: Store>(
         if !scope.is_nullish(value) {
             text.extend(text_of(&scope, value)?);
         }
-        if text.len() > LONGEST_STRING {
+        // The longest string there can be: past it the result could not be made.
+        if !sg_vm::string_fits(Some(text.len())) {
             return Err(cx.range_error("Invalid string length"));
         }
     }

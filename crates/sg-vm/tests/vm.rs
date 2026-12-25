@@ -259,3 +259,19 @@ fn every_class_comes_back_from_its_number() {
     assert_eq!(Class::from_u8(Class::ALL.len() as u8), None);
     assert_eq!(Class::from_u8(u8::MAX), None);
 }
+
+/// The longest string is `MAX_STRING_LENGTH` units: that many fit, one more does not, and neither does a length too
+/// long to count. The program that reaches the limit through the engine needs gigabytes; this is the same question.
+#[test]
+fn a_string_fits_up_to_the_longest_and_no_further() {
+    use sg_vm::{string_fits, MAX_STRING_LENGTH};
+    assert_eq!(MAX_STRING_LENGTH, 536_870_888);
+    assert!(string_fits(Some(0)));
+    assert!(string_fits(Some(MAX_STRING_LENGTH - 1)));
+    assert!(string_fits(Some(MAX_STRING_LENGTH)));
+    assert!(!string_fits(Some(MAX_STRING_LENGTH + 1)));
+    assert!(!string_fits((1usize << 28).checked_add(1 << 28)));
+    assert!(string_fits((1usize << 28).checked_add((1 << 28) - 24)));
+    assert!(!string_fits(usize::MAX.checked_add(1)));
+    assert!(!string_fits(None));
+}
