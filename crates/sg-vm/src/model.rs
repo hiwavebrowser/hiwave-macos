@@ -995,3 +995,17 @@ impl Store for Model {
         self.pending.replace(Value::undefined())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Bytes;
+
+    #[test]
+    fn a_shorter_buffer_counts_what_it_holds() {
+        let mut bytes = Bytes::default();
+        for length in [1000, 10, 5000, 5001, 0, 3] {
+            bytes.set_length(length);
+            assert_eq!((bytes.data.len() as u64, bytes.data.capacity() as u64), (length, length));
+        }
+    }
+}

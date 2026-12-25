@@ -4,7 +4,7 @@
 //! gives them out and takes them all back when it ends. Nothing here hands out a heap value that outlives the next
 //! allocation: [`Scope::peek`] is for tests of kind and for numbers.
 use crate::host::{Side, Zone};
-use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, RESERVE};
+use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, FUEL, RESERVE};
 use crate::runtime::Descriptor;
 use crate::store::{Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
 use std::cell::Cell;
@@ -556,10 +556,12 @@ impl<'v, S: Store> Scope<'v, S> {
         Ok(Some((self.root(key)?, self.root(value)?, after)))
     }
 
-    // ---- bytes: see `Store` ----
+    // ---- bytes: see `Store`. What makes or moves them can take a whole collection, also when it is refused, so each
+    // time the interrupt word is looked at ----
 
     /// `None` when there is no memory for them.
     pub fn new_bytes(&self, length: u64, maximum: Option<u64>) -> R<Option<Local<'_>>> {
+        self.charge(FUEL)?;
         self.store().new_bytes(length, maximum).ok().map(|bytes| self.root(bytes)).transpose()
     }
 
@@ -569,11 +571,13 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// Whether they have this length now: not when there is no memory, nor when they cannot be that long.
     pub fn set_bytes_length(&self, bytes: Local, length: u64) -> R<bool> {
+        self.charge(FUEL)?;
         Ok(self.store().set_bytes_length(self.cell(bytes)?, length).unwrap_or(false))
     }
 
     /// Moves them to new ones. `None`, and nothing changed, when there is no memory, or they are detached.
     pub fn transfer_bytes(&self, bytes: Local, length: u64, maximum: Option<u64>) -> R<Option<Local<'_>>> {
+        self.charge(FUEL)?;
         let new = self.store().transfer_bytes(self.cell(bytes)?, length, maximum);
         new.ok().flatten().map(|bytes| self.root(bytes)).transpose()
     }
