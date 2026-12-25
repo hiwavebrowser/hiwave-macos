@@ -1,5 +1,6 @@
 //! Option+e with nothing editable focused: the page hears `keydown` and `keyup` with `key` "Dead", and nothing is
 //! composed, typed or done. Until then the app dropped a key without text, and a page's Option+e shortcut was dead.
+//! Chrome 148's answers: docs/diagnostics/2026-12-25/dead_keys_cft148.txt.
 
 use super::*;
 
