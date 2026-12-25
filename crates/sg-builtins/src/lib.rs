@@ -33,6 +33,7 @@ mod set;
 mod sort;
 mod string;
 mod symbol;
+mod weak;
 
 pub use promise::{announce, end_of_turn, late_handlers};
 use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
@@ -84,6 +85,8 @@ mod kept {
     pub const BUFFER: usize = LIBRARY + 40;
     /// The lists of rejected promises, see `promise/rejected.rs`.
     pub const REJECTED: usize = LIBRARY + 45;
+    /// The prototypes of `WeakMap`, `WeakSet`, `WeakRef` and `FinalizationRegistry`.
+    pub const WEAK: usize = LIBRARY + 46;
 }
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
@@ -134,6 +137,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     regexp::install(&cx)?;
     set::install(&cx)?;
     string::install(&cx)?;
+    weak::install(&cx)?;
     // The realm made `print` before any of these; a shell adds it after them.
     cx.move_last(global, names::PRINT)
 }

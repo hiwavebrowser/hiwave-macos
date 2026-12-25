@@ -276,6 +276,12 @@ classes! {
     ArrayBuffer,
     /// Three slots, which `promise/state.rs` in sg-builtins describes.
     Promise,
+    /// These four are described in `weak.rs` of sg-builtins. One slot each: a map with the entries, a set with them, the
+    /// target, and a set.
+    WeakMap,
+    WeakSet,
+    WeakRef,
+    FinalizationRegistry,
 }
 
 impl Class {
