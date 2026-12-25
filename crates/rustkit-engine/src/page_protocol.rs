@@ -11,6 +11,8 @@
 //! changes. The content thread is a later PR: it moves the endpoint onto
 //! its own thread and leaves the handle where it is.
 
+mod page_input;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::collections::VecDeque;
@@ -332,38 +334,6 @@ impl PageInput {
             | PageInput::Accessibility(_) => {}
         }
         self
-    }
-}
-
-impl PageInput {
-    /// Whether a person's pointer or keyboard (or an assistive client) made it on the page they saw; the
-    /// rest are the window's own questions and notices.
-    fn is_made_on_the_page(&self) -> bool {
-        match self {
-            PageInput::Accessibility(_)
-            | PageInput::TextKey { .. }
-            | PageInput::KeyUp { .. }
-            | PageInput::DeadKey { .. }
-            | PageInput::MouseDown { .. }
-            | PageInput::SecondaryDown { .. }
-            | PageInput::SecondaryUp { .. }
-            | PageInput::MouseMove { .. }
-            | PageInput::MouseLeave
-            | PageInput::Click { .. }
-            | PageInput::FocusAt { .. }
-            | PageInput::Scroll { .. }
-            | PageInput::ScrollAt { .. }
-            | PageInput::FormSubmit { .. }
-            | PageInput::CommandKey { .. }
-            | PageInput::Ime(_)
-            | PageInput::Edit(_) => true,
-            PageInput::LinkAt { .. }
-            | PageInput::TakeNavigation { .. }
-            | PageInput::TakeOpenRequests { .. }
-            | PageInput::HasFocus { .. }
-            | PageInput::HasTextFocus { .. }
-            | PageInput::TabFocus { .. } => false,
-        }
     }
 }
 
@@ -720,16 +690,8 @@ pub(crate) struct EndpointSide {
     /// navigation, Stop, Close, a live turn) and every command after
     /// the first of them, in order. Read before the channel.
     deferred: VecDeque<PageCmd>,
-    /// The navigation whose document input goes to. Input that waits when another document takes the
-    /// view was made on the page before it and is dropped ([`Self::leave_input_behind`]).
-    input_for: u64,
-    /// The view is the app's own (its chrome, a panel). It shows only the app's documents, so it hears what
-    /// was typed while it opened.
-    app_owned: bool,
-    /// The primary button is down.
-    button_down: bool,
-    /// The primary button went down on the page before this one: its release is no click here.
-    pressed_before: bool,
+    /// Whose the pointer and key input is.
+    input: page_input::InputState,
     /// A command served at a safe point asked to leave the page (a
     /// followed link, a submit, a script navigation).
     asked_to_leave: std::cell::Cell<bool>,
@@ -757,8 +719,7 @@ pub(crate) fn adopt(
     events: Sender<PageEvent>,
 ) -> PageEndpoint {
     let engine_events = engine.take_event_receiver();
-    // A view that has its document already is one the window shows.
-    let input_for = engine.view_control(view).map_or(0, |control| control.committed_nav());
+    let input = page_input::InputState::of(&engine, view);
     PageEndpoint {
         engine,
         side: EndpointSide {
@@ -777,10 +738,7 @@ pub(crate) fn adopt(
             failed_nav: 0,
             devtools_counters: Arc::default(),
             deferred: VecDeque::new(),
-            input_for,
-            app_owned: false,
-            button_down: false,
-            pressed_before: false,
+            input,
             asked_to_leave: std::cell::Cell::new(false),
             accessibility: false,
             last_accessibility: None,
@@ -1005,7 +963,7 @@ impl EndpointSide {
             }
             PageCmd::SetAppOwned { owned } => {
                 engine.set_app_owned(self.view, owned);
-                self.app_owned = owned;
+                self.input.app_owned = owned;
             }
             PageCmd::ArmOpenPost { url, post } => {
                 engine.arm_open_post(self.view, &url, post);
@@ -1178,7 +1136,7 @@ impl EndpointSide {
             }
             PageInput::DeadKey { code, up, mods } => engine.handle_dead_key(view, code, up, mods),
             PageInput::MouseDown { x, y, clicks, shift } => {
-                (self.button_down, self.pressed_before) = (true, false);
+                self.input.pressed();
                 engine.mouse_down_with(view, x, y, clicks.max(1), shift);
             }
             PageInput::SecondaryDown { x, y } => {
@@ -1190,13 +1148,7 @@ impl EndpointSide {
             PageInput::MouseMove { x, y } => engine.mouse_move_at_point(view, x, y),
             PageInput::MouseLeave => engine.mouse_leave(view),
             PageInput::Click { x, y, reply } => {
-                self.button_down = false;
-                let outcome = if std::mem::take(&mut self.pressed_before) {
-                    engine.release_at_point(view, x, y);
-                    crate::ClickOutcome::default()
-                } else {
-                    engine.click_at_point(view, x, y)
-                };
+                let outcome = self.input.release(engine, view, x, y);
                 if let Some(url) = outcome.navigate.clone() {
                     let nav_id = engine.nav_id(view).unwrap_or(0);
                     self.emit(PageEvent::NavigateRequested {
@@ -1427,7 +1379,7 @@ impl EndpointSide {
         // here from the channel and leave in order once the load returns,
         // so it is bounded by what the channel carried meanwhile.
         let queued: Vec<PageCmd> = self.deferred.drain(..).collect();
-        self.deferred = coalesce(queued).into();
+        self.deferred = self.coalesced(queued).into();
         self.asked_to_leave.set(false);
         while self.deferred.front().is_some_and(runs_mid_load) {
             let Some(cmd) = self.deferred.pop_front() else { break };
@@ -1517,63 +1469,6 @@ impl EndpointSide {
     /// [`Engine::load_tail_open`].
     pub fn load_tail_open(&self, engine: &Engine) -> bool {
         engine.load_tail_open(self.view)
-    }
-
-    /// The view has a document the window has no frame of: what a person did meanwhile, they did on the
-    /// page before. It is dropped here, and what follows too until the window gets the frame
-    /// ([`Self::input_goes_to`]) or the load is over.
-    fn leave_input_behind(&mut self, engine: &Engine, load_over: bool) {
-        let Some(document) = engine.view_control(self.view).map(|control| control.committed_nav()) else {
-            return;
-        };
-        if load_over {
-            self.input_goes_to(document);
-        } else if document != self.input_for {
-            self.drop_waiting_input();
-        }
-    }
-
-    /// The window is about to show `document`: input is made on it from now on. Called before its first
-    /// frame is sent, so what waits was made on the page before. Navigation ids grow, and a late frame
-    /// of an older document changes nothing.
-    fn input_goes_to(&mut self, document: u64) {
-        if document > self.input_for {
-            self.drop_waiting_input();
-            self.input_for = document;
-        }
-    }
-
-    /// Drop the pointer and key input that waits; the rest keeps its order.
-    fn drop_waiting_input(&mut self) {
-        if self.app_owned {
-            return;
-        }
-        while let Ok(cmd) = self.rx.try_recv() {
-            self.deferred.push_back(cmd);
-        }
-        let mut dropped = 0usize;
-        for cmd in std::mem::take(&mut self.deferred) {
-            match cmd {
-                PageCmd::Input(input) if input.is_made_on_the_page() => {
-                    dropped += 1;
-                    match input {
-                        PageInput::MouseDown { .. } => self.button_down = true,
-                        PageInput::Click { .. } => self.button_down = false,
-                        PageInput::CommandKey { key, token, .. } => {
-                            // The menu takes a chord the page does not claim; an edit belongs to the page before too.
-                            let claimed = matches!(key.to_ascii_lowercase().as_str(), "v" | "x" | "z");
-                            self.emit(PageEvent::KeyEquivalentDone { token, claimed });
-                        }
-                        _ => {}
-                    }
-                }
-                other => self.deferred.push_back(other),
-            }
-        }
-        self.pressed_before = self.button_down;
-        if dropped > 0 {
-            tracing::info!(dropped, "Input made on the page before this one dropped");
-        }
     }
 
     fn after_page_change(&mut self, engine: &mut Engine) {
@@ -1864,7 +1759,7 @@ impl EndpointSide {
                 Err(_) => break,
             }
         }
-        coalesce(batch)
+        self.coalesced(batch)
     }
 
     /// LINKS-SLOW part 2 delta R1: take a command that arrived while the loop waited, if any, onto
@@ -2750,53 +2645,7 @@ pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
             other => out.push(other),
         }
     }
-    // Pointer input queued ahead of a navigation is for a document the
-    // user has left (Z row S2, reopened: a load held the thread for 11 s
-    // while the pointer moved; the thirty moves, leaves, presses and
-    // clicks waiting when the tab was closed were each a ~100 ms hover
-    // restyle on the leaving page, every listener refused by the
-    // navigation's interrupt word, and the new page loaded three seconds
-    // late). A queued click is answered with nothing: the window does not
-    // wait on it. Keys and scrolls are left alone; input marks stay for
-    // the latency figure; input behind the navigation is the next
-    // document's.
-    let leaving = out.iter().rposition(|cmd| {
-        matches!(
-            cmd,
-            PageCmd::Navigate { .. } | PageCmd::LoadHtml { .. } | PageCmd::Reload { .. } | PageCmd::Close
-        )
-    });
-    let Some(at) = leaving else {
-        return out;
-    };
-    let mut kept = Vec::with_capacity(out.len());
-    let mut dropped = 0usize;
-    for (i, cmd) in out.into_iter().enumerate() {
-        if i < at {
-            match cmd {
-                PageCmd::Input(PageInput::MouseMove { .. }
-                    | PageInput::MouseLeave
-                    | PageInput::MouseDown { .. }
-                    | PageInput::SecondaryDown { .. }
-                    | PageInput::SecondaryUp { .. },
-                ) => {
-                    dropped += 1;
-                    continue;
-                }
-                PageCmd::Input(PageInput::Click { reply, .. }) => {
-                    let _ = reply.send(crate::ClickOutcome::default());
-                    dropped += 1;
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        kept.push(cmd);
-    }
-    if dropped > 0 {
-        tracing::info!(dropped, "Pointer input queued ahead of a navigation dropped: the page is being left");
-    }
-    kept
+    page_input::without_input_for_the_page_left(out)
 }
 
 fn scroll_dy_for_unhandled_key(key_code: u32, key: &str) -> Option<f32> {

@@ -2952,6 +2952,24 @@ mod tests {
         assert_eq!(heard(&page), "String(\"/next|mouseup mousedown mouseup click|true|\")");
     }
 
+    /// As above, with the press still queued when the window asks for the next page.
+    #[test]
+    fn a_button_pressed_just_before_a_navigation_and_released_on_the_next_page_is_no_click() {
+        let (port, _release, _seen) = serve(|_, _| (200, "text/html\r\nCache-Control: no-store", INPUT_PAGE.into()));
+        let url = |path: &str| Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
+        let page = page();
+        let first = page.navigate(url("/"));
+        wait_complete(&page, first);
+        page.enqueue(PageCmd::Block(300));
+        page.input(PageInput::MouseDown { x: 10.0, y: 10.0, clicks: 1, shift: false });
+        let nav_id = page.navigate(url("/next"));
+        wait_complete(&page, nav_id);
+        page.input(PageInput::Click { x: 10.0, y: 10.0, reply: oneshot::channel().0 });
+        assert_eq!(heard(&page), "String(\"/next|mouseup|false|\")");
+        click(&page, 10.0, 10.0);
+        assert_eq!(heard(&page), "String(\"/next|mouseup mousedown mouseup click|true|\")");
+    }
+
     /// The app loads all five with `navigate_by`; a page's own request comes to the window first.
     #[test]
     fn a_page_hears_only_its_own_input_however_it_was_asked_for() {
