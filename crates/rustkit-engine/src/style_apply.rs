@@ -612,6 +612,40 @@ impl layout_ctx::LayoutCtx {
                 "horizontal" | "inline-axis" => style.webkit_box_orient_vertical = false,
                 _ => {}
             },
+            "-webkit-box-direction" => match value.to_ascii_lowercase().as_str() {
+                "normal" => style.webkit_box_reverse = false,
+                "reverse" => style.webkit_box_reverse = true,
+                _ => {}
+            },
+            "-webkit-box-align" => {
+                style.webkit_box_align = match value.to_ascii_lowercase().as_str() {
+                    "stretch" => rustkit_css::AlignItems::Stretch,
+                    "start" => rustkit_css::AlignItems::FlexStart,
+                    "end" => rustkit_css::AlignItems::FlexEnd,
+                    "center" => rustkit_css::AlignItems::Center,
+                    "baseline" => rustkit_css::AlignItems::Baseline,
+                    _ => return,
+                };
+            }
+            "-webkit-box-pack" => {
+                style.webkit_box_pack = match value.to_ascii_lowercase().as_str() {
+                    "start" => rustkit_css::JustifyContent::Normal,
+                    "end" => rustkit_css::JustifyContent::FlexEnd,
+                    "center" => rustkit_css::JustifyContent::Center,
+                    "justify" => rustkit_css::JustifyContent::SpaceBetween,
+                    _ => return,
+                };
+            }
+            "-webkit-box-flex" => {
+                if let Some(flex) = value.parse::<f32>().ok().filter(|f| f.is_finite()) {
+                    style.webkit_box_flex = flex;
+                }
+            }
+            "-webkit-box-ordinal-group" => {
+                if let Some(group) = value.parse::<u32>().ok().filter(|g| *g > 0) {
+                    style.webkit_box_ordinal = group - 1;
+                }
+            }
             "-webkit-line-clamp" => {
                 if let Some(clamp) = rustkit_css::parse_webkit_line_clamp(value) {
                     style.webkit_line_clamp = clamp;

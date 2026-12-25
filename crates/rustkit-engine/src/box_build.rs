@@ -200,7 +200,7 @@ impl layout_ctx::LayoutCtx {
                 if out_of_flow {
                     style.float = rustkit_css::Float::None;
                 }
-                let is_item = parent_style.is_some_and(|p| p.display.is_flex() || p.display.is_grid());
+                let is_item = parent_style.is_some_and(ComputedStyle::blockifies_children);
                 let floated = style.float != rustkit_css::Float::None;
                 // The root is blockified where `<html>`'s style is computed
                 // (layout starts at body). A document with no body builds
@@ -1563,6 +1563,9 @@ impl layout_ctx::LayoutCtx {
                 // misparented table boxes among this element's children
                 // (theirs are already fixed).
                 rustkit_layout::table::fixup_table_children(&mut layout_box);
+                if layout_box.style.is_webkit_flexbox() {
+                    Engine::wrap_inline_runs(&mut layout_box);
+                }
 
                 layout_box
             }
@@ -2152,7 +2155,7 @@ impl layout_ctx::LayoutCtx {
         if pseudo_out_of_flow {
             pseudo_style.float = rustkit_css::Float::None;
         }
-        if parent.is_some_and(|p| p.display.is_flex() || p.display.is_grid())
+        if parent.is_some_and(ComputedStyle::blockifies_children)
             || pseudo_out_of_flow
             || pseudo_style.float != rustkit_css::Float::None
         {

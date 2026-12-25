@@ -901,7 +901,7 @@ impl layout_ctx::LayoutCtx {
             if out_of_flow {
                 child_style.float = rustkit_css::Float::None;
             }
-            let is_item = style.display.is_flex() || style.display.is_grid();
+            let is_item = style.blockifies_children();
             if is_item || out_of_flow || child_style.float != rustkit_css::Float::None {
                 child_style.display = child_style.display.blockified();
             }
@@ -1758,7 +1758,7 @@ pub(crate) fn computed_style_lines(b: &LayoutBox) -> String {
         ("direction", css_keyword(&format!("{:?}", s.logical_flow.direction))),
         ("text-transform", css_keyword(&format!("{:?}", s.text_transform))),
         ("white-space", css_keyword(&format!("{:?}", s.white_space))),
-        ("flex-direction", css_keyword(&format!("{:?}", s.flex_direction))),
+        ("flex-direction", css_keyword(&format!("{:?}", s.with_authored_flex().flex_direction))),
         // A string in double quotes, `"` and `\` escaped; `normal` with no
         // string (Chrome 148 reads `none` on an element as `normal` too).
         // netflix's form picks its layout from it.

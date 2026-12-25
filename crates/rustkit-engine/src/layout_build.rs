@@ -114,6 +114,44 @@ impl Engine {
             || b.style.display.is_atomic_inline()
     }
 
+    /// Put each run of inline-level children in one anonymous block: the items of a `-webkit-box`
+    /// (text, spans and `<br>`s together, where `display: flex` makes each element an item). A text
+    /// alone is an item as it is.
+    pub(crate) fn wrap_inline_runs(parent: &mut LayoutBox) {
+        fn close(run: &mut Vec<LayoutBox>, out: &mut Vec<LayoutBox>, style: &ComputedStyle) {
+            if run.len() == 1 && matches!(run[0].box_type, BoxType::Text(_)) {
+                out.append(run);
+            } else if !run.is_empty() {
+                let mut item = LayoutBox::new(BoxType::Block, ComputedStyle::inherit_from(style));
+                item.children = std::mem::take(run);
+                out.push(item);
+            }
+        }
+        let inline = |b: &LayoutBox| {
+            b.style.float == rustkit_css::Float::None
+                && !matches!(b.style.position, rustkit_css::Position::Absolute | rustkit_css::Position::Fixed)
+                && (matches!(b.box_type, BoxType::LineBreak) || Self::is_inline_level_box(b))
+        };
+        if !parent.children.iter().any(|b| inline(b) && !matches!(b.box_type, BoxType::Text(_))) {
+            return;
+        }
+        let (mut out, mut run) = (Vec::new(), Vec::new());
+        for child in std::mem::take(&mut parent.children) {
+            // White space alone makes no box in a flexbox, so none between two spans here.
+            if matches!(&child.box_type, BoxType::Text(t) if t.trim_matches([' ', '\t', '\n', '\r']).is_empty()) {
+                continue;
+            }
+            if inline(&child) {
+                run.push(child);
+            } else {
+                close(&mut run, &mut out, &parent.style);
+                out.push(child);
+            }
+        }
+        close(&mut run, &mut out, &parent.style);
+        parent.children = out;
+    }
+
     /// Push a built child, hoisting any `<br>` out of an INLINE child into
     /// this box's child list (the continuation split of CSS 2.1 §9.2.1.1).
     ///

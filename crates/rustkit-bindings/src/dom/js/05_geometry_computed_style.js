@@ -89,7 +89,9 @@
     // What a property reads when the engine published no row for it: Chromium's
     // serialized initial value (`computed_read.rs` publishes only what differs).
     var COMPUTED_INITIAL = {
-        '-webkit-box-orient': 'horizontal', '-webkit-clip-path': 'none', '-webkit-filter': 'none',
+        '-webkit-box-align': 'stretch', '-webkit-box-direction': 'normal', '-webkit-box-flex': '0',
+        '-webkit-box-ordinal-group': '1', '-webkit-box-orient': 'horizontal', '-webkit-box-pack': 'start',
+        '-webkit-clip-path': 'none', '-webkit-filter': 'none',
         '-webkit-line-clamp': 'none', '-webkit-mask': 'none', '-webkit-mask-clip': 'border-box',
         '-webkit-mask-image': 'none', '-webkit-mask-origin': 'border-box',
         '-webkit-mask-position': '0% 0%', '-webkit-mask-repeat': 'repeat',
@@ -455,7 +457,7 @@
             if (sorted) return sorted;
             var seen = Object.create(null), list = [];
             var add = function (n) {
-                if (seen[n] || hasOwn(COMPUTED_SHORTHANDS, n)) return;
+                if (seen[n] || hasOwn(COMPUTED_SHORTHANDS, n) || canonicalName(n) !== n) return;
                 seen[n] = true;
                 list.push(n);
             };
@@ -481,6 +483,9 @@
         function read(n, vars) {
             var v = cache[n];
             if (v !== undefined) return v;
+            // An alias reads its property (`-webkit-transform`), under the name it asked by.
+            var real = canonicalName(n);
+            if (real !== n) return (cache[n] = read(real, vars));
             // A flow-relative size reads its physical property (horizontal-tb; LOGICAL-SIZE).
             var name = hasOwn(LOGICAL_SIZES, n) ? LOGICAL_SIZES[n] : n;
             v = computedValue(mapFor(name), name);

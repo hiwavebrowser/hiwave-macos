@@ -435,10 +435,9 @@ fn expands_to(name: &str) -> &'static [&'static str] {
 /// names it, or `all`), with a combined duration above zero.
 fn spec_for<'a>(items: &'a [TransitionItem], prop: &str) -> Option<&'a TransitionItem> {
     items.iter().rev().find(|item| {
-        let name = item.property.trim();
-        name.eq_ignore_ascii_case("all")
-            || name.eq_ignore_ascii_case(prop)
-            || expands_to(&name.to_ascii_lowercase()).contains(&prop)
+        // `transition: -webkit-transform 1s` computes to the name as written and moves `transform`.
+        let name = rustkit_css::canonical_property(item.property.trim());
+        name == "all" || name == prop || expands_to(&name).contains(&prop)
     })
 }
 
@@ -1385,7 +1384,7 @@ impl Animations {
 
     fn note_unsupported(&mut self, specs: &[TransitionItem]) {
         for item in specs {
-            let name = item.property.trim().to_ascii_lowercase();
+            let name = rustkit_css::canonical_property(item.property.trim()).to_ascii_lowercase();
             // A custom property is no gap: an unregistered one is discrete
             // in Chrome too, and a registered one runs (TRANS-F).
             if name == "all"

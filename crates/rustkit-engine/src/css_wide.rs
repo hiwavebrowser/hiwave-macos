@@ -113,8 +113,9 @@ pub(crate) const ALL_PROPERTIES: &[&str] = &[
     "text-decoration", "text-overflow", "text-rendering", "text-transform", "top", "transform",
     "transform-origin", "transform-style", "transition", "translate", "vertical-align",
     "view-transition-name", "visibility", "white-space", "width", "will-change", "word-break",
-    "word-spacing", "writing-mode", "z-index", "-webkit-box-orient", "-webkit-font-smoothing",
-    "-webkit-line-clamp", "-webkit-text-fill-color",
+    "word-spacing", "writing-mode", "z-index", "-webkit-box-align", "-webkit-box-direction",
+    "-webkit-box-flex", "-webkit-box-ordinal-group", "-webkit-box-orient", "-webkit-box-pack",
+    "-webkit-font-smoothing", "-webkit-line-clamp", "-webkit-text-fill-color",
 ];
 
 impl layout_ctx::LayoutCtx {
@@ -306,6 +307,17 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
         };
     }
 
+    // A laid-out `-webkit-box` holds its used flex values; its author's are the ones to copy.
+    let authored;
+    let from = match property {
+        "flex-direction" | "flex-wrap" | "flex-flow" | "align-items" | "justify-content" | "place-content"
+        | "place-items" => {
+            authored = from.with_authored_flex();
+            &*authored
+        }
+        _ => from,
+    };
+
     if let Some((sides, parts)) = border_property_parts(property) {
         for (i, ((width, side_style, color), (w, s, c))) in
             border_sides_mut(style).into_iter().zip(border_sides(from)).enumerate()
@@ -380,6 +392,11 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
         "vertical-align" => take!(vertical_align),
         "writing-mode" | "-webkit-writing-mode" => take!(writing_mode_declared),
         "-webkit-box-orient" => take!(webkit_box_orient_vertical),
+        "-webkit-box-direction" => take!(webkit_box_reverse),
+        "-webkit-box-align" => take!(webkit_box_align),
+        "-webkit-box-pack" => take!(webkit_box_pack),
+        "-webkit-box-flex" => take!(webkit_box_flex),
+        "-webkit-box-ordinal-group" => take!(webkit_box_ordinal),
         "-webkit-line-clamp" => take!(webkit_line_clamp),
         "content" => take!(content),
 
