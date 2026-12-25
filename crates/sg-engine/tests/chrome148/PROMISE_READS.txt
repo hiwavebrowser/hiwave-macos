@@ -1,0 +1,125 @@
+==== sg-case 81af33887b52fdcb
+species read
+false true
+species read
+species read
+false
+species read
+false
+# ok
+==== sg-case dba5aaaa364d0290
+constructor read
+constructor read
+constructor read
+constructor read
+constructor read
+constructor read
+true
+# ok
+==== sg-case d997dd541a2ccf7c
+then undefined 5 true
+made
+then 5 5 true
+'made'
+# ok
+==== sg-case 12d29d85d88aaa15
+then fn  fn  1 1 false
+true
+1
+# ok
+==== sg-case e8d25a528daf3a4a
+TypeError: Promise resolve or reject function is not callable
+TypeError: Promise resolve or reject function is not callable
+TypeError: Promise resolve or reject function is not callable
+{}
+TypeError: Promise executor has already been invoked with non-undefined arguments
+TypeError: Promise resolve or reject function is not callable
+TypeError: Promise executor has already been invoked with non-undefined arguments
+TypeError: Promise resolve or reject function is not callable
+2 '' false
+thrown 8
+# ok
+==== sg-case 29cb969a2196d12d
+resolve {} true
+reject {} true
+try {} true
+try {} true
+promise,resolve,reject from resolve from reject
+# ok
+==== sg-case 24812cfb9b717e9e
+1 '' 1 '' false length,name undefined undefined false 2
+TypeError: f is not a constructor
+true
+true
+undefined 1
+# ok
+==== sg-case bb0bd662adfae648
+TypeError(Chaining cycle detected for promise #<P>)
+TypeError(Chaining cycle detected for promise #<Promise>)
+TypeError(Chaining cycle detected for promise #<Promise>)
+# ok
+==== sg-case 35cfd91f39f0ae4f
+make
+P made
+P made
+true
+resolve
+true
+finally
+P then
+P made
+Promise.resolve of a P
+false
+end
+P made
+P then
+P made
+P then
+P made
+P then
+P made
+# ok
+==== sg-case d80e460c5eb20d60
+true [object Promise] [object Promise]
+true
+TypeError: Promise resolver 5 is not a function
+prototype read
+executor
+# ok
+==== sg-case 185403e130b0bfb2
+true
+true
+TypeError: object.constructor[Symbol.species] is not a constructor
+TypeError: object.constructor[Symbol.species] is not a constructor
+true
+true
+true
+TypeError: The .constructor property is not an object
+TypeError: The .constructor property is not an object
+TypeError: The .constructor property is not an object
+TypeError: The .constructor property is not an object
+true
+true
+true
+true
+# ok
+==== sg-case 93afdf46c49301db
+then read
+then read
+no 4
+no 4
+then read
+kept true
+no 4
+# ok
+==== sg-case 55ae5148f91152af
+then of an array
+then of y
+promise,resolve,reject
+then of x
+array
+try
+object
+number
+number
+# ok
