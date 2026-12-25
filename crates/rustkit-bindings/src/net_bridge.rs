@@ -86,6 +86,11 @@ impl DomBindings {
     /// Install the bridge. Only the engine calls this, and only when it will
     /// drain the queue under a policy.
     pub fn enable_net_bridge(&self) -> Result<(), BindingError> {
+        self.enable_net_bridge_with(true)
+    }
+
+    /// [`Self::enable_net_bridge`], with or without `WebSocket`.
+    pub fn enable_net_bridge_with(&self, web_socket: bool) -> Result<(), BindingError> {
         self.runtime
             .borrow_mut()
             .install_with_host(include_str!("web_net_bridge.js"))?;
@@ -97,7 +102,9 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .install_with_host(include_str!("web_fetch.js"))?;
-        self.install_web_socket()?;
+        if web_socket {
+            self.install_web_socket()?;
+        }
         Ok(())
     }
 

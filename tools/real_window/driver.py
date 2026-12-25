@@ -1608,8 +1608,10 @@ class Driver:
     def w1_websocket(self):
         """WEBSOCKET: a page's socket echoes both ways, wakes an idle page, and is closed with 1001 when the page leaves."""
         c = "w1_websocket"
-        if not self.open_page(c, "w1_websocket.html"):
+        if not self.open_page(c, "w1_websocket.html", env={"HIWAVE_WEBSOCKET": "1"}):
             return
+        limit = self.app.wait_log(r"Open files: at most (\d+)", 5)
+        self.expect(c, "the app raised its open-file limit", limit and int(limit.group(1)) >= 4096, limit.group(0) if limit else "no such line")
         self.expect(c, "the socket opened with its subprotocol", self.fixture.wait("beacon?w1-open-w1", 15, self.since))
         self.expect(c, "text and bytes came back as sent", self.fixture.wait("beacon?w1-echo-ok", 5, self.since),
                     str(self.fixture.seen("beacon?w1-", self.since)))

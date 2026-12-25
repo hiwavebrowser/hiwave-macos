@@ -49,6 +49,10 @@ http = "1.2"
 # data: URL payloads
 base64 = "0.22"
 
+[target.'cfg(unix)'.dependencies]
+# The process's open-file limit (open_files.rs)
+libc = "0.2"
+
 [dev-dependencies]
 # The platform-roots test seam (NET-LAZY-TLS).
 rustkit-http = { path = "../rustkit-http", features = ["test-hooks"] }

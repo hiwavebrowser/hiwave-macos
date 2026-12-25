@@ -114,7 +114,7 @@ Build features of `hiwave-app`:
 | `test-hooks` | off | Probes for the real-window checks; never in a shipped build |
 
 Runtime switches (environment variables): `HIWAVE_CONTENT_THREAD=0`,
-`HIWAVE_NESTED_CONTEXTS=1`, `HIWAVE_WEBASSEMBLY=1`.
+`HIWAVE_NESTED_CONTEXTS=1`, `HIWAVE_WEBASSEMBLY=1`, `HIWAVE_WEBSOCKET=0`.
 
 ## Tests
 

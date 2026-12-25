@@ -35,12 +35,16 @@ mod frame_policy_tests;
 pub mod har;
 pub mod intercept;
 mod mixed_content;
+mod open_files;
 #[cfg(test)]
 mod redirect_intercept_tests;
 pub mod policy;
 pub mod security;
 pub mod web_socket;
 
+pub use open_files::open_file_limit;
+#[cfg(unix)]
+pub use open_files::raise_open_file_limit;
 pub use rustkit_common::integrity;
 pub use mixed_content::{mixed_content, Container, MixedContent};
 pub use rustkit_http::{CookieJar, CookieSite, SiteAccess};
