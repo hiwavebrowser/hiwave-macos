@@ -100,6 +100,18 @@
     "body": "<div style=\"float:right;width:60px;height:20px\"></div><div style=\"height:60px\"></div><p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>",
     "chrome": "pppppppppppppppppppp|aaaaaaappppppppppppp",
     "match": "26 letters"
+   },
+   {
+    "name": "a link whose bold run begins with a space",
+    "body": "<p id=p>xxxx xxx <a id=a>xxxxx<b> xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>",
+    "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp",
+    "match": "35 letters"
+   },
+   {
+    "name": "a link whose bold run begins with a space and starts the next line",
+    "body": "<p id=p>xxxx xxxx xxx <a id=a>xx<b> xxxx xx</b></a> xxx</p>",
+    "chrome": "ppppppppppppppaapppp|aaaaaaappppppppppppp",
+    "match": "22 letters"
    }
   ]
  },
@@ -145,20 +157,6 @@
     "name": "a link with a space before a bold run on the next line",
     "body": "<p id=p>xxxx xxxx xxx <a id=a>xx <b>xxxx xx</b></a> xxx</p>",
     "why": "a space at the end of a line keeps its width when an inline ends after it",
-    "chrome": "ppppppppppppppaapppp|aaaaaaappppppppppppp",
-    "match": "22 letters"
-   },
-   {
-    "name": "a link whose bold run begins with a space",
-    "body": "<p id=p>xxxx xxx <a id=a>xxxxx<b> xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>",
-    "why": "a word after the space an inline begins with stays on a line too short for it",
-    "chrome": "pppppppppaaaaapppppp|aaaaaaaaaaaaaaappppp|aaaaappppppppppppppp",
-    "match": "35 letters"
-   },
-   {
-    "name": "a link whose bold run begins with a space and starts the next line",
-    "body": "<p id=p>xxxx xxxx xxx <a id=a>xx<b> xxxx xx</b></a> xxx</p>",
-    "why": "a word after the space an inline begins with stays on a line too short for it",
     "chrome": "ppppppppppppppaapppp|aaaaaaappppppppppppp",
     "match": "22 letters"
    }

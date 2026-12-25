@@ -27,12 +27,13 @@ const PAGES = [
   ['a wrapped link with padding', `<p id=p>xxxx xx <a id=a style="padding:0 10px">xxxxx xxxxxx xxx xxxx xxxxx</a> xx xxx</p>`],
   ['a wrapped link with a picture in it', '<p id=p>xxxx xxx <a id=a>xxxxx xxxxxx xxx <b style="display:inline-block;vertical-align:top;width:40px;height:20px"></b> xxxxx</a> xx</p>'],
   ['after a float, a link that starts the next line', `${ENDED}<p id=p>xxxx xxxx xxxx xxx <a id=a>xxxx xx</a> xx xxx</p>`],
+  ['a link whose bold run begins with a space', `<p id=p>xxxx xxx <a id=a>xxxxx<b> xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>`],
+  ['a link whose bold run begins with a space and starts the next line', '<p id=p>xxxx xxxx xxx <a id=a>xx<b> xxxx xx</b></a> xxx</p>'],
 ];
 // Our lines are elsewhere than Chrome's here, so the hits are too; the last word says why.
 // What holds in both is MATCH.
 const MOVES = 'only a left-aligned, left-to-right line splits an inline that starts mid-line';
 const SPACE = 'a space at the end of a line keeps its width when an inline ends after it';
-const LEAD = 'a word after the space an inline begins with stays on a line too short for it';
 const ELSEWHERE = [
   ['centred, words before the link', `<p id=p style="text-align:center">xxxx xxx ${LINK} xx xxx</p>`, MOVES],
   ['to the right, words before the link', `<p id=p style="text-align:right">xxxx xxx ${LINK} xx xxx</p>`, MOVES],
@@ -40,8 +41,6 @@ const ELSEWHERE = [
   ['a link that keeps its line breaks, words before it', '<p id=p>xxxx <a id=a style="white-space:pre-wrap">xxx xx\nxxxx\nxx</a> xxx</p>', 'lines after a kept line break start where the link does'],
   ['a link with a space before its bold run', `<p id=p>xxxx xxx <a id=a>xxxxx <b>xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>`, SPACE],
   ['a link with a space before a bold run on the next line', '<p id=p>xxxx xxxx xxx <a id=a>xx <b>xxxx xx</b></a> xxx</p>', SPACE],
-  ['a link whose bold run begins with a space', `<p id=p>xxxx xxx <a id=a>xxxxx<b> xxxxxx xxx xxxx</b> xxxxx</a> xx xxx</p>`, LEAD],
-  ['a link whose bold run begins with a space and starts the next line', '<p id=p>xxxx xxxx xxx <a id=a>xx<b> xxxx xx</b></a> xxx</p>', LEAD],
 ];
 // Also between the lines: a point every 2.5px down. Only where Ahem's real height is known (macOS).
 // One with a last word is a known gap, for that reason.
