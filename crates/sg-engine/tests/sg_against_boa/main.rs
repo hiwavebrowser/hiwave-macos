@@ -139,7 +139,6 @@ fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&st
 
 /// As [`as_chrome`], with the heap moving never only: for a list whose programs are too long to run with a
 /// collection at every allocation (long strings). Such a list says less; keep it for what cannot be said shorter.
-#[allow(dead_code)]
 fn as_chrome_unmoved(list: &str, programs: Vec<String>) {
     against_recorded_at(list, list, programs, |want, got| want == got, &[0]);
 }
