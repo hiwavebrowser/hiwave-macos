@@ -90,7 +90,7 @@ TypeError: 'Symbol(y)' returned for property 'set' of object '#<C>' is not a fun
 TypeError: 'undefined' returned for property 'set' of object '#<Object>' is not a function
 thrown 'getter'
 # ok
-==== sg-case ae6cfb6502b30c20
+==== sg-case 51ffe554cdef125e
 TypeError: Method Map.prototype.get called on incompatible receiver [object Set]
 TypeError: Method Map.prototype.get called on incompatible receiver [object Set Iterator]
 TypeError: Method Map.prototype.get called on incompatible receiver [object Array Iterator]
@@ -99,6 +99,12 @@ TypeError: Method Map.prototype.get called on incompatible receiver [object Map 
 TypeError: Method Set.prototype.has called on incompatible receiver [object Map]
 TypeError: Method Set.prototype.has called on incompatible receiver #<Object>
 TypeError: Method Map.prototype.get called on incompatible receiver #<Map>
+TypeError: Method Map.prototype.get called on incompatible receiver [object Set Iterator]
+TypeError: Method Map.prototype.get called on incompatible receiver [object String Iterator]
+TypeError: Method Map.prototype.get called on incompatible receiver [object Map Iterator]
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object]
+TypeError: Method Map.prototype.get called on incompatible receiver #<Array>
+TypeError: Method Map.prototype.get called on incompatible receiver [object Map Iterator]
 TypeError: Method Set.prototype.has called on incompatible receiver #<A>
 '[object Object]'
 # ok

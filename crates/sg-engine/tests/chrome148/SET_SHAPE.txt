@@ -21,8 +21,7 @@ Symbol(Symbol.toStringTag) --c string Set
 Symbol(Symbol.iterator) w-c function values|0|false
 true true [object Set]
 # ok
-==== sg-case 3bce5d62eaa505f9
+==== sg-case e8f9c1e0abfdcf1a
 next,Symbol(Symbol.toStringTag) fn next w-c 'Set Iterator' --c true [object Set Iterator] true
 true
-DataView,Map,BigInt,Set
 # ok

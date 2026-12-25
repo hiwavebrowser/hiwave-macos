@@ -34,7 +34,7 @@
 11,44,1second,66 1
 6,6,true,true,5,5,true,true,6,7,true,true,5,6,true,true,6,8,true,true,5,7,true,true,5,8,true,true 0
 # ok
-==== sg-case 16bef7d8b750d026
+==== sg-case 8bf484ee486dc0cd
 a 1
 b 2
 8 [[2, 4], [3, 5], [1, 4]]

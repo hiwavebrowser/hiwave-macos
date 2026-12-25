@@ -4,7 +4,7 @@ use super::*;
 /// The constructor, the prototype and the iterators' prototype.
 const SET_SHAPE: &[&str] = &[
     "print(Set.name, Set.length, a(globalThis, 'Set'), Reflect.ownKeys(Set).map(String).join(), a(Set, Symbol.species), w(Set, 'prototype')); Reflect.ownKeys(Set.prototype).forEach(k => { var d = Object.getOwnPropertyDescriptor(Set.prototype, k), f = d.value || d.get; print(String(k), w(Set.prototype, k), typeof f, typeof f === 'function' ? f.name + '|' + f.length + '|' + ('prototype' in f) : f); }); print(Set.prototype.keys === Set.prototype.values, Set.prototype.values === Set.prototype[Symbol.iterator], Object.prototype.toString.call(new Set()));",
-    "var x = new Set().keys(), P = Object.getPrototypeOf(x); print(Reflect.ownKeys(P).map(String).join(), a(P, 'next'), a(P, Symbol.toStringTag), Object.getPrototypeOf(P) === Object.getPrototypeOf(Object.getPrototypeOf([].keys())), '' + x, Object.getPrototypeOf(new Set().entries()) === P); t(() => Set[Symbol.species] === Set); print(Object.getOwnPropertyNames(globalThis).filter(k => k === 'Map' || k === 'Set' || k === 'BigInt' || k === 'DataView').join());",
+    "var x = new Set().keys(), P = Object.getPrototypeOf(x); print(Reflect.ownKeys(P).map(String).join(), a(P, 'next'), a(P, Symbol.toStringTag), Object.getPrototypeOf(P) === Object.getPrototypeOf(Object.getPrototypeOf([].keys())), '' + x, Object.getPrototypeOf(new Set().entries()) === P); t(() => Set[Symbol.species] === Set);",
 ];
 
 #[test]

@@ -23,9 +23,10 @@ true true false
 true
 5
 # ok
-==== sg-case 793215418734af4a
-TypeError: Map.prototype.get is not a constructor
-TypeError: Cannot set property size of #<Map> which has only a getter
+==== sg-case 455f27853aad684c
+TypeError
+TypeError
+0
 function true false
 5
 undefined
