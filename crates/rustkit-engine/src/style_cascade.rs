@@ -191,6 +191,7 @@ impl layout_ctx::LayoutCtx {
             style.list_style_inside = parent.list_style_inside;
             style.list_style_image = parent.list_style_image.clone();
             style.list_depth = parent.list_depth;
+            style.quotes = parent.quotes.clone();
         }
         // The UA sheet's `[dir=rtl] { direction: rtl }` and `[dir=ltr]`
         // (HTML §15.3.1), for the sides flow-relative properties map to.

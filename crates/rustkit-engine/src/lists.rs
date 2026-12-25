@@ -3,7 +3,7 @@
 //! because a box that comes or goes renumbers the ones after it.
 
 use super::*;
-use rustkit_css::content::Piece;
+use rustkit_css::content::{Piece, Quotes};
 use rustkit_css::lists::{counter_text, CounterList, ListStyleType};
 use rustkit_css::DisplayModifier;
 use rustkit_layout::{ListMarker, MarkerKind};
@@ -238,6 +238,8 @@ struct Numbering {
     lists: Vec<Items>,
     seen: HashSet<usize>,
     next_scope: usize,
+    /// How many quotes are open.
+    quote_depth: usize,
 }
 
 const LIST_ITEM: &str = "list-item";
@@ -251,13 +253,17 @@ fn counts(b: &LayoutBox) -> bool {
         || b.children.iter().any(counts)
 }
 
-/// The text of `pieces` before any counter is known: each is 0.
-pub(crate) fn unnumbered(pieces: &[Piece]) -> String {
-    text_of(&HashMap::new(), pieces)
+/// The text of `pieces` before any counter or the depth of quotes is known: each counter is 0, and
+/// every quote is shown.
+pub(crate) fn unnumbered(pieces: &[Piece], quotes: &Quotes) -> String {
+    let mut depth = pieces.iter().filter(|p| matches!(p, Piece::CloseQuote { .. })).count();
+    text_of(&HashMap::new(), pieces, quotes, &mut depth)
 }
 
-/// The text of `pieces` with `counters` in scope; one that is not is 0.
-fn text_of(counters: &HashMap<Arc<str>, Vec<Counter>>, pieces: &[Piece]) -> String {
+/// The text of `pieces` with `counters` in scope (one that is not is 0), `depth` quotes deep.
+fn text_of(
+    counters: &HashMap<Arc<str>, Vec<Counter>>, pieces: &[Piece], quotes: &Quotes, depth: &mut usize,
+) -> String {
     let mut out = String::new();
     for piece in pieces {
         match piece {
@@ -270,6 +276,21 @@ fn text_of(counters: &HashMap<Arc<str>, Vec<Counter>>, pieces: &[Piece]) -> Stri
                     (Some(separator), _) => {
                         let shown: Vec<String> = values.iter().map(|c| counter_text(c.value, style)).collect();
                         out.push_str(&shown.join(&**separator));
+                    }
+                }
+            }
+            Piece::OpenQuote { shown } => {
+                if *shown {
+                    out.push_str(quotes.pair(*depth).0);
+                }
+                *depth += 1;
+            }
+            // One that closes nothing shows nothing.
+            Piece::CloseQuote { shown } => {
+                if *depth > 0 {
+                    *depth -= 1;
+                    if *shown {
+                        out.push_str(quotes.pair(*depth).1);
                     }
                 }
             }
@@ -289,7 +310,7 @@ fn edged_as(text: &str, shown: &str) -> String {
 pub(crate) fn number_tree(root: &mut LayoutBox) {
     if counts(root) {
         let lists = vec![Items { last: 0, step: 1 }];
-        Numbering { counters: HashMap::new(), lists, seen: HashSet::new(), next_scope: 0 }.children(root);
+        Numbering { counters: HashMap::new(), lists, seen: HashSet::new(), next_scope: 0, quote_depth: 0 }.children(root);
     }
 }
 
@@ -326,7 +347,7 @@ impl Numbering {
         }
         // On an element `content` shows nothing (CSS Content 3 §2, but for an image).
         if let Some(content) = b.style.content_counters.clone().filter(|_| b.node_id.is_none()) {
-            let text = self.content(&content.1);
+            let text = self.content(&content.1, &b.style.quotes);
             for run in &mut b.children {
                 if let BoxType::Text(shown) = &mut run.box_type {
                     *shown = edged_as(&text, shown);
@@ -391,11 +412,13 @@ impl Numbering {
 
     fn number_marker(&mut self, item: &mut LayoutBox, number: i32) {
         let text = item.style.list_style_type.marker_text(number).unwrap_or_default();
+        // `quotes` does not apply to a `::marker`: the item's are drawn (Chrome 148).
+        let quotes = item.style.quotes.clone();
         let own_text = |style: &Option<Box<ComputedStyle>>| style.as_ref().is_some_and(|s| s.content.is_some());
         if let Some(marker) = item.list_marker.as_deref_mut() {
             if own_text(&marker.style) {
                 if let Some(content) = marker.style.as_ref().and_then(|s| s.content_counters.clone()) {
-                    marker.kind = MarkerKind::Text(self.content(&content.1));
+                    marker.kind = MarkerKind::Text(self.content(&content.1, &quotes));
                 }
             } else if let MarkerKind::Text(shown) = &mut marker.kind {
                 *shown = text;
@@ -406,7 +429,7 @@ impl Numbering {
             for run in &mut inside.children {
                 if let BoxType::Text(shown) = &mut run.box_type {
                     match &content {
-                        Some(content) => *shown = self.content(&content.1),
+                        Some(content) => *shown = self.content(&content.1, &quotes),
                         None if fixed => {}
                         None => *shown = text.clone(),
                     }
@@ -443,8 +466,8 @@ impl Numbering {
         stack.last_mut().expect("pushed")
     }
 
-    fn content(&self, pieces: &[Piece]) -> String {
-        text_of(&self.counters, pieces)
+    fn content(&mut self, pieces: &[Piece], quotes: &Quotes) -> String {
+        text_of(&self.counters, pieces, quotes, &mut self.quote_depth)
     }
 }
 

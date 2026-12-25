@@ -987,6 +987,7 @@ pub(crate) fn is_inherited_property(property: &str) -> bool {
             | "list-style-type"
             | "list-style-position"
             | "list-style-image"
+            | "quotes"
     )
 }
 

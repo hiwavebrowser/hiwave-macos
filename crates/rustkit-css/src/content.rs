@@ -9,8 +9,8 @@
 /// The string for a `content` value: its quoted strings, escapes resolved,
 /// joined in order. `None` when the value holds no string.
 ///
-/// Components that are not strings (`attr()`, `counter()`, `url()`,
-/// `open-quote`) generate nothing here; that is a limit, not the standard.
+/// Components that are not strings (`attr()`, `url()`) generate nothing here; that is a limit, not
+/// the standard. A value with a counter or a quote has pieces (`content_pieces`).
 /// Whatever follows a top-level `/` is alternative text for assistive
 /// technology and is not rendered.
 pub fn content_string(value: &str) -> Option<String> {
@@ -34,12 +34,79 @@ pub fn content_string(value: &str) -> Option<String> {
     out
 }
 
-/// One piece of a `content` value that holds a counter.
+/// `quotes` (CSS Content 3 §2.4.1); inherited.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Quotes {
+    /// English marks. By the element's language is a limit, not drawn.
+    #[default]
+    Auto,
+    None,
+    /// Opening and closing marks, by depth.
+    Pairs(std::sync::Arc<[(String, String)]>),
+}
+
+impl Quotes {
+    /// `None` when invalid.
+    pub fn parse(value: &str) -> Option<Self> {
+        let v = value.trim();
+        if v.eq_ignore_ascii_case("auto") {
+            return Some(Self::Auto);
+        }
+        if v.eq_ignore_ascii_case("none") {
+            return Some(Self::None);
+        }
+        let mut strings = Vec::new();
+        let mut chars = v.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' | '\'' => strings.push(string_token(&mut chars, c)),
+                c if c.is_whitespace() => {}
+                _ => return None,
+            }
+        }
+        if strings.is_empty() || strings.len() % 2 != 0 {
+            return None;
+        }
+        let mut strings = strings.into_iter();
+        let mut pairs = Vec::new();
+        while let (Some(open), Some(close)) = (strings.next(), strings.next()) {
+            pairs.push((open, close));
+        }
+        Some(Self::Pairs(pairs.into()))
+    }
+
+    /// The marks at `depth`; the last pair serves every deeper one.
+    pub fn pair(&self, depth: usize) -> (&str, &str) {
+        match self {
+            Self::Auto if depth == 0 => ("\u{201c}", "\u{201d}"),
+            Self::Auto => ("\u{2018}", "\u{2019}"),
+            Self::None => ("", ""),
+            Self::Pairs(pairs) => {
+                pairs.get(depth).or(pairs.last()).map_or(("", ""), |(open, close)| (open.as_str(), close.as_str()))
+            }
+        }
+    }
+}
+
+/// One piece of a `content` value that holds a counter or a quote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Piece {
     Text(std::sync::Arc<str>),
     /// `counter(name, style)`, or `counters(name, separator, style)` when it has a separator.
     Counter { name: std::sync::Arc<str>, separator: Option<std::sync::Arc<str>>, style: std::sync::Arc<str> },
+    /// `open-quote`, or `no-open-quote`, which is not shown.
+    OpenQuote { shown: bool },
+    CloseQuote { shown: bool },
+}
+
+fn quote_piece(word: &str) -> Option<Piece> {
+    Some(match word.to_ascii_lowercase().as_str() {
+        "open-quote" => Piece::OpenQuote { shown: true },
+        "no-open-quote" => Piece::OpenQuote { shown: false },
+        "close-quote" => Piece::CloseQuote { shown: true },
+        "no-close-quote" => Piece::CloseQuote { shown: false },
+        _ => return None,
+    })
 }
 
 /// Whether `value` calls `counter()` or `counters()` outside a string.
@@ -60,14 +127,21 @@ pub fn names_counter(value: &str) -> bool {
     false
 }
 
-/// The pieces of a `content` value that names a counter, in order; `None` for any other value and
-/// for one whose counter does not parse.
-pub fn counter_pieces(value: &str) -> Option<Vec<Piece>> {
+/// The pieces of a `content` value that names a counter or a quote, in order; `None` for any other
+/// value and for one whose counter does not parse.
+pub fn content_pieces(value: &str) -> Option<Vec<Piece>> {
     let mut out = Vec::new();
-    let mut counters = false;
+    let mut found = false;
     let mut chars = value.chars().peekable();
     let mut word = String::new();
     while let Some(c) = chars.next() {
+        if !(c.is_ascii_alphanumeric() || c == '-' || c == '(') {
+            if let Some(quote) = quote_piece(&word) {
+                out.push(quote);
+                found = true;
+            }
+            word.clear();
+        }
         match c {
             '"' | '\'' => out.push(Piece::Text(string_token(&mut chars, c).into())),
             '(' => {
@@ -96,7 +170,7 @@ pub fn counter_pieces(value: &str) -> Option<Vec<Piece>> {
                 }
                 if word.eq_ignore_ascii_case("counter") || word.eq_ignore_ascii_case("counters") {
                     out.push(crate::lists::counter_piece(&word, &args)?);
-                    counters = true;
+                    found = true;
                 }
             }
             '/' => break,
@@ -108,7 +182,11 @@ pub fn counter_pieces(value: &str) -> Option<Vec<Piece>> {
         }
         word.clear();
     }
-    counters.then_some(out)
+    if let Some(quote) = quote_piece(&word) {
+        out.push(quote);
+        found = true;
+    }
+    found.then_some(out)
 }
 
 /// Consume a string token whose opening quote has been read, up to its
@@ -216,5 +294,27 @@ mod tests {
         assert_eq!(content_string("counter(item)"), None);
         assert_eq!(content_string(r#"url("a.png")"#), None);
         assert_eq!(content_string("open-quote"), None);
+    }
+
+    #[test]
+    fn quotes_parse_and_pair_by_depth() {
+        assert_eq!(Quotes::parse(" AUTO "), Some(Quotes::Auto));
+        assert_eq!(Quotes::parse("none"), Some(Quotes::None));
+        for invalid in ["", "'a'", "'a' 'b' 'c'", "a b", "'a' b"] {
+            assert_eq!(Quotes::parse(invalid), None, "{invalid}");
+        }
+        let two = Quotes::parse(r#""\2018" '\2019' "<" ">""#).unwrap();
+        assert_eq!((two.pair(0), two.pair(1), two.pair(5)), (("\u{2018}", "\u{2019}"), ("<", ">"), ("<", ">")));
+    }
+
+    #[test]
+    fn a_content_with_quotes_has_pieces() {
+        let (open, close) = (Piece::OpenQuote { shown: true }, Piece::CloseQuote { shown: true });
+        assert_eq!(content_pieces("open-quote"), Some(vec![open.clone()]));
+        assert_eq!(
+            content_pieces("open-quote'x'NO-close-quote close-quote / 'alt'"),
+            Some(vec![open, Piece::Text("x".into()), Piece::CloseQuote { shown: false }, close])
+        );
+        assert_eq!(content_pieces("'open-quote'"), None);
     }
 }
