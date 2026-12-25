@@ -22,20 +22,21 @@ pub(crate) fn image_svg(mut svg: rustkit_svg::SvgDocument) -> rustkit_svg::SvgDo
 
 /// A raster image for `url`, fetched like every other subresource: through
 /// the resource loader, so the shield sees the request, it carries the
-/// Referer the document's policy allows, and the caller's deadline bounds
-/// it. The image manager decodes what arrives on its decode pool and caches
+/// Referer the document's policy allows, and it ends when the server falls
+/// silent. The image manager decodes what arrives on its decode pool and caches
 /// it, unless `nav` was superseded by then (threads plan D1). A cached
 /// image or a `data:` URL needs no request.
 ///
-/// `inspector` records the request, if one is made; a caller that bounds
-/// the future with a deadline gets an `over_budget` failure when it drops it.
+/// `inspector` records the request, if one is made. `slot` is the place the
+/// image loads in, if it took one.
 pub(crate) async fn fetch_raster_image(
     loader: &ResourceLoader,
     image_manager: &ImageManager,
     referrer: &SubresourceReferrer,
     url: Url,
     nav: rustkit_image::DecodeNav,
-    inspector: Option<(&Arc<Inspector>, &'static str, tokio::time::Instant)>,
+    inspector: Option<(&Arc<Inspector>, &'static str)>,
+    slot: Option<&image_slots::ImageSlot>,
 ) -> Result<Arc<rustkit_image::LoadedImage>, rustkit_image::ImageError> {
     use rustkit_image::ImageError;
 
@@ -43,13 +44,14 @@ pub(crate) async fn fetch_raster_image(
         return image_manager.load(url).await;
     }
     let guard = inspector
-        .and_then(|(inspector, initiator, deadline)| {
-            inspector
-                .begin_request(&url, "GET", ResourceType::Image, Some(initiator))
-                .map(|g| g.over_budget_at(deadline, "subresource budget spent"))
-        });
+        .and_then(|(inspector, initiator)| inspector.begin_request(&url, "GET", ResourceType::Image, Some(initiator)));
     let response = match loader.fetch(referrer.get_for(url.clone(), RequestDestination::Image)).await {
-        Ok(response) => response,
+        Ok(response) => {
+            if let Some(slot) = slot.filter(|_| response.over_http2) {
+                slot.answered_over_http2();
+            }
+            response
+        }
         Err(e) => {
             inspector::fail_net(guard, &e);
             return Err(ImageError::FetchError(format!("{e} for {url}")));
@@ -107,16 +109,11 @@ pub(crate) struct ImagePlan {
     pub(crate) already_loaded: usize,
     /// The URLs only an `<img>` outside the document asks for (E54).
     pub(crate) offscreen: std::collections::HashSet<Url>,
-    /// Each image's own budget, counted from when its request starts
-    /// (`subresource_budget_ms`; LAT9).
-    pub(crate) budget: std::time::Duration,
-    /// How long a load waits for the pass: the budget from when the pass
-    /// was planned, as before LAT9. What is still out then goes on as live
-    /// work and is put in on the live turn it arrives.
+    /// How long a load waits for the pass: `subresource_budget_ms` from when
+    /// it was planned. What is still out then goes on as live work and is
+    /// put in on the live turn it arrives.
     pub(crate) wait_until: tokio::time::Instant,
-    /// An image not started by then fails without a request: the cap on
-    /// one pass ([`IMAGE_PASS_START_BUDGETS`] budgets from planning).
-    pub(crate) start_by: tokio::time::Instant,
+    pub(crate) slots: Arc<image_slots::ImageSlots>,
     pub(crate) referrer: SubresourceReferrer,
     /// What is behind each `blob:` URL of the pass; each goes with its image's own job.
     pub(crate) blobs: std::collections::HashMap<Url, (bytes::Bytes, String)>,
@@ -190,14 +187,13 @@ pub(crate) struct FetchedImages {
     pub(crate) loaded: usize,
     pub(crate) svgs: Vec<(String, rustkit_svg::SvgDocument)>,
     /// The URLs whose load failed (LAT9-r1): an error status, a failed
-    /// connection, bytes that do not decode. What Chrome would show as a
-    /// broken image. See [`layout_ctx::FailedImages`].
+    /// connection, a server that fell silent, bytes that do not decode. What
+    /// Chrome would show as a broken image. See [`layout_ctx::FailedImages`].
     pub(crate) failed: Vec<String>,
-    /// The URLs the engine stopped loading on its own account: the image's
-    /// budget ran out, or it got no slot within the pass's cap. Such an
-    /// image was slow or queued, not broken; Chrome would still load it.
-    /// It is not a failure to the page: nothing of it is kept, the element
-    /// goes on painting what it painted and reads as still loading.
+    /// The URLs the engine stopped loading on its own account: the decode
+    /// belonged to a navigation that was superseded. It is not a failure to
+    /// the page: nothing of it is kept, the element goes on painting what it
+    /// painted and reads as still loading.
     pub(crate) gave_up: Vec<String>,
     /// Loaded images that no box shows (E54): the image of an `<img>` that
     /// is in no document tree. Its element hears `load`; the page is not
@@ -233,15 +229,6 @@ impl FetchedImages {
     }
 }
 
-/// Images one pass fetches at once. SVG and raster images share them, so
-/// a slow SVG holds one slot, not the pass (LAT9).
-pub(crate) const MAX_CONCURRENT_IMAGE_LOADS: usize = 8;
-
-/// How many budgets after a pass is planned its last image may start: with
-/// 8 slots and an 8 s budget, a pass ends within 40 s however many images
-/// the page names, and an image still queued at 32 s fails unrequested.
-pub(crate) const IMAGE_PASS_START_BUDGETS: u32 = 4;
-
 /// One image of a pass ([`Engine::start_planned_images`]): what it needs,
 /// owned, so it can run on the network runtime.
 pub(crate) struct ImageJob {
@@ -249,9 +236,7 @@ pub(crate) struct ImageJob {
     /// Named `.svg`: the SVG lane. Anything else is raster, and an SVG
     /// served under it is handed back by its type.
     pub(crate) svg: bool,
-    pub(crate) slots: Arc<tokio::sync::Semaphore>,
-    pub(crate) start_by: tokio::time::Instant,
-    pub(crate) budget: std::time::Duration,
+    pub(crate) slots: Arc<image_slots::ImageSlots>,
     pub(crate) referrer: Arc<SubresourceReferrer>,
     pub(crate) loader: Arc<ResourceLoader>,
     pub(crate) image_manager: Arc<ImageManager>,
@@ -1318,15 +1303,13 @@ impl Engine {
 
         let blobs = self.blobs_of(id, pending.iter().chain(&svg_urls));
         let budget = std::time::Duration::from_millis(self.config.subresource_budget_ms);
-        let now = tokio::time::Instant::now();
         Ok(Some(ImagePlan {
             pending,
             svg_urls,
             already_loaded: loaded,
             offscreen,
-            budget,
-            wait_until: now + budget,
-            start_by: now + budget * IMAGE_PASS_START_BUDGETS,
+            wait_until: tokio::time::Instant::now() + budget,
+            slots: page.slots.clone(),
             referrer: self.subresource_referrer(id),
             blobs,
             loader: self.loader.clone(),
@@ -1347,9 +1330,9 @@ impl Engine {
     /// set when it was planned, and ran its SVG images before any raster.
     /// One slow SVG spent the clock, and 78 rasters queued behind it failed
     /// on their first poll without a request. Now SVG and raster images
-    /// share [`MAX_CONCURRENT_IMAGE_LOADS`] slots, each image's budget
-    /// starts when it takes a slot, and the fetch and decode run on the
-    /// network runtime, so live turns that hold the page thread for seconds
+    /// share the page's [`image_slots::ImageSlots`], an image has no deadline
+    /// (it ends when its server falls silent), and the fetch and decode run on
+    /// the network runtime, so live turns that hold the page thread for seconds
     /// (the session's ran 1.5 to 4.7 s, with 2 ms of image polling each)
     /// no longer starve them. A `data:` image decodes on the page, as
     /// before; so does every image when the network runtime is off.
@@ -1610,9 +1593,8 @@ impl Engine {
             svg_urls,
             already_loaded,
             offscreen,
-            budget,
             wait_until: _,
-            start_by,
+            slots,
             referrer,
             mut blobs,
             loader,
@@ -1623,7 +1605,6 @@ impl Engine {
             css_urls,
             image_sets,
         } = plan;
-        let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_IMAGE_LOADS));
         let of_sets = Arc::new(SubresourceReferrer { image_set: true, ..referrer.clone() });
         let referrer = Arc::new(referrer);
         let mut started: Vec<script_net::LiveFuture<FetchedImages>> = Vec::new();
@@ -1640,8 +1621,6 @@ impl Engine {
                 url,
                 svg,
                 slots: slots.clone(),
-                start_by,
-                budget,
                 referrer: match (if from_set { &of_sets } else { &referrer }, blob) {
                     (referrer, None) => referrer.clone(),
                     (referrer, blob) => Arc::new(SubresourceReferrer { blob, ..(**referrer).clone() }),
@@ -1677,16 +1656,14 @@ impl Engine {
         started
     }
 
-    /// One image: wait for a slot (until the pass's `start_by`), then fetch
-    /// and decode it within its own budget.
+    /// One image: wait for a slot, then fetch and decode it. It may take as
+    /// long as its bytes keep coming (`network_silence_ms`).
     pub(crate) async fn fetch_one_image(job: ImageJob) -> FetchedImages {
         let failed = FetchedImages::failed(&job.url);
         let ImageJob {
             url,
             svg,
             slots,
-            start_by,
-            budget,
             referrer,
             loader,
             image_manager,
@@ -1694,31 +1671,16 @@ impl Engine {
             inspector,
             initiator,
         } = job;
-        let Ok(Ok(_slot)) = tokio::time::timeout_at(start_by, slots.acquire_owned()).await else {
-            warn!(url = %url_for_log(&url), "Image not started within its image pass's cap; rendering without it");
-            return FetchedImages::gave_up(&url);
-        };
-        let deadline = tokio::time::Instant::now() + budget;
+        let slot = slots.take(&url).await;
         let inspector = &inspector;
         let referrer = &*referrer;
         if svg {
             info!(url = %url_for_log(&url), "Loading SVG image");
             let guard = inspector.begin_request(&url, "GET", ResourceType::Image, Some(initiator));
-            let fetched = match tokio::time::timeout_at(
-                deadline,
-                loader.fetch(referrer.get_for(url.clone(), RequestDestination::Image)),
-            )
-            .await
-            {
-                Ok(fetched) => fetched,
-                Err(_) => {
-                    if let Some(guard) = guard {
-                        guard.fail(FailureStage::OverBudget, "subresource budget spent");
-                    }
-                    warn!(url = %url_for_log(&url), "Failed to fetch SVG image: over the subresource budget");
-                    return FetchedImages::gave_up(&url);
-                }
-            };
+            let fetched = loader.fetch(referrer.get_for(url.clone(), RequestDestination::Image)).await;
+            if let Some(slot) = slot.as_ref().filter(|_| fetched.as_ref().is_ok_and(|response| response.over_http2)) {
+                slot.answered_over_http2();
+            }
             return match fetched {
                 Ok(response) if response.ok() => {
                     // Where the response came from, for a canvas's origin checks.
@@ -1768,18 +1730,16 @@ impl Engine {
         }
 
         info!(url = %url_for_log(&url), "Loading image");
-        let load = fetch_raster_image(
+        let loaded = fetch_raster_image(
             &loader,
             &image_manager,
             referrer,
             url.clone(),
             nav,
-            Some((inspector, initiator, deadline)),
-        );
-        let Ok(loaded) = tokio::time::timeout_at(deadline, load).await else {
-            warn!(url = %url_for_log(&url), "Image over the subresource budget; rendering without it");
-            return FetchedImages::gave_up(&url);
-        };
+            Some((inspector, initiator)),
+            slot.as_ref(),
+        )
+        .await;
         match loaded {
             Ok(image) => {
                 debug!(
@@ -1865,7 +1825,7 @@ impl Engine {
         if !fetched.gave_up.is_empty() {
             // Not failures: the elements keep what they paint and hear no
             // event; only a `decode()` waiting on them is settled (E54 R1).
-            debug!(count = fetched.gave_up.len(), "Images given up on (budget or pass cap)");
+            debug!(count = fetched.gave_up.len(), "Images given up on");
             if let Some(view) = self.views.get(&id) {
                 let mut loaded = view.lay.loaded_images.borrow_mut();
                 loaded.gave_up.extend(fetched.gave_up);

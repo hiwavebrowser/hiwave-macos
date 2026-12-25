@@ -727,6 +727,8 @@ pub struct Response {
     /// Body bytes as transferred, before `Content-Encoding` was undone;
     /// `None` when nothing was transferred (cache, `data:`).
     pub encoded_body_size: Option<u64>,
+    /// The answer came over HTTP/2.
+    pub over_http2: bool,
     /// Redirects followed to get here: each URL that redirected, and its
     /// status.
     pub redirect_chain: Vec<(Url, StatusCode)>,
@@ -776,6 +778,7 @@ impl Response {
             content_length: Some(body.len() as u64),
             from_cache: false,
             encoded_body_size: None,
+            over_http2: false,
             redirect_chain,
             redirect_headers: Vec::new(),
             body: ResponseBody::Full(body),
@@ -830,7 +833,7 @@ pub struct LoaderConfig {
     pub user_agent: String,
     /// Accept-Language header.
     pub accept_language: String,
-    /// Default timeout.
+    /// How long a request may go without a byte in either direction.
     pub default_timeout: Duration,
     /// Maximum redirects.
     pub max_redirects: usize,
@@ -1110,6 +1113,7 @@ impl ResourceLoader {
                 content_length: Some(body.len() as u64),
                 from_cache: false,
                 encoded_body_size: None,
+                over_http2: false,
                 redirect_chain: Vec::new(),
                 redirect_headers: Vec::new(),
                 body: ResponseBody::Full(body),
@@ -1327,6 +1331,7 @@ impl ResourceLoader {
                     content_length: Some(cached.body.len() as u64),
                     from_cache: true,
                     encoded_body_size: None,
+                    over_http2: false,
                     redirect_chain: cached.redirect_chain,
                     redirect_headers: cached.redirect_headers,
                     body: ResponseBody::Full(cached.body),
@@ -1503,6 +1508,7 @@ impl ResourceLoader {
             content_length,
             from_cache: false,
             encoded_body_size: Some(http_response.encoded_body_size),
+            over_http2: http_response.version == http::Version::HTTP_2,
             redirect_chain: http_response.redirect_chain,
             redirect_headers: http_response.redirect_headers,
             body: ResponseBody::Full(http_response.body),

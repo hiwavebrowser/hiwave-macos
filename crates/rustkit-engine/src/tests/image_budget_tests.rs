@@ -10,8 +10,8 @@
 //! request made. Each card had already dropped its thumbnail, so the grid
 //! painted blank.
 //!
-//! Here each image's budget starts when its own request starts, the SVG and
-//! raster images share the slots side by side, the fetch and decode run on
+//! Here an image has no deadline (it ends when its server falls silent,
+//! `image_slots_tests`), the SVG and raster images load side by side, the fetch and decode run on
 //! the network runtime while the page thread is busy, and an `<img>` whose
 //! `src` changed keeps painting what it showed until the new image is in.
 
@@ -130,15 +130,15 @@ fn images_load_while_turns_hold_the_page_longer_than_the_budget() {
     assert!(missing.is_empty(), "images lost to turns longer than the budget: {missing:?}");
 }
 
-/// Eight images that never answer hold every slot until their own budgets
-/// end; the twelve queued behind them then get budgets of their own.
+/// Eight slow images hold every slot of the host; the twelve queued behind
+/// them load after them, and none of the twenty is dropped.
 #[test]
-fn an_image_timeout_fires_for_that_image_only() {
+fn images_queued_behind_slow_ones_load_after_them() {
     let mut body = String::new();
     let mut routes = Vec::new();
     for i in 0..8 {
-        body += &format!("<img src=\"/hang{i}.png?delay=3000\">");
-        routes.push(png_route(&format!("/hang{i}.png?delay=3000")));
+        body += &format!("<img src=\"/slow{i}.png?delay=1500\">");
+        routes.push(png_route(&format!("/slow{i}.png?delay=1500")));
     }
     for i in 0..12 {
         body += &format!("<img src=\"/f{i}.png\">");
@@ -146,16 +146,16 @@ fn an_image_timeout_fires_for_that_image_only() {
     }
     let page = format!("<html><body>{body}</body></html>");
     let (mut engine, view, server, took) = load(page, routes, 500);
-    assert!(took < std::time::Duration::from_millis(2_500), "the load waited for the hung images: {took:?}");
-    turns(&mut engine, view, std::time::Duration::from_millis(20), std::time::Duration::from_secs(6));
+    assert!(took < std::time::Duration::from_millis(2_500), "the load waited for the slow images: {took:?}");
+    turns(&mut engine, view, std::time::Duration::from_millis(20), std::time::Duration::from_secs(10));
     let missing: Vec<usize> = (0..12)
         .filter(|i| !engine.is_image_cached(&at(&server, &format!("/f{i}.png"))))
         .collect();
-    assert!(missing.is_empty(), "quick images failed on the hung ones' clock: {missing:?}");
-    let hung = (0..8)
-        .filter(|i| engine.is_image_cached(&at(&server, &format!("/hang{i}.png?delay=3000"))))
+    assert!(missing.is_empty(), "quick images failed on the slow ones' clock: {missing:?}");
+    let slow = (0..8)
+        .filter(|i| engine.is_image_cached(&at(&server, &format!("/slow{i}.png?delay=1500"))))
         .count();
-    assert_eq!(hung, 0, "a hung image is dropped at its own budget");
+    assert_eq!(slow, 8, "a slow image is shown when it arrives");
 }
 
 /// Chrome keeps an `<img>`'s current image up while the new `src` loads:
@@ -299,75 +299,30 @@ fn a_src_swap_that_does_not_decode_or_connect_clears_to_the_broken_image() {
     }
 }
 
-/// The engine giving up on an image is not the image failing (LAT9-r1,
-/// R1 delta): one whose own budget runs out was only slow, and Chrome would
-/// still load it. The old image stays up, no `error` reaches the page, and
-/// script reads it as still loading (`currentSrc` empty, as Chrome reads a
-/// pending swap). The one `load` is the first image's (E54).
+/// An image that takes longer than the load waits for one is still in
+/// flight: the old image stays up, script reads it as loading, and nothing
+/// is heard until it is in.
 #[test]
-fn a_src_swap_whose_image_outlives_its_budget_keeps_the_old_image() {
+fn a_src_swap_to_a_slow_image_keeps_the_old_one_until_it_is_in() {
     let page = card_page("/old.png", "width=40 height=40");
-    let routes = vec![png_route("/old.png"), png_route("/hang.png?delay=2500")];
-    let (mut engine, view, server, _) = load(page, routes, 600);
-    let old = at(&server, "/old.png").to_string();
-    engine
-        .execute_script(view, "document.getElementById('card').src='/hang.png?delay=2500'")
-        .unwrap();
-    turns(&mut engine, view, QUICK, LIMIT);
-    turns(&mut engine, view, QUICK, std::time::Duration::from_millis(200));
-    assert!(!server.served("/hang.png?delay=2500").is_empty(), "precondition: it was requested");
-    assert!(
-        !engine.is_image_cached(&at(&server, "/hang.png?delay=2500")),
-        "precondition: the engine gave up on it"
-    );
-    assert_eq!(painted(&engine, view), [old], "a slow image is not a failed one: the old image stays");
-    assert_eq!(
-        card(&mut engine, view),
-        "complete=false naturalWidth=0 currentSrc= box=40x40 events=load",
-    );
-}
-
-/// Nor is an image the pass never started. 56 cards swap to images that do
-/// not answer: 8 at a time hold the slots for a budget each, so the pass's
-/// cap of four budgets passes with some never requested (which ones is the
-/// network runtime's order). Every card, given up on either way, keeps its
-/// old image, and the page hears nothing.
-#[test]
-fn a_src_swap_that_misses_the_slot_cap_keeps_the_old_image() {
-    const CARDS: usize = 56;
-    let cards: String = (0..CARDS).map(|_| "<img class=card src=/old.png width=4 height=4>").collect();
-    let page = format!(
-        "<html><body>{cards}<script>window.log=[];\
-         document.addEventListener('error',function(e){{window.log.push('error')}},true);\
-         document.addEventListener('load',function(e){{window.log.push('load')}},true);</script></body></html>"
-    );
-    let mut routes = vec![png_route("/old.png")];
-    routes.extend((0..CARDS).map(|i| png_route(&format!("/hang{i}.png?delay=4000"))));
+    let routes = vec![png_route("/old.png"), png_route("/slow.png?delay=2500")];
     let (mut engine, view, server, _) = load(page, routes, 300);
     let old = at(&server, "/old.png").to_string();
-    assert_eq!(painted(&engine, view), vec![old.clone(); CARDS], "precondition: every card painted");
+    let slow = at(&server, "/slow.png?delay=2500").to_string();
     engine
-        .execute_script(
-            view,
-            "var c=document.querySelectorAll('.card');\
-             for(var i=0;i<c.length;i++){c[i].src='/hang'+i+'.png?delay=4000';}",
-        )
+        .execute_script(view, "document.getElementById('card').src='/slow.png?delay=2500'")
         .unwrap();
+    runtime().block_on(engine.pump_live(view, 16));
+    std::thread::sleep(std::time::Duration::from_millis(900));
+    runtime().block_on(engine.pump_live(view, 16));
+    let pending = card(&mut engine, view);
+    if server.served("/slow.png?delay=2500").iter().all(|r| r.answered.is_none()) {
+        assert_eq!(painted(&engine, view), [old], "the old image stays");
+        assert_eq!(pending, "complete=false naturalWidth=0 currentSrc= box=40x40 events=load");
+    }
     turns(&mut engine, view, QUICK, LIMIT);
-    turns(&mut engine, view, QUICK, std::time::Duration::from_millis(200));
-    let requested = (0..CARDS).filter(|i| !server.served(&format!("/hang{i}.png?delay=4000")).is_empty()).count();
-    assert!(requested >= 8, "precondition: the slots were used ({requested} requested)");
-    assert!(requested < CARDS, "precondition: the cap passed with images never started ({requested} requested)");
-    assert_eq!(painted(&engine, view), vec![old; CARDS], "an image the engine gave up on is not a failed one");
-    let read = engine
-        .execute_script(
-            view,
-            "(function(){var c=document.querySelectorAll('.card'),done=0;\
-             for(var i=0;i<c.length;i++){if(c[i].complete)done++;}\
-             return 'complete='+done+' events='+window.log.join('|');})()",
-        )
-        .unwrap();
-    assert!(read.contains("complete=0 events=") && !read.contains("error"), "{read}");
+    assert_eq!(painted(&engine, view), [slow]);
+    assert_eq!(card(&mut engine, view), "complete=true naturalWidth=1 currentSrc=/slow.png?delay=2500 box=40x40 events=load|load");
 }
 
 /// The mark `complete` reads is kept by the element's script wrapper: the

@@ -361,6 +361,7 @@ use relayout_cause::{time_stage, PendingCauses, Stage};
 mod shadow_tree;
 mod canvas_paint;
 mod page_images;
+mod image_slots;
 #[cfg(test)]
 #[path = "tests/canvas_frame_cost_tests.rs"]
 mod canvas_frame_cost_tests;
@@ -5170,22 +5171,16 @@ impl Engine {
         let referrer = self.subresource_referrer(view_id);
 
         let inspector = self.views.get(&view_id).map(|v| v.inspector.clone());
-        let deadline = self.subresource_deadline();
-        let load = fetch_raster_image(
+        let loaded = fetch_raster_image(
             &self.loader,
             &image_manager,
             &referrer,
             url.clone(),
             self.decode_nav(view_id),
-            inspector.as_ref().map(|i| (i, "script", deadline)),
-        );
-        let loaded = tokio::time::timeout_at(deadline, load)
-            .await
-            .unwrap_or_else(|_| {
-                Err(rustkit_image::ImageError::FetchError(
-                    "over the subresource budget".into(),
-                ))
-            });
+            inspector.as_ref().map(|i| (i, "script")),
+            None,
+        )
+        .await;
         match loaded {
             Ok(image) => {
                 let _ = event_tx.send(EngineEvent::ImageLoaded {

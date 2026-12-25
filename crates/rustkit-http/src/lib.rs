@@ -12,18 +12,17 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Version};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio_rustls::rustls::pki_types::ServerName;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 use tracing::{debug, trace, warn};
 use url::Url;
 
 mod addr;
+mod exchange;
 pub mod cookies;
 pub mod same_site;
 pub mod fetch_site;
@@ -42,6 +41,7 @@ mod redirect_method_tests;
 mod silence_tests;
 pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie, SameSite};
 pub use same_site::{CookieSite, SiteAccess};
+use exchange::{answered, Connection, Progress};
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};
 
 /// The request that follows a redirect (Fetch "HTTP-redirect fetch", step 12), as Chrome 148 sends
@@ -355,7 +355,10 @@ pub enum HttpError {
     HeadersTooLarge(usize),
 }
 
-async fn tls_handshake(connector: &TlsConnector, host: &str, stream: TcpStream) -> Result<tokio_rustls::client::TlsStream<TcpStream>, HttpError> {
+async fn tls_handshake<S>(connector: &TlsConnector, host: &str, stream: S) -> Result<TlsStream<S>, HttpError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
     // A URL writes an IPv6 address in brackets; the certificate check takes the address alone.
     let name = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
     let server_name = ServerName::try_from(name.to_string())
@@ -639,7 +642,7 @@ enum NegotiatedProtocol {
 pub struct ClientConfig2 {
     /// User agent string.
     pub user_agent: String,
-    /// Default request timeout.
+    /// How long a request may go without a byte in either direction.
     pub timeout: Duration,
     /// Maximum number of redirects to follow.
     pub max_redirects: usize,
@@ -749,12 +752,9 @@ impl Client {
     /// when the peer selected it — disclosed as an odd, costly pattern.
     /// PR 2 removes it: the caller now SPEAKS whichever protocol was
     /// negotiated, h2 included, over this single handshake.
-    async fn connect_tls(
-        &self,
-        host: &str,
-        _addr: &str,
-        stream: tokio::net::TcpStream,
-    ) -> Result<(tokio_rustls::client::TlsStream<tokio::net::TcpStream>, NegotiatedProtocol), HttpError>
+    async fn connect_tls<S>(&self, host: &str, _addr: &str, stream: S) -> Result<(TlsStream<S>, NegotiatedProtocol), HttpError>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     {
         let tls_stream = tls_handshake(&self.tls_connector().await?, host, stream).await?;
 
@@ -766,7 +766,10 @@ impl Client {
     }
 
     /// TLS that offers HTTP/1.1 alone: an `Upgrade` has no meaning in HTTP/2.
-    async fn connect_tls_http1(&self, host: &str, stream: TcpStream) -> Result<tokio_rustls::client::TlsStream<TcpStream>, HttpError> {
+    async fn connect_tls_http1<S>(&self, host: &str, stream: S) -> Result<TlsStream<S>, HttpError>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
         let mut config = (**self.tls_connector().await?.config()).clone();
         config.alpn_protocols = vec![b"http/1.1".to_vec()];
         tls_handshake(&TlsConnector::from(Arc::new(config)), host, stream).await
@@ -830,17 +833,16 @@ impl Client {
         self
     }
 
-    /// The same client, offering each response's body to `sink` as it arrives. The client's timeout
-    /// then limits the time without a byte written, not the whole exchange: a download of any
-    /// length may take as long as it keeps arriving.
+    /// The same client, offering each response's body to `sink` as it arrives.
     pub fn with_body_sink(mut self, sink: Arc<dyn BodySink>) -> Self {
-        self.sink = Some(Arc::new(SinkSlot { sink, wrote: AtomicU64::new(0), jar: std::sync::Mutex::default() }));
+        self.sink = Some(Arc::new(SinkSlot { sink, jar: std::sync::Mutex::default() }));
         self
     }
 
     /// Resolve `host`, vet every address, connect to a vetted one.
-    async fn connect(&self, host: &str, port: u16) -> Result<TcpStream, HttpError> {
-        addr::connect_vetted(&*self.resolver, &self.address_policy, host, port).await
+    async fn connect(&self, host: &str, port: u16) -> Result<Connection, HttpError> {
+        let stream = addr::connect_vetted(&*self.resolver, &self.address_policy, host, port).await?;
+        Ok(Connection::new(stream))
     }
 
     /// Perform a GET request.
@@ -996,8 +998,8 @@ impl Client {
         })
     }
 
-    /// Connects, sends and reads the answer, all within the timeout; with a sink it limits the time without
-    /// a byte written ([`Self::with_body_sink`]). The status is there as soon as the headers came, also if
+    /// Connects, sends and reads the answer. It ends when no byte has moved in either direction for the
+    /// timeout, however long it takes as a whole. The status is there as soon as the headers came, also if
     /// the body then failed.
     async fn send_once(
         &self,
@@ -1008,7 +1010,7 @@ impl Client {
         headers: &HeaderMap,
         body: &Option<Bytes>,
     ) -> (Option<StatusCode>, Result<RawResponse, HttpError>) {
-        let status = Arc::new(std::sync::OnceLock::new());
+        let progress = Arc::new(Progress::new());
         let exchange = async {
             match url.scheme() {
                 "https" => self.request_https(host, port, method, url, headers, body).await,
@@ -1016,22 +1018,8 @@ impl Client {
                 scheme => Err(HttpError::UnsupportedScheme(scheme.to_string())),
             }
         };
-        let sent = async {
-            let Some(slot) = &self.sink else {
-                return timeout(self.config.timeout, exchange).await.map_err(|_| HttpError::Timeout)?;
-            };
-            let mut exchange = std::pin::pin!(exchange);
-            loop {
-                let before = slot.wrote.load(Ordering::Relaxed);
-                match timeout(self.config.timeout, exchange.as_mut()).await {
-                    Ok(done) => return done,
-                    Err(_) if slot.wrote.load(Ordering::Relaxed) != before => {}
-                    Err(_) => return Err(HttpError::Timeout),
-                }
-            }
-        };
-        let response = ANSWERED.scope(status.clone(), sent).await;
-        (status.get().copied(), response)
+        let response = progress.clone().limit(self.config.timeout, exchange).await;
+        (progress.status(), response)
     }
 
     /// HTTPS request.
@@ -1971,8 +1959,6 @@ pub trait BodySink: Send + Sync {
 
 struct SinkSlot {
     sink: Arc<dyn BodySink>,
-    /// How often the sink was written to: a changed count is a transfer that has not stalled.
-    wrote: AtomicU64,
     /// Where this hop's cookies go, until they are kept, and which it may set.
     jar: std::sync::Mutex<Option<(Arc<CookieJar>, SiteAccess)>>,
 }
@@ -1996,8 +1982,8 @@ impl SinkSlot {
         }
         let takes = self.sink.begin(url, status, headers);
         if takes {
-            // The sink may have waited for the user: that is no stall.
-            self.wrote.fetch_add(1, Ordering::Relaxed);
+            // The sink may have waited for the user: that is no silence of the server's.
+            exchange::moved();
         }
         takes
     }
@@ -2007,8 +1993,9 @@ impl SinkSlot {
     }
 
     fn write(&self, chunk: &[u8]) -> Result<(), HttpError> {
-        self.wrote.fetch_add(1, Ordering::Relaxed);
-        Ok(self.sink.write(chunk)?)
+        self.sink.write(chunk)?;
+        exchange::moved();
+        Ok(())
     }
 }
 
@@ -2343,16 +2330,6 @@ pub mod blocking {
             Ok(Client { runtime, inner })
         }
     }
-}
-
-tokio::task_local! {
-    /// Where [`Client::send_once`] learns the status before the body is read.
-    static ANSWERED: Arc<std::sync::OnceLock<StatusCode>>;
-}
-
-/// The final response's headers are there.
-fn answered(status: StatusCode) {
-    let _ = ANSWERED.try_with(|answer| answer.set(status));
 }
 
 /// How a request was answered: status (`failed` if no headers came), method, host and path, and

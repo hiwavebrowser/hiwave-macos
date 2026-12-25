@@ -1,6 +1,7 @@
 //! The client's timeout counts from the last byte that moved, in either direction.
 
 use super::*;
+use tokio::net::TcpStream;
 
 const LIMIT: Duration = Duration::from_millis(600);
 
