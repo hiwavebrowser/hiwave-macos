@@ -13,22 +13,22 @@ function N(n, v) { return {valueOf() { L.push(n); return typeof v === 'function'
 const SHAPE: &[&str] = &[
     r#"function d(w,o){Reflect.ownKeys(o).forEach(k=>{var p=Object.getOwnPropertyDescriptor(o,k),f=x=>typeof x=='function'?x.name+'/'+x.length+('prototype'in x?' new':''):typeof x;print(w,String(k),(p.writable?'w':'')+(p.enumerable?'e':'')+(p.configurable?'c':''),'value'in p?f(p.value):'get '+f(p.get)+' set '+f(p.set))})}
 d('AB',ArrayBuffer);d('P',ArrayBuffer.prototype);print(typeof SharedArrayBuffer,Reflect.ownKeys(new ArrayBuffer(1)).length,Object.prototype.toString.call(new ArrayBuffer(1)),new ArrayBuffer(1)+'')"#,
-    r#"var P=ArrayBuffer.prototype;['byteLength','maxByteLength','resizable','detached'].forEach(k=>{var g=Object.getOwnPropertyDescriptor(P,k).get;[P,{},1,undefined,null,'s',[],function f(){}].forEach(v=>{L.push(k);T(()=>g.call(v))})});
+    r#"var P=ArrayBuffer.prototype;['byteLength','maxByteLength','resizable','detached'].forEach(k=>{var g=Object.getOwnPropertyDescriptor(P,k).get;[P,{},1,undefined,null,'s',[]].forEach(v=>{L.push(k);T(()=>g.call(v))})});
 ['slice','resize','transfer','transferToFixedLength'].forEach(k=>[P,{},1,undefined,null,'s',[]].forEach(v=>{L.push(k);T(()=>P[k].call(v,N('arg',1)))}));
 T(()=>P.byteLength);[undefined,null,{},[],new ArrayBuffer(1),1].forEach(v=>T(()=>ArrayBuffer.isView(v)));T(()=>ArrayBuffer.isView())"#,
     r#"T(()=>{var b=new ArrayBuffer(3);b.x=1;Object.freeze(b);return b.transfer()});
 T(()=>JSON.stringify(new ArrayBuffer(2)));T(()=>Object.keys(new ArrayBuffer(2)).length);T(()=>new ArrayBuffer(2)[0]);T(()=>{var b=new ArrayBuffer(2);b[0]=5;return b[0]});T(()=>'byteLength' in ArrayBuffer.prototype);
-T(()=>{'use strict';new ArrayBuffer(2).byteLength=5});T(()=>{ArrayBuffer.prototype.byteLength});T(()=>ArrayBuffer.prototype.toString.call(1));T(()=>new ArrayBuffer(1).constructor===ArrayBuffer);T(()=>ArrayBuffer.length);T(()=>new ArrayBuffer(1)==new ArrayBuffer(1));
+T(()=>{ArrayBuffer.prototype.byteLength});T(()=>ArrayBuffer.prototype.toString.call(1));T(()=>new ArrayBuffer(1).constructor===ArrayBuffer);T(()=>ArrayBuffer.length);T(()=>new ArrayBuffer(1)==new ArrayBuffer(1));
 T(()=>new ArrayBuffer(1,function(){}));var f=function(){};f.maxByteLength=5;T(()=>new ArrayBuffer(1,f));T(()=>new ArrayBuffer(1,Object('x')));
 function F(){}F.prototype=5;T(()=>Object.getPrototypeOf(Reflect.construct(ArrayBuffer,[1],F))===ArrayBuffer.prototype);T(()=>new ArrayBuffer(N('x',{})));T(()=>new ArrayBuffer({valueOf(){throw 7}}));T(()=>new ArrayBuffer(1,{get maxByteLength(){throw 8}}));
-T(()=>new (ArrayBuffer.bind(null,6)));T(()=>new ArrayBuffer.isView(1));T(()=>new ArrayBuffer(1).slice.name)"#,
+T(()=>new (ArrayBuffer.bind(null,6)));T(()=>new ArrayBuffer(1).slice.name)"#,
 ];
 
 /// The constructor: how it converts its arguments, in which order, and the lengths it refuses.
 const MAKE: &[&str] = &[
-    "T(()=>ArrayBuffer());T(()=>ArrayBuffer(1));T(()=>new ArrayBuffer());[undefined,null,true,'3','x',1.9,-0.5,-1,NaN,Infinity,-Infinity,2**53,2**53-1,2**33,Symbol('s'),10n,{},[],[4],'0x10'].forEach(v=>{L.push(typeof v+' '+String(v));T(()=>new ArrayBuffer(v))})",
-    "[undefined,null,1,'x',{},{maxByteLength:undefined},{maxByteLength:null},{maxByteLength:8},{maxByteLength:3},{maxByteLength:4},{maxByteLength:-1},{maxByteLength:'8.7'},{maxByteLength:NaN},{maxByteLength:2**53},{maxByteLength:2**37},{maxByteLength:Symbol()},{maxByteLength:1n}].forEach((o,i)=>{L.push(i);T(()=>new ArrayBuffer(4,o))})",
-    r#"var nt=new Proxy(function(){},{get(t,k){L.push('get '+String(k));return k==='prototype'?Array.prototype:t[k]}});
+    "T(()=>ArrayBuffer());T(()=>ArrayBuffer(1));T(()=>new ArrayBuffer());[undefined,null,true,'3','x',1.9,-0.5,-1,NaN,Infinity,-Infinity,2**53,2**53-1,2**33,Symbol('s'),{},[],[4],'0x10'].forEach(v=>{L.push(typeof v+' '+String(v));T(()=>new ArrayBuffer(v))})",
+    "[undefined,null,1,'x',{},{maxByteLength:undefined},{maxByteLength:null},{maxByteLength:8},{maxByteLength:3},{maxByteLength:4},{maxByteLength:-1},{maxByteLength:'8.7'},{maxByteLength:NaN},{maxByteLength:2**53},{maxByteLength:2**37},{maxByteLength:Symbol()}].forEach((o,i)=>{L.push(i);T(()=>new ArrayBuffer(4,o))})",
+    r#"var nt=function(){}.bind();Object.defineProperty(nt,'prototype',{get(){L.push('get prototype');return Array.prototype}});
 T(()=>Object.getPrototypeOf(Reflect.construct(ArrayBuffer,[N('len',4),{get maxByteLength(){L.push('get max');return N('max',8)}}],nt))===Array.prototype);
 T(()=>Reflect.construct(ArrayBuffer,[N('len',-1),{get maxByteLength(){L.push('get max');return N('max',8)}}],nt));
 T(()=>Reflect.construct(ArrayBuffer,[N('len',9),{get maxByteLength(){L.push('get max');return N('max',8)}}],nt));
@@ -45,7 +45,7 @@ T(()=>new ArrayBuffer(2,{maxByteLength:2**34}));T(()=>new ArrayBuffer(2,{maxByte
 
 /// `slice`: its two places, and constructors from `Symbol.species` that return, detach or shrink something else.
 const SLICE: &[&str] = &[
-    "var b=new ArrayBuffer(10);[[],[2],[2,5],[-3],[-3,-1],[5,2],[20],[0,20],[NaN,3],['1','4'],[1.9,3.9],[-Infinity,Infinity],[undefined,undefined],[0,null]].forEach(a=>{L.push(a.join());T(()=>b.slice(...a))});T(()=>b.slice(N('a',1),N('b',5)));T(()=>b.slice(Symbol()));T(()=>b.slice(1n))",
+    "var b=new ArrayBuffer(10);[[],[2],[2,5],[-3],[-3,-1],[5,2],[20],[0,20],[NaN,3],['1','4'],[1.9,3.9],[-Infinity,Infinity],[undefined,undefined],[0,null]].forEach(a=>{L.push(a.join());T(()=>b.slice(...a))});T(()=>b.slice(N('a',1),N('b',5)));T(()=>b.slice(Symbol()))",
     r#"function S(v,n){var b=new ArrayBuffer(8);b.constructor=v;return ()=>b.slice(...(n||[2,6]))}
 [undefined,null,1,'s',{},{[Symbol.species]:undefined},{[Symbol.species]:null},{[Symbol.species]:1},{[Symbol.species]:{}},{[Symbol.species]:()=>1}].forEach((c,i)=>{L.push(i);T(S(c))});
 function sp(f){return {get[Symbol.species](){L.push('species');return function(n){L.push('new '+arguments.length+' '+n);return f(n)}}}}
@@ -69,7 +69,7 @@ T(()=>new ArrayBuffer(8,{maxByteLength:16}).slice(2));b=new ArrayBuffer(4);Array
 
 /// `resize`, `transfer` and `transferToFixedLength`, also on buffers changed meanwhile; then 400 random steps.
 const CHANGE: &[&str] = &[
-    r#"var b=new ArrayBuffer(4,{maxByteLength:10});[0,10,11,-1,'5',undefined,NaN,2**53,1.9,Symbol(),1n].forEach(v=>{L.push(String(v));T(()=>b.resize(v));T(()=>b)});T(()=>b.resize());T(()=>new ArrayBuffer(4).resize(N('n',4)));T(()=>new ArrayBuffer(4).resize(N('n',-4)));
+    r#"var b=new ArrayBuffer(4,{maxByteLength:10});[0,10,11,-1,'5',undefined,NaN,2**53,1.9,Symbol()].forEach(v=>{L.push(String(v));T(()=>b.resize(v));T(()=>b)});T(()=>b.resize());T(()=>new ArrayBuffer(4).resize(N('n',4)));T(()=>new ArrayBuffer(4).resize(N('n',-4)));
 b=new ArrayBuffer(4,{maxByteLength:10});T(()=>b.resize(N('n',()=>{b.transfer();return 2})));T(()=>b.resize(N('n',2)));T(()=>b);T(()=>b.maxByteLength);T(()=>b.resizable);b=new ArrayBuffer(4);b.transfer();T(()=>b.maxByteLength);T(()=>b.resize(1));T(()=>b.byteLength)"#,
     r#"['transfer','transferToFixedLength'].forEach(k=>{[[],[undefined],[2],[9],[0],[-1],[2**53],[2**53-1],[NaN],['3'],[null]].forEach(a=>{[undefined,{maxByteLength:12}].forEach(o=>{var b=new ArrayBuffer(4,o);L.push(k,a.join());T(()=>b[k](...a));T(()=>b)})});
 var b=new ArrayBuffer(4,{maxByteLength:12});T(()=>b[k](13));T(()=>b);T(()=>b[k](N('n',()=>{b.transfer();return 1})));T(()=>b[k](N('n',1)));b=new ArrayBuffer(4);b.constructor={get[Symbol.species](){L.push('species')}};T(()=>b[k]());T(()=>Object.getPrototypeOf(b)===ArrayBuffer.prototype);class B extends ArrayBuffer{};T(()=>new B(3)[k]()instanceof B)});

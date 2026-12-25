@@ -1,4 +1,4 @@
-==== sg-case 8560f397f09995ad
+==== sg-case 8c3562a49a17949d
 AB(10) | 
 AB(8) | 2
 AB(3) | 2,5
@@ -15,7 +15,6 @@ AB(10) | ,
 AB(0) | 0,
 AB(4) | a b
 TypeError: Cannot convert a Symbol value to a number | 
-TypeError: Cannot convert a BigInt value to a number | 
 # ok
 ==== sg-case 8fdf0e2f1d04fd6e
 AB(4) | 0

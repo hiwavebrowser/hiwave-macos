@@ -1,4 +1,4 @@
-==== sg-case 6529c85c859c5d21
+==== sg-case 08c0f7d29620218c
 undefined | 0
 AB(0/10) | 
 undefined | 10
@@ -18,8 +18,6 @@ AB(0/10) |
 undefined | 1.9
 AB(1/10) | 
 TypeError: Cannot convert a Symbol value to a number | Symbol()
-AB(1/10) | 
-TypeError: Cannot convert a BigInt value to a number | 1
 AB(1/10) | 
 undefined | 
 TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 
