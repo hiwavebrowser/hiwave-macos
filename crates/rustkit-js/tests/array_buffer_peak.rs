@@ -45,7 +45,9 @@ fn dropped_buffers_are_freed_and_kept_ones_do_not_collect_every_time() {
     let grew = PEAK.load(Ordering::Relaxed) - base;
     let ran = boa_gc::work_counts().collections - before;
     eprintln!("dropped: peak growth {} MiB, {ran} collections", grew / MIB);
-    assert!(grew < 96 * MIB, "24 dropped buffers of 15 MiB raised live memory by {} MiB at peak", grew / MIB);
+    // The buffer still held (15), 64 of garbage past it, the one that passes the limit and the one
+    // being made: seven buffers, 105 MiB.
+    assert!(grew < 120 * MIB, "24 dropped buffers of 15 MiB raised live memory by {} MiB at peak", grew / MIB);
     assert!(ran <= 12, "{ran} collections for 24 dropped buffers");
 
     // 200 buffers of 1 MiB, all kept: each collection leaves them, so the limit follows them.

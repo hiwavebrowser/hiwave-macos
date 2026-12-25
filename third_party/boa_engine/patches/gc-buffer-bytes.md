@@ -40,5 +40,5 @@ collection cannot free them, and counting them as live would only raise the limi
 own stores (blob URLs, canvas bitmaps) are not collected memory either.
 
 **Tests.** `crates/rustkit-js/tests/array_buffer_peak.rs` (24 dropped buffers of 15 MiB stay under a
-96 MiB peak; 200 kept ones cause at most 8 collections), `array_buffer_charge.rs` (each operation's
+120 MiB peak; 200 kept ones cause at most 8 collections), `array_buffer_charge.rs` (each operation's
 charge), `array_buffer_limit.rs` (the limit follows the heap; kept buffers leave the threshold alone) and `crates/rustkit-bindings/tests/buffer_charge.rs` (the web APIs).
