@@ -231,7 +231,7 @@ fn iterates_unseen<S: Store>(cx: &Scope<'_, S>, source: Local, iterator: Local) 
                 Some(_) => return Ok(false),
             },
         };
-        if !matches!(each.peek(value).kind(), Kind::Int32 | Kind::Double | Kind::Undefined) {
+        if !matches!(each.kind(value), Kind::Int32 | Kind::Double | Kind::Undefined) {
             return Ok(false);
         }
     }
