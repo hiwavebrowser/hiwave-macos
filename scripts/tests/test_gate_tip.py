@@ -829,5 +829,13 @@ class Stopped(unittest.TestCase):
                         os.kill(child, 0)
 
 
+class Soon(unittest.TestCase):
+    def test_a_fixed_run_is_due_soon_in_the_minutes_before_it_and_over_midnight(self):
+        def at(hm):
+            return time.mktime(time.strptime("2026-12-25 " + hm, "%Y-%m-%d %H:%M"))
+        for hm, minutes, want in (("12:39", 20, False), ("12:41", 20, True), ("13:00", 20, True), ("13:01", 20, False), ("23:59", 120, True), ("12:59", 0, False)):
+            self.assertEqual(tip.soon(minutes, at(hm)), want, (hm, minutes))
+
+
 if __name__ == "__main__":
     unittest.main()
