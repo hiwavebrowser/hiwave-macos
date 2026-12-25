@@ -24,6 +24,7 @@ const DESTRUCTURING: &[&str] = &[
     "var log = []; function t(n) { log.push(n); return {}; } function k() { log.push('key'); return 'a'; } function go(f) { log = []; try { f(); print('no error', log.join()); } catch (e) { print(e instanceof TypeError, log.join()); } } go(function () { ({a: t('target').x} = null); }); go(function () { ({...t('rest').x} = null); }); go(function () { ({[k()]: t('target').x} = null); }); go(function () { ({} = null); }); go(function () { ({a: t('one').x, b: t('two').y} = undefined); }); go(function () { ({a: t('target').x = t('default')} = 5); }); go(function () { var {...r} = null; }); go(function () { var {[k()]: v} = undefined; });",
     "function f({a = 1, b = [], c = {k: -1}, ['d']: d = 'dd', e = !0, g = void 0, h = (null)}, i) { return [a, b.length, c.k, d, e, g, h, i, f.length].join(); } print(f({}, 2), f({a: 0, b: [1], d: undefined}, 3)); function g([a = 'x', [b = null] = [], ...c], d) { return [a, b, c.length, d, g.length].join(); } print(g([], 1), g([1, [2], 3, 4]));",
     "function f({a = 1}, b) {} function g({a}, [b], c = 1, d) {} function h({a = 1} = {}, b) {} var k = ({a = 1}, b) => a; print(f.length, g.length, h.length, k.length, k({}), k({a: 5}));",
+    "function f({}, a = function () {}) { return a.name; } function g({a, b}, c = function () {}, [d] = [], e = class {}, h = () => 1) { return [c.name, e.name, h.name, a, b, d].join(); } print(f({}), g({a: 1, b: 2}));",
 ];
 
 #[test]
