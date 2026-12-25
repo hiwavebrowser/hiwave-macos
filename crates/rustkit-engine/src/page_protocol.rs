@@ -1390,6 +1390,9 @@ impl EndpointSide {
                 Err(_) => break,
             }
         }
+        // What arrived with this safe point was made while the window still
+        // had no frame of the new document.
+        self.leave_input_behind(engine, false);
         // A command that may not run here heads the queue (the window's own
         // navigation, Stop, Close...): nothing runs and nothing is reported
         // until the load returns. A script navigation reported now would
