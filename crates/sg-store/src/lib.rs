@@ -6,8 +6,11 @@
 //! objects and environments are plain slot objects, as are symbols (a description and a number). Each method opens
 //! the outermost scope and closes it before it returns.
 //!
-//! Not built yet: the tables of maps and sets and the bytes of buffers, so a program that makes one stops; the prototype is a slot and not
-//! part of the shape, the shape table is never swept, and atoms and symbols are kept for good.
+//! A map or set has its table (`sg_object::table`) beside its other slots. The low half of a string's or
+//! BigInt's first word tells its length, and the high half is its hash, 0 until it is asked for.
+//!
+//! Not built yet: the bytes of buffers, so a program that makes one stops; the prototype is a slot and not part of the
+//! shape, the shape table is never swept, and atoms and symbols are kept for good.
 #![forbid(unsafe_code)]
 
 mod value;
@@ -15,17 +18,18 @@ mod value;
 pub use value::Value;
 
 use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, BIGINT, STRING, SYMBOL};
-use sg_object::{object, Attributes, PropertyKey, Root, ShapeTable};
+use sg_object::{object, table, Attributes, PropertyKey, Root, Seed, ShapeTable};
 use sg_value::Value as Raw;
-use sg_vm::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Store, Word};
+use sg_vm::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::rc::Rc;
 
 const ENV_KIND: u16 = object::FIRST_FREE_KIND;
 const STRING_KIND: u16 = STRING | 1;
 const SYMBOL_KIND: u16 = SYMBOL | 1;
-/// Word 0 is twice the number of limbs, plus 1 for a negative value; the limbs follow.
+/// The low half of word 0 is twice the number of limbs, plus 1 for a negative value; the limbs follow.
 const BIGINT_KIND: u16 = BIGINT | 1;
 
 // A symbol's slots.
@@ -39,9 +43,10 @@ const INLINE: u8 = 4;
 const PROTO: u32 = 0;
 /// What [`Callable`] the object is, as an int32 below; `undefined` when it cannot be called.
 const TAG: u32 = 1;
-/// A function's code number; an array's `length`.
+/// A function's code number; an array's `length`; a map's or set's table, `undefined` while it has none.
 const A: u32 = 2;
-/// A script function's environment; whether an array's `length` can be written (`undefined` until it cannot).
+/// A script function's environment; whether an array's `length` can be written (`undefined` until it cannot); the
+/// number of a map's or set's next entry.
 const B: u32 = 3;
 /// An arrow function's `this`.
 const C: u32 = 4;
@@ -96,6 +101,11 @@ pub struct HeapStore {
     global_numbers: RefCell<HashMap<u32, u32>>,
     stamp: Cell<u64>,
     walked: Rc<Cell<u64>>,
+    seed: Seed,
+    /// The last `object::identity` given.
+    identity: Cell<u32>,
+    /// The most places a table may have.
+    table_most: u32,
 }
 
 fn oom(_: sg_heap::OutOfMemory) -> OutOfMemory {
@@ -138,8 +148,18 @@ fn attrs(attributes: Attributes) -> Attrs {
 
 impl HeapStore {
     /// `registers`: the size of the register stack. `stress`: collect before every Nth allocation; 0 is only when
-    /// the heap has grown.
+    /// the heap has grown. The hashes of its keys start from a random number, see [`HeapStore::with_seed`].
     pub fn new(registers: usize, stress: u32) -> Self {
+        HeapStore::with_seed(registers, stress, RandomState::new().build_hasher().finish())
+    }
+
+    /// Lets no table have more than `most` places (a power of two), so that a test can fill one.
+    pub fn with_table_most(self, most: u32) -> Self {
+        HeapStore { table_most: most, ..self }
+    }
+
+    /// As [`HeapStore::new`], with the number a test wants its hashes to start from. No program can tell which it is.
+    pub fn with_seed(registers: usize, stress: u32, seed: u64) -> Self {
         let roots = Rc::new(Roots {
             registers: (0..registers).map(|_| Cell::new(Value::undefined())).collect(),
             top: Cell::new(0),
@@ -158,6 +178,9 @@ impl HeapStore {
             global_numbers: RefCell::default(),
             stamp: Cell::new(0),
             walked: Rc::default(),
+            seed: Seed::new(seed),
+            identity: Cell::new(0),
+            table_most: Room::MOST,
         };
         for (i, text) in names::TEXTS.iter().enumerate() {
             let atom = store.intern(&text.encode_utf16().collect::<Vec<_>>()).expect("an empty heap has room");
@@ -267,6 +290,32 @@ impl HeapStore {
         }
     }
 
+    /// The table of a map or set, unless it has none.
+    fn table_of<'s>(&self, scope: &'s Scope<Raw>, map: Local) -> Option<Local<'s>> {
+        let table = object::extra(scope, &self.shapes.borrow(), map, A);
+        table.is_heap_pointer().then(|| handle(scope, table))
+    }
+
+    /// The number the next entry of a map or set gets. Below 2^53: a program cannot add that many.
+    fn next_number(&self, scope: &Scope<Raw>, map: Local) -> u64 {
+        let number = object::extra(scope, &self.shapes.borrow(), map, B);
+        number.as_int32().map(f64::from).or_else(|| number.as_f64()).unwrap_or(0.0) as u64
+    }
+
+    /// Gives a map or set a table with `places` places and the live entries of `old`. Without memory it keeps `old`.
+    fn remake<'s>(
+        &self,
+        scope: &'s Scope<Raw>,
+        map: Local,
+        old: Option<Local>,
+        places: u32,
+    ) -> Result<Local<'s>, OutOfMemory> {
+        let (values, next) = (self.class_of(scope, map) == Class::Map, self.next_number(scope, map));
+        let new = table::rebuild(scope, &TableKeys(self), old, values, places, next).map_err(oom)?;
+        object::set_extra(scope, &self.shapes.borrow(), map, A, new);
+        Ok(new)
+    }
+
     fn define_global(&self, atom: u32, attrs: Attrs, value: Raw, setter: Raw) {
         let number = self.global(atom) as usize;
         self.stamp.set(self.stamp.get() + 1);
@@ -291,9 +340,78 @@ fn handle<'s>(scope: &'s Scope<Raw>, value: Raw) -> Local<'s> {
     scope.checked(value).expect("a value that is stale or not of this heap")
 }
 
+/// How many limbs a BigInt with this first word has.
+fn limbs(word: u64) -> u32 {
+    word as u32 >> 1
+}
+
+fn room(scope: &Scope<Raw>, table: Local) -> Room {
+    let table::Size { places, used, live } = table::size(scope, table);
+    Room { places, used, live }
+}
+
+/// A key in the form an entry holds it: a number in its one form, where 0 is never negative.
+fn table_key<'s>(scope: &'s Scope<Raw>, key: Value) -> Local<'s> {
+    let number = key.0.as_int32().map(f64::from).or_else(|| key.0.as_f64());
+    handle(scope, number.map_or(key.0, |d| Raw::number(d + 0.0)))
+}
+
+/// What this store knows of the keys in its tables.
+struct TableKeys<'a>(&'a HeapStore);
+
+impl TableKeys<'_> {
+    /// Lends the units of a string.
+    fn units<R>(&self, scope: &Scope<Raw>, string: Local, f: impl FnOnce(&[u16]) -> R) -> R {
+        let length = scope.data(string, 0) as u32;
+        self.0.heap.lend_units(scope.get(string), 1, length, f).expect("the units of a string")
+    }
+}
+
+impl table::Keys for TableKeys<'_> {
+    fn hash(&self, scope: &Scope<Raw>, key: Local) -> u32 {
+        let HeapStore { seed, identity, .. } = self.0;
+        let value = scope.get(key);
+        match value.kind() {
+            sg_value::Kind::String | sg_value::Kind::BigInt => {
+                let word = scope.data(key, 0);
+                let known = (word >> 32) as u32;
+                if known != 0 {
+                    return known;
+                }
+                let hash = if value.kind() == sg_value::Kind::String {
+                    self.units(scope, key, |units| seed.units(units))
+                } else {
+                    seed.words((0..=limbs(word)).map(|i| scope.data(key, i)))
+                };
+                scope.set_data(key, 0, word | u64::from(hash) << 32);
+                hash
+            }
+            sg_value::Kind::Symbol => seed.word(scope.peek(key, NUMBER).bits()),
+            sg_value::Kind::Object => seed.word(object::identity(scope, key, identity).into()),
+            _ => seed.word(value.bits()),
+        }
+    }
+
+    fn equal(&self, scope: &Scope<Raw>, a: Local, b: Local) -> bool {
+        let kind = scope.get(a).kind();
+        if !matches!(kind, sg_value::Kind::String | sg_value::Kind::BigInt) || scope.get(b).kind() != kind {
+            return false;
+        }
+        let (one, two) = (scope.data(a, 0), scope.data(b, 0));
+        // Two hashes that are both known and differ say it without the rest.
+        if one as u32 != two as u32 || (one >> 32 != 0 && two >> 32 != 0 && one != two) {
+            return false;
+        }
+        if kind == sg_value::Kind::BigInt {
+            return (1..=limbs(one)).all(|i| scope.data(a, i) == scope.data(b, i));
+        }
+        self.units(scope, a, |a| self.units(scope, b, |b| a == b))
+    }
+}
+
 impl Store for HeapStore {
     type V = Value;
-    const TABLES: bool = false;
+    const TABLES: bool = true;
     const BYTES: bool = false;
 
     fn registers(&self) -> &[Cell<Value>] {
@@ -347,7 +465,7 @@ impl Store for HeapStore {
         assert_eq!(self.heap.kind_of(bigint.0), Some(BIGINT_KIND), "not a bigint");
         let word = |i| self.heap.read_data(bigint.0, i).expect("a word of the bigint");
         let head = word(0);
-        let limbs: Vec<u64> = (1..=(head >> 1) as u32).map(word).collect();
+        let limbs: Vec<u64> = (1..=limbs(head)).map(word).collect();
         f(head & 1 == 1, &limbs)
     }
 
@@ -662,28 +780,66 @@ impl Store for HeapStore {
         self.set_fixed(array, B, Raw::bool(false));
     }
 
-    // Not built yet, and never called: see `TABLES`.
-
-    fn table_len(&self, _: Value) -> u32 {
-        0
+    fn table_len(&self, table: Value) -> u32 {
+        self.with(table, |scope, map| self.table_of(scope, map).map_or(0, |table| table::size(scope, table).live))
     }
 
-    fn table_get(&self, _: Value, _: Value) -> Option<Value> {
-        None
+    fn table_get(&self, table: Value, key: Value) -> Option<Value> {
+        self.with(table, |scope, map| {
+            let table = self.table_of(scope, map)?;
+            let place = table::find(scope, &TableKeys(self), table, table_key(scope, key))?;
+            Some(Value(table::value(scope, table, place)))
+        })
     }
 
-    fn table_put(&self, _: &Cell<Value>, _: &Cell<Value>, _: &Cell<Value>) -> Result<Put, OutOfMemory> {
-        Ok(Put::Full)
+    fn table_put(&self, table: &Cell<Value>, key: &Cell<Value>, value: &Cell<Value>) -> Result<Put, OutOfMemory> {
+        let scope = self.heap.scope();
+        let keys = TableKeys(self);
+        let map = handle(&scope, table.get().0);
+        let (key, value) = (table_key(&scope, key.get()), handle(&scope, value.get().0));
+        let old = self.table_of(&scope, map);
+        if let Some((table, place)) = old.and_then(|table| Some((table, table::find(&scope, &keys, table, key)?))) {
+            table::set_value(&scope, table, place, value);
+            return Ok(Put::Done);
+        }
+        let room = old.map_or(Room::NONE, |table| room(&scope, table));
+        let Some(places) = room.for_one_more(self.table_most) else { return Ok(Put::Full) };
+        let number = self.next_number(&scope, map);
+        let table = match old {
+            Some(table) if room.used < room.places => table,
+            _ => self.remake(&scope, map, old, places)?,
+        };
+        table::append(&scope, &keys, table, key, value, number);
+        let next = handle(&scope, Raw::number((number + 1) as f64));
+        object::set_extra(&scope, &self.shapes.borrow(), map, B, next);
+        Ok(Put::Done)
     }
 
-    fn table_remove(&self, _: &Cell<Value>, _: &Cell<Value>) -> bool {
-        false
+    fn table_remove(&self, table: &Cell<Value>, key: &Cell<Value>) -> bool {
+        let scope = self.heap.scope();
+        let map = handle(&scope, table.get().0);
+        let Some(table) = self.table_of(&scope, map) else { return false };
+        let key = table_key(&scope, key.get());
+        let Some(place) = table::find(&scope, &TableKeys(self), table, key) else { return false };
+        table::remove(&scope, table, place);
+        let room = room(&scope, table);
+        if room.after_deletion() != room.places {
+            // Without memory for a smaller table the larger one stays, which is as right.
+            let _ = self.remake(&scope, map, Some(table), room.after_deletion());
+        }
+        true
     }
 
-    fn table_clear(&self, _: Value) {}
+    fn table_clear(&self, table: Value) {
+        self.set_fixed(table, A, Raw::undefined());
+    }
 
-    fn table_next(&self, _: Value, _: Cursor) -> Option<(Value, Value, Cursor)> {
-        None
+    fn table_next(&self, table: Value, from: Cursor) -> Option<(Value, Value, Cursor)> {
+        self.with(table, |scope, map| {
+            let entry = table::next(scope, self.table_of(scope, map)?, from.number, from.place)?;
+            let after = Cursor { number: entry.number + 1, place: entry.place + 1 };
+            Some((Value(entry.key), Value(entry.value), after))
+        })
     }
 
     // Not built yet, and never called: see `BYTES`.

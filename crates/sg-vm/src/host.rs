@@ -1,4 +1,4 @@
-//! What the engine asks of the program around it: the clock and the local time zone. The engine has no tables of time
+//! What the engine asks of the program around it: the clock, the local time zone and the locale. The engine has no tables of time
 //! zones; the host answers from its system's.
 use crate::interp::Halt;
 use std::cell::RefCell;
@@ -34,6 +34,11 @@ pub trait Host {
     fn now(&self) -> f64;
     /// The local time zone at `at`; `None` from a host that has no time zone, which stops a program that asks.
     fn zone(&self, at: i64, side: Side) -> Option<Zone>;
+    /// The locale of a program that names none, as `en-US`. The engine never asks the system itself, so the host
+    /// decides what a program may learn. `None` stops a program whose answer depends on it.
+    fn locale(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// The host, and its last answer for each side: programs ask about one stretch of time again and again.
