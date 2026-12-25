@@ -6128,7 +6128,11 @@ impl Renderer {
             // primary face only when that face is a colour face).
             if !matches!(
                 faces.get(i),
-                Some(rustkit_text::GlyphFace::Fallback { emoji: true }) | Some(rustkit_text::GlyphFace::Primary)
+                Some(
+                    rustkit_text::GlyphFace::Fallback { emoji: true }
+                        | rustkit_text::GlyphFace::Primary
+                        | rustkit_text::GlyphFace::Listed(_)
+                )
             ) {
                 return None;
             }

@@ -366,8 +366,9 @@ impl Engine {
         }
     }
 
-    /// Every `@font-face` a view's document declares, in cascade order:
-    /// inline `<style>` sheets, then the loaded external sheets.
+    /// Every `@font-face` a view's document declares, in the order the cascade
+    /// has its sheets (`sheet_document_order`). A sheet outside that order (its
+    /// link was just disabled or removed) comes first, so it overrides nothing.
     pub(crate) fn view_font_face_rules(&self, id: EngineViewId) -> Vec<rustkit_css::FontFaceRule> {
         let Some(view) = self.views.get(&id) else {
             return Vec::new();
@@ -375,14 +376,26 @@ impl Engine {
         let Some(document) = view.document.as_ref() else {
             return Vec::new();
         };
+        let javascript_enabled = self.config.javascript_enabled;
+        let inline = self.lctx.inline_sheets(document, Some(&*view.lay), javascript_enabled);
+        let external = &view.external_stylesheets;
+        let order =
+            sheet_document_order(document, &inline, external.len(), &view.external_sheet_owners, javascript_enabled);
+        let mut placed = vec![false; external.len()];
         let mut rules = Vec::new();
-        for sheet in self.inline_sheets(document, Some(id)) {
-            rules.extend(sheet.font_face_rules());
+        for (sheet, _) in &order {
+            match sheet {
+                SheetRef::Inline(i) => rules.extend(inline[*i].1.font_face_rules()),
+                SheetRef::External(i) => {
+                    placed[*i] = true;
+                    rules.extend(external[*i].font_face_rules());
+                }
+            }
         }
-        for sheet in view.external_stylesheets.iter() {
-            rules.extend(sheet.font_face_rules());
-        }
-        rules
+        let mut unplaced: Vec<_> =
+            external.iter().zip(placed).filter(|(_, placed)| !placed).flat_map(|(s, _)| s.font_face_rules()).collect();
+        unplaced.append(&mut rules);
+        unplaced
     }
 
     /// Load every face reachable WITHOUT the network — `data:` payloads,
@@ -395,10 +408,13 @@ impl Engine {
         base: Option<&Url>,
         rules: &[rustkit_css::FontFaceRule],
     ) -> usize {
+        let key_of = |rule: &rustkit_css::FontFaceRule| {
+            rustkit_layout::FontCacheKey::new(partition.clone(), &Self::layout_font_face(rule))
+        };
+        self.lctx.font_loader.rule_order.set(partition, rules.iter().map(key_of).collect());
         let mut loaded = 0;
         for rule in rules {
-            let face = Self::layout_font_face(rule);
-            let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
+            let key = key_of(rule);
             if self.lctx.font_loader.is_loaded_key(&key) || self.lctx.font_loader.is_failed(&key) {
                 continue;
             }
@@ -544,8 +560,9 @@ impl layout_ctx::LayoutCtx {
     pub(crate) fn install_web_fonts_for(&self, partition: &rustkit_layout::TopLevelSite) {
         let faces = self.font_loader.faces_for(partition);
         // The tag names the installed set; the loader only ever grows a
-        // partition, so partition + count identifies it exactly.
-        let tag = format!("{}#{}", partition.as_str(), faces.len());
+        // partition, so partition + count identifies it exactly, with the
+        // version of the order the rules are in.
+        let tag = format!("{}#{}#{}", partition.as_str(), faces.len(), self.font_loader.rule_order.version());
         let accepted = rustkit_layout::webfonts::install(&tag, &faces);
         if accepted < faces.len() {
             debug!(

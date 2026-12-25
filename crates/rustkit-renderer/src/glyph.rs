@@ -34,8 +34,8 @@ pub struct GlyphKey {
     /// draws at it (`GlyphRasterizer::with_subpixel`); the bitmap is placed
     /// on a whole pixel. Elsewhere it is 0.
     pub subpixel_phase: u8,
-    /// Which document-registered (`@font-face`) file `font_family` resolves
-    /// to, from [`GlyphKey::web_face_for`]; 0 when it is a platform font.
+    /// Which document-registered (`@font-face`) files `font_family` can draw
+    /// from, by [`GlyphKey::web_face_for`]; 0 when it names platform fonts only.
     ///
     /// WHY THIS EXISTS: a family name does not say which face draws it. The
     /// first paint of a page runs before its web fonts arrive, so the
@@ -192,7 +192,7 @@ impl Default for FaceKey {
 impl GlyphKey {
     /// The `web_face` of a run: one registry lookup per run, not per glyph.
     pub fn web_face_for(font_family: &str, font_weight: u16, font_style: u8) -> u64 {
-        rustkit_text::webfonts::face_id(font_family, font_weight, font_style == 1)
+        rustkit_text::webfonts::list_id(font_family, font_weight, font_style == 1)
     }
 }
 
@@ -553,6 +553,9 @@ pub struct GlyphCache {
     /// entry, and nothing keyed by the selector can answer for a face.
     #[cfg(target_os = "macos")]
     decisions: HashMap<GlyphKey, rustkit_text::GlyphFace>,
+    /// The web-font generation `decisions` were made at.
+    #[cfg(target_os = "macos")]
+    decisions_at: u64,
     /// Coverage masks of COLOUR faces' glyphs (gradient text tints the
     /// alpha of the emoji's artwork), in the grayscale atlas, keyed by the
     /// resolved face like the other maps but kept apart from `entries`: a
@@ -717,6 +720,8 @@ impl GlyphCache {
             #[cfg(target_os = "macos")]
             decisions: HashMap::new(),
             #[cfg(target_os = "macos")]
+            decisions_at: 0,
+            #[cfg(target_os = "macos")]
             tint_entries: HashMap::new(),
             color_next_x: 1,
             color_next_y: 1,
@@ -863,10 +868,16 @@ impl GlyphCache {
             FaceKey::Recorded(face) => return (key.clone(), face),
             FaceKey::Auto(variation) => variation,
         };
+        // A face's number is good for one web-font set (`GlyphFace::Listed`).
+        let generation = rustkit_text::webfonts::generation();
+        if self.decisions_at != generation {
+            self.decisions.clear();
+            self.decisions_at = generation;
+        }
         let face = match self.decisions.get(key) {
             Some(face) => *face,
             None => {
-                let face = Self::rasterizer_for(key).select_face(key.codepoint, variation);
+                let face = Self::auto_face(key, variation);
                 self.decisions.insert(key.clone(), face);
                 face
             }
@@ -878,6 +889,25 @@ impl GlyphCache {
             },
             face,
         )
+    }
+
+    /// The face of a character layout left no record for: page text's own choice where the family
+    /// list has web fonts (any of them may supply it), else `select_face` on the key's font.
+    #[cfg(target_os = "macos")]
+    fn auto_face(key: &GlyphKey, variation: rustkit_text::Variation) -> rustkit_text::GlyphFace {
+        let listed = (key.web_face != 0)
+            .then(|| {
+                rustkit_layout::TextShaper::new().char_face(
+                    key.codepoint,
+                    variation,
+                    &rustkit_layout::FontFamilyChain::from_css_value(&key.font_family),
+                    rustkit_css::FontWeight(key.font_weight),
+                    if key.font_style == 1 { rustkit_css::FontStyle::Italic } else { rustkit_css::FontStyle::Normal },
+                    size_px(key.font_size),
+                )
+            })
+            .flatten();
+        listed.unwrap_or_else(|| Self::rasterizer_for(key).select_face(key.codepoint, variation))
     }
 
     /// The glyph `key` names from `face`: an emoji sequence's one glyph when
@@ -909,7 +939,7 @@ impl GlyphCache {
         }
         let face = match key.face {
             FaceKey::Recorded(face) => face,
-            FaceKey::Auto(variation) => Self::rasterizer_for(key).select_face(key.codepoint, variation),
+            FaceKey::Auto(variation) => Self::auto_face(key, variation),
         };
         let filed = GlyphKey { face: FaceKey::Recorded(face), ..key.clone() };
         let advance = Self::raster_for(&filed, face).map(|raster| raster.advance());
