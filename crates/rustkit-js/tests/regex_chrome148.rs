@@ -41,7 +41,7 @@ fn answers_as_chrome_148() {
             wrong.push(format!("{expression}\n  Chrome {answer}\n  here   {got}"));
         }
     }
-    assert!(lines.len() >= 116, "the list lost lines");
+    assert!(lines.len() >= 118, "the list lost lines");
     assert!(
         wrong.is_empty(),
         "{} of {} differ:\n{}",

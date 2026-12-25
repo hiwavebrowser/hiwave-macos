@@ -96,4 +96,4 @@ All of these are pinned by `crates/rustkit-js/tests/regex_chrome148.rs`: express
 - **`regex-duplicate-names`** (`Node::BackRefAny`, `Insn::BackRefAny`): `\k<name>` with several groups of that name
   refers to the one that took part; upstream tried each, and one that took no part always matches.
 - **`regex-surrogates`** (`src/indexing.rs`): with `u`, a back reference does not end inside a surrogate pair.
-- **`regex-syntax`** (`src/parse.rs`): `\b` and `\B` take no quantifier.
+- **`regex-syntax`** (`src/parse.rs`): `\b` and `\B` take no quantifier, and `{n,m}` counts to 2^31 - 1.

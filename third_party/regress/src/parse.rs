@@ -1200,7 +1200,8 @@ where
                 self.consume(c);
                 char_count += 1;
                 result = result.saturating_mul(10);
-                result = result.saturating_add(digit as usize);
+                // HIWAVE PATCH (regex-syntax): Chrome counts no further.
+                result = result.saturating_add(digit as usize).min(i32::MAX as usize);
             } else {
                 break;
             }
