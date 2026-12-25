@@ -4510,6 +4510,48 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         );
     }
 
+    /// Whether the view holds a close its page asked for, harvested and not yet taken.
+    fn close_waiting(view: &RustKitView) -> bool {
+        view.close_asked.get()
+    }
+
+    /// WINDOW-CLOSE (R2 on #2417): a close the page asked for, harvested before a URL-bar load (or
+    /// a tab's address in a shared view) moved the view on, closes nothing: the tab now shows
+    /// another page. Run by `cargo test -p hiwave-app --features rustkit --bin hiwave close_request`.
+    #[test]
+    fn content_thread_a_harvested_close_request_does_not_close_the_page_loaded_after_it() {
+        let view = content_view();
+        let (base, _log) = logging_server("<body><p>old</p></body>");
+        load_and_settle(&view, &base);
+        view.set_close_rights(true);
+        assert_eq!(read(&view, "close(); String(closed)"), "true");
+        let deadline = Instant::now() + EVENT_LIMIT;
+        while !close_waiting(&view) {
+            assert!(Instant::now() < deadline, "the page never asked to close");
+            view.process_events();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        view.load_url_blocking(&format!("{base}typed"), LoadBy::User);
+        assert!(!view.take_close_request(), "a close harvested before the URL bar's load");
+    }
+
+    /// WINDOW-CLOSE (R2 on #2417): a page thread started again hears its tab's rights anew; it
+    /// would keep the defaults (a tab the person opened, more than one entry) for good. Run by
+    /// `cargo test -p hiwave-app --features rustkit --bin hiwave close_request`.
+    #[test]
+    fn a_restarted_page_is_told_its_close_rights_again() {
+        let base = slow_server(Duration::ZERO, "<p>fine</p>");
+        let view = breakable_view();
+        load_and_settle(&view, &base);
+        view.set_close_rights(true);
+        view.replace_failed(PageFailure::Crashed);
+        load_and_settle(&view, &base);
+        view.set_close_rights(true);
+        assert_eq!(read(&view, "close(); String(closed)"), "true", "the restarted page knows a page opened its tab");
+        assert!(wake_while(&view, EVENT_LIMIT, close_waiting).is_some(), "close_request: never asked");
+        assert!(view.take_close_request());
+    }
+
     /// NAV-FORMS (R1 on #1820): the "Script navigation" log line names what
     /// asked, on both paths: the same-thread view the app runs by default
     /// (no HIWAVE_CONTENT_THREAD) and the content thread. A take that finds

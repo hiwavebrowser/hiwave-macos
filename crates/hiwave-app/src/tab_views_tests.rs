@@ -1396,6 +1396,24 @@ fn titled(shown: &UnifiedContentWebView, path: &str, what: &str, report: &dyn Fn
     }
 }
 
+/// WINDOW-CLOSE (R2 on #2417): a page does not close a tab the person locked, as "Close other
+/// tabs" leaves it. Run by `cargo test -p hiwave-app --features rustkit --bin hiwave a_page_closes`.
+#[test]
+fn a_page_closes_no_locked_tab() {
+    use crate::page_close::{answer, Answer, LOCKED};
+    let (state, _dir) = crate::internal_nav_tests::state_with_tab("https://a.test/");
+    let a = state.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("tab a");
+    let _ = crate::ipc::commands::handle_message(
+        &state,
+        crate::ipc::IpcMessage::CreateTab { url: Some("https://b.test/".to_string()) },
+    );
+    let b = state.lock().unwrap().shell.list_tabs(None).into_iter().map(|t| t.id).find(|id| *id != a).expect("tab b");
+    let opened = rustkit_engine::CloseRights { opened_by_page: true, one_document: true };
+    assert!(matches!(answer(&state, b, opened), Answer::Close(_)), "unlocked");
+    state.lock().unwrap().lock_tab(b).expect("lock b");
+    assert_eq!(answer(&state, b, opened), Answer::Keep(LOCKED));
+}
+
 /// WINDOW-CLOSE (`tools/parity_oracle/window_close_cases.json`, Chrome for Testing
 /// 148.0.7778.216): a page's `window.close()` closes a tab a page opened, with two history
 /// entries too, and the opener is shown again; a tab the person opened closes only with one

@@ -20,6 +20,8 @@ use crate::webview_rustkit::RustKitView;
 pub(crate) const REFUSED: &str = "Scripts may close only the windows that were opened by them.";
 /// The console line when the tab is the window's last.
 pub(crate) const LAST_TAB: &str = "Scripts may not close the window's last tab.";
+/// The console line when the person locked the tab.
+pub(crate) const LOCKED: &str = "Scripts may not close a locked tab.";
 
 /// What becomes of `tab` once its page asked to close it, the page having had `rights`.
 #[derive(Debug, PartialEq, Eq)]

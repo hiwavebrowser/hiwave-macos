@@ -3,26 +3,47 @@
 //! has a single entry. Otherwise nothing changes and the console says why.
 
 use super::*;
+use std::sync::{Arc, Mutex};
 
 const REFUSED: &str = "Scripts may close only the windows that were opened by them.";
 
-fn page(rights: CloseRights) -> DomBindings {
+/// A page with `rights`, and the console lines it said. Its script replaces `console.warn`
+/// (`warned`): the close lines go to the console as it was installed, not to the page's.
+struct Page {
+    bindings: DomBindings,
+    said: Arc<Mutex<Vec<String>>>,
+}
+
+impl std::ops::Deref for Page {
+    type Target = DomBindings;
+    fn deref(&self) -> &DomBindings {
+        &self.bindings
+    }
+}
+
+fn page(rights: CloseRights) -> Page {
     let bindings = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let to = said.clone();
+    bindings.set_console_handler(Box::new(move |_, line, _, _| to.lock().unwrap().push(line.to_string())));
     bindings.set_document(Rc::new(Document::parse_html("<!doctype html><p>page</p>").unwrap())).unwrap();
     bindings.set_location(&Url::parse("https://site.test/").unwrap()).unwrap();
     bindings.set_close_rights(rights);
     bindings.evaluate("var warned = []; console.warn = function (m) { warned.push(String(m)); };").unwrap();
-    bindings
+    Page { bindings, said }
+}
+
+/// The console lines since the last call; the page's own `console.warn` heard none of them.
+fn said(page: &Page) -> String {
+    page.flush_console();
+    assert!(matches!(page.evaluate("warned.join('|')").unwrap(), JsValue::String(s) if s.is_empty()), "the page's warn");
+    std::mem::take(&mut *page.said.lock().unwrap()).join("|")
 }
 
 /// `window.closed` straight after `close()`, and what the console was told.
-fn close(bindings: &DomBindings, before: &str) -> (bool, String) {
-    let closed = bindings.evaluate(&format!("{before} window.close(); window.closed")).unwrap();
-    let warned = bindings.evaluate("warned.join('|')").unwrap();
-    (matches!(closed, JsValue::Boolean(true)), match warned {
-        JsValue::String(s) => s,
-        other => panic!("{other:?}"),
-    })
+fn close(page: &Page, before: &str) -> (bool, String) {
+    let closed = page.evaluate(&format!("{before} window.close(); window.closed")).unwrap();
+    (matches!(closed, JsValue::Boolean(true)), said(page))
 }
 
 #[test]
@@ -69,8 +90,8 @@ fn a_refused_close_leaves_the_page_open() {
     assert!(b.take_close_request());
     b.close_refused("kept").unwrap();
     assert!(matches!(b.evaluate("window.closed").unwrap(), JsValue::Boolean(false)));
-    assert!(matches!(b.evaluate("warned.join('|')").unwrap(), JsValue::String(s) if s == "kept"));
-    assert_eq!(close(&b, "warned = [];"), (true, String::new()));
+    assert_eq!(said(&b), "kept");
+    assert_eq!(close(&b, ""), (true, String::new()));
     assert!(b.take_close_request(), "asked again");
 }
 
