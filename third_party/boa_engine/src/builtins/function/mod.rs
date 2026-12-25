@@ -429,6 +429,10 @@ impl BuiltInFunctionObject {
                 found = Some(index);
                 break;
             }
+            // A resumed generator or async function has a stack of its own: the frames below index into another one.
+            if context.vm.frames[index].registers_already_pushed() {
+                break;
+            }
         }
         let Some(frame_index) = found else {
             return Ok(JsValue::null());

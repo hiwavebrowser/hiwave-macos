@@ -433,6 +433,18 @@ fn function_prototype_caller_keeps_the_throw_type_error_accessor() {
 }
 
 #[test]
+fn caller_inside_a_generator_looks_no_further_than_its_frame() {
+    assert_eq!(
+        run("function g() {} function* gen() { yield g.caller; } function deep(n) { var a, b, c; return n ? deep(n - 1) : gen().next().value; } print(deep(40));"),
+        "null\n# ok\n"
+    );
+    assert_eq!(
+        run("function g() { return g.caller; } function* gen() { yield g(); } print(gen().next().value);"),
+        "null\n# ok\n"
+    );
+}
+
+#[test]
 fn sloppy_functions_share_one_caller_getter() {
     assert_eq!(
         run("function a() {} function b() {} print(Object.getOwnPropertyDescriptor(a, 'caller').get === Object.getOwnPropertyDescriptor(b, 'caller').get);"),
