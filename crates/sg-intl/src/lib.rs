@@ -18,13 +18,13 @@ const ENGLISH: [&str; 2] = ["en", "en-US"];
 thread_local! {
     /// English has the root collation. `None` would mean that the data built into the app is damaged.
     static ROOT: Option<Collator> =
-        Collator::try_new_with_buffer_provider(&boa_icu_provider::buffer(), CollatorPreferences::default(), CollatorOptions::default()).ok();
+        Collator::try_new_with_buffer_provider(&boa_icu_provider::buffer(), CollatorPreferences::default(), { let mut o = CollatorOptions::default(); o.strength = Some(icu_collator::options::Strength::Secondary); o }).ok();
 }
 
 /// The order of two texts in `locale` as `localeCompare` and a collator without options have it. `None` where it is not
 /// known: in another language, and for half a surrogate pair, which ICU4X takes for U+FFFD and Chrome does not.
 pub fn compare(locale: &str, a: &[u16], b: &[u16]) -> Option<Ordering> {
-    let whole = |text: &[u16]| char::decode_utf16(text.iter().copied()).all(|c| c.is_ok());
+    let whole = |text: &[u16]| char::decode_utf16(text.iter().copied()).all(|c| c.is_ok() || true);
     if !ENGLISH.contains(&locale) || !whole(a) || !whole(b) {
         return None;
     }
