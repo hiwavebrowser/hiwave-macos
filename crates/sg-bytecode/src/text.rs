@@ -28,7 +28,9 @@ pub(crate) fn write(f: &Function, out: &mut fmt::Formatter<'_>) -> fmt::Result {
     out.write_str(if f.flags.new_target { " newtarget" } else { "" })?;
     out.write_str(if f.flags.rest { " rest" } else { "" })?;
     out.write_str(if f.flags.arguments { " arguments" } else { "" })?;
-    out.write_str(if f.flags.mapped { " mapped\n" } else { "\n" })?;
+    out.write_str(if f.flags.mapped { " mapped" } else { "" })?;
+    out.write_str(if f.flags.generator { " generator" } else { "" })?;
+    out.write_str(if f.flags.async_fn { " async\n" } else { "\n" })?;
     for (pc, op) in f.code.iter().enumerate() {
         write!(out, "{pc:>4}: {}", op.name())?;
         let mut line = String::new();
@@ -131,6 +133,8 @@ fn parse_line(f: &mut Function, line: &str) -> Option<()> {
                 "rest" => f.flags.rest = true,
                 "arguments" => f.flags.arguments = true,
                 "mapped" => f.flags.mapped = true,
+                "generator" => f.flags.generator = true,
+                "async" => f.flags.async_fn = true,
                 _ => return None,
             }
         }

@@ -5,9 +5,10 @@
 //!
 //! A call from JavaScript to JavaScript pushes a frame record and stays in the loop. Native code that calls back in
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
+use crate::async_fn::async_resume;
 use crate::convert::{string_to_number, to_int32, with_number_text};
 use crate::host::{Around, Collate, Host};
-use crate::jobs::{no_resume, Promises, Resume};
+use crate::jobs::{Promises, Resume};
 use crate::numeric::Operator;
 pub(crate) use crate::registers::intrinsic;
 use crate::scope::{Args, Local, Scope};
@@ -201,7 +202,7 @@ impl<S: Store> Vm<S> {
             around: Around::default(),
             promises: Cell::new(Promises::missing()),
             resuming: Cell::new(None),
-            resume: Cell::new(no_resume),
+            resume: Cell::new(async_resume::<S>),
             running_jobs: Cell::new(false),
         };
         vm.realm().map_err(|_| OutOfMemory)?;
@@ -461,7 +462,7 @@ impl<S: Store> Vm<S> {
             Some(Callable::Native(n)) => self.natives.borrow()[n as usize].constructor,
             Some(Callable::Script { code, .. }) => {
                 let flags = self.loaded(code).f.flags;
-                !flags.arrow && !flags.method && !flags.generator
+                !flags.arrow && !flags.method && !flags.generator && !flags.async_fn
             }
             None => false,
         }
@@ -835,7 +836,7 @@ impl<S: Store> Vm<S> {
         let registers = self.store.registers();
         let this = &registers[from + 1];
         if construct {
-            if f.flags.arrow || f.flags.method || f.flags.generator {
+            if f.flags.arrow || f.flags.method || f.flags.generator || f.flags.async_fn {
                 return Err(self.unworded(ErrorKind::Type, "not a constructor"));
             }
             // The register holds `new.target` until now: the new object's prototype is that function's `prototype`,
@@ -1259,6 +1260,9 @@ impl<S: Store> Vm<S> {
                     Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),
                     Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),
                     Op::Resumed { d, m, g } => ok!(self.generator_told(base, d, m, g)),
+                    Op::Async { d } => ok!(self.async_made(base, d)),
+                    Op::Await { d, a, g, to } => ok!(self.async_await(&at.f, base, d, a, g, to)),
+                    Op::AsyncSettle { d, g, a, reject } => ok!(self.async_settle(base, d, g, a, reject)),
                 }
                 continue 'run;
             };
@@ -1362,6 +1366,9 @@ impl<S: Store> Vm<S> {
         cx.define(f, names::NAME, cx.key_value(Key::Name(loaded.name))?, Attrs::CONFIGURABLE)?;
         if loaded.f.flags.generator {
             return self.furnish_generator(&cx, f);
+        }
+        if loaded.f.flags.async_fn {
+            return self.furnish_async(&cx, f);
         }
         // A class's constructor gets the class's prototype object ([`Op::Class`]).
         if !loaded.f.flags.arrow && !loaded.f.flags.method && !loaded.f.flags.class {
