@@ -4,6 +4,7 @@
 //! **English only, by a list.** The answers for `en` and `en-US` were compared with Chrome's. Any other language stops
 //! the program, because English in its place would be a wrong answer. Without a language a program gets the host's
 //! ([`sg_vm::Host::locale`]); it is never read from the system.
+mod currency_names;
 mod decimal;
 mod locale;
 pub(crate) mod number_format;
