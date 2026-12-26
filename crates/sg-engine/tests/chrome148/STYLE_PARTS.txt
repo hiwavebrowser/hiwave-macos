@@ -1,4 +1,4 @@
-==== sg-case 16e62b696611394c
+==== sg-case bed695553f06ef5e
 {"locale":"en","numberingSystem":"latn","style":"currency","currency":"USD","currencyDisplay":"name","currencySign":"accounting","minimumIntegerDigits":1,"minimumFractionDigits":2,"maximumFractionDigits":2,"useGrouping":"auto","notation":"standard","signDisplay":"auto","roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
 -1.00 US dollars [{"type":"minusSign","value":"-"},{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"},{"type":"literal","value":" "},{"type":"currency","value":"US dollars"}]
 1.20 US dollars [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"20"},{"type":"literal","value":" "},{"type":"currency","value":"US dollars"}]
@@ -48,4 +48,19 @@ NaNm/min [{"type":"nan","value":"NaN"},{"type":"unit","value":"m/min"}]
 NaN% [{"type":"nan","value":"NaN"},{"type":"unit","value":"%"}]
 ∞% [{"type":"infinity","value":"∞"},{"type":"unit","value":"%"}]
 1%
+TRY 0 -1 Turkish lira 1 Turkish lira 2 Turkish Lira
+TRY 1 -1.0 Turkish Lira 1.2 Turkish Lira 2.0 Turkish Lira
+TRY 2 -1.00 Turkish Lira 1.20 Turkish Lira 2.00 Turkish Lira
+AFN 0 -1 Afghan Afghani 1 Afghan Afghani 2 Afghan Afghanis
+AFN 1 -1 Afghan Afghani 1.2 Afghan Afghanis 2 Afghan Afghanis
+AFN 2 -1 Afghan Afghani 1.2 Afghan Afghanis 2 Afghan Afghanis
+JPY 0 -1 Japanese yen 1 Japanese yen 2 Japanese yen
+JPY 1 -1 Japanese yen 1.2 Japanese yen 2 Japanese yen
+JPY 2 -1 Japanese yen 1.2 Japanese yen 2 Japanese yen
+USD 0 -1 US dollar 1 US dollar 2 US dollars
+USD 1 -1.0 US dollars 1.2 US dollars 2.0 US dollars
+USD 2 -1.00 US dollars 1.20 US dollars 2.00 US dollars
+XXX 0 -1 XXX 1 XXX 2 XXX
+XXX 1 -1.0 XXX 1.2 XXX 2.0 XXX
+XXX 2 -1.00 XXX 1.20 XXX 2.00 XXX
 # ok

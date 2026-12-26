@@ -12,3 +12,9 @@ for (let o of [
     for (let x of [-1, 1.2, 1000, NaN, Infinity]) print(n.format(x),JSON.stringify(n.formatToParts(x)));
     print((1n).toLocaleString('en',o));
 }
+for (let currency of ['TRY','AFN','JPY','USD','XXX']) {
+    for (let maximumFractionDigits of [0,1,2]) {
+        let n = new Intl.NumberFormat('en', {style:'currency',currency,currencyDisplay:'name',currencySign:'accounting',maximumFractionDigits});
+        print(currency,maximumFractionDigits,n.format(-1),n.format(1.2),n.format(2));
+    }
+}
