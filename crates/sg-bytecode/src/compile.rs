@@ -1353,16 +1353,8 @@ impl<'a> Body<'a, '_> {
 
     /// `return a;`, or `return;`. A constructor that extends returns an object, or `this` once it has one.
     fn return_(&mut self, a: Option<u8>) -> R {
-        if let Some(g) = self.async_ctx {
-            let v = self.temp()?;
-            match a {
-                Some(a) => self.asm.emit(Op::Move { d: v, a }),
-                None => self.undefined(v),
-            }
-            self.asm.emit(Op::AsyncSettle { d: v, g, a: v, reject: 0 });
-            self.asm.emit(Op::Return { a: v });
-            self.free(v);
-            return Ok(());
+        if self.async_ctx.is_some() {
+            return self.async_return(a);
         }
         if !self.derived {
             self.asm.emit(a.map_or(Op::ReturnUndefined {}, |a| Op::Return { a }));
@@ -1743,56 +1735,7 @@ impl<'a> Body<'a, '_> {
 
     fn scoped(&mut self, list: &StatementList, scope: Option<&Scope>) -> R {
         let top = self.top;
-        let functions: Vec<&FunctionDeclaration> = list
-            .statements()
-            .iter()
-            .filter_map(|i| match i {
-                StatementListItem::Declaration(d) => match &**d {
-                    Declaration::FunctionDeclaration(f) => Some(f),
-                    _ => None,
-                },
-                StatementListItem::Statement(_) => None,
-            })
-            .collect();
-        if !functions.is_empty() && !self.flags.strict {
-            return unsupported("a function in a block of sloppy code");
-        }
-        let async_fns: Vec<&boa_ast::function::AsyncFunctionDeclaration> = list
-            .statements()
-            .iter()
-            .filter_map(|i| match i {
-                StatementListItem::Declaration(d) => match &**d {
-                    Declaration::AsyncFunctionDeclaration(a) => Some(a),
-                    _ => None,
-                },
-                StatementListItem::Statement(_) => None,
-            })
-            .collect();
-        if list.statements().iter().any(|i| matches!(i, StatementListItem::Declaration(d) if matches!(&**d, Declaration::GeneratorDeclaration(_)))) {
-            return unsupported("a generator declared in a block");
-        }
-        if list.statements().iter().any(|i| matches!(i, StatementListItem::Declaration(d) if matches!(&**d, Declaration::AsyncGeneratorDeclaration(_)))) {
-            return unsupported("async generator");
-        }
-        let analysed: Vec<&Scope> = scope.into_iter().collect();
-        self.enter(&analysed, |f, s| {
-            s.extend(functions.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
-            s.extend(async_fns.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
-            f.lexical_decls(list, s);
-        })?;
-        for d in functions {
-            let t = self.temp()?;
-            self.closure_of(d, t)?;
-            self.initialise(d.name().sym(), t)?;
-            self.free(t);
-        }
-        for d in async_fns {
-            let t = self.temp()?;
-            self.async_declaration(d, t)?;
-            self.initialise(d.name().sym(), t)?;
-            self.free(t);
-        }
-        self.statements(list)?;
+        self.block_body(list, scope)?;
         self.leave();
         self.top = top;
         Ok(())
@@ -2796,52 +2739,7 @@ impl<'a> Body<'a, '_> {
                     self.named_value(e, k, is_number(name), a)?;
                     self.asm.emit(Op::DefineElem { o: d, k, a });
                 }
-                PropertyDefinition::MethodDefinition(m) => {
-                    if m.contains_direct_eval() {
-                        return unsupported("direct eval");
-                    }
-                    match m.kind() {
-                        MethodDefinitionKind::Ordinary
-                        | MethodDefinitionKind::Get
-                        | MethodDefinitionKind::Set
-                        | MethodDefinitionKind::Async => {}
-                        MethodDefinitionKind::Generator => return unsupported("generator"),
-                        MethodDefinitionKind::AsyncGenerator => return unsupported("async generator"),
-                    }
-                    let (k, a) = (self.temp()?, self.temp()?);
-                    match m.name() {
-                        PropertyName::Literal(id) => {
-                            let name = self.name(id.sym())?;
-                            self.asm.emit(Op::LoadConst { d: k, k: name });
-                        }
-                        PropertyName::Computed(key) => {
-                            self.expr_to(key, k)?;
-                            self.asm.emit(Op::ToKey { d: k, a: k });
-                        }
-                    }
-                    let (prefix, kind) = match m.kind() {
-                        MethodDefinitionKind::Get => ("get ", 1),
-                        MethodDefinitionKind::Set => ("set ", 2),
-                        _ => ("", 0),
-                    };
-                    let literal = m.name().literal().map(|id| id.sym());
-                    self.number_key = is_number(m.name());
-                    let flags = Flags {
-                        strict: self.flags.strict || m.body().strict(),
-                        method: true,
-                        async_fn: matches!(m.kind(), MethodDefinitionKind::Async),
-                        ..Flags::default()
-                    };
-                    self.function_in(Context::default(), literal, prefix, false, flags, m.parameters(), m.body(), m.scopes(), None, a)?;
-                    if literal.is_none() {
-                        self.asm.emit(Op::NameFunction { f: a, k, kind });
-                    }
-                    self.asm.emit(match m.kind() {
-                        MethodDefinitionKind::Get => Op::DefineGetter { o: d, k, a },
-                        MethodDefinitionKind::Set => Op::DefineSetter { o: d, k, a },
-                        _ => Op::DefineElem { o: d, k, a },
-                    });
-                }
+                PropertyDefinition::MethodDefinition(m) => self.object_method(m, d)?,
                 PropertyDefinition::SpreadObject(e) => {
                     let top = self.top;
                     let a = self.expr(e)?;
