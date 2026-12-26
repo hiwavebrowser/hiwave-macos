@@ -1789,6 +1789,14 @@ impl EndpointSide {
         }
     }
 
+    /// Takes what came since the portion was drained behind the rest of it, and says whether the page is
+    /// left by one of them.
+    fn is_left_meanwhile(&mut self) -> bool {
+        let before = self.deferred.len();
+        self.deferred.extend(self.rx.try_iter());
+        self.deferred.range(before..).any(PageCmd::leaves_the_page)
+    }
+
     /// The content thread's loop. One current-thread runtime, already
     /// entered by the caller: timers and fetches progress on every idle wait.
     pub(crate) async fn run(&mut self, engine: &mut Engine) {
@@ -1889,11 +1897,17 @@ impl EndpointSide {
             // order (LAT15).
             self.deferred.extend(cmds);
             wake_reason = "after_cmd";
-            while let Some(cmd) = self.deferred.pop_front() {
+            // LEAVING-BETWEEN-COMMANDS: one step can take seconds. The portion ends where a navigation or a
+            // close has come meanwhile: the next one drops the pointer input before it (`coalesce`).
+            for _ in 0..self.deferred.len() {
+                let Some(cmd) = self.deferred.pop_front() else { break };
                 let close = matches!(cmd, PageCmd::Close);
                 self.apply_async(engine, cmd).await;
                 if close {
                     return;
+                }
+                if self.is_left_meanwhile() {
+                    break;
                 }
             }
         }
@@ -2494,6 +2508,13 @@ fn forward_events(
     }
 }
 
+impl PageCmd {
+    /// The user has left the document on screen with this one.
+    fn leaves_the_page(&self) -> bool {
+        matches!(self, PageCmd::Navigate { .. } | PageCmd::LoadHtml { .. } | PageCmd::Reload { .. } | PageCmd::Close)
+    }
+}
+
 /// A 60 Hz frame, in microseconds: wheel steps whose marks fall in one
 /// merge (`coalesce`).
 const WHEEL_FRAME_US: u128 = 16_667;
@@ -2680,12 +2701,7 @@ pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
     // wait on it. Keys and scrolls are left alone; input marks stay for
     // the latency figure; input behind the navigation is the next
     // document's.
-    let leaving = out.iter().rposition(|cmd| {
-        matches!(
-            cmd,
-            PageCmd::Navigate { .. } | PageCmd::LoadHtml { .. } | PageCmd::Reload { .. } | PageCmd::Close
-        )
-    });
+    let leaving = out.iter().rposition(PageCmd::leaves_the_page);
     let Some(at) = leaving else {
         return out;
     };
