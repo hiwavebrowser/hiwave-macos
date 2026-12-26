@@ -1,0 +1,51 @@
+==== sg-case 16e62b696611394c
+{"locale":"en","numberingSystem":"latn","style":"currency","currency":"USD","currencyDisplay":"name","currencySign":"accounting","minimumIntegerDigits":1,"minimumFractionDigits":2,"maximumFractionDigits":2,"useGrouping":"auto","notation":"standard","signDisplay":"auto","roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+-1.00 US dollars [{"type":"minusSign","value":"-"},{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"},{"type":"literal","value":" "},{"type":"currency","value":"US dollars"}]
+1.20 US dollars [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"20"},{"type":"literal","value":" "},{"type":"currency","value":"US dollars"}]
+1,000.00 US dollars [{"type":"integer","value":"1"},{"type":"group","value":","},{"type":"integer","value":"000"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"},{"type":"literal","value":" "},{"type":"currency","value":"US dollars"}]
+NaN US dollars [{"type":"nan","value":"NaN"},{"type":"literal","value":" "},{"type":"currency","value":"US dollars"}]
+∞ US dollars [{"type":"infinity","value":"∞"},{"type":"literal","value":" "},{"type":"currency","value":"US dollars"}]
+1.00 US dollars
+{"locale":"en","numberingSystem":"latn","style":"currency","currency":"GBP","currencyDisplay":"name","currencySign":"standard","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":0,"minimumSignificantDigits":1,"maximumSignificantDigits":2,"useGrouping":"min2","notation":"compact","compactDisplay":"long","signDisplay":"auto","roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"morePrecision","trailingZeroDisplay":"auto"}
+-1 British pound [{"type":"minusSign","value":"-"},{"type":"integer","value":"1"},{"type":"literal","value":" "},{"type":"currency","value":"British pound"}]
+1.2 British pounds [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"2"},{"type":"literal","value":" "},{"type":"currency","value":"British pounds"}]
+1 thousand British pounds [{"type":"integer","value":"1"},{"type":"literal","value":" "},{"type":"compact","value":"thousand"},{"type":"literal","value":" "},{"type":"currency","value":"British pounds"}]
+NaN British pounds [{"type":"nan","value":"NaN"},{"type":"literal","value":" "},{"type":"currency","value":"British pounds"}]
+∞ British pounds [{"type":"infinity","value":"∞"},{"type":"literal","value":" "},{"type":"currency","value":"British pounds"}]
+1 British pound
+{"locale":"en","numberingSystem":"latn","style":"currency","currency":"JPY","currencyDisplay":"name","currencySign":"standard","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":0,"useGrouping":"auto","notation":"standard","signDisplay":"auto","roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+-1 Japanese yen [{"type":"minusSign","value":"-"},{"type":"integer","value":"1"},{"type":"literal","value":" "},{"type":"currency","value":"Japanese yen"}]
+1 Japanese yen [{"type":"integer","value":"1"},{"type":"literal","value":" "},{"type":"currency","value":"Japanese yen"}]
+1,000 Japanese yen [{"type":"integer","value":"1"},{"type":"group","value":","},{"type":"integer","value":"000"},{"type":"literal","value":" "},{"type":"currency","value":"Japanese yen"}]
+NaN Japanese yen [{"type":"nan","value":"NaN"},{"type":"literal","value":" "},{"type":"currency","value":"Japanese yen"}]
+∞ Japanese yen [{"type":"infinity","value":"∞"},{"type":"literal","value":" "},{"type":"currency","value":"Japanese yen"}]
+1 Japanese yen
+{"locale":"en","numberingSystem":"latn","style":"unit","unit":"mile-per-hour","unitDisplay":"short","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":3,"useGrouping":"auto","notation":"standard","signDisplay":"auto","roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+-1 mph [{"type":"minusSign","value":"-"},{"type":"integer","value":"1"},{"type":"literal","value":" "},{"type":"unit","value":"mph"}]
+1.2 mph [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"2"},{"type":"literal","value":" "},{"type":"unit","value":"mph"}]
+1,000 mph [{"type":"integer","value":"1"},{"type":"group","value":","},{"type":"integer","value":"000"},{"type":"literal","value":" "},{"type":"unit","value":"mph"}]
+NaN mph [{"type":"nan","value":"NaN"},{"type":"literal","value":" "},{"type":"unit","value":"mph"}]
+∞ mph [{"type":"infinity","value":"∞"},{"type":"literal","value":" "},{"type":"unit","value":"mph"}]
+1 mph
+{"locale":"en","numberingSystem":"latn","style":"unit","unit":"foot-per-second","unitDisplay":"long","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":0,"useGrouping":"auto","notation":"standard","signDisplay":"auto","roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+-1 foot per second [{"type":"minusSign","value":"-"},{"type":"integer","value":"1"},{"type":"literal","value":" "},{"type":"unit","value":"foot per second"}]
+1 foot per second [{"type":"integer","value":"1"},{"type":"literal","value":" "},{"type":"unit","value":"foot per second"}]
+1,000 feet per second [{"type":"integer","value":"1"},{"type":"group","value":","},{"type":"integer","value":"000"},{"type":"literal","value":" "},{"type":"unit","value":"feet per second"}]
+NaN feet per second [{"type":"nan","value":"NaN"},{"type":"literal","value":" "},{"type":"unit","value":"feet per second"}]
+∞ feet per second [{"type":"infinity","value":"∞"},{"type":"literal","value":" "},{"type":"unit","value":"feet per second"}]
+1 foot per second
+{"locale":"en","numberingSystem":"latn","style":"unit","unit":"meter-per-minute","unitDisplay":"narrow","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":3,"useGrouping":"auto","notation":"standard","signDisplay":"auto","roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+-1m/min [{"type":"minusSign","value":"-"},{"type":"integer","value":"1"},{"type":"unit","value":"m/min"}]
+1.2m/min [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"2"},{"type":"unit","value":"m/min"}]
+1,000m/min [{"type":"integer","value":"1"},{"type":"group","value":","},{"type":"integer","value":"000"},{"type":"unit","value":"m/min"}]
+NaNm/min [{"type":"nan","value":"NaN"},{"type":"unit","value":"m/min"}]
+∞m/min [{"type":"infinity","value":"∞"},{"type":"unit","value":"m/min"}]
+1m/min
+{"locale":"en","numberingSystem":"latn","style":"unit","unit":"percent-per-day","unitDisplay":"short","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":3,"useGrouping":"auto","notation":"standard","signDisplay":"auto","roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+-1% [{"type":"minusSign","value":"-"},{"type":"integer","value":"1"},{"type":"unit","value":"%"}]
+1.2% [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"2"},{"type":"unit","value":"%"}]
+1,000% [{"type":"integer","value":"1"},{"type":"group","value":","},{"type":"integer","value":"000"},{"type":"unit","value":"%"}]
+NaN% [{"type":"nan","value":"NaN"},{"type":"unit","value":"%"}]
+∞% [{"type":"infinity","value":"∞"},{"type":"unit","value":"%"}]
+1%
+# ok

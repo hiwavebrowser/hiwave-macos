@@ -109,7 +109,6 @@ const MUST_STOP: &[&str] = &[
     "print(new Intl.Locale('en', {hourCycle: 'h12'}).hourCycle);",
     "print(typeof Intl.Locale.prototype.getWeekInfo);",
     "print(typeof Intl.NumberFormat.prototype.formatRange);",
-    "new Intl.NumberFormat('en', {style: 'unit', unit: 'mile-per-hour'});",
     "print(typeof Intl.PluralRules.prototype.selectRange);",
     "new Intl.PluralRules('de');",
     "new Intl.PluralRules('en', {notation: 'scientific'});",
@@ -199,14 +198,17 @@ fn what_is_not_built_stops_the_program() {
     must_stop(MUST_STOP);
 }
 
-/// Boa throws on this option, so test SG's reason for stopping directly.
 #[test]
-fn currency_names_stop_as_unsupported() {
-    on_script_thread(|| {
-        let source = "new Intl.NumberFormat('en', {style: 'currency', currency: 'USD', currencyDisplay: 'name'});";
-        for stress in [0, 1] {
-            let reason = SgEngine::with_stress(stress).try_run(source).err();
-            assert_eq!(reason.as_deref(), Some("the names of currencies"));
-        }
-    });
+fn currency_names_match_chrome() {
+    as_chrome_unmoved("CURRENCY_NAMES", vec![include_str!("../chrome148/CURRENCY_NAMES.js").to_owned()]);
+}
+
+#[test]
+fn unit_pairs_match_chrome() {
+    as_chrome_unmoved("UNIT_PAIRS", vec![include_str!("../chrome148/UNIT_PAIRS.js").to_owned()]);
+}
+
+#[test]
+fn style_parts_match_chrome() {
+    as_chrome("STYLE_PARTS", vec![include_str!("../chrome148/STYLE_PARTS.js").to_owned()]);
 }
