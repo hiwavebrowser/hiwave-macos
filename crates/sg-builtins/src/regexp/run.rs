@@ -180,7 +180,7 @@ fn matched<S: Store>(cx: &Scope<'_, S>, regexp: Local, text: Local) -> Result<Op
         return Ok(None);
     };
     if moves {
-        set_last(cx, regexp, range.end)?;
+        set_last(cx, regexp, range.end as u64)?;
     }
     cx.charge(work(range.end.saturating_sub(from)))?;
     Ok(Some((range, program)))
@@ -195,6 +195,28 @@ pub(super) fn exec<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s
     match matched(cx, this, text)? {
         Some((range, program)) => result(cx, &program, text, range),
         None => Ok(cx.null()),
+    }
+}
+
+/// `RegExpExec(regexp, text)`: calls a custom `exec` if callable, otherwise [`matched`] and [`result`].
+pub(super) fn regexp_exec<'s, S: Store>(cx: &'s Scope<'_, S>, regexp: Local, text: Local) -> Result<Option<Local<'s>>, Halt> {
+    let exec = cx.get(regexp, names::EXEC)?;
+    if cx.is_callable(exec) && !cx.same(exec, cx.at(kept::REGEXP_EXEC)) {
+        let result = cx.call(exec, regexp, &[text])?;
+        if cx.is_object(result) {
+            return Ok(Some(result));
+        }
+        if cx.same(result, cx.null()) {
+            return Ok(None);
+        }
+        return Err(cx.type_error("RegExp exec method returned something other than an Object or null"));
+    }
+    if !is_ours(cx, regexp) {
+        return Err(wrong_receiver(cx, regexp, "RegExp.prototype.exec"));
+    }
+    match matched(cx, regexp, text)? {
+        Some((range, program)) => Ok(Some(result(cx, &program, text, range)?)),
+        None => Ok(None),
     }
 }
 
