@@ -42,10 +42,10 @@ toString function toString 0 1 0 1
 test function test 1 1 0 1
 true [object Object] [object RegExp] object true true
 # ok
-==== sg-case 933246b6eb070dcb
+==== sg-case 7d169e26c076b76d
 lastIndex number 1 0 0 0 0 {} true true
 lastIndex,x
-TypeError: Cannot delete property 'lastIndex' of [object RegExp] 0
+TypeError 0
 x
 # ok
 ==== sg-case 368c557da3bda427
@@ -178,7 +178,7 @@ compile 6 TypeError: Method RegExp.prototype.compile called on incompatible rece
 compile 7 TypeError: Method RegExp.prototype.compile called on incompatible receiver null
 compile 8 TypeError: Method RegExp.prototype.compile called on incompatible receiver Symbol(q)
 # ok
-==== sg-case d2363e8da06f76bf
-true true
+==== sg-case 037ee5bc2224fe0f
+TypeError TypeError
 true (?:) undefined /(?:)/
 # ok

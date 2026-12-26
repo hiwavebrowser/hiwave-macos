@@ -72,6 +72,7 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
     let (mut script, _) = parser
         .parse_script_unanalyzed(&mut interner)
         .map_err(|e| if e.is_stack_overflow() { CompileError::TooDeep } else { syntax(e.to_string()) })?;
+    regexp::check_all(&interner, &script)?;
     // No identifier can be spelt this way, so these names are free for bindings of the compiler's own.
     let own = Own {
         new_target: interner.get_or_intern("%new.target"),

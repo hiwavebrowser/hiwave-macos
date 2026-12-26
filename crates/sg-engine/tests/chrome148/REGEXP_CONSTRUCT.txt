@@ -73,7 +73,7 @@ SyntaxError: Invalid flags supplied to RegExp constructor 'gg' p,f
 /s/m match,source
 TypeError: Cannot convert a Symbol value to a string TypeError: Cannot convert a Symbol value to a string
 # ok
-==== sg-case f66c77d0d8fbdd2c
+==== sg-case f7aa317df20e8f78
 b+b+ 1 true true /b+/g bbb 4 lastIndex,own [object RegExp] true
 true
 proto,pattern true
@@ -119,9 +119,9 @@ SyntaxError: Invalid regular expression: /[/: Unterminated character class Synta
 (/: Unterminated group SyntaxError: Invalid flags supplied to RegExp constructor 'xx' SyntaxError: Invalid flags supplied to RegExp constructor 'xx' SyntaxError: Invalid regular expression: /�(/u: Unterminated group
 true true
 # ok
-==== sg-case 18acfa13649e4d84
+==== sg-case ed2dcbf79b1bf150
 1 g true /a/
-TypeError: Cannot set property source of [object Object] which has only a getter
+TypeError
 /a/zz true /a/b /null/1
 source,flags
 # ok
