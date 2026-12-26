@@ -1,6 +1,10 @@
 // Chrome's oracle runs the script through indirect eval. Remove the harness location only.
 function show(e) {
-    print(e.stack.replace(/eval at [^\n]*, <anonymous>:/g, '<anonymous>:'));
+    for (let line of e.stack.split('\n')) {
+        let start = line.indexOf('eval at ');
+        let end = line.indexOf(', <anonymous>:');
+        print(start >= 0 && end > start ? line.slice(0, start) + line.slice(end + 2) : line);
+    }
 }
 function leaf() {
     return new TypeError('bad');

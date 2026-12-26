@@ -1,24 +1,24 @@
-==== sg-case d376ae41e9586462
+==== sg-case a1b1cd191a0bb2e1
 Renamed: bad
-    at leaf (<anonymous>:6:12)
-    at middle (<anonymous>:9:12)
+    at leaf (<anonymous>:10:12)
+    at middle (<anonymous>:13:12)
 Renamed: bad
-    at leaf (<anonymous>:6:12)
-    at middle (<anonymous>:9:12)
+    at leaf (<anonymous>:10:12)
+    at middle (<anonymous>:13:12)
 TypeError: bad
-    at leaf (<anonymous>:6:12)
+    at leaf (<anonymous>:10:12)
 Error: direct
-    at direct (<anonymous>:17:28)
+    at direct (<anonymous>:21:28)
 Saved: here
-    at take (<anonymous>:13:11)
+    at take (<anonymous>:17:11)
 Saved: here
-    at via (<anonymous>:16:25)
+    at via (<anonymous>:20:25)
 Saved: here
 Error: inside
-    at new Builder (<anonymous>:30:35)
+    at new Builder (<anonymous>:34:35)
 Error
-    at recurse (<anonymous>:32:49)
-    at recurse (<anonymous>:32:34)
+    at recurse (<anonymous>:36:49)
+    at recurse (<anonymous>:36:34)
 string
 string
 string
