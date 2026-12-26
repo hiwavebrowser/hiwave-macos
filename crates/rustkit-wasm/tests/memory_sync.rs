@@ -1,7 +1,7 @@
 //! A `WebAssembly.Memory` made in JS: script and wasm see each other's writes.
 //!
-//! The memory's bytes are owned by wasmi; the `ArrayBuffer` script holds is a separate allocation that
-//! is copied across at every boundary between script and wasm (docs/design/WASM-W1.md, "Memory").
+//! The memory's bytes are owned by wasmi; the `ArrayBuffer` script holds views the same storage
+//! across calls between script and wasm (docs/design/WASM-W1.md, "Memory").
 //! Run by `cargo test -p rustkit-wasm --test memory_sync`. Under Miri
 //! (`MIRIFLAGS='-Zmiri-tree-borrows -Zmiri-disable-isolation' cargo +nightly miri test -p rustkit-wasm
 //! --test memory_sync`), `script_write_is_seen_by_wasm` is the aliasing probe from the 2026-12-14 unsafe

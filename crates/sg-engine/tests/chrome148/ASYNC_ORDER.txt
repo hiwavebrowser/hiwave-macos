@@ -1,0 +1,41 @@
+==== sg-case 8e5e4bd2f9c3ce6b
+empty | true | t0 ok undefined t1 t2 t3 t4 t5 t6 t7 t8
+nil | true | t0 t1 ok undefined t2 t3 t4 t5 t6 t7 t8
+nils | true | t0 t1 ok undefined t2 t3 t4 t5 t6 t7 t8
+one d 0 | true | t0 t1 ok undefined t2 t3 t4 t5 t6 t7 t8
+two d2 0 | true | t0 d1 0 t1 t2 ok undefined t3 t4 t5 t6 t7 t8
+three c 0 | true | t0 b 0 t1 a 1 t2 t3 ok undefined t4 t5 t6 t7 t8
+nilone d 0 | true | t0 t1 ok undefined t2 t3 t4 t5 t6 t7 t8
+onenil d 0 | true | t0 t1 ok undefined t2 t3 t4 t5 t6 t7 t8
+between e 0 | true | t0 d 0 t1 t2 ok undefined t3 t4 t5 t6 t7 t8
+around d 0 | true | t0 t1 ok undefined t2 t3 t4 t5 t6 t7 t8
+# ok
+==== sg-case f41acca81705a689
+now n 0 | true | t0 NO0 t1 NO1 ok undefined t2 NO2 t3 t4 t5 t6 t7 t8
+thenable | true | t0 t1 ok undefined t2 t3 t4 t5 t6 t7 t8
+both n2 0 | true | t0 n1 0 t1 t2 ok undefined t3 t4 t5 t6 t7 t8
+mixed n2 0 | true | t0 d 0 t1 n1 0 t2 t3 ok undefined t4 t5 t6 t7 t8
+# ok
+==== sg-case 8c1d3c0aec56f774
+promise q 0 | true | t0 q0 t1 q1 t2 q2 t3 p 0 t4 t5 ok undefined t6 t7 t8
+thenable h 0 get then | true | t0 then t1 t2 ok undefined t3 t4 t5 t6 t7 t8
+constructor constructor | true | t0 t1 ok undefined t2 t3 t4 t5 t6 t7 t8
+other | true | t0 t1 t2 t3 ok undefined t4 t5 t6 t7 t8
+own | true | t0 t1 ok undefined t2 t3 t4 t5 t6 t7 t8
+# ok
+==== sg-case 6a706d67fa61638c
+calls now 0 | true | t0 me 0 t1 undefined 0 t2 undefined 1 v t3 t4 ok undefined t5 t6 t7 t8
+ReferenceError: Cannot call AsyncDisposableStack.prototype.defer on an already-disposed DisposableStack | first 0 | true | t0 true
+again t1 inner ok t2 ok undefined t3 t4 t5 t6 t7 t8
+moved | true | d 0 t0 ok undefined t1 t2 t3 t4 t5 t6 t7 t8
+# ok
+==== sg-case d6c88eee6715405a
+ok true | get
+true
+ok true | get
+true false
+end 
+# ok
+==== sg-case 2a46bbd83808e439
+3000
+# ok
