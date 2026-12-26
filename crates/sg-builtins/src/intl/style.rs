@@ -118,15 +118,14 @@ fn unit_of<S: Store>(cx: &Scope<'_, S>, value: Local, asker: &str) -> Result<Opt
 }
 
 /// How a currency is written with a number.
-pub(super) fn symbol(code: &[u8; 3], display: usize) -> String {
-    let code: String = code.iter().map(|c| char::from(*c)).collect();
-    let find = |list: &[(&str, &str)]| list.iter().find(|entry| entry.0 == code).map(|entry| entry.1.to_owned());
+pub(super) fn symbol(code: &[u8; 3], display: usize) -> &str {
+    let find = |list: &[(&str, &'static str)]| list.iter().find(|entry| entry.0.as_bytes() == code).map(|entry| entry.1);
     match display {
         CODE => None,
         NARROW_SYMBOL => find(&NARROW_SYMBOLS).or_else(|| find(&SYMBOLS)),
         _ => find(&SYMBOLS),
     }
-    .unwrap_or(code)
+    .unwrap_or_else(|| std::str::from_utf8(code).expect("currency codes are ASCII"))
 }
 
 /// How many digits after the point a currency has.
