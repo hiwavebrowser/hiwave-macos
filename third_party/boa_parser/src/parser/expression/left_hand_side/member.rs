@@ -158,6 +158,15 @@ impl MemberExpression {
                             Arguments::new(self.allow_yield, self.allow_await)
                                 .parse(cursor, interner)?
                         }
+                        // HIWAVE PATCH (early-errors): `new a?.b` is an error, `new a()?.b` is not.
+                        Some(next)
+                            if next.kind() == &TokenKind::Punctuator(Punctuator::Optional) =>
+                        {
+                            return Err(Error::general(
+                                "invalid optional chain from new expression",
+                                next.span().start(),
+                            ));
+                        }
                         _ => (Box::default(), lhs_inner.span()),
                     };
                     let call_node = Call::new(

@@ -162,11 +162,12 @@ impl<'v, S: Store> Scope<'v, S> {
         Local::new(Repr::Slot(intrinsic as u32))
     }
 
-    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..FIRST_JOB`, and the two
+    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..TEMPLATES`, and the two
     /// functions behind an error's `stack`), for the life of the realm: where the library holds an object it must
     /// find again without a property lookup.
     pub fn keep(&self, intrinsic: usize, value: Local) {
-        let the_library_s = (intrinsic::ARRAY_VALUES..intrinsic::FIRST_JOB).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
+        let the_library_s =
+            (intrinsic::ARRAY_VALUES..intrinsic::TEMPLATES).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
         assert!(the_library_s, "not one of the library's registers");
         self.store().registers()[intrinsic].set(self.peek(value));
     }
@@ -348,9 +349,6 @@ impl<'v, S: Store> Scope<'v, S> {
         if !S::TABLES && matches!(class, Class::Map | Class::Set) {
             return Err(Halt::Unsupported("a map or set on a store without tables"));
         }
-        if !S::BYTES && class == Class::ArrayBuffer {
-            return Err(Halt::Unsupported("an ArrayBuffer on a store without bytes"));
-        }
         let v = self.store().new_object(self.cell(proto)?, class, slots).map_err(OutOfMemory::halt)?;
         self.root(v)
     }
@@ -464,6 +462,13 @@ impl<'v, S: Store> Scope<'v, S> {
     /// `[[Set]]` of an object, for `receiver`: `false` when the assignment cannot be made.
     pub fn set_as(&self, object: Local, key: Key, value: Local, receiver: Local) -> R<bool> {
         self.vm.set(self.cell(object)?, key, self.cell(value)?, self.cell(receiver)?)
+    }
+
+    /// `object[index] = value` where that is no more than the store of one plain element: `true` when it is done, and
+    /// otherwise nothing has changed and [`Scope::set_as`] says what the assignment does. That one asks this first, so
+    /// only a caller that wants to know which of the two it was has a use for it.
+    pub fn put_element(&self, object: Local, index: u32, value: Local) -> R<bool> {
+        self.vm.put_element(self.cell(object)?, index, self.cell(value)?)
     }
 
     /// Makes `key` an own data property with these attributes, replacing what was there. For objects the library
@@ -806,6 +811,11 @@ impl<'v, S: Store> Scope<'v, S> {
     /// The host's locale, if it has one.
     pub fn locale(&self) -> Option<&str> {
         self.vm.around.host.as_ref()?.locale()
+    }
+
+    /// The order of two texts in `locale`, where something was given that knows it ([`crate::Vm::set_collate`]).
+    pub fn collate(&self, locale: &str, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
+        self.vm.around.collate.get()?(locale, a, b)
     }
 
     /// Hands `read` the local time zone at `at`, a time on `side`'s clock.
