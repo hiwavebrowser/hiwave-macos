@@ -525,3 +525,13 @@ fn exported_memory_aliases() {
     let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &format!("{fixture}()"))).unwrap();
     assert_eq!(actual, expected);
 }
+
+/// Chrome 148.0.7778.216: invalid or failed growth leaves the old views live.
+#[test]
+fn memory_buffer_refresh() {
+    let fixture = include_str!("../tests/fixtures/wasm_refresh.js");
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/wasm_refresh_cft148.json")).unwrap();
+    let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &format!("{fixture}()"))).unwrap();
+    assert_eq!(actual, expected);
+}
