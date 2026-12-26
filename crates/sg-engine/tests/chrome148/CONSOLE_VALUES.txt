@@ -1,0 +1,246 @@
+==== sg-case 16a1376246420cb8
+log undefined | object.toStringTag
+dir undefined | object.toStringTag
+table undefined | object.toStringTag
+group undefined | object.toStringTag
+assert undefined | object.toStringTag
+log undefined | object.toStringTag object.toStringTag
+log undefined | object.toPrimitive object.toString object.toString()
+log undefined | object.toPrimitive object.toString object.toString()
+log undefined | object.toStringTag
+log undefined | array.0 array.1
+dir undefined | array.0 array.1
+table undefined | array.0 array.1
+group undefined | array.0 array.1
+assert undefined | array.0 array.1
+log undefined | array.0 array.1 array.0 array.1
+log undefined | array.toPrimitive array.toString array.toString()
+log undefined | array.toPrimitive array.toString array.toString()
+log undefined | array.0 array.1
+log undefined | func.toPrimitive func.toString func.toString()
+dir undefined | func.toPrimitive func.toString func.toString()
+table undefined | func.toPrimitive func.toString func.toString()
+group undefined | func.toPrimitive func.toString func.toString()
+assert undefined | func.toPrimitive func.toString func.toString()
+log undefined | func.toPrimitive func.toString func.toString() func.toPrimitive func.toString func.toString()
+log undefined | func.toPrimitive func.toString func.toString()
+log undefined | func.toPrimitive func.toString func.toString()
+log undefined | func.toPrimitive func.toString func.toString()
+log undefined | cls.toPrimitive cls.toString cls.toString()
+dir undefined | cls.toPrimitive cls.toString cls.toString()
+table undefined | cls.toPrimitive cls.toString cls.toString()
+group undefined | cls.toPrimitive cls.toString cls.toString()
+assert undefined | cls.toPrimitive cls.toString cls.toString()
+log undefined | cls.toPrimitive cls.toString cls.toString() cls.toPrimitive cls.toString cls.toString()
+log undefined | cls.toPrimitive cls.toString cls.toString()
+log undefined | cls.toPrimitive cls.toString cls.toString()
+log undefined | cls.toPrimitive cls.toString cls.toString()
+log undefined | arrow.toPrimitive arrow.toString arrow.toString()
+dir undefined | arrow.toPrimitive arrow.toString arrow.toString()
+table undefined | arrow.toPrimitive arrow.toString arrow.toString()
+group undefined | arrow.toPrimitive arrow.toString arrow.toString()
+assert undefined | arrow.toPrimitive arrow.toString arrow.toString()
+log undefined | arrow.toPrimitive arrow.toString arrow.toString() arrow.toPrimitive arrow.toString arrow.toString()
+log undefined | arrow.toPrimitive arrow.toString arrow.toString()
+log undefined | arrow.toPrimitive arrow.toString arrow.toString()
+log undefined | arrow.toPrimitive arrow.toString arrow.toString()
+log undefined | native.toPrimitive native.toString native.toString()
+dir undefined | native.toPrimitive native.toString native.toString()
+table undefined | native.toPrimitive native.toString native.toString()
+group undefined | native.toPrimitive native.toString native.toString()
+assert undefined | native.toPrimitive native.toString native.toString()
+log undefined | native.toPrimitive native.toString native.toString() native.toPrimitive native.toString native.toString()
+log undefined | native.toPrimitive native.toString native.toString()
+log undefined | native.toPrimitive native.toString native.toString()
+log undefined | native.toPrimitive native.toString native.toString()
+log undefined | error.toPrimitive error.toString error.toString()
+dir undefined | error.toPrimitive error.toString error.toString()
+table undefined | error.toPrimitive error.toString error.toString()
+group undefined | error.toPrimitive error.toString error.toString()
+assert undefined | error.toPrimitive error.toString error.toString()
+log undefined | error.toPrimitive error.toString error.toString() error.toPrimitive error.toString error.toString()
+log undefined | error.toPrimitive error.toString error.toString()
+log undefined | error.toPrimitive error.toString error.toString()
+log undefined | error.toPrimitive error.toString error.toString()
+log undefined | type.toPrimitive type.toString type.toString()
+dir undefined | type.toPrimitive type.toString type.toString()
+table undefined | type.toPrimitive type.toString type.toString()
+group undefined | type.toPrimitive type.toString type.toString()
+assert undefined | type.toPrimitive type.toString type.toString()
+log undefined | type.toPrimitive type.toString type.toString() type.toPrimitive type.toString type.toString()
+log undefined | type.toPrimitive type.toString type.toString()
+log undefined | type.toPrimitive type.toString type.toString()
+log undefined | type.toPrimitive type.toString type.toString()
+log undefined | date.toPrimitive date.toString date.toString()
+dir undefined | date.toPrimitive date.toString date.toString()
+table undefined | date.toPrimitive date.toString date.toString()
+group undefined | date.toPrimitive date.toString date.toString()
+assert undefined | date.toPrimitive date.toString date.toString()
+log undefined | date.toPrimitive date.toString date.toString() date.toPrimitive date.toString date.toString()
+log undefined | date.toPrimitive date.toString date.toString()
+log undefined | date.toPrimitive date.toString date.toString()
+log undefined | date.toPrimitive date.toString date.toString()
+log undefined | map.toStringTag
+dir undefined | map.toStringTag
+table undefined | map.toStringTag
+group undefined | map.toStringTag
+assert undefined | map.toStringTag
+log undefined | map.toStringTag map.toStringTag
+log undefined | map.toPrimitive map.toString map.toString()
+log undefined | map.toPrimitive map.toString map.toString()
+log undefined | map.toStringTag
+log undefined | set.toStringTag
+dir undefined | set.toStringTag
+table undefined | set.toStringTag
+group undefined | set.toStringTag
+assert undefined | set.toStringTag
+log undefined | set.toStringTag set.toStringTag
+log undefined | set.toPrimitive set.toString set.toString()
+log undefined | set.toPrimitive set.toString set.toString()
+log undefined | set.toStringTag
+log undefined | 
+dir undefined | 
+table undefined | 
+group undefined | 
+assert undefined | 
+log undefined | 
+log undefined | str.toPrimitive str.toString str.toString()
+log undefined | str.toPrimitive str.toString str.toString()
+log undefined | 
+log undefined | 
+dir undefined | 
+table undefined | 
+group undefined | 
+assert undefined | 
+log undefined | 
+log undefined | num.toPrimitive num.toString num.toString()
+log undefined | num.toPrimitive num.toString num.toString()
+log undefined | 
+log undefined | 
+dir undefined | 
+table undefined | 
+group undefined | 
+assert undefined | 
+log undefined | 
+log undefined | bool.toPrimitive bool.toString bool.toString()
+log undefined | bool.toPrimitive bool.toString bool.toString()
+log undefined | 
+log undefined | 
+dir undefined | 
+table undefined | 
+group undefined | 
+assert undefined | 
+log undefined | 
+log undefined | sym.toPrimitive sym.toString sym.toString()
+log undefined | sym.toPrimitive sym.toString sym.toString()
+log undefined | 
+log undefined | 
+dir undefined | 
+table undefined | 
+group undefined | 
+assert undefined | 
+log undefined | 
+log undefined | big.toPrimitive big.toString big.toString()
+log undefined | big.toPrimitive big.toString big.toString()
+log undefined | 
+log undefined | args.toStringTag
+dir undefined | args.toStringTag
+table undefined | args.toStringTag
+group undefined | args.toStringTag
+assert undefined | args.toStringTag
+log undefined | args.toStringTag args.toStringTag
+log undefined | args.toPrimitive args.toString args.toString()
+log undefined | args.toPrimitive args.toString args.toString()
+log undefined | args.toStringTag
+log undefined | buffer.toStringTag
+dir undefined | buffer.toStringTag
+table undefined | buffer.toStringTag
+group undefined | buffer.toStringTag
+assert undefined | buffer.toStringTag
+log undefined | buffer.toStringTag buffer.toStringTag
+log undefined | buffer.toPrimitive buffer.toString buffer.toString()
+log undefined | buffer.toPrimitive buffer.toString buffer.toString()
+log undefined | buffer.toStringTag
+log undefined | iter.toStringTag
+dir undefined | iter.toStringTag
+table undefined | iter.toStringTag
+group undefined | iter.toStringTag
+assert undefined | iter.toStringTag
+log undefined | iter.toStringTag iter.toStringTag
+log undefined | iter.toPrimitive iter.toString iter.toString()
+log undefined | iter.toPrimitive iter.toString iter.toString()
+log undefined | iter.toStringTag
+log undefined | nul.toStringTag
+dir undefined | nul.toStringTag
+table undefined | nul.toStringTag
+group undefined | nul.toStringTag
+assert undefined | nul.toStringTag
+log undefined | nul.toStringTag nul.toStringTag
+log undefined | nul.toPrimitive nul.toString nul.toString()
+log undefined | nul.toPrimitive nul.toString nul.toString()
+log undefined | nul.toStringTag
+log undefined | bound.toPrimitive bound.toString bound.toString()
+dir undefined | bound.toPrimitive bound.toString bound.toString()
+table undefined | bound.toPrimitive bound.toString bound.toString()
+group undefined | bound.toPrimitive bound.toString bound.toString()
+assert undefined | bound.toPrimitive bound.toString bound.toString()
+log undefined | bound.toPrimitive bound.toString bound.toString() bound.toPrimitive bound.toString bound.toString()
+log undefined | bound.toPrimitive bound.toString bound.toString()
+log undefined | bound.toPrimitive bound.toString bound.toString()
+log undefined | bound.toPrimitive bound.toString bound.toString()
+log undefined | errproto.toStringTag
+dir undefined | errproto.toStringTag
+table undefined | errproto.toStringTag
+group undefined | errproto.toStringTag
+assert undefined | errproto.toStringTag
+log undefined | errproto.toStringTag errproto.toStringTag
+log undefined | errproto.toPrimitive errproto.toString errproto.toString()
+log undefined | errproto.toPrimitive errproto.toString errproto.toString()
+log undefined | errproto.toStringTag
+log undefined | made.toStringTag
+dir undefined | made.toStringTag
+table undefined | made.toStringTag
+group undefined | made.toStringTag
+assert undefined | made.toStringTag
+log undefined | made.toStringTag made.toStringTag
+log undefined | made.toPrimitive made.toString made.toString()
+log undefined | made.toPrimitive made.toString made.toString()
+log undefined | made.toStringTag
+log undefined | math.toStringTag
+dir undefined | math.toStringTag
+table undefined | math.toStringTag
+group undefined | math.toStringTag
+assert undefined | math.toStringTag
+log undefined | math.toStringTag math.toStringTag
+log undefined | math.toPrimitive math.toString math.toString()
+log undefined | math.toPrimitive math.toString math.toString()
+log undefined | math.toStringTag
+# ok
+==== sg-case adf5a6825a0b0c42
+x.toStringTag x.toPrimitive x.toString x.toString() after
+x.toStringTag x.toPrimitive x.toString x.toString() after
+f.toPrimitive f.toString y
+f.toPrimitive y
+d.toPrimitive y
+e.toPrimitive e.toString
+p.toStringTag p.toPrimitive p.toString p.toString()
+
+# ok
+==== sg-case d1660bb3c1cec57d
+called y
+called
+prim string y
+y
+s v y
+s v y
+v y
+y
+prim string y
+E
+y
+# ok
+==== sg-case f191282fd931f9d4
+log undefined | again inner
+log undefined | f again inner z
+log undefined | last
+# ok

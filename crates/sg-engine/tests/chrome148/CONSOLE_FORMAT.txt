@@ -1,0 +1,93 @@
+==== sg-case dc5b5a0e5ffab2b5
+79:b 95:b 99:b 100:ab 102:ab 105:ab 111:b 115:ab
+# ok
+==== sg-case cb1969e28c806b57
+log undefined | 
+log undefined | a.s
+log undefined | a.s
+log undefined | a.s
+log undefined | a.s
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.s
+log undefined | a.s b.tag
+log undefined | b.tag
+log undefined | b.s
+log undefined | b.s c.s
+log undefined | c.tag
+log undefined | b.s c.s d.s e.tag
+log undefined | b.tag
+log undefined | b.s a.tag
+log undefined | b.s c.tag
+log undefined | c.s b.tag d.tag
+log undefined | a.tag
+log undefined | a.s b.s c.tag
+log undefined | a.s
+log undefined | a.tag
+log undefined | b.s a.tag
+log undefined | b.s
+log undefined | a.tag
+log undefined | a.s b.s c.s
+# ok
+==== sg-case d4c3fd0a05da55d2
+log undefined | %s.tag b.tag
+log undefined | b.tag
+log undefined | %s%s.s a.s b.s c.tag
+log undefined | a.s
+log undefined | a.s
+log TypeError: Cannot convert a Symbol value to a string | 
+log TypeError: Cannot convert object to primitive value | 
+log TypeError: Cannot convert object to primitive value | 
+log undefined | a.tag
+log undefined | a.s
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | 
+log undefined | a.s
+log undefined | a.tag
+log undefined | 
+log undefined | 
+# ok
+==== sg-case bd9a5c0ca3ba8f39
+log TypeError: number 5 is not a function | 
+log TypeError: number 5 is not a function | 
+log TypeError: number 5 is not a function | 
+log TypeError: '5' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
+log TypeError: '5' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
+log TypeError: number 5 is not a function | 
+log undefined | a.tag
+log TypeError: string "x" is not a function | 
+log TypeError: string "x" is not a function | 
+log TypeError: string "x" is not a function | 
+log TypeError: 'x' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
+log TypeError: 'x' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
+log TypeError: string "x" is not a function | 
+log undefined | a.tag
+log TypeError: object is not a function | 
+log TypeError: object is not a function | 
+log TypeError: object is not a function | 
+log TypeError: '#<Object>' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
+log TypeError: '#<Object>' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
+log TypeError: object is not a function | 
+log undefined | a.tag
+log TypeError: boolean true is not a function | 
+log TypeError: boolean true is not a function | 
+log TypeError: boolean true is not a function | 
+log TypeError: 'true' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
+log TypeError: 'true' returned for property 'Symbol(Symbol.toPrimitive)' of object '#<Object>' is not a function | 
+log TypeError: boolean true is not a function | 
+log undefined | a.tag
+log TypeError: Cannot convert object to primitive value | 
+log undefined | string
+# ok
+==== sg-case a4461d6cd3aae25e
+replaced f f last
+# ok
