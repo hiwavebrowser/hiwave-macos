@@ -3124,6 +3124,47 @@ mod tests {
         assert!(heard(&page).contains("|true|"), "{}", heard(&page));
     }
 
+    /// A linked sheet holds the first layout. The window gets that frame before a command sent during the load is answered.
+    #[test]
+    fn a_command_during_a_stylesheet_load_is_answered_after_the_first_frame() {
+        let (port, release, seen) = serve(|path, release| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while path == "/held.png" && !release.load(Ordering::Acquire) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            match path {
+                "/s.css" => (200, "text/css", b"body{color:blue}".to_vec()),
+                "/held.png" => (200, "image/png", Vec::new()),
+                _ => (200, "text/html", format!("<link rel=stylesheet href=/s.css><img src=/held.png>{INPUT_PAGE}").into_bytes()),
+            }
+        });
+        let page = page();
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !seen.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == "/held.png") {
+            assert!(Instant::now() < end, "the image was never asked for");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut read = page.eval("location.pathname");
+        let mut events = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let answer = loop {
+            events.extend(page.poll());
+            if let Ok(answer) = read.try_recv() {
+                break answer;
+            }
+            assert!(Instant::now() < deadline, "the load did not answer while the image was held");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(answer.is_ok(), "{answer:?}");
+        assert!(
+            events.iter().any(|e| matches!(e, PageEvent::Commit(commit) if commit.document == nav_id)),
+            "the load answered before the window was sent the first frame"
+        );
+        release.store(true, Ordering::Release);
+        wait_complete(&page, nav_id);
+    }
+
     /// A panel of the app hears what is typed as soon as it is asked for; a web page hears what is typed once it is there.
     #[test]
     fn a_view_of_the_app_hears_what_was_typed_while_it_opened() {
