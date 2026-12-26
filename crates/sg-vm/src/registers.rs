@@ -41,6 +41,8 @@ pub mod intrinsic {
         /// function here ([`crate::Scope::keep`]); in a realm without the library it is a function with the right name
         /// and length that stops the program when it is called.
         ARRAY_VALUES: 21, 1;
+        /// An array with what the modules keep, once there is one: see `interp/module.rs`.
+        MODULES: 92, 1;
         /// An array of the arrays that tagged templates give their functions, once there is one.
         TEMPLATES: 93, 1;
         /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
@@ -52,7 +54,7 @@ pub mod intrinsic {
 }
 
 /// The built-in library's: its own objects that are not reachable from a global. They are between
-/// [`intrinsic::ARRAY_VALUES`] and [`intrinsic::TEMPLATES`].
+/// [`intrinsic::ARRAY_VALUES`] and [`intrinsic::MODULES`].
 pub mod kept {
     registers! {
         OBJECT: 22, 1;
@@ -162,7 +164,7 @@ mod tests {
     #[test]
     fn the_library_s_are_between_the_realm_s() {
         for (name, first, count) in kept::TAKEN {
-            assert!(*first > intrinsic::ARRAY_VALUES && first + count <= intrinsic::TEMPLATES, "{name}");
+            assert!(*first > intrinsic::ARRAY_VALUES && first + count <= intrinsic::MODULES, "{name}");
         }
     }
 }
