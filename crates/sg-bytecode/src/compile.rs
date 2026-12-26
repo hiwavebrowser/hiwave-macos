@@ -37,6 +37,9 @@ mod async_fn;
 mod generator;
 mod iteration;
 mod regexp;
+mod source;
+use source::SourceMap;
+use boa_ast::LinearSpan;
 mod tagged;
 use generator::Hoisted;
 use iteration::Bind;
@@ -89,7 +92,7 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
     let strict = script.strict();
     let vars = if strict { &lexical } else { &global };
     script.analyze_scope_eval(strict, vars, &lexical, &[], &interner).map_err(syntax)?;
-    let unit = Unit { interner: &interner, own };
+    let unit = Unit { interner: &interner, own, source: SourceMap::new(source) };
     let mut chain = Vec::new();
     unit.function(&mut chain, String::new(), Flags { strict, ..Flags::default() }, 0, 0, |f| {
         f.enter(&[&lexical], |f, s| {
@@ -284,12 +287,14 @@ struct Context {
 }
 
 struct Unit<'a> {
+    source: SourceMap<'a>,
     interner: &'a Interner,
     own: Own,
 }
 
 /// A class declaration or expression.
 struct ClassParts<'c> {
+    span: Option<LinearSpan>,
     name: Option<Sym>,
     /// The scope of the name's binding inside the class, when it has one.
     name_scope: Option<&'c Scope>,
@@ -300,14 +305,14 @@ struct ClassParts<'c> {
 
 impl<'c> From<&'c ClassDeclaration> for ClassParts<'c> {
     fn from(c: &'c ClassDeclaration) -> Self {
-        ClassParts { name: Some(c.name().sym()), name_scope: Some(c.name_scope()), heritage: c.super_ref(), constructor: c.constructor(), elements: c.elements() }
+        ClassParts { span: c.linear_span(), name: Some(c.name().sym()), name_scope: Some(c.name_scope()), heritage: c.super_ref(), constructor: c.constructor(), elements: c.elements() }
     }
 }
 
 impl<'c> From<&'c ClassExpression> for ClassParts<'c> {
     fn from(c: &'c ClassExpression) -> Self {
         // An anonymous class may have been given the name of what it is assigned to; that is no binding.
-        ClassParts { name: c.name().map(|n| n.sym()), name_scope: c.name_scope(), heritage: c.super_ref(), constructor: c.constructor(), elements: c.elements() }
+        ClassParts { span: c.linear_span(), name: c.name().map(|n| n.sym()), name_scope: c.name_scope(), heritage: c.super_ref(), constructor: c.constructor(), elements: c.elements() }
     }
 }
 
@@ -829,29 +834,29 @@ impl<'a> Body<'a, '_> {
         if d.contains_direct_eval() {
             return unsupported("direct eval");
         }
-        self.closure(Some(d.name().sym()), "", false, false, false, d.parameters(), d.body(), d.scopes(), None, r)
+        self.closure(Some(d.name().sym()), "", false, false, false, d.parameters(), d.body(), d.scopes(), None, Some(d.linear_span()), r)
     }
 
     /// `prefix` goes before the name: `get ` or `set ` for an accessor.
     #[allow(clippy::too_many_arguments)]
     fn closure(
         &mut self, name: Option<Sym>, prefix: &str, named: bool, arrow: bool, method: bool, params: &FormalParameterList, body: &FunctionBody,
-        scopes: &FunctionScopes, name_scope: Option<&Scope>, d: u8,
+        scopes: &FunctionScopes, name_scope: Option<&Scope>, span: Option<LinearSpan>, d: u8,
     ) -> R {
         let strict = self.flags.strict || body.strict();
         // An arrow function is part of the member it is in. Anything else is on its own.
         let ctx = if arrow { self.ctx } else { Context::default() };
-        self.function_in(ctx, name, prefix, named, Flags { strict, arrow, method, ..Flags::default() }, params, body, scopes, name_scope, d)
+        self.function_in(ctx, name, prefix, named, Flags { strict, arrow, method, ..Flags::default() }, params, body, scopes, name_scope, span, d)
     }
 
     /// A closure, as [`Body::closure`], that knows `ctx` of the class it is in.
     #[allow(clippy::too_many_arguments)]
     fn function_in(
         &mut self, ctx: Context, name: Option<Sym>, prefix: &str, named: bool, flags: Flags, params: &FormalParameterList, body: &FunctionBody,
-        scopes: &FunctionScopes, name_scope: Option<&Scope>, d: u8,
+        scopes: &FunctionScopes, name_scope: Option<&Scope>, span: Option<LinearSpan>, d: u8,
     ) -> R {
         let flags = Flags { number_key: std::mem::take(&mut self.number_key), ..flags };
-        let f = self.nest(|unit, chain| {
+        let f = self.nest(span, |unit, chain| {
             let text = name.map(|n| format!("{prefix}{}", unit.text(n))).unwrap_or_default();
             let self_name = name.filter(|_| named);
             nested(unit, chain, text, flags, ctx, self_name, params, body, scopes, name_scope)
@@ -863,11 +868,14 @@ impl<'a> Body<'a, '_> {
 
     /// The next function inside this one, which `make` compiles the first time: later attempts at this function
     /// find it made.
-    fn nest(&mut self, make: impl FnOnce(&'a Unit<'a>, &mut Vec<ScopeRec>) -> R<Rc<Function>>) -> R<u16> {
+    fn nest(&mut self, span: Option<LinearSpan>, make: impl FnOnce(&'a Unit<'a>, &mut Vec<ScopeRec>) -> R<Rc<Function>>) -> R<u16> {
         let index = self.next_nested;
         self.next_nested += 1;
         if index == self.try_.nested.len() {
-            let f = make(self.unit, self.chain)?;
+            let mut f = make(self.unit, self.chain)?;
+            if let Some(span) = span {
+                Rc::make_mut(&mut f).source = self.unit.source.slice(span);
+            }
             self.try_.nested.push(f);
         }
         // An arrow function's `this` is this function's.
@@ -971,7 +979,7 @@ impl<'a> Body<'a, '_> {
         let name = c.name;
         let constructor = match c.constructor {
             Some(k) if k.contains_direct_eval() => return unsupported("direct eval"),
-            Some(k) => self.nest(|unit, chain| {
+            Some(k) => self.nest(c.span, |unit, chain| {
                 let (params, text) = (k.parameters(), name.map(|n| unit.text(n)).unwrap_or_default());
                 if params.as_ref().len() > LOCAL_LIMIT - 2 {
                     return Err(CompileError::TooLarge);
@@ -983,7 +991,7 @@ impl<'a> Body<'a, '_> {
                     b.return_(None)
                 })
             })?,
-            None => self.nest(|unit, chain| {
+            None => self.nest(c.span, |unit, chain| {
                 let text = name.map(|n| unit.text(n)).unwrap_or_default();
                 unit.inner(chain, text, flags, 0, 0, |b| {
                     (b.ctx, b.derived) = (in_constructor, derived);
@@ -1051,7 +1059,7 @@ impl<'a> Body<'a, '_> {
                     let (k, g, s) = (self.temp()?, self.temp()?, self.temp()?);
                     let accessor = matches!(m.kind(), MethodDefinitionKind::Get | MethodDefinitionKind::Set);
                     if !accessor {
-                        self.function_in(ctx, Some(name), hash, false, method, m.parameters(), m.body(), m.scopes(), None, g)?;
+                        self.function_in(ctx, Some(name), hash, false, method, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), g)?;
                     } else if paired.insert(name) {
                         // The getter and the setter of one name make one accessor, wherever each is written.
                         for (kind, prefix, d) in [(MethodDefinitionKind::Get, "get ", g), (MethodDefinitionKind::Set, "set ", s)] {
@@ -1065,7 +1073,7 @@ impl<'a> Body<'a, '_> {
                             match half {
                                 Some(m) => {
                                     let prefix = format!("{prefix}{hash}");
-                                    self.function_in(ctx, Some(name), &prefix, false, method, m.parameters(), m.body(), m.scopes(), None, d)?;
+                                    self.function_in(ctx, Some(name), &prefix, false, method, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), d)?;
                                 }
                                 None => self.undefined(d),
                             }
@@ -1112,7 +1120,7 @@ impl<'a> Body<'a, '_> {
                     let ctx = Context { home: if m.is_static() { Home::Class } else { Home::Prototype }, ..Context::default() };
                     let method = Flags { strict: true, method: true, async_fn: matches!(m.kind(), MethodDefinitionKind::Async), ..Flags::default() };
                     self.number_key = is_number(key);
-                    self.function_in(ctx, literal, prefix, false, method, m.parameters(), m.body(), m.scopes(), None, a)?;
+                    self.function_in(ctx, literal, prefix, false, method, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), a)?;
                     if literal.is_none() {
                         self.asm.emit(Op::NameFunction { f: a, k, kind });
                     }
@@ -1134,7 +1142,7 @@ impl<'a> Body<'a, '_> {
             let t = self.temp()?;
             let elements = c.elements;
             let method = Flags { strict: true, method: true, ..Flags::default() };
-            let fields = self.nest(|unit, chain| {
+            let fields = self.nest(None, |unit, chain| {
                 unit.inner(chain, String::new(), method, 0, 0, |b| {
                     b.ctx = Context { home: Home::Prototype, ..Context::default() };
                     b.fields(elements, &given)
@@ -1174,7 +1182,7 @@ impl<'a> Body<'a, '_> {
                         None => self.undefined(w),
                         Some(init) => {
                             // The key is its argument: a function or class with no name is named after it.
-                            let value = self.nest(|unit, chain| {
+                            let value = self.nest(None, |unit, chain| {
                                 unit.inner(chain, String::new(), method, 1, 0, |b| {
                                     b.ctx = Context { home: Home::Class, ..Context::default() };
                                     let t = b.temp()?;
@@ -1200,7 +1208,7 @@ impl<'a> Body<'a, '_> {
                     match field.initializer() {
                         None => self.undefined(w),
                         Some(init) => {
-                            let value = self.nest(|unit, chain| {
+                            let value = self.nest(None, |unit, chain| {
                                 unit.inner(chain, String::new(), method, 1, 0, |b| {
                                     b.ctx = Context { home: Home::Class, ..Context::default() };
                                     let t = b.temp()?;
@@ -1225,7 +1233,7 @@ impl<'a> Body<'a, '_> {
                     let (w, this) = (self.temp()?, self.temp()?);
                     let none = FormalParameterList::default();
                     let in_class = Context { home: Home::Class, ..Context::default() };
-                    let run = self.nest(|unit, chain| nested(unit, chain, String::new(), method, in_class, None, &none, block.statements(), block.scopes(), None))?;
+                    let run = self.nest(None, |unit, chain| nested(unit, chain, String::new(), method, in_class, None, &none, block.statements(), block.scopes(), None))?;
                     let env = self.env();
                     self.asm.emit(Op::Closure { d: w, f: run, env });
                     self.asm.emit(Op::Move { d: this, a: f });
@@ -1499,14 +1507,14 @@ impl<'a> Body<'a, '_> {
         if f.contains_direct_eval() {
             return unsupported("direct eval");
         }
-        self.closure(name, "", f.has_binding_identifier(), false, false, f.parameters(), f.body(), f.scopes(), f.name_scope(), d)
+        self.closure(name, "", f.has_binding_identifier(), false, false, f.parameters(), f.body(), f.scopes(), f.name_scope(), f.linear_span(), d)
     }
 
     fn arrow_function(&mut self, f: &ArrowFunction, name: Option<Sym>, d: u8) -> R {
         if f.contains_direct_eval() {
             return unsupported("direct eval");
         }
-        self.closure(name, "", false, true, false, f.parameters(), f.body(), f.scopes(), None, d)
+        self.closure(name, "", false, true, false, f.parameters(), f.body(), f.scopes(), None, Some(f.linear_span()), d)
     }
 
     fn body(
