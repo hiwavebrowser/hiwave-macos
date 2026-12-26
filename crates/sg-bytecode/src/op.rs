@@ -47,6 +47,8 @@ mod kind {
     pub type Name = u16;
     /// An index in the function's nested functions.
     pub type Fun = u16;
+    /// An index in the function's tagged templates.
+    pub type Tpl = u16;
     /// A slot in an environment, or a count of them.
     pub type Slot = u16;
     /// A register past the 256 an instruction can name.
@@ -73,6 +75,7 @@ pub enum Operand {
     K(u16),
     Name(u16),
     Fun(u16),
+    Tpl(u16),
     Slot(u16),
     Far(u16),
     Fb(u16),
@@ -270,6 +273,9 @@ ops! {
     /// A new object whose prototype is `Object.prototype`.
     NewObject { d: W }
     NewArray { d: W }
+    /// What the function of tagged template `t` is given first: the frozen array of its strings. Each template has one
+    /// array, made when it is first reached and the same ever after.
+    LoadTemplate { d: W, t: Tpl }
     GetProp { d: W, o: R, name: Name, fb: Fb }
     /// An assignment: prototypes are searched for setters and read-only properties. Strict code throws when it fails.
     SetProp { o: R, name: Name, a: R, fb: Fb }
@@ -344,8 +350,22 @@ ops! {
     /// Throws the `TypeError` of a property read from `undefined` or `null`, before such a key is converted.
     CheckObject { a: R }
 
+    /// The first instruction of a generator function's body, after its parameters and declarations: makes the
+    /// generator object into `d` and keeps this frame's registers in it, to go on at `to`. The next instruction
+    /// returns `d` to the caller.
+    Generator { d: W, to: To }
+    /// Keeps this frame's registers in the generator `g`, to go on at `to`. The next instruction returns what is
+    /// yielded.
+    Suspend { g: R, to: To }
+    /// Where a generator goes on. `d` gets the value it was resumed with and `m` whether that was by `return`; if it
+    /// was by `throw`, the value is thrown here.
+    Resumed { d: W, m: R, g: R }
+
     /// `debugger;`
     Debugger { }
+    /// Stops the program as unsupported, with the words of [`crate::Function::not_built`]: the code of a function
+    /// whose body has something the compiler does not have yet.
+    NotBuilt { }
 }
 
 const _: () = assert!(std::mem::size_of::<Op>() == 8);

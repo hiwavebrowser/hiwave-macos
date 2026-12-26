@@ -98,7 +98,7 @@ pub(crate) fn key_text<S: Store>(cx: &Scope<'_, S>, key: Key) -> Result<Vec<u16>
 }
 
 /// `Symbol(description)`, where a description of more than 128 units has lost its middle, as in V8's messages.
-fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<Vec<u16>, Halt> {
+pub(crate) fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<Vec<u16>, Halt> {
     let scope = cx.child();
     let description = scope.symbol_description(symbol)?;
     let mut text: Vec<u16> = "Symbol(".encode_utf16().collect();
@@ -188,6 +188,8 @@ fn class_name(class: Class) -> &'static str {
         Class::Date => "Date",
         Class::Map => "Map",
         Class::Set => "Set",
+        Class::WeakMap => "WeakMap",
+        Class::WeakSet => "WeakSet",
         Class::MapIterator => "Map Iterator",
         Class::SetIterator => "Set Iterator",
         Class::ArrayBuffer => "ArrayBuffer",

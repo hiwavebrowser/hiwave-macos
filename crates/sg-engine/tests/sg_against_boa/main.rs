@@ -14,14 +14,20 @@ mod bigint;
 mod buffer;
 mod builtins;
 mod classes;
+mod console;
 mod dataview;
 mod date;
 mod destructuring;
+mod disposable;
+mod early;
 mod errors;
+mod escapes;
 mod for_in;
 mod functions;
 mod generated;
+mod generators;
 mod global;
+mod index_writes;
 mod iteration;
 mod iterator;
 mod json;
@@ -40,7 +46,11 @@ mod reviewed;
 mod set;
 mod string;
 mod symbols;
+mod tagged;
 mod typed;
+mod vm_messages;
+mod weak;
+mod when_called;
 
 fn on_script_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     rustkit_js::spawn_script_thread("sg-against-boa", f).expect("thread").join().expect("engine panicked")
@@ -186,6 +196,38 @@ fn against_recorded_at(
         bad
     });
     assert!(bad.is_empty(), "{list}: {} differ; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
+}
+
+/// As [`as_chrome`], for a list the engine does not answer in full yet: a program may stop as unsupported, with
+/// the heap moving never and at every allocation alike, and one that answers must give Chrome's answer. Gives how
+/// many programs answer, for the caller to hold to a number.
+fn as_chrome_or_stopped(list: &str, programs: Vec<String>) -> usize {
+    if std::env::var("SG_CORPUS_DIR").is_ok() {
+        as_chrome(list, programs);
+        return 0;
+    }
+    let cases = recorded(list);
+    assert_eq!(cases.len(), programs.len(), "{list}: programs were added or removed; run tools/sg/oracle/record.py {list}");
+    let name = list.to_owned();
+    let (answered, bad) = on_script_thread(move || {
+        let (mut answered, mut bad) = (0, Vec::new());
+        for (source, (hash, want)) in programs.into_iter().zip(cases) {
+            if fnv64(&source) != hash {
+                bad.push(format!("--- changed since it was recorded; run tools/sg/oracle/record.py {name}\n{source}\n"));
+                continue;
+            }
+            let still = SgEngine::with_stress(0).try_run(&source).map(|o| o.render());
+            let moving = SgEngine::with_stress(1).try_run(&source).map(|o| o.render());
+            match (&still, &moving) {
+                (Ok(a), Ok(b)) if *a == want && *b == want => answered += 1,
+                (Err(_), Err(_)) => {}
+                _ => bad.push(format!("--- {source}\n--- chrome\n{want}--- sg, still\n{still:?}\n--- sg, moving\n{moving:?}\n")),
+            }
+        }
+        (answered, bad)
+    });
+    assert!(bad.is_empty(), "{list}: {} differ; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
+    answered
 }
 
 /// What a program of the library's lists starts with: `q` gives a value as text, `w` a property's attributes, `a` its

@@ -1,0 +1,86 @@
+==== sg-case effac33fb3dde1e1
+RangeError: Maximum call stack size exceeded
+RangeError: Maximum call stack size exceeded
+RangeError: Maximum call stack size exceeded
+# ok
+==== sg-case 4d19606a4364384b
+ReferenceError: nope is not defined
+ReferenceError: nope2 is not defined
+ReferenceError: nope3 is not defined
+ReferenceError: nope4 is not defined
+ReferenceError: nope5 is not defined
+ReferenceError: nope6 is not defined
+# ok
+==== sg-case 1cb09710e063555d
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+# ok
+==== sg-case 2669316bfac42bb0
+ReferenceError: Cannot access 'x' before initialization
+ReferenceError: Cannot access 'y' before initialization
+ReferenceError: Cannot access 'C' before initialization
+ReferenceError: Cannot access 'z' before initialization
+ReferenceError: Cannot access 'w' before initialization
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+# ok
+==== sg-case c22410100b300b91
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+# ok
+==== sg-case af91166a86da7d44
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert object to primitive value
+# ok
+==== sg-case 845d867f3fe37269
+TypeError: Right-hand side of 'instanceof' is not an object
+TypeError: Right-hand side of 'instanceof' is not an object
+TypeError: Right-hand side of 'instanceof' is not callable
+TypeError: Right-hand side of 'instanceof' is not an object
+# ok
+==== sg-case b8e7f9f6f6df8734
+ReferenceError: Super constructor may only be called once
+TypeError: Derived constructors may only return object or undefined
+TypeError: Derived constructors may only return object or undefined
+# ok
+==== sg-case 4cf014ee712e7ea5
+TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+TypeError: 'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them
+# ok
+==== sg-case ec9621dc43fb8cf1
+TypeError: Failed to set the 'length' property on 'Array': Cannot convert a Symbol value to a number
+TypeError: Failed to set the 'length' property on 'Array': Cannot convert a BigInt value to a number
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+RangeError: mine
+# ok
+==== sg-case b59c0d94bcd9e946
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+TypeError: Failed to set the 'length' property on 'Array': Cannot convert a Symbol value to a number
+# ok
+==== sg-case 62136819836ec4c7
+TypeError: Cannot mix BigInt and other types, use explicit conversions
+TypeError: Cannot mix BigInt and other types, use explicit conversions
+TypeError: BigInts have no unsigned right shift, use >> instead
+TypeError: Cannot convert a BigInt value to a number
+RangeError: Exponent must be positive
+RangeError: Division by zero
+RangeError: Division by zero
+TypeError: Cannot convert a BigInt value to a number
+# ok

@@ -276,6 +276,20 @@ classes! {
     ArrayBuffer,
     /// Three slots, which `promise/state.rs` in sg-builtins describes.
     Promise,
+    /// Slot 0 is what it will dispose of, as `disposable.rs` in sg-builtins describes, `undefined` once it is disposed.
+    DisposableStack,
+    /// These four are described in `weak.rs` of sg-builtins. One slot each: a map with the entries, a set with them, the
+    /// target, and a set.
+    WeakMap,
+    WeakSet,
+    WeakRef,
+    FinalizationRegistry,
+    /// What a call of a generator function makes: five slots, which `generator.rs` describes.
+    Generator,
+    /// What `console.createTask` makes.
+    ConsoleTask,
+    /// As `DisposableStack`.
+    AsyncDisposableStack,
     /// The typed arrays: a class for each kind of element. Their slots are in [`crate::typed`].
     Uint8Array,
     Int8Array,
@@ -301,6 +315,19 @@ impl Class {
 impl Class {
     /// The slots an error is made with.
     pub const ERROR_SLOTS: u8 = 3;
+
+    /// Whether the index properties of such an object are the ones stored with it and no others, so that a store that
+    /// finds none stored knows there is none. The classes it is true of are listed, and a new one is not among them
+    /// until somebody adds it: for a proxy or a typed array, nothing stored proves nothing.
+    pub const fn stores_its_indices(self) -> bool {
+        use Class::*;
+        matches!(
+            self,
+            Ordinary | Array | Function | Error | Boolean | Number | Symbol | BigInt | Global | ArrayIterator
+                | StringIterator | RawJson | Date | Map | Set | MapIterator | SetIterator | IteratorHelper
+                | WrappedIterator | ArrayBuffer | Promise
+        )
+    }
 }
 
 /// What calling an object runs.
@@ -430,6 +457,9 @@ impl Room {
     }
 }
 
+/// The most bytes a store lets one buffer have. A program can see where that ends, so it is the same in every store.
+pub const MOST_BYTES: u64 = 1 << 30;
+
 /// The heap and object model as the interpreter sees them.
 ///
 /// The contract every store keeps, and every caller may rely on:
@@ -446,9 +476,6 @@ pub trait Store {
     /// Whether this store keeps the tables of maps and sets. In one that does not, making a [`Class::Map`] or
     /// [`Class::Set`] stops the program, so its `table_` methods are never called.
     const TABLES: bool;
-    /// Whether it keeps the bytes of buffers. In one that does not, making a [`Class::ArrayBuffer`] or a typed
-    /// array stops the program, so its `_bytes` methods are never called.
-    const BYTES: bool;
 
     /// The register stack. The collector reads and rewrites the part below `top`, so all of that must be valid.
     fn registers(&self) -> &[Cell<Self::V>];
@@ -518,6 +545,29 @@ pub trait Store {
     fn define_accessor(&self, object: &Cell<Self::V>, key: Key, attrs: Attrs, getter: &Cell<Self::V>, setter: &Cell<Self::V>) -> Result<(), OutOfMemory>;
     /// Changes the value of a data property the object has.
     fn put(&self, object: Self::V, key: Key, value: Self::V);
+    /// `object[index] = value`, for the receiver itself, where a look at the object and at what it inherits from shows
+    /// that nothing but the store of one plain element comes of it. `true` when that is done. `false` when it is not
+    /// so, or the store did not find out: then nothing has changed, and the caller goes the general way. A store may
+    /// always answer `false`, as this body does.
+    ///
+    /// It may answer `true` in two cases only:
+    ///
+    /// - The object has `index` as a data property that is writable, enumerable and configurable. Its value is
+    ///   replaced; what the object inherits is not asked.
+    /// - The object is an array without a property `index`, and `index` is below its `length` or equal to it. The new
+    ///   element gets the attributes an assignment gives, and `length` becomes `index + 1` if it was `index`. For this
+    ///   the array is extensible, its `length` is writable if it has to change, and no object it inherits from has a
+    ///   property `index` or answers for its indices itself. `index` is less than 2^32 - 1.
+    ///
+    /// An object that answers for its indices itself always gets `false`: a string wrapper, an arguments object that
+    /// shares its parameters, a typed array, a proxy. The same goes for an array that inherits from one. Such an object
+    /// may have nothing stored, so each object's class is asked too: [`Class::stores_its_indices`].
+    ///
+    /// It may collect whatever it answers. None of the program's code runs, and apart from making room for the elements
+    /// the work does not depend on how many there are.
+    fn put_element(&self, _object: &Cell<Self::V>, _index: u32, _value: &Cell<Self::V>) -> Result<bool, OutOfMemory> {
+        Ok(false)
+    }
     fn remove(&self, object: Self::V, key: Key);
     /// Indices in order, then names and then symbols, each as they were added.
     fn own_keys(&self, object: Self::V, out: &mut Vec<Key>);
