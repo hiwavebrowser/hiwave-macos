@@ -390,6 +390,27 @@ impl<'a> Unit<'a> {
         }
     }
 
+    /// A function inside another, as [`Unit::function`]. Where its body has something the compiler does not have
+    /// yet, the function is made all the same and stops the program when it is called: the parser has checked the
+    /// whole body, and nothing a program can see of a function before calling it (its name, its length, what kind
+    /// of function it is) comes from compiling the body.
+    fn inner(
+        &'a self, chain: &mut Vec<ScopeRec>, name: String, flags: Flags, params: u8, length: u32,
+        body: impl for<'b> Fn(&mut Body<'a, 'b>) -> R,
+    ) -> R<Rc<Function>> {
+        match self.function(chain, name.clone(), flags, params, length, body) {
+            Err(CompileError::Unsupported(what)) => {
+                let mut asm = Assembler::new();
+                asm.emit(Op::NotBuilt {});
+                asm.emit(Op::ReturnUndefined {});
+                let length = u16::try_from(length).unwrap_or(u16::MAX);
+                let near = u16::from(params) + 2;
+                Ok(Rc::new(Function { name, params, length, flags, near, not_built: Some(what), ..asm.finish()? }))
+            }
+            other => other,
+        }
+    }
+
     fn text(&self, name: Sym) -> String {
         String::from_utf16_lossy(self.interner.resolve_expect(name).utf16())
     }
@@ -921,7 +942,7 @@ impl<'a> Body<'a, '_> {
                 if params.as_ref().len() > LOCAL_LIMIT - 2 {
                     return Err(CompileError::TooLarge);
                 }
-                unit.function(chain, text, flags, params.as_ref().len() as u8, params.length(), |b| {
+                unit.inner(chain, text, flags, params.as_ref().len() as u8, params.length(), |b| {
                     (b.ctx, b.derived, b.fields_first) = (in_constructor, derived, has_fields && !derived);
                     b.body(None, params, k.body(), k.scopes(), None)?;
                     // Reaching the end is `return;`.
@@ -930,7 +951,7 @@ impl<'a> Body<'a, '_> {
             })?,
             None => self.nest(|unit, chain| {
                 let text = name.map(|n| unit.text(n)).unwrap_or_default();
-                unit.function(chain, text, flags, 0, 0, |b| {
+                unit.inner(chain, text, flags, 0, 0, |b| {
                     (b.ctx, b.derived) = (in_constructor, derived);
                     if !derived {
                         b.uses_this = has_fields;
@@ -1080,7 +1101,7 @@ impl<'a> Body<'a, '_> {
             let elements = c.elements;
             let method = Flags { strict: true, method: true, ..Flags::default() };
             let fields = self.nest(|unit, chain| {
-                unit.function(chain, String::new(), method, 0, 0, |b| {
+                unit.inner(chain, String::new(), method, 0, 0, |b| {
                     b.ctx = Context { home: Home::Prototype, ..Context::default() };
                     b.fields(elements, &given)
                 })
@@ -1120,7 +1141,7 @@ impl<'a> Body<'a, '_> {
                         Some(init) => {
                             // The key is its argument: a function or class with no name is named after it.
                             let value = self.nest(|unit, chain| {
-                                unit.function(chain, String::new(), method, 1, 0, |b| {
+                                unit.inner(chain, String::new(), method, 1, 0, |b| {
                                     b.ctx = Context { home: Home::Class, ..Context::default() };
                                     let t = b.temp()?;
                                     b.no_new_target(contains(init, ContainsSymbol::NewTarget))?;
@@ -1146,7 +1167,7 @@ impl<'a> Body<'a, '_> {
                         None => self.undefined(w),
                         Some(init) => {
                             let value = self.nest(|unit, chain| {
-                                unit.function(chain, String::new(), method, 1, 0, |b| {
+                                unit.inner(chain, String::new(), method, 1, 0, |b| {
                                     b.ctx = Context { home: Home::Class, ..Context::default() };
                                     let t = b.temp()?;
                                     b.no_new_target(contains(init, ContainsSymbol::NewTarget))?;
@@ -2846,7 +2867,7 @@ fn nested<'a>(
     if params.as_ref().len() > LOCAL_LIMIT - 2 {
         return Err(CompileError::TooLarge);
     }
-    unit.function(chain, name, flags, params.as_ref().len() as u8, params.length(), |f| {
+    unit.inner(chain, name, flags, params.as_ref().len() as u8, params.length(), |f| {
         f.ctx = ctx;
         f.body(self_name, params, body, scopes, name_scope)
     })

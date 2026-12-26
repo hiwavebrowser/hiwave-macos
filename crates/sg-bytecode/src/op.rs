@@ -352,6 +352,9 @@ ops! {
 
     /// `debugger;`
     Debugger { }
+    /// Stops the program as unsupported, with the words of [`crate::Function::not_built`]: the code of a function
+    /// whose body has something the compiler does not have yet.
+    NotBuilt { }
 }
 
 const _: () = assert!(std::mem::size_of::<Op>() == 8);
