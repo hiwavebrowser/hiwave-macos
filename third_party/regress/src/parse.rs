@@ -1575,7 +1575,7 @@ where
             if let Some(mut c) = self.next_name_char() {
                 if c == '\\' && self.try_consume('u') {
                     if let Some(escaped) = self
-                        .try_escape_unicode_sequence(true)
+                        .try_escape_unicode_sequence()
                         .and_then(char::from_u32)
                     {
                         c = escaped;
