@@ -83,34 +83,43 @@ fn install_harness<S: Store>(vm: &Vm<S>) {
 }
 
 fn run(source: &str) -> Vec<String> {
-    for stress in [0, 1] {
-        let vm = Vm::new(Model::new(1 << 20, stress)).unwrap();
-        install_harness(&vm);
-        let f = compile(source, 1 << 20).expect("compile");
-        let id = vm.load(&f).expect("load");
-        vm.run(id).unwrap_or_else(|e| panic!("stress {stress} failed: {e:?} (output: {:?})", vm.output()));
-        if stress == 1 {
-            return vm.output();
-        }
-    }
-    unreachable!()
+    let source = source.to_owned();
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || {
+            for stress in [0, 1] {
+                let vm = Vm::new(Model::new(1 << 20, stress)).unwrap();
+                install_harness(&vm);
+                let f = compile(&source, 1 << 20).expect("compile");
+                let id = vm.load(&f).expect("load");
+                vm.run(id).unwrap_or_else(|e| panic!("stress {stress} failed: {e:?} (output: {:?})", vm.output()));
+                if stress == 1 {
+                    return vm.output();
+                }
+            }
+            unreachable!()
+        })
+        .expect("thread")
+        .join()
+        .expect("run")
 }
 
 #[test]
 fn proxy_get_set_has_delete_traps_and_forwarding() {
     let out = run(r"
-        var log = [];
+        var log = '';
+        function add(s) { log += (log ? ',' : '') + s; }
         var target = { a: 1, b: 2 };
         var p = makeProxy(target, {
-            get(t, k, r) { log.push('get:' + k + ':' + (r === p)); return k in t ? t[k] * 10 : 99; },
-            set(t, k, v, r) { log.push('set:' + k + '=' + v + ':' + (r === p)); t[k] = v; return true; },
-            has(t, k) { log.push('has:' + k); return k === 'ghost' || (k in t); },
-            deleteProperty(t, k) { log.push('del:' + k); return delete t[k]; },
+            get(t, k, r) { add('get:' + k + ':' + (r === p)); return k in t ? t[k] * 10 : 99; },
+            set(t, k, v, r) { add('set:' + k + '=' + v + ':' + (r === p)); t[k] = v; return true; },
+            has(t, k) { add('has:' + k); return k === 'ghost' || (k in t); },
+            deleteProperty(t, k) { add('del:' + k); return delete t[k]; },
         });
         print(p.a, p.missing, 'ghost' in p, 'nope' in p);
         p.c = 3;
         print(target.c, delete p.b, 'b' in target);
-        print(log.join(','));
+        print(log);
         // Forwarding without traps:
         var fwd = makeProxy(target, {});
         fwd.d = 4;
@@ -140,8 +149,9 @@ fn proxy_call_construct_and_revocation() {
         // Revocation preserves typeof but throws TypeError on every operation:
         revokeProxy(fp);
         print(typeof fp);
-        for (var fn of [() => fp.x, () => (fp.x = 1), () => ('x' in fp), () => delete fp.x, () => fp(), () => new fp(), () => isArr(fp)]) {
-            try { fn(); print('bad'); } catch (e) { print(e.name); }
+        var fns = [() => fp.x, () => (fp.x = 1), () => ('x' in fp), () => delete fp.x, () => fp(), () => new fp(), () => isArr(fp)];
+        for (var i = 0; i < fns.length; i++) {
+            try { fns[i](); print('bad'); } catch (e) { print(e.name); }
         }
     ");
     assert_eq!(out, vec![
@@ -171,9 +181,9 @@ fn proxy_proto_extensible_keys_descriptors_for_in_instanceof_is_array() {
         var t = { a: 1, b: 2 };
         defProp(t, 'h', { value: 3, enumerable: false, configurable: true, writable: true });
         var pf = makeProxy(t, { ownKeys() { return ['b', 'h', 'a']; } });
-        var seen = [];
-        for (var k in pf) seen.push(k);
-        print(seen.join(','));
+        var seen = '';
+        for (var k in pf) seen += (seen ? ',' : '') + k;
+        print(seen);
 
         // instanceof walks getPrototypeOf trap:
         function C() {}
