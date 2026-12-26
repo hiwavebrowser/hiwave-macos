@@ -649,6 +649,13 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.typed_view(array, self.store().class(array).element_size()?)
     }
 
+    /// Element `i` of a typed array as a number, if there is one: nothing of the program runs.
+    pub fn number_at(&self, array: Local, i: u32) -> Option<f64> {
+        let array = self.peek(array);
+        let element = self.vm.load_element(array, self.store().class(array), i)?;
+        element.as_int32().map(f64::from).or_else(|| element.as_f64())
+    }
+
     /// Stores `d` as element `i` of a typed array, if there is one: nothing of the program runs.
     pub fn put_number(&self, array: Local, i: u32, d: f64) {
         let array = self.peek(array);
