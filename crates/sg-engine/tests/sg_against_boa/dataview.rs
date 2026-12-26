@@ -4,7 +4,7 @@ use super::*;
 
 /// The constructor, the prototype and its methods.
 const SHAPE: &[&str] = &[
-    r#"function d(o){Reflect.ownKeys(o).filter(k=>!/BigU?[iI]nt/.test(String(k))).forEach(k=>{var p=Object.getOwnPropertyDescriptor(o,k),f=v=>typeof v==='function'?'f:'+v.name+'/'+v.length+(Object.hasOwn(v,'prototype')?'P':''):typeof v==='string'?v:typeof v;print(String(k),'value' in p?f(p.value):'get '+f(p.get)+' set '+f(p.set),+!!p.writable,+p.enumerable,+p.configurable)})}
+    r#"function d(o){Reflect.ownKeys(o).filter(k=>!String(k).includes('BigInt')&&!String(k).includes('BigUint')).forEach(k=>{var p=Object.getOwnPropertyDescriptor(o,k),f=v=>typeof v==='function'?'f:'+v.name+'/'+v.length+(Object.hasOwn(v,'prototype')?'P':''):typeof v==='string'?v:typeof v;print(String(k),'value' in p?f(p.value):'get '+f(p.get)+' set '+f(p.set),+!!p.writable,+p.enumerable,+p.configurable)})}
 print(typeof DataView,DataView.length,DataView.name);d(DataView);print('--');d(DataView.prototype);print(Object.getPrototypeOf(DataView)===Function.prototype,Object.prototype.toString.call(new DataView(new ArrayBuffer(1))));print('--');print(typeof Atomics,Object.prototype.toString.call(Atomics));d(Atomics);print(ArrayBuffer.isView(new DataView(new ArrayBuffer(1))))"#,
 ];
 
