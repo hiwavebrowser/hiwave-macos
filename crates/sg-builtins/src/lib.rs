@@ -13,6 +13,7 @@ mod array;
 mod bigint;
 mod boolean;
 mod buffer;
+mod console;
 mod date;
 mod disposable;
 mod error;
@@ -87,6 +88,8 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     disposable::install(&cx)?;
     generator::install(&cx)?;
     global::install(&cx)?;
+    // Keeps functions of `Function.prototype` and of the global object.
+    console::install(&cx)?;
     json::install(&cx)?;
     map::install(&cx)?;
     number::install(&cx)?;
@@ -133,9 +136,12 @@ fn absent_write<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let done = if !cx.is_object(receiver) {
         false
     } else if cx.same(receiver, holder) {
-        let ours = matches!(cx.own(holder, key)?, Some((attrs, ..)) if attrs.configurable());
+        let own = cx.own(holder, key)?.map(|(attrs, ..)| attrs);
+        let ours = own.is_some_and(Attrs::configurable);
+        let enumerable = own.is_some_and(Attrs::enumerable);
         if ours {
-            cx.define(holder, key, args.get(0), Attrs::HIDDEN)?;
+            let attrs = if enumerable { Attrs::DATA } else { Attrs::HIDDEN };
+            cx.define(holder, key, args.get(0), attrs)?;
         }
         ours
     } else {

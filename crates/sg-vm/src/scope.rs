@@ -848,6 +848,11 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.around.zone(at, side, read)
     }
 
+    /// Tells the host of a message of `console`.
+    pub fn console(&self, method: &str, text: &[u16]) {
+        self.vm.around.console(method, text);
+    }
+
     // ---- conversions ----
 
     pub fn to_boolean(&self, value: Local) -> bool {

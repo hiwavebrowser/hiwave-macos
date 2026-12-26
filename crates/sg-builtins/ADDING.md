@@ -16,9 +16,8 @@ a program which reads one stops instead of being told the name does not exist.
   that overlap do not compile.
 
 Everything else has no file yet: `Proxy`, `DataView`, the typed arrays' methods and those of 64-bit integers,
-`Atomics`, `Intl`, `Temporal`, `AsyncDisposableStack`, `WebAssembly`, `console`. Their globals are marked as not
-built by `GLOBALS` in `src/lib.rs`. A part among them starts by asking for its file, its `mod` and `install` lines
-and its registers.
+`Atomics`, `Intl`, `Temporal`, `WebAssembly`. Their globals are marked as not built by `GLOBALS` in `src/lib.rs`.
+A part among them starts by asking for its file, its `mod` and `install` lines and its registers.
 
 ## The order of work
 

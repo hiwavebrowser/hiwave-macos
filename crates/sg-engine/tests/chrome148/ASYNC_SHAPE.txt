@@ -1,0 +1,105 @@
+==== sg-case 6cfbc49694eb822d
+length number 0 false false true
+name string AsyncDisposableStack false false true
+prototype object  false false false
+constructor AsyncDisposableStack/0 new true false true
+use use/1 true false true
+disposeAsync disposeAsync/0 true false true
+adopt adopt/2 true false true
+defer defer/1 true false true
+move move/0 true false true
+disposed get get disposed/0 set undefined undefined undefined false true
+Symbol(Symbol.asyncDispose) disposeAsync/0 true false true
+Symbol(Symbol.toStringTag) string AsyncDisposableStack false false true
+true false true true
+true false true
+true [object AsyncDisposableStack] false
+# ok
+==== sg-case 8a7633b4f6bf2e0c
+TypeError: Constructor AsyncDisposableStack requires 'new' | 
+TypeError: Method AsyncDisposableStack.prototype.use called on incompatible receiver undefined | 
+TypeError: Method AsyncDisposableStack.prototype.use called on incompatible receiver 1 | 
+TypeError: Method AsyncDisposableStack.prototype.use called on incompatible receiver #<Object> | 
+TypeError: Method AsyncDisposableStack.prototype.use called on incompatible receiver #<AsyncDisposableStack> | 
+TypeError: Method AsyncDisposableStack.prototype.use called on incompatible receiver #<DisposableStack> | 
+TypeError: Method DisposableStack.prototype.use called on incompatible receiver #<AsyncDisposableStack> | 
+TypeError: Method AsyncDisposableStack.prototype.adopt called on incompatible receiver undefined | 
+TypeError: Method AsyncDisposableStack.prototype.adopt called on incompatible receiver 1 | 
+TypeError: Method AsyncDisposableStack.prototype.adopt called on incompatible receiver #<Object> | 
+TypeError: Method AsyncDisposableStack.prototype.adopt called on incompatible receiver #<AsyncDisposableStack> | 
+TypeError: Method AsyncDisposableStack.prototype.adopt called on incompatible receiver #<DisposableStack> | 
+TypeError: Method DisposableStack.prototype.adopt called on incompatible receiver #<AsyncDisposableStack> | 
+TypeError: Method AsyncDisposableStack.prototype.defer called on incompatible receiver undefined | 
+TypeError: Method AsyncDisposableStack.prototype.defer called on incompatible receiver 1 | 
+TypeError: Method AsyncDisposableStack.prototype.defer called on incompatible receiver #<Object> | 
+TypeError: Method AsyncDisposableStack.prototype.defer called on incompatible receiver #<AsyncDisposableStack> | 
+TypeError: Method AsyncDisposableStack.prototype.defer called on incompatible receiver #<DisposableStack> | 
+TypeError: Method DisposableStack.prototype.defer called on incompatible receiver #<AsyncDisposableStack> | 
+TypeError: Method AsyncDisposableStack.prototype.move called on incompatible receiver undefined | 
+TypeError: Method AsyncDisposableStack.prototype.move called on incompatible receiver 1 | 
+TypeError: Method AsyncDisposableStack.prototype.move called on incompatible receiver #<Object> | 
+TypeError: Method AsyncDisposableStack.prototype.move called on incompatible receiver #<AsyncDisposableStack> | 
+TypeError: Method AsyncDisposableStack.prototype.move called on incompatible receiver #<DisposableStack> | 
+TypeError: Method DisposableStack.prototype.move called on incompatible receiver #<AsyncDisposableStack> | 
+TypeError: Method DisposableStack.prototype.dispose called on incompatible receiver #<AsyncDisposableStack> | 
+TypeError: Method get AsyncDisposableStack.prototype.disposed called on incompatible receiver 1 | 
+TypeError: Method get AsyncDisposableStack.prototype.disposed called on incompatible receiver #<Object> | 
+TypeError: Method get AsyncDisposableStack.prototype.disposed called on incompatible receiver #<DisposableStack> | 
+# ok
+==== sg-case 7dbf9b9fa0d84f27
+TypeError: An object is expected with `using` declarations | 
+TypeError: 1 is not a function | 
+TypeError: 1 is not a function | 
+TypeError: An object is expected with `using` declarations | 
+TypeError: a is not a function | 
+TypeError: a is not a function | 
+TypeError: An object is expected with `using` declarations | 
+TypeError: true is not a function | 
+TypeError: true is not a function | 
+TypeError: An object is expected with `using` declarations | 
+TypeError: Symbol(s) is not a function | 
+TypeError: Symbol(s) is not a function | 
+TypeError: An object is expected with `using` declarations | 
+TypeError: 1 is not a function | 
+TypeError: 1 is not a function | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+TypeError: #<Object> is not a function | 
+TypeError: #<Object> is not a function | 
+ok null | 
+TypeError: null is not a function | 
+TypeError: null is not a function | 
+ok undefined | 
+TypeError: undefined is not a function | 
+TypeError: undefined is not a function | 
+TypeError: Symbol(Symbol.asyncDispose) is not a function | later
+ok true | later now
+ok true | later now
+TypeError: Symbol(Symbol.dispose) is not a function | later now
+ok true | later
+TypeError: Symbol(Symbol.asyncDispose) is not a function | later
+ok v | 
+# ok
+==== sg-case d3c33bc658aef460
+true false true
+ReferenceError: Cannot call AsyncDisposableStack.prototype.use on an already-disposed DisposableStack | 
+ReferenceError: Cannot call AsyncDisposableStack.prototype.adopt on an already-disposed DisposableStack | 
+ReferenceError: Cannot call AsyncDisposableStack.prototype.defer on an already-disposed DisposableStack | 
+ReferenceError: Cannot call AsyncDisposableStack.prototype.move on an already-disposed DisposableStack | 
+true false
+ok own | 
+ok true | 
+# ok
+==== sg-case b2a5e68751814086
+true
+true
+true
+true
+true
+false
+TypeError: Receiver is not an AsyncDisposableStack true
+TypeError: Receiver is not an AsyncDisposableStack true
+TypeError: Receiver is not an AsyncDisposableStack true
+TypeError: Receiver is not an AsyncDisposableStack true
+TypeError: Receiver is not an AsyncDisposableStack true
+undefined 1
+# ok

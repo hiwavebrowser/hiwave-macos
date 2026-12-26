@@ -286,6 +286,10 @@ classes! {
     FinalizationRegistry,
     /// What a call of a generator function makes: five slots, which `generator.rs` describes.
     Generator,
+    /// What `console.createTask` makes.
+    ConsoleTask,
+    /// As `DisposableStack`.
+    AsyncDisposableStack,
     /// The typed arrays: a class for each kind of element. Their slots are in [`crate::typed`].
     Uint8Array,
     Int8Array,
