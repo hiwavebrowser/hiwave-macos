@@ -88,13 +88,39 @@ fn a_function_says_whether_it_has_an_arguments_object_and_which_kind() {
     assert_eq!((again.flags, again.to_string()), (of("sloppy").flags, text));
 }
 
+/// What the first function inside `f` that stops when called says it lacks, looking in the order they were made.
+fn not_built(f: &sg_bytecode::Function) -> Option<&'static str> {
+    f.functions.iter().find_map(|inner| inner.not_built.or_else(|| not_built(inner)))
+}
+
+#[test]
+fn a_function_with_something_not_built_is_made_and_stops_when_called() {
+    for (source, what, name, length) in [
+        ("var o = { m(a, b) { return super.x; } };", "super", "m", 2),
+        ("class A { m() { super.x += 1; } }", "super", "m", 0),
+        ("function f(a) { function* g() {} }", "generator", "f", 1),
+        ("var h = function (a, b, c) { with (a) {} };", "with", "h", 3),
+        ("var k = (a = 1, b) => { async function z() {} };", "async function", "k", 0),
+    ] {
+        let main = compile(source, 1 << 20).expect(source);
+        assert_eq!((main.not_built, not_built(&main)), (None, Some(what)), "{source}");
+        let f = main.functions.iter().find(|f| f.not_built.is_some()).or_else(|| main.functions[0].functions.iter().find(|f| f.not_built.is_some())).expect(source);
+        assert_eq!((f.name.as_str(), f.length, f.code.len()), (name, length, 2), "{source}");
+        sg_bytecode::verify(f).expect(source);
+    }
+    // The program's own code is not a function a program can leave uncalled.
+    let error = |source: &str| compile(source, 1 << 20).unwrap_err();
+    assert_eq!(error("function* g() {}"), CompileError::Unsupported("generator"));
+    assert_eq!(error("with (a) {}"), CompileError::Unsupported("with"));
+    // Nor is what a class runs when it is made.
+    assert_eq!(error("class A { *g() {} }"), CompileError::Unsupported("generator"));
+}
+
 #[test]
 fn errors_say_which_kind_they_are() {
     let error = |source: &str| compile(source, 1 << 20).unwrap_err();
     assert!(matches!(error("var = 1"), CompileError::Syntax(_)));
     assert!(matches!(error("let a; let a;"), CompileError::Syntax(_)));
-    assert_eq!(error("var o = { m() { return super.x; } };"), CompileError::Unsupported("super"));
-    assert_eq!(error("class A { m() { super.x += 1; } }"), CompileError::Unsupported("super"));
     assert_eq!(error("class A { *g() {} }"), CompileError::Unsupported("generator"));
     // A private name is made once for each time the class is.
     let private = compile("class A { #a = 1; #b() {} }", 1 << 20).expect("compiles").to_string();
@@ -117,4 +143,15 @@ fn errors_say_which_kind_they_are() {
     let spread = compile("f(...a); new F(...a); [...a]; ({ ...a });", 1 << 20).expect("compiles").to_string();
     let count = |op: &str| spread.matches(op).count();
     assert_eq!((count("CallList"), count("ConstructList"), count("Spread"), count("CopyProps")), (1, 1, 3, 1), "{spread}");
+}
+
+/// Each place in the source has its own strings, also where the text is the same.
+#[test]
+fn a_tagged_template_is_a_call_with_its_strings() {
+    let f = main("t`a${1}\\n${2}\\x`; t`a`; t`a`;");
+    let text = f.to_string();
+    assert_eq!((text.matches("LoadTemplate").count(), text.matches(": Call ").count()), (3, 3), "{text}");
+    assert_eq!(f.templates.iter().map(|t| t.len()).collect::<Vec<_>>(), [3, 1, 1]);
+    assert!(f.templates[0][2].cooked.is_none() && f.templates[0][1].cooked != Some(f.templates[0][1].raw), "{text}");
+    assert_eq!(f.templates[1], f.templates[2]);
 }

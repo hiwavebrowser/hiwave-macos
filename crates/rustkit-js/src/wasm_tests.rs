@@ -481,3 +481,30 @@ fn an_exported_function_has_chromes_shape() {
         "false|true|0|1|[\"length\",\"name\"]|TypeError|5|6|7|0"
     );
 }
+
+/// The fixture is a JS function of the same three modules in Chrome 148.0.7778.216
+/// and here. Keep the recording intact as individual differences are resolved.
+#[test]
+fn portable_memory_cases() {
+    let fixture = include_str!("../tests/fixtures/wasm_memory.js");
+    let program = format!("{fixture}({MEMMOD}, {OWNMEM}, {IMP})");
+    let mut disabled = JsRuntime::new().expect("runtime");
+    assert_eq!(eval(&mut disabled, &program), "disabled");
+
+    let chrome: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/wasm_memory_cft148.json")).unwrap();
+    let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &program)).unwrap();
+    let mut expected = chrome.clone();
+    // Fixed-size memories. Remove each override when its case matches Chrome.
+    for (key, baseline) in [
+        ("exported", serde_json::json!("TypeError")),
+        ("zero", serde_json::json!([1, true, 65536])),
+        ("callback", serde_json::json!(["RangeError", 65536, 65536, 42])),
+        ("empty", serde_json::json!(["RangeError", 0])),
+        ("instruction", serde_json::json!([-1, 65536, 65536])),
+    ] {
+        assert_ne!(chrome[key], baseline, "remove redundant override for {key}");
+        expected[key] = baseline;
+    }
+    assert_eq!(actual, expected, "Chrome 148: {chrome}");
+}

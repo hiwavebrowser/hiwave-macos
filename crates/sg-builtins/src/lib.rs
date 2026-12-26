@@ -18,6 +18,7 @@ mod disposable;
 mod error;
 mod fdlibm;
 mod function;
+mod generator;
 mod iterator;
 mod glibc;
 mod global;
@@ -34,60 +35,13 @@ mod set;
 mod sort;
 mod string;
 mod symbol;
+mod weak;
 
-pub use promise::{announce, end_of_turn, late_handlers};
-use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
+pub use promise::{announce, end_of_turn, late_handlers, queue_call, queue_microtask};
+use sg_vm::{intrinsic, kept, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
 /// What a native function returns.
 type Out<'s> = Result<Local<'s>, Halt>;
-
-/// The realm's registers this library keeps objects in.
-mod kept {
-    use sg_vm::intrinsic::LIBRARY;
-    pub const OBJECT: usize = LIBRARY;
-    pub const FUNCTION: usize = LIBRARY + 1;
-    pub const ARRAY: usize = LIBRARY + 2;
-    /// `Error`, then the others in `ErrorKind::ALL`'s order.
-    pub const ERROR: usize = LIBRARY + 3;
-    /// `Object.prototype.toString` as the realm made it, whatever the property holds later.
-    pub const OBJECT_TO_STRING: usize = LIBRARY + 10;
-    /// The arrays `join` is at work on, outermost first.
-    pub const JOINING: usize = LIBRARY + 11;
-    /// `Symbol.for`'s registry: an object with a symbol by each key, and one with the key by each symbol.
-    pub const SYMBOL_BY_KEY: usize = LIBRARY + 12;
-    pub const KEY_BY_SYMBOL: usize = LIBRARY + 13;
-    pub const SUPPRESSED_ERROR_PROTO: usize = LIBRARY + 14;
-    pub const DISPOSABLE_STACK_PROTO: usize = LIBRARY + 15;
-    /// Two registers for each part of the library that is not built yet, to use as its file sees fit: this one and
-    /// the next. The last of them is `LIBRARY + 35`, and the realm has registers up to `intrinsic::FIRST_JOB`. A part that uses
-    /// its registers takes the `allow` off its line.
-    pub const DATE: usize = LIBRARY + 16;
-    #[allow(dead_code)]
-    pub const GLOBAL: usize = LIBRARY + 18;
-    /// `JSON` needed none of its two, and `LIBRARY + 21` is free.
-    pub const ASYNC_DISPOSABLE_STACK_PROTO: usize = LIBRARY + 20;
-    pub const MAP: usize = LIBRARY + 22;
-    #[allow(dead_code)]
-    pub const NUMBER: usize = LIBRARY + 24;
-    /// `Promise.prototype` and `Promise`.
-    pub const PROMISE: usize = LIBRARY + 26;
-    /// The prototypes of what an iterator's lazy methods and `Iterator.from` make.
-    pub const ITERATOR_HELPER_PROTO: usize = LIBRARY + 28;
-    pub const WRAPPED_ITERATOR_PROTO: usize = LIBRARY + 29;
-    #[allow(dead_code)]
-    pub const REGEXP: usize = LIBRARY + 30;
-    pub const SET: usize = LIBRARY + 32;
-    pub const STRING: usize = LIBRARY + 34;
-    /// `%IteratorPrototype%` and `%ArrayIteratorPrototype%`.
-    pub const ITERATOR_PROTO: usize = LIBRARY + 36;
-    pub const ARRAY_ITERATOR_PROTO: usize = LIBRARY + 37;
-    /// `Error.prototype.toString` as the realm made it, whatever the property holds later.
-    pub const ERROR_TO_STRING: usize = LIBRARY + 38;
-    pub const AGGREGATE_ERROR_PROTO: usize = LIBRARY + 39;
-    pub const BUFFER: usize = LIBRARY + 40;
-    /// The lists of rejected promises, see `promise/rejected.rs`.
-    pub const REJECTED: usize = LIBRARY + 45;
-}
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
 /// yet: reading one stops the program as unsupported, since a program that asks whether `Map` exists must not be
@@ -129,6 +83,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     buffer::install(&cx)?;
     date::install(&cx)?;
     disposable::install(&cx)?;
+    generator::install(&cx)?;
     global::install(&cx)?;
     json::install(&cx)?;
     map::install(&cx)?;
@@ -138,6 +93,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     regexp::install(&cx)?;
     set::install(&cx)?;
     string::install(&cx)?;
+    weak::install(&cx)?;
     // The realm made `print` before any of these; a shell adds it after them.
     cx.move_last(global, names::PRINT)
 }
@@ -243,6 +199,10 @@ fn link<S: Store>(cx: &Scope<'_, S>, proto: Local, constructor: Local) -> Result
 
 /// `LengthOfArrayLike`.
 fn length_of<S: Store>(cx: &Scope<'_, S>, object: Local) -> Result<u64, Halt> {
+    if cx.store().class(cx.peek(object)) == sg_vm::Class::Array {
+        // Its own property, always a number, and nothing can take its place.
+        return Ok(cx.store().length(cx.peek(object)).into());
+    }
     let scope = cx.child();
     let length = scope.get(object, names::LENGTH)?;
     scope.to_length(length)
