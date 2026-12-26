@@ -34,6 +34,7 @@ mod set;
 mod sort;
 mod string;
 mod symbol;
+mod weak;
 
 pub use promise::{announce, end_of_turn, late_handlers, queue_call, queue_microtask};
 use sg_vm::{intrinsic, kept, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
@@ -90,6 +91,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     regexp::install(&cx)?;
     set::install(&cx)?;
     string::install(&cx)?;
+    weak::install(&cx)?;
     // The realm made `print` before any of these; a shell adds it after them.
     cx.move_last(global, names::PRINT)
 }
