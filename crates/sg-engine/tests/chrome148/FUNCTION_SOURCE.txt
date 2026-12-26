@@ -1,4 +1,4 @@
-==== sg-case fcfb7eeee1459d2e
+==== sg-case bef61ee5a82a86e8
 "function outer /* keep */(x) {\n    return function nested( y ) { /* body */ return x + y; };\n}"
 "function nested( y ) { /* body */ return x + y; }"
 "( x /* a */ ) => (x + 1)"
@@ -18,4 +18,5 @@
 "x=>x"
 "function () { [native code] }"
 "function Array() { [native code] }"
+true
 # ok

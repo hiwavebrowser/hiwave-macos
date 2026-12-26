@@ -25,3 +25,4 @@ let values = [outer, outer(1), arrow, object['m'+marker], get.get, get.set, obje
               function () { return '🌊'; }, class { value(){} }, x=>x, outer.bind(null), Array];
 Object.defineProperty(outer, 'name', {value:'renamed'});
 for (let f of values) print(JSON.stringify(Function.prototype.toString.call(f)));
+print((function() { return 1; }).toString().length > 0);
