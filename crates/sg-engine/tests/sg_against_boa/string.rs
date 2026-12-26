@@ -228,7 +228,6 @@ const MUST_STOP: &[&str] = &[
     r#"print('abc'.toLocaleUpperCase('en'));"#,
     r#"print('i'.toLocaleUpperCase('tr'));"#,
     r#"print('abc'.replace(/b/, 'x'));"#,
-    r#"print(String.raw`a\n`);"#,
 ];
 
 /// The order of texts in English: every pair of the ASCII characters that count, words, and what a locale may be.

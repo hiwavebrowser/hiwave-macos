@@ -324,8 +324,13 @@ impl<S: Store> Vm<S> {
 
     /// `[[Set]]` on an object: `false` when the assignment cannot be made.
     pub(crate) fn set(&self, object: &Cell<S::V>, key: Key, value: &Cell<S::V>, receiver: &Cell<S::V>) -> R<bool> {
+        let own = object.get().bits() == receiver.get().bits();
+        if let (true, Key::Index(index)) = (own, key) {
+            if self.put_element(receiver, index, value)? {
+                return Ok(true);
+            }
+        }
         let mut o = object.get();
-        let own = o.bits() == receiver.get().bits();
         let mut first = true;
         loop {
             if self.is_string_index(o, key) {

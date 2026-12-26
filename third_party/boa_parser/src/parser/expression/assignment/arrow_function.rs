@@ -150,6 +150,7 @@ where
         name_in_lexically_declared_names(
             &bound_names(&params),
             &lexically_declared_names(&body),
+            body.strict(),
             params_start_position,
             interner,
         )?;
