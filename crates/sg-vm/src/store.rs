@@ -276,6 +276,8 @@ classes! {
     ArrayBuffer,
     /// Three slots, which `promise/state.rs` in sg-builtins describes.
     Promise,
+    /// Slot 0 is what it will dispose of, as `disposable.rs` in sg-builtins describes, `undefined` once it is disposed.
+    DisposableStack,
 }
 
 impl Class {

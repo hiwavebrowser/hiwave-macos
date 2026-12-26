@@ -15,6 +15,7 @@ mod builtins;
 mod classes;
 mod date;
 mod destructuring;
+mod disposable;
 mod early;
 mod errors;
 mod escapes;

@@ -14,6 +14,7 @@ mod bigint;
 mod boolean;
 mod buffer;
 mod date;
+mod disposable;
 mod error;
 mod fdlibm;
 mod function;
@@ -79,6 +80,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     bigint::install(&cx)?;
     buffer::install(&cx)?;
     date::install(&cx)?;
+    disposable::install(&cx)?;
     global::install(&cx)?;
     json::install(&cx)?;
     map::install(&cx)?;

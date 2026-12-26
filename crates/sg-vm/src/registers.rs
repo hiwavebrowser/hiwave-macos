@@ -67,6 +67,8 @@ pub mod kept {
         /// `Symbol.for`'s registry: an object with a symbol by each key, and one with the key by each symbol.
         SYMBOL_BY_KEY: 34, 1;
         KEY_BY_SYMBOL: 35, 1;
+        SUPPRESSED_ERROR_PROTO: 36, 1;
+        DISPOSABLE_STACK_PROTO: 37, 1;
         /// Two registers for each part of the library, to use as its file sees fit: this one and the next. Not every
         /// part is built yet.
         DATE: 38, 2;
