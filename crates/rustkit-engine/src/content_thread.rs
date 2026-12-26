@@ -3144,10 +3144,11 @@ mod tests {
         let answer = loop {
             events.extend(page.poll());
             if let Ok(answer) = read.try_recv() {
+                events.extend(page.poll());
                 break answer;
             }
             assert!(Instant::now() < deadline, "the load did not answer");
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::yield_now();
         };
         assert!(answer.is_ok(), "{answer:?}");
         assert!(
