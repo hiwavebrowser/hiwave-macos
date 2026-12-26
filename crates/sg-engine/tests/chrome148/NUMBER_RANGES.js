@@ -16,7 +16,7 @@ for(let o of [{},{signDisplay:'always'},{signDisplay:'never'},{maximumFractionDi
 }
 let f = new C('en-US');
 for(let method of ['formatRange','formatRangeToParts']) {
-    function check(fn){try{print(JSON.stringify(fn()))}catch(e){print(e.name,e.message)}}
+    const check = (fn)=>{try{print(JSON.stringify(fn()))}catch(e){print(e.name,e.message)}}
     for(let args of [[],[1],[undefined,1],[NaN,1],[1,'bad'],[Symbol(),1],[1n,3n],['9007199254740993',9007199254740995n],[null,false]]) check(()=>f[method](...args));
     check(()=>f[method].call({},1,2));
     let events=[], x={valueOf(){events.push('x');return 1}}, y={valueOf(){events.push('y');return 2}};
