@@ -109,7 +109,6 @@ const MUST_STOP: &[&str] = &[
     "print(new Intl.Locale('en', {hourCycle: 'h12'}).hourCycle);",
     "print(typeof Intl.Locale.prototype.getWeekInfo);",
     "print(typeof Intl.NumberFormat.prototype.formatRange);",
-    "new Intl.NumberFormat('en', {style: 'currency', currency: 'USD', currencyDisplay: 'name'});",
     "new Intl.NumberFormat('en', {style: 'unit', unit: 'mile-per-hour'});",
     "print(typeof Intl.PluralRules.prototype.selectRange);",
     "new Intl.PluralRules('de');",
@@ -198,4 +197,16 @@ fn without_a_locale_the_hosts_is_used() {
 #[test]
 fn what_is_not_built_stops_the_program() {
     must_stop(MUST_STOP);
+}
+
+/// Boa throws on this option, so test SG's reason for stopping directly.
+#[test]
+fn currency_names_stop_as_unsupported() {
+    on_script_thread(|| {
+        let source = "new Intl.NumberFormat('en', {style: 'currency', currency: 'USD', currencyDisplay: 'name'});";
+        for stress in [0, 1] {
+            let reason = SgEngine::with_stress(stress).try_run(source).err();
+            assert_eq!(reason.as_deref(), Some("the names of currencies"));
+        }
+    });
 }
