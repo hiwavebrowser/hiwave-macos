@@ -1,6 +1,9 @@
 //! A dead key with no text field to compose in (Option+e on a US layout): the page hears a key named "Dead", as in
 //! Chrome. AppKit gives such a key no text; so it does keys that are not dead (keypad Enter's neighbours, volume keys
 //! sent as keys, a combination the layout leaves empty), and those stay out of the page.
+//!
+//! objc 0.2's `msg_send!` tests `feature = "cargo-clippy"`, which this toolchain does not declare.
+#![allow(unexpected_cfgs)]
 
 /// The `KeyboardEvent.code` of the keys that write, by macOS keyCode (`kVK_ANSI_*`, `kVK_ISO_Section`).
 const WRITING_KEYS: [(u16, &str); 48] = [

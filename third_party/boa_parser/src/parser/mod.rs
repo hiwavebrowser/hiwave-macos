@@ -645,7 +645,7 @@ fn refused_in_strict(name: Sym) -> bool {
 ///
 /// HIWAVE PATCH (early-errors): upstream checks scripts, modules and blocks only.
 fn check_declared_twice(
-    body: &boa_ast::function::FunctionBody,
+    body: &FunctionBody,
     position: Position,
 ) -> ParseResult<()> {
     let names = lexically_declared_names(body);

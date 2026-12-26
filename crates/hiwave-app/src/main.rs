@@ -7,6 +7,9 @@
 //! - HiWave WebView: Full window (browser UI frame + sidebar)
 //! - Content WebView: Right pane (excludes sidebar, below top bar)
 //! - Shelf WebView: Bottom (collapsible, aligned to content pane)
+//!
+//! objc 0.2's `msg_send!` tests `feature = "cargo-clippy"`, which this toolchain does not declare.
+#![allow(unexpected_cfgs)]
 
 mod import;
 mod platform;
