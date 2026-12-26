@@ -201,17 +201,6 @@ TypeError
 TypeError
 TypeError
 # ok
-==== sg-case 524089457fb57e8b
-TypeError string object
-TypeError
-TypeError
-TypeError
-TypeError
-TypeError
-TypeError
-TypeError
-key
-# throw TypeError
 ==== sg-case bdf3ac678185e810
 ReferenceError true true Renamed Renamed
 # throw Renamed

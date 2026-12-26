@@ -44,15 +44,22 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
             each.keep(kept::ERROR_TO_STRING, each.get(proto, names::TO_STRING)?);
         } else {
             // The other constructors inherit from `Error` itself.
-            each.set_proto(f, each.at(kept::ERROR));
+            each.set_proto(f, each.at(kept::ERROR))?;
         }
     }
     let proto = cx.object_with(cx.at(intrinsic::ERROR_PROTO), Class::Ordinary, 0)?;
     cx.keep(kept::AGGREGATE_ERROR_PROTO, proto);
     let f = constructor(&cx, "AggregateError", 2, aggregate::<S>, proto, &[])?;
-    cx.set_proto(f, cx.at(kept::ERROR));
+    cx.set_proto(f, cx.at(kept::ERROR))?;
     link(&cx, proto, f)?;
     cx.define(proto, names::NAME, cx.string("AggregateError")?, Attrs::HIDDEN)?;
+    cx.define(proto, names::MESSAGE, cx.key_value(names::EMPTY)?, Attrs::HIDDEN)?;
+    let proto = cx.object_with(cx.at(intrinsic::ERROR_PROTO), Class::Ordinary, 0)?;
+    cx.keep(kept::SUPPRESSED_ERROR_PROTO, proto);
+    let f = constructor(&cx, "SuppressedError", 3, suppressed::<S>, proto, &[])?;
+    cx.set_proto(f, cx.at(kept::ERROR))?;
+    link(&cx, proto, f)?;
+    cx.define(proto, names::NAME, cx.string("SuppressedError")?, Attrs::HIDDEN)?;
     cx.define(proto, names::MESSAGE, cx.key_value(names::EMPTY)?, Attrs::HIDDEN)?;
     cx.keep(intrinsic::STACK_GETTER, cx.function("", 0, stack::<S>)?);
     cx.keep(intrinsic::STACK_SETTER, cx.function("", 1, set_stack::<S>)?);
@@ -110,6 +117,41 @@ fn aggregate<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Ok(error)
 }
 
+/// `SuppressedError(error, suppressed, message)`. It takes no options, so it has no `cause`.
+fn suppressed<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let made = make(cx, &args, kept::SUPPRESSED_ERROR_PROTO, args.get(2), cx.undefined())?;
+    hide(cx, made, args.get(0), args.get(1))?;
+    Ok(made)
+}
+
+/// Gives a `SuppressedError` the error it was made for and the one that hides.
+fn hide<S: Store>(cx: &Scope<'_, S>, made: Local, error: Local, hidden: Local) -> Result<(), Halt> {
+    cx.define(made, cx.key("error")?, error, Attrs::HIDDEN)?;
+    cx.define(made, cx.key("suppressed")?, hidden, Attrs::HIDDEN)
+}
+
+/// The `SuppressedError` for `error`, thrown while something was disposed of because of `hidden` or after it.
+pub(crate) fn suppress<'s, S: Store>(cx: &'s Scope<'_, S>, error: Local, hidden: Local) -> Out<'s> {
+    let made = cx.error_object(cx.at(kept::SUPPRESSED_ERROR_PROTO))?;
+    let text = cx.string("An error was suppressed during disposal")?;
+    cx.define(made, names::MESSAGE, text, Attrs::HIDDEN)?;
+    cx.set_slot(made, MESSAGE, text);
+    capture(cx, made)?;
+    hide(cx, made, error, hidden)?;
+    Ok(made)
+}
+
+/// The `AggregateError` a built-in throws, with the array of `errors`.
+pub(crate) fn aggregate_of<'s, S: Store>(cx: &'s Scope<'_, S>, message: &str, errors: Local) -> Out<'s> {
+    let error = cx.error_object(cx.at(kept::AGGREGATE_ERROR_PROTO))?;
+    let text = cx.string(message)?;
+    cx.define(error, names::MESSAGE, text, Attrs::HIDDEN)?;
+    cx.define(error, cx.key("errors")?, errors, Attrs::HIDDEN)?;
+    cx.set_slot(error, MESSAGE, text);
+    capture(cx, error)?;
+    Ok(error)
+}
+
 /// The property as text, or `missing` when it is `undefined`.
 fn text_of<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, missing: &str) -> Result<Vec<u16>, Halt> {
     let scope = cx.child();
@@ -159,7 +201,7 @@ fn capture_stack_trace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Ou
     if !cx.is_object(object) {
         return Err(cx.type_error("invalid_argument"));
     }
-    if !cx.is_extensible(object) {
+    if !cx.is_extensible(object)? {
         return Err(cx.type_error("Cannot define property stack, object is not extensible"));
     }
     let (getter, setter) = (cx.at(intrinsic::STACK_GETTER), cx.at(intrinsic::STACK_SETTER));

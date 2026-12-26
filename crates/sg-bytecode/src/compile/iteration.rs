@@ -376,14 +376,25 @@ impl<'a> Body<'a, '_> {
         Ok(())
     }
 
-    /// The iterator is closed when the pattern is done with it before it has finished: at the end, or when a
-    /// default, a nested pattern or an assignment throws. What the iterator itself throws finishes it.
+    /// The iterator is closed when the pattern is done with it before it has finished: at the end, when a
+    /// default, a nested pattern or an assignment throws, or when a generator returns out of a `yield` inside it.
+    /// What the iterator itself throws finishes it.
     pub(super) fn array_pattern(&mut self, a: &ArrayPattern, value: u8, how: Bind) -> R {
         use ArrayPatternElement as E;
         let (iterator, next, done, thrown) = (self.temp()?, self.temp()?, self.temp()?, self.temp()?);
         self.asm.emit(Op::GetIterator { d: iterator, n: next, a: value });
         self.asm.emit(Op::LoadImm { d: done, v: Imm::False });
-        let (start, stop, handler, rethrow, end) = (self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label());
+        let (start, stop, handler, run, rethrow, end) = (self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label());
+        let why = if self.generator.is_some() {
+            let why = self.temp()?;
+            self.targets.push(Target {
+                labels: Vec::new(), plain: false, on_break: run, on_continue: None,
+                finally: Some(Finally { why, value: thrown, start: run, exits: Vec::new() }),
+            });
+            Some(why)
+        } else {
+            None
+        };
         self.asm.bind(start);
         for element in a.bindings() {
             let top = self.top;
@@ -426,7 +437,50 @@ impl<'a> Body<'a, '_> {
         self.asm.bind(stop);
         self.asm.jump(Op::JumpTrue { a: done, to: 0 }, end);
         self.asm.emit(Op::IteratorClose { i: iterator, quiet: 0 });
-        if !a.bindings().is_empty() {
+        if let Some(why) = why {
+            let exits = self.targets.pop().and_then(|t| t.finally).map(|f| f.exits).unwrap_or_default();
+            if !a.bindings().is_empty() || !exits.is_empty() {
+                self.asm.jump(Op::Jump { to: 0 }, end);
+                self.asm.bind(handler);
+                self.asm.handler(start, stop, handler, thrown);
+                self.asm.emit(Op::LoadInt { d: why, i: 1 });
+                self.asm.bind(run);
+                let n = self.temp()?;
+                for (i, exit) in std::iter::once(None).chain(exits.into_iter().map(Some)).enumerate() {
+                    let other = self.asm.label();
+                    let next_step = self.asm.label();
+                    self.asm.emit(Op::LoadInt { d: n, i: i as i32 + 1 });
+                    self.compare_branch(RelationalOp::StrictEqual, why, n, other, false)?;
+                    match exit {
+                        None => {
+                            self.asm.jump(Op::JumpTrue { a: done, to: 0 }, next_step);
+                            self.asm.emit(Op::IteratorClose { i: iterator, quiet: 1 });
+                            self.asm.bind(next_step);
+                            self.asm.emit(Op::Throw { a: thrown });
+                        }
+                        Some(Exit::Return) => {
+                            self.asm.jump(Op::JumpTrue { a: done, to: 0 }, next_step);
+                            self.asm.emit(Op::IteratorClose { i: iterator, quiet: 0 });
+                            self.asm.bind(next_step);
+                            match self.targets.iter().rev().find_map(|t| t.finally.as_ref()).map(|f| f.value) {
+                                Some(outer) => {
+                                    self.asm.emit(Op::Move { d: outer, a: thrown });
+                                    self.exit(Exit::Return);
+                                }
+                                None => self.return_(Some(thrown))?,
+                            }
+                        }
+                        Some(to @ Exit::To(..)) => {
+                            self.asm.jump(Op::JumpTrue { a: done, to: 0 }, next_step);
+                            self.asm.emit(Op::IteratorClose { i: iterator, quiet: 0 });
+                            self.asm.bind(next_step);
+                            self.exit(to);
+                        }
+                    }
+                    self.asm.bind(other);
+                }
+            }
+        } else if !a.bindings().is_empty() {
             self.asm.jump(Op::Jump { to: 0 }, end);
             self.asm.bind(handler);
             self.asm.handler(start, stop, handler, thrown);
