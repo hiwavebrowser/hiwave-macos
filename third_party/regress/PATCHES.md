@@ -78,7 +78,7 @@ three a text is. Boa still hands over two-byte units.
 
 ## Patches: what a pattern means, as Chrome 148 answers
 
-All of these are pinned by `crates/rustkit-js/tests/regex_chrome148.rs`: expressions and Chrome's recorded answers in
+All of these are pinned by `crates/rustkit-js/tests/regex_chrome148.rs` (and `crates/rustkit-js/tests/digits_without_sign.rs`): expressions and Chrome's recorded answers in
 `regex_chrome148.txt`. The rules are ECMA-262's.
 
 - **`regex-case`** (`src/unicode.rs`): without `u`, a character whose upper case is several characters, or is ASCII when
@@ -91,19 +91,17 @@ All of these are pinned by `crates/rustkit-js/tests/regex_chrome148.rs`: express
   Two things are Chrome's and not the specification's, both with `i`: a `\q{}` string of one character is folded and
   matches only that (`[\q{S}]` matches `s` alone), and `\p{ASCII}` has no other cases (U+212A is not in it).
 - **`regex-unicode-sets`** (`src/parse.rs`): `v` has everything `u` has.
-- **`regex-escapes`** (`src/parse.rs`): `\u{...}` is an escape only with `u` or `v`, `\u` takes four digits and no sign,
-  a `\u` after an escaped lead surrogate need not be its trail, and without either flag two escapes of a pair are two
-  characters (also `crates/rustkit-js/tests/digits_without_sign.rs`). Look-ahead is a clone of the input, so
+- **`regex-escapes`** (`src/parse.rs`, superseding `digits-without-sign` and `code-units`): `\u{...}` is an escape only with `u` or `v`, `\u` takes four digits and no sign,
+  and a `\u` after an escaped lead surrogate need not be its trail. Look-ahead is a clone of the input, so
   `boa_parser` passes an iterator that clones cheaply.
-- **`regex-names`** (`src/parse.rs`): a group name may hold characters beyond U+FFFF without `u`.
+- **`regex-names`** (`src/parse.rs`, `src/emit.rs`): a group name may hold characters beyond U+FFFF without `u`, and
+  the names stand by the groups' numbers; upstream listed them as they are emitted, which in a lookbehind is last to
+  first.
+- **`regex-back-references`** (`src/parse.rs`): a reference inside its own group matches the empty string, also after the
+  match went back into the group.
 - **`regex-duplicate-names`** (`Node::BackRefAny`, `Insn::BackRefAny`): `\k<name>` with several groups of that name
-  refers to the one that took part; upstream tried each, and one that took no part always matches.
-- **`regex-surrogates`** (`src/indexing.rs`): with `u`, a back reference does not end inside a surrogate pair.
+  refers to the one that took part; upstream tried each, and one that took no part always matches. Two groups may share
+  a name only in different alternatives of one parenthesis; upstream compared the nesting depth alone.
+- **`regex-nested-loops`** (`src/classicalbacktrack.rs`): entering a nested loop preserves the enclosing turn's loop state for backtracking.
+- **`regex-surrogates`** (`src/indexing.rs`, `src/classicalbacktrack.rs`): with `u`, a back reference does not end inside a surrogate pair, and matching does not start inside one.
 - **`regex-syntax`** (`src/parse.rs`): `\b` and `\B` take no quantifier, and `{n,m}` counts to 2^31 - 1.
-
-## Patch: questions a syntax check asks (`regex-questions`)
-
-**What.** `src/unicode.rs`: `property_kind` says whether a Unicode property is there and whether it is one of strings, and
-`is_name_character` whether a group's name may have a character. The tables stay here, so there is one copy of them.
-
-**Tests.** `crates/sg-regexp/tests/chrome148.rs`.

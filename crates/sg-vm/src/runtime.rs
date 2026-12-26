@@ -22,7 +22,7 @@ pub(crate) struct Descriptor<'a, V> {
 }
 
 impl<V> Descriptor<'_, V> {
-    fn is_accessor(&self) -> bool {
+    pub(crate) fn is_accessor(&self) -> bool {
         self.getter.is_some() || self.setter.is_some()
     }
 
@@ -37,21 +37,27 @@ impl<S: Store> Vm<S> {
     }
 
     /// Takes the pending exception and says what it calls itself: its `name`, when it is an object that is not a
-    /// function and the name is a string.
-    pub fn thrown_name(&self) -> Option<String> {
+    /// function and the name is a string. Reading the name runs the program's code: what that throws leaves the
+    /// exception without a name, and a stop there is the program's stop.
+    pub fn name_of_thrown(&self) -> Result<Option<String>, Halt> {
         let cx = Scope::open(self);
-        let thrown = cx.root(self.store.take_pending()).ok()?;
+        let thrown = cx.root(self.store.take_pending())?;
         if !cx.is_object(thrown) || cx.is_callable(thrown) {
-            return None;
+            return Ok(None);
         }
         match cx.get(thrown, names::NAME) {
-            Ok(name) if cx.is_string(name) => Some(String::from_utf16_lossy(&cx.units(name))),
-            Ok(_) => None,
-            Err(_) => {
+            Ok(name) => Ok(cx.is_string(name).then(|| String::from_utf16_lossy(&cx.units(name)))),
+            Err(Halt::Throw) => {
                 self.store.take_pending();
-                None
+                Ok(None)
             }
+            Err(stop) => Err(stop),
         }
+    }
+
+    /// As [`Vm::name_of_thrown`] for a caller that has nothing to do with a stop.
+    pub fn thrown_name(&self) -> Option<String> {
+        self.name_of_thrown().ok().flatten()
     }
 
     // ---- calls ----
@@ -82,7 +88,8 @@ impl<S: Store> Vm<S> {
         self.store.with_string(self.store.slot(object, 0), |s| s.get(i as usize).copied())
     }
 
-    /// `[[GetOwnProperty]]` without what must be made: a string wrapper's characters are the caller's to add.
+    /// `[[GetOwnProperty]]` without what must be made: a string wrapper's characters are the caller's to add, and so are
+    /// a typed array's elements.
     fn own_stored(&self, object: S::V, key: Key) -> Option<Own<S::V>> {
         if self.store.class(object) == Class::String && key == names::LENGTH {
             let length = self.store.with_string(self.store.slot(object, 0), <[u16]>::len);
@@ -131,6 +138,9 @@ impl<S: Store> Vm<S> {
                 return Ok(Some(Own { attrs: Attrs::ENUMERABLE, value, setter: S::V::undefined() }));
             }
         }
+        if self.is_element_key(self.store.class(o), key) {
+            return Ok(self.element_at(o, key).map(|value| Own { attrs: Attrs::DATA, value, setter: S::V::undefined() }));
+        }
         Ok(self.own_stored(o, key))
     }
 
@@ -147,6 +157,8 @@ impl<S: Store> Vm<S> {
             keys.extend(&stored[..indices]);
             keys.push(names::LENGTH);
             keys.extend(&stored[indices..]);
+        } else if let Some(size) = self.store.class(o).element_size() {
+            self.typed_keys(o, size, &mut keys)?;
         } else {
             self.store.own_keys(o, &mut keys);
         }
@@ -159,10 +171,14 @@ impl<S: Store> Vm<S> {
     pub(crate) fn get_from(&self, object: S::V, key: Key, receiver: &Cell<S::V>) -> R<S::V> {
         let mut o = object;
         loop {
-            if self.store.class(o) == Class::String {
+            let class = self.store.class(o);
+            if class == Class::String {
                 if let Some(unit) = self.string_unit(o, key) {
                     return self.store.new_string(&[unit]).map_err(OutOfMemory::halt);
                 }
+            }
+            if self.is_element_key(class, key) {
+                return Ok(self.element_at(o, key).unwrap_or(S::V::undefined()));
             }
             match self.own_stored(o, key) {
                 Some(p) if !p.attrs.accessor() => return Ok(p.value),
@@ -310,6 +326,9 @@ impl<S: Store> Vm<S> {
     pub(crate) fn has(&self, object: S::V, key: Key) -> R<bool> {
         let mut o = object;
         loop {
+            if self.is_element_key(self.store.class(o), key) {
+                return Ok(self.element_at(o, key).is_some());
+            }
             if self.is_string_index(o, key) || self.own_stored(o, key).is_some() {
                 return Ok(true);
             }
@@ -324,12 +343,23 @@ impl<S: Store> Vm<S> {
 
     /// `[[Set]]` on an object: `false` when the assignment cannot be made.
     pub(crate) fn set(&self, object: &Cell<S::V>, key: Key, value: &Cell<S::V>, receiver: &Cell<S::V>) -> R<bool> {
+        let own = object.get().bits() == receiver.get().bits();
+        if let (true, Key::Index(index)) = (own, key) {
+            if self.put_element(receiver, index, value)? {
+                return Ok(true);
+            }
+        }
         let mut o = object.get();
-        let own = o.bits() == receiver.get().bits();
         let mut first = true;
         loop {
             if self.is_string_index(o, key) {
                 return Ok(false);
+            }
+            if self.is_element_key(self.store.class(o), key) {
+                if self.set_element_on_way(o, receiver, key, value)? {
+                    return Ok(true);
+                }
+                break;
             }
             match self.own_stored(o, key) {
                 Some(p) if p.attrs.accessor() => {
@@ -356,8 +386,8 @@ impl<S: Store> Vm<S> {
         if !r.is_object() {
             return Ok(false);
         }
-        if self.is_string_index(r, key) {
-            return Ok(false);
+        if self.is_string_index(r, key) || self.is_element_key(self.store.class(r), key) {
+            return self.create_data(receiver, key, value);
         }
         match self.own_stored(r, key) {
             Some(p) if p.attrs.accessor() || !p.attrs.writable() => Ok(false),
@@ -384,6 +414,9 @@ impl<S: Store> Vm<S> {
         let o = object.get();
         if self.is_string_index(o, key) {
             return Ok(false);
+        }
+        if self.is_element_key(self.store.class(o), key) {
+            return self.create_element(object, key, value);
         }
         match self.own_stored(o, key) {
             Some(p) if !p.attrs.configurable() => return Ok(false),
@@ -481,6 +514,9 @@ impl<S: Store> Vm<S> {
         let o = object.get();
         if self.is_string_index(o, key) {
             return Ok(false);
+        }
+        if self.is_element_key(self.store.class(o), key) {
+            return Ok(self.element_at(o, key).is_none());
         }
         match self.own_stored(o, key) {
             None => Ok(true),
@@ -705,6 +741,9 @@ impl<S: Store> Vm<S> {
             };
             let index = key != names::LENGTH;
             return Ok(!desc.is_accessor() && desc.configurable != Some(true) && desc.enumerable.is_none_or(|e| e == index) && desc.writable != Some(true) && same_value);
+        }
+        if self.is_element_key(self.store.class(o), key) {
+            return self.define_element(object, key, desc);
         }
         let cx = Scope::open(self);
         let undefined = cx.cell(cx.undefined())?;

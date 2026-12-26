@@ -14,7 +14,7 @@ use crate::{
     Error,
     lexer::{Error as LexError, InputElement, TokenKind},
     parser::{
-        AllowAwait, AllowYield, Cursor, OrAbrupt, ParseResult, TokenParser,
+        AllowAwait, AllowYield, Cursor, OrAbrupt, ParseResult, TokenParser, check_declared_twice,
         expression::{BindingIdentifier, Initializer},
         statement::{ArrayBindingPattern, ObjectBindingPattern, StatementList},
     },
@@ -513,6 +513,8 @@ where
                 .end()
         };
 
-        Ok(AstFunctionBody::new(body, Span::new(start, end)))
+        let body = AstFunctionBody::new(body, Span::new(start, end));
+        check_declared_twice(&body, start)?; // HIWAVE PATCH (early-errors)
+        Ok(body)
     }
 }

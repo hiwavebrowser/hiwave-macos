@@ -1,5 +1,5 @@
 //! A regular expression as an object. What it matches is the library's.
-use crate::interp::intrinsic::REGEXP_PROTO;
+use crate::registers::kept::REGEXP as REGEXP_PROTO;
 use crate::store::names;
 use crate::{Attrs, Class, Halt, Local, Scope, Store, Vm, Word};
 

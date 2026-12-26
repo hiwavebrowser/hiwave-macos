@@ -1,7 +1,8 @@
 //! What the engine asks of the program around it: the clock, the local time zone and the locale. The engine has no tables of time
 //! zones; the host answers from its system's.
 use crate::interp::Halt;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::rc::Rc;
 
 /// Which clock a time was read from.
@@ -39,12 +40,18 @@ pub trait Host {
     fn locale(&self) -> Option<&str> {
         None
     }
+    /// A call of `console.method` made a message, and this is its text.
+    fn console(&self, _method: &str, _text: &str) {}
 }
+
+/// The order of two texts in a locale, or `None` where it is not known.
+pub type Collate = fn(locale: &str, a: &[u16], b: &[u16]) -> Option<Ordering>;
 
 /// The host, and its last answer for each side: programs ask about one stretch of time again and again.
 #[derive(Default)]
 pub(crate) struct Around {
     pub(crate) host: Option<Box<dyn Host>>,
+    pub(crate) collate: Cell<Option<Collate>>,
     utc: RefCell<Option<Zone>>,
     local: RefCell<Option<Zone>>,
 }
@@ -69,6 +76,12 @@ impl Around {
         let answer = read(&zone);
         *last.borrow_mut() = Some(zone);
         Ok(answer)
+    }
+
+    pub(crate) fn console(&self, method: &str, text: &[u16]) {
+        if let Some(host) = &self.host {
+            host.console(method, &String::from_utf16_lossy(text));
+        }
     }
 
     pub(crate) fn forget(&self) {

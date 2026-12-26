@@ -226,24 +226,25 @@ struct LookaroundParams {
 /// Represents an alternative path in a regex pattern.
 /// For example, in `/(?<a>x)|(?<a>y)/`, the two occurrences of 'a' are in different
 /// alternative paths (separated by |), so they don't conflict.
-/// Each element in the vector is (depth, alternative_index) where:
-/// - depth: parenthesis nesting level (0 = top level)
-/// - alternative_index: which alternative at that depth (0 = first, 1 = second after |, etc.)
+/// Each element in the vector is (parenthesis, alternative_index), from the outside in, where:
+/// - parenthesis: the number of the opening parenthesis around it (0 = none: the top level)
+/// - alternative_index: which alternative within it (0 = first, 1 = second after |, etc.)
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AlternativePath {
-    /// Vector of (depth, alternative_index) pairs representing the path through alternatives
+    /// Vector of (parenthesis, alternative_index) pairs representing the path through alternatives
     segments: Vec<(usize, usize)>,
 }
 
 impl AlternativePath {
     /// Check if two alternative paths conflict (i.e., are in the same alternative branch).
-    /// Two paths conflict if they share the same alternative indices at all common depth levels.
+    /// HIWAVE PATCH (regex-duplicate-names): they do not if the first difference is another alternative of the same
+    /// parenthesis. Upstream compared depths, so two parentheses one after the other passed for alternatives.
     /// Example:
     ///   - [(0, 0)] and [(0, 0), (1, 0)] conflict (second is nested within first)
     ///   - [(0, 0)] and [(0, 1)] don't conflict (different alternatives at depth 0)
     fn conflicts_with(&self, other: &AlternativePath) -> bool {
-        let min_len = self.segments.len().min(other.segments.len());
-        self.segments[..min_len] == other.segments[..min_len]
+        let mut pairs = self.segments.iter().zip(&other.segments);
+        pairs.find(|(a, b)| a != b).is_none_or(|(a, b)| a.0 != b.0)
     }
 }
 
@@ -271,6 +272,9 @@ where
     /// Note duplicate names may appear in distinct alternations, per the TC39 proposal.
     /// See <https://github.com/tc39/proposal-duplicate-named-capturing-groups>
     named_group_indices: HashMap<CaptureGroupName, Vec<u32>>,
+
+    /// HIWAVE PATCH (regex-back-references): the capturing groups around the place being read.
+    open_groups: Vec<u32>,
 
     /// Whether a lookbehind was encountered.
     has_lookbehind: bool,
@@ -516,7 +520,9 @@ where
                                 return error("Invalid token at named capture group identifier");
                             };
                         }
+                        self.open_groups.push(group.into());
                         let contents = Box::new(self.consume_disjunction()?);
+                        self.open_groups.pop();
                         result.push(ir::Node::CaptureGroup {
                             id: group,
                             contents,
@@ -1405,10 +1411,7 @@ where
             '1'..='9' if self.flags.unicode => {
                 let group = self.try_consume_decimal_integer_literal().unwrap();
                 if group <= self.group_count_max as usize {
-                    Ok(ir::Node::BackRef {
-                        group: group as u32,
-                        icase: self.flags.icase,
-                    })
+                    Ok(self.back_reference(vec![group as u32]))
                 } else {
                     error("Invalid character escape")
                 }
@@ -1422,10 +1425,7 @@ where
                 let group = self.try_consume_decimal_integer_literal().unwrap();
 
                 if group <= self.group_count_max as usize {
-                    Ok(ir::Node::BackRef {
-                        group: group as u32,
-                        icase: self.flags.icase,
-                    })
+                    Ok(self.back_reference(vec![group as u32]))
                 } else {
                     self.input = input;
                     let c = self.consume_character_escape()?;
@@ -1450,24 +1450,8 @@ where
                     ));
                 };
                 // Note backreferences are 1-based.
-                let node = match group_indices.len() {
-                    0 => unreachable!("Should not have empty indices for group name"),
-                    1 => {
-                        // Common case of a backref matching a single group.
-                        ir::Node::BackRef {
-                            group: group_indices[0] + 1,
-                            icase: self.flags.icase,
-                        }
-                    }
-                    _ => {
-                        // HIWAVE PATCH (regex-duplicate-names): the reference is to the one that took part.
-                        ir::Node::BackRefAny {
-                            groups: group_indices.iter().map(|index| index + 1).collect(),
-                            icase: self.flags.icase,
-                        }
-                    }
-                };
-                Ok(node)
+                let groups = group_indices.iter().map(|index| index + 1).collect();
+                Ok(self.back_reference(groups))
             }
 
             // [~NamedCaptureGroups] k GroupName
@@ -1480,6 +1464,18 @@ where
                 let c = self.consume_character_escape()?;
                 Ok(self.char_node(c))
             }
+        }
+    }
+
+    /// HIWAVE PATCH (regex-back-references, regex-duplicate-names): a reference to the one of `groups` (counted from 1)
+    /// that took part. One the reference stands in has matched nothing yet, whatever an earlier way through it was.
+    fn back_reference(&self, mut groups: Vec<u32>) -> ir::Node {
+        groups.retain(|group| !self.open_groups.contains(&(group - 1)));
+        let icase = self.flags.icase;
+        match groups[..] {
+            [] => ir::Node::Empty,
+            [group] => ir::Node::BackRef { group, icase },
+            _ => ir::Node::BackRefAny { groups: groups.into(), icase },
         }
     }
 
@@ -1553,7 +1549,10 @@ where
 
         if let Some(mut c) = self.next_name_char() {
             if c == '\\' && self.try_consume('u') {
-                if let Some(escaped) = self.try_escape_unicode_sequence().and_then(char::from_u32) {
+                if let Some(escaped) = self
+                    .try_escape_unicode_sequence()
+                    .and_then(char::from_u32)
+                {
                     c = escaped;
                 } else {
                     self.input = orig_input;
@@ -1575,8 +1574,9 @@ where
         loop {
             if let Some(mut c) = self.next_name_char() {
                 if c == '\\' && self.try_consume('u') {
-                    if let Some(escaped) =
-                        self.try_escape_unicode_sequence().and_then(char::from_u32)
+                    if let Some(escaped) = self
+                        .try_escape_unicode_sequence()
+                        .and_then(char::from_u32)
                     {
                         c = escaped;
                     } else {
@@ -1626,11 +1626,9 @@ where
     fn collect_named_group_locations(
         &mut self,
     ) -> Result<HashMap<String, Vec<AlternativePath>>, Error> {
-        // Track parenthesis depth and alternative index at each depth
-        let mut paren_depth: usize = 0;
-        // Map from depth to current alternative index at that depth
-        let mut alt_indices: HashMap<usize, usize> = HashMap::new();
-        alt_indices.insert(0, 0);
+        // The open parentheses, each with its number and the index of the alternative being read.
+        let mut path = vec![(0, 0)];
+        let mut parens: usize = 0;
 
         // Map from group name to all alternative paths where it appears
         let mut named_group_locations: HashMap<String, Vec<AlternativePath>> = HashMap::new();
@@ -1688,17 +1686,11 @@ where
                     }
 
                     if let Some(name) = group_name {
-                        // Build current alternative path from depth 0 to current depth.
-                        let mut segments = Vec::new();
-                        for d in 0..=paren_depth {
-                            segments.push((d, *alt_indices.get(&d).unwrap_or(&0)));
-                        }
-
                         // Record this location.
                         named_group_locations
                             .entry(name.clone())
                             .or_default()
-                            .push(AlternativePath { segments });
+                            .push(AlternativePath { segments: path.clone() });
 
                         // Store all occurrences in named_group_indices.
                         self.named_group_indices
@@ -1717,19 +1709,20 @@ where
                     }
 
                     // Entering a new group.
-                    paren_depth += 1;
-                    alt_indices.insert(paren_depth, 0);
+                    parens += 1;
+                    path.push((parens, 0));
                 }
                 Some(')') => {
                     // Exiting a group
-                    if paren_depth > 0 {
-                        alt_indices.remove(&paren_depth);
-                        paren_depth -= 1;
+                    if path.len() > 1 {
+                        path.pop();
                     }
                 }
                 Some('|') => {
                     // Moving to next alternative at current depth
-                    *alt_indices.entry(paren_depth).or_insert(0) += 1;
+                    if let Some((_, alternative)) = path.last_mut() {
+                        *alternative += 1;
+                    }
                 }
                 Some(_) => continue,
                 None => break,
@@ -1831,6 +1824,7 @@ where
         group_count: 0,
         named_group_indices: HashMap::new(),
         group_count_max: 0,
+        open_groups: Vec::new(),
         has_lookbehind: false,
         depth: 0,
     };

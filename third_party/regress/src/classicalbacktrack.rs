@@ -254,15 +254,18 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         }
     }
 
+    /// HIWAVE PATCH (regex-nested-loops): `entering` when no turn was made yet. What is remembered is then the state
+    /// before the loop, which is that of an earlier turn of a loop around this one, and a way back may lead there.
     fn run_loop(
         &mut self,
         loop_fields: &'a LoopFields,
         pos: Input::Position,
         ip: IP,
+        entering: bool,
     ) -> Option<IP> {
         let id = loop_fields.loop_id;
         let loop_data = self.s.loops[id as usize];
-        let iteration = loop_data.iters;
+        let iteration = if entering { 0 } else { loop_data.iters };
         // The state in the next turn. There is one only below `max_iters`, so the count fits.
         let next = LoopData {
             iters: iteration.wrapping_add(1),
@@ -279,7 +282,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
         // matches. ES6 21.2.2.5.1 Note 4: "once the minimum number of
         // repetitions has been satisfied, any more expansions of Atom that match the
         // empty character sequence are not considered for further repetitions."
-        if loop_data.entry == pos && iteration > loop_fields.min_iters {
+        if iteration > loop_fields.min_iters && loop_data.entry == pos {
             return None;
         }
 
@@ -300,6 +303,9 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
             }
             (true, true) if !loop_fields.greedy => {
                 // Both arms are viable; backtrack into the loop.
+                if entering {
+                    self.push_backtrack(BacktrackInsn::SetLoopData { id, data: loop_data });
+                }
                 let data = LoopData {
                     iters: iteration,
                     entry: pos,
@@ -1119,8 +1125,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
 
                     Insn::EnterLoop(fields) => {
                         // Entering a loop, not re-entering it.
-                        self.s.loops.mat(fields.loop_id as usize).iters = 0;
-                        match self.run_loop(fields, pos, ip) {
+                        match self.run_loop(fields, pos, ip, true) {
                             Some(next_ip) => {
                                 ip = next_ip;
                                 continue 'nextinsn;
@@ -1137,7 +1142,7 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                             break 'backtrack;
                         }
                         let act = match re.insns.iat(begin as IP) {
-                            Insn::EnterLoop(fields) => self.run_loop(fields, pos, begin as IP),
+                            Insn::EnterLoop(fields) => self.run_loop(fields, pos, begin as IP, false),
                             _ => rs_unreachable!("EnterLoop should always refer to loop field"),
                         };
                         match act {
@@ -1231,6 +1236,12 @@ impl<'r, Input: InputIndexer<Position = IndexPosition<'static>>> BacktrackExecut
         let Some(mut pos) = input.try_move_right(input.left_end(), start) else {
             return Ok(None);
         };
+        // HIWAVE PATCH (regex-surrogates): a character of two units is not entered in its middle.
+        if let Some(before) = input.next_left_pos(pos) {
+            if input.next_right_pos(before).is_some_and(|after| after > pos) {
+                pos = before;
+            }
+        }
         let mut matcher = MatchAttempter {
             re,
             bts: core::mem::take(&mut memory.bts),

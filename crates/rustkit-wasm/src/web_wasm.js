@@ -53,22 +53,13 @@
         try { return f(); } catch (e) { throw convert(e); }
     }
 
-    // A BufferSource as a copy of its bytes in a fresh ArrayBuffer.
-    function bytes(source, who) {
-        if (source instanceof ArrayBuffer) return source.slice(0);
-        if (ArrayBuffer.isView(source)) {
-            return source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength);
-        }
-        throw new TypeError(who + ': Argument 0 must be a buffer source');
-    }
-
     function requireNew(target, who) {
         if (!target) throw new TypeError('WebAssembly.' + who + '(): WebAssembly.' + who + " must be invoked with 'new'");
     }
 
     function Module(source) {
         requireNew(new.target, 'Module');
-        var id = guard(function () { return N.compile(bytes(source, 'WebAssembly.Module()')); });
+        var id = guard(function () { return N.compile(source); });
         moduleIds.set(this, id);
     }
     function idOf(module, who) {
@@ -133,18 +124,16 @@
             throw new RangeError("WebAssembly.Memory(): Property 'maximum': value " + maximum + ' is below the lower bound ' + initial);
         }
         var made = guard(function () { return N.memoryNew(initial, maximum === undefined ? -1 : maximum); });
-        bindMemory(this, made[0], made[1]);
+        bindMemory(this, made);
     }
-    function bindMemory(object, id, buffer) {
+    function bindMemory(object, id) {
         memoryIds.set(object, id);
         memoriesById[id] = object;
-        Object.defineProperty(object, '__rkBuffer', { value: buffer });
     }
-    // A module-defined memory, exported: a Memory whose buffer is a stated W1 limit.
     function exportedMemory(id) {
         if (memoriesById[id]) return memoriesById[id];
         var m = Object.create(Memory.prototype);
-        bindMemory(m, id, null);
+        bindMemory(m, id);
         return m;
     }
     function memId(m, who) {
@@ -153,11 +142,7 @@
     }
     Object.defineProperty(Memory.prototype, 'buffer', {
         get: function () {
-            memId(this, 'WebAssembly.Memory.buffer');
-            if (this.__rkBuffer === null) {
-                throw new TypeError('WebAssembly.Memory.buffer: a module-defined memory has no JS buffer in WASM W1 (W2)');
-            }
-            return this.__rkBuffer;
+            return N.memoryBuffer(memId(this, 'WebAssembly.Memory.buffer'));
         },
         configurable: true
     });
@@ -296,7 +281,7 @@
 
     var WebAssembly = {
         validate: function validate(source) {
-            return N.validate(bytes(source, 'WebAssembly.validate()'));
+            return N.validate(source);
         },
         compile: function compile(source) {
             return settle(function () { return new Module(source); });

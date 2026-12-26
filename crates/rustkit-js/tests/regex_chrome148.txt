@@ -132,3 +132,14 @@ pairs('(?![^*]).')
 = false,true,true,false,true,false,true
 [/^\p{ASCII}$/iv.test('\u212a'), /^\p{ASCII}$/iu.test('\u212a'), /^\P{ASCII}$/iv.test('\u212a'), /^\P{ASCII}$/iv.test('k'), /^[\p{ASCII}]$/iv.test('\u017f'), /^[\p{ASCII}k]$/iv.test('\u212a'), /^[\p{ASCII}--K]$/iv.test('k')]
 = false,true,true,false,false,true,false
+// Names in a lookbehind; a reference inside its own group; which groups may share a name.
+[run(/(?<=(?<x>a)(?<y>b))c/, 'abc'), run(/(?<=(?<x>a)|(?<y>b)(?<z>.))c/, 'bbc'), run(/(?<!(?<x>x)(?<y>y))(?<z>c)/, 'abc'), run(/(?<=(a)(?<y>b))c/, 'abc'), run(/(?<=(?<x>.)(?<y>.))\k<x>/, 'aba')]
+= [2,"c","a","b","x","a","y","b"],[2,"c","undefined","b","b","x","undefined","y","b","z","b"],[2,"c","undefined","undefined","c","x","undefined","y","undefined","z","c"],[2,"c","a","b","y","b"],[2,"a","a","b","x","a","y","b"]
+['abc'.replace(/(?<=(?<x>a)(?<y>b))c/, '[$<x>$<y>$1$2]'), 'abab'.replace(/(?<=(?<x>a)(?<y>b))\k<x>/g, '<$<y>>')]
+= ab[abab],ab<b>b
+[run(/(\D?\1)\b/, 'K_'), run(/(a?\1)b/, 'aab'), run(/(?:(a|b\1)c)+/, 'acbc'), run(/((a)\1\2)/, 'aaa'), run(/(?<x>a\k<x>?b)/, 'aab'), run(/(?<=(\1a))b/, 'aab'), run(/(?=(a\1))\1b/, 'ab')]
+= [0,"",""],[1,"ab","a"],[0,"acbc","b"],[0,"aa","aa","a"],[1,"ab","ab","x","ab"],[2,"b","a"],[0,"ab","a"]
+[t(() => new RegExp('(?=(?<x>a))b|(?<x>c)').source), t(() => new RegExp('(?=(?<x>a))(?:(?<x>c)|d)')), t(() => new RegExp('(?:a|(?<x>b))(?:(?<x>c)|d)')), t(() => new RegExp('(?:(?<x>a)|(?:(?<x>b)|c))').source), t(() => new RegExp('(?:(?<x>a)|b)|(?<x>c)').source), t(() => new RegExp('(?<x>(?<x>a)|b)')), t(() => new RegExp('(a|(?<x>b))(c|(?<x>d))'))]
+= (?=(?<x>a))b|(?<x>c),SyntaxError,SyntaxError,(?:(?<x>a)|(?:(?<x>b)|c)),(?:(?<x>a)|b)|(?<x>c),SyntaxError,SyntaxError
+[run(/(.*(?:\1){1,2}?){1,2}.{1,2}?/, 'aabbb'), run(/(.*(?:\1)*)+.$/, 'aabb'), run(/((?:a|ab)\1?)(c|bcd)(d*)/, 'abcd'), run(/(?<x>.*\k<x>+)b/, 'aabb')]
+= [0,"aabbb","aabb"],[0,"aabb","aab"],[0,"abcd","a","bcd",""],[0,"aabb","aab","x","aab"]

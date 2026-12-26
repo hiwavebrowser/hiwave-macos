@@ -361,7 +361,12 @@ impl Emitter {
                     Node::CaptureGroup { id, contents, name } => {
                         let group = *id;
                         self.result.groups += 1;
-                        self.group_names.push(name.as_deref().unwrap_or("").into());
+                        // HIWAVE PATCH (regex-names): by number; a lookbehind emits its groups last to first.
+                        let index = group as usize;
+                        if self.group_names.len() <= index {
+                            self.group_names.resize(index + 1, "".into());
+                        }
+                        self.group_names[index] = name.as_deref().unwrap_or("").into();
                         self.emit_insn(Insn::BeginCaptureGroup(group));
                         stack.push(Emitter::EndCaptureGroup { group });
                         stack.push(Emitter::Node(contents));

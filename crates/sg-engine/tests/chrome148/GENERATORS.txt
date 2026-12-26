@@ -1,0 +1,115 @@
+==== sg-case 5fe405224d0d76f2
+1/false 10/false 12/true undefined/true undefined/true
+# ok
+==== sg-case 0e6f1efcc74c906c
+undefined/false value,done value,done {"writable":true,"enumerable":true,"configurable":true} true undefined/false null/false undefined/true
+# ok
+==== sg-case b9db48a5b605a276
+default,made,body 1 2,first,after
+# ok
+==== sg-case 969dc81358a90573
+made
+TypeError
+RangeError at the call
+# ok
+==== sg-case 70dd841427b607e8
+key/false 3/false 2/false 9/false undefined/false key2/true
+# ok
+==== sg-case e3f24f27016b0839
+undefined/false 0/false undefined/true
+# ok
+==== sg-case 63039dd056293a0a
+0,1,2,block,c 0,1,2,block,sent
+# ok
+==== sg-case 3b96a63df3e815b5
+0 1 11 0 12 5 false true
+# ok
+==== sg-case decc59e15e6a6505
+2/false 3/false 4/false 5/false 6/false 7/false a-b-cp+x+q11t!o/true
+# ok
+==== sg-case bdc078ee84dbf552
+first/false key/false value/false T/false {"n":5,"k":"v"}0/true
+# ok
+==== sg-case 5da456ba08c271b7
+1/false r/true undefined/true again/true finally
+# ok
+==== sg-case 92411dd55bef466c
+1/false in finally/false r/true undefined/true f1,f2
+# ok
+==== sg-case db9b840ea6661eb7
+from finally/true undefined/true
+RangeError undefined/true
+# ok
+==== sg-case 555a4dd6c9f8ce46
+ready/false caught a/false ready/false caught Error: b/false 7/true undefined/true
+# ok
+==== sg-case 701ca2e7bc8278ec
+TypeError out
+undefined/true 3/true
+late
+# ok
+==== sg-case b0548cf855d223bc
+c/false end/true undefined/true inner,caught t,outer
+r/true inner,caught t,outer,inner,outer
+# ok
+==== sg-case 7d1b7eadb9132c7b
+0/false f0/false f1/false 2/false f2/false broke/false done/true
+# ok
+==== sg-case 07480e9f8083aeb8
+5/true false undefined/true
+RangeError false undefined/true
+inside undefined/true 1/true
+# ok
+==== sg-case a36eaf1f951f1210
+TypeError: Generator is already running
+TypeError: Generator is already running
+TypeError: Generator is already running
+# ok
+==== sg-case 9c1a0f06922e7dec
+function g 0 length,name,prototype true 0 false {"value":{},"writable":true,"enumerable":false,"configurable":false}
+true true 0 [object Generator] [object GeneratorFunction] function true
+constructor,next,return,throw Generator GeneratorFunction true GeneratorFunction 1 true next 1 1 1
+{"writable":true,"enumerable":false,"configurable":true} {"value":"Generator","writable":false,"enumerable":false,"configurable":true} {"value":{},"writable":false,"enumerable":false,"configurable":true} {"value":{},"writable":false,"enumerable":false,"configurable":true}
+# ok
+==== sg-case 6e2ee4bc5e0da946
+named 2 named anon function iife
+TypeError true
+TypeError
+TypeError
+true
+# ok
+==== sg-case b5fdd3836a4a0385
+TypeError: Method [Generator].prototype.next called on incompatible receiver undefined
+TypeError: Method [Generator].prototype.next called on incompatible receiver null
+TypeError: Method [Generator].prototype.next called on incompatible receiver 1
+TypeError: Method [Generator].prototype.next called on incompatible receiver x
+TypeError: Method [Generator].prototype.next called on incompatible receiver #<Object>
+TypeError: Method [Generator].prototype.next called on incompatible receiver [object Array]
+TypeError: Method [Generator].prototype.next called on incompatible receiver [object Generator]
+TypeError: Method [Generator].prototype.next called on incompatible receiver #<Map>
+other
+# ok
+==== sg-case 66670f8d34bcabca
+0,1,4,9 0,1,4 0 1 4,9,16 0,1,4 9
+# ok
+==== sg-case 7e81910118c797e6
+1,2,closed,closed,1,closed,out
+# ok
+==== sg-case dac33cc6741c1d74
+0,1,2 3,4,5
+199990000
+# ok
+==== sg-case d664ab71558e768e
+50
+60
+RangeError: Maximum call stack size exceeded
+# ok
+==== sg-case 25e794ba853e8332
+0 1 1 2
+{"done":true} 10
+{"value":0,"done":false} {"done":true}
+# ok
+==== sg-case 4365c458a1ce4121
+true true x
+inner object
+# ok

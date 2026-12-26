@@ -11,6 +11,7 @@ rustkit-js = { path = "../rustkit-js" }
 sg-builtins = { path = "../sg-builtins" }
 sg-bytecode = { path = "../sg-bytecode" }
 sg-engine-api = { path = "../sg-engine-api" }
+sg-intl = { path = "../sg-intl" }
 sg-vm = { path = "../sg-vm" }
 
 [[bin]]
