@@ -46,12 +46,19 @@ impl SgEngine {
         Self::on(Model::new(REGISTERS, stress).with_table_most(most))
     }
 
+    /// Lets the store write plain elements in one step, which it does not do unless it is told to.
+    pub fn putting_elements(self) -> Self {
+        self.vm.scope().store().put_elements(true);
+        self
+    }
+
     fn on(store: Model) -> Self {
         let mut vm = Vm::new(store).expect("an empty heap has room");
         // The rest is for the frames of whatever is running when the limit is met, and for the collector.
         vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
         vm.set_host(Box::new(SystemClock));
         assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
+        sg_intl::install(&vm);
         SgEngine { vm }
     }
 
@@ -86,7 +93,11 @@ impl SgEngine {
         let program = self.vm.load(&main).map_err(|e| format!("bad bytecode: {e:?}"))?;
         let end = match self.vm.run(program) {
             Ok(_) => End::Normal,
-            Err(Halt::Throw) => End::Threw(self.vm.thrown_name().unwrap_or_else(|| "Uncaught".to_owned())),
+            Err(Halt::Throw) => match self.vm.name_of_thrown() {
+                Ok(name) => End::Threw(name.unwrap_or_else(|| "Uncaught".to_owned())),
+                Err(Halt::Unsupported(what)) => return Err(what.to_owned()),
+                Err(_) => return Err("interrupted".to_owned()),
+            },
             Err(Halt::Interrupted) => return Err("interrupted".to_owned()),
             Err(Halt::Unsupported(what)) => return Err(what.to_owned()),
         };

@@ -6,9 +6,10 @@
 //! A call from JavaScript to JavaScript pushes a frame record and stays in the loop. Native code that calls back in
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
 use crate::convert::{string_to_number, to_int32, with_number_text};
-use crate::host::{Around, Host};
+use crate::host::{Around, Collate, Host};
 use crate::jobs::{no_resume, Promises, Resume};
 use crate::numeric::Operator;
+pub(crate) use crate::registers::intrinsic;
 use crate::scope::{Args, Local, Scope};
 use crate::store::{names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
 use sg_bytecode::{verify, Const, Function, Imm, Op, VerifyError, NEAR};
@@ -16,6 +17,8 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+
+mod template;
 
 /// Back-edges and calls between two looks at the interrupt word.
 pub const FUEL: u32 = 4096;
@@ -26,45 +29,6 @@ const MAX_FRAMES: usize = 10_000;
 pub(crate) const RESERVE: usize = 64;
 /// Native stack a run of the loop may start in, until the host says how much its thread has.
 const NATIVE_STACK: usize = 1 << 20;
-
-/// The registers below every frame: the realm's own objects, which are therefore always rooted.
-pub mod intrinsic {
-    pub const GLOBAL: usize = 0;
-    pub const OBJECT_PROTO: usize = 1;
-    pub const FUNCTION_PROTO: usize = 2;
-    pub const ARRAY_PROTO: usize = 3;
-    pub const STRING_PROTO: usize = 4;
-    pub const NUMBER_PROTO: usize = 5;
-    pub const BOOLEAN_PROTO: usize = 6;
-    pub const SYMBOL_PROTO: usize = 7;
-    pub const BIGINT_PROTO: usize = 8;
-    /// The first of the error prototypes, in the order of `ErrorKind::ALL`.
-    pub const ERROR_PROTO: usize = 9;
-    /// `%ThrowTypeError%`: the one function behind every property that code may not use (`callee` of a strict
-    /// function's arguments, `caller` and `arguments` of `Function.prototype`).
-    pub const THROW_TYPE_ERROR: usize = 16;
-    /// Where a call keeps `new.target` while it makes the frame's objects.
-    pub const SCRATCH: usize = 17;
-    /// The getter and the setter of the `stack` every error has: one pair for the realm. The library puts its
-    /// functions here ([`crate::Scope::keep`]); in a realm without the library each stops the program.
-    pub const STACK_GETTER: usize = 18;
-    pub const STACK_SETTER: usize = 19;
-    /// The getter of every property that stands for a built-in that is not there yet: reading one stops the program
-    /// as unsupported. The library puts them there; a program's declaration has to know one from a getter of the
-    /// program's own.
-    pub const NOT_BUILT: usize = 20;
-    /// `Array.prototype.values`: every arguments object has it as its `Symbol.iterator`. The library puts its
-    /// function here ([`crate::Scope::keep`]); in a realm without the library it is a function with the right name
-    /// and length that stops the program when it is called.
-    pub const ARRAY_VALUES: usize = 21;
-    /// For the built-in library: its own objects that are not reachable from a global.
-    pub const LIBRARY: usize = 22;
-    /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
-    pub const FIRST_JOB: usize = 94;
-    pub const LAST_JOB: usize = 95;
-    /// Where the first frame starts.
-    pub const FLOOR: usize = 96;
-}
 
 /// Why a run ended early.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +64,8 @@ pub(crate) struct Loaded {
     nested: Vec<u32>,
     consts: Vec<Loadable>,
     feedback: Vec<Cell<u8>>,
+    /// Where in [`intrinsic::TEMPLATES`] each tagged template's array is, once it has been made.
+    templates: Vec<Cell<Option<u32>>>,
     /// The function's name, interned.
     pub(crate) name: u32,
 }
@@ -206,6 +172,8 @@ pub struct Vm<S: Store> {
     pub(crate) has_instance: Cell<u32>,
     pub(crate) around: Around,
     pub(crate) promises: Cell<Promises<S>>,
+    /// The instruction the next run of the loop starts at, when it is a generator going on: its frame is in place.
+    pub(crate) resuming: Cell<Option<u32>>,
     pub(crate) resume: Cell<Resume<S>>,
     pub(crate) running_jobs: Cell<bool>,
 }
@@ -232,6 +200,7 @@ impl<S: Store> Vm<S> {
             has_instance: Cell::new(u32::MAX),
             around: Around::default(),
             promises: Cell::new(Promises::missing()),
+            resuming: Cell::new(None),
             resume: Cell::new(no_resume),
             running_jobs: Cell::new(false),
         };
@@ -316,6 +285,11 @@ impl<S: Store> Vm<S> {
         self.zone_changed();
     }
 
+    /// Says who knows the order of texts in a language. Without it a program that needs that stops.
+    pub fn set_collate(&self, collate: Collate) {
+        self.around.collate.set(Some(collate));
+    }
+
     /// The host calls this when the system's time zone has changed.
     pub fn zone_changed(&self) {
         self.around.forget();
@@ -353,8 +327,9 @@ impl<S: Store> Vm<S> {
         }
         let name = self.store.intern(&utf16(&f.name))?;
         let feedback = (0..f.feedback).map(|_| Cell::new(0)).collect();
+        let templates = f.templates.iter().map(|_| Cell::new(None)).collect();
         let nested = f.functions.iter().map(|g| self.add(g)).collect::<Result<Vec<_>, _>>()?;
-        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, name })
+        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, templates, name })
     }
 
     #[inline(always)]
@@ -410,7 +385,7 @@ impl<S: Store> Vm<S> {
 
     /// Calls what is in the window at `base`: the callee, `this`, then `argc` arguments, all below the stack's top.
     pub(crate) fn call_window(&self, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
-        if self.stack.get().abs_diff(stack_address()) > self.native_stack {
+        if self.too_deep() {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
         // A call no instruction made: by native code, a conversion or an accessor. The loop it starts has a budget
@@ -423,7 +398,12 @@ impl<S: Store> Vm<S> {
         }
     }
 
-    fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+    /// Whether native code is as deep as it may call back in.
+    pub(crate) fn too_deep(&self) -> bool {
+        self.stack.get().abs_diff(stack_address()) > self.native_stack
+    }
+
+    pub(crate) fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
         if self.counting.get() {
             self.interpret::<true>(entry, this, base, argc, construct)
         } else {
@@ -481,7 +461,7 @@ impl<S: Store> Vm<S> {
             Some(Callable::Native(n)) => self.natives.borrow()[n as usize].constructor,
             Some(Callable::Script { code, .. }) => {
                 let flags = self.loaded(code).f.flags;
-                !flags.arrow && !flags.method
+                !flags.arrow && !flags.method && !flags.generator
             }
             None => false,
         }
@@ -695,6 +675,7 @@ impl<S: Store> Vm<S> {
             }
 
             Op::NewObject { d } => set!(d, ok!(store.new_object(&registers[intrinsic::OBJECT_PROTO], Class::Ordinary, 0))),
+            Op::LoadTemplate { d, t } => set!(d, ok!(self.template(at, usize::from(t)))),
             Op::NewArray { d } => set!(d, ok!(store.new_object(&registers[intrinsic::ARRAY_PROTO], Class::Array, 0))),
             Op::GetProp { d, o, name, fb: _ } => {
                 let key = at.consts[usize::from(name)].key;
@@ -720,7 +701,7 @@ impl<S: Store> Vm<S> {
                 });
             }
             Op::SetElem { o, k, a, fb: _ } => {
-                ok!(self.set_element(&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)], at.f.flags.strict));
+                ok!(self.write_element(&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)], at.f.flags.strict));
             }
             Op::DefineProp { o, name, a, fb: _ } => {
                 let key = at.consts[usize::from(name)].key;
@@ -839,6 +820,7 @@ impl<S: Store> Vm<S> {
                     store.set_slot(get!(a), 0, get!(env));
                 }
             }
+            Op::NotBuilt {} => return Err(Halt::Unsupported(at.f.not_built.unwrap_or("a function that is not built"))),
             Op::CheckObject { a } => {
                 let v = get!(a);
                 if v.is_nullish() {
@@ -858,7 +840,7 @@ impl<S: Store> Vm<S> {
         let registers = self.store.registers();
         let this = &registers[from + 1];
         if construct {
-            if f.flags.arrow || f.flags.method {
+            if f.flags.arrow || f.flags.method || f.flags.generator {
                 return Err(self.unworded(ErrorKind::Type, "not a constructor"));
             }
             // The register holds `new.target` until now: the new object's prototype is that function's `prototype`,
@@ -884,8 +866,9 @@ impl<S: Store> Vm<S> {
         let registers = store.registers();
         let mut frames: Vec<Frame> = Vec::new();
         let mut at = entry;
-        let (mut pc, mut base) = (0usize, start);
-        let mut top = store.top().max(self.prepare(&at, this, base, argc, construct, 0)?);
+        let resumed = self.resuming.take();
+        let (mut pc, mut base) = (resumed.map_or(0, |pc| pc as usize), start);
+        let mut top = store.top().max(if resumed.is_some() { start + at.f.frame_size() } else { self.prepare(&at, this, base, argc, construct, 0)? });
         store.set_top(top);
         let mut constructing = construct;
         // The code and the feedback slots are the function's, kept apart from it: the loop reads them at every
@@ -1269,15 +1252,18 @@ impl<S: Store> Vm<S> {
                     }
                     // Everything about objects is out of the loop: see `object_op`.
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::NewObject { .. }
-                    | Op::NewArray { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
+                    | Op::NewArray { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
                     | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
-                    | Op::IteratorClose { .. } => ok!(self.object_op(op, r, &at)),
+                    | Op::IteratorClose { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
+                    Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),
+                    Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),
+                    Op::Resumed { d, m, g } => ok!(self.generator_told(base, d, m, g)),
                 }
                 continue 'run;
             };
@@ -1379,6 +1365,9 @@ impl<S: Store> Vm<S> {
         let f = cx.root(function.get())?;
         cx.define(f, names::LENGTH, cx.int(loaded.f.length.into()), Attrs::CONFIGURABLE)?;
         cx.define(f, names::NAME, cx.key_value(Key::Name(loaded.name))?, Attrs::CONFIGURABLE)?;
+        if loaded.f.flags.generator {
+            return self.furnish_generator(&cx, f);
+        }
         // A class's constructor gets the class's prototype object ([`Op::Class`]).
         if !loaded.f.flags.arrow && !loaded.f.flags.method && !loaded.f.flags.class {
             let proto = cx.object()?;

@@ -1,0 +1,31 @@
+==== sg-case 31a0c48f36f704c7
+run [object Object] true true run 0
+true true true
+ok ,0
+Error: First argument must be a function.
+Error: First argument must be a function.
+Error: First argument must be a function.
+Error: First argument must be a function.
+Error: First argument must be a function.
+Error: First argument must be a function.
+Error: First argument must be a function.
+Error: First argument must be a function.
+RangeError: in
+Error: 'run' called with illegal receiver.
+Error: 'run' called with illegal receiver.
+ok nested
+# ok
+==== sg-case b9e232aff9343b29
+Error: First argument must be a non-empty string.
+Error: First argument must be a non-empty string.
+Error: First argument must be a non-empty string.
+Error: First argument must be a non-empty string.
+Error: First argument must be a non-empty string.
+Error: First argument must be a non-empty string.
+Error: First argument must be a non-empty string.
+ok [object Object]
+Error: First argument must be a non-empty string.
+ok [object Object]
+TypeError: Method Map.prototype.get called on incompatible receiver #<Object>
+Error: 'run' called with illegal receiver.
+# ok

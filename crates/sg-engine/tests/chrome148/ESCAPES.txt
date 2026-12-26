@@ -1,0 +1,48 @@
+==== sg-case 335b9231e4469e3b
+AAAA J AAA 16 2 8 10000000000
+# ok
+==== sg-case be47519846847c90
+1 2 3 4
+# ok
+==== sg-case 433ab07e7b3ab4e4
+# throw SyntaxError
+==== sg-case 14246b6af3267680
+# throw SyntaxError
+==== sg-case 0174d76ff6cf904c
+# throw SyntaxError
+==== sg-case ae542e37eb4bc0c1
+# throw SyntaxError
+==== sg-case 588e326618021367
+# throw SyntaxError
+==== sg-case 54ebb241b4665b7b
+# throw SyntaxError
+==== sg-case f938865fbc381275
+# throw SyntaxError
+==== sg-case f5d724d31275e1e1
+# throw SyntaxError
+==== sg-case 2d925187522f7249
+# throw SyntaxError
+==== sg-case ef9d83aba5dc182c
+# throw SyntaxError
+==== sg-case ebd89aa2da7eadd5
+# throw SyntaxError
+==== sg-case d445de1b09387628
+# throw SyntaxError
+==== sg-case 522405e22a815784
+# throw SyntaxError
+==== sg-case 40f4f33d4cb08926
+# throw SyntaxError
+==== sg-case 91246a969b16b262
+# throw SyntaxError
+==== sg-case f847990b90de6d65
+# throw SyntaxError
+==== sg-case 146385db00087595
+# throw SyntaxError
+==== sg-case e0b10dd4ab46804c
+# throw SyntaxError
+==== sg-case 5b8167831644fe18
+# throw SyntaxError
+==== sg-case 5b267b9006cb6d1e
+# throw SyntaxError
+==== sg-case 3a0a4a58a635a3f1
+# throw SyntaxError
