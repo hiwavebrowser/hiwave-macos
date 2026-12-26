@@ -73,8 +73,8 @@ pub mod kept {
         /// part is built yet.
         DATE: 38, 2;
         GLOBAL: 40, 2;
-        /// `JSON` needed none of its two, and 43 is free.
         ASYNC_DISPOSABLE_STACK_PROTO: 42, 1;
+        LOCALE: 43, 1;
         MAP: 44, 2;
         NUMBER: 46, 2;
         /// `Promise.prototype` and `Promise`.
