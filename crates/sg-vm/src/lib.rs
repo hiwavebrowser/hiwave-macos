@@ -15,6 +15,7 @@ mod iterate;
 mod jobs;
 pub mod model;
 mod numeric;
+mod proxy;
 mod regexp;
 mod registers;
 mod runtime;

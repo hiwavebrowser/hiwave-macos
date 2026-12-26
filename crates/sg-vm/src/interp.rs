@@ -171,6 +171,8 @@ pub struct Vm<S: Store> {
     native_stack: usize,
     /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
     pub(crate) has_instance: Cell<u32>,
+    pub(crate) proxy_apply: OnceCell<u32>,
+    pub(crate) proxy_construct: OnceCell<u32>,
     pub(crate) around: Around,
     pub(crate) promises: Cell<Promises<S>>,
     /// The instruction the next run of the loop starts at, when it is a generator going on: its frame is in place.
@@ -200,6 +202,8 @@ impl<S: Store> Vm<S> {
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
+            proxy_apply: OnceCell::new(),
+            proxy_construct: OnceCell::new(),
             around: Around::default(),
             promises: Cell::new(Promises::missing()),
             resuming: Cell::new(None),
