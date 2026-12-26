@@ -367,7 +367,7 @@ impl Settings {
             }
             Size::Infinite => pieces.push(("infinity", "∞".to_owned())),
             Size::Finite(mut number) => {
-                if self.percent {
+                if self.style == Style::Percent {
                     number.shift(2);
                 }
                 let after;
@@ -384,7 +384,7 @@ impl Settings {
                 pieces.push(("compact", (*short).to_owned()));
             }
         }
-        if self.percent {
+        if self.style == Style::Percent {
             pieces.push((if self.is_compact() { "unit" } else { "percentSign" }, "%".to_owned()));
         }
         let (minus, plus) = (Some(("minusSign", "-")), Some(("plusSign", "+")));
@@ -537,7 +537,7 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
     let count = |name: &str, number: u32| put(name, cx.int(number as i32));
     say("locale", ENGLISH[settings.locale])?;
     say("numberingSystem", "latn")?;
-    say("style", if settings.percent { "percent" } else { "decimal" })?;
+    say("style", if settings.style == Style::Percent { "percent" } else { "decimal" })?;
     count("minimumIntegerDigits", settings.whole)?;
     let (fraction, significant) = match settings.digits {
         Digits::Fraction { least, most } => (Some((least, most)), None),
@@ -576,7 +576,7 @@ mod tests {
     fn settings_fit_one_number() {
         let all = Settings {
             locale: 1,
-            percent: true,
+            style: Style::Decimal,
             notation: 2,
             grouping: 3,
             sign: 4,
