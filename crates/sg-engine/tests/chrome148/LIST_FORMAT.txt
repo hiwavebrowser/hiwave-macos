@@ -1,0 +1,142 @@
+==== sg-case 625fc3a5c7707e94
+length,name,prototype,supportedLocalesOf constructor,resolvedOptions,format,formatToParts
+ListFormat 0
+supportedLocalesOf 1
+format 1
+formatToParts 1
+resolvedOptions 0
+["en","en-US"]
+{"locale":"en","type":"conjunction","style":"long"}
+["",[]]
+["",[]]
+["",[]]
+["a",[{"type":"element","value":"a"}]]
+["a and b",[{"type":"element","value":"a"},{"type":"literal","value":" and "},{"type":"element","value":"b"}]]
+["a, b, and c",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", and "},{"type":"element","value":"c"}]]
+["a, b, c, and d",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"},{"type":"literal","value":", and "},{"type":"element","value":"d"}]]
+[", b, and ",[{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", and "}]]
+["a, , and b",[{"type":"element","value":"a"},{"type":"literal","value":", , and "},{"type":"element","value":"b"}]]
+[", , and ",[{"type":"literal","value":", , and "}]]
+["🌊, a, and b",[{"type":"element","value":"🌊"},{"type":"literal","value":", "},{"type":"element","value":"a"},{"type":"literal","value":", and "},{"type":"element","value":"b"}]]
+{"locale":"en","type":"conjunction","style":"short"}
+["",[]]
+["",[]]
+["",[]]
+["a",[{"type":"element","value":"a"}]]
+["a & b",[{"type":"element","value":"a"},{"type":"literal","value":" & "},{"type":"element","value":"b"}]]
+["a, b, & c",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", & "},{"type":"element","value":"c"}]]
+["a, b, c, & d",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"},{"type":"literal","value":", & "},{"type":"element","value":"d"}]]
+[", b, & ",[{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", & "}]]
+["a, , & b",[{"type":"element","value":"a"},{"type":"literal","value":", , & "},{"type":"element","value":"b"}]]
+[", , & ",[{"type":"literal","value":", , & "}]]
+["🌊, a, & b",[{"type":"element","value":"🌊"},{"type":"literal","value":", "},{"type":"element","value":"a"},{"type":"literal","value":", & "},{"type":"element","value":"b"}]]
+{"locale":"en","type":"conjunction","style":"narrow"}
+["",[]]
+["",[]]
+["",[]]
+["a",[{"type":"element","value":"a"}]]
+["a, b",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"}]]
+["a, b, c",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"}]]
+["a, b, c, d",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"},{"type":"literal","value":", "},{"type":"element","value":"d"}]]
+[", b, ",[{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "}]]
+["a, , b",[{"type":"element","value":"a"},{"type":"literal","value":", , "},{"type":"element","value":"b"}]]
+[", , ",[{"type":"literal","value":", , "}]]
+["🌊, a, b",[{"type":"element","value":"🌊"},{"type":"literal","value":", "},{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"}]]
+{"locale":"en","type":"disjunction","style":"long"}
+["",[]]
+["",[]]
+["",[]]
+["a",[{"type":"element","value":"a"}]]
+["a or b",[{"type":"element","value":"a"},{"type":"literal","value":" or "},{"type":"element","value":"b"}]]
+["a, b, or c",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", or "},{"type":"element","value":"c"}]]
+["a, b, c, or d",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"},{"type":"literal","value":", or "},{"type":"element","value":"d"}]]
+[", b, or ",[{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", or "}]]
+["a, , or b",[{"type":"element","value":"a"},{"type":"literal","value":", , or "},{"type":"element","value":"b"}]]
+[", , or ",[{"type":"literal","value":", , or "}]]
+["🌊, a, or b",[{"type":"element","value":"🌊"},{"type":"literal","value":", "},{"type":"element","value":"a"},{"type":"literal","value":", or "},{"type":"element","value":"b"}]]
+{"locale":"en","type":"disjunction","style":"short"}
+["",[]]
+["",[]]
+["",[]]
+["a",[{"type":"element","value":"a"}]]
+["a or b",[{"type":"element","value":"a"},{"type":"literal","value":" or "},{"type":"element","value":"b"}]]
+["a, b, or c",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", or "},{"type":"element","value":"c"}]]
+["a, b, c, or d",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"},{"type":"literal","value":", or "},{"type":"element","value":"d"}]]
+[", b, or ",[{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", or "}]]
+["a, , or b",[{"type":"element","value":"a"},{"type":"literal","value":", , or "},{"type":"element","value":"b"}]]
+[", , or ",[{"type":"literal","value":", , or "}]]
+["🌊, a, or b",[{"type":"element","value":"🌊"},{"type":"literal","value":", "},{"type":"element","value":"a"},{"type":"literal","value":", or "},{"type":"element","value":"b"}]]
+{"locale":"en","type":"disjunction","style":"narrow"}
+["",[]]
+["",[]]
+["",[]]
+["a",[{"type":"element","value":"a"}]]
+["a or b",[{"type":"element","value":"a"},{"type":"literal","value":" or "},{"type":"element","value":"b"}]]
+["a, b, or c",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", or "},{"type":"element","value":"c"}]]
+["a, b, c, or d",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"},{"type":"literal","value":", or "},{"type":"element","value":"d"}]]
+[", b, or ",[{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", or "}]]
+["a, , or b",[{"type":"element","value":"a"},{"type":"literal","value":", , or "},{"type":"element","value":"b"}]]
+[", , or ",[{"type":"literal","value":", , or "}]]
+["🌊, a, or b",[{"type":"element","value":"🌊"},{"type":"literal","value":", "},{"type":"element","value":"a"},{"type":"literal","value":", or "},{"type":"element","value":"b"}]]
+{"locale":"en","type":"unit","style":"long"}
+["",[]]
+["",[]]
+["",[]]
+["a",[{"type":"element","value":"a"}]]
+["a, b",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"}]]
+["a, b, c",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"}]]
+["a, b, c, d",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"},{"type":"literal","value":", "},{"type":"element","value":"d"}]]
+[", b, ",[{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "}]]
+["a, , b",[{"type":"element","value":"a"},{"type":"literal","value":", , "},{"type":"element","value":"b"}]]
+[", , ",[{"type":"literal","value":", , "}]]
+["🌊, a, b",[{"type":"element","value":"🌊"},{"type":"literal","value":", "},{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"}]]
+{"locale":"en","type":"unit","style":"short"}
+["",[]]
+["",[]]
+["",[]]
+["a",[{"type":"element","value":"a"}]]
+["a, b",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"}]]
+["a, b, c",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"}]]
+["a, b, c, d",[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "},{"type":"element","value":"c"},{"type":"literal","value":", "},{"type":"element","value":"d"}]]
+[", b, ",[{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", "}]]
+["a, , b",[{"type":"element","value":"a"},{"type":"literal","value":", , "},{"type":"element","value":"b"}]]
+[", , ",[{"type":"literal","value":", , "}]]
+["🌊, a, b",[{"type":"element","value":"🌊"},{"type":"literal","value":", "},{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"}]]
+{"locale":"en","type":"unit","style":"narrow"}
+["",[]]
+["",[]]
+["",[]]
+["a",[{"type":"element","value":"a"}]]
+["a b",[{"type":"element","value":"a"},{"type":"literal","value":" "},{"type":"element","value":"b"}]]
+["a b c",[{"type":"element","value":"a"},{"type":"literal","value":" "},{"type":"element","value":"b"},{"type":"literal","value":" "},{"type":"element","value":"c"}]]
+["a b c d",[{"type":"element","value":"a"},{"type":"literal","value":" "},{"type":"element","value":"b"},{"type":"literal","value":" "},{"type":"element","value":"c"},{"type":"literal","value":" "},{"type":"element","value":"d"}]]
+[" b ",[{"type":"literal","value":" "},{"type":"element","value":"b"},{"type":"literal","value":" "}]]
+["a  b",[{"type":"element","value":"a"},{"type":"literal","value":"  "},{"type":"element","value":"b"}]]
+["  ",[{"type":"literal","value":"  "}]]
+["🌊 a b",[{"type":"element","value":"🌊"},{"type":"literal","value":" "},{"type":"element","value":"a"},{"type":"literal","value":" "},{"type":"element","value":"b"}]]
+{"locale":"en-US","type":"conjunction","style":"long"}
+"[object Intl.ListFormat]"
+"a, b, and c"
+TypeError Constructor Intl.ListFormat requires 'new'
+TypeError invalid_argument
+TypeError invalid_argument
+TypeError invalid_argument
+TypeError invalid_argument
+RangeError Value bad out of range for Intl.ListFormat options property type
+RangeError Value bad out of range for Intl.ListFormat options property style
+RangeError Value bad out of range for Intl.ListFormat options property localeMatcher
+TypeError object null is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError number 12 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError Iterable yielded 1 which is not a string
+TypeError Iterable yielded undefined which is not a string
+TypeError Iterable yielded true which is not a string
+TypeError Iterable yielded #<Object> which is not a string
+TypeError Method Intl.ListFormat.prototype.resolvedOptions called on incompatible receiver #<Object>
+TypeError Method Intl.ListFormat.prototype.format called on incompatible receiver #<Object>
+TypeError Method Intl.ListFormat.prototype.formatToParts called on incompatible receiver #<Object>
+{"locale":"en","type":"conjunction","style":"long"}
+TypeError Iterable yielded 42 which is not a string
+match,type,style,closed
+true x and y
+# ok
