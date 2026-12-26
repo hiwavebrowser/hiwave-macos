@@ -49,7 +49,7 @@ fn script_write_is_seen_by_wasm() {
         &format!(
             r#"
         const bytes = new Uint8Array([{LOAD}]).buffer;
-        const [memId, buf] = W.memoryNew(1, -1);
+        const memId = W.memoryNew(1, -1), buf = W.memoryBuffer(memId);
         const rows = W.instantiate(W.compile(bytes), [["m", "mem", memId]]);
         const load = rows.find(r => r[0] === "load");
         const before = W.call(load[1], [0]);
@@ -71,7 +71,7 @@ fn wasm_write_is_seen_by_script() {
         &format!(
             r#"
         const bytes = new Uint8Array([{STORE}]).buffer;
-        const [memId, buf] = W.memoryNew(1, -1);
+        const memId = W.memoryNew(1, -1), buf = W.memoryBuffer(memId);
         const rows = W.instantiate(W.compile(bytes), [["m", "mem", memId]]);
         const store = rows.find(r => r[0] === "store");
         W.call(store[1], [5, 77]);
@@ -93,7 +93,7 @@ fn an_import_sees_wasms_write_and_wasm_sees_the_imports() {
         &format!(
             r#"
         const bytes = new Uint8Array([{RUN}]).buffer;
-        const [memId, buf] = W.memoryNew(1, -1);
+        const memId = W.memoryNew(1, -1), buf = W.memoryBuffer(memId);
         const view = new Uint8Array(buf);
         const f = () => {{ if (view[0] !== 7) throw new Error("import saw " + view[0]); view[1] = 9; }};
         const rows = W.instantiate(W.compile(bytes), [["m", "mem", memId], ["m", "f", f]]);
@@ -111,7 +111,7 @@ fn the_buffer_reads_as_detached_once_the_realm_is_gone_and_script_cannot_transfe
     let v = eval(
         &mut context,
         r#"
-        globalThis.buf = W.memoryNew(2, -1)[1];
+        globalThis.buf = W.memoryBuffer(W.memoryNew(2, -1));
         let threw = "";
         try { buf.transfer(); } catch (e) { threw = e.constructor.name; }
         threw + ":" + buf.byteLength;
@@ -141,7 +141,7 @@ fn a_memory_with_no_pages_cannot_be_grown_by_wasm_so_its_buffer_stays_the_memory
         &format!(
             r#"
         const bytes = new Uint8Array([{GROW}]).buffer;
-        const [memId, buf] = W.memoryNew(0, -1);
+        const memId = W.memoryNew(0, -1), buf = W.memoryBuffer(memId);
         const rows = W.instantiate(W.compile(bytes), [["m", "mem", memId]]);
         const grown = W.call(rows.find(r => r[0] === "grow")[1], []);
         grown + ":" + buf.byteLength + ":" + W.memoryGrow(memId, 0);

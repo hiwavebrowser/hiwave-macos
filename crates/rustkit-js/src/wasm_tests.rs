@@ -268,7 +268,7 @@ fn a_memory_is_an_undetachable_array_buffer_of_its_initial_pages() {
 }
 
 /// Chrome: JS and wasm see each other's writes (no copy); memory.size 1;
-/// grow(0) answers 1 and keeps the buffer.
+/// grow(0) answers 1 and replaces the buffer.
 #[test]
 fn js_and_wasm_share_the_bytes() {
     let mut rt = rt();
@@ -277,7 +277,7 @@ fn js_and_wasm_share_the_bytes() {
             var ex = new WebAssembly.Instance(new WebAssembly.Module({MEMMOD}), {{ env: {{ memory: m }} }}).exports; \
             new Int32Array(m.buffer)[4] = 1234; var r = [ex.load(16)]; ex.store(32, -7); r.push(new Int32Array(m.buffer)[8]); \
             var b = m.buffer; r.push(ex.size(), m.grow(0), m.buffer === b, m.buffer.byteLength); r.join('|')")),
-        "1234|-7|1|1|true|65536"
+        "1234|-7|1|1|false|65536"
     );
 }
 
@@ -506,7 +506,6 @@ fn portable_memory_cases() {
     let mut expected = chrome.clone();
     // Fixed-size memories. Remove each override when its case matches Chrome.
     for (key, baseline) in [
-        ("zero", serde_json::json!([1, true, 65536])),
         ("callback", serde_json::json!(["RangeError", 65536, 65536, 42])),
         ("empty", serde_json::json!(["RangeError", 0])),
         ("instruction", serde_json::json!([-1, 65536, 65536])),
@@ -523,6 +522,16 @@ fn exported_memory_aliases() {
     let fixture = include_str!("../tests/fixtures/wasm_exports.js");
     let expected: serde_json::Value =
         serde_json::from_str(include_str!("../tests/fixtures/wasm_exports_cft148.json")).unwrap();
+    let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &format!("{fixture}()"))).unwrap();
+    assert_eq!(actual, expected);
+}
+
+/// Chrome 148.0.7778.216: invalid or failed growth leaves the old views live.
+#[test]
+fn memory_buffer_refresh() {
+    let fixture = include_str!("../tests/fixtures/wasm_refresh.js");
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/wasm_refresh_cft148.json")).unwrap();
     let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &format!("{fixture}()"))).unwrap();
     assert_eq!(actual, expected);
 }
