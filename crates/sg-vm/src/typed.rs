@@ -1,8 +1,9 @@
-//! The elements of typed arrays.
+//! The elements of typed arrays, and the numbers a `DataView` reads and writes.
 //!
-//! A typed array is an object of a class of its own kind with four slots, see [`slots`]. How long it is depends on its
-//! buffer, which code of the program can shorten or give away while an argument is converted. So nothing here takes a
-//! length from its caller: each access asks the bytes anew, and the store checks the place once more.
+//! A typed array is an object of a class of its own kind with four slots, see [`slots`]; a `DataView` has the same. How
+//! long it is depends on its buffer, which code of the program can shorten or give away while an argument is converted.
+//! So nothing here takes a length from its caller: each access asks the bytes anew, and the store checks the place once
+//! more.
 use crate::convert::{number_to_string, string_to_number, to_int32};
 use crate::interp::{primitive_number, Halt, Vm};
 use crate::runtime::Descriptor;
@@ -112,21 +113,7 @@ impl<S: Store> Vm<S> {
     pub(crate) fn load_element(&self, array: S::V, class: Class, i: u32) -> Option<S::V> {
         let size = class.element_size()?;
         let view = self.typed_view(array, size).filter(|view| u64::from(i) < view.length)?;
-        let (bytes, at) = (self.store.slot(array, slots::BYTES), view.offset + u64::from(i) * u64::from(size));
-        // Any bits can be in a buffer, and a NaN's are the program's to choose: only the one NaN becomes a value.
-        let float = |d: f64| S::V::number(if d.is_nan() { f64::NAN } else { d });
-        Some(match class {
-            Class::Uint8Array | Class::Uint8ClampedArray => S::V::int32(self.store.read_bytes::<1>(bytes, at)?[0].into()),
-            Class::Int8Array => S::V::int32(i8::from_le_bytes(self.store.read_bytes(bytes, at)?).into()),
-            Class::Uint16Array => S::V::int32(u16::from_le_bytes(self.store.read_bytes(bytes, at)?).into()),
-            Class::Int16Array => S::V::int32(i16::from_le_bytes(self.store.read_bytes(bytes, at)?).into()),
-            Class::Uint32Array => S::V::number(u32::from_le_bytes(self.store.read_bytes(bytes, at)?).into()),
-            Class::Int32Array => S::V::int32(i32::from_le_bytes(self.store.read_bytes(bytes, at)?)),
-            Class::Float16Array => float(from_half(u16::from_le_bytes(self.store.read_bytes(bytes, at)?))),
-            Class::Float32Array => float(f32::from_le_bytes(self.store.read_bytes(bytes, at)?).into()),
-            Class::Float64Array => float(f64::from_le_bytes(self.store.read_bytes(bytes, at)?)),
-            _ => return None,
-        })
+        self.read_as(class, self.store.slot(array, slots::BYTES), view.offset + u64::from(i) * u64::from(size), true)
     }
 
     /// Stores `d` as element `i`, in the array's own kind of number. Does nothing if there is no such element.
@@ -134,21 +121,63 @@ impl<S: Store> Vm<S> {
     pub(crate) fn save_element(&self, array: S::V, class: Class, i: u32, d: f64) {
         let Some(size) = class.element_size() else { return };
         let Some(view) = self.typed_view(array, size).filter(|view| u64::from(i) < view.length) else { return };
-        let (bytes, at) = (self.store.slot(array, slots::BYTES), view.offset + u64::from(i) * u64::from(size));
-        let store = &self.store;
-        // Of an integer's bits the low ones stay, which is what `ToUint8` and the others say.
-        let done = match class {
-            Class::Uint8Array | Class::Int8Array => store.write_bytes(bytes, at, [to_int32(d) as u8]),
-            // `as` keeps to the range and makes 0 of NaN.
-            Class::Uint8ClampedArray => store.write_bytes(bytes, at, [d.round_ties_even() as u8]),
-            Class::Uint16Array | Class::Int16Array => store.write_bytes(bytes, at, (to_int32(d) as u16).to_le_bytes()),
-            Class::Uint32Array | Class::Int32Array => store.write_bytes(bytes, at, to_int32(d).to_le_bytes()),
-            Class::Float16Array => store.write_bytes(bytes, at, to_half(d).to_le_bytes()),
-            Class::Float32Array => store.write_bytes(bytes, at, (if d.is_nan() { f32::NAN } else { d as f32 }).to_le_bytes()),
-            Class::Float64Array => store.write_bytes(bytes, at, (if d.is_nan() { f64::NAN } else { d }).to_le_bytes()),
-            _ => true,
-        };
+        let done = self.write_as(class, self.store.slot(array, slots::BYTES), view.offset + u64::from(i) * u64::from(size), d, true);
         debug_assert!(done, "an element inside the view is inside the bytes");
+    }
+
+    /// The bytes from `at` on as an element of a typed array of this class; `little` says that the lowest is first.
+    /// `None` if they are not all there.
+    #[inline(always)]
+    pub(crate) fn read_as(&self, class: Class, bytes: S::V, at: u64, little: bool) -> Option<S::V> {
+        // Any bits can be in a buffer, and a NaN's are the program's to choose: only the one NaN becomes a value.
+        let float = |d: f64| S::V::number(if d.is_nan() { f64::NAN } else { d });
+        Some(match class {
+            Class::Uint8Array | Class::Uint8ClampedArray => S::V::int32(self.store.read_bytes::<1>(bytes, at)?[0].into()),
+            Class::Int8Array => S::V::int32(i8::from_le_bytes(self.store.read_bytes(bytes, at)?).into()),
+            Class::Uint16Array => S::V::int32(u16::from_le_bytes(self.read_ordered(bytes, at, little)?).into()),
+            Class::Int16Array => S::V::int32(i16::from_le_bytes(self.read_ordered(bytes, at, little)?).into()),
+            Class::Uint32Array => S::V::number(u32::from_le_bytes(self.read_ordered(bytes, at, little)?).into()),
+            Class::Int32Array => S::V::int32(i32::from_le_bytes(self.read_ordered(bytes, at, little)?)),
+            Class::Float16Array => float(from_half(u16::from_le_bytes(self.read_ordered(bytes, at, little)?))),
+            Class::Float32Array => float(f32::from_le_bytes(self.read_ordered(bytes, at, little)?).into()),
+            Class::Float64Array => float(f64::from_le_bytes(self.read_ordered(bytes, at, little)?)),
+            _ => return None,
+        })
+    }
+
+    /// Stores `d` as [`Vm::read_as`] reads it. `false`, and nothing is stored, if not all of its bytes are there.
+    #[inline(always)]
+    pub(crate) fn write_as(&self, class: Class, bytes: S::V, at: u64, d: f64, little: bool) -> bool {
+        // Of an integer's bits the low ones stay, which is what `ToUint8` and the others say.
+        match class {
+            Class::Uint8Array | Class::Int8Array => self.store.write_bytes(bytes, at, [to_int32(d) as u8]),
+            // `as` keeps to the range and makes 0 of NaN.
+            Class::Uint8ClampedArray => self.store.write_bytes(bytes, at, [d.round_ties_even() as u8]),
+            Class::Uint16Array | Class::Int16Array => self.write_ordered(bytes, at, (to_int32(d) as u16).to_le_bytes(), little),
+            Class::Uint32Array | Class::Int32Array => self.write_ordered(bytes, at, to_int32(d).to_le_bytes(), little),
+            Class::Float16Array => self.write_ordered(bytes, at, to_half(d).to_le_bytes(), little),
+            Class::Float32Array => self.write_ordered(bytes, at, (if d.is_nan() { f32::NAN } else { d as f32 }).to_le_bytes(), little),
+            Class::Float64Array => self.write_ordered(bytes, at, (if d.is_nan() { f64::NAN } else { d }).to_le_bytes(), little),
+            _ => false,
+        }
+    }
+
+    /// `N` bytes, the lowest first.
+    #[inline(always)]
+    fn read_ordered<const N: usize>(&self, bytes: S::V, at: u64, little: bool) -> Option<[u8; N]> {
+        let mut read = self.store.read_bytes::<N>(bytes, at)?;
+        if !little {
+            read.reverse();
+        }
+        Some(read)
+    }
+
+    #[inline(always)]
+    fn write_ordered<const N: usize>(&self, bytes: S::V, at: u64, mut write: [u8; N], little: bool) -> bool {
+        if !little {
+            write.reverse();
+        }
+        self.store.write_bytes(bytes, at, write)
     }
 
     /// Whether an object of this class is a typed array and `key` stands for one of its elements, there or not. No such
