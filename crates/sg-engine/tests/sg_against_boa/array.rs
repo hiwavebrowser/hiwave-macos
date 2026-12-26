@@ -370,9 +370,9 @@ const LOOKUPS: &[(&str, f64, f64, f64)] = &[
     ("a.toReversed()", 1.0, 0.0, 0.0),
     ("a.toSpliced(1, 1)", 1.0, 0.0, 0.0),
     ("a.with(1, 1)", 1.0, 0.0, 0.0),
-    ("a.toSorted()", 5.0, 0.0, 0.0),
+    ("a.toSorted()", 3.0, 0.0, 0.0),
     // These write into an array the program may have changed.
-    ("a.sort()", 7.0, 1.0, 0.0),
+    ("a.sort()", 5.0, 1.0, 0.0),
     ("a.reverse()", 3.0, 1.0, 0.0),
     ("a.fill(1)", 1.0, 1.0, 0.0),
     ("a.unshift(0)", 3.0, 1.0, 0.0),
