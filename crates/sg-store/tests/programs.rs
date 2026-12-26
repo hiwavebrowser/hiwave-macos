@@ -1,9 +1,12 @@
 //! Programs run on the heap store and on the stand-in, which must print the same lines and end the same way.
 
+#[path = "../../sg-vm/tests/every_store/mod.rs"]
+mod every_store;
+
 use sg_bytecode::compile;
 use sg_store::HeapStore;
 use sg_vm::model::Model;
-use sg_vm::{Halt, Kind, Store, Vm, Word};
+use sg_vm::{BytesInfo, Kind, OutOfMemory, Store, Vm, Word};
 use std::time::Instant;
 
 fn run<S: Store>(store: S, source: &str) -> String {
@@ -54,6 +57,16 @@ const PROGRAMS: &[&str] = &[
      var w = 1n << 20000n; w -= 1n; print(w.toString(36).length, w >> 19990n, (w & 0xffffffffffffffffffn) + 1n, w === (1n << 20000n) - 1n);",
     "print([3n, -1n, 2n, 0n].sort().join(), [1n, 2n].indexOf(2n), 2n > ['1.5'], 9007199254740993n == '9007199254740993', BigInt.asIntN(64, 1n << 63n)); \
      try { 1n + 1; } catch (e) { print(e.message); } try { 1n / 0n; } catch (e) { print(e.message); } throw 1n;",
+    // Buffers: made, cut, resized, given away; what they refuse; held by objects and dropped.
+    "var b = new ArrayBuffer(100000, { maxByteLength: 200000 }); b.resize(150000); b.resize(10); var c = b.transfer(70000); \
+     print(b.detached, b.byteLength, b.maxByteLength, c.byteLength, c.maxByteLength, c.resizable, c.slice(5, -5).byteLength); \
+     var d = c.transferToFixedLength(); print(d.resizable, d.byteLength, c.detached, ArrayBuffer.isView(d), Object.prototype.toString.call(d));",
+    "function t(f) { try { print(f()); } catch (e) { print(e.name, e.message); } } var b = new ArrayBuffer(8, { maxByteLength: 16 }); \
+     t(() => b.resize(17)); t(() => new ArrayBuffer(-1)); t(() => new ArrayBuffer(9, { maxByteLength: 8 })); t(() => new ArrayBuffer(2 ** 34)); \
+     t(() => new ArrayBuffer(2 ** 40)); t(() => new ArrayBuffer(1, { maxByteLength: 2 ** 34 }).maxByteLength); b.transfer(); t(() => b.slice(0)); t(() => b.resize(1)); \
+     class B extends ArrayBuffer { constructor(n) { super(n); this.n = n; } } var s = new B(9).slice(2); t(() => s.n + ' ' + (s instanceof B));",
+    "var keep = []; for (var i = 0; i < 60; i++) { var b = new ArrayBuffer(i * 3000, { maxByteLength: 1e6 }); keep[i % 7] = { b, n: i }; } \
+     print(keep.map(k => k.n + ':' + k.b.byteLength).join());",
     "var keep = []; for (var i = 0; i < 300; i++) keep.push({ n: i, s: 'item ' + i }); print(keep[299].s);",
 ];
 
@@ -122,22 +135,37 @@ fn a_bigint_reads_back_as_it_was_made() {
     assert!(store.with_string(store.atom(atom), |units| units == text));
 }
 
-/// This store keeps no bytes of a buffer yet. The program stops: it is not told of an error it could catch.
 #[test]
-fn a_buffer_stops_the_program() {
-    for source in [
-        "new ArrayBuffer();",
-        "try { new ArrayBuffer(8, {maxByteLength: 9}); } catch (e) {} print('went on');",
-        "class B extends ArrayBuffer {} new B(1);",
-    ] {
-        let mut vm = Vm::new(HeapStore::new(1 << 14, 0)).expect("an empty heap has room");
-        assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
-        vm.set_native_stack(1 << 20);
-        let main = compile(source, 1 << 20).unwrap_or_else(|e| panic!("{e:?}: {source}"));
-        let program = vm.load(&main).expect("good bytecode");
-        let end = vm.run(program).map(|_| ());
-        assert!(matches!(end, Err(Halt::Unsupported("an ArrayBuffer on a store without bytes"))), "{end:?}: {source}");
-        assert!(vm.output().is_empty(), "{source}");
+fn bytes_do_what_vectors_would() {
+    for seed in 1..=10 {
+        every_store::against_vectors(&HeapStore::new(64, 0), seed, 1000);
+        every_store::against_vectors(&HeapStore::new(64, 1), seed, 200);
+    }
+}
+
+/// Maximums take no memory, but all of them together have a limit. Dropped and detached ones no longer count.
+#[test]
+fn maximums_have_a_limit_together() {
+    for stress in [0, 1] {
+        every_store::maximums_of(&HeapStore::new(100, stress));
+    }
+}
+
+/// One of a gigabyte does not fit this heap; one that is longer is refused whatever there is room for.
+#[test]
+fn what_there_is_no_memory_for_is_refused_and_changes_nothing() {
+    let store = HeapStore::new(4, 0);
+    let cell = &store.registers()[0];
+    store.set_top(1);
+    for length in [1 << 30, (1 << 30) + 1, 1 << 40, u64::MAX] {
+        assert_eq!(store.new_bytes(length, None).err(), Some(OutOfMemory));
+        cell.set(store.new_bytes(4, Some(1 << 34)).expect("a maximum takes no memory"));
+        assert!(store.write_bytes(cell.get(), 0, [1, 2, 3, 4]));
+        let refused = if length <= 1 << 34 { Err(OutOfMemory) } else { Ok(false) };
+        assert_eq!(store.set_bytes_length(cell, length), refused);
+        assert_eq!(store.transfer_bytes(cell, length, None).err(), Some(OutOfMemory));
+        assert_eq!(store.read_bytes(cell.get(), 0), Some([1, 2, 3, 4]));
+        assert_eq!(store.bytes_info(cell.get()), BytesInfo { length: 4, maximum: Some(1 << 34), detached: false });
     }
 }
 

@@ -432,6 +432,9 @@ impl Room {
     }
 }
 
+/// The most bytes a store lets one buffer have. A program can see where that ends, so it is the same in every store.
+pub const MOST_BYTES: u64 = 1 << 30;
+
 /// The heap and object model as the interpreter sees them.
 ///
 /// The contract every store keeps, and every caller may rely on:
@@ -448,9 +451,6 @@ pub trait Store {
     /// Whether this store keeps the tables of maps and sets. In one that does not, making a [`Class::Map`] or
     /// [`Class::Set`] stops the program, so its `table_` methods are never called.
     const TABLES: bool;
-    /// Whether it keeps the bytes of buffers. In one that does not, making a [`Class::ArrayBuffer`] stops the program,
-    /// so its `_bytes` methods are never called.
-    const BYTES: bool;
 
     /// The register stack. The collector reads and rewrites the part below `top`, so all of that must be valid.
     fn registers(&self) -> &[Cell<Self::V>];
