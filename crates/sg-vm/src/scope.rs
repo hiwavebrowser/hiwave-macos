@@ -385,50 +385,36 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// The prototype: an object or `null`.
     pub fn proto(&self, object: Local) -> R<Local<'_>> {
-        self.root(self.store().proto(self.peek(object)))
+        self.root(self.vm.proto_of(self.peek(object))?)
     }
 
-    // The next four cannot fail yet: they will run a program's code when the object is a proxy.
-
-    /// `[[SetPrototypeOf]]` of an ordinary object: `false` when the object is not extensible or `proto` has
-    /// `object` among its own prototypes. `proto` is an object or `null`.
+    /// `[[SetPrototypeOf]]`: `false` when the object refuses. `proto` is an object or `null`.
     pub fn set_proto(&self, object: Local, proto: Local) -> R<bool> {
-        let store = self.store();
-        let (object, proto) = (self.peek(object), self.peek(proto));
-        if store.proto(object).bits() == proto.bits() {
-            return Ok(true);
-        }
-        if !store.extensible(object) {
-            return Ok(false);
-        }
-        let mut p = proto;
-        while p.is_object() {
-            if p.bits() == object.bits() {
-                return Ok(false);
-            }
-            p = store.proto(p);
-        }
-        store.set_proto(object, proto);
-        Ok(true)
+        self.vm.set_proto_obj(self.cell(object)?, self.cell(proto)?)
     }
 
     pub fn is_extensible(&self, object: Local) -> R<bool> {
-        Ok(self.store().extensible(self.peek(object)))
+        self.vm.is_extensible_obj(self.cell(object)?)
     }
 
-    /// `[[PreventExtensions]]`. `false`, and nothing changes, for a typed array whose length can change with its buffer.
+    /// `[[PreventExtensions]]`.
     pub fn prevent_extensions(&self, object: Local) -> R<bool> {
-        let (store, o) = (self.store(), self.peek(object));
-        if store.class(o).element_size().is_some() && store.bytes_info(store.slot(o, slots::BYTES)).maximum.is_some() {
-            return Ok(false);
-        }
-        store.prevent_extensions(o);
-        Ok(true)
+        self.vm.prevent_extensions_obj(self.cell(object)?)
     }
 
     /// `IsArray`.
     pub fn is_array(&self, value: Local) -> R<bool> {
-        Ok(self.is_object(value) && self.class(value) == Class::Array)
+        self.vm.is_array_val(self.peek(value))
+    }
+
+    /// Creates a `Proxy` exotic object wrapping `target` with `handler`.
+    pub fn new_proxy(&self, target: Local, handler: Local) -> R<Local<'_>> {
+        self.vm.new_proxy(self, target, handler)
+    }
+
+    /// Revokes a `Class::Proxy` object.
+    pub fn revoke_proxy(&self, proxy: Local) {
+        self.vm.revoke_proxy(self.peek(proxy));
     }
 
     /// An array's `length`. Panics if it is not an array.

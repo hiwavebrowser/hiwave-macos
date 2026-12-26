@@ -311,6 +311,8 @@ classes! {
     Locale,
     /// Slot 0 is the pattern's text as it was given, 1 the flags as a number, 2 the library's.
     RegExp,
+    /// Slot 0 is the target, 1 the handler; both `null` once revoked. Left out of `stores_its_indices`.
+    Proxy,
     /// Slot 0 is the matcher, `undefined` once finished; 1 the string; 2 flags (bit 0 global, bit 1 unicode).
     RegExpStringIterator,
 }
@@ -542,7 +544,10 @@ pub trait Store {
     /// A function object with no properties. `env` as for [`Store::new_env`].
     fn new_function(&self, code: u32, env: &Cell<Self::V>, this: Option<&Cell<Self::V>>, proto: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
     /// A function object that runs native code, with `slots` internal slots of `undefined`.
-    fn new_native(&self, native: u32, proto: &Cell<Self::V>, slots: u8) -> Result<Self::V, OutOfMemory>;
+    fn new_native(&self, native: u32, proto: &Cell<Self::V>, slots: u8) -> Result<Self::V, OutOfMemory> {
+        self.new_native_as(native, proto, Class::Function, slots)
+    }
+    fn new_native_as(&self, native: u32, proto: &Cell<Self::V>, class: Class, slots: u8) -> Result<Self::V, OutOfMemory>;
     fn callable(&self, object: Self::V) -> Option<Callable<Self::V>>;
 
     /// An object with no properties and `slots` internal slots of `undefined`. `proto` holds an object or `null`.
