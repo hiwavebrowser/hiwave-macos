@@ -1389,7 +1389,9 @@ fn titled_server() -> String {
                 }
             }
             let path = String::from_utf8_lossy(&request).split_whitespace().nth(1).unwrap_or("/").to_string();
-            let body = format!("<!doctype html><title>{path}</title><p>{path}");
+            // WINDOW-CLOSE: /closes asks to close its tab from its first script.
+            let script = if path == "/closes" { "<script>window.first = String((close(), closed));</script>" } else { "" };
+            let body = format!("<!doctype html><title>{path}</title><p>{path}{script}");
             let _ = write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
@@ -1432,6 +1434,103 @@ fn a_page_closes_no_locked_tab() {
     assert!(matches!(answer(&state, b, opened), Answer::Close(_)), "unlocked");
     state.lock().unwrap().lock_tab(b).expect("lock b");
     assert_eq!(answer(&state, b, opened), Answer::Keep(LOCKED));
+}
+
+/// WINDOW-CLOSE (R1 on #2417): a tab a page opened is told so before its load, so its first
+/// script may close it. Until then a new view, or a shared one that showed another tab, had the
+/// rights it was made with until its next turn. Content-thread pages, view per tab off and on.
+/// Run by `cargo test -p hiwave-app --features rustkit --bin hiwave a_page_closes`.
+#[test]
+fn a_page_closes_its_tab_from_its_first_script() {
+    use crate::NavInitiator;
+    let mode = Mode::ContentThread;
+    for per_tab in [false, true] {
+        let what = format!("per_tab={per_tab}");
+        let base = titled_server();
+        let (state, _dir) = crate::internal_nav_tests::state_with_tab(&format!("{base}/a"));
+        let a = state.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("tab a");
+        let views = std::cell::RefCell::new(TabViews::new(per_tab, Some(a), make(mode)));
+        let chrome = QuietChrome;
+        let turn = || crate::reconcile_tab_views(&views, &state, || Some(make(mode)), &chrome);
+        let report = |shown: &UnifiedContentWebView| {
+            let updates = rk(shown).take_chrome_updates();
+            if let Some(tab) = rk(shown).page_tab() {
+                crate::address_bar::on_tab_page_update(&state, &chrome, tab, &updates);
+            }
+        };
+        // Tab a, typed, with two entries: its rights (may not close) stay with a shared view.
+        for path in ["/a", "/a2"] {
+            let shown = turn();
+            crate::on_navigate(&views, format!("{base}{path}"), NavInitiator::Page, &state, &*shown, &chrome);
+            titled(&shown, path, &what, &report);
+            assert_eq!(crate::page_close::turn(rk(&shown), rk(&shown).page_tab(), &state), None, "{what}");
+        }
+        let open = rustkit_engine::OpenRequest {
+            url: format!("{base}/closes"),
+            opener: true,
+            initiator: "kind=open".into(),
+            post: None,
+            from: None,
+        };
+        let shown = turn();
+        let b = crate::on_open_request(&views, &state, rk(&shown), &open).expect("tab b made");
+        let shown = turn();
+        crate::on_navigate_tab(&views, b.0, open.url.clone(), NavInitiator::Page, &state, &*shown, &chrome);
+        titled(&shown, "/closes", &what, &report);
+        assert_eq!(read(&shown, "window.first"), "true", "{what}: window.closed in the first script");
+    }
+}
+
+/// WINDOW-CLOSE (R1 on #2417): the chrome runs the close script later, so it acts on the tab as
+/// the chrome then shows it: the opener is selected only if the tab is still shown. The tab is
+/// closed even when the strip does not hold it: another workspace's, or one closed already
+/// (R2 on #2453). Run by
+/// `cargo test -p hiwave-app --features rustkit --bin hiwave a_page_closes`.
+#[test]
+fn a_page_closes_its_tab_as_the_chrome_shows_it_then() {
+    use crate::page_close::{answer, Answer};
+    let (state, _dir) = crate::internal_nav_tests::state_with_tab("https://a.test/");
+    let a = state.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("tab a");
+    let _ = crate::ipc::commands::handle_message(
+        &state,
+        crate::ipc::IpcMessage::CreateTab { url: Some("https://b.test/".to_string()) },
+    );
+    let b = state.lock().unwrap().shell.list_tabs(None).into_iter().map(|t| t.id).find(|id| *id != a).expect("tab b");
+    state.lock().unwrap().opened_from.insert(b, a);
+    let opened = rustkit_engine::CloseRights { opened_by_page: true, one_document: true };
+    let Answer::Close(script) = answer(&state, b, opened) else { panic!("tab b stays") };
+    // Tabs c and d in another workspace, d opened by c's page: the strip does not hold them.
+    let more = |url: &str| {
+        let _ = crate::ipc::commands::handle_message(&state, crate::ipc::IpcMessage::CreateTab { url: Some(url.to_string()) });
+        state.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("a tab")
+    };
+    let (c, d) = (more("https://c.test/"), more("https://d.test/"));
+    {
+        let mut s = state.lock().unwrap();
+        let other = s.shell.create_workspace("other".into());
+        for tab in [c, d] {
+            s.shell.move_tab_to_workspace(tab, other).expect("moved");
+        }
+        s.opened_from.insert(d, c);
+    }
+    let Answer::Close(other) = answer(&state, d, opened) else { panic!("tab d stays") };
+    let (a, b, d) = (a.0, b.0, d.0);
+    for (strip, script, want) in [
+        (format!("<div class='tab' data-id='{a}'></div><div class='tab active' data-id='{b}'></div>"), &script, format!("activate_tab:{a},close_tab:{b}")),
+        (format!("<div class='tab active' data-id='{a}'></div><div class='tab' data-id='{b}'></div>"), &script, format!("close_tab:{b}")),
+        // Closed by the person already: closing it again does nothing.
+        (format!("<div class='tab active' data-id='{a}'></div>"), &script, format!("close_tab:{b}")),
+        (format!("<div class='tab active' data-id='{a}'></div><div class='tab' data-id='{b}'></div>"), &other, format!("close_tab:{d}")),
+    ] {
+        let chrome = make(Mode::Inline);
+        load(&chrome, &format!("<body>{strip}<script>var calls = []; function sendIpc(c, m) {{ calls.push(c + ':' + m.id); }}</script>"));
+        let _ = rk(&chrome).read_for_test(script);
+        assert_eq!(read(&chrome, "calls.join()"), want, "{strip}");
+    }
+    // And the shell closes it in its workspace.
+    let closed = crate::ipc::commands::handle_message(&state, crate::ipc::IpcMessage::CloseTab { id: d.to_string() });
+    assert!(matches!(closed, crate::ipc::IpcResponse::Success { .. }));
+    assert!(state.lock().unwrap().shell.get_tab(hiwave_core::types::TabId(d)).is_none(), "tab d is gone");
 }
 
 /// WINDOW-CLOSE (`tools/parity_oracle/window_close_cases.json`, Chrome for Testing
@@ -1490,12 +1589,12 @@ fn a_page_closes_only_the_tabs_chrome_lets_it() {
             // chrome's answer: the tab it closed and selected, else None.
             let close = |shown: &Arc<UnifiedContentWebView>| {
                 let tab = rk(shown).page_tab();
-                assert_eq!(crate::page_close::turn(rk(shown), tab, &views, &state), None, "{what}: nothing asked yet");
+                assert_eq!(crate::page_close::turn(rk(shown), tab, &state), None, "{what}: nothing asked yet");
                 let closed = read(shown, "(window.close(), window.closed)");
                 let deadline = Instant::now() + Duration::from_secs(2);
                 let script = loop {
                     let _ = rk(shown).process_events();
-                    if let Some(script) = crate::page_close::turn(rk(shown), tab, &views, &state) {
+                    if let Some(script) = crate::page_close::turn(rk(shown), tab, &state) {
                         break Some(script);
                     }
                     if Instant::now() >= deadline {
@@ -1551,12 +1650,12 @@ fn a_page_closes_only_the_tabs_chrome_lets_it() {
             // Its reports are taken (the content thread's load state comes with them) and dropped.
             titled(&shown, "/one", &what, &|v: &UnifiedContentWebView| drop(rk(v).take_chrome_updates()));
             let tab = rk(&shown).page_tab();
-            let _ = crate::page_close::turn(rk(&shown), tab, &views1, &state1);
+            let _ = crate::page_close::turn(rk(&shown), tab, &state1);
             assert_eq!(read(&shown, "(window.close(), window.closed)"), "true", "{what}: one entry may close");
             let deadline = Instant::now() + Duration::from_secs(2);
             while Instant::now() < deadline {
                 let _ = rk(&shown).process_events();
-                assert_eq!(crate::page_close::turn(rk(&shown), tab, &views1, &state1), None, "{what}: the last tab");
+                assert_eq!(crate::page_close::turn(rk(&shown), tab, &state1), None, "{what}: the last tab");
                 std::thread::sleep(Duration::from_millis(20));
             }
             assert_eq!(read_until(&shown, "window.closed", |t| t == "false"), "false", "{what}: kept open");

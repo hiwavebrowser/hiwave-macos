@@ -319,7 +319,7 @@
         return list;
     }
     function changed(el) {
-        post(function () { fire(listOf(el), 'change'); }, 0);
+        __rk.queueTask(function () { fire(listOf(el), 'change'); });
     }
     function wake(el, s, t, next) {
         unpost(s.timer);
@@ -372,7 +372,8 @@
             if (moved) out.push([Infinity, order, track, 'cuechange']);
         });
         out.sort(function (a, b) { return (a[0] === b[0] ? 0 : a[0] - b[0]) || a[1] - b[1]; });
-        if (out.length) post(function () { out.forEach(function (e) { fire(e[2], e[3]); }); }, 0);
+        // Tasks, not timers: a hidden page's timer alignment does not hold them (VT2).
+        if (out.length) __rk.queueTask(function () { out.forEach(function (e) { fire(e[2], e[3]); }); });
         wake(el, s, t, next);
     }
 
@@ -398,7 +399,7 @@
         }
         s.items.push(track);
         resize(list);
-        post(function () { fire(list, 'addtrack', track); }, 0);
+        __rk.queueTask(function () { fire(list, 'addtrack', track); });
         changed(this);
         return track;
     };

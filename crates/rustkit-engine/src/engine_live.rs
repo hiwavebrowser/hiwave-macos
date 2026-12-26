@@ -783,6 +783,12 @@ impl Engine {
             }
             (child, document, target, width, height)
             };
+            // VT2: a frame made while its page is hidden starts hidden, with no event, before its
+            // first script runs.
+            let hidden_at_start = self.views.get(&id).is_some_and(|v| v.page_hidden);
+            if hidden_at_start {
+                let _ = child.set_page_hidden(true, false);
+            }
             // The iframe's margins are its document's body's (HTML §15.3.6): Blink gives the body the
             // attributes, and so does this, before the document's own scripts.
             for name in ["marginwidth", "marginheight"] {
@@ -1020,10 +1026,10 @@ impl Engine {
                     child.set_module_base(page.as_str());
                 }
             }
-            // VT2: a frame made while its page is hidden starts hidden, with no event.
+            // The page may have been shown or hidden while the frame's scripts were fetched.
             let hidden = self.views.get(&id).is_some_and(|v| v.page_hidden);
-            if hidden {
-                let _ = child.set_page_hidden(true, false);
+            if hidden != hidden_at_start {
+                let _ = child.set_page_hidden(hidden, false);
             }
             if let Some(frame) = self.views.get_mut(&fid) {
                 // The frame's first layout starts its animations: at the timeline's time now,

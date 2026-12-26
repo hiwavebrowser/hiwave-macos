@@ -206,6 +206,8 @@ fn open_external_url_makes_an_active_tab_for_web_urls_only() {
     assert_eq!(count(&state), before + 1, "a tab was added, the current one kept");
     assert_eq!(active_tab_url(&state), "https://example.com/from-mail");
     assert_eq!(state.lock().unwrap().shell.get_active_tab().map(|t| t.id), Some(made));
+    // WINDOW-CLOSE: the person's tab, not a page's: its page may close it with one entry only.
+    assert!(!state.lock().unwrap().opened_by_page.contains(&made), "another app's link is no page's tab");
     for refused in ["about:blank", "hiwave://settings", "javascript:alert(1)", "file:///etc/hosts", "data:text/html,x"] {
         assert!(crate::open_external_url(&state, refused).is_none(), "{refused} became a tab");
     }

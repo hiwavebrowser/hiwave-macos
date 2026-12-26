@@ -712,11 +712,12 @@ fn observe_app_hiding(changed: impl Fn() + 'static) {
         let changed = changed.clone();
         let block = block::ConcreteBlock::new(move |_note: id| changed()).copy();
         // SAFETY: plain Foundation calls on the main thread; the centre copies the block and keeps
-        // it with the observer token, which is never removed.
+        // it with the observer token, which is never removed. `name` is ours (alloc/init): the
+        // centre keeps its own copy, and ours is released when it drops.
         unsafe {
-            let name = NSString::alloc(nil).init_str(name);
+            let name = objc::rc::StrongPtr::new(NSString::alloc(nil).init_str(name));
             let center: id = msg_send![class!(NSNotificationCenter), defaultCenter];
-            let _token: id = msg_send![center, addObserverForName: name object: nil queue: nil usingBlock: &*block];
+            let _token: id = msg_send![center, addObserverForName: *name object: nil queue: nil usingBlock: &*block];
         }
     }
 }
@@ -833,7 +834,7 @@ fn pump_background_tab(
     };
     // WINDOW-CLOSE: a background page may close its own tab too (an inline one only on its turn).
     if turned {
-        if let Some(script) = page_close::turn(view, Some(tab.0), views, state) {
+        if let Some(script) = page_close::turn(view, Some(tab.0), state) {
             let _ = proxy.send_event(UserEvent::EvaluateScript(script));
         }
     }
@@ -2347,6 +2348,10 @@ fn on_open_request(
     let tab = open_page_tab(state, &open.url);
     if let Some(tab) = tab {
         rustkit_engine::note_opened_tab(tab.0, &open.url, open.from.as_ref());
+        // WINDOW-CLOSE: its page may close it. Not a tab from another app's link (`open_external_url`).
+        if let Ok(mut s) = state.lock() {
+            s.opened_by_page.insert(tab);
+        }
     }
     views.borrow_mut().note_open_request(opener, open, tab);
     tab
@@ -4905,7 +4910,7 @@ fn main() {
                             }
                         }
                         // WINDOW-CLOSE: the page's window.close().
-                        if let Some(script) = page_close::turn(view, view.page_tab(), &tab_views, &state_for_events) {
+                        if let Some(script) = page_close::turn(view, view.page_tab(), &state_for_events) {
                             let _ = click_proxy.send_event(UserEvent::EvaluateScript(script));
                         }
                         if let Some((url, from_user)) = view.take_script_navigation() {

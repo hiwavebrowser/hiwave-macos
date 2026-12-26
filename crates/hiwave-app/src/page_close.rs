@@ -6,14 +6,12 @@
 //! Each turn the app tells every live view what its tab may do ([`turn`]); the page decides at
 //! once (`window.closed`), and the app checks again here before it closes anything.
 
-use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use hiwave_core::types::TabId;
 use tracing::info;
 
 use crate::state::AppState;
-use crate::tab_views::TabViews;
 use crate::webview_rustkit::RustKitView;
 
 /// Chrome 148's console line for a tab its page may not close.
@@ -49,24 +47,26 @@ pub(crate) fn answer(state: &Arc<Mutex<AppState>>, tab: TabId, rights: rustkit_e
         return Answer::Keep(LAST_TAB);
     }
     // Chrome shows the opener again when the tab it opened closes while shown.
-    let shown = state.shell.get_active_tab().is_some_and(|active| active.id == tab);
-    let back = state.opened_from.get(&tab).copied().filter(|from| shown && state.shell.get_tab(*from).is_some());
-    let back = back.map(|from| format!("sendIpc('activate_tab', {{ id: '{}' }}); ", from.0)).unwrap_or_default();
-    Answer::Close(format!("{back}sendIpc('close_tab', {{ id: '{}' }});", tab.0))
+    let back = state.opened_from.get(&tab).copied().filter(|from| state.shell.get_tab(*from).is_some());
+    let back = back
+        .map(|from| format!("if (t && t.classList.contains('active')) sendIpc('activate_tab', {{ id: '{}' }}); ", from.0))
+        .unwrap_or_default();
+    // The chrome runs it later: by then the person may have shown another tab. The strip holds the
+    // shown workspace's tabs only; closing a tab already gone does nothing.
+    Answer::Close(format!(
+        "(function () {{ var t = document.querySelector('.tab[data-id=\"{id}\"]'); {back}sendIpc('close_tab', {{ id: '{id}' }}); }})();",
+        id = tab.0
+    ))
 }
 
 /// One turn of `view`, which shows `tab`: the page hears what the tab may do, and a close it
 /// asked for is answered. The chrome script that closes the tab, if it closes.
-pub(crate) fn turn(
-    view: &RustKitView,
-    tab: Option<u64>,
-    views: &RefCell<TabViews>,
-    state: &Arc<Mutex<AppState>>,
-) -> Option<String> {
+pub(crate) fn turn(view: &RustKitView, tab: Option<u64>, state: &Arc<Mutex<AppState>>) -> Option<String> {
     let tab = TabId(tab?);
     // Taken first: the events it harvests may bring the tab a new history entry.
     let asked = view.take_close_request();
-    let rights = view.set_close_rights(views.borrow().opened_by_page(tab));
+    let opened_by_page = state.lock().is_ok_and(|s| s.opened_by_page.contains(&tab));
+    let rights = view.set_close_rights(opened_by_page);
     if !asked {
         return None;
     }
