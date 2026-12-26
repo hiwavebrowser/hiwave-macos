@@ -172,6 +172,8 @@ pub struct Vm<S: Store> {
     pub(crate) has_instance: Cell<u32>,
     pub(crate) around: Around,
     pub(crate) promises: Cell<Promises<S>>,
+    /// The instruction the next run of the loop starts at, when it is a generator going on: its frame is in place.
+    pub(crate) resuming: Cell<Option<u32>>,
     pub(crate) resume: Cell<Resume<S>>,
     pub(crate) running_jobs: Cell<bool>,
 }
@@ -198,6 +200,7 @@ impl<S: Store> Vm<S> {
             has_instance: Cell::new(u32::MAX),
             around: Around::default(),
             promises: Cell::new(Promises::missing()),
+            resuming: Cell::new(None),
             resume: Cell::new(no_resume),
             running_jobs: Cell::new(false),
         };
@@ -382,7 +385,7 @@ impl<S: Store> Vm<S> {
 
     /// Calls what is in the window at `base`: the callee, `this`, then `argc` arguments, all below the stack's top.
     pub(crate) fn call_window(&self, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
-        if self.stack.get().abs_diff(stack_address()) > self.native_stack {
+        if self.too_deep() {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
         // A call no instruction made: by native code, a conversion or an accessor. The loop it starts has a budget
@@ -395,7 +398,12 @@ impl<S: Store> Vm<S> {
         }
     }
 
-    fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+    /// Whether native code is as deep as it may call back in.
+    pub(crate) fn too_deep(&self) -> bool {
+        self.stack.get().abs_diff(stack_address()) > self.native_stack
+    }
+
+    pub(crate) fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
         if self.counting.get() {
             self.interpret::<true>(entry, this, base, argc, construct)
         } else {
@@ -453,7 +461,7 @@ impl<S: Store> Vm<S> {
             Some(Callable::Native(n)) => self.natives.borrow()[n as usize].constructor,
             Some(Callable::Script { code, .. }) => {
                 let flags = self.loaded(code).f.flags;
-                !flags.arrow && !flags.method
+                !flags.arrow && !flags.method && !flags.generator
             }
             None => false,
         }
@@ -832,7 +840,7 @@ impl<S: Store> Vm<S> {
         let registers = self.store.registers();
         let this = &registers[from + 1];
         if construct {
-            if f.flags.arrow || f.flags.method {
+            if f.flags.arrow || f.flags.method || f.flags.generator {
                 return Err(self.unworded(ErrorKind::Type, "not a constructor"));
             }
             // The register holds `new.target` until now: the new object's prototype is that function's `prototype`,
@@ -858,8 +866,9 @@ impl<S: Store> Vm<S> {
         let registers = store.registers();
         let mut frames: Vec<Frame> = Vec::new();
         let mut at = entry;
-        let (mut pc, mut base) = (0usize, start);
-        let mut top = store.top().max(self.prepare(&at, this, base, argc, construct, 0)?);
+        let resumed = self.resuming.take();
+        let (mut pc, mut base) = (resumed.map_or(0, |pc| pc as usize), start);
+        let mut top = store.top().max(if resumed.is_some() { start + at.f.frame_size() } else { self.prepare(&at, this, base, argc, construct, 0)? });
         store.set_top(top);
         let mut constructing = construct;
         // The code and the feedback slots are the function's, kept apart from it: the loop reads them at every
@@ -1259,6 +1268,9 @@ impl<S: Store> Vm<S> {
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
                     | Op::IteratorClose { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
+                    Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),
+                    Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),
+                    Op::Resumed { d, m, g } => ok!(self.generator_told(base, d, m, g)),
                 }
                 continue 'run;
             };
@@ -1360,6 +1372,9 @@ impl<S: Store> Vm<S> {
         let f = cx.root(function.get())?;
         cx.define(f, names::LENGTH, cx.int(loaded.f.length.into()), Attrs::CONFIGURABLE)?;
         cx.define(f, names::NAME, cx.key_value(Key::Name(loaded.name))?, Attrs::CONFIGURABLE)?;
+        if loaded.f.flags.generator {
+            return self.furnish_generator(&cx, f);
+        }
         // A class's constructor gets the class's prototype object ([`Op::Class`]).
         if !loaded.f.flags.arrow && !loaded.f.flags.method && !loaded.f.flags.class {
             let proto = cx.object()?;

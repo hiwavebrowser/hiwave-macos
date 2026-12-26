@@ -18,6 +18,7 @@ mod disposable;
 mod error;
 mod fdlibm;
 mod function;
+mod generator;
 mod iterator;
 mod glibc;
 mod global;
@@ -82,6 +83,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     buffer::install(&cx)?;
     date::install(&cx)?;
     disposable::install(&cx)?;
+    generator::install(&cx)?;
     global::install(&cx)?;
     json::install(&cx)?;
     map::install(&cx)?;
