@@ -46,12 +46,18 @@ pub struct Args<'s> {
     window: u32,
     len: u32,
     construct: bool,
-    scope: PhantomData<&'s ()>,
+    trace: Option<&'s crate::interp::Trace<'s>>,
 }
 
 impl<'s> Args<'s> {
-    pub(crate) fn new(window: usize, len: usize, construct: bool) -> Self {
-        Args { window: window as u32, len: len as u32, construct, scope: PhantomData }
+    pub(crate) fn new(window: usize, len: usize, construct: bool, trace: Option<&'s crate::interp::Trace<'s>>) -> Self {
+        Args { window: window as u32, len: len as u32, construct, trace }
+    }
+
+    /// The active script call, then its callers. The callee is still rooted in the call window.
+    pub fn frame(&self, depth: usize) -> Option<(Local<'s>, &'s sg_bytecode::Function, u32, bool)> {
+        let (base, function, pc, construct) = self.trace?.frame(depth)?;
+        Some((Local::new(Repr::Slot(base)), function, pc, construct))
     }
 
     /// The function being called: where a bound function or a resolver keeps its state.

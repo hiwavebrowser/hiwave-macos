@@ -6,12 +6,42 @@ use std::rc::Rc;
 
 pub(super) struct SourceMap<'a> {
     input: &'a str,
+    wide: OnceCell<Vec<(u32, u32)>>,
     data: OnceCell<(Rc<str>, Vec<(usize, usize)>)>,
 }
 
 impl<'a> SourceMap<'a> {
     pub(super) fn new(input: &'a str) -> Self {
-        Self { input, data: OnceCell::new() }
+        Self { input, wide: OnceCell::new(), data: OnceCell::new() }
+    }
+
+    /// The parser counts columns in code points. Stack locations count UTF-16 units.
+    /// Only supplementary characters affect the difference. Discard this index after compilation.
+    pub(super) fn column(&self, line: u32, column: u32) -> u32 {
+        let wide = self.wide.get_or_init(|| {
+            let mut wide = Vec::new();
+            if self.input.as_bytes().iter().any(|&b| b >= 0xf0) {
+                let (mut row, mut col, mut cr) = (1, 1, false);
+                for ch in self.input.chars() {
+                    if matches!(ch, '\r' | '\n' | '\u{2028}' | '\u{2029}') {
+                        if !(cr && ch == '\n') {
+                            row += 1;
+                        }
+                        col = 1;
+                    } else {
+                        if ch.len_utf16() == 2 {
+                            wide.push((row, col));
+                        }
+                        col += 1;
+                    }
+                    cr = ch == '\r';
+                }
+            }
+            wide
+        });
+        let before = wide.partition_point(|&(row, _)| row < line);
+        let end = wide.partition_point(|&point| point < (line, column));
+        column + (end - before) as u32
     }
 
     pub(super) fn slice(&self, span: LinearSpan) -> Option<(Rc<str>, u32, u32)> {
@@ -58,6 +88,16 @@ impl<'a> SourceMap<'a> {
 mod tests {
     use super::*;
     use boa_ast::LinearPosition;
+
+    #[test]
+    fn columns_reuse_one_index_across_lines() {
+        let map = SourceMap::new("🌊x\r\n🌊🌊y\u{2028}z");
+        assert_eq!(map.column(1, 2), 3);
+        let index = map.wide.get().unwrap().as_ptr();
+        assert_eq!(map.column(2, 3), 5);
+        assert_eq!(map.column(3, 1), 1);
+        assert_eq!(index, map.wide.get().unwrap().as_ptr());
+    }
 
     #[test]
     fn every_character_range_matches_the_original_bytes() {
