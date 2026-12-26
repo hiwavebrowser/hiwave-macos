@@ -118,3 +118,14 @@ fn errors_say_which_kind_they_are() {
     let count = |op: &str| spread.matches(op).count();
     assert_eq!((count("CallList"), count("ConstructList"), count("Spread"), count("CopyProps")), (1, 1, 3, 1), "{spread}");
 }
+
+/// Each place in the source has its own strings, also where the text is the same.
+#[test]
+fn a_tagged_template_is_a_call_with_its_strings() {
+    let f = main("t`a${1}\\n${2}\\x`; t`a`; t`a`;");
+    let text = f.to_string();
+    assert_eq!((text.matches("LoadTemplate").count(), text.matches(": Call ").count()), (3, 3), "{text}");
+    assert_eq!(f.templates.iter().map(|t| t.len()).collect::<Vec<_>>(), [3, 1, 1]);
+    assert!(f.templates[0][2].cooked.is_none() && f.templates[0][1].cooked != Some(f.templates[0][1].raw), "{text}");
+    assert_eq!(f.templates[1], f.templates[2]);
+}

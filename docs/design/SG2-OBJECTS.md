@@ -76,7 +76,7 @@ store needs a trigger of its own.
 
 ## 6a. Open in the store (`sg-store`), before it is the default
 
-- Every read of a string copies its units; measure the cost once on a string-heavy program.
+- A string is read where it lies. Text is two bytes a unit, and every addition makes a whole new string.
 - The prototype is an object slot. It moves into the shape, with validity cells, before any inline cache.
 - The shape table is never swept, and atoms are kept for good.
 

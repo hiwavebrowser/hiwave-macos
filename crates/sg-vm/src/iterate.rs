@@ -57,11 +57,11 @@ impl<S: Store> Vm<S> {
     pub(crate) fn get_iterator(&self, value: &Cell<S::V>, iterator: &Cell<S::V>, next: &Cell<S::V>) -> R<()> {
         let method = if value.get().is_nullish() { S::V::undefined() } else { self.get(value, Key::ITERATOR)? };
         if self.store.callable(method).is_none() {
-            return Err(self.error(ErrorKind::Type, "The value is not iterable"));
+            return Err(self.unworded(ErrorKind::Type, "The value is not iterable"));
         }
         let made = self.call(method, value, &[])?;
         if !made.is_object() {
-            return Err(self.error(ErrorKind::Type, "Result of the Symbol.iterator method is not an object"));
+            return Err(self.unworded(ErrorKind::Type, "Result of the Symbol.iterator method is not an object"));
         }
         iterator.set(made);
         next.set(S::V::undefined());
@@ -74,7 +74,7 @@ impl<S: Store> Vm<S> {
     pub(crate) fn iterator_step(&self, iterator: &Cell<S::V>, next: &Cell<S::V>) -> R<Option<S::V>> {
         let result = self.call(next.get(), iterator, &[])?;
         if !result.is_object() {
-            return Err(self.error(ErrorKind::Type, "Iterator result is not an object"));
+            return Err(self.unworded(ErrorKind::Type, "Iterator result is not an object"));
         }
         let cx = Scope::open(self);
         let result = cx.cell(cx.root(result)?)?;
@@ -101,7 +101,7 @@ impl<S: Store> Vm<S> {
                 Ok(())
             }
             Err(halt) => Err(halt),
-            Ok(Some(result)) if !quiet && !result.is_object() => Err(self.error(ErrorKind::Type, "Iterator result is not an object")),
+            Ok(Some(result)) if !quiet && !result.is_object() => Err(self.unworded(ErrorKind::Type, "Iterator result is not an object")),
             Ok(_) => Ok(()),
         }
     }
@@ -119,7 +119,7 @@ impl<S: Store> Vm<S> {
             let value = each.cell(each.root(value)?)?;
             let n = self.store.length(array.get());
             if n == u32::MAX {
-                return Err(self.error(ErrorKind::Range, "Invalid array length"));
+                return Err(self.unworded(ErrorKind::Range, "Invalid array length"));
             }
             self.store.define_data(array, Key::Index(n), Attrs::DATA, value).map_err(OutOfMemory::halt)?;
         }
@@ -141,7 +141,7 @@ impl<S: Store> Vm<S> {
             let value = each.cell(each.root(value)?)?;
             let n = self.store.length(cell.get());
             if n == u32::MAX {
-                return Err(self.error(ErrorKind::Range, "Invalid array length"));
+                return Err(self.unworded(ErrorKind::Range, "Invalid array length"));
             }
             self.store.define_data(cell, Key::Index(n), Attrs::DATA, value).map_err(OutOfMemory::halt)?;
         }
