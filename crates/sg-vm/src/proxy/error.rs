@@ -116,7 +116,7 @@ impl<S: Store> Vm<S> {
             Kind::Double => number_to_string(v.as_f64().unwrap_or(f64::NAN)),
             Kind::String => self.store.with_string(v, String::from_utf16_lossy),
             Kind::BigInt => {
-                let mut text = self.store.with_bigint(v, |neg, limbs| sg_bigint::to_string(neg, limbs, 10));
+                let mut text = self.with_bigint(v, |x, meter| sg_bigint::to_string(x, 10, meter)).unwrap_or_default();
                 text.push('n');
                 text
             }
