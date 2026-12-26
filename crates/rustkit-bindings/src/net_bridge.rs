@@ -45,6 +45,9 @@ pub struct NetRequest {
     /// one), `""` when none: a meta that script inserted applies at once, as in Chrome.
     #[serde(default)]
     pub document_referrer_policy: String,
+    /// fetch()'s `integrity`: what the response must match, `""` for nothing.
+    #[serde(default)]
+    pub integrity: String,
 }
 
 /// The outcome of one request, as the engine hands it back.
@@ -64,10 +67,30 @@ pub enum NetDelivery {
     Error(String),
 }
 
+/// `__rustkit_integrity_allows(metadata, base64 body)`, for web_fetch.js, which takes it off the global: a `blob:`
+/// URL is answered in script, so the engine does not check it. Every realm that runs web_fetch.js needs it.
+pub(crate) fn register_integrity(runtime: &mut JsRuntime) -> Result<(), JsError> {
+    runtime.register_host_function(
+        "__rustkit_integrity_allows",
+        2,
+        Box::new(|args| {
+            let (Some(JsValue::String(metadata)), Some(JsValue::String(body))) = (args.first(), args.get(1)) else {
+                return JsValue::Boolean(false);
+            };
+            JsValue::Boolean(rustkit_common::integrity::check_base64(metadata, body).is_ok())
+        }),
+    )
+}
+
 impl DomBindings {
     /// Install the bridge. Only the engine calls this, and only when it will
     /// drain the queue under a policy.
     pub fn enable_net_bridge(&self) -> Result<(), BindingError> {
+        self.enable_net_bridge_with(true)
+    }
+
+    /// [`Self::enable_net_bridge`], with or without `WebSocket`.
+    pub fn enable_net_bridge_with(&self, web_socket: bool) -> Result<(), BindingError> {
         self.runtime
             .borrow_mut()
             .install_with_host(include_str!("web_net_bridge.js"))?;
@@ -75,9 +98,13 @@ impl DomBindings {
         self.runtime
             .borrow_mut()
             .install_with_host(include_str!("web_xhr.js"))?;
+        register_integrity(&mut self.runtime.borrow_mut())?;
         self.runtime
             .borrow_mut()
             .install_with_host(include_str!("web_fetch.js"))?;
+        if web_socket {
+            self.install_web_socket()?;
+        }
         Ok(())
     }
 
@@ -150,11 +177,12 @@ impl DomBindings {
                 "error": reason,
             }),
         };
-        // A JSON document inside a JS string literal: quote it with serde.
-        let quoted = serde_json::to_string(&payload.to_string()).unwrap_or_default();
-        let delivered = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.net ? __rk.net.deliver({quoted}) : false"
-        ), &[]);
+        // The JSON document is an argument, not source (IDLE-GROWTH: one script for every
+        // response, compiled once).
+        let delivered = self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_turn("return __rk.net ? __rk.net.deliver(__a[0]) : false", &[&payload.to_string()]);
         // Nobody was waiting (aborted, navigated away): the body goes too.
         self.runtime.borrow_mut().drop_stashed_bytes(id);
         Ok(matches!(delivered?, JsValue::Boolean(true)))
@@ -197,9 +225,11 @@ impl DomBindings {
     /// does not settle it. The engine delivers the answer on a turn that
     /// still has JavaScript budget. `false` when nothing is waiting for `id`.
     pub fn shelve_net_request(&self, id: u64) -> bool {
-        match self.runtime.borrow_mut().evaluate_host_bookkeeping(&format!(
-            "return __rk.net ? __rk.net.shelve({id}) : false"
-        )) {
+        match self
+            .runtime
+            .borrow_mut()
+            .evaluate_host_bookkeeping_with("return __rk.net ? __rk.net.shelve(+__a[0]) : false", &[&id.to_string()])
+        {
             Ok(JsValue::Boolean(kept)) => kept,
             _ => false,
         }
@@ -221,10 +251,7 @@ impl DomBindings {
     /// of rounds or of the network cap). Returns how many were waiting.
     /// A request shelved with [`Self::shelve_net_request`] is not one of them.
     pub fn fail_pending_net_requests(&self, reason: &str) -> usize {
-        let quoted = serde_json::to_string(reason).unwrap_or_default();
-        match self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.net ? __rk.net.fail_all({quoted}) : 0"
-        ), &[]) {
+        match self.runtime.borrow_mut().evaluate_host_turn("return __rk.net ? __rk.net.fail_all(__a[0]) : 0", &[reason]) {
             Ok(JsValue::Number(n)) => n as usize,
             _ => 0,
         }

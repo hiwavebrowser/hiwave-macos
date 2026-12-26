@@ -3,6 +3,11 @@ everything here is unit-tested in scripts/tests/test_gate_tool.py."""
 from __future__ import annotations
 
 import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+from test_programs import cut_short  # noqa: E402,F401  (one reader for the gate, the hosted suites and parity.yml)
 
 # cargo's libtest prints `N passed; M failed; K ignored; ...`; a custom harness (`harness = false`) may stop
 # after `M failed` (GATE-PARSER-SHORT-SUMMARY): its ignored count is then 0.
@@ -19,12 +24,40 @@ def results(text: str) -> list[tuple[str, int, int, int]]:
             for m in map(RESULT.match, text.splitlines()) if m]
 
 
+def empty_files(text: str) -> list[str]:
+    """Test files (`tests/<name>.rs`) whose program held no test at all: compiled away, not filtered out or ignored."""
+    out, at = [], None
+    for l in text.splitlines():
+        if m := re.match(r"\s+(Running|Doc-tests) (?:(tests/\S+\.rs) )?", l):
+            at = m.group(2)
+        elif at and re.match(r"test result: ok\. 0 passed; 0 failed; 0 ignored; .*\b0 filtered out", l):
+            out.append(at)
+    return out
+
+
 def failed_tests(text: str) -> list[str]:
     return sorted({l[5:-len(" ... FAILED")] for l in text.splitlines() if l.startswith("test ") and l.endswith(" ... FAILED")})
 
 
 def ignored_tests(text: str) -> list[str]:
     return sorted({l[5:-len(" ... ignored")] for l in text.splitlines() if l.startswith("test ") and l.endswith(" ... ignored")})
+
+
+# What a test prints when it returns early because the machine lacks something (a GPU, a display, a setting). libtest has no
+# word for it: such a test counts as passed. The same pattern as SKIPS in .github/workflows/remote-suites.yml.
+SKIP = re.compile(r"(^\s*|: )skip(ped|ping)?\b", re.I)
+
+
+def window_test_faults(text: str, wanted: list[str]) -> list[str]:
+    """What is wrong in a log of tests that open a real window (`harness = false`, one program each), its exit code apart:
+    one that never started, or one that skipped itself where there is a display."""
+    blocks = {m.group(1): b for b in re.split(r"(?m)^(?=\s+Running tests/)", text)[1:] if (m := re.match(r"\s+Running tests/(\S+)\.rs", b))}
+    out = ["%s did not run" % t for t in wanted if t not in blocks]
+    for t, b in blocks.items():
+        said = [l.strip() for l in b.splitlines()[1:] if SKIP.search(l)]
+        if said:
+            out.append("%s skipped itself (%s)" % (t, said[0][:100]))
+    return out
 
 
 def named_ok(text: str, name: str) -> bool:
@@ -103,7 +136,8 @@ def ab_rows(text: str) -> list[dict]:
         try:
             wa, wb, ac = float(wa), float(wb), [float(x) for x in ac]
         except ValueError:
-            rows.append({"site": site, "scored": False, "failed": int(failed)})
+            # "within" has a number when both of an arm's captures ran, "across" when one of each did
+            rows.append({"site": site, "scored": False, "failed": int(failed), "a_ok": wa != "n/a", "b_any": any(x != "n/a" for x in ac)})
             continue
         rows.append({"site": site, "scored": True, "within_a": wa, "within_b": wb, "across": ac, "failed": int(failed),
                      # a real mover: both arms stable and all four across-arm pairs apart (BATCH-METHOD)
@@ -116,7 +150,7 @@ def ab_rows(text: str) -> list[dict]:
 def wpt_gate(base: dict, head: dict, tol: float = 0.0005, accepted=()) -> dict:
     """WPT base vs head. `accepted` (config.AcceptedMove) lists moves away an owner accepted for this batch: an away
     whose case, from and to all match one (within `tol`) goes to "accepted" (with the link as a sixth field) and
-    does not count as bad. A lost PASS is never accepted."""
+    does not count as bad; its status is the same as before, or both statuses are the entry's. A lost PASS is never accepted."""
     a = {c["id"]: c for c in base["cases"]}
     b = {c["id"]: c for c in head["cases"]}
     out = {"cases": len(b), "missing": sorted(set(a) - set(b)), "new": sorted(set(b) - set(a)), "toward": [], "away": [],
@@ -128,7 +162,8 @@ def wpt_gate(base: dict, head: dict, tol: float = 0.0005, accepted=()) -> dict:
             continue
         worse = (sa == "PASS" and sb != "PASS") or (da is not None and db is not None and db - da >= tol) or (da is not None and db is None)
         m = acc.get(k)
-        if worse and m and sa == sb and da is not None and db is not None \
+        same = m and (sa, sb) == ((m.from_status, m.to_status) if m.from_status else (sa, sa)) and not (sa == "PASS" and sb != "PASS")
+        if worse and same and da is not None and db is not None \
                 and abs(da - m.from_pct) < tol and abs(db - m.to_pct) < tol:
             out["accepted"].append((k, sa, sb, da, db, m.link))
             continue

@@ -129,7 +129,7 @@ fn cmd_9_in_the_chrome_is_the_last_tab() {
 /// for it, and the chord went nowhere).
 #[test]
 fn a_page_text_field_leaves_cmd_digits_to_the_menu() {
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let mut engine = Engine::new(EngineConfig::as_the_app()).expect("engine");
     let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
     engine
         .load_html(view, "<!doctype html><input id=q value=hello>")
@@ -172,7 +172,7 @@ fn two_fast_next_presses_reach_two_tabs() {
 /// menu.
 #[test]
 fn a_page_that_cancels_cmd_digits_keeps_them() {
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let mut engine = Engine::new(EngineConfig::as_the_app()).expect("engine");
     let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).expect("view");
     engine
         .load_html(

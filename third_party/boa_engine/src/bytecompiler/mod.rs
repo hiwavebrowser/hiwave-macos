@@ -2807,7 +2807,16 @@ impl<'ctx> ByteCompiler<'ctx> {
 
                     let value = self.register_allocator.alloc();
                     self.emit_binding_access(BindingAccessOpcode::GetName, &index, &value);
-                    match self.variable_scope.set_mutable_binding_var(name.clone()) {
+                    // HIWAVE PATCH (block-function-hoisting): `set_mutable_binding_var` looks only in function
+                    // scopes, and the body's own scope (see `FunctionCompiler::compile`) is not one.
+                    let in_body = (!self.variable_scope.is_function())
+                        .then(|| self.variable_scope.get_binding_reference(&name))
+                        .flatten();
+                    let target = match in_body {
+                        Some(binding) => Ok(binding),
+                        None => self.variable_scope.set_mutable_binding_var(name.clone()),
+                    };
+                    match target {
                         Ok(binding) => {
                             let index = self.get_binding(&binding);
                             self.emit_binding_access(BindingAccessOpcode::SetName, &index, &value);
@@ -3198,7 +3207,8 @@ impl<'ctx> ByteCompiler<'ctx> {
 
         let source_map_entries = self.source_map_builder.build(final_bytecode_len.as_u32());
 
-        CodeBlock {
+        // HIWAVE PATCH (gc-external-bytes): charged once the block's tables are in place.
+        let mut code_block = CodeBlock {
             length: self.length,
             register_count,
             this_mode: self.this_mode,
@@ -3230,7 +3240,10 @@ impl<'ctx> ByteCompiler<'ctx> {
             regexp_literals: Default::default(),
             #[cfg(feature = "trace")]
             traced: Cell::new(false),
-        }
+            external: boa_gc::ExternalBytes::default(),
+        };
+        code_block.external = boa_gc::ExternalBytes::new(code_block.heap_bytes());
+        code_block
     }
 
     fn compile_declaration_pattern(

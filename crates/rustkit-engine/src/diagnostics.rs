@@ -1036,6 +1036,7 @@ fn track(t: &TrackSize) -> String {
         TrackSize::Auto => "auto".into(),
         TrackSize::MinMax(a, b) => format!("minmax({}, {})", track(a), track(b)),
         TrackSize::FitContent(p) => format!("fit-content({})", css_px(*p)),
+        TrackSize::Length(l) => length(l, false, 16.0, (0.0, 0.0)),
     }
 }
 
@@ -1201,7 +1202,7 @@ fn style_record(
                     format!("matrix({})", m6.iter().map(|v| six(*v)).collect::<Vec<_>>().join(", "))
                 }
             }),
-            "flex-wrap" => Some(kw(&s.flex_wrap)),
+            "flex-wrap" => Some(kw(&s.with_authored_flex().flex_wrap)),
             "flex-grow" => Some(num(s.flex_grow)),
             "flex-shrink" => Some(num(s.flex_shrink)),
             "flex-basis" => Some(match s.flex_basis {
@@ -1214,9 +1215,9 @@ fn style_record(
                     crate::computed_read::length(&l, font_px).unwrap_or_else(|| len(&l, false))
                 }
             }),
-            "align-items" => Some(kw(&s.align_items)),
+            "align-items" => Some(kw(&s.with_authored_flex().align_items)),
             "align-self" => Some(kw(&s.align_self)),
-            "justify-content" => Some(kw(&s.justify_content)),
+            "justify-content" => Some(kw(&s.with_authored_flex().justify_content)),
             "justify-self" => Some(kw(&s.justify_self)),
             "order" => Some(s.order.to_string()),
             "row-gap" => Some(len(&s.row_gap, false)),
@@ -1403,9 +1404,10 @@ fn px_template(t: &rustkit_css::GridTemplate) -> Option<String> {
     for (at, rep) in t.repeats.iter().rev() {
         let rustkit_css::TrackRepeat::Count(n, defs) = rep else { return None };
         let one: Vec<String> = defs.iter().map(px).collect::<Option<_>>()?;
-        let expanded = (0..*n).flat_map(|_| one.iter().cloned());
+        let expanded = (0..*n).flat_map(|_| one.iter().cloned()).take(rustkit_css::GRID_MAX_TRACKS);
         let at = (*at).min(parts.len());
         parts.splice(at..at, expanded);
+        parts.truncate(rustkit_css::GRID_MAX_TRACKS);
     }
     (!parts.is_empty()).then(|| parts.join(" "))
 }
@@ -1439,22 +1441,12 @@ fn selector_is_balanced(sel: &str) -> bool {
 impl Engine {
     fn diagnostics_page(&self, view: &ViewState, opts: &DiagnosticsOptions) -> PageInfo {
         let mut unavailable = BTreeMap::new();
-        let viewport = match view.headless_bounds {
-            Some(b) => (b.width, b.height),
-            None => self
-                .presenter
-                .as_ref()
-                .and_then(|presenter| presenter.surface_size(view.viewhost_id).ok())
-                .unwrap_or((0, 0)),
-        };
+        let viewport = self.report_viewport(view);
         let commit = option_env!("HIWAVE_BUILD_COMMIT").map(str::to_string);
         if commit.is_none() {
             unavailable.insert("engine.commit".into(), "HIWAVE_BUILD_COMMIT was not set at compile time".into());
         }
-        let device_scale = view.headless_bounds.map(|_| 1.0);
-        if device_scale.is_none() {
-            unavailable.insert("device_scale".into(), "the engine lays out in CSS px and does not track the window's backing scale".into());
-        }
+        let device_scale = Some(view.device_scale());
         PageInfo {
             url: view.url.as_ref().map(|u| report_url(u, opts.include_url_query)),
             engine: EngineBuild { version: env!("CARGO_PKG_VERSION").to_string(), commit },

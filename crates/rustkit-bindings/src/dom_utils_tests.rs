@@ -337,3 +337,138 @@ fn a_tree_change_inside_a_query_scope_fails_loudly() {
     doc.root().append_child(doc.create_node(rustkit_dom::NodeType::Text("x".to_string())));
     drop(scope);
 }
+
+/// #805: replaceWith/before with several nodes checks them as one fragment
+/// (DOM §4.2.6 "convert nodes into a node"), so a failed check inserts
+/// none of them. Chrome for Testing 148.0.7778.216 on the same calls:
+/// `HierarchyRequestError,2,1,true,null,false,HierarchyRequestError,2,null,
+/// <a></a>x<b></b>,<b></b>y<a></a>x`. Suite: `cargo test -p rustkit-bindings`.
+#[test]
+fn a_failed_multi_node_insert_inserts_none_of_them() {
+    let b = bound();
+    assert_eq!(
+        ev(
+            &b,
+            "var r = [], root = document.documentElement, \
+                 h1 = document.createElement('h1'), h2 = document.createElement('h2'); \
+             try { root.replaceWith(h1, h2); r.push('no-throw'); } catch (e) { r.push(e.name); } \
+             r.push(document.childNodes.length, document.children.length, document.documentElement === root, \
+                    h1.parentNode ? h1.parentNode.nodeType : 'null', h2.previousSibling === h1); \
+             var t = document.createTextNode('t'); \
+             try { root.before(document.createComment('c'), t); r.push('no-throw'); } catch (e) { r.push(e.name); } \
+             r.push(document.childNodes.length, t.parentNode ? t.parentNode.nodeType : 'null'); \
+             var d = document.createElement('div'), a = document.createElement('a'), c = document.createElement('b'); \
+             d.append(a, 'x', c); r.push(d.innerHTML); \
+             a.replaceWith(c, 'y', a); r.push(d.innerHTML); \
+             r.join(',')"
+        ),
+        "HierarchyRequestError,2,1,true,null,false,HierarchyRequestError,2,null,<a></a>x<b></b>,<b></b>y<a></a>x"
+    );
+}
+
+/// #805: what builds the fragment is not seen by a page that replaced the methods, and a Document among the nodes
+/// leaves the others with no parent. Chrome for Testing 148.0.7778.216 on the same calls.
+#[test]
+fn the_fragment_of_a_multi_node_insert_is_not_the_pages() {
+    let b = bound();
+    assert_eq!(
+        ev(
+            &b,
+            "var r = [], calls = 0, d = document.createElement('div'), p = document.createElement('p'); \
+             p.innerHTML = '<a></a><b></b>'; var a = p.firstChild, c = p.lastChild; \
+             try { d.append(a, document, c); r.push('no-throw'); } catch (e) { r.push(e.name); } \
+             r.push(a.parentNode === null, c.parentNode === null, d.childNodes.length); \
+             Node.prototype.appendChild = Document.prototype.createDocumentFragment = function () { calls++; }; \
+             d.append(a, c); r.push(calls, d.childNodes.length); r.join()"
+        ),
+        "HierarchyRequestError,true,true,0,0,2"
+    );
+}
+
+/// #805: a doctype among several nodes may go into a Document where the whole set is valid. A refused call leaves the
+/// document's other children as they were. Each line: result, children (`!` its doctype, `R` its root, `h` the new html,
+/// `c` a comment), root's contents unchanged, doctype and new html without a parent. Recorded in Chrome 148.0.7778.216.
+#[test]
+fn a_doctype_among_several_nodes_goes_into_a_document() {
+    let b = bound();
+    let script = r#"
+            var r = [], I = document.implementation;
+            function dt() { return I.createHTMLDocument('').firstChild; }
+            function run(f) {
+              var d = I.createHTMLDocument('t'), t = d.firstChild, h = d.createElement('html'), root = d.documentElement, inner = root.innerHTML, s;
+              try { f(d, t, h, root); s = 'ok'; } catch (e) { s = e.name; }
+              s += ':' + Array.from(d.childNodes).map(function (n) { return n === t ? '!' : n === root ? 'R' : n === h ? 'h' : n.nodeType === 8 ? 'c' : '?'; }).join('');
+              r.push(s + ':' + (root.innerHTML === inner) + ':' + (t.parentNode === null) + ':' + (h.parentNode === null));
+            }
+            run(function (d, t, h, root) { root.replaceWith(t, h); });
+            run(function (d, t, h, root) { root.replaceWith(h, t); });
+            run(function (d, t, h, root) { root.before(d.createComment(''), t); });
+            run(function (d, t, h, root) { root.after(d.createComment(''), t); });
+            run(function (d, t, h, root) { root.before(t, h); });
+            run(function (d, t, h, root) { root.replaceWith(t, dt(), h); });
+            run(function (d, t, h, root) { root.replaceWith(dt(), h); });
+            run(function (d, t, h) { d.body.append(t, h); });
+            run(function (d, t, h) { d.createDocumentFragment().append(t, h); });
+            run(function (d, t) { d.createDocumentFragment().appendChild(t); });
+            r.join('\n')"#;
+    assert_eq!(
+        ev(&b, script).lines().collect::<Vec<_>>(),
+        [
+            "ok:!h:true:false:false",
+            "HierarchyRequestError:R:true:true:true",
+            "ok:c!R:true:false:true",
+            "HierarchyRequestError:R:true:true:true",
+            "HierarchyRequestError:R:true:true:true",
+            "HierarchyRequestError:R:true:true:true",
+            "HierarchyRequestError:!R:true:false:true",
+            "HierarchyRequestError:R:true:true:true",
+            "HierarchyRequestError:R:true:true:true",
+            "HierarchyRequestError:!R:true:false:true",
+        ]
+    );
+}
+
+/// #805: none of these calls puts a doctype into a fragment or an element. Each line: result, does the
+/// destination hold one? Recorded in Chrome 148.0.7778.216.
+#[test]
+fn page_script_gets_no_doctype_into_a_fragment_or_an_element() {
+    let b = bound();
+    let script = r#"
+            var r = [], I = document.implementation, div = document.createElement('div');
+            function has(n) { return Array.from(n.childNodes).some(function (c) { return c.nodeType === 10; }); }
+            function dt() { return I.createHTMLDocument('').firstChild; }
+            function p() { return document.createElement('p'); }
+            function run(n, f) { var s; try { f(n); s = 'ok'; } catch (e) { s = e.name; } r.push(s + ':' + has(n)); }
+            var frag = document.createDocumentFragment();
+            run(frag, function (n) { n.append(dt(), p()); });
+            run(frag, function (n) { n.prepend(p(), dt()); });
+            run(frag, function (n) { n.replaceChildren(dt(), p()); });
+            run(frag, function (n) { n.insertBefore(dt(), null); });
+            run(frag, function (n) { n.replaceChild(dt(), null); });
+            frag.appendChild(p());
+            run(frag, function (n) { n.firstChild.replaceWith(dt(), p()); });
+            frag.appendChild(p());
+            run(frag, function (n) { n.replaceChild(dt(), n.firstChild); });
+            run(div, function (n) { n.append(dt(), p()); });
+            div.textContent = ''; div.appendChild(p());
+            run(div, function (n) { n.firstChild.before(dt(), p()); });
+            run(div, function (n) { n.firstChild.after(p(), dt()); });
+            run(div, function (n) { n.appendChild(frag); });
+            r.join('\n')"#;
+    assert_eq!(
+        ev(&b, script).lines().collect::<Vec<_>>(),
+        [
+            "HierarchyRequestError:false",
+            "HierarchyRequestError:false",
+            "HierarchyRequestError:false",
+            "HierarchyRequestError:false",
+            "TypeError:false",
+            "HierarchyRequestError:false",
+            "HierarchyRequestError:false",
+            "HierarchyRequestError:false",
+            "HierarchyRequestError:false",
+            "HierarchyRequestError:false",
+            "ok:false",
+        ]
+    );
+}

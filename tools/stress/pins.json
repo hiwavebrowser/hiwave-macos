@@ -1,5 +1,5 @@
 {
-  "_comment": "Pinned upstream benchmark suites for the stress category. The suites are NOT committed here: tools/stress/fetch.sh checks them out at these shas into $STRESS_SUITES (default ~/zg-measure/stress-suites). A run serves them from 127.0.0.1 only.",
+  "_comment": "Pinned upstream benchmark suites for the stress category. The suites are NOT committed here: tools/stress/fetch.sh checks them out at these shas into $STRESS_SUITES (no default). A run serves them from 127.0.0.1 only.",
   "suites": {
     "speedometer": {
       "dir": "Speedometer",

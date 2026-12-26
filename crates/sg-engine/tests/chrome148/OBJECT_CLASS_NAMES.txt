@@ -1,0 +1,86 @@
+==== sg-case d823fbd47f846b6d
+Getter must be a function: #<K>
+Getter must be a function: #<L>
+Getter must be a function: #<K>
+Getter must be a function: #<L>
+Getter must be a function: #<F>
+Getter must be a function: #<Object>
+Getter must be a function: #<Object>
+Getter must be a function: [object Object]
+Getter must be a function: #<An>
+Getter must be a function: [object Object]
+Getter must be a function: #<K>
+Getter must be a function: #<Object>
+Getter must be a function: [object Array]
+Getter must be a function: #<Object>
+Getter must be a function: [object Symbol]
+Getter must be a function: [object String]
+Getter must be a function: [object Number]
+Getter must be a function: [object Number]
+Getter must be a function: [object Boolean]
+Getter must be a function: [object Symbol]
+Getter must be a function: #<Object>
+Getter must be a function: [object Array]
+Getter must be a function: [object Array]
+# ok
+==== sg-case 09ef75ad2cb5a80b
+Getter must be a function: #<Object>
+Getter must be a function: #<Object>
+Getter must be a function: #<Object>
+Getter must be a function: [object Object]
+Getter must be a function: #<Own>
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: #<Up>
+Getter must be a function: #<constructor>
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: #<Object>
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: #<N2>
+Getter must be a function: [object T]
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: [object Lt]
+Getter must be a function: [object Array]
+Getter must be a function: #<Array>
+# ok
+==== sg-case 437662b020a2bfc5
+Getter must be a function: [object Object]
+Getter must be a function: #<N>
+Getter must be a function: #<S>
+Getter must be a function: #<R>
+Getter must be a function: #<R>
+Getter must be a function: [object Object]
+Getter must be a function: [object Object]
+Getter must be a function: #<st>
+Getter must be a function: #<sc>
+Getter must be a function: #<get acc>
+Getter must be a function: #<keys>
+Getter must be a function: [object Object]
+Getter must be a function: #<Array>
+Getter must be a function: #<l>
+Getter must be a function: #<d>
+# ok
+==== sg-case 42f07f35d2a144c2
+TypeError: Getter must be a function: #<F>
+TypeError: #<K> is not extensible
+TypeError: Function.prototype.apply was called on #<K>, which is an object and not a function
+TypeError: Iterator value 1 is not an entry object
+TypeError: Cannot add property a, object is not extensible
+RangeError: Invalid count value: #<K>
+TypeError: Getter must be a function: #<bound >
+TypeError: Getter must be a function: #<bound K>
+TypeError: Getter must be a function: #<bound bound K>
+TypeError: Getter must be a function: #<bound keys>
+TypeError: Getter must be a function: #<F>
+TypeError: Getter must be a function: [object Object]
+TypeError: Getter must be a function: #<a b>
+TypeError: Getter must be a function: [object Object]
+TypeError: Getter must be a function: [object Object]
+TypeError: Getter must be a function: [object Object]
+# ok

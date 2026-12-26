@@ -78,6 +78,13 @@ macro_rules! impl_service_preferences {
     };
 }
 
+/// Sets the locale `DefaultLocale ( )` answers, for every context of the process (`en-US` until set). Returns `false`, and
+/// changes nothing, for a tag that is not a well-formed locale identifier.
+// HIWAVE PATCH (intl-default-locale)
+pub fn set_default_locale(tag: &str) -> bool {
+    locale::set_host_default(tag)
+}
+
 pub(crate) mod collator;
 pub(crate) mod date_time_format;
 pub(crate) mod list_format;

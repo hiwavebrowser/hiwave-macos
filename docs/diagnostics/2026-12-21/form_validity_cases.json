@@ -1,0 +1,977 @@
+[
+{
+"name": "required text",
+"html": "<input type=text required name=n>",
+"setup": ""
+},
+{
+"name": "plain text",
+"html": "<input type=text name=n>",
+"setup": ""
+},
+{
+"name": "required search",
+"html": "<input type=search required name=n>",
+"setup": ""
+},
+{
+"name": "plain search",
+"html": "<input type=search name=n>",
+"setup": ""
+},
+{
+"name": "required tel",
+"html": "<input type=tel required name=n>",
+"setup": ""
+},
+{
+"name": "plain tel",
+"html": "<input type=tel name=n>",
+"setup": ""
+},
+{
+"name": "required url",
+"html": "<input type=url required name=n>",
+"setup": ""
+},
+{
+"name": "plain url",
+"html": "<input type=url name=n>",
+"setup": ""
+},
+{
+"name": "required email",
+"html": "<input type=email required name=n>",
+"setup": ""
+},
+{
+"name": "plain email",
+"html": "<input type=email name=n>",
+"setup": ""
+},
+{
+"name": "required password",
+"html": "<input type=password required name=n>",
+"setup": ""
+},
+{
+"name": "plain password",
+"html": "<input type=password name=n>",
+"setup": ""
+},
+{
+"name": "required number",
+"html": "<input type=number required name=n>",
+"setup": ""
+},
+{
+"name": "plain number",
+"html": "<input type=number name=n>",
+"setup": ""
+},
+{
+"name": "required date",
+"html": "<input type=date required name=n>",
+"setup": ""
+},
+{
+"name": "plain date",
+"html": "<input type=date name=n>",
+"setup": ""
+},
+{
+"name": "required month",
+"html": "<input type=month required name=n>",
+"setup": ""
+},
+{
+"name": "plain month",
+"html": "<input type=month name=n>",
+"setup": ""
+},
+{
+"name": "required week",
+"html": "<input type=week required name=n>",
+"setup": ""
+},
+{
+"name": "plain week",
+"html": "<input type=week name=n>",
+"setup": ""
+},
+{
+"name": "required time",
+"html": "<input type=time required name=n>",
+"setup": ""
+},
+{
+"name": "plain time",
+"html": "<input type=time name=n>",
+"setup": ""
+},
+{
+"name": "required datetime-local",
+"html": "<input type=datetime-local required name=n>",
+"setup": ""
+},
+{
+"name": "plain datetime-local",
+"html": "<input type=datetime-local name=n>",
+"setup": ""
+},
+{
+"name": "required checkbox",
+"html": "<input type=checkbox required name=n>",
+"setup": ""
+},
+{
+"name": "plain checkbox",
+"html": "<input type=checkbox name=n>",
+"setup": ""
+},
+{
+"name": "required radio",
+"html": "<input type=radio required name=n>",
+"setup": ""
+},
+{
+"name": "plain radio",
+"html": "<input type=radio name=n>",
+"setup": ""
+},
+{
+"name": "required file",
+"html": "<input type=file required name=n>",
+"setup": ""
+},
+{
+"name": "plain file",
+"html": "<input type=file name=n>",
+"setup": ""
+},
+{
+"name": "required hidden",
+"html": "<input type=hidden required name=n>",
+"setup": ""
+},
+{
+"name": "plain hidden",
+"html": "<input type=hidden name=n>",
+"setup": ""
+},
+{
+"name": "required range",
+"html": "<input type=range required name=n>",
+"setup": ""
+},
+{
+"name": "plain range",
+"html": "<input type=range name=n>",
+"setup": ""
+},
+{
+"name": "required color",
+"html": "<input type=color required name=n>",
+"setup": ""
+},
+{
+"name": "plain color",
+"html": "<input type=color name=n>",
+"setup": ""
+},
+{
+"name": "required submit",
+"html": "<input type=submit required name=n>",
+"setup": ""
+},
+{
+"name": "plain submit",
+"html": "<input type=submit name=n>",
+"setup": ""
+},
+{
+"name": "required reset",
+"html": "<input type=reset required name=n>",
+"setup": ""
+},
+{
+"name": "plain reset",
+"html": "<input type=reset name=n>",
+"setup": ""
+},
+{
+"name": "required button",
+"html": "<input type=button required name=n>",
+"setup": ""
+},
+{
+"name": "plain button",
+"html": "<input type=button name=n>",
+"setup": ""
+},
+{
+"name": "required image",
+"html": "<input type=image required name=n>",
+"setup": ""
+},
+{
+"name": "plain image",
+"html": "<input type=image name=n>",
+"setup": ""
+},
+{
+"name": "required textarea",
+"html": "<textarea required></textarea>",
+"setup": ""
+},
+{
+"name": "required textarea filled",
+"html": "<textarea required>x</textarea>",
+"setup": ""
+},
+{
+"name": "required text filled",
+"html": "<input required value=x>",
+"setup": ""
+},
+{
+"name": "required text space",
+"html": "<input required value=\" \">",
+"setup": ""
+},
+{
+"name": "required checkbox checked",
+"html": "<input type=checkbox required checked>",
+"setup": ""
+},
+{
+"name": "required radio other checked",
+"html": "<input type=radio name=r required><input type=radio name=r checked>",
+"setup": ""
+},
+{
+"name": "required radio other required",
+"html": "<input type=radio name=r><input type=radio name=r required>",
+"setup": ""
+},
+{
+"name": "required radio no name",
+"html": "<input type=radio required>",
+"setup": ""
+},
+{
+"name": "required select empty",
+"html": "<select required></select>",
+"setup": ""
+},
+{
+"name": "required select placeholder",
+"html": "<select required><option value=\"\">Pick</option><option>a</option></select>",
+"setup": ""
+},
+{
+"name": "required select second empty",
+"html": "<select required><option>a</option><option value=\"\" selected>b</option></select>",
+"setup": ""
+},
+{
+"name": "required select picked",
+"html": "<select required><option value=\"\">Pick</option><option selected>a</option></select>",
+"setup": ""
+},
+{
+"name": "required select multiple none",
+"html": "<select required multiple><option>a</option></select>",
+"setup": ""
+},
+{
+"name": "required select optgroup empty",
+"html": "<select required><optgroup label=g><option value=\"\">x</option></optgroup></select>",
+"setup": ""
+},
+{
+"name": "required select size 2",
+"html": "<select required size=2><option value=\"\">x</option><option>y</option></select>",
+"setup": ""
+},
+{
+"name": "plain select",
+"html": "<select><option value=\"\">x</option></select>",
+"setup": ""
+},
+{
+"name": "email 'a'",
+"html": "<input type=email value=\"a\">",
+"setup": ""
+},
+{
+"name": "email 'a@b'",
+"html": "<input type=email value=\"a@b\">",
+"setup": ""
+},
+{
+"name": "email 'a@b.c'",
+"html": "<input type=email value=\"a@b.c\">",
+"setup": ""
+},
+{
+"name": "email 'a b@c.d'",
+"html": "<input type=email value=\"a b@c.d\">",
+"setup": ""
+},
+{
+"name": "email '@b.c'",
+"html": "<input type=email value=\"@b.c\">",
+"setup": ""
+},
+{
+"name": "email 'a@'",
+"html": "<input type=email value=\"a@\">",
+"setup": ""
+},
+{
+"name": "email 'a@b..c'",
+"html": "<input type=email value=\"a@b..c\">",
+"setup": ""
+},
+{
+"name": "email 'a@b.c.'",
+"html": "<input type=email value=\"a@b.c.\">",
+"setup": ""
+},
+{
+"name": "email 'a@-b.c'",
+"html": "<input type=email value=\"a@-b.c\">",
+"setup": ""
+},
+{
+"name": "email 'a@b_c.d'",
+"html": "<input type=email value=\"a@b_c.d\">",
+"setup": ""
+},
+{
+"name": "email 'a@b@c'",
+"html": "<input type=email value=\"a@b@c\">",
+"setup": ""
+},
+{
+"name": "email 'a@b.c, d@e.f'",
+"html": "<input type=email value=\"a@b.c, d@e.f\">",
+"setup": ""
+},
+{
+"name": "email 'a.b+c@d-e.f'",
+"html": "<input type=email value=\"a.b+c@d-e.f\">",
+"setup": ""
+},
+{
+"name": "email 'ü@b.c'",
+"html": "<input type=email value=\"ü@b.c\">",
+"setup": ""
+},
+{
+"name": "email 'a@ü.c'",
+"html": "<input type=email value=\"a@ü.c\">",
+"setup": ""
+},
+{
+"name": "email ' a@b.c '",
+"html": "<input type=email value=\" a@b.c \">",
+"setup": ""
+},
+{
+"name": "email 'a@b c'",
+"html": "<input type=email value=\"a@b c\">",
+"setup": ""
+},
+{
+"name": "email '.a@b.c'",
+"html": "<input type=email value=\".a@b.c\">",
+"setup": ""
+},
+{
+"name": "email 'a..b@c.d'",
+"html": "<input type=email value=\"a..b@c.d\">",
+"setup": ""
+},
+{
+"name": "email 'a@.c'",
+"html": "<input type=email value=\"a@.c\">",
+"setup": ""
+},
+{
+"name": "email 'a@b.'",
+"html": "<input type=email value=\"a@b.\">",
+"setup": ""
+},
+{
+"name": "email multiple ok",
+"html": "<input type=email multiple value=\"a@b.c, d@e.f\">",
+"setup": ""
+},
+{
+"name": "email multiple bad",
+"html": "<input type=email multiple value=\"a@b.c, d\">",
+"setup": ""
+},
+{
+"name": "email multiple empty",
+"html": "<input type=email multiple value=\"a@b.c,\">",
+"setup": ""
+},
+{
+"name": "url 'x'",
+"html": "<input type=url value=\"x\">",
+"setup": ""
+},
+{
+"name": "url 'http://a.b/'",
+"html": "<input type=url value=\"http://a.b/\">",
+"setup": ""
+},
+{
+"name": "url 'http:a'",
+"html": "<input type=url value=\"http:a\">",
+"setup": ""
+},
+{
+"name": "url 'mailto:x'",
+"html": "<input type=url value=\"mailto:x\">",
+"setup": ""
+},
+{
+"name": "url '//a.b'",
+"html": "<input type=url value=\"//a.b\">",
+"setup": ""
+},
+{
+"name": "url 'a.b'",
+"html": "<input type=url value=\"a.b\">",
+"setup": ""
+},
+{
+"name": "url 'http://'",
+"html": "<input type=url value=\"http://\">",
+"setup": ""
+},
+{
+"name": "url ' http://a.b '",
+"html": "<input type=url value=\" http://a.b \">",
+"setup": ""
+},
+{
+"name": "url 'https://a b'",
+"html": "<input type=url value=\"https://a b\">",
+"setup": ""
+},
+{
+"name": "url 'foo:'",
+"html": "<input type=url value=\"foo:\">",
+"setup": ""
+},
+{
+"name": "url 'javascript:1'",
+"html": "<input type=url value=\"javascript:1\">",
+"setup": ""
+},
+{
+"name": "number min=5 value=3",
+"html": "<input type=number min=5 value=3>",
+"setup": ""
+},
+{
+"name": "number max=5 value=7",
+"html": "<input type=number max=5 value=7>",
+"setup": ""
+},
+{
+"name": "number min=5 max=5 value=3",
+"html": "<input type=number min=5 max=5 value=3>",
+"setup": ""
+},
+{
+"name": "number min=5 max=3 value=4",
+"html": "<input type=number min=5 max=3 value=4>",
+"setup": ""
+},
+{
+"name": "number value=1.5",
+"html": "<input type=number value=1.5>",
+"setup": ""
+},
+{
+"name": "number step=any value=1.5",
+"html": "<input type=number step=any value=1.5>",
+"setup": ""
+},
+{
+"name": "number step=0.1 value=0.35",
+"html": "<input type=number step=0.1 value=0.35>",
+"setup": ""
+},
+{
+"name": "number step=0.1 value=0.3",
+"html": "<input type=number step=0.1 value=0.3>",
+"setup": ""
+},
+{
+"name": "number min=1 step=2 value=4",
+"html": "<input type=number min=1 step=2 value=4>",
+"setup": ""
+},
+{
+"name": "number min=1 step=2 max=10 value=10",
+"html": "<input type=number min=1 step=2 max=10 value=10>",
+"setup": ""
+},
+{
+"name": "number value=abc",
+"html": "<input type=number value=abc>",
+"setup": ""
+},
+{
+"name": "number step=5 value=3",
+"html": "<input type=number step=5 value=3>",
+"setup": ""
+},
+{
+"name": "number step=0 value=1.5",
+"html": "<input type=number step=0 value=1.5>",
+"setup": ""
+},
+{
+"name": "number step=-1 value=1.5",
+"html": "<input type=number step=-1 value=1.5>",
+"setup": ""
+},
+{
+"name": "number value=1.5 step=2",
+"html": "<input type=number value=1.5 step=2>",
+"setup": ""
+},
+{
+"name": "number min=0.5 step=1 value=1",
+"html": "<input type=number min=0.5 step=1 value=1>",
+"setup": ""
+},
+{
+"name": "number min=5 required",
+"html": "<input type=number min=5 required>",
+"setup": ""
+},
+{
+"name": "number value=-1 min=0",
+"html": "<input type=number value=-1 min=0>",
+"setup": ""
+},
+{
+"name": "number step=3 max=4 value=4",
+"html": "<input type=number step=3 max=4 value=4>",
+"setup": ""
+},
+{
+"name": "number max=1e3 value=1e4",
+"html": "<input type=number max=1e3 value=1e4>",
+"setup": ""
+},
+{
+"name": "number min=1.5 value=1",
+"html": "<input type=number min=1.5 value=1>",
+"setup": ""
+},
+{
+"name": "number set 1.5",
+"html": "<input type=number>",
+"setup": "el.value='1.5'"
+},
+{
+"name": "date min=2020-01-10 value=2020-01-01",
+"html": "<input type=date min=2020-01-10 value=2020-01-01>",
+"setup": ""
+},
+{
+"name": "date max=2020-01-10 value=2020-02-01",
+"html": "<input type=date max=2020-01-10 value=2020-02-01>",
+"setup": ""
+},
+{
+"name": "date step=7 min=2020-01-01 value=2020-01-03",
+"html": "<input type=date step=7 min=2020-01-01 value=2020-01-03>",
+"setup": ""
+},
+{
+"name": "date value=2020-13-01",
+"html": "<input type=date value=2020-13-01>",
+"setup": ""
+},
+{
+"name": "date min=2020-01-01 max=2020-01-01 value=2020-01-02",
+"html": "<input type=date min=2020-01-01 max=2020-01-01 value=2020-01-02>",
+"setup": ""
+},
+{
+"name": "date step=7 min=2020-01-01 max=2020-01-05 value=2020-01-03",
+"html": "<input type=date step=7 min=2020-01-01 max=2020-01-05 value=2020-01-03>",
+"setup": ""
+},
+{
+"name": "time min=09:00 value=08:00",
+"html": "<input type=time min=09:00 value=08:00>",
+"setup": ""
+},
+{
+"name": "time max=17:00 value=18:30",
+"html": "<input type=time max=17:00 value=18:30>",
+"setup": ""
+},
+{
+"name": "time min=22:00 max=06:00 value=12:00",
+"html": "<input type=time min=22:00 max=06:00 value=12:00>",
+"setup": ""
+},
+{
+"name": "time min=22:00 max=06:00 value=23:00",
+"html": "<input type=time min=22:00 max=06:00 value=23:00>",
+"setup": ""
+},
+{
+"name": "time value=10:00:30",
+"html": "<input type=time value=10:00:30>",
+"setup": ""
+},
+{
+"name": "time step=900 value=10:07",
+"html": "<input type=time step=900 value=10:07>",
+"setup": ""
+},
+{
+"name": "time step=1 value=10:07:01",
+"html": "<input type=time step=1 value=10:07:01>",
+"setup": ""
+},
+{
+"name": "time step=1 value=10:07:01.5",
+"html": "<input type=time step=1 value=10:07:01.5>",
+"setup": ""
+},
+{
+"name": "month min=2020-05 value=2020-01",
+"html": "<input type=month min=2020-05 value=2020-01>",
+"setup": ""
+},
+{
+"name": "month max=2020-05 value=2021-01",
+"html": "<input type=month max=2020-05 value=2021-01>",
+"setup": ""
+},
+{
+"name": "month step=3 min=2020-01 value=2020-03",
+"html": "<input type=month step=3 min=2020-01 value=2020-03>",
+"setup": ""
+},
+{
+"name": "week min=2020-W05 value=2020-W01",
+"html": "<input type=week min=2020-W05 value=2020-W01>",
+"setup": ""
+},
+{
+"name": "week max=2020-W05 value=2020-W09",
+"html": "<input type=week max=2020-W05 value=2020-W09>",
+"setup": ""
+},
+{
+"name": "week step=2 min=2020-W01 value=2020-W02",
+"html": "<input type=week step=2 min=2020-W01 value=2020-W02>",
+"setup": ""
+},
+{
+"name": "datetime-local min=2020-05-01T10:00 value=2020-01-01T10:00",
+"html": "<input type=datetime-local min=2020-05-01T10:00 value=2020-01-01T10:00>",
+"setup": ""
+},
+{
+"name": "datetime-local max=2020-05-01T10:00 value=2021-01-01T10:00",
+"html": "<input type=datetime-local max=2020-05-01T10:00 value=2021-01-01T10:00>",
+"setup": ""
+},
+{
+"name": "datetime-local value=2020-01-01T10:00:30",
+"html": "<input type=datetime-local value=2020-01-01T10:00:30>",
+"setup": ""
+},
+{
+"name": "datetime-local step=3600 value=2020-01-01T10:30",
+"html": "<input type=datetime-local step=3600 value=2020-01-01T10:30>",
+"setup": ""
+},
+{
+"name": "range out",
+"html": "<input type=range min=5 max=10 value=3>",
+"setup": ""
+},
+{
+"name": "range step",
+"html": "<input type=range step=5 value=7>",
+"setup": ""
+},
+{
+"name": "text pattern=\"[0-9]+\" value=ab",
+"html": "<input pattern=\"[0-9]+\" value=ab>",
+"setup": ""
+},
+{
+"name": "text pattern=\"[0-9]+\" value=12",
+"html": "<input pattern=\"[0-9]+\" value=12>",
+"setup": ""
+},
+{
+"name": "text pattern=\"[0-9]+\" value=\"\"",
+"html": "<input pattern=\"[0-9]+\" value=\"\">",
+"setup": ""
+},
+{
+"name": "text pattern=\"[0-9]+\" value=ab title=\"digits only\"",
+"html": "<input pattern=\"[0-9]+\" value=ab title=\"digits only\">",
+"setup": ""
+},
+{
+"name": "text pattern=\"(\" value=ab",
+"html": "<input pattern=\"(\" value=ab>",
+"setup": ""
+},
+{
+"name": "text pattern=\"a|b\" value=ab",
+"html": "<input pattern=\"a|b\" value=ab>",
+"setup": ""
+},
+{
+"name": "text pattern=\"[a-z&&[aeiou]]\" value=b",
+"html": "<input pattern=\"[a-z&&[aeiou]]\" value=b>",
+"setup": ""
+},
+{
+"name": "text pattern=\"a.c\" value=\"a\\nc\"",
+"html": "<input pattern=\"a.c\" value=\"a\nc\">",
+"setup": ""
+},
+{
+"name": "text pattern=\"\\p{L}+\" value=é",
+"html": "<input pattern=\"\\p{L}+\" value=é>",
+"setup": ""
+},
+{
+"name": "text pattern=\"[a-z-]\" value=1",
+"html": "<input pattern=\"[a-z-]\" value=1>",
+"setup": ""
+},
+{
+"name": "text pattern=\"[(]\" value=1",
+"html": "<input pattern=\"[(]\" value=1>",
+"setup": ""
+},
+{
+"name": "text type=number pattern=\"x\" value=1",
+"html": "<input type=number pattern=\"x\" value=1>",
+"setup": ""
+},
+{
+"name": "text type=email pattern=\".*@x\" value=a@y",
+"html": "<input type=email pattern=\".*@x\" value=a@y>",
+"setup": ""
+},
+{
+"name": "text type=email multiple pattern=\".*@x\" value=\"a@x,b@y\"",
+"html": "<input type=email multiple pattern=\".*@x\" value=\"a@x,b@y\">",
+"setup": ""
+},
+{
+"name": "text type=password pattern=\"x\" value=y",
+"html": "<input type=password pattern=\"x\" value=y>",
+"setup": ""
+},
+{
+"name": "maxlength markup",
+"html": "<input maxlength=2 value=abc>",
+"setup": ""
+},
+{
+"name": "maxlength script",
+"html": "<input maxlength=2>",
+"setup": "el.value='abc'"
+},
+{
+"name": "minlength markup",
+"html": "<input minlength=5 value=abc>",
+"setup": ""
+},
+{
+"name": "minlength script",
+"html": "<input minlength=5>",
+"setup": "el.value='abc'"
+},
+{
+"name": "minlength textarea script",
+"html": "<textarea minlength=5></textarea>",
+"setup": "el.value='abc'"
+},
+{
+"name": "custom <input",
+"html": "<input id=x></input>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom <textarea",
+"html": "<textarea id=x></textarea>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom <select",
+"html": "<select id=x></select>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom <button",
+"html": "<button id=x></button>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom <output",
+"html": "<output id=x></output>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom <fieldset",
+"html": "<fieldset id=x></fieldset>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom <object",
+"html": "<object id=x></object>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom <input type=submit",
+"html": "<input type=submit id=x></input>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom <input type=hidden",
+"html": "<input type=hidden id=x></input>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom <input type=reset",
+"html": "<input type=reset id=x></input>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom <input type=button",
+"html": "<input type=button id=x></input>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom <button type=button",
+"html": "<button type=button id=x></button>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom <button type=reset",
+"html": "<button type=reset id=x></button>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom with required",
+"html": "<input required>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom cleared",
+"html": "<input required>",
+"setup": "el.setCustomValidity('No good'); el.setCustomValidity('')"
+},
+{
+"name": "custom disabled",
+"html": "<input disabled>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom title",
+"html": "<input title=T>",
+"setup": "el.setCustomValidity('No good')"
+},
+{
+"name": "custom multi-line",
+"html": "<input>",
+"setup": "el.setCustomValidity('a\\nb')"
+},
+{
+"name": "required disabled",
+"html": "<input required disabled>",
+"setup": ""
+},
+{
+"name": "required checkbox disabled",
+"html": "<input type=checkbox required disabled>",
+"setup": ""
+},
+{
+"name": "required textarea disabled",
+"html": "<textarea required disabled></textarea>",
+"setup": ""
+},
+{
+"name": "required select disabled",
+"html": "<select required disabled></select>",
+"setup": ""
+},
+{
+"name": "required readonly",
+"html": "<input required readonly>",
+"setup": ""
+},
+{
+"name": "required checkbox readonly",
+"html": "<input type=checkbox required readonly>",
+"setup": ""
+},
+{
+"name": "required textarea readonly",
+"html": "<textarea required readonly></textarea>",
+"setup": ""
+},
+{
+"name": "required select readonly",
+"html": "<select required readonly></select>",
+"setup": ""
+},
+{
+"name": "required range readonly",
+"html": "<input type=file required readonly>",
+"setup": ""
+},
+{
+"name": "fieldset disabled",
+"html": "<fieldset disabled><input required class=t></fieldset>",
+"setup": ""
+},
+{
+"name": "fieldset disabled legend",
+"html": "<fieldset disabled><legend><input required class=t></legend></fieldset>",
+"setup": ""
+},
+{
+"name": "in datalist",
+"html": "<datalist><input required class=t></datalist>",
+"setup": ""
+},
+{
+"name": "two errors",
+"html": "<input type=email required pattern=x value=a minlength=9>",
+"setup": ""
+},
+{
+"name": "required and pattern",
+"html": "<input required pattern=x>",
+"setup": ""
+}
+]

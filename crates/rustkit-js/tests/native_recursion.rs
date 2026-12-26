@@ -23,7 +23,7 @@ const SAFE_DIVERGENCES: &[(&str, &str)] = &[
     ("json_stringify_array", "ERR:RangeError"),
     ("json_stringify_object", "ERR:RangeError"),
     ("prototype_chain_get", "ERR:RangeError"),
-    // The parser caps a left-nested chain (`1+1+...`) at MAX_CHAIN links; V8 answers at 200 000.
+    // The parser bounds the depth of the tree (`expression-depth`); V8 answers at 200 000 links.
     ("parse_long_binary_chain", "ERR:RangeError"),
     // JSON.parse already refused nesting past a small depth with a SyntaxError ("recursion limit
     // exceeded"); V8 parses it. Not a crash, and not changed here.

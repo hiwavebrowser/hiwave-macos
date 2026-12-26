@@ -16,22 +16,32 @@ use std::sync::Arc;
 use tokio_rustls::rustls::pki_types::ServerName;
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::TcpStream;
-use tokio::time::timeout;
+use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 use tracing::{debug, trace, warn};
 use url::Url;
 
 mod addr;
+mod exchange;
 pub mod cookies;
+pub mod same_site;
 pub mod fetch_site;
+pub mod websocket;
+#[cfg(test)]
+mod body_sink_tests;
 #[cfg(test)]
 mod cookies_persist_tests;
+#[cfg(test)]
+mod host_header_tests;
 #[cfg(test)]
 mod no_body_tests;
 #[cfg(test)]
 mod redirect_method_tests;
-pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie};
+#[cfg(test)]
+mod silence_tests;
+pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie, SameSite};
+pub use same_site::{CookieSite, SiteAccess};
+use exchange::{answered, Connection, Progress};
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};
 
 /// The request that follows a redirect (Fetch "HTTP-redirect fetch", step 12), as Chrome 148 sends
@@ -61,11 +71,21 @@ pub type RefererRule = Arc<dyn Fn(&Url) -> Option<String> + Send + Sync>;
 /// origin flag): `null` once a hop leaves the current URL's origin while the request's origin is not that
 /// current origin, and `null` stays `null`; otherwise the request's origin. Chrome 148,
 /// docs/diagnostics/2026-12-16/post-form-referrer/chrome-148-redirect-hop.json.
-/// A check on each redirect response before it is followed: the hop's URL, the headers the request
-/// sent it, and the redirect's own headers. `Err` stops the chain there with
+/// A check on each redirect response before it is followed: the hop's URL, the Origin the request was made
+/// for at that hop ([`hop_origin`]: its chain's, `null` once tainted), and the redirect's own headers. `Err` stops the chain there with
 /// [`HttpError::RedirectRefused`]: rustkit-net's CORS check on a CORS request (CORS-HOP-STOP; Fetch §4.4
 /// HTTP-redirect fetch checks each response of a cors request).
-pub type HopCheck = Arc<dyn Fn(&Url, &HeaderMap, &HeaderMap) -> Result<(), String> + Send + Sync>;
+pub type HopCheck = Arc<dyn Fn(&Url, &str, &HeaderMap) -> Result<(), String> + Send + Sync>;
+
+/// The Origin a hop's CORS check judges (#2068 R1 6423985552): the chain's when the request has one (a cors
+/// GET within its own origin goes without the header, and is still untainted), else the header the hop sent,
+/// else `null`.
+pub fn hop_origin(chain: Option<&OriginChain>, sent: &HeaderMap) -> String {
+    match chain {
+        Some(chain) => chain.value().to_string(),
+        None => sent.get(http::header::ORIGIN).and_then(|v| v.to_str().ok()).unwrap_or("null").to_string(),
+    }
+}
 
 /// Whether a hop sends and keeps cookies, asked once per hop in order (#1967 R1: Fetch judges a request's
 /// credentials mode on every hop). Only consulted with a jar.
@@ -79,10 +99,60 @@ pub struct RedirectHooks {
     pub referer: Option<RefererRule>,
     pub check: Option<HopCheck>,
     pub cookies: Option<CookieRule>,
-    /// The request is in cors mode (a script's fetch or XHR): a POST that a 301/302/303 turns into a GET keeps
-    /// an Origin other than the URL it was posted to. A navigation (a form POST) or a no-cors request sends
-    /// none on the GET (Fetch: a GET carries Origin only when its response tainting is cors). `false` by default.
+    /// Who asks, for `SameSite`. The default sends and keeps only `SameSite=None` cookies.
+    pub site: CookieSite,
+    /// The request is in cors mode (a script's fetch or XHR): its Origin follows the chain ([`OriginChain`]): a
+    /// redirected GET carries it once any URL has been cross-origin to the request's origin, `null` once a hop
+    /// taints it. A navigation (a form POST) or a no-cors request sends none on a GET a 301/302/303 makes of its
+    /// POST (Fetch: a GET carries Origin only when its response tainting is cors). `false` by default.
     pub cors: bool,
+}
+
+/// A cors request's origin across its redirect chain (ORIGIN-REDIRECT-CHAIN, R2 6413898097 on #1998): the
+/// request's own origin (the first hop's Origin), whether any URL in the chain has been cross-origin to it (Fetch:
+/// the response tainting is then "cors", and a redirected GET carries Origin), and whether a hop tainted it
+/// (Fetch "tainted origin": a redirect between two origins, from a URL not of the request's origin; then Origin is
+/// `null`). Measured against Chrome for Testing 148: A > 302 B sends GET Origin A, A > 302 A > 302 B sends none to
+/// A and A to B, A > 307 B sends POST A, B > 302 A sends GET `null`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OriginChain {
+    origin: String,
+    cross: bool,
+    tainted: bool,
+}
+
+impl OriginChain {
+    /// The chain of a request sent to `url` with these headers; `None` when it carries no Origin.
+    pub fn start(headers: &HeaderMap, url: &Url) -> Option<Self> {
+        let origin = headers.get(http::header::ORIGIN)?.to_str().ok()?.to_string();
+        let tainted = origin == "null";
+        let cross = url.origin().ascii_serialization() != origin;
+        Some(Self { origin, cross, tainted })
+    }
+
+    /// Follow one redirect, `from` to `to`.
+    pub fn hop(&mut self, from: &Url, to: &Url) {
+        if from.origin() != to.origin() && from.origin().ascii_serialization() != self.origin {
+            self.tainted = true;
+        }
+        if to.origin().ascii_serialization() != self.origin {
+            self.cross = true;
+        }
+    }
+
+    /// Whether any URL so far has been cross-origin to the request's origin.
+    pub fn cross(&self) -> bool {
+        self.cross
+    }
+
+    /// The Origin to send now: the request's origin, or `null` once tainted.
+    pub fn value(&self) -> &str {
+        if self.tainted {
+            "null"
+        } else {
+            &self.origin
+        }
+    }
 }
 
 pub fn origin_after_redirect(origin: &str, from: &Url, to: &Url) -> String {
@@ -102,11 +172,23 @@ pub fn redirect_request(
     from: &Url,
     to: &Url,
     rule: Option<&RefererRule>,
-    cors: bool,
+    mut chain: Option<&mut OriginChain>,
 ) -> (Method, HeaderMap, Option<Bytes>) {
     use http::header::{
         AUTHORIZATION, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LENGTH, CONTENT_LOCATION, CONTENT_TYPE, COOKIE,
         ORIGIN, PROXY_AUTHORIZATION, REFERER,
+    };
+    if let Some(chain) = chain.as_deref_mut() {
+        chain.hop(from, to);
+    }
+    // A cors request's Origin for the next hop (see `OriginChain`): `Some(value)` to send, `None` to send none.
+    let chain_origin = |method: &Method| {
+        chain.as_deref().map(|c| {
+            // Fetch: any method but GET and HEAD sends Origin, a same-origin one included (#2068 R1).
+            (!matches!(*method, Method::GET | Method::HEAD) || c.cross())
+                .then(|| HeaderValue::from_str(c.value()).ok())
+                .flatten()
+        })
     };
     if (method == Method::GET || method == Method::HEAD) && body.is_none() {
         let next = if method == Method::HEAD { Method::HEAD } else { Method::GET };
@@ -134,10 +216,19 @@ pub fn redirect_request(
             }
         }
         // A cors request keeps its Origin across the hop (the HOLD on #1967): without it, a server that
-        // answers CORS only to an Origin refuses the redirected script.
-        if let Some(origin) = headers.get(ORIGIN).and_then(|v| v.to_str().ok()) {
-            if let Ok(value) = HeaderValue::from_str(&origin_after_redirect(origin, from, to)) {
+        // answers CORS only to an Origin refuses the redirected script. With its chain, the Origin is the
+        // chain's, sent once any URL has been cross-origin (ORIGIN-REDIRECT-CHAIN).
+        match chain_origin(&next) {
+            Some(Some(value)) => {
                 kept.insert(ORIGIN, value);
+            }
+            Some(None) => {}
+            None => {
+                if let Some(origin) = headers.get(ORIGIN).and_then(|v| v.to_str().ok()) {
+                    if let Ok(value) = HeaderValue::from_str(&origin_after_redirect(origin, from, to)) {
+                        kept.insert(ORIGIN, value);
+                    }
+                }
             }
         }
         if let Some(value) = rule.and_then(|rule| rule(to)).and_then(|v| HeaderValue::from_str(&v).ok()) {
@@ -153,24 +244,10 @@ pub fn redirect_request(
         for name in [CONTENT_TYPE, CONTENT_LENGTH, CONTENT_ENCODING, CONTENT_LANGUAGE, CONTENT_LOCATION] {
             next.remove(name);
         }
-        // A cors request's GET keeps an Origin other than the URL it was posted to (a fetch POST to another
-        // origin, Chrome 148 `cross-301/302/303`: the page's Origin), recomputed for the hop; one posted to
-        // its own origin sends none (`same-*`). A navigation, a form's POST included, or a no-cors request
-        // sends none on the GET (#1998 R2: Chrome 148 form rows, docs/diagnostics/2026-12-17/form-redirect-origin).
-        let origin = next.get(ORIGIN).and_then(|v| v.to_str().ok()).map(str::to_string);
-        match origin.filter(|o| cors && *o != from.origin().ascii_serialization()) {
-            Some(o) => match HeaderValue::from_str(&origin_after_redirect(&o, from, to)) {
-                Ok(value) => {
-                    next.insert(ORIGIN, value);
-                }
-                Err(_) => {
-                    next.remove(ORIGIN);
-                }
-            },
-            None => {
-                next.remove(ORIGIN);
-            }
-        }
+        // A navigation, a form's POST included, or a no-cors request sends no Origin on the GET (#1998 R2:
+        // Chrome 148 form rows, docs/diagnostics/2026-12-17/form-redirect-origin); a cors request's is its
+        // chain's, set below.
+        next.remove(ORIGIN);
         (Method::GET, None)
     } else {
         (method.clone(), body.clone())
@@ -190,7 +267,9 @@ pub fn redirect_request(
     if from.origin() != to.origin() {
         next.remove(AUTHORIZATION);
         next.remove(PROXY_AUTHORIZATION);
-        if next.contains_key(ORIGIN) {
+        // A navigation's Origin is `null` after a hop between origins (Chrome 148, a form's 307 to another
+        // origin); a cors request's follows its chain instead (Fetch's tainted-origin rule).
+        if chain.is_none() && next.contains_key(ORIGIN) {
             next.insert(ORIGIN, HeaderValue::from_static("null"));
         }
         let referer = next.get(REFERER).and_then(|v| v.to_str().ok()).and_then(|v| Url::parse(v).ok());
@@ -202,6 +281,15 @@ pub fn redirect_request(
                 _ => next.remove(REFERER),
             };
         }
+    }
+    match chain_origin(&next_method) {
+        Some(Some(value)) => {
+            next.insert(ORIGIN, value);
+        }
+        Some(None) => {
+            next.remove(ORIGIN);
+        }
+        None => {}
     }
     (next_method, next, next_body)
 }
@@ -262,6 +350,32 @@ pub enum HttpError {
 
     #[error("Response body exceeds {0} bytes")]
     BodyTooLarge(usize),
+
+    #[error("Response headers exceed {0} bytes")]
+    HeadersTooLarge(usize),
+}
+
+async fn tls_handshake<S>(connector: &TlsConnector, host: &str, stream: S) -> Result<TlsStream<S>, HttpError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    // A URL writes an IPv6 address in brackets; the certificate check takes the address alone.
+    let name = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    let server_name = ServerName::try_from(name.to_string())
+        .map_err(|e| HttpError::TlsError(format!("invalid server name: {e}")))?;
+    connector.connect(server_name, stream).await.map_err(handshake_error)
+}
+
+/// A failed handshake as our error. rustls writes a name mismatch with the host asked for and every
+/// name in the certificate; errors are logged, so this one names none.
+fn handshake_error(e: std::io::Error) -> HttpError {
+    use tokio_rustls::rustls::{CertificateError, Error};
+    HttpError::TlsError(match e.get_ref().and_then(|e| e.downcast_ref::<Error>()) {
+        Some(Error::InvalidCertificate(
+            CertificateError::NotValidForName | CertificateError::NotValidForNameContext { .. },
+        )) => "the certificate is for another name".into(),
+        _ => e.to_string(),
+    })
 }
 
 /// HTTP response.
@@ -528,7 +642,7 @@ enum NegotiatedProtocol {
 pub struct ClientConfig2 {
     /// User agent string.
     pub user_agent: String,
-    /// Default request timeout.
+    /// How long a request may go without a byte in either direction.
     pub timeout: Duration,
     /// Maximum number of redirects to follow.
     pub max_redirects: usize,
@@ -554,6 +668,8 @@ pub struct Client {
     address_policy: AddressPolicy,
     resolver: Arc<dyn Resolve>,
     max_body: Option<usize>,
+    /// Where a response body goes as it arrives, instead of being kept ([`BodySink`]).
+    sink: Option<Arc<SinkSlot>>,
     /// Where `Set-Cookie` goes and `Cookie` comes from, at every hop; `None`
     /// sends and keeps no cookies.
     cookies: Option<Arc<CookieJar>>,
@@ -593,6 +709,7 @@ impl Client {
             address_policy: AddressPolicy::default(),
             resolver: Arc::new(SystemResolver),
             max_body: None,
+            sink: None,
             cookies: None,
             tls_connector: Arc::new(std::sync::Mutex::new(None)),
         })
@@ -635,28 +752,27 @@ impl Client {
     /// when the peer selected it — disclosed as an odd, costly pattern.
     /// PR 2 removes it: the caller now SPEAKS whichever protocol was
     /// negotiated, h2 included, over this single handshake.
-    async fn connect_tls(
-        &self,
-        host: &str,
-        _addr: &str,
-        stream: tokio::net::TcpStream,
-    ) -> Result<(tokio_rustls::client::TlsStream<tokio::net::TcpStream>, NegotiatedProtocol), HttpError>
+    async fn connect_tls<S>(&self, host: &str, _addr: &str, stream: S) -> Result<(TlsStream<S>, NegotiatedProtocol), HttpError>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     {
-        let server_name = ServerName::try_from(host.to_string())
-            .map_err(|e| HttpError::TlsError(format!("invalid server name: {e}")))?;
-
-        let tls_stream = self
-            .tls_connector()
-            .await?
-            .connect(server_name, stream)
-            .await
-            .map_err(|e| HttpError::TlsError(e.to_string()))?;
+        let tls_stream = tls_handshake(&self.tls_connector().await?, host, stream).await?;
 
         let negotiated = match tls_stream.get_ref().1.alpn_protocol() {
             Some(b"h2") => NegotiatedProtocol::H2,
             _ => NegotiatedProtocol::Http1,
         };
         Ok((tls_stream, negotiated))
+    }
+
+    /// TLS that offers HTTP/1.1 alone: an `Upgrade` has no meaning in HTTP/2.
+    async fn connect_tls_http1<S>(&self, host: &str, stream: S) -> Result<TlsStream<S>, HttpError>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
+        let mut config = (**self.tls_connector().await?.config()).clone();
+        config.alpn_protocols = vec![b"http/1.1".to_vec()];
+        tls_handshake(&TlsConnector::from(Arc::new(config)), host, stream).await
     }
 
     /// Create a client builder.
@@ -668,6 +784,11 @@ impl Client {
     pub fn with_address_policy(mut self, policy: AddressPolicy) -> Self {
         self.address_policy = policy;
         self
+    }
+
+    /// The largest body this client takes.
+    pub fn body_limit(&self) -> usize {
+        body_cap(self.max_body)
     }
 
     /// Whether this client connects to any address ([`AddressPolicy::Any`]).
@@ -694,6 +815,12 @@ impl Client {
         self
     }
 
+    /// The same client, with a request ending after `timeout` without a byte.
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.config.timeout = timeout;
+        self
+    }
+
     /// The same client with this cookie jar, or with none.
     pub fn with_cookies(mut self, jar: Option<Arc<CookieJar>>) -> Self {
         self.cookies = jar;
@@ -712,9 +839,16 @@ impl Client {
         self
     }
 
+    /// The same client, offering each response's body to `sink` as it arrives.
+    pub fn with_body_sink(mut self, sink: Arc<dyn BodySink>) -> Self {
+        self.sink = Some(Arc::new(SinkSlot { sink, jar: std::sync::Mutex::default() }));
+        self
+    }
+
     /// Resolve `host`, vet every address, connect to a vetted one.
-    async fn connect(&self, host: &str, port: u16) -> Result<TcpStream, HttpError> {
-        addr::connect_vetted(&*self.resolver, &self.address_policy, host, port).await
+    async fn connect(&self, host: &str, port: u16) -> Result<Connection, HttpError> {
+        let stream = addr::connect_vetted(&*self.resolver, &self.address_policy, host, port).await?;
+        Ok(Connection::new(stream))
     }
 
     /// Perform a GET request.
@@ -763,7 +897,8 @@ impl Client {
         hooks: RedirectHooks,
     ) -> Result<Response, HttpError> {
         let parsed_url = Url::parse(url).map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
-        self.request_url(method, parsed_url, headers, body, 0, hooks).await
+        let chain = if hooks.cors { OriginChain::start(&headers, &parsed_url) } else { None };
+        self.request_url(method, parsed_url, headers, body, 0, hooks, chain).await
     }
 
     /// Internal request implementation with redirect counting.
@@ -775,6 +910,7 @@ impl Client {
         body: Option<Bytes>,
         redirect_count: usize,
         hooks: RedirectHooks,
+        mut chain: Option<OriginChain>,
     ) -> Result<Response, HttpError> {
         if redirect_count > self.config.max_redirects {
             return Err(HttpError::TooManyRedirects);
@@ -794,33 +930,31 @@ impl Client {
 
         // The jar's cookies for this hop, if the hop sends any; a caller's own Cookie header stands.
         let jar = self.cookies.as_ref().filter(|_| hooks.cookies.as_ref().is_none_or(|sends| sends(&url)));
+        let access = hooks.site.access(&url, &method);
         let mut headers = headers;
         if let Some(jar) = jar {
             if !headers.contains_key(http::header::COOKIE) {
-                if let Some(value) = jar.header_for(&url, false).and_then(|v| HeaderValue::from_str(&v).ok()) {
+                if let Some(value) = jar.header_for(&url, false, access).and_then(|v| HeaderValue::from_str(&v).ok()) {
                     headers.insert(http::header::COOKIE, value);
                 }
             }
         }
 
-        // Connect with timeout
-        let response = timeout(self.config.timeout, async {
-            match scheme {
-                "https" => self.request_https(host, port, &method, &url, &headers, &body).await,
-                "http" => self.request_http(host, port, &method, &url, &headers, &body).await,
-                _ => Err(HttpError::UnsupportedScheme(scheme.to_string())),
-            }
-        })
-        .await
-        .map_err(|_| HttpError::Timeout)??;
+        if let Some(slot) = &self.sink {
+            *slot.jar() = jar.cloned().map(|jar| (jar, access));
+        }
+        let (status, response) = self.send_once(host, port, &method, &url, &headers, &body).await;
+        debug!(target: "rustkit_http::answers", "{}", answer_line(&method, &url, status, response.is_ok()));
+        let response = response?;
 
         // Every hop's Set-Cookie is kept, a redirect's included (a hop that sends no cookies keeps none).
-        if let Some(jar) = jar {
-            for value in response.headers.get_all(http::header::SET_COOKIE) {
-                if let Ok(value) = value.to_str() {
-                    jar.set(&url, value, CookieSource::Http);
-                }
-            }
+        // With a sink they may be kept already ([`SinkSlot::takes`]).
+        let jar = match &self.sink {
+            Some(slot) => slot.jar().take(),
+            None => jar.cloned().map(|jar| (jar, access)),
+        };
+        if let Some((jar, access)) = jar {
+            keep_cookies(&jar, &url, &response.headers, access);
         }
 
         // Handle redirects
@@ -831,13 +965,17 @@ impl Client {
                     .map_err(|e| HttpError::InvalidUrl(e.to_string()))?;
                 // CORS-HOP-STOP: a hop the check refuses ends the chain; its target is never asked.
                 if let Some(check) = &hooks.check {
-                    check(&url, &headers, &response.headers).map_err(HttpError::RedirectRefused)?;
+                    check(&url, &hop_origin(chain.as_ref(), &headers), &response.headers)
+                        .map_err(HttpError::RedirectRefused)?;
+                }
+                if self.sink.as_ref().is_some_and(|slot| !slot.sink.follows(&redirect_url)) {
+                    return Err(HttpError::RedirectRefused("the body is not wanted from there".into()));
                 }
                 debug!(from = %url, to = %redirect_url, "Following redirect");
                 // The next hop's method, headers and body (Fetch "HTTP-redirect fetch"): see
                 // `redirect_request`.
                 let (next_method, next_headers, next_body) =
-                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url, hooks.referer.as_ref(), hooks.cors);
+                    redirect_request(&method, response.status, &headers, &body, &url, &redirect_url, hooks.referer.as_ref(), chain.as_mut());
                 let mut followed = Box::pin(self.request_url(
                     next_method,
                     redirect_url,
@@ -845,6 +983,7 @@ impl Client {
                     next_body,
                     redirect_count + 1,
                     hooks,
+                    chain,
                 ))
                 .await?;
                 followed.redirect_chain.insert(0, (url, response.status));
@@ -863,6 +1002,30 @@ impl Client {
             redirect_chain: Vec::new(),
             redirect_headers: Vec::new(),
         })
+    }
+
+    /// Connects, sends and reads the answer. It ends when no byte has moved in either direction for the
+    /// timeout, however long it takes as a whole. The status is there as soon as the headers came, also if
+    /// the body then failed.
+    async fn send_once(
+        &self,
+        host: &str,
+        port: u16,
+        method: &Method,
+        url: &Url,
+        headers: &HeaderMap,
+        body: &Option<Bytes>,
+    ) -> (Option<StatusCode>, Result<RawResponse, HttpError>) {
+        let progress = Arc::new(Progress::new());
+        let exchange = async {
+            match url.scheme() {
+                "https" => self.request_https(host, port, method, url, headers, body).await,
+                "http" => self.request_http(host, port, method, url, headers, body).await,
+                scheme => Err(HttpError::UnsupportedScheme(scheme.to_string())),
+            }
+        };
+        let response = progress.clone().limit(self.config.timeout, exchange).await;
+        (progress.status(), response)
     }
 
     /// HTTPS request.
@@ -926,9 +1089,13 @@ impl Client {
             let _ = connection.await;
         });
 
+        // `:authority` is host and port, without a user name (RFC 9113 8.3.1); h2 takes it from the URI as it stands.
+        let mut target = url.clone();
+        let _ = target.set_username("");
+        let _ = target.set_password(None);
         let mut request = http::Request::builder()
             .method(method.clone())
-            .uri(url.as_str())
+            .uri(target.as_str())
             .version(http::Version::HTTP_2);
 
         // Browser-shaped known set, minus h2-illegal connection headers.
@@ -952,14 +1119,31 @@ impl Client {
 
         let response = response_fut
             .await
-            .map_err(|e| HttpError::InvalidResponse(format!("h2 response: {e}")))?;
+            .map_err(h2_response_error)?;
         let status = response.status();
+        answered(status);
         let mut response_headers = HeaderMap::new();
         for (name, value) in response.headers() {
-            response_headers.append(name.clone(), value.clone());
+            add_header(&mut response_headers, name.clone(), value.clone())?;
         }
 
         let mut recv = response.into_body();
+        if let Some(slot) = self.sink.as_ref().filter(|slot| slot.takes(url, status, &response_headers)) {
+            let mut encoded_len = 0;
+            while let Some(chunk) = recv.data().await {
+                let chunk = chunk.map_err(|e| HttpError::InvalidResponse(format!("h2 body read: {e}")))?;
+                slot.write(&chunk)?;
+                encoded_len += chunk.len() as u64;
+                let _ = recv.flow_control().release_capacity(chunk.len());
+            }
+            return Ok(RawResponse {
+                status,
+                version: Version::HTTP_2,
+                headers: response_headers,
+                body: Bytes::new(),
+                encoded_len,
+            });
+        }
         let mut collected: Vec<u8> = Vec::new();
         while let Some(chunk) = recv.data().await {
             let chunk = chunk.map_err(|e| HttpError::InvalidResponse(format!("h2 body read: {e}")))?;
@@ -1036,7 +1220,8 @@ impl Client {
         // first, remaining caller headers after, all in canonical casing.
         let mut request = Vec::new();
         writeln!(request, "{} {} HTTP/1.1\r", method, path)?;
-        let host_header = headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or(host);
+        let own_host = host_and_port(url);
+        let host_header = headers.get("host").and_then(|v| v.to_str().ok()).unwrap_or(&own_host);
         writeln!(request, "Host: {}\r", host_header)?;
         writeln!(request, "Connection: keep-alive\r")?;
         writeln!(request, "User-Agent: {}\r", self.config.user_agent)?;
@@ -1143,15 +1328,16 @@ image/avif,image/webp,*/*;q=0.8",
         // Continue, 103 Early Hints) come ahead of the final one on the same
         // connection and are discarded with their headers (RFC 9110 §15.2);
         // 101 Switching Protocols is final.
+        let mut room = HEAD_MAX;
         let (version, status, response_headers) = loop {
             let mut status_line = String::new();
-            reader.read_line(&mut status_line).await?;
+            read_head_line(&mut reader, &mut status_line, &mut room).await?;
             let (version, status) = parse_status_line(&status_line)?;
 
             let mut response_headers = HeaderMap::new();
             loop {
                 let mut line = String::new();
-                reader.read_line(&mut line).await?;
+                read_head_line(&mut reader, &mut line, &mut room).await?;
                 let line = line.trim();
                 if line.is_empty() {
                     break;
@@ -1162,7 +1348,7 @@ image/avif,image/webp,*/*;q=0.8",
                         HeaderName::try_from(name.trim()),
                         HeaderValue::try_from(value.trim()),
                     ) {
-                        response_headers.append(n, v);
+                        add_header(&mut response_headers, n, v)?;
                     }
                 }
             }
@@ -1174,6 +1360,7 @@ image/avif,image/webp,*/*;q=0.8",
             break (version, status, response_headers);
         };
         let mut response_headers = response_headers;
+        answered(status);
 
         // Read body. A response to HEAD, and any 1xx/204/304, ends at the
         // blank line whatever its Content-Length or Transfer-Encoding says
@@ -1182,6 +1369,8 @@ image/avif,image/webp,*/*;q=0.8",
         // Its headers are kept as sent, so no decoding either.
         let (body, encoded_len) = if response_has_no_body(method, status) {
             (Bytes::new(), 0)
+        } else if let Some(slot) = self.sink.as_ref().filter(|slot| slot.takes(url, status, &response_headers)) {
+            (Bytes::new(), sink_body(&mut reader, &response_headers, slot).await?)
         } else {
             let body = read_body(&mut reader, &response_headers, self.max_body).await?;
             let encoded_len = body.len() as u64;
@@ -1343,10 +1532,11 @@ const H2_INITIAL_STREAM_WINDOW: u32 = 6 * 1024 * 1024;
 /// Chrome uses 15 MiB (15,728,640); we match it.
 const H2_INITIAL_CONNECTION_WINDOW: u32 = 15 * 1024 * 1024;
 
-/// The one h2 client configuration every h2 connection uses. Only the flow
-/// control windows differ from h2's defaults. Max frame size stays at the
+/// The one h2 client configuration every h2 connection uses. The flow
+/// control windows and the header list limit differ from h2's defaults: a response's headers keep to
+/// the limit HTTP/1.1 has, [`HEAD_MAX`], which servers see as Chrome's own value. Max frame size stays at the
 /// 16,384 default, which is also what Chrome advertises. Chrome's header table
-/// size (65,536) and max header list size (262,144) are not mirrored: each h2
+/// size (65,536) is not mirrored: each h2
 /// connection carries one request today, so a larger HPACK table buys nothing.
 /// Capacity is released per received chunk in `send_request_h2`, so the window
 /// refills as the body is read.
@@ -1354,8 +1544,24 @@ fn h2_client_builder() -> h2::client::Builder {
     let mut builder = h2::client::Builder::new();
     builder
         .initial_window_size(H2_INITIAL_STREAM_WINDOW)
-        .initial_connection_window_size(H2_INITIAL_CONNECTION_WINDOW);
+        .initial_connection_window_size(H2_INITIAL_CONNECTION_WINDOW)
+        .max_header_list_size(HEAD_MAX as u32);
     builder
+}
+
+/// Why no h2 response came. The h2 crate names a header list far over the limit; one a little over it
+/// ends the stream with the same PROTOCOL_ERROR as malformed headers, so that case names both.
+fn h2_response_error(error: h2::Error) -> HttpError {
+    let text = error.to_string();
+    if error.is_library() && ["header_list_way_too_large", "too_many_continuations"].iter().any(|t| text.contains(t)) {
+        return HttpError::HeadersTooLarge(HEAD_MAX);
+    }
+    if error.is_library() && error.is_reset() && error.reason() == Some(h2::Reason::PROTOCOL_ERROR) {
+        return HttpError::InvalidResponse(format!(
+            "h2 response: its headers are malformed or exceed {HEAD_MAX} bytes: {error}"
+        ));
+    }
+    HttpError::InvalidResponse(format!("h2 response: {error}"))
 }
 
 /// Headers the client's identity owns (`User-Agent` and the UA client
@@ -1364,6 +1570,12 @@ fn h2_client_builder() -> h2::client::Builder {
 /// document).
 fn is_identity_header(name: &str) -> bool {
     name.eq_ignore_ascii_case("user-agent") || name.to_ascii_lowercase().starts_with("sec-ch-ua")
+}
+
+/// What `Host` says for `url`: the host, and the port unless it is the scheme's own (a `Url` drops that one).
+fn host_and_port(url: &Url) -> String {
+    let host = url.host_str().unwrap_or_default();
+    url.port().map_or_else(|| host.to_string(), |port| format!("{host}:{port}"))
 }
 
 /// Header pairs `send_request_h2` writes onto the request, in emission order.
@@ -1661,6 +1873,40 @@ fn response_has_no_body(method: &Method, status: StatusCode) -> bool {
         || status == StatusCode::NOT_MODIFIED
 }
 
+/// The most a response's status line and headers may take, interim 1xx responses included: Chrome's
+/// limit (256 KiB, net::ERR_RESPONSE_HEADERS_TOO_BIG).
+const HEAD_MAX: usize = 256 * 1024;
+/// The most one chunk-size line, with its extensions, may take.
+const CHUNK_LINE_MAX: usize = 16 * 1024;
+
+/// Adds one of a response's headers. A map holds a limited number of names; more is too large a head.
+fn add_header(headers: &mut HeaderMap, name: HeaderName, value: HeaderValue) -> Result<(), HttpError> {
+    headers.try_append(name, value).map(|_| ()).map_err(|_| HttpError::HeadersTooLarge(HEAD_MAX))
+}
+
+/// A chunk-size line that is too long is a broken body, not a large head.
+fn chunk_line_error(error: HttpError) -> HttpError {
+    match error {
+        HttpError::HeadersTooLarge(_) => HttpError::InvalidResponse("a chunk-size line is too long".into()),
+        other => other,
+    }
+}
+
+/// `read_line`, taking its bytes from `room`: a server that never ends a line, or never ends its
+/// headers, gets an error and not all of memory.
+async fn read_head_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    line: &mut String,
+    room: &mut usize,
+) -> Result<usize, HttpError> {
+    let read = (&mut *reader).take(*room as u64).read_line(line).await?;
+    *room -= read;
+    if *room == 0 && !line.ends_with('\n') {
+        return Err(HttpError::HeadersTooLarge(HEAD_MAX));
+    }
+    Ok(read)
+}
+
 /// Read response body based on headers.
 async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
@@ -1703,6 +1949,116 @@ async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
     Ok(Bytes::from(buf))
 }
 
+/// Takes a response's body as it arrives ([`Client::with_body_sink`]): for a download, which may be
+/// larger than memory and slower than a page's timeout.
+pub trait BodySink: Send + Sync {
+    /// The head of a response that has a body and no `Content-Encoding`. True takes the body
+    /// ([`Self::write`], and the [`Response`] has none); false leaves it to be kept as usual.
+    fn begin(&self, url: &Url, status: StatusCode, headers: &HeaderMap) -> bool;
+    /// The next bytes. An error ends the request with it.
+    fn write(&self, chunk: &[u8]) -> std::io::Result<()>;
+    /// A redirect to `to`, before it is asked. False ends the request with [`HttpError::RedirectRefused`].
+    fn follows(&self, _to: &Url) -> bool {
+        true
+    }
+}
+
+struct SinkSlot {
+    sink: Arc<dyn BodySink>,
+    /// Where this hop's cookies go, until they are kept, and which it may set.
+    jar: std::sync::Mutex<Option<(Arc<CookieJar>, SiteAccess)>>,
+}
+
+fn keep_cookies(jar: &CookieJar, url: &Url, headers: &HeaderMap, access: SiteAccess) {
+    for value in headers.get_all(http::header::SET_COOKIE) {
+        if let Ok(value) = value.to_str() {
+            jar.set(url, value, CookieSource::Http, access);
+        }
+    }
+}
+
+impl SinkSlot {
+    fn takes(&self, url: &Url, status: StatusCode, headers: &HeaderMap) -> bool {
+        if headers.contains_key(http::header::CONTENT_ENCODING) {
+            return false;
+        }
+        // Kept now and not after the body, which may be long, or never read to its end.
+        if let Some((jar, access)) = self.jar().take() {
+            keep_cookies(&jar, url, headers, access);
+        }
+        let takes = self.sink.begin(url, status, headers);
+        if takes {
+            // The sink may have waited for the user: that is no silence of the server's.
+            exchange::moved();
+        }
+        takes
+    }
+
+    fn jar(&self) -> std::sync::MutexGuard<'_, Option<(Arc<CookieJar>, SiteAccess)>> {
+        self.jar.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write(&self, chunk: &[u8]) -> Result<(), HttpError> {
+        self.sink.write(chunk)?;
+        exchange::moved();
+        Ok(())
+    }
+}
+
+/// [`read_body`] into a sink: the body's length. A body cut short is an error (a page shows what
+/// arrived; a file with its end missing is not the file).
+async fn sink_body<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    headers: &HeaderMap,
+    slot: &SinkSlot,
+) -> Result<u64, HttpError> {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let chunked = header("transfer-encoding").is_some_and(|te| te.to_ascii_lowercase().contains("chunked"));
+    let mut total = 0;
+    if !chunked {
+        let length = header("content-length").and_then(|s| s.trim().parse::<u64>().ok());
+        return copy_to_sink(reader, length, slot).await;
+    }
+    loop {
+        let mut line = String::new();
+        // A chunk-size line is short; a server that never ends one does not grow this buffer.
+        if (&mut *reader).take(4096).read_line(&mut line).await? == 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
+        let size = u64::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16)
+            .map_err(|_| HttpError::InvalidResponse("Invalid chunk size".to_string()))?;
+        if size == 0 {
+            return Ok(total);
+        }
+        total += copy_to_sink(reader, Some(size), slot).await?;
+        let mut crlf = [0u8; 2];
+        reader.read_exact(&mut crlf).await?;
+    }
+}
+
+/// Copy `length` bytes, or to the end of the stream, to the sink.
+async fn copy_to_sink<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+    length: Option<u64>,
+    slot: &SinkSlot,
+) -> Result<u64, HttpError> {
+    let mut copied: u64 = 0;
+    let mut buffer = vec![0u8; 64 * 1024];
+    while length.is_none_or(|length| copied < length) {
+        let room = length.map_or(buffer.len(), |length| (length - copied).min(buffer.len() as u64) as usize);
+        let n = reader.read(&mut buffer[..room]).await?;
+        if n == 0 {
+            match length {
+                Some(_) => return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into()),
+                None => break,
+            }
+        }
+        slot.write(&buffer[..n])?;
+        copied += n as u64;
+    }
+    Ok(copied)
+}
+
 /// Read chunked transfer encoding body.
 async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
@@ -1713,7 +2069,8 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
 
     loop {
         let mut size_line = String::new();
-        if reader.read_line(&mut size_line).await? == 0 {
+        let mut room = CHUNK_LINE_MAX;
+        if read_head_line(reader, &mut size_line, &mut room).await.map_err(chunk_line_error)? == 0 {
             // The peer closed before the terminating 0-size chunk. Keep what
             // arrived, as Chrome does for a document: netflix.com's edge
             // intermittently closes at exactly 512 KiB of a ~660 KiB page,
@@ -1730,7 +2087,8 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
         if size == 0 {
             // Read trailing CRLF
             let mut _trailer = String::new();
-            let _ = reader.read_line(&mut _trailer).await;
+            let mut room = CHUNK_LINE_MAX;
+            let _ = read_head_line(reader, &mut _trailer, &mut room).await;
             break;
         }
 
@@ -1878,7 +2236,7 @@ impl Client {
         }
         let request = format!(
             "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\n{}Accept: */*\r\nConnection: close\r\n\r\n",
-            path, host, self.config.user_agent, hints
+            path, host_and_port(url), self.config.user_agent, hints
         );
 
         stream.write_all(request.as_bytes()).await?;
@@ -1887,14 +2245,15 @@ impl Client {
         // Read status and headers
         let mut reader = BufReader::new(stream);
 
+        let mut room = HEAD_MAX;
         let mut status_line = String::new();
-        reader.read_line(&mut status_line).await?;
+        read_head_line(&mut reader, &mut status_line, &mut room).await?;
         let (_, status) = parse_status_line(&status_line)?;
 
         let mut headers = HeaderMap::new();
         loop {
             let mut line = String::new();
-            reader.read_line(&mut line).await?;
+            read_head_line(&mut reader, &mut line, &mut room).await?;
             let line = line.trim();
             if line.is_empty() {
                 break;
@@ -1905,7 +2264,7 @@ impl Client {
                     HeaderName::try_from(name.trim()),
                     HeaderValue::try_from(value.trim()),
                 ) {
-                    headers.append(n, v);
+                    add_header(&mut headers, n, v)?;
                 }
             }
         }
@@ -1979,9 +2338,93 @@ pub mod blocking {
     }
 }
 
+/// How a request was answered: status (`failed` if no headers came), method, host and path, and
+/// whether the body did not arrive whole. No query, user name or header. A path can still hold
+/// something private: look before passing such a log on. What [`Client::get_streaming`] fetches is
+/// not listed. `RUST_LOG=off,rustkit_http::answers=debug` logs these lines alone.
+fn answer_line(method: &Method, url: &Url, status: Option<StatusCode>, whole: bool) -> String {
+    let answer = status.map_or("failed".to_string(), |s| s.as_u16().to_string());
+    let body = if status.is_some() && !whole { " (body incomplete)" } else { "" };
+    format!("{answer} {method} {}{}{body}", url.host_str().unwrap_or(""), url.path())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_line_has_no_query_or_user_name() {
+        let url = Url::parse("https://me:secret@www.example.com:8443/a/b?token=1#x").unwrap();
+        let forbidden = Some(StatusCode::FORBIDDEN);
+        assert_eq!(answer_line(&Method::POST, &url, forbidden, true), "403 POST www.example.com/a/b");
+        assert_eq!(answer_line(&Method::GET, &url, forbidden, false), "403 GET www.example.com/a/b (body incomplete)");
+        assert_eq!(answer_line(&Method::GET, &url, None, false), "failed GET www.example.com/a/b");
+    }
+
+    use std::io::Read as _;
+
+    /// A server that never ends its headers, or one header, fails at the limit.
+    #[test]
+    fn a_response_head_without_an_end_is_refused_at_the_limit() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        for unit in ["X-A: b\r\n", "b"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0u8; 2048]);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nX-Long: ");
+                // 8 MiB, or until the client hangs up.
+                let block = unit.repeat(65_536 / unit.len());
+                (0..128).take_while(|_| stream.write_all(block.as_bytes()).is_ok()).count()
+            });
+            let client = Client::new().unwrap();
+            let got = rt.block_on(client.get(&format!("http://127.0.0.1:{port}/")));
+            assert!(matches!(got, Err(HttpError::HeadersTooLarge(HEAD_MAX))), "{:?}", got.map(|r| r.status));
+            assert!(server.join().unwrap() < 128, "the client stopped reading");
+        }
+    }
+
+    /// What the client makes of one response with this head and the body `ok`.
+    fn answer_to(head: String) -> Result<Response, HttpError> {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 2048]);
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(b"ok");
+        });
+        let got = rt.block_on(Client::new().unwrap().get(&format!("http://127.0.0.1:{port}/")));
+        server.join().unwrap();
+        got
+    }
+
+    /// The limit is on all of the head, its last blank line included, as in Chrome 148.
+    #[test]
+    fn a_response_head_is_read_up_to_the_limit_and_no_further() {
+        let head = |size: usize| {
+            let start = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nX-Long: ";
+            format!("{start}{}\r\n\r\n", "b".repeat(size - start.len() - 4))
+        };
+        assert_eq!(head(HEAD_MAX).len(), HEAD_MAX);
+        let read = answer_to(head(HEAD_MAX)).unwrap();
+        assert_eq!((read.status.as_u16(), &read.body[..]), (200, &b"ok"[..]));
+        let over = answer_to(head(HEAD_MAX + 1));
+        assert!(matches!(over, Err(HttpError::HeadersTooLarge(_))), "{:?}", over.map(|r| r.status));
+    }
+
+    /// A head under the size limit with more header names than are kept is too large as well.
+    #[test]
+    fn a_response_head_with_too_many_header_names_is_refused() {
+        let digit = |n: usize| char::from(b"abcdefghijklmnopqrstuvwxyz0123456789"[n % 36]);
+        let names: String = (0..25_000).map(|n| format!("{}{}{}:\r\n", digit(n), digit(n / 36), digit(n / 1296))).collect();
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n{names}\r\n");
+        assert!(head.len() < HEAD_MAX);
+        let got = answer_to(head);
+        assert!(matches!(got, Err(HttpError::HeadersTooLarge(_))), "{:?}", got.map(|r| r.status));
+    }
 
     /// The profile's UA travels with its client hints, right after it, and a
     /// caller's own copies of either never reach the wire: the header and
@@ -2105,7 +2548,8 @@ mod tests {
         let client = ClientBuilder::new().cookie_store(true).build().expect("client");
 
         // Regular HTTP/1.1 response: all three Set-Cookie headers preserved and stored in jar.
-        let resp = rt.block_on(client.get(url.as_str())).expect("get");
+        let hooks = RedirectHooks { site: CookieSite::User, ..RedirectHooks::default() };
+        let resp = rt.block_on(client.request_with_hooks(Method::GET, url.as_str(), HeaderMap::new(), None, hooks)).expect("get");
         let set_cookies: Vec<&str> = resp
             .headers
             .get_all(http::header::SET_COOKIE)
@@ -2115,7 +2559,7 @@ mod tests {
         assert_eq!(set_cookies.len(), 3, "all Set-Cookie headers must be preserved: {set_cookies:?}");
         let jar = client.cookie_jar().expect("jar");
         assert_eq!(
-            jar.header_for(&url, false).as_deref(),
+            jar.header_for(&url, false, SiteAccess::SameSite).as_deref(),
             Some("first=1; second=2; third=3")
         );
 
@@ -2275,11 +2719,9 @@ mod tests {
             (started.elapsed(), failed)
         });
         assert_eq!(failed, K, "no roots, no handshake");
-        assert!(
-            elapsed < Duration::from_millis(600),
-            "{K} requests took {elapsed:?}; each paying the retries in turn is {K} x 150 ms"
-        );
+        println!("{K} requests took {elapsed:?}");
         assert!(ticks.load(Ordering::SeqCst) >= 5, "the runtime kept running other tasks ({} ticks)", ticks.load(Ordering::SeqCst));
+        // Counted, not timed: each request paying the retries in turn is K times the loads.
         assert_eq!(probe.loads(), ROOT_LOAD_ATTEMPTS, "one load, its tries, for all {K} requests");
     }
 
@@ -2965,6 +3407,41 @@ mod governed_tests {
         Client::new().unwrap()
     }
 
+    /// An answer whose body breaks off, is too large or never ends is still an answer.
+    #[tokio::test]
+    async fn the_status_is_known_even_if_the_body_fails() {
+        let once = |client: Client, port: u16| async move {
+            let url = Url::parse(&format!("http://127.0.0.1:{port}/a")).unwrap();
+            let (status, response) = client.send_once("127.0.0.1", port, &Method::GET, &url, &HeaderMap::new(), &None).await;
+            (status.map(|s| s.as_u16()), response.map(|r| r.status.as_u16()).map_err(|e| e.to_string()))
+        };
+        let answer = |head: &str| format!("HTTP/1.1 {head}\r\n\r\nhi").into_bytes();
+
+        let (port, _) = serve(answer("200 OK\r\nContent-Length: 2")).await;
+        assert_eq!(once(client(), port).await, (Some(200), Ok(200)));
+        let (port, _) = serve(answer("403 Forbidden\r\nContent-Length: 9")).await;
+        let (status, response) = once(client(), port).await;
+        assert!(status == Some(403) && response.is_err(), "broke off: {status:?} {response:?}");
+        let (status, response) = once(client().with_max_body(4), port).await;
+        assert!(status == Some(403) && response.as_ref().is_err_and(|e| e.contains("exceeds")), "too large: {status:?} {response:?}");
+        let (port, _) = serve(Vec::new()).await;
+        let (status, response) = once(client(), port).await;
+        assert!(status.is_none() && response.is_err(), "no answer: {status:?} {response:?}");
+
+        // The headers, then silence.
+        let held = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = held.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = held.accept().await.unwrap();
+            let _ = s.read(&mut [0u8; 2048]).await;
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhi").await;
+            std::future::pending::<()>().await;
+        });
+        let short = ClientBuilder::new().timeout(Duration::from_millis(500)).build().unwrap();
+        let (status, response) = once(short, port).await;
+        assert!(status == Some(200) && response.as_ref().is_err_and(|e| e.contains("timeout")), "timed out: {status:?} {response:?}");
+    }
+
     #[tokio::test]
     async fn a_public_only_client_never_connects_to_loopback_on_any_site() {
         let (port, hits) = serve(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi".to_vec()).await;
@@ -3229,6 +3706,48 @@ mod h2_window_tests {
         assert!(matches!(page, Err(HttpError::BodyTooLarge(_))), "a page fetch keeps the cap: {:?}", page.map(|r| r.body.len()));
     }
 
+    /// One h2 response whose header list is `size` bytes, counted as RFC 9113 6.5.2 does (name, value
+    /// and 32 for each field, `:status` included).
+    async fn fetch_head(size: usize) -> Result<RawResponse, HttpError> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (sock, _) = listener.accept().await.unwrap();
+            let mut conn = h2::server::handshake(sock).await.unwrap();
+            while let Some(Ok((_req, mut respond))) = conn.accept().await {
+                let value = "a".repeat(size - (7 + 3 + 32) - (3 + 32));
+                let response = http::Response::builder().status(200).header("x-b", value).body(()).unwrap();
+                let _ = respond.send_response(response, true);
+            }
+        });
+        let client = Client::new().unwrap();
+        let url = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            client.send_request_h2(tcp, &Method::GET, &url, &HeaderMap::new(), &None),
+        )
+        .await
+        .expect("h2 fetch hung")
+    }
+
+    /// The h2 crate takes a list below the limit and refuses one that reaches it.
+    #[tokio::test]
+    async fn an_h2_response_head_at_the_limit_is_refused() {
+        assert_eq!(fetch_head(HEAD_MAX - 1).await.unwrap().status, 200);
+        for size in [HEAD_MAX, HEAD_MAX + 1] {
+            assert!(fetch_head(size).await.is_err(), "{size}");
+        }
+    }
+
+    /// `h2_response_error` knows a list far over the limit by the h2 crate's own text for it. This
+    /// fails if an update of the crate changes that text.
+    #[tokio::test]
+    async fn an_h2_response_head_far_over_the_limit_has_its_own_error() {
+        let got = fetch_head(HEAD_MAX * 5).await;
+        assert!(matches!(got, Err(HttpError::HeadersTooLarge(HEAD_MAX))), "{:?}", got.map(|r| r.status));
+    }
+
     async fn fetch(port: u16) -> RawResponse {
         let client = Client::new().unwrap();
         let url = Url::parse(&format!("http://127.0.0.1:{port}/big")).unwrap();
@@ -3335,5 +3854,23 @@ mod h2_window_tests {
         assert_eq!(raw.body.len(), len);
         assert_eq!(raw.encoded_len, len as u64);
         assert!(raw.body.iter().all(|&b| b == b'x'));
+    }
+}
+
+#[cfg(test)]
+mod handshake_error_tests {
+    use super::*;
+
+    #[test]
+    fn a_certificate_for_another_name_is_reported_without_the_names() {
+        use tokio_rustls::rustls::{CertificateError, Error};
+        let failed = |why| handshake_error(std::io::Error::new(std::io::ErrorKind::InvalidData, Error::InvalidCertificate(why)));
+        let e = failed(CertificateError::NotValidForNameContext {
+            expected: ServerName::try_from("intranet").unwrap(),
+            presented: vec!["payroll".into(), "files.example.com".into()],
+        });
+        assert_eq!(e.to_string(), "TLS error: the certificate is for another name");
+        assert!(!format!("{e:?}").contains("intranet") && !format!("{e:?}").contains("payroll"));
+        assert!(failed(CertificateError::UnknownIssuer).to_string().contains("UnknownIssuer"));
     }
 }

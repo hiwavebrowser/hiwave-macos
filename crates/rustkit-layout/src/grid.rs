@@ -20,13 +20,18 @@
 use rustkit_css::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, ComputedStyle, Display, GridAutoFlow,
     GridLine, GridPlacement, GridTemplate, GridTemplateAreas, JustifyContent, JustifyItems,
-    FlexWrap, JustifySelf, Length, Overflow, TrackDefinition, TrackRepeat, TrackSize, WhiteSpace,
+    FlexWrap, JustifySelf, Length, Overflow, GRID_MAX_TRACKS, TrackDefinition, TrackRepeat, TrackSize, WhiteSpace,
 };
 use tracing::{debug, trace};
 
 use std::cell::Cell;
 
 use crate::{BoxType, LayoutBox, Rect};
+
+mod content_columns;
+mod track_lengths;
+use content_columns::{max_content_contribution, measure_max_content_limits};
+use track_lengths::with_track_lengths;
 
 // ==================== Grid Container ====================
 
@@ -56,6 +61,9 @@ pub struct GridTrack {
     /// max-content (`layout_grid_container`): it takes part in maximize
     /// tracks before the `fr` tracks like any finite track.
     pub fit_content_measured: bool,
+    /// The maximum is `auto`: the track takes a share of the space left over under `normal`
+    /// content alignment (css-grid-1 §12.8). `max-content` does not.
+    pub stretches: bool,
     /// Whether this track is from auto-fit (should collapse if empty).
     pub is_auto_fit: bool,
     /// An empty auto-fit track, collapsed (css-grid-1 §7.2.3.2): 0 wide, and
@@ -146,6 +154,8 @@ impl GridTrack {
                 (min_size, max_size, flex)
             }
             TrackSize::FitContent(max) => (0.0, *max, 0.0),
+            // Resolved before a track is made of it (`resolve_lengths`).
+            TrackSize::Length(_) => (0.0, 0.0, 0.0),
         };
 
         // Extract fit-content limit if present
@@ -173,6 +183,8 @@ impl GridTrack {
             is_max_content,
             fit_content_limit,
             fit_content_measured: false,
+            stretches: matches!(size, TrackSize::Auto)
+                || matches!(size, TrackSize::MinMax(_, max) if matches!(max.as_ref(), TrackSize::Auto)),
             is_auto_fit: false,
             collapsed: false,
             flexible_with_fixed_min: flex_factor > 0.0
@@ -291,7 +303,7 @@ impl<'a> GridItem<'a> {
             // A percentage form is cyclic while rows are sized (Chrome 148
             // sizes the row to the content), so only the percentage-free
             // forms resolve here.
-            Length::Min(_) | Length::Max(_) | Length::Clamp(_)
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_)
                 if !crate::flex::has_percentage(&style.height) =>
             {
                 return self
@@ -307,7 +319,7 @@ impl<'a> GridItem<'a> {
             Length::Px(h) => *h,
             Length::Percent(p) if container_height > 0.0 => container_height * p / 100.0,
             l if is_font_or_viewport_relative(l) => self.layout_box.length_to_px(l, container_height),
-            l @ (Length::Calc(_) | Length::Min(_) | Length::Max(_) | Length::Clamp(_))
+            l @ (Length::Calc(_) | Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_))
                 if !crate::flex::has_percentage(l) =>
             {
                 self.layout_box.length_to_px(l, container_height)
@@ -473,10 +485,11 @@ impl<'a> GridItem<'a> {
         // Resolved against the grid container, a `width: 100%` item made its
         // `3fr` column the whole grid and its neighbour 0 (shopify's
         // mega-menu list: 1100 wide, Chromium 148 764).
+        let max_width = length_max_width_border_box(self.layout_box);
         match &style.width {
-            Length::Px(w) => return *w + margins,
+            Length::Px(w) => return w.min(max_width) + margins,
             l if is_font_or_viewport_relative(l) => {
-                return self.layout_box.length_to_px(l, container_width) + margins;
+                return self.layout_box.length_to_px(l, container_width).min(max_width) + margins;
             }
             _ => {}
         }
@@ -505,7 +518,7 @@ impl<'a> GridItem<'a> {
             0.0
         };
 
-        min_width.max(auto_min) + margins
+        min_width.max(auto_min.min(max_width)) + margins
     }
 
     /// The item's contribution to columns that are all flexible.
@@ -846,18 +859,7 @@ impl GridLayout {
         auto_repeat: Option<&TrackRepeat>,
     ) -> Option<AutoRepeatPattern> {
         auto_repeat.and_then(|repeat| {
-            // Find insert position from template repeats
-            let insert_pos = template
-                .repeats
-                .iter()
-                .find_map(|(pos, r)| {
-                    if matches!(r, TrackRepeat::AutoFill(_) | TrackRepeat::AutoFit(_)) {
-                        Some(*pos)
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or(0);
+            let insert_pos = template.auto_repeat_position();
 
             match repeat {
                 TrackRepeat::AutoFill(tracks) => Some(AutoRepeatPattern {
@@ -900,9 +902,8 @@ impl GridLayout {
 
             // Insert at the stored position
             let insert_at = pattern.insert_position.min(self.columns.len());
-            for (i, track) in new_tracks.into_iter().enumerate() {
-                self.columns.insert(insert_at + i, track);
-            }
+            let room = GRID_MAX_TRACKS.saturating_sub(self.columns.len());
+            self.columns.splice(insert_at..insert_at, new_tracks.into_iter().take(room));
             self.explicit_columns = self.columns.len();
         }
 
@@ -914,9 +915,8 @@ impl GridLayout {
 
             // Insert at the stored position
             let insert_at = pattern.insert_position.min(self.rows.len());
-            for (i, track) in new_tracks.into_iter().enumerate() {
-                self.rows.insert(insert_at + i, track);
-            }
+            let room = GRID_MAX_TRACKS.saturating_sub(self.rows.len());
+            self.rows.splice(insert_at..insert_at, new_tracks.into_iter().take(room));
             self.explicit_rows = self.rows.len();
         }
     }
@@ -997,10 +997,14 @@ impl GridLayout {
         // Account for gaps between repetitions. Summed in f64: five f32
         // tracks of 20% of 203px came to a hair over 203 and one was lost.
         let (step, available) = (f64::from(gap) + f64::from(single_repetition_size), f64::from(available_space));
+        // A repetition is at least 1px (css-grid-1 §7.2.3.2 lets the UA floor it; Chrome 148
+        // does), and there are no more than the axis may hold.
+        let (first, step) = (f64::from(single_repetition_size).max(1.0), step.max(1.0));
+        let most = (GRID_MAX_TRACKS / pattern.tracks.len()).max(1) as u32;
         let mut repetitions = 1u32;
-        let mut total_size = f64::from(single_repetition_size);
+        let mut total_size = first;
 
-        while total_size + step <= available {
+        while repetitions < most && total_size + step <= available {
             repetitions += 1;
             total_size += step;
         }
@@ -1061,6 +1065,7 @@ impl GridLayout {
             | TrackSize::Percent(_)
             | TrackSize::MinContent
             | TrackSize::MaxContent
+            | TrackSize::Length(_)
             | TrackSize::Auto => 0.0,
         }
     }
@@ -1246,6 +1251,12 @@ impl GridLayout {
             GridLine::Auto => (0, true, None),
             GridLine::Number(n) => (*n, false, None),
             GridLine::Name(name) => {
+                // `grid-column: main` means the lines `[main-start]` and `[main-end]` first
+                // (css-grid-1 §8.3).
+                let edge = format!("{name}-{}", if is_start { "start" } else { "end" });
+                if let Some(n) = self.find_explicit_column_line_by_name(&edge) {
+                    return (n, false, None);
+                }
                 // First check for explicit line names
                 if let Some(n) = self.find_explicit_column_line_by_name(name) {
                     return (n, false, None);
@@ -1355,6 +1366,12 @@ impl GridLayout {
             GridLine::Auto => (0, true, None),
             GridLine::Number(n) => (*n, false, None),
             GridLine::Name(name) => {
+                // `grid-row: main` means the lines `[main-start]` and `[main-end]` first
+                // (css-grid-1 §8.3).
+                let edge = format!("{name}-{}", if is_start { "start" } else { "end" });
+                if let Some(n) = self.find_explicit_row_line_by_name(&edge) {
+                    return (n, false, None);
+                }
                 // First check for explicit line names
                 if let Some(n) = self.find_explicit_row_line_by_name(name) {
                     return (n, false, None);
@@ -1429,17 +1446,11 @@ impl GridLayout {
             loop {
                 if col + col_span <= self.column_count() {
                     // Check if cells are available
-                    let available = (0..row_span).all(|dr| {
-                        (0..col_span).all(|dc| {
-                            let r = row + dr;
-                            let c = col + dc;
-                            r >= occupied.len() || c >= occupied.get(r).map_or(0, |row| row.len()) || !occupied[r][c]
-                        })
-                    });
-
-                    if available {
+                    let Some((_, taken)) = blocking_cell(occupied, row, row_span, col, col_span) else {
                         return (col, row);
-                    }
+                    };
+                    // Every start up to the taken cell covers it too.
+                    col = taken;
                 }
 
                 col += 1;
@@ -1457,17 +1468,10 @@ impl GridLayout {
             // Column-major placement
             loop {
                 if row + row_span <= self.row_count() {
-                    let available = (0..row_span).all(|dr| {
-                        (0..col_span).all(|dc| {
-                            let r = row + dr;
-                            let c = col + dc;
-                            r >= occupied.len() || c >= occupied.get(r).map_or(0, |row| row.len()) || !occupied[r][c]
-                        })
-                    });
-
-                    if available {
+                    let Some((taken, _)) = blocking_cell(occupied, row, row_span, col, col_span) else {
                         return (col, row);
-                    }
+                    };
+                    row = taken;
                 }
 
                 row += 1;
@@ -1498,15 +1502,7 @@ impl GridLayout {
         
         loop {
             // Check if cells are available at this row for the given column range
-            let available = (0..row_span).all(|dr| {
-                (0..col_span).all(|dc| {
-                    let r = row + dr;
-                    let c = col_start + dc;
-                    r >= occupied.len() || c >= occupied.get(r).map_or(0, |row_vec| row_vec.len()) || !occupied[r][c]
-                })
-            });
-
-            if available {
+            if blocking_cell(occupied, row, row_span, col_start, col_span).is_none() {
                 return row;
             }
 
@@ -1547,17 +1543,10 @@ impl GridLayout {
             // runs past the last column is still placed here: the columns past it are implicit
             // and free (#1824 R1: `grid-row:3; grid-column:span 5` on four columns starts at
             // column 1, as in Chrome).
-            let available = (0..row_span).all(|dr| {
-                (0..col_span).all(|dc| {
-                    let r = row_start + dr;
-                    let c = col + dc;
-                    r >= occupied.len() || c >= occupied.get(r).map_or(0, |row_vec| row_vec.len()) || !occupied[r][c]
-                })
-            });
-
-            if available {
+            let Some((_, taken)) = blocking_cell(occupied, row_start, row_span, col, col_span) else {
                 return col;
-            }
+            };
+            col = taken;
 
             col += 1;
 
@@ -1984,6 +1973,39 @@ fn subgrid_axis_contributions(
     }
 }
 
+/// How many cells of one item are marked, so that items which each cover a grid of the largest
+/// size stay cheap. Of an item over a larger area only the first rows are marked, and a later
+/// auto-placed item can land on the rest of it (in Chrome it goes after it).
+const MARKED_CELLS: usize = 1_000_000;
+
+/// Mark the cells of `rows` by `columns` as taken. A row is only as long as its last taken cell;
+/// what is past its end is free (`blocking_cell`).
+fn occupy(occupied: &mut Vec<Vec<bool>>, rows: std::ops::Range<usize>, columns: std::ops::Range<usize>) {
+    let most_rows = (MARKED_CELLS / columns.len().max(1)).max(1);
+    let rows = rows.start..rows.end.min(rows.start + most_rows);
+    if occupied.len() < rows.end {
+        occupied.resize(rows.end, Vec::new());
+    }
+    for row in &mut occupied[rows] {
+        if row.len() < columns.end {
+            row.resize(columns.end, false);
+        }
+        row[columns.clone()].fill(true);
+    }
+}
+
+/// A taken cell, as `(row, column)`, in the area `row_span` by `col_span` at (`row`, `col`): the
+/// last one of the first row that has any. `None` when the area is free.
+fn blocking_cell(occupied: &[Vec<bool>], row: usize, row_span: usize, col: usize, col_span: usize) -> Option<(usize, usize)> {
+    let rows = row.min(occupied.len())..row.saturating_add(row_span).min(occupied.len());
+    rows.into_iter().find_map(|r| {
+        let cells = &occupied[r];
+        let start = col.min(cells.len());
+        let end = col.saturating_add(col_span).min(cells.len());
+        cells[start..end].iter().rposition(|&taken| taken).map(|c| (r, start + c))
+    })
+}
+
 /// Phases 1-4.5 of `layout_grid_container_in`: the grid items of `children`
 /// with their lines resolved against `grid` (named lines, negative lines,
 /// spans), the explicitly placed ones first and the rest auto-placed in
@@ -2008,7 +2030,10 @@ fn place_grid_items<'a>(
             // A line before the explicit grid's start would need implicit
             // tracks on the start side, which this layout does not create;
             // line 1 is the nearest line it has.
-            GridLine::Number(n) if *n < 0 => GridLine::Number((explicit + 2 + n).max(1)),
+            GridLine::Number(n) if *n < 0 => GridLine::Number(explicit.saturating_add(2).saturating_add(*n).max(1)),
+            // Neither names more tracks than the axis may hold.
+            GridLine::Number(n) => GridLine::Number((*n).min(GRID_MAX_TRACKS as i32 + 1)),
+            GridLine::Span(n) => GridLine::Span((*n).min(GRID_MAX_TRACKS as u32)),
             other => other.clone(),
         }
     };
@@ -2038,6 +2063,17 @@ fn place_grid_items<'a>(
                 row_end: explicit_line(&child.style.grid_row_end, explicit_rows),
             };
             item.set_placement_with_grid(&placement, grid);
+            // An item past the last track takes the last one, as in Chrome 148 at its limit.
+            for (start, end, span) in [
+                (&mut item.column_start, &mut item.column_end, &mut item.column_span),
+                (&mut item.row_start, &mut item.row_end, &mut item.row_span),
+            ] {
+                if *start > 0 && *end > 0 {
+                    *start = (*start).min(GRID_MAX_TRACKS as i32);
+                    *end = (*end).min(GRID_MAX_TRACKS as i32 + 1);
+                    *span = (*end - *start).unsigned_abs().max(1);
+                }
+            }
             item
         })
         .collect();
@@ -2080,23 +2116,7 @@ fn place_grid_items<'a>(
         // Ensure grid has enough tracks
         grid.ensure_tracks(col_end, row_end, &style.grid_auto_columns, &style.grid_auto_rows);
 
-        // Mark cells as occupied
-        while occupied.len() < row_end {
-            occupied.push(vec![false; grid.column_count()]);
-        }
-        for row in &mut occupied {
-            while row.len() < grid.column_count() {
-                row.push(false);
-            }
-        }
-
-        for r in row_start..row_end {
-            for c in col_start..col_end {
-                if r < occupied.len() && c < occupied[r].len() {
-                    occupied[r][c] = true;
-                }
-            }
-        }
+        occupy(&mut occupied, row_start..row_end, col_start..col_end);
 
         // Update item with resolved placement
         item.column_start = col_start as i32 + 1;
@@ -2174,6 +2194,9 @@ fn place_grid_items<'a>(
                 0
             };
             let col = grid.find_next_column_at_row_from(from, row_start, col_span, row_span, &occupied);
+            // Columns past the last are made for it, up to what the axis may hold.
+            let col = col.min(GRID_MAX_TRACKS - 1);
+            let col_span = col_span.min(GRID_MAX_TRACKS - col);
             if is_locked {
                 step1_after.insert(row_start, col + col_span);
             }
@@ -2200,30 +2223,18 @@ fn place_grid_items<'a>(
             (col, row, col_span, row_span)
         };
 
+        // Where the item lands is bounded by how many items there are, not by the limit: a list of
+        // more rows than that is laid out in full. Its span stops at the limit, so spans do not
+        // add up past it.
+        let col_span = col_span.min(GRID_MAX_TRACKS.saturating_sub(col).max(1));
+        let row_span = row_span.min(GRID_MAX_TRACKS.saturating_sub(row).max(1));
         let col_end = col + col_span;
         let row_end = row + row_span;
 
         // Ensure tracks exist
         grid.ensure_tracks(col_end, row_end, &style.grid_auto_columns, &style.grid_auto_rows);
 
-        // Ensure occupied grid is large enough
-        while occupied.len() < row_end {
-            occupied.push(vec![false; grid.column_count()]);
-        }
-        for occ_row in &mut occupied {
-            while occ_row.len() < grid.column_count() {
-                occ_row.push(false);
-            }
-        }
-
-        // Mark cells as occupied
-        for r in row..row_end {
-            for c in col..col_end {
-                if r < occupied.len() && c < occupied[r].len() {
-                    occupied[r][c] = true;
-                }
-            }
-        }
+        occupy(&mut occupied, row..row_end, col..col_end);
 
         // Update item placement (1-based)
         item.column_start = col as i32 + 1;
@@ -2273,6 +2284,9 @@ fn place_grid_items<'a>(
         grid.collapse_empty_auto_fit_columns(&column_occupied);
         grid.collapse_empty_auto_fit_rows(&row_occupied);
     }
+    // Back in document order, in which the callers pair the items with the children: they stand
+    // in one slice, so by address. Left sorted by `order`, items got each other's cells.
+    items.sort_by_key(|item| std::ptr::from_ref(item.layout_box) as usize);
     items
 }
 
@@ -2357,6 +2371,7 @@ fn layout_grid_pass(
     lent_rows: Option<LentTracks>,
     row_floors: &[f32],
 ) -> GridPassReport {
+    let _walk = crate::positioned::ContainingBlockWalk::inside(container);
     let style = &container.style;
 
     // Skip if not a grid container
@@ -2401,6 +2416,9 @@ fn layout_grid_pass(
         Some(lent) => lent.gap,
         None => container.length_to_px(&style.row_gap, container_height),
     };
+
+    let resolved = with_track_lengths(container, container_width, definite_height);
+    let style: &ComputedStyle = resolved.as_ref().unwrap_or(style);
 
     // Create grid layout
     let mut grid = GridLayout::new(
@@ -2533,10 +2551,7 @@ fn layout_grid_pass(
         let max_content = items
             .iter()
             .filter(|item| item.column_span.max(1) == 1 && (item.column_start - 1).max(0) as usize == column)
-            .map(|item| {
-                (estimate_max_content_width(item.layout_box) + horizontal_margins(&item.layout_box.style))
-                    .max(item.get_width_contribution(container_width))
-            })
+            .map(|item| max_content_contribution(item, container_width))
             .fold(0.0f32, f32::max);
         track.growth_limit = max_content.min(limit).max(track.base_size);
         track.fit_content_measured = true;
@@ -2571,9 +2586,7 @@ fn layout_grid_pass(
         {
             continue;
         }
-        let wanted = (estimate_max_content_width(item.layout_box) + horizontal_margins(&item.layout_box.style))
-            .max(item.get_width_contribution(container_width));
-        let mut extra = wanted
+        let mut extra = max_content_contribution(item, container_width)
             - grid.columns[start..end].iter().map(|t| t.growth_limit).sum::<f32>()
             - column_gap * (end - start - 1) as f32;
         let mut open: Vec<usize> = (start..end).filter(|&i| grid.columns[i].fit_content_measured).collect();
@@ -2596,69 +2609,8 @@ fn layout_grid_pass(
             open = still_open;
         }
     }
-    // Unstretched (`justify-content` other than `normal`/`stretch`), an `auto` or `max-content`
-    // column still grows toward its items' max-content in maximize tracks (css-grid-1 §12.6):
-    // its growth limit is that max-content. An auto-width item contributes its min-content to
-    // the base size, and the growth limit stayed infinite, which maximize skips: only the
-    // stretch took the column past min-content, so without it the column wrapped every word
-    // (Chromium 148: a `place-content: center` card is its text's max-content, centered).
-    //
-    // Single-span items set the limit; then each spanning item, narrowest span first, hands
-    // what its max-content needs beyond the spanned columns' limits (and gaps) to the measured
-    // columns it spans, in equal shares (§12.5, the max-content maximums). A span over a
-    // flexible column, or over another column whose size this does not measure, is left out.
-    // Chromium 148: a centered `auto auto` under a full-width header is 65:370 with its two
-    // 180px items side by side; skipping the column left both at min-content (#1805 R1/R2).
-    if style.justify_content != JustifyContent::Normal {
-        let measured: Vec<bool> = grid
-            .columns
-            .iter()
-            .map(|t| {
-                t.is_max_content
-                    && !t.is_flexible
-                    && t.fit_content_limit.is_none()
-                    && (t.growth_limit == 0.0 || t.growth_limit == f32::INFINITY)
-            })
-            .collect();
-        let max_content = |item: &GridItem| {
-            (estimate_max_content_width(item.layout_box) + horizontal_margins(&item.layout_box.style))
-                .max(item.get_width_contribution(container_width))
-        };
-        for (column, track) in grid.columns.iter_mut().enumerate() {
-            if !measured[column] {
-                continue;
-            }
-            let own = items
-                .iter()
-                .filter(|item| item.column_span.max(1) == 1 && (item.column_start - 1).max(0) as usize == column)
-                .map(|item| max_content(item))
-                .fold(0.0f32, f32::max);
-            track.growth_limit = own.max(track.base_size);
-        }
-        let mut spanning: Vec<&GridItem> = items.iter().filter(|item| item.column_span > 1).collect();
-        spanning.sort_by_key(|item| item.column_span);
-        for item in spanning {
-            let start = (item.column_start - 1).max(0) as usize;
-            let end = (start + item.column_span as usize).min(grid.columns.len());
-            if start >= end
-                || !measured[start..end].iter().any(|&m| m)
-                || (start..end).any(|i| !measured[i] && !track_is_fixed(&grid.columns[i]))
-            {
-                continue;
-            }
-            let extra = max_content(item)
-                - grid.columns[start..end].iter().map(|t| t.growth_limit).sum::<f32>()
-                - column_gap * (end - start - 1) as f32;
-            if extra <= 0.0 {
-                continue;
-            }
-            let open: Vec<usize> = (start..end).filter(|&i| measured[i]).collect();
-            let share = extra / open.len() as f32;
-            for i in open {
-                grid.columns[i].growth_limit += share;
-            }
-        }
-    }
+    let fill_auto = style.justify_content == JustifyContent::Normal;
+    measure_max_content_limits(&mut grid.columns, &items, container_width, column_gap, fill_auto);
     // Size tracks (handles percentages, intrinsic sizing, flexible tracks)
     // The space no column claims goes to the auto columns only under `justify-content: normal`
     // (or `stretch`), as for rows under `align-content`; any other value keeps them at their
@@ -2667,7 +2619,7 @@ fn layout_grid_pass(
         &mut grid.columns,
         container_width,
         column_gap,
-        style.justify_content == JustifyContent::Normal,
+        fill_auto,
     );
     // Apply content alignment (justify-content for columns)
     apply_content_alignment(&mut grid.columns, container_width, column_gap, &style.justify_content);
@@ -3314,15 +3266,7 @@ fn layout_grid_pass(
                             };
                             grandchild
                                 .layout_with_definite_height(&item_cb, item_cb.content.height);
-                            // `item_cb` is this grandchild's REAL containing
-                            // block, which `layout` above cannot know: the
-                            // generic path has to assume it may have been
-                            // handed a static-position stand-in. The re-anchor
-                            // is where that is asserted, and it is what
-                            // re-justifies an inset-stretched flex line in the
-                            // used height instead of in the flow cursor
-                            // (image-gallery's `.aspect-box > .content`).
-                            grandchild.reanchor_absolute(&item_cb);
+                            // Phase 9.9 anchors an absolute one, once the item is final.
                         } else {
                             trace!("Phase 9: abs/fixed grandchild, static grid item — skip");
                         }
@@ -4472,9 +4416,7 @@ fn layout_grid_pass(
     // reads Static for `position: relative`. A static item is not the
     // containing block and its abspos children are left alone.
     for child in container.children.iter_mut() {
-        if child.style.display == Display::None
-            || matches!(child.style.position, rustkit_css::Position::Static)
-        {
+        if child.style.display == Display::None || !child.is_abspos_containing_block() {
             continue;
         }
         child.reanchor_absolute_children();
@@ -4535,7 +4477,12 @@ fn layout_grid_pass(
 fn grid_columns_content_width(layout_box: &LayoutBox, min: bool) -> Option<f32> {
     let style = &layout_box.style;
     let template = &style.grid_template_columns;
-    if !style.display.is_grid() || template.tracks.is_empty() || !template.repeats.is_empty() {
+    if !style.display.is_grid() {
+        return None;
+    }
+    // A counted repeat is tracks like any other; an auto-repeat needs the container's size.
+    let (tracks, auto_repeat) = template.expand_tracks();
+    if tracks.is_empty() || auto_repeat.is_some() {
         return None;
     }
     let items: Vec<&LayoutBox> = layout_box
@@ -4565,11 +4512,11 @@ fn grid_columns_content_width(layout_box: &LayoutBox, min: bool) -> Option<f32> 
         TrackSize::MinMax(_, high) => matches!(high.as_ref(), TrackSize::Fr(fr) if *fr < 1.0),
         _ => false,
     };
-    if template.tracks.iter().any(|t| outside_the_estimate(&t.size)) {
+    if tracks.iter().any(|t| outside_the_estimate(&t.size)) {
         return None;
     }
 
-    let columns = template.tracks.len();
+    let columns = tracks.len();
     // The largest contribution of the items that auto-placement puts in a
     // column: item i goes to column i mod n.
     // Walked once per column and constraint: a track below asks up to three
@@ -4582,7 +4529,7 @@ fn grid_columns_content_width(layout_box: &LayoutBox, min: bool) -> Option<f32> 
         let min_content = grid_item_min_content_width(c);
         let minimum = minimum_contribution_width(c, min_content);
         *low = low.max(min_content).max(minimum);
-        *high = high.max(estimate_max_content_width(c)).max(minimum);
+        *high = high.max(max_content_contribution_width(c)).max(minimum);
         *floor = floor.max(minimum);
     }
     let content = |column: usize, min: bool| -> f32 {
@@ -4616,13 +4563,16 @@ fn grid_columns_content_width(layout_box: &LayoutBox, min: bool) -> Option<f32> 
     // to a narrow float or row instead of overflowing it at 300.
     let mut flexible: Vec<(f32, f32)> = Vec::new();
     let mut fr_size = 0.0f32;
-    for (column, track) in template.tracks.iter().enumerate() {
+    for (column, track) in tracks.iter().enumerate() {
         let sized = |size: &TrackSize, min: bool| -> Option<f32> {
             match size {
                 TrackSize::Px(v) => Some(*v),
+                TrackSize::Length(l) if !crate::flex::has_percentage(l) => {
+                    Some(layout_box.length_to_px(l, 0.0).max(0.0))
+                }
                 TrackSize::MinContent => Some(content(column, true)),
                 TrackSize::MaxContent => Some(content(column, false)),
-                TrackSize::Auto | TrackSize::Percent(_) => {
+                TrackSize::Auto | TrackSize::Percent(_) | TrackSize::Length(_) => {
                     Some(if min { floor(column) } else { content(column, false) })
                 }
                 // `fit-content(L)` is `minmax(auto, max-content)` clamped at
@@ -4690,6 +4640,32 @@ fn minimum_contribution_width(item: &LayoutBox, min_content: f32) -> f32 {
     min_content
 }
 
+/// What a box asks of its parent (border box): its max-content width, no wider than a `max-width`
+/// that is a length. A flex item's own base size reads `estimate_max_content_width`, uncapped.
+fn max_content_contribution_width(child: &LayoutBox) -> f32 {
+    estimate_max_content_width(child).min(length_max_width_border_box(child))
+}
+
+/// The border-box width a `max-width` that is a length holds a box to, never below its
+/// `min-width`; infinite without one, and for a percentage, which counts as `none` here
+/// (css-sizing-3 §5.2.1).
+fn length_max_width_border_box(item: &LayoutBox) -> f32 {
+    let style = &item.style;
+    if matches!(item.box_type, BoxType::Text(_))
+        || matches!(style.max_width, Length::Auto | Length::FitContent)
+        || crate::flex::has_percentage(&style.max_width)
+    {
+        return f32::INFINITY;
+    }
+    let max_width = item.length_to_px(&style.max_width, 0.0);
+    let padding_border = horizontal_padding_border(style);
+    match style.box_sizing {
+        BoxSizing::BorderBox => max_width.max(padding_border),
+        BoxSizing::ContentBox => max_width + padding_border,
+    }
+    .max(length_min_width_border_box(item).unwrap_or(0.0))
+}
+
 /// The border-box width a `min-width` that is a length gives a box, or
 /// `None` for `auto`, a percentage or a keyword.
 fn length_min_width_border_box(item: &LayoutBox) -> Option<f32> {
@@ -4697,7 +4673,7 @@ fn length_min_width_border_box(item: &LayoutBox) -> Option<f32> {
     let min_width = match &style.min_width {
         Length::Auto | Length::FitContent | Length::Percent(_) => return None,
         Length::Calc(sum) if sum.percent != 0.0 => return None,
-        Length::Min(_) | Length::Max(_) | Length::Clamp(_) => return None,
+        Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) => return None,
         length => item.length_to_px(length, 0.0),
     };
     let padding_border = horizontal_padding_border(style);
@@ -4937,7 +4913,9 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
     let collapses_to_one_space = matches!(style.white_space, WhiteSpace::Nowrap);
     let mut max_contribution = 0.0f32;
     let mut inline_run = 0.0f32;
-    let mut run_has_content = false;
+    // An inline box's own edge spaces are beside what is around it.
+    let is_inline = matches!(layout_box.box_type, BoxType::Inline) && style.display == Display::Inline;
+    let mut run_has_content = is_inline;
     // A collapsed space is only rendered between two inline contributions.
     // Held here until the next one arrives; dropped if the run ends first,
     // which is how white space at a line's edges is removed.
@@ -4976,6 +4954,9 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
                 pending_space = 0.0;
             }
         }
+    }
+    if is_inline {
+        inline_run += pending_space;
     }
     max_contribution = max_contribution.max(inline_run);
 
@@ -5132,7 +5113,8 @@ pub(crate) fn wrapped_line_count(text: &str, style: &ComputedStyle, avail: f32) 
 
 /// Max-content width of a text run: the full single-line measure.
 fn text_max_content_width(text: &str, style: &ComputedStyle) -> f32 {
-    if text.trim().is_empty() {
+    // A run of only a space stands between two things: the build takes the others away.
+    if text.is_empty() {
         return 0.0;
     }
     spaced_text_width(text, style)
@@ -5267,7 +5249,7 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
                     continue;
                 }
             }
-            let outer = estimate_max_content_width(child) + horizontal_margins(&child.style);
+            let outer = max_content_contribution_width(child) + horizontal_margins(&child.style);
             sum += outer;
             widest = widest.max(outer);
             item_count += 1;
@@ -5330,7 +5312,13 @@ pub(crate) fn own_max_content_width(layout_box: &LayoutBox) -> f32 {
         }
         let inline_level =
             child.style.display.is_inline_level() || matches!(child.box_type, BoxType::Text(_));
-        let outer = estimate_max_content_width(child) + horizontal_margins(&child.style);
+        // `max-width` does not apply to an inline box.
+        let content = if matches!(child.box_type, BoxType::Inline) && child.style.display == Display::Inline {
+            estimate_max_content_width(child)
+        } else {
+            max_content_contribution_width(child)
+        };
+        let outer = content + horizontal_margins(&child.style);
         if child.float != crate::Float::None {
             // A float sits on the line beside the inline content around it
             // (a 10px float + "text" is 35.8 wide in Chrome, side by side).
@@ -5435,7 +5423,7 @@ fn definite_len(b: &LayoutBox, l: &Length) -> Option<f32> {
         // GR4: `min()`/`max()`/`clamp()` with no percentage resolve through
         // the same `length_to_px` that places the item, so the row and the
         // item agree (`height: min(100vh, 500px)` alone made a 0 row).
-        Length::Min(_) | Length::Max(_) | Length::Clamp(_) if !crate::flex::has_percentage(l) => {
+        Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) if !crate::flex::has_percentage(l) => {
             Some(b.length_to_px(l, 0.0))
         }
         _ => None,
@@ -5724,11 +5712,13 @@ fn size_grid_tracks_filling(
         // Resolve min percentage (base_size)
         if let Some(pct) = track.percent {
             let resolved_size = percent_of(pct, container_size);
+            // `minmax(10%, auto)` still grows to its content.
+            let content = if track.is_max_content { track.growth_limit.max(track.base_size) } else { 0.0 };
             track.base_size = resolved_size;
             track.size = resolved_size;
             // If no max percentage and not flexible, growth_limit = base_size
             if track.max_percent.is_none() && !track.is_flexible {
-                track.growth_limit = resolved_size;
+                track.growth_limit = resolved_size.max(content);
             }
         }
         // Resolve max percentage (growth_limit)
@@ -5755,14 +5745,8 @@ fn size_grid_tracks_filling(
             }
         }
         if track.is_max_content {
-            // max-content track: can grow to fit content
-            // base_size has min contribution, allow growth
+            // The growth limit is its items' max-content (`measure_max_content_limits`).
             track.size = track.base_size;
-            // growth_limit stays at INFINITY or is set based on max-content
-            // For pure max-content, we want to expand to fill
-            if track.growth_limit == 0.0 {
-                track.growth_limit = f32::INFINITY;
-            }
         }
         // Handle fit-content(length): clamp growth_limit to the specified length
         // fit-content behaves like minmax(min-content, min(max-content, length))
@@ -5859,19 +5843,18 @@ fn size_grid_tracks_filling(
     let used_space: f32 = tracks.iter().map(|t| t.size).sum();
     let remaining = (available_space - used_space).max(0.0);
 
-    // If there's still remaining space and we have tracks with infinite growth_limit,
-    // distribute to them equally
+    // Only a track whose maximum is `auto` takes a share, never `max-content` or a collapsed one.
     if remaining > 0.01 && fill_auto {
-        let infinite_tracks: Vec<usize> = tracks
+        let auto_tracks: Vec<usize> = tracks
             .iter()
             .enumerate()
-            .filter(|(_, t)| !t.is_flexible && t.growth_limit == f32::INFINITY)
+            .filter(|(_, t)| t.stretches && !t.collapsed)
             .map(|(i, _)| i)
             .collect();
 
-        if !infinite_tracks.is_empty() {
-            let per_track = remaining / infinite_tracks.len() as f32;
-            for i in infinite_tracks {
+        if !auto_tracks.is_empty() {
+            let per_track = remaining / auto_tracks.len() as f32;
+            for i in auto_tracks {
                 tracks[i].size += per_track;
             }
         }
@@ -5992,9 +5975,8 @@ fn stretch_auto_tracks(tracks: &mut [GridTrack], container_size: f32, gap: f32) 
         .iter()
         .enumerate()
         .filter(|(_, t)| {
-            // A track is "auto" if it behaves like minmax(min-content, max-content)
-            // or if it has room to grow (growth_limit > size)
-            (t.is_min_content && t.is_max_content) || t.growth_limit > t.size
+            // A track stretches if its maximum is `auto`, or if it has room to grow.
+            t.stretches || t.growth_limit > t.size
         })
         .filter(|(_, t)| !t.collapsed) // Only stretch non-collapsed tracks
         .map(|(i, _)| i)
@@ -6419,8 +6401,8 @@ fn place_replaced_item_in_area(
         AlignSelf::FlexEnd if rect.height > 0.0 => free_y,
         _ => 0.0,
     };
-    child.dimensions.content.x += dx;
-    child.dimensions.content.y += dy;
+    // The whole item: a media element's controls move with it.
+    crate::flex::translate_subtree(child, dx, dy);
 }
 
 /// css-sizing-3 §5.2.2: an `<img>` whose `width` or `max-width` holds a
@@ -6439,9 +6421,14 @@ thread_local! {
     static COMPRESSIBLE_REPLACED_MIN: Cell<bool> = const { Cell::new(false) };
 }
 
+/// Whether the compressible-replaced min-content rule is on now (`with_compressible_replaced_min`).
+pub(crate) fn compressible_replaced_min() -> bool {
+    COMPRESSIBLE_REPLACED_MIN.with(Cell::get)
+}
+
 /// Run `f` with the compressible-replaced min-content rule on or off,
 /// restoring the previous setting afterwards (also on unwind).
-fn with_compressible_replaced_min<T>(on: bool, f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_compressible_replaced_min<T>(on: bool, f: impl FnOnce() -> T) -> T {
     struct Restore(bool);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -6481,7 +6468,7 @@ fn length_has_percent(l: &Length) -> bool {
     match l {
         Length::Percent(_) => true,
         Length::Calc(sum) => sum.percent != 0.0,
-        Length::Min(_) | Length::Max(_) | Length::Clamp(_) => true,
+        Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) => true,
         _ => false,
     }
 }
@@ -6537,7 +6524,7 @@ fn apply_justify_self(
     let definite = |l: &Length| match l {
         Length::Auto | Length::FitContent | Length::Percent(_) => None,
         Length::Calc(sum) if sum.percent != 0.0 => None,
-        Length::Min(_) | Length::Max(_) | Length::Clamp(_) => None,
+        Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) => None,
         l => Some(child.length_to_px(l, 0.0)),
     };
     let own = {
@@ -8245,6 +8232,162 @@ mod tests {
         // items in columns 1 and 3 of 3, in the engine's case file as
         // `auto-fit-px-collapsed-tracks-first-between-and-last`).
         assert_eq!(tracks[2].position, 120.0);
+    }
+
+    /// GRID-LIMIT: how many tracks an axis may hold, whichever way a style asks for more. The
+    /// counts asked for here are small enough to lay out without a limit.
+    const TRACK_LIMIT: usize = 10_000;
+
+    fn placed(item_style: ComputedStyle) -> (usize, usize, (i32, i32), (i32, i32)) {
+        let mut grid = GridLayout::new(
+            &GridTemplate::none(),
+            &GridTemplate::none(),
+            &TrackSize::Auto,
+            &TrackSize::Auto,
+            0.0,
+            0.0,
+            GridAutoFlow::Row,
+        );
+        let children = [LayoutBox::new(BoxType::Block, item_style)];
+        let items = place_grid_items(&mut grid, &children, &ComputedStyle::new());
+        let i = &items[0];
+        (grid.column_count(), grid.row_count(), (i.column_start, i.column_end), (i.row_start, i.row_end))
+    }
+
+    #[test]
+    fn a_line_number_or_a_span_stays_within_the_track_limit() {
+        for line in [GridLine::Number(30_000), GridLine::Number(TRACK_LIMIT as i32 + 1)] {
+            let mut style = ComputedStyle::new();
+            style.grid_column_start = line.clone();
+            // As Chrome 148 does at its own limit: the item takes the last track.
+            let last = TRACK_LIMIT as i32;
+            assert_eq!(placed(style), (TRACK_LIMIT, 1, (last, last + 1), (1, 2)), "column {line:?}");
+            let mut style = ComputedStyle::new();
+            style.grid_row_start = line.clone();
+            assert_eq!(placed(style), (1, TRACK_LIMIT, (1, 2), (last, last + 1)), "row {line:?}");
+        }
+        for (start, end) in [
+            (GridLine::Span(30_000), GridLine::Auto),
+            (GridLine::Auto, GridLine::Span(30_000)),
+            (GridLine::Number(1), GridLine::Span(30_000)),
+            (GridLine::Number(1), GridLine::Number(30_000)),
+        ] {
+            let mut style = ComputedStyle::new();
+            style.grid_column_start = start.clone();
+            style.grid_column_end = end.clone();
+            let all = (1, TRACK_LIMIT as i32 + 1);
+            assert_eq!(placed(style), (TRACK_LIMIT, 1, all, (1, 2)), "columns {start:?} / {end:?}");
+            let mut style = ComputedStyle::new();
+            style.grid_row_start = start.clone();
+            style.grid_row_end = end.clone();
+            assert_eq!(placed(style), (1, TRACK_LIMIT, (1, 2), all), "rows {start:?} / {end:?}");
+        }
+    }
+
+    #[test]
+    fn spans_of_many_items_do_not_add_up_past_the_track_limit() {
+        const ITEMS: usize = 1_000;
+        for (flow, column) in [
+            (GridAutoFlow::Row, None),
+            (GridAutoFlow::RowDense, None),
+            (GridAutoFlow::Row, Some(1)),
+            (GridAutoFlow::Column, None),
+            (GridAutoFlow::ColumnDense, None),
+        ] {
+            for span in [TRACK_LIMIT as u32, 900] {
+                let mut style = ComputedStyle::new();
+                if flow.is_row() {
+                    style.grid_row_start = GridLine::Span(span);
+                    style.grid_column_start = column.map_or(GridLine::Auto, GridLine::Number);
+                } else {
+                    style.grid_column_start = GridLine::Span(span);
+                }
+                let children: Vec<LayoutBox> = (0..ITEMS).map(|_| LayoutBox::new(BoxType::Block, style.clone())).collect();
+                let mut grid = GridLayout::new(
+                    &GridTemplate::none(),
+                    &GridTemplate::none(),
+                    &TrackSize::Auto,
+                    &TrackSize::Auto,
+                    0.0,
+                    0.0,
+                    flow,
+                );
+                place_grid_items(&mut grid, &children, &ComputedStyle::new());
+                let most = grid.column_count().max(grid.row_count());
+                assert!(most <= TRACK_LIMIT + ITEMS, "{flow:?} span {span}: {most} tracks");
+            }
+        }
+    }
+
+    /// The limit is on what a style asks for: a list of more items than that keeps a row each.
+    #[test]
+    fn a_long_list_keeps_a_row_for_every_item() {
+        let children: Vec<LayoutBox> =
+            (0..TRACK_LIMIT + 50).map(|_| LayoutBox::new(BoxType::Block, ComputedStyle::new())).collect();
+        let mut grid = GridLayout::new(
+            &GridTemplate::none(),
+            &GridTemplate::none(),
+            &TrackSize::Auto,
+            &TrackSize::Auto,
+            0.0,
+            0.0,
+            GridAutoFlow::Row,
+        );
+        let items = place_grid_items(&mut grid, &children, &ComputedStyle::new());
+        assert_eq!(grid.row_count(), children.len());
+        assert_eq!(items.last().map(|i| i.row_start), Some(children.len() as i32));
+    }
+
+    #[test]
+    fn a_large_counted_repeat_sizes_the_grid_as_its_tracks_would() {
+        let track = || vec![TrackDefinition::simple(TrackSize::Px(2.0))];
+        let mut style = ComputedStyle::new();
+        style.display = Display::Grid;
+        style.grid_template_columns = GridTemplate { repeats: vec![(0, TrackRepeat::Count(300, track()))], ..Default::default() };
+        assert_eq!(own_max_content_width(&LayoutBox::new(BoxType::Block, style)), 600.0);
+    }
+
+    #[test]
+    fn repeated_tracks_stay_within_the_track_limit() {
+        let px = |n: usize| vec![TrackDefinition::simple(TrackSize::Px(0.01)); n];
+        let count = |repeats: Vec<(usize, TrackRepeat)>, tracks: usize| {
+            let template = GridTemplate { tracks: px(tracks), repeats, ..Default::default() };
+            let mut grid = GridLayout::new(
+                &template,
+                &template,
+                &TrackSize::Auto,
+                &TrackSize::Auto,
+                0.0,
+                0.0,
+                GridAutoFlow::Row,
+            );
+            grid.expand_auto_repeats(200.0, 200.0, Some(200.0));
+            (grid.column_count(), grid.row_count())
+        };
+        let all = (TRACK_LIMIT, TRACK_LIMIT);
+        assert_eq!(count(vec![(0, TrackRepeat::Count(30_000, px(1)))], 0), all);
+        assert_eq!(count(vec![(0, TrackRepeat::Count(8_000, px(2)))], 0), all);
+        assert_eq!(count(vec![(0, TrackRepeat::Count(8_000, px(1))), (0, TrackRepeat::Count(8_000, px(1)))], 0), all);
+        assert_eq!(count(vec![], 12_000), all);
+        // A repetition counts as at least 1px wide, as in Chrome 148: 200 of 0.01px in 200px.
+        assert_eq!(count(vec![(0, TrackRepeat::AutoFill(px(1)))], 0), (200, 200));
+        assert_eq!(count(vec![(0, TrackRepeat::AutoFit(px(1)))], 0), (200, 200));
+    }
+
+    #[test]
+    fn an_auto_repeat_follows_the_tracks_a_counted_repeat_makes() {
+        let track = |w: f32| vec![TrackDefinition::simple(TrackSize::Px(w))];
+        // `repeat(3, 10px) repeat(auto-fill, 50px) 20px` in 200px.
+        let template = GridTemplate {
+            tracks: track(20.0),
+            repeats: vec![(0, TrackRepeat::Count(3, track(10.0))), (0, TrackRepeat::AutoFill(track(50.0)))],
+            ..Default::default()
+        };
+        let mut grid =
+            GridLayout::new(&template, &GridTemplate::none(), &TrackSize::Auto, &TrackSize::Auto, 0.0, 0.0, GridAutoFlow::Row);
+        grid.expand_auto_repeats(200.0, 0.0, None);
+        let sizes: Vec<f32> = grid.columns.iter().map(|t| t.base_size).collect();
+        assert_eq!(sizes, [10.0, 10.0, 10.0, 50.0, 50.0, 50.0, 20.0]);
     }
 
     #[test]

@@ -296,6 +296,19 @@ fn raw_expansion_bounds_work_even_for_empty_values() {
     assert!(invalid);
 }
 
+/// An `env()` counts against the same bound, whatever it comes to: here each expansion that `var()`'s count allows
+/// holds three that come to nothing.
+#[test]
+fn raw_expansion_bounds_work_for_env_too() {
+    let mut vars = HashMap::from([("--x0".to_string(), "env(none,)env(none,)env(none,)".to_string())]);
+    for i in 0..15 {
+        vars.insert(format!("--x{}", i + 1), format!("var(--x{i})var(--x{i})"));
+    }
+    let mut invalid = false;
+    let _ = substitute_css_vars("var(--x15)", &vars, None, &mut invalid);
+    assert!(invalid);
+}
+
 /// Blink's substitution limit counts tokens (65,536), not bytes: a `url()` or a string is one token however long.
 /// A data URI in a variable is valid in Chrome 148 at any size a page can send; only the output's memory is
 /// bounded, by a much larger byte ceiling.
@@ -347,6 +360,8 @@ fn next_var_finds_only_real_var_calls() {
     assert_eq!(next_var("/* var(--a) */ 1px"), None);
     assert_eq!(next_var("my-var(--a)"), None);
     assert_eq!(next_var("calc(1px + var(--a))"), Some(11));
+    assert_eq!(next_var("max(1px, Env(safe-area-inset-top))"), Some(9));
+    assert_eq!(next_var("my-env(a)"), None);
 }
 
 /// R1 on #1929: a size keyword substituted by `var()` takes the same size as the keyword written directly.

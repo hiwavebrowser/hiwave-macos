@@ -1,0 +1,87 @@
+==== sg-case b2656bc03d0b28b8
+6 [3, 1, 2, 0, NaN, '1'] true true false
+true 6 true false 6 [3, 2, 0, NaN, '1', 1] undefined 0
+1 true [[undefined, undefined]] {value: undefined, done: false} {value: [undefined, undefined], done: false}
+# ok
+==== sg-case 425cb0426049ae08
+4,5,1
+53 1,4,5
+1 1 true undefined 3
+4 4 true undefined 3
+5 5 true undefined 3
+6 6 true undefined 3
+1,4,5,6,11,14,15,16,21,24,25,26 21,24,25,26
+# ok
+==== sg-case 71aa81927ffe85fe
+2
+0
+0
+[1, 2]
+[[1, 2]]
+add 1
+add 2
+add 1
+[2, 4]
+closed
+thrown 'no'
+0
+# ok
+==== sg-case f433518a90df111e
+TypeError: Constructor Set requires 'new'
+TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: symbol is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: Method get Set.prototype.size called on incompatible receiver #<Set>
+TypeError: Method get Set.prototype.size called on incompatible receiver #<Map>
+TypeError: number 5 is not a function
+TypeError: Method Set Iterator.prototype.next called on incompatible receiver [object Map Iterator]
+TypeError: Method Set.prototype.has called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.has called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.has called on incompatible receiver undefined
+TypeError: Method Set.prototype.add called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.add called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.add called on incompatible receiver undefined
+TypeError: Method Set.prototype.delete called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.delete called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.delete called on incompatible receiver undefined
+TypeError: Method Set.prototype.clear called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.clear called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.clear called on incompatible receiver undefined
+TypeError: Method Set.prototype.entries called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.entries called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.entries called on incompatible receiver undefined
+TypeError: Method Set.prototype.forEach called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.forEach called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.forEach called on incompatible receiver undefined
+TypeError: Method Set.prototype.values called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.values called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.values called on incompatible receiver undefined
+TypeError: Method Set.prototype.union called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.union called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.union called on incompatible receiver undefined
+TypeError: Method Set.prototype.intersection called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.intersection called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.intersection called on incompatible receiver undefined
+TypeError: Method Set.prototype.difference called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.difference called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.difference called on incompatible receiver undefined
+TypeError: Method Set.prototype.symmetricDifference called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.symmetricDifference called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.symmetricDifference called on incompatible receiver undefined
+TypeError: Method Set.prototype.isSubsetOf called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.isSubsetOf called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.isSubsetOf called on incompatible receiver undefined
+TypeError: Method Set.prototype.isSupersetOf called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.isSupersetOf called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.isSupersetOf called on incompatible receiver undefined
+TypeError: Method Set.prototype.isDisjointFrom called on incompatible receiver #<Object>
+TypeError: Method Set.prototype.isDisjointFrom called on incompatible receiver #<Map>
+TypeError: Method Set.prototype.isDisjointFrom called on incompatible receiver undefined
+TypeError: '5' returned for property 'add' of object '#<Set>' is not a function
+TypeError: 'undefined' returned for property 'add' of object '#<Set>' is not a function
+0
+# ok
+==== sg-case 2079b79c532a2a3c
+the quick lazy dog 4
+60 60 id-0,id-7,id-14,id-21,id-28
+# ok

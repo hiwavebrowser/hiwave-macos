@@ -194,6 +194,20 @@ class Report(unittest.TestCase):
         self.assertEqual(rows[0]["left_error"], "exit 3")
         self.assertEqual(rows[0]["right"], "ok\n# ok\n")
 
+    def test_a_program_an_engine_cannot_run_yet_is_counted_apart(self):
+        with tempfile.TemporaryDirectory() as left_dir, tempfile.TemporaryDirectory() as right_dir:
+            left = engine_that_prints(LEFT_TEXT, Path(left_dir))
+            right = engine_file(Path(right_dir), "import sys\nsys.exit(3)\n")
+            rows, summary = sg_diff.compare_programs([PROGRAM], left, right, 10, unsupported_exit=3)
+            self.assertEqual(rows, [])
+            self.assertEqual((summary["compared"], summary["unsupported"], summary["engine_errors"]), (0, 1, 0))
+            # Any other status, or no such option, is still an engine error.
+            rows, summary = sg_diff.compare_programs([PROGRAM], left, right, 10, unsupported_exit=4)
+            self.assertEqual((len(rows), summary["compared"], summary["unsupported"]), (1, 1, 0))
+            rows, summary = sg_diff.compare_programs([PROGRAM], left, right, 10)
+            self.assertEqual((len(rows), summary["compared"]), (1, 1))
+            self.assertNotIn("unsupported", summary)
+
     def test_same_engine_error_is_not_a_difference(self):
         bad = [sys.executable, "-c", "import sys; sys.exit(3)"]
         rows, summary = sg_diff.compare_programs([PROGRAM], bad, bad, timeout=5)

@@ -24,7 +24,7 @@ use crate::{navigate_content, AppState, ChromeUi, NavInitiator};
 struct Loads(RefCell<Vec<String>>);
 
 impl ContentWebViewOps for Loads {
-    fn load_url(&self, url: &str) -> Result<(), String> {
+    fn load_url(&self, url: &str, _by: NavInitiator) -> Result<(), String> {
         self.0.borrow_mut().push(format!("url {url}"));
         Ok(())
     }

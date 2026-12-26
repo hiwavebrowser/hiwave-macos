@@ -89,7 +89,9 @@
     // What a property reads when the engine published no row for it: Chromium's
     // serialized initial value (`computed_read.rs` publishes only what differs).
     var COMPUTED_INITIAL = {
-        '-webkit-box-orient': 'horizontal', '-webkit-clip-path': 'none', '-webkit-filter': 'none',
+        '-webkit-box-align': 'stretch', '-webkit-box-direction': 'normal', '-webkit-box-flex': '0',
+        '-webkit-box-ordinal-group': '1', '-webkit-box-orient': 'horizontal', '-webkit-box-pack': 'start',
+        '-webkit-clip-path': 'none', '-webkit-filter': 'none',
         '-webkit-line-clamp': 'none', '-webkit-mask': 'none', '-webkit-mask-clip': 'border-box',
         '-webkit-mask-image': 'none', '-webkit-mask-origin': 'border-box',
         '-webkit-mask-position': '0% 0%', '-webkit-mask-repeat': 'repeat',
@@ -120,9 +122,11 @@
         'border-top': '0px none rgb(0, 0, 0)', 'border-top-color': 'rgb(0, 0, 0)',
         'border-top-style': 'none', 'border-width': '0px', 'box-shadow': 'none', 'clear': 'none',
         'clip-path': 'none', 'column-count': 'auto', 'column-gap': 'normal', 'container': 'none',
-        'container-name': 'none', 'container-type': 'normal', 'cursor': 'auto', 'filter': 'none', 'flex': '0 1 auto',
+        'container-name': 'none', 'container-type': 'normal', 'counter-increment': 'none',
+        'counter-reset': 'none', 'counter-set': 'none', 'cursor': 'auto', 'filter': 'none', 'flex': '0 1 auto',
         'flex-basis': 'auto', 'flex-flow': 'row nowrap', 'flex-grow': '0', 'flex-shrink': '1',
-        'flex-wrap': 'nowrap', 'font': '16px Times', 'gap': 'normal', 'grid-area': 'auto',
+        'flex-wrap': 'nowrap', 'font': '16px Times', 'font-optical-sizing': 'auto', 'font-stretch': '100%',
+        'font-variation-settings': 'normal', 'gap': 'normal', 'grid-area': 'auto',
         'grid-auto-columns': 'auto', 'grid-auto-flow': 'row', 'grid-auto-rows': 'auto',
         'grid-column': 'auto', 'grid-column-end': 'auto', 'grid-column-start': 'auto',
         'grid-row': 'auto', 'grid-row-end': 'auto', 'grid-row-start': 'auto',
@@ -130,7 +134,8 @@
         'grid-template-rows': 'none', 'inset': 'auto', 'inset-block': 'auto',
         'inset-block-end': 'auto', 'inset-block-start': 'auto', 'inset-inline': 'auto',
         'inset-inline-end': 'auto', 'inset-inline-start': 'auto', 'justify-content': 'normal',
-        'justify-items': 'normal', 'justify-self': 'auto', 'line-break': 'auto', 'margin': '0px',
+        'justify-items': 'normal', 'justify-self': 'auto', 'line-break': 'auto', 'list-style': 'outside none disc',
+        'list-style-image': 'none', 'list-style-position': 'outside', 'list-style-type': 'disc', 'margin': '0px',
         'margin-block': '0px', 'margin-block-end': '0px', 'margin-block-start': '0px',
         'margin-inline': '0px', 'margin-inline-end': '0px', 'margin-inline-start': '0px',
         'mask': 'none', 'mask-clip': 'border-box', 'mask-image': 'none',
@@ -140,7 +145,7 @@
         'overflow': 'visible', 'overflow-wrap': 'normal', 'padding': '0px', 'padding-block': '0px',
         'padding-block-end': '0px', 'padding-block-start': '0px', 'padding-inline': '0px',
         'padding-inline-end': '0px', 'padding-inline-start': '0px', 'place-content': 'normal',
-        'place-items': 'normal', 'place-self': 'auto', 'rotate': 'none', 'row-gap': 'normal',
+        'place-items': 'normal', 'place-self': 'auto', 'quotes': 'auto', 'rotate': 'none', 'row-gap': 'normal',
         'scale': 'none', 'text-decoration': 'none', 'text-decoration-color': 'rgb(0, 0, 0)',
         'text-decoration-line': 'none', 'text-decoration-style': 'solid', 'text-overflow': 'clip',
         'transform': 'none', 'transition': 'all', 'transition-delay': '0s',
@@ -155,7 +160,7 @@
     ('animation background border border-block border-block-end border-block-start border-bottom ' +
      'border-color border-inline border-inline-end border-inline-start border-left border-radius ' +
      'border-right border-style border-top border-width container flex flex-flow font gap grid-area ' +
-     'grid-column grid-row grid-template inset inset-block inset-inline margin margin-block ' +
+     'grid-column grid-row grid-template inset inset-block inset-inline list-style margin margin-block ' +
      'margin-inline mask -webkit-mask outline overflow padding padding-block padding-inline place-content ' +
      'place-items place-self text-decoration transition').split(' ').forEach(function (n) {
         COMPUTED_SHORTHANDS[n] = true;
@@ -212,10 +217,14 @@
         if (name === 'text-decoration') {
             return t.split(/\s+/).some(function (w) { return !/^(none|underline|overline|line-through)$/.test(w); });
         }
-        if (name === 'border-color' || name === 'overflow') return /\s/.test(t.replace(/\([^)]*\)/g, ''));
+        if (name === 'border-color' || name === 'overflow') {
+            // Without what is in parentheses. After the last `)` nothing closes.
+            var closed = t.lastIndexOf(')') + 1;
+            return /\s/.test(t.slice(0, closed).replace(/\([^)]*\)/g, '') + t.slice(closed));
+        }
         if (name === 'vertical-align') return /[0-9]/.test(t);
         if (name === 'aspect-ratio') return t.indexOf('/') < 0 && t.indexOf('.') >= 0;
-        return name === 'flex-flow' || name === 'background-position-x' || name === 'background-position-y';
+        return name === 'background-position-x' || name === 'background-position-y';
     }
     var LOSSY_LONGHANDS = {
         'transition': ['transition-property', 'transition-duration', 'transition-delay', 'transition-timing-function'],
@@ -370,6 +379,8 @@
                 // animation or transition) reads the engine's row: the
                 // animation is above the inline text in the cascade.
                 if (slot && N.animated(slot.gen, slot.id, name)) continue;
+                // The published rows are the whole answer: the text may be `initial` or in another order.
+                if (raw && !stale && (name === 'font-variation-settings' || name === 'font-stretch' || name === 'font-optical-sizing')) continue;
                 if (name === 'opacity') {
                     // #861: a plain value is seen at once, as a number in 0..1.
                     // What needs the cascade (`calc()`, `var()`, `inherit`) or
@@ -396,7 +407,8 @@
     }
     // What a pseudo-element reads: its own cascaded rows, or, with no rule
     // that set `content`, the initial values and what it inherits.
-    var INHERITED = ['color', 'font-family', 'font-size', 'font-style', 'font-weight', 'letter-spacing',
+    var INHERITED = ['color', 'font-family', 'font-optical-sizing', 'font-size', 'font-stretch', 'font-style',
+        'font-variation-settings', 'font-weight', 'letter-spacing',
         'line-height', 'text-align', 'text-transform', 'visibility', 'white-space'];
     function pseudoMap(m, own, pseudo) {
         var isBox = pseudo === '::before' || pseudo === '::after';
@@ -447,7 +459,7 @@
             if (sorted) return sorted;
             var seen = Object.create(null), list = [];
             var add = function (n) {
-                if (seen[n] || hasOwn(COMPUTED_SHORTHANDS, n)) return;
+                if (seen[n] || hasOwn(COMPUTED_SHORTHANDS, n) || canonicalName(n) !== n) return;
                 seen[n] = true;
                 list.push(n);
             };
@@ -473,6 +485,9 @@
         function read(n, vars) {
             var v = cache[n];
             if (v !== undefined) return v;
+            // An alias reads its property (`-webkit-transform`), under the name it asked by.
+            var real = canonicalName(n);
+            if (real !== n) return (cache[n] = read(real, vars));
             // A flow-relative size reads its physical property (horizontal-tb; LOGICAL-SIZE).
             var name = hasOwn(LOGICAL_SIZES, n) ? LOGICAL_SIZES[n] : n;
             v = computedValue(mapFor(name), name);
@@ -510,17 +525,19 @@
             } });
         Object.defineProperty(decl, 'length', { configurable: true, enumerable: false,
             get: function () { return names().length; } });
-        return new Proxy(decl, {
+        return new Proxy(decl, styleTraps({
             get: function (t, p, r) {
                 if (typeof p !== 'string') return Reflect.get(t, p, r);
                 var c0 = p.charCodeAt(0);
                 if (c0 >= 48 && c0 <= 57 && /^(0|[1-9][0-9]*)$/.test(p)) return names()[+p];
-                if (p in t) return Reflect.get(t, p, r);
+                // `cssFloat` is on the prototype too (STYLE-IN); read it here as before.
+                if (p === 'cssFloat') return mapOf('style')['float'] || '';
+                if (p in t && (STYLE_NAMES[p] === undefined || !styleNamed(t, p))) return Reflect.get(t, p, r);
                 var n = p.indexOf('--') === 0 ? p : kebab(p).replace(/^webkit-/, '-webkit-');
-                return p === 'cssFloat' ? (mapOf('style')['float'] || '') : read(n);
+                return read(n);
             },
-            set: function (t, p) { if (typeof p === 'string' && !(p in t)) ro(); return false; }
-        });
+            set: function (t, p) { if (typeof p === 'string' && (STYLE_NAMES[p] !== undefined || !(p in t))) ro(); return false; }
+        }, function () { return names().length; }, function (t, i) { return names()[i]; }, true));
     }
     g.getComputedStyle = function getComputedStyle(el, pseudo) {
         if (!el || el.nodeType !== 1) {

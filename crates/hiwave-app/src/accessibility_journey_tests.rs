@@ -9,18 +9,17 @@
 //! their screen frames (the real-window check b11 does).
 
 use crate::webview_rustkit::RustKitView;
+use crate::EVENT_LIMIT;
 use rustkit_viewhost::{AxAction, AxChecked, AxNode, AxRole as Role, AxSnapshot, Bounds};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-
-const WAIT: Duration = Duration::from_secs(30);
 
 /// `html` loaded into an app-owned view as the panel or chrome is, with
 /// its tree coming.
 fn app_page(html: &str, bounds: Bounds) -> RustKitView {
     let view = RustKitView::headless_content(bounds);
     crate::load_app_document(&view, html).expect("load");
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     while view.step_load() {
         assert!(Instant::now() < deadline, "the page did not load");
     }
@@ -39,7 +38,7 @@ fn settings_page() -> RustKitView {
 fn chrome_unasked() -> RustKitView {
     let view = RustKitView::headless_content(Bounds::new(0, 0, 1200, 800));
     crate::load_app_document(&view, &crate::chrome_html_with_bridge()).expect("load");
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     while view.step_load() {
         assert!(Instant::now() < deadline, "the page did not load");
     }
@@ -63,7 +62,7 @@ fn tree_when(
     what: &str,
     ready: impl Fn(&AxSnapshot) -> bool,
 ) -> Arc<AxSnapshot> {
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     loop {
         view.process_events();
         if let Some(tree) = view.accessibility_tree() {
@@ -106,7 +105,7 @@ fn sidebar_toggle(tree: &AxSnapshot) -> Option<(u64, Option<AxChecked>)> {
 
 /// IPC bodies the page posts until one holds `needle`.
 fn ipc_with(view: &RustKitView, needle: &str) -> String {
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     let mut seen = Vec::new();
     loop {
         view.process_events();
@@ -238,7 +237,7 @@ fn a_first_question_after_cmd_l_is_answered_from_a_tree_built_then() {
     view.read_for_test(crate::FOCUS_ADDRESS_BAR_JS);
     view.process_events();
     let tree = view
-        .accessibility_tree_now(Duration::from_secs(5))
+        .accessibility_tree_now(EVENT_LIMIT)
         .expect("a tree built for the question");
     let focused = tree
         .focused
@@ -259,12 +258,12 @@ fn a_first_question_after_cmd_l_is_answered_from_a_tree_built_then() {
 fn the_pages_generation_holds_while_nothing_changes_and_moves_with_the_focus() {
     let view = chrome_unasked();
     let first = view
-        .accessibility_tree_now(Duration::from_secs(5))
+        .accessibility_tree_now(EVENT_LIMIT)
         .expect("a tree");
     let generation = view.accessibility_generation().unwrap();
     assert_eq!(first.generation, generation);
     let again = view
-        .accessibility_tree_now(Duration::from_secs(5))
+        .accessibility_tree_now(EVENT_LIMIT)
         .expect("a tree");
     assert_eq!(view.accessibility_generation(), Some(generation));
     assert!(
@@ -273,7 +272,7 @@ fn the_pages_generation_holds_while_nothing_changes_and_moves_with_the_focus() {
     );
 
     view.read_for_test(crate::FOCUS_ADDRESS_BAR_JS);
-    let deadline = Instant::now() + WAIT;
+    let deadline = Instant::now() + EVENT_LIMIT;
     while view.accessibility_generation() == Some(generation) {
         assert!(
             Instant::now() < deadline,
@@ -283,7 +282,7 @@ fn the_pages_generation_holds_while_nothing_changes_and_moves_with_the_focus() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let moved = view
-        .accessibility_tree_now(Duration::from_secs(5))
+        .accessibility_tree_now(EVENT_LIMIT)
         .expect("a tree");
     assert!(moved.generation > generation);
     let focused = moved.focused.and_then(|id| moved.get(id)).expect("focused");
@@ -316,7 +315,7 @@ fn tab_and_shift_tab_reach_settings_and_enter_and_space_open_it() {
         );
         let before = focused(&view);
         tab(false);
-        let deadline = Instant::now() + WAIT;
+        let deadline = Instant::now() + EVENT_LIMIT;
         while focused(&view) == before {
             assert!(
                 Instant::now() < deadline,

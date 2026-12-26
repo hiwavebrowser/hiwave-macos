@@ -10,6 +10,8 @@ pub(crate) struct Space {
     start: u64,
     top: u64,
     end: u64,
+    /// One bit per word, set where an object starts.
+    starts: Vec<u64>,
 }
 
 impl Space {
@@ -23,7 +25,7 @@ impl Space {
         }
         let start = block.expose_provenance() as u64;
         let end = start + layout.size() as u64;
-        let space = Space { block, layout, start, top: start, end };
+        let space = Space { block, layout, start, top: start, end, starts: vec![0; words.div_ceil(64)] };
         // A value has 48 bits for an address.
         if end > 1 << 48 {
             return Err(OutOfMemory);
@@ -39,7 +41,34 @@ impl Space {
         }
         let addr = self.top;
         self.top += bytes;
+        self.set_start(addr);
         Some(addr)
+    }
+
+    /// The word and bit of `starts` for an address in this block.
+    fn bit(&self, addr: u64) -> (usize, u64) {
+        let word = ((addr - self.start) / 8) as usize;
+        (word / 64, 1 << (word % 64))
+    }
+
+    /// Records that an object starts at `addr`, a word of this block.
+    pub(crate) fn set_start(&mut self, addr: u64) {
+        let (at, bit) = self.bit(addr);
+        self.starts[at] |= bit;
+    }
+
+    pub(crate) fn clear_start(&mut self, addr: u64) {
+        let (at, bit) = self.bit(addr);
+        self.starts[at] &= !bit;
+    }
+
+    /// Whether an object starts at `addr`, which may be any number.
+    pub(crate) fn is_start(&self, addr: u64) -> bool {
+        if !self.contains(addr) || !addr.is_multiple_of(8) {
+            return false;
+        }
+        let (at, bit) = self.bit(addr);
+        self.starts[at] & bit != 0
     }
 
     pub(crate) fn contains(&self, addr: u64) -> bool {
@@ -64,6 +93,7 @@ impl Space {
 
     pub(crate) fn reset(&mut self) {
         self.top = self.start;
+        self.starts.fill(0);
     }
 
     pub(crate) fn fill(&mut self, word: u64) {

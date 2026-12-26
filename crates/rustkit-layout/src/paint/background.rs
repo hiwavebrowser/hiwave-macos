@@ -26,7 +26,7 @@ pub fn background_tiles(
     }
 
     let (bg_width, bg_height) = size.compute_size(container, image_width, image_height);
-    if bg_width == 0.0 || bg_height == 0.0 {
+    if ![bg_width, bg_height].iter().all(|v| v.is_finite() && *v > 0.0) {
         return tiles;
     }
 
@@ -38,6 +38,7 @@ pub fn background_tiles(
     let mut adjusted_bg_height = bg_height;
     let mut spacing_x = 0.0_f32;
     let mut spacing_y = 0.0_f32;
+    let mut most = (MAX_BACKGROUND_TILES, MAX_BACKGROUND_TILES);
 
     match repeat {
         BackgroundRepeat::Space => {
@@ -70,6 +71,7 @@ pub fn background_tiles(
             // Scale image to fit exactly
             adjusted_bg_width = container.width / repetitions_x;
             adjusted_bg_height = container.height / repetitions_y;
+            most = (repetitions_x as usize, repetitions_y as usize);
 
             // Start at container edge for round mode
             start_x = container.x;
@@ -88,6 +90,9 @@ pub fn background_tiles(
         BackgroundRepeat::Round => (true, true),
     };
 
+    if !start_x.is_finite() || !start_y.is_finite() {
+        return tiles;
+    }
     if !tile_x && !tile_y {
         // Single image - drawn at the calculated position
         tiles.push(Rect {
@@ -99,55 +104,55 @@ pub fn background_tiles(
         return tiles;
     }
 
-    let x_start = if tile_x && repeat != BackgroundRepeat::Space && repeat != BackgroundRepeat::Round {
-        // Find the leftmost position that's visible (for repeat mode)
-        let tiles_left = ((start_x - container.x) / adjusted_bg_width).ceil() as i32;
-        start_x - (tiles_left as f32 * adjusted_bg_width)
-    } else {
-        start_x
-    };
-
-    let y_start = if tile_y && repeat != BackgroundRepeat::Space && repeat != BackgroundRepeat::Round {
-        let tiles_up = ((start_y - container.y) / adjusted_bg_height).ceil() as i32;
-        start_y - (tiles_up as f32 * adjusted_bg_height)
-    } else {
-        start_y
-    };
-
-    let mut y = y_start;
-    while y < container.y + container.height {
-        let mut x = x_start;
-        while x < container.x + container.width {
-            let tile_rect = Rect {
-                x,
-                y,
-                width: adjusted_bg_width,
-                height: adjusted_bg_height,
-            };
-
+    // Tiles are placed directly from the visible area.
+    let steps = !matches!(repeat, BackgroundRepeat::Space | BackgroundRepeat::Round);
+    let (x0, step_x, columns) =
+        tile_run(start_x, adjusted_bg_width, spacing_x, tile_x, steps, container.x, container.width);
+    let (y0, step_y, rows) =
+        tile_run(start_y, adjusted_bg_height, spacing_y, tile_y, steps, container.y, container.height);
+    let (columns, rows) = (columns.min(most.0), rows.min(most.1));
+    let (right, bottom) = (container.x + container.width, container.y + container.height);
+    for row in 0..rows.min(MAX_BACKGROUND_TILES / columns.max(1) + 2) {
+        for column in 0..columns {
+            let tile = Rect::new(
+                x0 + column as f32 * step_x,
+                y0 + row as f32 * step_y,
+                adjusted_bg_width,
+                adjusted_bg_height,
+            );
             // Only tiles visible within the container
-            if tile_rect.x + tile_rect.width > container.x
-                && tile_rect.y + tile_rect.height > container.y
-                && tile_rect.x < container.x + container.width
-                && tile_rect.y < container.y + container.height
+            if tile.x + tile.width > container.x
+                && tile.y + tile.height > container.y
+                && tile.x < right
+                && tile.y < bottom
             {
-                tiles.push(tile_rect);
+                tiles.push(tile);
+                if tiles.len() == MAX_BACKGROUND_TILES {
+                    return tiles;
+                }
             }
-
-            if tile_x {
-                x += adjusted_bg_width + spacing_x;
-            } else {
-                break;
-            }
-        }
-
-        if tile_y {
-            y += adjusted_bg_height + spacing_y;
-        } else {
-            break;
         }
     }
     tiles
+}
+
+/// The most tiles one background layer paints, row by row from the top.
+pub const MAX_BACKGROUND_TILES: usize = 10_000;
+
+/// One axis of a tiled background: where its first tile starts, the distance
+/// from one tile to the next, and how many reach into the `extent` px that
+/// begin at `edge`. An axis that `repeats` in whole `steps` from `start` has
+/// its first tile at or just before the edge; a value that is not finite has
+/// no tile.
+fn tile_run(start: f32, tile: f32, spacing: f32, repeats: bool, steps: bool, edge: f32, extent: f32) -> (f32, f32, usize) {
+    let step = tile + spacing;
+    let first = if repeats && steps { edge - (edge - start).rem_euclid(tile) } else { start };
+    if !(first.is_finite() && step.is_finite() && step > 0.0 && extent.is_finite()) {
+        return (0.0, 0.0, 0);
+    }
+    // `as` holds the count at 0 and at the type's largest value.
+    let count = if repeats { ((edge + extent - first) / step).ceil() as usize } else { 1 };
+    (first, step, count.min(MAX_BACKGROUND_TILES))
 }
 
 impl DisplayList {
@@ -407,10 +412,36 @@ impl DisplayList {
                 // fill above drops the radius entirely in that case. This
                 // change makes the scaled gradient agree with the unscaled
                 // one; it does not close the inner-radius gap.
-                let needs_clip = positioned_rect.x < container.x
-                    || positioned_rect.y < container.y
-                    || positioned_rect.x + positioned_rect.width > container.x + container.width
-                    || positioned_rect.y + positioned_rect.height > container.y + container.height;
+                let tiles = match layer.repeat {
+                    rustkit_css::BackgroundRepeat::Repeat
+                    | rustkit_css::BackgroundRepeat::RepeatX
+                    | rustkit_css::BackgroundRepeat::RepeatY => {
+                        let (width, height) = (positioned_rect.width.max(1.0), positioned_rect.height.max(1.0));
+                        background_tiles(
+                            container,
+                            &BackgroundSize::Explicit { width: Some(width), height: Some(height) },
+                            (0.0, 0.0),
+                            (positioned_rect.x - container.x, positioned_rect.y - container.y),
+                            self.convert_background_repeat(layer.repeat),
+                            width,
+                            height,
+                        )
+                    }
+                    // For now, `space` and `round` paint one tile.
+                    // TODO: Implement proper spacing/scaling
+                    rustkit_css::BackgroundRepeat::NoRepeat
+                    | rustkit_css::BackgroundRepeat::Space
+                    | rustkit_css::BackgroundRepeat::Round => vec![positioned_rect],
+                };
+                // One tile keeps the box's radius; several are cut by it.
+                let several = tiles.len() > 1;
+                let outside = |t: &Rect| {
+                    t.x < container.x
+                        || t.y < container.y
+                        || t.x + t.width > container.x + container.width
+                        || t.y + t.height > container.y + container.height
+                };
+                let needs_clip = tiles.iter().any(outside) || (several && !border_radius.is_zero());
                 if needs_clip {
                     if border_radius.is_zero() {
                         self.commands.push(DisplayCommand::PushClip(container));
@@ -422,98 +453,9 @@ impl DisplayList {
                     }
                 }
 
-                // Handle background-repeat for gradients
-                match layer.repeat {
-                    rustkit_css::BackgroundRepeat::NoRepeat => {
-                        // Render gradient at its positioned rect
-                        // Note: Large gradients extending outside container bounds will be
-                        // clipped by the viewport/wgpu. The gradient t-values are calculated
-                        // relative to the positioned_rect which preserves correct color mapping.
-                        self.render_gradient(gradient, positioned_rect, border_radius);
-                    }
-                    rustkit_css::BackgroundRepeat::Repeat
-                    | rustkit_css::BackgroundRepeat::RepeatX
-                    | rustkit_css::BackgroundRepeat::RepeatY => {
-                        // Tile the gradient
-                        let tile_width = positioned_rect.width.max(1.0);
-                        let tile_height = positioned_rect.height.max(1.0);
-
-                        // If tile is larger than container in both dimensions, just render once
-                        if tile_width >= container.width && tile_height >= container.height {
-                            self.render_gradient(gradient, positioned_rect, border_radius);
-                        } else {
-                            let repeat_x =
-                                !matches!(layer.repeat, rustkit_css::BackgroundRepeat::RepeatY);
-                            let repeat_y =
-                                !matches!(layer.repeat, rustkit_css::BackgroundRepeat::RepeatX);
-
-                            // Calculate starting tile position
-                            // The first tile's origin aligns with positioned_rect's origin
-                            // We need to find which tiles intersect the container
-                            let start_x = if repeat_x && tile_width < container.width {
-                                // Find the leftmost tile that intersects the container
-                                let offset =
-                                    (positioned_rect.x - container.x).rem_euclid(tile_width);
-                                container.x - offset
-                            } else {
-                                positioned_rect.x
-                            };
-
-                            let start_y = if repeat_y && tile_height < container.height {
-                                let offset =
-                                    (positioned_rect.y - container.y).rem_euclid(tile_height);
-                                container.y - offset
-                            } else {
-                                positioned_rect.y
-                            };
-
-                            // Calculate how many tiles we need
-                            let end_x = container.x + container.width;
-                            let end_y = container.y + container.height;
-
-                            let cols = if repeat_x && tile_width < container.width {
-                                ((end_x - start_x) / tile_width).ceil() as i32
-                            } else {
-                                1
-                            };
-                            let rows = if repeat_y && tile_height < container.height {
-                                ((end_y - start_y) / tile_height).ceil() as i32
-                            } else {
-                                1
-                            };
-
-                            // Limit tiles to prevent performance issues
-                            let max_tiles_per_dim = 50;
-                            let cols = cols.min(max_tiles_per_dim).max(1);
-                            let rows = rows.min(max_tiles_per_dim).max(1);
-
-                            for row in 0..rows {
-                                for col in 0..cols {
-                                    let tile_x = start_x + col as f32 * tile_width;
-                                    let tile_y = start_y + row as f32 * tile_height;
-
-                                    // Only render tiles that intersect the container
-                                    let tile_end_x = tile_x + tile_width;
-                                    let tile_end_y = tile_y + tile_height;
-
-                                    if tile_end_x > container.x
-                                        && tile_x < end_x
-                                        && tile_end_y > container.y
-                                        && tile_y < end_y
-                                    {
-                                        let tile_rect =
-                                            Rect::new(tile_x, tile_y, tile_width, tile_height);
-                                        self.render_gradient(gradient, tile_rect, border_radius);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    rustkit_css::BackgroundRepeat::Space | rustkit_css::BackgroundRepeat::Round => {
-                        // For now, treat Space and Round like Repeat
-                        // TODO: Implement proper spacing/scaling
-                        self.render_gradient(gradient, positioned_rect, border_radius);
-                    }
+                let radius = if several { BorderRadius::default() } else { border_radius };
+                for tile in tiles {
+                    self.render_gradient(gradient, tile, radius);
                 }
 
                 if needs_clip {
@@ -593,6 +535,68 @@ impl DisplayList {
         let y = container.y + position.y.to_px(container.height, bg_height);
 
         Rect::new(x, y, bg_width, bg_height)
+    }
+
+    /// The tiles of the topmost gradient that `background-clip: text` shows
+    /// through the text of a box whose positioning area is `area`, each with
+    /// the clip that keeps it to its own part. No clip for one that covers
+    /// `area`.
+    ///
+    /// A tile smaller than `area` is not repeated here yet: the gradient
+    /// fills `area`, as with no `background-size`.
+    pub(super) fn clip_text_tiles(&self, s: &rustkit_css::ComputedStyle, area: Rect) -> Vec<(Rect, Option<Rect>)> {
+        /// Less than this is rounding, not a gap.
+        const SLACK: f32 = 0.01;
+        /// Glyphs may reach out of the box; only the seams between tiles cut.
+        const OUTSIDE: f32 = 100_000.0;
+        let whole = vec![(area, None)];
+        let is_gradient = |l: &&rustkit_css::BackgroundLayer| matches!(l.image, rustkit_css::BackgroundImage::Gradient(_));
+        let Some(layer) = s.background_layers.iter().rev().find(is_gradient) else {
+            return whole;
+        };
+        let placed = self.calculate_background_rect(area, &layer.size, &layer.position, area.width, area.height);
+        if placed.width < area.width - SLACK || placed.height < area.height - SLACK {
+            return whole;
+        }
+        let mut tiles = background_tiles(
+            area,
+            &BackgroundSize::Explicit { width: Some(placed.width), height: Some(placed.height) },
+            (0.0, 0.0),
+            (placed.x - area.x, placed.y - area.y),
+            self.convert_background_repeat(layer.repeat),
+            placed.width,
+            placed.height,
+        );
+        let (right, bottom) = (area.x + area.width, area.y + area.height);
+        if tiles.len() > 1 {
+            tiles.retain(|t| {
+                t.x + t.width > area.x + SLACK
+                    && t.x < right - SLACK
+                    && t.y + t.height > area.y + SLACK
+                    && t.y < bottom - SLACK
+            });
+        }
+        if tiles.is_empty() {
+            return whole;
+        }
+        // Where no tile reaches, nothing shows. A colour or another image
+        // under the gradient would, and is not drawn through the text yet, so
+        // there the outer tiles run on and the text stays.
+        let alone = s.background_color.a <= 0.0 && s.background_layers.iter().filter(|l| l.has_image()).count() == 1;
+        let ends = |t: &Rect| [t.x, t.y, -(t.x + t.width), -(t.y + t.height)];
+        let edges = [area.x, area.y, -right, -bottom];
+        let outermost = tiles.iter().map(ends).fold([f32::INFINITY; 4], |a, b| std::array::from_fn(|i| a[i].min(b[i])));
+        tiles
+            .iter()
+            .map(|t| {
+                let end = ends(t);
+                let cut: [bool; 4] =
+                    std::array::from_fn(|i| end[i] > edges[i] + SLACK && (alone || end[i] > outermost[i] + SLACK));
+                let [x0, y0, x1, y1]: [f32; 4] = std::array::from_fn(|i| if cut[i] { end[i] } else { edges[i] - OUTSIDE });
+                let clip = Rect::new(x0, y0, (-x1 - x0).max(0.0), (-y1 - y0).max(0.0));
+                (*t, cut.contains(&true).then_some(clip))
+            })
+            .collect()
     }
 
     /// Render a gradient to a rect with optional border-radius clipping.

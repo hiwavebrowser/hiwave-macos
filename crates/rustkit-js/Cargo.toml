@@ -21,7 +21,7 @@ rustkit-flight = { path = "../rustkit-flight" }
 # Pure Rust JS engine (default)
 # `annex-b`: ES Annex B (HTML-like comments, the legacy RegExp grammar, web-compat function
 # declarations in blocks), which every browser ships and pages rely on (SCRIPT-ANNEX-B).
-boa_engine = { version = "0.22", optional = true, features = ["annex-b"] }
+boa_engine = { version = "0.22", optional = true, features = ["annex-b", "intl_bundled"] }
 # WebAssembly (WASM W1): the wasmi side, behind the same feature as Boa.
 rustkit-wasm = { path = "../rustkit-wasm", optional = true }
 
@@ -47,6 +47,8 @@ tokio = { version = "1.42", features = ["sync", "time"] }
 rustkit-flight = { path = "../rustkit-flight", features = ["enabled"] }
 # Only to force a collection in tests/gc_weak_cycle.rs.
 boa_gc = "0.22"
+# The vendored crate itself, in tests/regex_memory.rs.
+regress = { version = "0.12.0", features = ["utf16"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1.42", features = ["rt-multi-thread", "macros"] }
 

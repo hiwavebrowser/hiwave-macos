@@ -129,6 +129,7 @@
                 destination: text(own(desc, 'destination') || 'fetch'),
                 referrer: own(desc, 'referrer') == null ? null : text(own(desc, 'referrer')),
                 referrer_policy: text(own(desc, 'referrer_policy') || ''),
+                integrity: text(own(desc, 'integrity') || ''),
                 document_referrer_policy: documentReferrerPolicy(),
                 at_ms: clockAt()
             });
@@ -157,6 +158,7 @@
                 destination: text(own(desc, 'destination') || 'fetch'),
                 referrer: own(desc, 'referrer') == null ? null : text(own(desc, 'referrer')),
                 referrer_policy: text(own(desc, 'referrer_policy') || ''),
+                integrity: text(own(desc, 'integrity') || ''),
                 document_referrer_policy: documentReferrerPolicy(),
                 at_ms: clockAt(),
                 beacon: beacon === true

@@ -45,7 +45,7 @@ fn fills(engine: &Engine, view: EngineViewId) -> Vec<(u8, u8, u8)> {
         .iter()
         .filter_map(|c| match c {
             rustkit_layout::DisplayCommand::FillRect { color, .. }
-            | rustkit_layout::DisplayCommand::FillPolygon { color, .. } => Some((color.r, color.g, color.b)),
+            | rustkit_layout::DisplayCommand::FillPath { paint: rustkit_layout::PathPaint::Color(color), .. } => Some((color.r, color.g, color.b)),
             _ => None,
         })
         .collect()

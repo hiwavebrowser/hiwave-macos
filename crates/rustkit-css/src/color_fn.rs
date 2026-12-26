@@ -14,8 +14,7 @@
 //! `nan` work in any slot. Comments are skipped.
 //!
 //! A refusal is either a grammar error this parser is sure of, or something
-//! valid CSS it does not read yet (relative colour `rgb(from …)`, `mod()`,
-//! trig, ...). [`is_unreadable_color_function`] tells the two apart, so a
+//! valid CSS it does not read yet (`mod()`, trig, ...). [`is_unreadable_color_function`] tells the two apart, so a
 //! shorthand is dropped only for the first.
 //! The checked answers are Chromium 143's (see `color_syntax_tests.rs`).
 
@@ -23,7 +22,7 @@ use crate::Color;
 
 /// One argument slot's value.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Arg {
+pub(crate) enum Arg {
     Number(f32),
     Percent(f32),
     /// An angle in degrees (hue only).
@@ -49,21 +48,21 @@ fn split_function(value: &str) -> Option<(bool, &str)> {
 }
 
 /// Whether a lowercase `rgb()`/`hsl()` this parser refuses may still be a
-/// valid colour it does not read yet: relative colour (`rgb(from red r g
-/// b)`) or a nested function it does not evaluate (`mod()`, `sin()`, ...).
-/// Such a value must not drop a shorthand; a plain grammar error must.
+/// valid colour it does not read yet: a nested function it does not evaluate
+/// (`mod()`, `sin()`, ...) or a relative colour from one. Such a value must
+/// not drop a shorthand; a plain grammar error must.
 pub fn is_unreadable_color_function(value: &str) -> bool {
     let Some((_, inner)) = split_function(value) else {
         return false;
     };
-    if parse_color_function(value).is_some() {
+    if parse_color_function(value).is_some() || crate::color_space::parse_wide(value).is_some() {
         return false;
     }
     let inner = strip_comments(inner);
     inner.trim_start().starts_with("from") || inner.contains('(')
 }
 
-fn strip_comments(s: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn strip_comments(s: &str) -> std::borrow::Cow<'_, str> {
     if !s.contains("/*") {
         return s.into();
     }
@@ -295,9 +294,33 @@ fn tokenize(inner: &str) -> Option<Vec<Tok<'_>>> {
     Some(out)
 }
 
+/// The three channels and the alpha of a modern function (`l a b / alpha`),
+/// where `names` stand for numbers (a relative colour's `l`, `alpha`).
+pub(crate) fn modern_args(inner: &str, names: &[(&str, f32)]) -> Option<([Arg; 3], Option<Arg>)> {
+    let tokens = tokenize(inner)?;
+    let (channels, alpha) = match tokens.as_slice() {
+        [Tok::Arg(a), Tok::Arg(b), Tok::Arg(c)] => ([a, b, c], None),
+        [Tok::Arg(a), Tok::Arg(b), Tok::Arg(c), Tok::Slash, Tok::Arg(alpha)] => ([a, b, c], Some(*alpha)),
+        _ => return None,
+    };
+    let [a, b, c] = channels.map(|s| parse_arg_with(s, names));
+    let alpha = match alpha {
+        Some(alpha) => Some(parse_arg_with(alpha, names)?),
+        None => None,
+    };
+    Some(([a?, b?, c?], alpha))
+}
+
 fn parse_arg(s: &str) -> Option<Arg> {
+    parse_arg_with(s, &[])
+}
+
+fn parse_arg_with(s: &str, names: &[(&str, f32)]) -> Option<Arg> {
     if s == "none" {
         return Some(Arg::None);
+    }
+    if let Some((_, v)) = names.iter().find(|(name, _)| *name == s) {
+        return Some(Arg::Number(*v));
     }
     if s.contains('(') {
         // calc(), min(), clamp(), ...: nested at most as deep as math functions anywhere (Chrome
@@ -305,7 +328,7 @@ fn parse_arg(s: &str) -> Option<Arg> {
         if crate::nesting_depth(s) > crate::MATH_MAX_NESTING {
             return None;
         }
-        return calc::eval(s);
+        return calc::eval(s, names);
     }
     dimension(s)
 }
@@ -371,6 +394,24 @@ fn number(s: &str) -> Option<f32> {
     Some(n.clamp(-(f32::MAX as f64), f32::MAX as f64) as f32)
 }
 
+/// A `<number>`, plain or as a math function of numbers (`calc(1.25 / .875)`,
+/// `max(1.2, 1.5)`). `None` for anything with a unit or a percentage.
+pub fn parse_number_value(value: &str) -> Option<f32> {
+    let value = value.trim().to_ascii_lowercase();
+    if let Some(n) = number(&value) {
+        return Some(n);
+    }
+    if !value.ends_with(')') || crate::nesting_depth(&value) > crate::MATH_MAX_NESTING {
+        return None;
+    }
+    match calc::eval(&value, &[])? {
+        // NaN is 0 at the top level of a calculation (css-values-4 §10.9.1).
+        Arg::Number(n) if n.is_nan() => Some(0.0),
+        Arg::Number(n) => Some(n.clamp(-f32::MAX, f32::MAX)),
+        _ => None,
+    }
+}
+
 /// `calc()` and the math functions Chromium takes in a colour channel:
 /// `+ - * /`, parentheses, `calc() min() max() clamp() abs() sign()
 /// round(x[, step])` and `pi e infinity nan`. Sums need one kind; products
@@ -379,8 +420,8 @@ fn number(s: &str) -> Option<f32> {
 mod calc {
     use super::{dimension, Arg};
 
-    pub(super) fn eval(expr: &str) -> Option<Arg> {
-        let toks = lex(expr)?;
+    pub(super) fn eval(expr: &str, names: &[(&str, f32)]) -> Option<Arg> {
+        let toks = lex(expr, names)?;
         let mut pos = 0;
         let v = sum(&toks, &mut pos)?;
         (pos == toks.len()).then_some(v)
@@ -407,7 +448,7 @@ mod calc {
         Close,
     }
 
-    fn lex(s: &str) -> Option<Vec<T>> {
+    fn lex(s: &str, names: &[(&str, f32)]) -> Option<Vec<T>> {
         let b = s.as_bytes();
         let mut out = Vec::new();
         let mut i = 0;
@@ -458,7 +499,7 @@ mod calc {
                         "infinity" => f32::INFINITY,
                         "-infinity" => f32::NEG_INFINITY,
                         "nan" => f32::NAN,
-                        _ => return None,
+                        _ => names.iter().find(|(name, _)| *name == word)?.1,
                     })));
                 }
             } else if c.is_ascii_digit()

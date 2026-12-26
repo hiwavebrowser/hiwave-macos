@@ -6,13 +6,15 @@
 //! [`CookieJar::restore`], [`CookieJar::set_observer`]); session cookies
 //! are gone with the process. A `Domain` attribute naming a public suffix
 //! (`co.uk`, `github.io`) is refused, so one site cannot set cookies for its
-//! siblings. Not here (stated, not half-built): `SameSite` enforcement and
-//! cookie prefixes.
+//! siblings. A `__Host-`, `__Secure-` or `__Http-` name is kept only as those promise
+//! ([`keeps_prefix`]). `SameSite` is held on every read and write ([`SiteAccess`]).
 
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use url::Url;
+
+use crate::same_site::SiteAccess;
 
 /// Most cookies the jar keeps; past it the least recently set go first.
 const MAX_COOKIES: usize = 3000;
@@ -20,6 +22,18 @@ const MAX_COOKIES: usize = 3000;
 const MAX_COOKIE_BYTES: usize = 4096;
 /// The longest `Max-Age` kept, in seconds (100 years): a larger one is this long.
 const MAX_AGE_SECS: u64 = 3_153_600_000;
+
+/// How long a cookie set without `SameSite` goes with another site's top-level
+/// POST (Chrome 148: sign-in pages that answer with a form POST).
+const UNSET_POST_GRACE: Duration = Duration::from_secs(120);
+
+/// A cookie's `SameSite` attribute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SameSite {
+    Strict,
+    Lax,
+    None,
+}
 
 #[derive(Debug, Clone)]
 struct Cookie {
@@ -32,8 +46,12 @@ struct Cookie {
     expires: Option<SystemTime>,
     secure: bool,
     http_only: bool,
+    /// `None` when not given, or not one of the three values.
+    same_site: Option<SameSite>,
     /// Set order, for the Cookie header's tie-break and eviction.
     created: u64,
+    /// When it was set, for [`UNSET_POST_GRACE`]; `None` when restored.
+    set_at: Option<SystemTime>,
 }
 
 /// Who is writing a cookie.
@@ -58,6 +76,8 @@ pub struct PersistentCookie {
     pub expires: SystemTime,
     pub secure: bool,
     pub http_only: bool,
+    /// `None` when not given; never the same thing as [`SameSite::None`].
+    pub same_site: Option<SameSite>,
     /// Set order: the `Cookie` header's tie-break and eviction.
     pub created: u64,
 }
@@ -98,9 +118,9 @@ impl std::fmt::Debug for Observer {
 struct Meanwhile {
     /// Every cookie was forgotten: no saved one comes back.
     cleared: bool,
-    /// The cookies set or deleted, and whether one of the writes was a server's and one was over a
-    /// secure connection: what [`CookieJar::set`] asks before it replaces an existing cookie.
-    touched: std::collections::HashMap<CookieKey, (bool, bool)>,
+    /// The cookies set or deleted, and for each kind of write there was, whether it was a server's and
+    /// whether it was over a secure connection: what [`CookieJar::set`] asks before it replaces an existing cookie.
+    touched: std::collections::HashMap<CookieKey, std::collections::HashSet<(bool, bool)>>,
 }
 
 #[derive(Debug, Default)]
@@ -120,8 +140,9 @@ impl CookieJar {
 
     /// PROFILE-PERSISTENCE: put back the persistent cookies kept from an
     /// earlier run, before any page uses the jar. Expired ones are skipped.
-    /// Not reported to the observer. Returns the keys of the ones the
-    /// 3,000 cap left out (the oldest), for the owner to drop too.
+    /// Not reported to the observer. Returns the keys of the ones left out,
+    /// for the owner to drop too: past the 3,000 cap (the oldest), or with a
+    /// name whose promise they do not keep.
     pub fn restore(&self, cookies: Vec<PersistentCookie>) -> Vec<CookieKey> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         Self::put_back(&mut guard, cookies)
@@ -129,7 +150,12 @@ impl CookieJar {
 
     fn put_back((jar, counter): &mut (Vec<Cookie>, u64), cookies: Vec<PersistentCookie>) -> Vec<CookieKey> {
         let now = SystemTime::now();
+        let mut dropped = Vec::new();
         for kept in cookies.into_iter().filter(|c| c.expires > now) {
+            if !keeps_prefix(&kept.name, &kept.value, kept.secure, kept.http_only, kept.host_only && kept.path == "/") {
+                dropped.push(CookieKey { name: kept.name, domain: kept.domain, path: kept.path });
+                continue;
+            }
             jar.retain(|c| !(c.name == kept.name && c.domain == kept.domain && c.path == kept.path));
             *counter = (*counter).max(kept.created);
             jar.push(Cookie {
@@ -141,15 +167,18 @@ impl CookieJar {
                 expires: Some(kept.expires),
                 secure: kept.secure,
                 http_only: kept.http_only,
+                same_site: kept.same_site,
                 created: kept.created,
+                set_at: None,
             });
         }
         if jar.len() <= MAX_COOKIES {
-            return Vec::new();
+            return dropped;
         }
         jar.sort_by_key(|c| c.created);
         let excess = jar.len() - MAX_COOKIES;
-        jar.drain(..excess).filter(|c| c.persistent()).map(|c| c.key()).collect()
+        dropped.extend(jar.drain(..excess).filter(|c| c.persistent()).map(|c| c.key()));
+        dropped
     }
 
     /// COOKIE-LOCK: the saved cookies exist but cannot be read yet (another HiWave is closing).
@@ -168,7 +197,10 @@ impl CookieJar {
         let meanwhile = self.meanwhile.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
         let ours = |c: &PersistentCookie, key: &CookieKey| {
             meanwhile.cleared
-                || meanwhile.touched.get(key).is_some_and(|(server, secure)| (!c.http_only || *server) && (!c.secure || *secure))
+                || meanwhile
+                    .touched
+                    .get(key)
+                    .is_some_and(|writes| writes.iter().any(|(server, secure)| (!c.http_only || *server) && (!c.secure || *secure)))
         };
         let (jar, counter) = &mut *guard;
         // The jar stays locked until the observer is in place, so no change is missed.
@@ -185,6 +217,12 @@ impl CookieJar {
         for (key, _) in &kept {
             jar.retain(|c| c.key() != *key);
         }
+        // Nor does one plain http set meanwhile stand in for a saved `Secure` one.
+        let now = SystemTime::now();
+        jar.retain(|c| {
+            let over_http = meanwhile.touched.get(&c.key()).is_some_and(|writes| writes.iter().all(|(_, secure)| !secure));
+            !(over_http && kept.iter().any(|(key, saved)| saved.secure && saved.expires > now && stands_in(&c.key(), key)))
+        });
         changes.extend(jar.iter().filter_map(|c| c.kept()).map(CookieChange::Upsert));
         let evicted = Self::put_back(&mut guard, kept.into_iter().map(|(_, c)| c).collect());
         changes.extend(evicted.into_iter().map(CookieChange::Remove));
@@ -202,30 +240,35 @@ impl CookieJar {
     }
 
     /// Store one `Set-Cookie` value (or a `document.cookie` assignment)
-    /// received for `url`. One that is malformed or not allowed for `url`
-    /// changes nothing.
-    pub fn set(&self, url: &Url, header: &str, source: CookieSource) {
-        let Some(cookie) = parse(url, header, source) else { return };
+    /// received for `url` by who `access` says. One that is malformed or not
+    /// allowed there changes nothing.
+    pub fn set(&self, url: &Url, header: &str, source: CookieSource, access: SiteAccess) {
         let now = SystemTime::now();
+        let Some(cookie) = parse(url, header, source).filter(|c| c.may_be_set(access)) else { return };
+        let mut set_at = Some(now);
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let (cookies, counter) = &mut *guard;
         let same = |c: &Cookie| c.name == cookie.name && c.domain == cookie.domain && c.path == cookie.path;
+        // Plain http sets no cookie that could stand in for a Secure one (RFC 6265bis §5.7 step 16).
+        if !is_secure(url)
+            && cookies.iter().any(|c| c.secure && c.expires.is_none_or(|e| e > now) && stands_in(&cookie.key(), &c.key()))
+        {
+            return;
+        }
         let mut created = None;
-        if let Some(old) = cookies.iter().find(|c| same(c)) {
+        if let Some(old) = cookies.iter().find(|c| same(c) && c.expires.is_none_or(|e| e > now)) {
             // A replacement keeps the old one's place (§5.3 step 11).
             created = Some(old.created);
-            if old.http_only && source == CookieSource::Script {
-                return;
+            // Nor does the same value again make it new (Chrome 148).
+            if old.value == cookie.value {
+                set_at = old.set_at;
             }
-            // A cookie set over plain http does not replace a secure one.
-            if old.secure && url.scheme() != "https" {
+            if old.http_only && source == CookieSource::Script {
                 return;
             }
         }
         if let Some(meanwhile) = self.meanwhile.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            let (server, secure) = meanwhile.touched.entry(cookie.key()).or_default();
-            *server |= source == CookieSource::Http;
-            *secure |= is_secure(url);
+            meanwhile.touched.entry(cookie.key()).or_default().insert((source == CookieSource::Http, is_secure(url)));
         }
         // PROFILE-PERSISTENCE: what the owner must change on disk, told
         // under this lock so changes to one key arrive in order.
@@ -251,7 +294,7 @@ impl CookieJar {
             return;
         }
         *counter += 1;
-        let cookie = Cookie { created: created.unwrap_or(*counter), ..cookie };
+        let cookie = Cookie { created: created.unwrap_or(*counter), set_at, ..cookie };
         if observer.is_some() {
             if let Some(kept) = cookie.kept() {
                 changes.push(CookieChange::Upsert(kept));
@@ -294,8 +337,9 @@ impl CookieJar {
     }
 
     /// The `Cookie` header for a request to `url`, or `None` with nothing
-    /// to send. `for_script` leaves out `HttpOnly` ones (`document.cookie`).
-    pub fn header_for(&self, url: &Url, for_script: bool) -> Option<String> {
+    /// to send. `for_script` leaves out `HttpOnly` ones (`document.cookie`);
+    /// `access` is who asks.
+    pub fn header_for(&self, url: &Url, for_script: bool, access: SiteAccess) -> Option<String> {
         let host = url.host_str()?.to_ascii_lowercase();
         let secure = is_secure(url);
         let now = SystemTime::now();
@@ -308,6 +352,7 @@ impl CookieJar {
             .filter(|c| path_matches(url.path(), &c.path))
             .filter(|c| !c.secure || secure)
             .filter(|c| !(for_script && c.http_only))
+            .filter(|c| c.may_be_sent(access, now))
             .collect();
         if matching.is_empty() {
             return None;
@@ -324,6 +369,21 @@ impl CookieJar {
     }
 }
 
+impl SameSite {
+    /// The attribute's value, in any case.
+    pub fn parse(value: &str) -> Option<Self> {
+        [Self::Strict, Self::Lax, Self::None].into_iter().find(|s| s.as_str().eq_ignore_ascii_case(value))
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Strict => "strict",
+            Self::Lax => "lax",
+            Self::None => "none",
+        }
+    }
+}
+
 fn notify(observer: Option<&CookieObserver>, changes: Vec<CookieChange>) {
     if let Some(observer) = observer {
         changes.into_iter().for_each(observer);
@@ -335,6 +395,30 @@ impl Cookie {
     /// cookie (neither) ends with the process and never reaches disk.
     fn persistent(&self) -> bool {
         self.expires.is_some()
+    }
+
+    /// `SameSite` for a request with `access`. One without the attribute is
+    /// `Lax`, but for its first two minutes goes with a top-level POST too.
+    fn may_be_sent(&self, access: SiteAccess, now: SystemTime) -> bool {
+        match (access, self.same_site) {
+            (SiteAccess::SameSite, _) => true,
+            // `None` without Secure is refused when set; one restored so is not `None`.
+            (_, Some(SameSite::None)) if self.secure => true,
+            (SiteAccess::Navigation, same_site) => same_site != Some(SameSite::Strict),
+            (SiteAccess::UnsafeNavigation, None) => {
+                self.set_at.and_then(|at| now.duration_since(at).ok()).is_some_and(|age| age <= UNSET_POST_GRACE)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a response to (or a script with) `access` may set it: a
+    /// top-level load any, another site's request only `None`.
+    fn may_be_set(&self, access: SiteAccess) -> bool {
+        match self.same_site {
+            Some(SameSite::None) => self.secure,
+            _ => access != SiteAccess::CrossSite,
+        }
     }
 
     fn key(&self) -> CookieKey {
@@ -352,6 +436,7 @@ impl Cookie {
             expires: self.expires?,
             secure: self.secure,
             http_only: self.http_only,
+            same_site: self.same_site,
             created: self.created,
         })
     }
@@ -375,6 +460,29 @@ fn domain_matches(host: &str, domain: &str) -> bool {
         || (host.ends_with(domain)
             && host.as_bytes()[host.len() - domain.len() - 1] == b'.'
             && host.parse::<std::net::IpAddr>().is_err())
+}
+
+/// Whether a cookie with key `new` could be sent in place of, or before, the one with key `old` (RFC 6265bis §5.7
+/// step 16): one name, either domain in the other, and a path at or under the old one's.
+fn stands_in(new: &CookieKey, old: &CookieKey) -> bool {
+    new.name == old.name
+        && (domain_matches(&old.domain, &new.domain) || domain_matches(&new.domain, &old.domain))
+        && path_matches(&new.path, &old.path)
+}
+
+/// Whether a cookie keeps what its name promises (RFC 6265bis §4.1.3, in any
+/// case): `__Secure-` is Secure; `__Host-` is Secure and `of_host` (no
+/// `Domain`, and `Path=/`); `__Http-` is Secure and HttpOnly, and
+/// `__Host-Http-` all of these. A cookie without a name may not look like one.
+fn keeps_prefix(name: &str, value: &str, secure: bool, http_only: bool, of_host: bool) -> bool {
+    let lower = if name.is_empty() { value } else { name }.to_ascii_lowercase();
+    let is = |prefix: &str| lower.starts_with(prefix);
+    let (host_http, host) = (is("__host-http-"), is("__host-"));
+    let http = host_http || is("__http-");
+    if name.is_empty() {
+        return !(host || http || is("__secure-"));
+    }
+    (secure || !(host || http || is("__secure-"))) && (of_host || !host) && (http_only || !http)
 }
 
 /// RFC 6265 §5.1.4.
@@ -402,7 +510,8 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
         Some((n, v)) => (n.trim(), v.trim()),
         None => ("", pair.trim()),
     };
-    if (name.is_empty() && value.is_empty()) || name.len() + value.len() > MAX_COOKIE_BYTES {
+    // Without a name, a `=` in the value would read back as a name (Chrome 148 refuses it).
+    if (name.is_empty() && (value.is_empty() || value.contains('='))) || name.len() + value.len() > MAX_COOKIE_BYTES {
         return None;
     }
     if name.chars().chain(value.chars()).any(|c| c.is_control()) {
@@ -417,9 +526,12 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
         expires: None,
         secure: false,
         http_only: false,
+        same_site: None,
         created: 0,
+        set_at: None,
     };
     let mut max_age = None;
+    let (mut domain, mut root_given) = (None, false);
     for attr in parts {
         let (key, val) = match attr.split_once('=') {
             Some((k, v)) => (k.trim(), v.trim()),
@@ -436,25 +548,15 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
                     max_age = Some(secs);
                 }
             }
-            "domain" if !val.is_empty() => {
-                let domain = val.trim_start_matches('.').to_ascii_lowercase();
-                if domain.is_empty() || !domain_matches(&host, &domain) {
-                    return None;
-                }
-                // A public suffix is no cookie's domain: refused, unless it
-                // is the host itself, which keeps it host-only (§5.3 step 5).
-                if is_public_suffix(&domain) {
-                    if domain != host {
-                        return None;
-                    }
-                    continue;
-                }
-                cookie.domain = domain;
-                cookie.host_only = false;
+            // The last one counts; an empty one is none.
+            "domain" => domain = (!val.is_empty()).then_some(val),
+            "path" if val.starts_with('/') => {
+                cookie.path = val.into();
+                root_given = val == "/";
             }
-            "path" if val.starts_with('/') => cookie.path = val.into(),
             "secure" => cookie.secure = true,
             "httponly" => cookie.http_only = true,
+            "samesite" => cookie.same_site = SameSite::parse(val),
             _ => {}
         }
     }
@@ -465,10 +567,27 @@ fn parse(url: &Url, header: &str, source: CookieSource) -> Option<Cookie> {
             s => SystemTime::now() + Duration::from_secs((s as u64).min(MAX_AGE_SECS)),
         });
     }
+    if let Some(val) = domain {
+        let domain = val.strip_prefix('.').unwrap_or(val).to_ascii_lowercase();
+        if domain.is_empty() || !domain_matches(&host, &domain) {
+            return None;
+        }
+        // A public suffix is no cookie's domain: refused, unless it is the
+        // host itself, which keeps it host-only (§5.3 step 5).
+        if !is_public_suffix(&domain) {
+            cookie.domain = domain;
+            cookie.host_only = false;
+        } else if domain != host {
+            return None;
+        }
+    }
     if cookie.http_only && source == CookieSource::Script {
         return None;
     }
     if cookie.secure && !is_secure(url) {
+        return None;
+    }
+    if !keeps_prefix(&cookie.name, &cookie.value, cookie.secure, cookie.http_only, domain.is_none() && root_given) {
         return None;
     }
     Some(cookie)
@@ -485,70 +604,70 @@ mod tests {
     #[test]
     fn a_cookie_goes_back_to_its_host_and_path() {
         let jar = CookieJar::new();
-        jar.set(&url("https://a.example.com/shop/cart"), "sid=1", CookieSource::Http);
-        jar.set(&url("https://a.example.com/"), "lang=en; Path=/", CookieSource::Http);
-        assert_eq!(jar.header_for(&url("https://a.example.com/shop/x"), false).as_deref(), Some("sid=1; lang=en"));
-        assert_eq!(jar.header_for(&url("https://a.example.com/other"), false).as_deref(), Some("lang=en"));
-        assert_eq!(jar.header_for(&url("https://b.example.com/shop/x"), false), None, "host-only");
-        assert_eq!(jar.header_for(&url("https://a.example.com/shopping"), false).as_deref(), Some("lang=en"));
+        jar.set(&url("https://a.example.com/shop/cart"), "sid=1", CookieSource::Http, SiteAccess::SameSite);
+        jar.set(&url("https://a.example.com/"), "lang=en; Path=/", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(jar.header_for(&url("https://a.example.com/shop/x"), false, SiteAccess::SameSite).as_deref(), Some("sid=1; lang=en"));
+        assert_eq!(jar.header_for(&url("https://a.example.com/other"), false, SiteAccess::SameSite).as_deref(), Some("lang=en"));
+        assert_eq!(jar.header_for(&url("https://b.example.com/shop/x"), false, SiteAccess::SameSite), None, "host-only");
+        assert_eq!(jar.header_for(&url("https://a.example.com/shopping"), false, SiteAccess::SameSite).as_deref(), Some("lang=en"));
     }
 
     #[test]
     fn a_domain_cookie_reaches_subdomains_and_a_foreign_domain_is_refused() {
         let jar = CookieJar::new();
-        jar.set(&url("https://www.example.com/"), "a=1; Domain=.example.com", CookieSource::Http);
-        jar.set(&url("https://www.example.com/"), "b=2; Domain=other.com", CookieSource::Http);
-        jar.set(&url("https://www.example.com/"), "c=3; Domain=com", CookieSource::Http);
-        assert_eq!(jar.header_for(&url("https://api.example.com/"), false).as_deref(), Some("a=1"));
-        assert_eq!(jar.header_for(&url("https://other.com/"), false), None);
+        jar.set(&url("https://www.example.com/"), "a=1; Domain=.example.com", CookieSource::Http, SiteAccess::SameSite);
+        jar.set(&url("https://www.example.com/"), "b=2; Domain=other.com", CookieSource::Http, SiteAccess::SameSite);
+        jar.set(&url("https://www.example.com/"), "c=3; Domain=com", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(jar.header_for(&url("https://api.example.com/"), false, SiteAccess::SameSite).as_deref(), Some("a=1"));
+        assert_eq!(jar.header_for(&url("https://other.com/"), false, SiteAccess::SameSite), None);
     }
 
     #[test]
     fn a_public_suffix_is_no_cookies_domain() {
         let jar = CookieJar::new();
-        jar.set(&url("https://a.co.uk/"), "sid=x; Domain=co.uk", CookieSource::Http);
-        jar.set(&url("https://x.github.io/"), "sid=y; Domain=.github.io", CookieSource::Script);
+        jar.set(&url("https://a.co.uk/"), "sid=x; Domain=co.uk", CookieSource::Http, SiteAccess::SameSite);
+        jar.set(&url("https://x.github.io/"), "sid=y; Domain=.github.io", CookieSource::Script, SiteAccess::SameSite);
         for site in ["https://bank.co.uk/", "https://a.co.uk/", "https://y.github.io/", "https://x.github.io/"] {
-            assert_eq!(jar.header_for(&url(site), false), None, "{site}");
+            assert_eq!(jar.header_for(&url(site), false, SiteAccess::SameSite), None, "{site}");
         }
         // The suffix's own host keeps it, host-only.
-        jar.set(&url("https://github.io/"), "own=1; Domain=github.io", CookieSource::Http);
-        assert_eq!(jar.header_for(&url("https://github.io/"), false).as_deref(), Some("own=1"));
-        assert_eq!(jar.header_for(&url("https://x.github.io/"), false), None);
+        jar.set(&url("https://github.io/"), "own=1; Domain=github.io", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(jar.header_for(&url("https://github.io/"), false, SiteAccess::SameSite).as_deref(), Some("own=1"));
+        assert_eq!(jar.header_for(&url("https://x.github.io/"), false, SiteAccess::SameSite), None);
         // A registrable domain under a suffix still works.
-        jar.set(&url("https://www.shop.co.uk/"), "ok=1; Domain=shop.co.uk", CookieSource::Http);
-        assert_eq!(jar.header_for(&url("https://api.shop.co.uk/"), false).as_deref(), Some("ok=1"));
+        jar.set(&url("https://www.shop.co.uk/"), "ok=1; Domain=shop.co.uk", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(jar.header_for(&url("https://api.shop.co.uk/"), false, SiteAccess::SameSite).as_deref(), Some("ok=1"));
     }
 
     #[test]
     fn expiry_replacement_secure_and_http_only() {
         let jar = CookieJar::new();
         let u = url("https://example.com/");
-        jar.set(&u, "a=1", CookieSource::Http);
-        jar.set(&u, "a=2", CookieSource::Http);
-        jar.set(&u, "gone=1; Max-Age=0", CookieSource::Http);
-        jar.set(&u, "old=1; Expires=Thu, 01 Jan 1970 00:00:01 GMT", CookieSource::Http);
-        jar.set(&u, "s=1; Secure", CookieSource::Http);
-        jar.set(&u, "h=1; HttpOnly", CookieSource::Http);
-        assert_eq!(jar.header_for(&u, false).as_deref(), Some("a=2; s=1; h=1"));
-        assert_eq!(jar.header_for(&url("http://example.com/"), false).as_deref(), Some("a=2; h=1"));
+        jar.set(&u, "a=1", CookieSource::Http, SiteAccess::SameSite);
+        jar.set(&u, "a=2", CookieSource::Http, SiteAccess::SameSite);
+        jar.set(&u, "gone=1; Max-Age=0", CookieSource::Http, SiteAccess::SameSite);
+        jar.set(&u, "old=1; Expires=Thu, 01 Jan 1970 00:00:01 GMT", CookieSource::Http, SiteAccess::SameSite);
+        jar.set(&u, "s=1; Secure", CookieSource::Http, SiteAccess::SameSite);
+        jar.set(&u, "h=1; HttpOnly", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite).as_deref(), Some("a=2; s=1; h=1"));
+        assert_eq!(jar.header_for(&url("http://example.com/"), false, SiteAccess::SameSite).as_deref(), Some("a=2; h=1"));
         // Script sees and writes around HttpOnly, never over it.
-        jar.set(&u, "h=evil", CookieSource::Script);
-        jar.set(&u, "x=1; HttpOnly", CookieSource::Script);
-        assert_eq!(jar.header_for(&u, true).as_deref(), Some("a=2; s=1"));
-        assert_eq!(jar.header_for(&u, false).as_deref(), Some("a=2; s=1; h=1"));
+        jar.set(&u, "h=evil", CookieSource::Script, SiteAccess::SameSite);
+        jar.set(&u, "x=1; HttpOnly", CookieSource::Script, SiteAccess::SameSite);
+        assert_eq!(jar.header_for(&u, true, SiteAccess::SameSite).as_deref(), Some("a=2; s=1"));
+        assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite).as_deref(), Some("a=2; s=1; h=1"));
         // Deleting by expiry.
-        jar.set(&u, "a=; Max-Age=-1", CookieSource::Script);
-        assert_eq!(jar.header_for(&u, true).as_deref(), Some("s=1"));
+        jar.set(&u, "a=; Max-Age=-1", CookieSource::Script, SiteAccess::SameSite);
+        assert_eq!(jar.header_for(&u, true, SiteAccess::SameSite).as_deref(), Some("s=1"));
     }
 
     #[test]
     fn http_cannot_set_or_replace_a_secure_cookie_except_on_loopback() {
         let jar = CookieJar::new();
-        jar.set(&url("http://example.com/"), "s=1; Secure", CookieSource::Http);
-        assert_eq!(jar.header_for(&url("https://example.com/"), false), None);
-        jar.set(&url("http://127.0.0.1:8000/"), "s=1; Secure", CookieSource::Http);
-        assert_eq!(jar.header_for(&url("http://127.0.0.1:8000/"), false).as_deref(), Some("s=1"));
+        jar.set(&url("http://example.com/"), "s=1; Secure", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(jar.header_for(&url("https://example.com/"), false, SiteAccess::SameSite), None);
+        jar.set(&url("http://127.0.0.1:8000/"), "s=1; Secure", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(jar.header_for(&url("http://127.0.0.1:8000/"), false, SiteAccess::SameSite).as_deref(), Some("s=1"));
     }
 
     #[test]
@@ -556,29 +675,29 @@ mod tests {
         let jar = CookieJar::new();
         let u = url("https://example.com/shop/cart");
         // Path must start with `/` (§5.2.4); otherwise the default path stays.
-        jar.set(&u, "a=1; Path=shop", CookieSource::Http);
+        jar.set(&u, "a=1; Path=shop", CookieSource::Http, SiteAccess::SameSite);
         assert_eq!(
-            jar.header_for(&url("https://example.com/shop/x"), false).as_deref(),
+            jar.header_for(&url("https://example.com/shop/x"), false, SiteAccess::SameSite).as_deref(),
             Some("a=1")
         );
         assert_eq!(
-            jar.header_for(&url("https://example.com/other"), false),
+            jar.header_for(&url("https://example.com/other"), false, SiteAccess::SameSite),
             None,
             "default path is /shop, not Path=shop"
         );
         // Control characters inside name or value are refused (§5.2).
         // A leading/trailing newline is trimmed before the check; mid-string is not.
-        jar.set(&u, "ba\nd=1", CookieSource::Http);
-        jar.set(&u, "ok=has\u{1}x", CookieSource::Http);
+        jar.set(&u, "ba\nd=1", CookieSource::Http, SiteAccess::SameSite);
+        jar.set(&u, "ok=has\u{1}x", CookieSource::Http, SiteAccess::SameSite);
         assert_eq!(
-            jar.header_for(&url("https://example.com/shop/x"), false).as_deref(),
+            jar.header_for(&url("https://example.com/shop/x"), false, SiteAccess::SameSite).as_deref(),
             Some("a=1")
         );
         // Name+value over the 4096-byte floor is dropped.
         let huge = format!("n={}", "x".repeat(MAX_COOKIE_BYTES));
-        jar.set(&u, &huge, CookieSource::Http);
+        jar.set(&u, &huge, CookieSource::Http, SiteAccess::SameSite);
         assert_eq!(
-            jar.header_for(&url("https://example.com/shop/x"), false).as_deref(),
+            jar.header_for(&url("https://example.com/shop/x"), false, SiteAccess::SameSite).as_deref(),
             Some("a=1")
         );
     }
@@ -588,12 +707,12 @@ mod tests {
     fn clear_forgets_every_cookie() {
         let jar = CookieJar::new();
         let u = url("https://example.com/");
-        jar.set(&u, "a=1", CookieSource::Http);
-        jar.set(&u, "h=1; HttpOnly", CookieSource::Http);
+        jar.set(&u, "a=1", CookieSource::Http, SiteAccess::SameSite);
+        jar.set(&u, "h=1; HttpOnly", CookieSource::Http, SiteAccess::SameSite);
         jar.clear();
-        assert_eq!(jar.header_for(&u, false), None);
-        jar.set(&u, "b=2", CookieSource::Http);
-        assert_eq!(jar.header_for(&u, false).as_deref(), Some("b=2"), "the jar still takes new ones");
+        assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite), None);
+        jar.set(&u, "b=2", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite).as_deref(), Some("b=2"), "the jar still takes new ones");
     }
 
     /// MULTI-VIEW-TABS: every tab's engine shares one jar, so a panic on one
@@ -604,7 +723,7 @@ mod tests {
     fn a_poisoned_jar_keeps_working() {
         let jar = std::sync::Arc::new(CookieJar::new());
         let u = url("https://example.com/");
-        jar.set(&u, "before=1", CookieSource::Http);
+        jar.set(&u, "before=1", CookieSource::Http, SiteAccess::SameSite);
         let held = std::sync::Arc::clone(&jar);
         let _ = std::thread::spawn(move || {
             let _guard = held.inner.lock().unwrap();
@@ -612,8 +731,29 @@ mod tests {
         })
         .join();
         assert!(jar.inner.is_poisoned());
-        jar.set(&u, "after=2", CookieSource::Http);
-        assert_eq!(jar.header_for(&u, false).as_deref(), Some("before=1; after=2"));
+        jar.set(&u, "after=2", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite).as_deref(), Some("before=1; after=2"));
+    }
+
+    /// Chrome 148 (samesite_cases.json `grace`): a cookie without the attribute goes with another site's POST for
+    /// two minutes; the same value again does not start them over, another value does.
+    #[test]
+    fn a_cookie_without_the_attribute_is_new_for_two_minutes() {
+        let u = url("https://b.test/");
+        let aged = |secs: u64| {
+            let jar = CookieJar::new();
+            jar.set(&u, "a=1", CookieSource::Http, SiteAccess::SameSite);
+            jar.inner.lock().unwrap().0[0].set_at = Some(SystemTime::now() - Duration::from_secs(secs));
+            jar
+        };
+        let sent = |jar: &CookieJar| jar.header_for(&u, false, SiteAccess::UnsafeNavigation);
+        assert_eq!(sent(&aged(110)).as_deref(), Some("a=1"));
+        let jar = aged(130);
+        assert_eq!(sent(&jar), None);
+        jar.set(&u, "a=1", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(sent(&jar), None, "the same value again");
+        jar.set(&u, "a=2", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(sent(&jar).as_deref(), Some("a=2"), "another value");
     }
 
     /// The largest `Max-Age` a header can hold is a long life, not an overflow.
@@ -621,21 +761,21 @@ mod tests {
     fn a_huge_max_age_is_kept() {
         let jar = CookieJar::new();
         let u = url("https://example.com/");
-        jar.set(&u, "a=1; Max-Age=9223372036854775807", CookieSource::Http);
-        jar.set(&u, "b=2; Max-Age=9223372036854775807", CookieSource::Script);
-        assert_eq!(jar.header_for(&u, false).as_deref(), Some("a=1; b=2"));
-        jar.set(&u, "a=; Max-Age=-9223372036854775808", CookieSource::Http);
-        assert_eq!(jar.header_for(&u, false).as_deref(), Some("b=2"));
+        jar.set(&u, "a=1; Max-Age=9223372036854775807", CookieSource::Http, SiteAccess::SameSite);
+        jar.set(&u, "b=2; Max-Age=9223372036854775807", CookieSource::Script, SiteAccess::SameSite);
+        assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite).as_deref(), Some("a=1; b=2"));
+        jar.set(&u, "a=; Max-Age=-9223372036854775808", CookieSource::Http, SiteAccess::SameSite);
+        assert_eq!(jar.header_for(&u, false, SiteAccess::SameSite).as_deref(), Some("b=2"));
     }
 
     /// `Domain=.` names no domain, also for a host written with its trailing dot.
     #[test]
     fn a_domain_of_a_dot_is_refused() {
         let jar = CookieJar::new();
-        for domain in [".", ".."] {
-            jar.set(&url("https://a.example.com./"), &format!("a=1; Domain={domain}"), CookieSource::Http);
+        for attributes in ["Domain=.", "Domain=..", "Domain=a.example.com.; Domain=.", "Domain=.; Secure; Path=/"] {
+            jar.set(&url("https://a.example.com./"), &format!("a=1; {attributes}"), CookieSource::Http, SiteAccess::SameSite);
         }
-        assert_eq!(jar.header_for(&url("https://other.test./"), false), None);
-        assert_eq!(jar.header_for(&url("https://a.example.com./"), false), None);
+        assert_eq!(jar.header_for(&url("https://other.test./"), false, SiteAccess::SameSite), None);
+        assert_eq!(jar.header_for(&url("https://a.example.com./"), false, SiteAccess::SameSite), None);
     }
 }

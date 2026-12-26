@@ -23,6 +23,25 @@ use indexmap::IndexSet;
 
 use tap::TapOptional;
 
+// HIWAVE PATCH (intl-default-locale)
+static HOST_DEFAULT: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+// HIWAVE PATCH (intl-default-locale): the tag the embedder set, else `en-US` (never the OS locale: that is what a Chrome-like
+// embedder maps itself, and a raw `fr-CA` or `en-AU` would show through the engine's Intl).
+fn host_default_tag() -> Option<String> {
+    let set = HOST_DEFAULT.read().unwrap_or_else(|e| e.into_inner()).clone();
+    Some(set.unwrap_or_else(|| "en-US".to_string()))
+}
+
+// HIWAVE PATCH (intl-default-locale): `false` and no change when `tag` is not a well-formed locale identifier.
+pub(crate) fn set_host_default(tag: &str) -> bool {
+    if tag.parse::<Locale>().is_err() {
+        return false;
+    }
+    *HOST_DEFAULT.write().unwrap_or_else(|e| e.into_inner()) = Some(tag.to_string());
+    true
+}
+
 /// Abstract operation `DefaultLocale ( )`
 ///
 /// Returns a String value representing the structurally valid and canonicalized
@@ -32,8 +51,9 @@ use tap::TapOptional;
 ///  - [ECMAScript reference][spec]
 ///
 /// [spec]: https://tc39.es/ecma402/#sec-defaultlocale
+// HIWAVE PATCH (intl-default-locale): the embedder's locale, not the OS's raw one.
 pub(crate) fn default_locale(canonicalizer: &LocaleCanonicalizer) -> Locale {
-    sys_locale::get_locale()
+    host_default_tag()
         .and_then(|loc| loc.parse::<Locale>().ok())
         .tap_some_mut(|loc| {
             canonicalizer.canonicalize(loc);

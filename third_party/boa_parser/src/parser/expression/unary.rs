@@ -12,6 +12,7 @@ use crate::{
     lexer::{Error as LexError, TokenKind},
     parser::{
         AllowAwait, AllowYield, Cursor, OrAbrupt, ParseResult, TokenParser,
+        cursor::Level,
         expression::{
             FormalParameterListOrExpression, await_expr::AwaitExpression, update::UpdateExpression,
         },
@@ -21,6 +22,7 @@ use crate::{
 use boa_ast::{
     Expression, Keyword, Punctuator, Span, Spanned,
     expression::{
+        OptionalOperation, OptionalOperationKind,
         access::PropertyAccess,
         operator::{Unary, unary::UnaryOp},
     },
@@ -62,7 +64,17 @@ where
     type Output = FormalParameterListOrExpression;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Self::Output> {
-        cursor.check_depth()?; // HIWAVE PATCH (native recursion)
+        // HIWAVE PATCH (native recursion, expression-depth)
+        let before = cursor.enter()?;
+        let parsed = self.parse_level(cursor, interner)?;
+        cursor.leave(before, Level::Unary)?;
+        Ok(parsed)
+    }
+}
+
+impl UnaryExpression {
+    /// HIWAVE PATCH (expression-depth): `parse` without its count.
+    fn parse_level<R: ReadChar>(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<FormalParameterListOrExpression> {
         let tok = cursor.peek(0, interner).or_abrupt()?;
         let token_start = tok.span().start();
         match tok.kind() {
@@ -79,6 +91,18 @@ where
                         return Err(Error::lex(LexError::Syntax(
                             "cannot delete variables in strict mode".into(),
                             token_start,
+                        )));
+                    }
+                    // HIWAVE PATCH (early-errors): also at the end of an optional chain.
+                    Expression::Optional(chain)
+                        if matches!(
+                            chain.chain().last().map(OptionalOperation::kind),
+                            Some(OptionalOperationKind::PrivatePropertyAccess { .. })
+                        ) =>
+                    {
+                        return Err(Error::lex(LexError::Syntax(
+                            "cannot delete private fields".into(),
+                            position,
                         )));
                     }
                     Expression::PropertyAccess(PropertyAccess::Private(_)) => {

@@ -26,6 +26,7 @@ set -u
 export GATE_STATE_DIR="${GATE_STATE_DIR:-$HOME/repos/gate-state}"
 export GATE_QUEUE_DIR="${GATE_QUEUE_DIR:-$GATE_STATE_DIR/queue}"
 export GATE_ARTIFACT_DIR="${GATE_ARTIFACT_DIR:-$GATE_STATE_DIR/artifacts}"
+export STRESS_SUITES="${STRESS_SUITES:-$GATE_STATE_DIR/stress-suites}"   # tools/stress: no default of its own
 Q="$GATE_QUEUE_DIR"; D="$Q/done"; L="$Q/runner.log"
 mkdir -p "$D" "$GATE_ARTIFACT_DIR" || exit 1
 log() { echo "[$(date '+%F %T')] $*" >> "$L"; }
@@ -61,13 +62,17 @@ next_job() {   # [priority [EXCLUDE]]: the oldest urgent .cmd only (never EXCLUD
   [ "${1:-}" = priority ] && return 1
   [ -n "$first" ] && echo "$first"
 }
+HERE="$(cd "$(dirname "$0")" && pwd)"
+refused() {   # path name: 0 when the job would start Chrome without the keychain switches (chrome_rule.py says so in its log); a check that fails itself refuses nothing
+  python3 "$HERE/chrome_rule.py" "$1" >> "$D/$2.log" 2>/dev/null
+  [ $? = 3 ]
+}
 run_job() {   # path: run it in the foreground, as the runner always has
   local next=$1 name rc
   name=$(basename "$next" .cmd)
   log "run $name"
   echo "[$(date '+%F %T')] START $name" > "$D/$name.log"
-  bash "$next" >> "$D/$name.log" 2>&1
-  rc=$?
+  if refused "$next" "$name"; then rc=3; else bash "$next" >> "$D/$name.log" 2>&1; rc=$?; fi
   echo "EXIT $rc $(date '+%F %T')" >> "$D/$name.log"
   mv "$next" "$D/$name.cmd"
   log "done $name rc=$rc"
@@ -111,5 +116,6 @@ while :; do
   legacy_queue_check
   next=$(next_job)
   if [ -z "$next" ]; then sleep 5; continue; fi
+  # the runner's own routine jobs start no Chrome by hand; the poller has looked at them too
   if urgent "$next"; then run_job "$next"; else run_routine "$next"; fi
 done

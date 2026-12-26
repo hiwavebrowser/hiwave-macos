@@ -48,11 +48,14 @@ fn record(nested_contexts: bool, page: &'static str, fragment: &str, stored: boo
     });
     let config = EngineConfig { nested_contexts, post_load_requests_live: true, ..EngineConfig::default() };
     let mut engine = Engine::new(config).expect("engine");
+    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
     if stored {
         let far = Url::parse(&format!("{STORED}/frame_canvas_shape.png")).unwrap();
-        engine.lctx.image_manager.insert_fetched(&far, Some("image/png"), PNG).expect("the PNG decodes");
+        // As a page of this site before this one leaves it.
+        let images = crate::page_images::PageImages::new(&engine.lctx.image_manager, Some("http://127.0.0.1".into()));
+        images.manager.insert_fetched(&far, Some("image/png"), PNG).expect("the PNG decodes");
+        *engine.views[&view].lay.images.borrow_mut() = Some(images);
     }
-    let view = engine.create_headless_view(Bounds { x: 0, y: 0, width: 800, height: 600 }).expect("view");
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let fragment = fragment.replace("{port}", &port.to_string());
     rt.block_on(engine.load_url(view, Url::parse(&format!("http://127.0.0.1:{port}/{page}{fragment}")).unwrap())).expect("load_url");

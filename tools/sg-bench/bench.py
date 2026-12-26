@@ -24,8 +24,41 @@ import shutil
 import statistics
 import subprocess
 import sys
+import time
 
 DEFAULT_MIN_FREE_GB = 60  # the smaller of the two seats' floors; a seat with a different floor passes its own
+AFTERMATH_MIN_FREE_GB = 150
+RETENTION_DAYS = 7
+GATE_STATE_SG_BENCH = os.path.expanduser("~/Repos/gate-state/sg-bench")
+
+
+def default_min_free_gb(host=None):
+    """Return 150 GB on Aftermath hosts, else DEFAULT_MIN_FREE_GB."""
+    name = (host if host is not None else os.environ.get("HIWAVE_SEAT") or platform.node()).lower()
+    return AFTERMATH_MIN_FREE_GB if "aftermath" in name else DEFAULT_MIN_FREE_GB
+
+
+def prune_old_results(directory, retention_days=RETENTION_DAYS, now=None, keep=None):
+    """Delete `sg-*.jsonl` files in `directory` older than `retention_days`, but not `keep`. Returns removed paths."""
+    if retention_days < 0 or not os.path.isdir(directory):
+        return []
+    cutoff = (time.time() if now is None else now) - retention_days * 86400
+    removed = []
+    for entry in os.scandir(directory):
+        if (
+            not entry.is_file(follow_symlinks=False)
+            or not entry.name.startswith("sg-")
+            or not entry.name.endswith(".jsonl")
+            or (keep and os.path.abspath(entry.path) == os.path.abspath(keep))
+        ):
+            continue
+        try:
+            if entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                os.unlink(entry.path)
+                removed.append(entry.path)
+        except OSError:
+            continue
+    return removed
 
 
 def free_gb(path):
@@ -105,7 +138,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", required=True, help="JSONL file to append to")
     ap.add_argument("--engine", action="append", default=[], metavar="NAME=COMMAND", help="repeatable; {file} is the workload path")
-    ap.add_argument("--min-free-gb", type=float, default=DEFAULT_MIN_FREE_GB)
+    ap.add_argument("--min-free-gb", type=float, default=default_min_free_gb())
+    ap.add_argument("--prune-days", type=int, default=None, help=f"delete sg-*.jsonl beside --out that are older; without it only in gate-state/sg-bench, after {RETENTION_DAYS} days")
     ap.add_argument("--timeout", type=int, default=1800, help="seconds per run")
     ap.add_argument("workloads", nargs="+")
     a = ap.parse_args(argv)
@@ -121,6 +155,11 @@ def main(argv=None):
     if refusal:
         print(refusal, file=sys.stderr)
         return 3
+    out_dir = os.path.dirname(os.path.abspath(a.out)) or "."
+    if a.prune_days is not None or os.path.abspath(out_dir) == os.path.abspath(GATE_STATE_SG_BENCH):
+        days = RETENTION_DAYS if a.prune_days is None else a.prune_days
+        for path in prune_old_results(out_dir, retention_days=days, keep=a.out):
+            print(f"removed {path}: older than {days} days", file=sys.stderr)
     sha = git_sha(os.path.dirname(os.path.abspath(__file__)))
     failed = 0
     with open(a.out, "a") as out:

@@ -124,7 +124,8 @@ pub(crate) fn button_border_box_width(
 /// in one is `size` advances of "0" wide, with nothing added. Matched as
 /// written, against the first family of `font-family`. The list is the one
 /// in Chromium's `HasValidAvgCharWidth` (core/layout/forms/
-/// layout_text_control.cc), read there, not copied.
+/// layout_text_control.cc): the same names in the same order.
+// Adapted from Blink `core/layout/forms/layout_text_control.cc`, LGPL-2.0-or-later; see THIRD_PARTY_NOTICES.md.
 const NO_AVERAGE_WIDTH: &[&str] = &[
     "American Typewriter", "Arial Hebrew", "Chalkboard", "Cochin", "Corsiva Hebrew", "Courier", "Euphemia UCAS",
     "Geneva", "Gill Sans", "Hei", "Helvetica", "Hoefler Text", "InaiMathi", "Kai", "Lucida Grande", "Marker Felt",
@@ -152,6 +153,8 @@ const NO_AVERAGE_WIDTH: &[&str] = &[
 /// 1.7 test) is Chromium's. Two details are fitted to the measurements, not
 /// read: the "x" advance taken up from a half, and the font size taken
 /// down to 1/64 px before measuring.
+// Adapted from Blink `core/layout/layout_box.cc` and `core/layout/forms/layout_text_control.cc`, LGPL-2.0-or-later; see THIRD_PARTY_NOTICES.md.
+// The widest character is from `platform/fonts/simple_font_data.cc`, BSD-3-Clause.
 pub(crate) fn text_input_content_width(style: &ComputedStyle, font_size: f32, size: u32) -> f32 {
     // The font size on the 1/64 px grid Chrome keeps lengths in, rounded
     // down: at 13.3333px (the UA's size for a field) Courier New's "x" is
@@ -167,14 +170,14 @@ pub(crate) fn text_input_content_width(style: &ComputedStyle, font_size: f32, si
         !family.is_empty() && !NO_AVERAGE_WIDTH.contains(&family) && x > 0.0 && !(zero > 0.0 && x > zero * 1.7);
     let size = if size == 0 { 20.0 } else { size as f32 };
     let width = if trusted {
-        let character = x.max(x.round());
-        let widest = measure("x").ascent.round();
+        let character = x.max(rustkit_css::device_scale::round(x));
+        let widest = rustkit_css::device_scale::round(measure("x").ascent);
         character * size + (widest - character).max(0.0)
     } else {
         zero * size
     };
     // Up to the next whole pixel; a sum a float's width over one stays.
-    (width - 0.001).ceil()
+    rustkit_css::device_scale::ceil(width - 0.001)
 }
 
 pub(crate) fn form_control_intrinsic_size(
@@ -224,6 +227,7 @@ pub(crate) fn form_control_intrinsic_size(
     let content_line = |font_size: f32| match style.line_height {
         rustkit_css::LineHeight::Number(n) => n * font_size,
         rustkit_css::LineHeight::Px(px) => px,
+        rustkit_css::LineHeight::Relative { em, px } => em * font_size + px,
         rustkit_css::LineHeight::Normal => normal_line_height(style, font_size),
     };
     // CB3b: a BUTTON's height is three independent parts (Chrome for Testing 148: line-height:1 only
@@ -443,7 +447,7 @@ pub(crate) fn form_control_intrinsic_size(
                         style.font_weight,
                         style.font_style,
                     );
-                    let content = m.ascent.round() + m.descent.round() + 2.0;
+                    let content = rustkit_css::device_scale::round(m.ascent) + rustkit_css::device_scale::round(m.descent) + 2.0;
                     // Each side on its own, as for a text input: one the
                     // author did not declare keeps the UA's 1px (Chrome for
                     // Testing 148: 23 with `border-top-width: 5px` alone).
@@ -456,7 +460,7 @@ pub(crate) fn form_control_intrinsic_size(
                         + side(style.border_declared[2], px(&style.border_bottom_width));
                     content + author_pad_v + border_v
                 };
-                (widest.ceil() + well + pb_h, height)
+                (rustkit_css::device_scale::ceil(widest) + well + pb_h, height)
             }
         }
     }
@@ -973,7 +977,7 @@ impl LayoutBox {
             | Length::Vmax(_) => Some(self.length_to_px(length, 0.0)),
             // These may hold a percentage. Against an indefinite base it
             // counts as zero, and a result that is not positive is `auto`.
-            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Calc(_) => {
+            Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) | Length::Calc(_) => {
                 let px = self.length_to_px(length, percent_base.unwrap_or(0.0));
                 (percent_base.is_some() || px > 0.0).then_some(px)
             }
@@ -997,6 +1001,41 @@ impl LayoutBox {
             return (0.0, 0.0);
         }
         self.control_edge_extent(control, cb_width)
+    }
+
+    /// A form control's border-box `width` within its own `min-width` and `max-width`.
+    pub(crate) fn control_width_in_limits(&self, width: f32, cb_width: f32) -> f32 {
+        let BoxType::FormControl(control) = &self.box_type else {
+            return width;
+        };
+        let (extra, _) = self.content_box_control_extra(control, cb_width);
+        let limit = |l: &Length| self.replaced_length(l, Some(cb_width)).map(|px| px + extra);
+        let width = limit(&self.style.max_width).map_or(width, |max| width.min(max));
+        limit(&self.style.min_width).map_or(width, |min| width.max(min))
+    }
+
+    /// Where `justify-self` and `align-self` put an absolute control between two insets, as a
+    /// share of the free space. `None`: the control fills the space (Chrome 148: `center` makes
+    /// it as small as its content). Other boxes do the same there and do not read it here yet.
+    pub(crate) fn control_alignment_in_insets(&self) -> (Option<f32>, Option<f32>) {
+        let control = matches!(self.box_type, BoxType::FormControl(_))
+            || self.identity.as_ref().is_some_and(|id| id.tag == "button");
+        if !control {
+            return (None, None);
+        }
+        let across = match self.style.justify_self {
+            rustkit_css::JustifySelf::Start => Some(0.0),
+            rustkit_css::JustifySelf::Center => Some(0.5),
+            rustkit_css::JustifySelf::End => Some(1.0),
+            _ => None,
+        };
+        let down = match self.style.align_self {
+            rustkit_css::AlignSelf::FlexStart => Some(0.0),
+            rustkit_css::AlignSelf::Center => Some(0.5),
+            rustkit_css::AlignSelf::FlexEnd => Some(1.0),
+            _ => None,
+        };
+        (across, down)
     }
 
     /// The horizontal and vertical extent of a text control's padding and

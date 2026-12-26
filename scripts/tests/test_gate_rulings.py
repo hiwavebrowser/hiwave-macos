@@ -12,6 +12,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+import unittest.mock as mock
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1] / "gate"
@@ -164,6 +165,17 @@ class Attribute(Base):
         own = runner.Ctx(self.ctx.batch, self.store, self.tmp / "store" / "runs" / "batch9b")
         (self.tmp / "store" / "rulings" / "batch9b.toml").write_text('fingerprint = "%s"\n' % self.ctx.batch.digest + RULING)
         self.assertEqual([r.key for r in own.rulings()], ["news/x/1280x800"])
+
+
+def setUpModule():
+    """No stage here waits for the machine to be quiet: beside busy lanes `wait_load` would sleep up to an hour a call."""
+    global quiet
+    quiet = mock.patch.object(runner, "load1", lambda: 0.0)
+    quiet.start()
+
+
+def tearDownModule():
+    quiet.stop()
 
 
 class Anim(Base):

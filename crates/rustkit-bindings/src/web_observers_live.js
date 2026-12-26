@@ -75,7 +75,7 @@
         if (!parts.length) parts = ['0px'];
         if (parts.length > 4) throw new SyntaxError("Failed to construct 'IntersectionObserver': Failed to parse rootMargin '" + text + "'.");
         var out = parts.map(function (p) {
-            var m = /^(-?\d*\.?\d+)(px|%)$/.exec(p);
+            var m = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|%)$/.exec(p);
             if (!m) {
                 if (p === '0') return { v: 0, pct: false };
                 throw new SyntaxError("Failed to construct 'IntersectionObserver': rootMargin must be specified in pixels or percent.");

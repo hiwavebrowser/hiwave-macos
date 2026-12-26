@@ -1309,23 +1309,43 @@ impl JsObject {
         constructor: &Self,
         context: &mut Context,
     ) -> JsResult<()> {
-        let constructor_function = constructor
-            .downcast_ref::<OrdinaryFunction>()
-            .js_expect("class constructor must be function object")?;
-
+        // HIWAVE PATCH (class-field-borrow): the constructor is borrowed only while one element is
+        // copied out of it, never while that element is given to the object. A field's initializer
+        // is the page's code and may change the class (`id = ++A.count`), and a parent constructor
+        // may have returned the class itself as the object, so what runs below must not find the
+        // constructor borrowed. Upstream held one borrow across both loops.
         // 1. Let methods be the value of constructor.[[PrivateMethods]].
         // 2. For each PrivateElement method of methods, do
-        for (name, method) in constructor_function.get_private_methods() {
-            // a. Perform ? PrivateMethodOrAccessorAdd(O, method).
-            self.private_method_or_accessor_add(name, method, context)?;
+        let mut index = 0;
+        loop {
+            let method = constructor
+                .downcast_ref::<OrdinaryFunction>()
+                .js_expect("class constructor must be function object")?
+                .get_private_methods()
+                .get(index)
+                .cloned();
+            let Some((name, method)) = method else { break };
+            // a. Perform ? PrivateMethodOrAccessorAdd(O, method).
+            self.private_method_or_accessor_add(&name, &method, context)?;
+            index += 1;
         }
 
         // 3. Let fields be the value of constructor.[[Fields]].
         // 4. For each element fieldRecord of fields, do
-        for field_record in constructor_function.get_fields() {
-            // a. Perform ? DefineField(O, fieldRecord).
-            self.define_field(field_record, context)?;
+        let mut index = 0;
+        loop {
+            let field_record = constructor
+                .downcast_ref::<OrdinaryFunction>()
+                .js_expect("class constructor must be function object")?
+                .get_fields()
+                .get(index)
+                .cloned();
+            let Some(field_record) = field_record else { break };
+            // a. Perform ? DefineField(O, fieldRecord).
+            self.define_field(&field_record, context)?;
+            index += 1;
         }
+        // END HIWAVE PATCH
 
         // 5. Return unused.
         Ok(())

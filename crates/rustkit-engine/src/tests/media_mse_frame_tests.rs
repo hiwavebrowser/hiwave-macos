@@ -16,7 +16,7 @@
 //! headless media_mse_frame_tests`).
 
 use super::*;
-use crate::media_fetch_tests::serve_media;
+use crate::media_fetch_tests::{needs_decoder, serve_media};
 
 const RECEIPT: &str =
     include_str!("../../../../docs/diagnostics/2026-12-07/media_mse_frame_cft148.json");
@@ -42,6 +42,7 @@ struct Page {
 
 impl Page {
     fn open() -> Page {
+        needs_decoder();
         let mut routes: Vec<(&'static str, &'static str, Vec<u8>)> = vec![(
             "/",
             "text/html",

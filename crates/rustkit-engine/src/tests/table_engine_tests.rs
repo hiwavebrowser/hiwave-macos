@@ -344,3 +344,54 @@ fn html_attribute_parsers() {
         "border=0 draws nothing"
     );
 }
+
+/// `depth` tables with the default styles, each in the one cell of the table around it, around a
+/// 30x10 block: the outermost table's border box and the column measurements its layout took.
+fn nested_tables(depth: usize) -> (f32, f32, u64) {
+    let html = format!(
+        "<!doctype html><html><body style='margin:0'>{}{}{}</body></html>",
+        "<table><tr><td>".repeat(depth),
+        "<div style='width:30px;height:10px'></div>",
+        "</td></tr></table>".repeat(depth)
+    );
+    let before = rustkit_layout::table::column_measures_for_test();
+    let root = build(&html);
+    let outer = tables(&root)[0].dimensions.border_box();
+    (outer.width, outer.height, rustkit_layout::table::column_measures_for_test() - before)
+}
+
+/// A page of tables nested in each other lays out in work that grows with the square of the
+/// depth, not doubling with each level (16 tables took 0.3 s in a release build, minutes in a
+/// debug build, and 24 did not end), and comes out at the size it has in Chrome for Testing 148.0.7778.216
+/// (`docs/diagnostics/2026-12-22/nested_tables_cft148.json`: each level adds its cell's 1px
+/// padding and the table's 2px spacing on every side).
+#[test]
+fn a_page_of_nested_tables_is_laid_out_in_work_that_grows_with_the_square_of_the_depth() {
+    // Its own thread with a page thread's stack: 60 tables are 240 boxes deep, more than a debug
+    // build's test thread holds.
+    let results = std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(|| {
+            let mut results = Vec::new();
+            for depth in [6usize, 16, 60] {
+                let measured = nested_tables(depth);
+                let d = depth as u64;
+                // Stop at the first depth that measures too much: the next would take far longer.
+                let stop = measured.2 > 2 * d * (d + 1) / 2;
+                results.push((depth, measured));
+                if stop {
+                    break;
+                }
+            }
+            results
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    for (depth, (width, height, measures)) in results {
+        let d = depth as u64;
+        assert!(measures <= 2 * d * (d + 1) / 2, "{depth} nested tables: {measures} column measurements");
+        let grown = 6.0 * depth as f32;
+        assert_eq!((width, height), (30.0 + grown, 10.0 + grown), "{depth} nested tables");
+    }
+}

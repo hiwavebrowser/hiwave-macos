@@ -22,6 +22,8 @@ use std::rc::Rc;
 ///   in `open 0 named`, or null for any other node.
 /// - "assigned": the slot's assigned nodes, as an id list.
 /// - "slot": the slot the node is assigned to, or null.
+/// - "assign": `slot.assign()` gives slot `id` the nodes `a` (an id list).
+/// - "slotchanges": the slots owed a `slotchange` since the last call, as an id list (`id` is the document).
 /// - "any": has any node of this document a shadow root?
 /// - "retarget": DOM §2.7 "retarget" of node `id` against the node whose id is `a` (-1 for none): the
 ///   node itself, or the host of the shadow root it is in, repeated while that root does not include
@@ -113,6 +115,17 @@ pub(super) fn install(
                 },
                 Some("assigned") => id_list(node.assigned_nodes()),
                 Some("slot") => node_id(node.assigned_slot()),
+                Some("assign") => {
+                    let given: Vec<Rc<rustkit_dom::Node>> = string_arg(args, 3)
+                        .unwrap_or("")
+                        .split_ascii_whitespace()
+                        .filter_map(|id| document.get_node(rustkit_dom::NodeId::new(id.parse().ok()?)))
+                        .collect();
+                    rustkit_dom::slot_changes::assign_nodes(&node, &given);
+                    d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                    JsValue::Null
+                }
+                Some("slotchanges") => id_list(document.take_slot_changes()),
                 Some("any") => JsValue::Boolean(document.has_shadow_roots()),
                 Some("retarget") => {
                     let against = host.node_at(args, 3);
@@ -292,7 +305,9 @@ const SHADOW_JS: &str = r#"
                 }
                 return out;
             },
-            nodes: function (op, node, a, b) { return nodes(call(op, node, a, b)); }
+            nodes: function (op, node, a, b) { return nodes(call(op, node, a, b)); },
+            // The node's id in this document, or -1.
+            id: function (node) { var s = I.slotOf(node); return s.gen === I.gen() ? s.id : -1; }
         },
         configurable: true
     });

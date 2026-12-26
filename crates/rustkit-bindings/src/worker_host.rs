@@ -383,6 +383,11 @@ fn worker_main(
     rt.begin_turn(&stamp, TURN_BUDGET);
     // The prelude's entry points, held by the host from here on and removed from the worker's global, so
     // the worker's own script cannot replace what each turn calls.
+    // The page's Intl, shim and engine as web_intl.js publishes them: a worker formats as the page does (R2 on #1986). A failed
+    // install leaves the engine's Intl and does not stop the worker.
+    if crate::web_intl_likely::install(&mut rt).is_ok() {
+        let _ = rt.install_with_host(include_str!("web_intl.js"));
+    }
     let entry = if rt.install_script(STRUCTURED_CLONE).is_ok() && rt.install_script(PRELUDE).is_ok() {
         Entry::take(&mut rt)
     } else {

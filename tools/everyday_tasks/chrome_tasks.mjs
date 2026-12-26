@@ -23,6 +23,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(join(here, '..', 'parity_oracle', 'package.json'));
 const { chromium } = require('playwright');
 const { oracleLaunchOptions } = await import(join(here, '..', 'parity_oracle', 'realsite_launch.mjs'));
+const { replayLaunch } = await import(join(here, '..', 'parity_oracle', 'stay_offline.mjs'));
 
 const [inPath, outPath] = process.argv.slice(2);
 const input = JSON.parse(readFileSync(inPath, 'utf8'));
@@ -119,7 +120,8 @@ async function step(page, a) {
   return r;
 }
 
-const browser = await chromium.launch(oracleLaunchOptions(width, height));
+const replay = input.replay_har ? replayLaunch(oracleLaunchOptions(width, height)) : null;
+const browser = await chromium.launch(replay ? replay.launch : oracleLaunchOptions(width, height));
 const out = { version: browser.version(), pass: null, steps: [], misses: 0 };
 const context = await browser.newContext({
   viewport: { width, height }, deviceScaleFactor: 1, colorScheme: 'light', locale: 'en-US',
@@ -150,4 +152,10 @@ try {
   await context.close().catch(() => {});
 }
 await browser.close();
+try {
+  replay?.finish();
+} catch (e) {
+  out.pass = null;
+  out.error = e.message;
+}
 writeFileSync(outPath, JSON.stringify(out, null, 1));

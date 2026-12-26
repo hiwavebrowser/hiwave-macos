@@ -1,0 +1,12 @@
+==== sg-case 7fd77621c2cffea7
+512n
+RangeError: Maximum BigInt size exceeded
+RangeError: Maximum BigInt size exceeded
+RangeError: Maximum BigInt size exceeded
+RangeError: Maximum BigInt size exceeded
+RangeError: Maximum BigInt size exceeded
+0n -1n 0n
+RangeError: Maximum BigInt size exceeded
+RangeError: Maximum BigInt size exceeded
+true true
+# ok

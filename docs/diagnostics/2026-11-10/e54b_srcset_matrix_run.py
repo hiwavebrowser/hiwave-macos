@@ -5,7 +5,7 @@ res = {}
 for dpr in (1, 2):
     for w in (500, 800):
         udd = os.path.abspath(f"udd_{dpr}_{w}")
-        out = subprocess.run([CH, "--headless=new", "--disable-gpu", "--no-sandbox", f"--user-data-dir={udd}",
+        out = subprocess.run([CH, "--headless=new", "--use-mock-keychain", "--password-store=basic", "--disable-gpu", "--no-sandbox", f"--user-data-dir={udd}",
                               f"--force-device-scale-factor={dpr}", f"--window-size={w},900",
                               "--virtual-time-budget=5000", "--dump-dom", url],
                              capture_output=True, text=True, timeout=120).stdout

@@ -1,4 +1,35 @@
-//! sg-vm: the interpreter, feedback vectors and inline caches.
+//! sg-vm: the interpreter (SG3, see docs/design/SG3-INTERPRETER.md).
 //!
-//! Empty until SG3.
+//! [`Vm`] runs verified bytecode against a [`Store`], the trait that stands between the interpreter and the heap and
+//! object model. [`model`] is a store in safe code that moves everything on demand; it serves until the real one is
+//! attached and stays as its test double. Native code, the built-in library included, works through a [`Scope`].
 #![forbid(unsafe_code)]
+
+mod attached;
+mod convert;
+mod elements;
+mod generator;
+mod host;
+mod interp;
+mod iterate;
+mod jobs;
+pub mod model;
+mod numeric;
+mod regexp;
+mod registers;
+mod runtime;
+mod scope;
+mod store;
+mod text_add;
+pub mod typed;
+mod word_value;
+
+pub use generator::Sent;
+pub use convert::{is_space, number_to_string, string_fits, string_to_number, to_int32, with_number_text, MAX_STRING_LENGTH};
+pub use host::{Collate, Host, Retag, Side, TagForm, Zone};
+pub use interp::{Counts, Halt, Hint, NativeFn, Seen, Vm, FUEL};
+pub use jobs::{Promises, Resume};
+pub use registers::{intrinsic, kept};
+pub use scope::{Args, Local, Property, Scope};
+pub use store::{index_of, names, Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word, MOST_BYTES};
+pub use typed::View;

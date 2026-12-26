@@ -35,7 +35,7 @@
         return ctor;
     }
     function coerce(kind, v) {
-        return kind === 'bool' ? !!v : kind === 'num' ? Number(v) : kind === 'str' ? String(v) : v;
+        return kind === 'bool' ? !!v : kind === 'num' ? Number(v) : kind === 'ushort' ? Number(v) & 65535 : kind === 'str' ? String(v) : v;
     }
 
     // ---- Event subclasses: name, parent, [field, default, kind]
@@ -59,6 +59,7 @@
         ['MessageEvent', 'Event', [['data', null, 'any'], ['origin', '', 'str'], ['lastEventId', '', 'str'], ['source', null, 'any'], ['ports', [], 'any']]],
         ['ErrorEvent', 'Event', [['message', '', 'str'], ['filename', '', 'str'], ['lineno', 0, 'num'], ['colno', 0, 'num'], ['error', null, 'any']]],
         ['ProgressEvent', 'Event', [['lengthComputable', false, 'bool'], ['loaded', 0, 'num'], ['total', 0, 'num']]],
+        ['CloseEvent', 'Event', [['wasClean', false, 'bool'], ['code', 0, 'ushort'], ['reason', '', 'str']]],
         ['PopStateEvent', 'Event', [['state', null, 'any']]],
         ['HashChangeEvent', 'Event', [['oldURL', '', 'str'], ['newURL', '', 'str']]],
         ['StorageEvent', 'Event', [['key', null, 'any'], ['oldValue', null, 'any'], ['newValue', null, 'any'], ['url', '', 'str'], ['storageArea', null, 'any']]],

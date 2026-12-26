@@ -1,5 +1,6 @@
-// Intl for page scripts, as a script shim over plain JavaScript (Boa is built
-// without its ICU-backed `intl` feature, and no ICU crate is added).
+// Intl for page scripts, as a script shim over plain JavaScript. Boa is now built with its ICU4X `intl` feature
+// (all-locale data), and that Intl is the page's; this shim then only fills what it lacks (see `native` below).
+// Without it (a build with the feature off) it is the whole Intl, as before.
 //
 // LIMIT: this is an en-US baseline only. Every requested locale is checked
 // for well-formedness and then resolves to en-US, so
@@ -14,7 +15,9 @@
 // and routes Number/BigInt.prototype.toLocaleString and
 // Date.prototype.toLocale{,Date,Time}String through them.
 (function (g) {
-    if (typeof g.Intl === 'object' && g.Intl !== null && typeof g.Intl.NumberFormat === 'function') return;
+    // The engine's own Intl (Boa with its ICU4X `intl` feature) is the page's Intl when it is there; this shim
+    // then only supplies what that one lacks (today RelativeTimeFormat), so no page loses an API it had.
+    var native = typeof g.Intl === 'object' && g.Intl !== null && typeof g.Intl.NumberFormat === 'function';
 
     var LOCALE = 'en-US';
 
@@ -119,11 +122,17 @@
         return list.filter(function (t) { return /^en(-Latn)?(-US)?(-[A-Za-z0-9]-.*)?$/.test(t); });
     }
 
+    // Digits without the zeros at their end.
+    function withoutZeros(ds) {
+        var end = ds.length;
+        while (end > 0 && ds[end - 1] === '0') end--;
+        return ds.slice(0, end);
+    }
     // ---- exact decimal digits of a number: value = 0.ds * 10^pt
     function decimalOf(x) {
         if (typeof x === 'bigint') {
             var b = String(x < 0 ? -x : x).replace(/^0+/, '');
-            var t = b.replace(/0+$/, '');
+            var t = withoutZeros(b);
             return { ds: t, pt: t ? b.length : 0 };
         }
         // String(x) is the shortest round-trip form, which ICU also rounds from.
@@ -133,7 +142,7 @@
         var ip = dot < 0 ? s : s.slice(0, dot), fp = dot < 0 ? '' : s.slice(dot + 1);
         var ds = ip + fp, pt = ip.length + e, i = 0;
         while (i < ds.length && ds.charAt(i) === '0') { i++; pt--; }
-        ds = ds.slice(i).replace(/0+$/, '');
+        ds = withoutZeros(ds.slice(i));
         return { ds: ds, pt: ds ? pt : 0 };
     }
     // Keep `keep` leading digits, rounding half away from zero.
@@ -147,7 +156,7 @@
             if (i < 0) { a.unshift('1'); pt++; } else { a[i] = String.fromCharCode(a[i].charCodeAt(0) + 1); }
             head = a.join('');
         }
-        head = head.replace(/0+$/, '');
+        head = withoutZeros(head);
         return { ds: head, pt: head ? pt : 0 };
     }
     function zeros(n) { var s = ''; while (n-- > 0) s += '0'; return s; }
@@ -397,9 +406,9 @@
         return out;
     }
     function joinParts(parts) {
-        var s = '';
-        for (var i = 0; i < parts.length; i++) s += parts[i].value;
-        return s;
+        var out = [];
+        for (var i = 0; i < parts.length; i++) out.push(parts[i].value);
+        return out.join('');
     }
     boundGetter(NumberFormat.prototype, 'format', function (x) {
         return joinParts(numberToParts(this._intl, x));
@@ -1200,7 +1209,20 @@
         hidden(C, 'supportedLocalesOf', function supportedLocalesOf(locales, options) { return supportedOf(locales, options); });
     });
     tag(Intl, 'Intl');
-    hidden(g, 'Intl', Intl);
+    if (native) {
+        // Per constructor, the engine's Intl or this one. The shim keeps what the engine's does worse than the
+        // Chrome 148 pins (web_intl_tests): NumberFormat (no currency/percent, formatToParts), DateTimeFormat
+        // (components, hour12, timeZoneName, formatToParts), Locale (week/text info, likely subtags) and
+        // RelativeTimeFormat (absent there). Everything else is the engine's, with its locale data. A
+        // constructor moves to the engine's when its pins pass; add nothing here without one.
+        var SHIM_OWNS = ['NumberFormat', 'DateTimeFormat', 'Locale', 'RelativeTimeFormat'];
+        Object.getOwnPropertyNames(Intl).forEach(function (name) {
+            if (typeof Intl[name] !== 'function') return;
+            if (SHIM_OWNS.indexOf(name) >= 0 || typeof g.Intl[name] === 'undefined') hidden(g.Intl, name, Intl[name]);
+        });
+    } else {
+        hidden(g, 'Intl', Intl);
+    }
 
     // ---- toLocaleString and friends, through the formatters above
     var defaults = Object.create(null);

@@ -138,6 +138,20 @@ pub fn regexp_exec_result_counts() -> (u64, u64) {
     (REGEXP_EXEC_ALLOCATIONS.load(Ordering::Relaxed), REGEXP_EXEC_DEFINES.load(Ordering::Relaxed))
 }
 
+/// How many times a match has read the interrupt word in this process: once for every few thousand steps
+/// of the matcher. Always counted (a relaxed add at a read that is already rare). Read by tests.
+static REGEXP_POLLS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn count_regexp_poll() {
+    REGEXP_POLLS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// See `count_regexp_poll`.
+#[must_use]
+pub fn regexp_polls() -> u64 {
+    REGEXP_POLLS.load(Ordering::Relaxed)
+}
+
 /// Whether the counters are on in this process.
 pub(crate) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();

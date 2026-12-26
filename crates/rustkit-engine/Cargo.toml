@@ -69,9 +69,9 @@ serde_json = "1.0"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Windows (conditional)
+# Windows (conditional). DataExchange and Memory: the system clipboard (text_input.rs).
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.58", features = ["Win32_Foundation"] }
+windows = { version = "0.58", features = ["Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory"] }
 
 # The system clipboard (NSPasteboard, CH2.E3).
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -80,12 +80,16 @@ objc = "0.2"
 
 [dev-dependencies]
 rustkit-flight = { path = "../rustkit-flight", features = ["enabled"] }
+# The host locale an engine start must hand to Intl (intl_default_locale_tests).
+rustkit-common = { path = "../rustkit-common" }
 # The engine's tests share one wgpu device (`Compositor::share_device`, T41b).
 rustkit-compositor = { path = "../rustkit-compositor", features = ["test-support"] }
 # Only to force a collection in navigation_release_tests (M2).
 boa_gc = "0.22"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1.42", features = ["rt-multi-thread", "macros"] }
+# script_filter_tests: the shield's curated script filters, through the engine.
+hiwave-shield = { workspace = true }
 
 # tests/macos_live_click.rs makes a real NSWindow and sends it NSEvents.
 [target.'cfg(target_os = "macos")'.dev-dependencies]

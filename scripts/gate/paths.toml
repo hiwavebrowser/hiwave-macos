@@ -46,7 +46,7 @@ stages = ["suites", "startup", "test262", "js_suites"]
 
 [[rule]]
 name = "vendored js engine"   # tested through the crates that use it
-match = ["third_party/boa_engine/", "third_party/boa_ast/", "third_party/boa_gc/", "third_party/boa_parser/", "third_party/regress/"]
+match = ["third_party/boa_engine/", "third_party/boa_ast/", "third_party/boa_gc/", "third_party/boa_parser/", "third_party/boa_string/", "third_party/regress/"]
 stages = ["suites", "startup", "test262", "js_suites", "board", "campaign", "wpt"]
 crates = ["rustkit-js", "rustkit-bindings"]
 

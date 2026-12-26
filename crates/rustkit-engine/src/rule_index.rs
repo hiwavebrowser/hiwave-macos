@@ -191,6 +191,7 @@ impl layout_ctx::LayoutCtx {
         };
         Some(SheetsFingerprint {
             viewport,
+            scale: rustkit_css::device_scale::key(),
             inline: inline.to_vec(),
             external,
             adopted: adopted.to_vec(),
@@ -1211,6 +1212,8 @@ pub(crate) struct LastRuleIndex {
 #[derive(Clone)]
 pub(crate) struct SheetsFingerprint {
     pub(crate) viewport: Option<(f32, f32)>,
+    /// Page zoom, which `resolution` queries read.
+    pub(crate) scale: u32,
     pub(crate) inline: Vec<Rc<Stylesheet>>,
     /// `None` when the build has no external sheets.
     pub(crate) external: Option<Rc<Vec<Stylesheet>>>,
@@ -1280,6 +1283,7 @@ pub(crate) struct PreparedSheets {
 impl SheetsFingerprint {
     pub(crate) fn same_as(&self, other: &SheetsFingerprint) -> bool {
         self.viewport == other.viewport
+            && self.scale == other.scale
             && self.inline.len() == other.inline.len()
             && self.inline.iter().zip(&other.inline).all(|(a, b)| Rc::ptr_eq(a, b))
             && match (&self.external, &other.external) {

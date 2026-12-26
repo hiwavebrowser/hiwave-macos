@@ -88,16 +88,16 @@ impl Mask {
             .collect()
     }
 
-    /// `property: initial` (and `unset`, masks not being inherited).
-    pub fn reset(&mut self, property: &str) {
+    /// `property`'s part of `from`: `inherit`, `initial` and the like.
+    pub fn copy(&mut self, property: &str, from: &Mask) {
         match canonical_mask_property(property) {
-            Some("mask") => *self = Mask::default(),
-            Some("mask-image") => self.images.clear(),
-            Some("mask-size") => self.sizes.clear(),
-            Some("mask-position") => self.positions.clear(),
-            Some("mask-repeat") => self.repeats.clear(),
-            Some("mask-origin") => self.origins.clear(),
-            Some("mask-clip") => self.clips.clear(),
+            Some("mask") => *self = from.clone(),
+            Some("mask-image") => self.images = from.images.clone(),
+            Some("mask-size") => self.sizes = from.sizes.clone(),
+            Some("mask-position") => self.positions = from.positions.clone(),
+            Some("mask-repeat") => self.repeats = from.repeats.clone(),
+            Some("mask-origin") => self.origins = from.origins.clone(),
+            Some("mask-clip") => self.clips = from.clips.clone(),
             _ => {}
         }
     }
@@ -692,10 +692,10 @@ mod tests {
     #[test]
     fn initial_resets_one_longhand_or_all() {
         let mut m = applied(&[("mask-image", "url(a.svg)"), ("mask-size", "4px")]);
-        m.reset("-webkit-mask-size");
+        m.copy("-webkit-mask-size", &Mask::default());
         assert!(m.sizes.is_empty());
         assert!(m.has_image());
-        m.reset("mask");
+        m.copy("mask", &Mask::default());
         assert_eq!(m, Mask::default());
     }
 

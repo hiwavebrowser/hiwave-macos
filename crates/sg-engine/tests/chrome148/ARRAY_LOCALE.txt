@@ -1,0 +1,40 @@
+==== sg-case ce63ecb3e397fd12
+'2/;/true,2/;/true'
+'2/de;/true'
+'2/de;7/true'
+'2/;5/true'
+'2/;/true'
+'2/1;2/true'
+',,,true,2/x;/true,2/x;/true,false'
+''
+''
+',2/;/true'
+# ok
+==== sg-case e5621a39a5071a8f
+'5,null,undefined,true,str'
+TypeError: Cannot convert a Symbol value to a string
+TypeError: number 5 is not a function
+TypeError: object null is not a function
+TypeError: string "x" is not a function
+TypeError: object is not a function
+TypeError: undefined is not a function
+'[object Object],own'
+thrown 'stop'
+'Symbol(d)'
+# ok
+==== sg-case 297345bcf020b03d
+'true,,false'
+'true,,false'
+'true,'
+'true-'
+'boolean2,boolean2'
+get length get 0 get 1
+'cut,boolean2,'
+# ok
+==== sg-case c88764d3fab75ca2
+'x,y,'
+'x,y,true'
+'a,b'
+''
+'string x 2,object y 2'
+# ok

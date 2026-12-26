@@ -429,7 +429,7 @@ impl Engine {
     /// coordinates, which the scrollers around it have moved.
     pub(crate) fn scrollbar_spot_at(view: &ViewState, x: f32, y: f32) -> Option<(WheelTarget, ScrollbarSpot)> {
         let layout = view.layout.as_deref()?;
-        let laid = view.laid_with.as_ref().map_or((0, 0), |w| w.size);
+        let laid = view.laid_with.as_ref().map_or((0.0, 0.0), |w| w.size);
         for bar in root_scrollbar_bars(layout, laid, view.scroll_offset, view.max_scroll_offset) {
             if let Some(spot) = spot_on_bar(bar, x, y) {
                 return Some((WheelTarget::Window, spot));
@@ -1995,6 +1995,7 @@ impl Engine {
             if let Err(e) = self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
                 debug!(?id, error = %e, "relayout after input event failed");
             }
+            self.update_validity_bubble(id, true);
         }
         matches!(
             result,
@@ -2027,6 +2028,9 @@ impl Engine {
         }
         if let Err(e) = self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
             debug!(?id, error = %e, "relayout after edit command failed");
+        }
+        if outcome.changed {
+            self.update_validity_bubble(id, true);
         }
         Some(outcome.changed || outcome.selection_changed)
     }

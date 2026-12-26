@@ -15,7 +15,7 @@
 //! headless media_mse_switch_tests`).
 
 use crate::media_mse_attach_tests::Page;
-use crate::media_mse_audio_tests::{run, IN_STEP};
+use crate::media_mse_audio_tests::{in_turn, run, until_start_ended, IN_STEP};
 use rustkit_media::host::{Command, MediaBackend, PlayerId, Snapshot};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -117,8 +117,16 @@ fn heard(page: &Page) -> (u32, u16) {
 /// first play the feed is 2 s ahead, so it reaches the switch at once and waits there:
 /// a pause and a play in that time must still stop and start the old output, and once
 /// the position passes 2 s the new output plays in step.
+///
+/// "In step" compares the clock and the position of one turn (`in_turn`). The position a
+/// script reads is the last turn's, and the output's clock runs on in real time: read
+/// after it on a loaded machine, the clock was 0.089 s ahead with the sound in step. The reading is
+/// cleared first, so one from before the pause (or the switch) cannot pass for a new one.
 #[test]
 fn the_audio_output_follows_pause_and_play_while_a_switch_waits_ahead() {
+    // Thread-locals: fresh on a test's own thread, not under `--test-threads=1`.
+    crate::media::FROZEN_AUDIO_CLOCK.with(|f| f.set(false));
+    crate::media::AUDIO_START_ENDS.with(|e| e.set((0, 0)));
     let mut page = Page::open_with(Some(Arc::new(NoPlayers)));
     page.engine
         .execute_script(
@@ -138,7 +146,9 @@ fn the_audio_output_follows_pause_and_play_while_a_switch_waits_ahead() {
     page.engine
         .execute_script(page.view, "__r.v.play(); 0")
         .expect("play");
-    run(&mut page, 400);
+    // Past the start wait (it begins when the element can play: not a fixed time).
+    until_start_ended(&mut page, 0);
+    run(&mut page, 200);
     assert_eq!(heard(&page), (44100, 1), "a plays first");
     page.engine
         .execute_script(page.view, "__r.v.pause(); 0")
@@ -154,9 +164,12 @@ fn the_audio_output_follows_pause_and_play_while_a_switch_waits_ahead() {
     page.engine
         .execute_script(page.view, "__r.v.play(); 0")
         .expect("play again");
-    run(&mut page, 500);
+    crate::media::MSE_AUDIO_TURN.with(|s| s.set(None));
+    let (heard_before, capped_before) = crate::media::AUDIO_START_ENDS.with(|e| e.get());
+    until_start_ended(&mut page, heard_before + capped_before);
+    run(&mut page, 200);
     let t = position(&mut page);
-    let (a, rendering) = audio(&page).expect("audio");
+    let (_, rendering) = audio(&page).expect("audio");
     assert!(t < 1.9, "still before the switch: {t}");
     assert_eq!(
         heard(&page),
@@ -164,9 +177,10 @@ fn the_audio_output_follows_pause_and_play_while_a_switch_waits_ahead() {
         "the old output still plays at {t}"
     );
     assert!(rendering, "the old output renders again after play, at {t}");
+    let (a, t) = in_turn();
     assert!(
         (a - t).abs() < IN_STEP,
-        "after play: audio {a} vs position {t}"
+        "after play: audio {a} vs position {t} (in the same turn)"
     );
     // Past the switch: the new output, in step.
     let start = Instant::now();
@@ -177,12 +191,15 @@ fn the_audio_output_follows_pause_and_play_while_a_switch_waits_ahead() {
         );
         run(&mut page, 50);
     }
+    crate::media::MSE_AUDIO_TURN.with(|s| s.set(None));
+    run(&mut page, 50);
     let t = position(&mut page);
-    let (a, rendering) = audio(&page).expect("audio");
+    let (_, rendering) = audio(&page).expect("audio");
     assert!(rendering, "the new output renders at {t}");
     assert_eq!(heard(&page), (22050, 2), "the new output plays at {t}");
+    let (a, t) = in_turn();
     assert!(
         (a - t).abs() < IN_STEP,
-        "after the switch: audio {a} vs position {t}"
+        "after the switch: audio {a} vs position {t} (in the same turn)"
     );
 }

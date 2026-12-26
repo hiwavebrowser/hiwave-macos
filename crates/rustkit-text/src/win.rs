@@ -491,6 +491,7 @@ fn icu_binary_property(ch: char, which: i32) -> Option<bool> {
 /// emoji font. Empty outside those blocks. Chrome for Testing 148 win64 draws U+25BE / U+25B8
 /// / U+21BB from Cambria Math (CSS.getPlatformFontsForNode), where DirectWrite's own
 /// MapCharacters picks Segoe UI Symbol.
+// Adapted from Blink `platform/fonts/win/font_fallback_win.cc`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 pub fn blink_block_fallback(ch: char) -> &'static [&'static str] {
     const MATH: &[&str] = &["Cambria Math", "Segoe UI Symbol"];
     const SYMBOL: &[&str] = &["Segoe UI Symbol"];

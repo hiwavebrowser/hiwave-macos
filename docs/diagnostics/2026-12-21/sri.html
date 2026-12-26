@@ -1,0 +1,160 @@
+<!doctype html>
+<!-- Subresource integrity: which scripts run, which sheets apply, which events fire. {{B}} is the other origin; the
+     server (sri_probe.mjs, and integrity_tests.rs in the engine) answers /js, /mod and /css with one fixed body each.
+     Chrome's results: sri_cft148.json. -->
+<script>
+var out = {}, B = '{{B}}';
+function note(id, what) { (out[id] = out[id] || []).push(what); }
+function ran(id) { note(id, 'ran'); }
+function heard(e, el) { note(el.id, e.type); }
+</script>
+<script type="importmap">{"integrity": {"/mod?id=mi-tag-bad": "sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=", "/mod?id=mi-tag-wins": "sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=", "/mod?id=mi-tag-empty": "sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=", "/mod?id=mi-dep-bad": "sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=", "/mod?id=mi-dep-good": "sha256-9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c=", "/mod?id=mi-dyn-bad": "sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=", "/mod?id=mi-dyn-good": "sha256-9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c="}}</script>
+<script id="c-none" src="/js?id=c-none" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-sha256" src="/js?id=c-sha256" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-sha384" src="/js?id=c-sha384" integrity="sha384-8Z5oGlZSb0+0Gczlxb1jkidIsNyuxMdcTx6Q1bgPBeF88WAUEeDLEo0KLXaVu2Me" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-sha512" src="/js?id=c-sha512" integrity="sha512-EBV28glYFh6ee5zu4uy9S5rNwPpEcHnNcWMlafiW0HCfUciVvRkJzaKhaN1CShW+MRYy5s9/aU0GAClDwmsFDQ==" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-bad" src="/js?id=c-bad" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-two-one-good" src="/js?id=c-two-one-good" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o= sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-strong-bad" src="/js?id=c-strong-bad" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo= sha512-4lrDhF+MvhKAGi36WonUxV3EeQDztu3Jqe5ZDzwrkxL2ZdADnJOCi3tY8zlQvIF6CVWpxQAKjT4oBWnwh0XKaA==" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-strong-good" src="/js?id=c-strong-good" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o= sha384-8Z5oGlZSb0+0Gczlxb1jkidIsNyuxMdcTx6Q1bgPBeF88WAUEeDLEo0KLXaVu2Me" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-malformed" src="/js?id=c-malformed" integrity="not a hash" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-md5" src="/js?id=c-md5" integrity="md5-1B2M2Y8AsgTpgAmY7PhCfg==" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-malformed-and-bad" src="/js?id=c-malformed-and-bad" integrity="nonsense sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-empty-attr" src="/js?id=c-empty-attr" integrity="" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-options" src="/js?id=c-options" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=?ct=x" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-options-bad" src="/js?id=c-options-bad" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=?ct=x" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-upper" src="/js?id=c-upper" integrity="SHA256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-upper-bad" src="/js?id=c-upper-bad" integrity="SHA256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-dashed" src="/js?id=c-dashed" integrity="sha-256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-base64url" src="/js?id=c-base64url" integrity="sha512-EBV28glYFh6ee5zu4uy9S5rNwPpEcHnNcWMlafiW0HCfUciVvRkJzaKhaN1CShW-MRYy5s9_aU0GAClDwmsFDQ==" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-base64url-bad" src="/js?id=c-base64url-bad" integrity="sha512-4lrDhF-MvhKAGi36WonUxV3EeQDztu3Jqe5ZDzwrkxL2ZdADnJOCi3tY8zlQvIF6CVWpxQAKjT4oBWnwh0XKaA==" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-nopad" src="/js?id=c-nopad" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-short" src="/js?id=c-short" integrity="sha256-AAAA" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-ed25519" src="/js?id=c-ed25519" integrity="ed25519-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-ed25519-and-good" src="/js?id=c-ed25519-and-good" integrity="ed25519-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o= sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-tab-separated" src="/js?id=c-tab-separated" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=	
+sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-nospace-comma" src="/js?id=c-nospace-comma" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=,sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-weak-many" src="/js?id=c-weak-many" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o= sha384-cA2k5ShGbDszTFJ5DCwUz0SM78jrtzK+xEyMQFDiO7NqJbEU9UCtZBjvgxiEUqsK sha384-8Z5oGlZSb0+0Gczlxb1jkidIsNyuxMdcTx6Q1bgPBeF88WAUEeDLEo0KLXaVu2Me" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-overpad" src="/js?id=c-overpad" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo==" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-inner-pad" src="/js?id=c-inner-pad" integrity="sha256-AA=A" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-overpad-bad" src="/js?id=c-overpad-bad" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o==" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-overpad3-bad" src="/js?id=c-overpad3-bad" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o===" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-lead-pad" src="/js?id=c-lead-pad" integrity="sha256-=AAA" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-pad-only" src="/js?id=c-pad-only" integrity="sha256-==" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-trailing-char" src="/js?id=c-trailing-char" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=!" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-one-char" src="/js?id=c-one-char" integrity="sha256-A" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-options-only" src="/js?id=c-options-only" integrity="sha256-?x" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-options-odd" src="/js?id=c-options-odd" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=?a=1?b!,é" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-long-bad" src="/js?id=c-long-bad" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/oAAAA" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-long-prefix" src="/js?id=c-long-prefix" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijoAAAA" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-ed25519-junk" src="/js?id=c-ed25519-junk" integrity="ed25519-!!" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-ed25519-short" src="/js?id=c-ed25519-short" integrity="ed25519-AAAA" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-ed25519-junk-and-good" src="/js?id=c-ed25519-junk-and-good" integrity="ed25519-!! sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-ed25519-mismatch-and-bad" src="/js?id=c-ed25519-mismatch-and-bad" integrity="ed25519-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o= sha512-4lrDhF+MvhKAGi36WonUxV3EeQDztu3Jqe5ZDzwrkxL2ZdADnJOCi3tY8zlQvIF6CVWpxQAKjT4oBWnwh0XKaA==" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-dash-512" src="/js?id=c-dash-512" integrity="sha-512-4lrDhF+MvhKAGi36WonUxV3EeQDztu3Jqe5ZDzwrkxL2ZdADnJOCi3tY8zlQvIF6CVWpxQAKjT4oBWnwh0XKaA==" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-dash-strong" src="/js?id=c-dash-strong" integrity="sha-512-4lrDhF+MvhKAGi36WonUxV3EeQDztu3Jqe5ZDzwrkxL2ZdADnJOCi3tY8zlQvIF6CVWpxQAKjT4oBWnwh0XKaA== sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-badchars" src="/js?id=c-badchars" integrity="sha256-!!!!" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-nohash" src="/js?id=c-nohash" integrity="sha256-" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-space" src="/js?id=c-space" integrity="
+	 sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo= 
+" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-nbsp" src="/js?id=c-nbsp" integrity=" sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-404" src="/js?id=c-404&amp;status=404" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-bom" src="/js?id=c-bom&amp;bom=1" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-gzip" src="/js?id=c-gzip&amp;gzip=1" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-inline-ignored" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=">ran('c-inline-ignored');</script>
+<script id="c-data" src="data:text/javascript,ran%28document.currentScript.id%29%3B%0A" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-data-bad" src="data:text/javascript,ran%28document.currentScript.id%29%3B%0A" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="x-nocors" src="{{B}}/js?id=x-nocors" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="x-nocors-malformed" src="{{B}}/js?id=x-nocors-malformed" integrity="nonsense" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="x-cors" src="{{B}}/js?id=x-cors&amp;cors=1" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" crossorigin onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="x-cors-bad" src="{{B}}/js?id=x-cors-bad&amp;cors=1" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" crossorigin onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="x-cors-refused" src="{{B}}/js?id=x-cors-refused" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" crossorigin onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="x-redir-out" src="/js?id=x-redir-out&amp;redir=B" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="x-redir-out-cors" src="/js?id=x-redir-out-cors&amp;redir=B&amp;cors=1" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" crossorigin onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="x-redir-back" src="{{B}}/js?id=x-redir-back&amp;redir=A" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-redir-same" src="/js?id=c-redir-same&amp;redir=A" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-redir-same-bad" src="/js?id=c-redir-same-bad&amp;redir=A" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-defer-bad" src="/js?id=c-defer-bad" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" defer onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="c-async-bad" src="/js?id=c-async-bad" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" async onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="k-first" src="/js?id=k&amp;cache=1" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="k-bad" src="/js?id=k&amp;cache=1" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="k-again" src="/js?id=k&amp;cache=1" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="k-redir-1" src="/js?id=kr&amp;cache=1&amp;redir=B" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="k-redir-2" src="/js?id=kr&amp;cache=1&amp;redir=B" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="m-none" type=module src="/mod?id=m-none" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="m-good" type=module src="/mod?id=m-good" integrity="sha384-8wIbz7JoKSS96npnMVLHnFTTC4+k0Md/6s8u0ZOHd2Fc6q3TaRimZXdNy2v3Ai91" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="m-bad" type=module src="/mod?id=m-bad" integrity="sha384-cA2k5ShGbDszTFJ5DCwUz0SM78jrtzK+xEyMQFDiO7NqJbEU9UCtZBjvgxiEUqsK" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="m-malformed" type=module src="/mod?id=m-malformed" integrity="nonsense" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="m-cors" type=module src="{{B}}/mod?id=m-cors&amp;cors=1" integrity="sha256-9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="m-cors-bad" type=module src="{{B}}/mod?id=m-cors-bad&amp;cors=1" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="mm-bad-first" type="module" src="/mod?id=one" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="mm-good-second" type="module" src="/mod?id=one" integrity="sha256-9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="mm-good-first" type="module" src="/mod?id=two" integrity="sha256-9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="mm-bad-second" type="module" src="/mod?id=two" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="mm-plain-first" type="module" src="/mod?id=three" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="mm-bad-third" type="module" src="/mod?id=three" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="mi-tag-bad" type="module" src="/mod?id=mi-tag-bad" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="mi-tag-wins" type="module" src="/mod?id=mi-tag-wins" integrity="sha256-9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c=" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="mi-tag-empty" type="module" src="/mod?id=mi-tag-empty" integrity="" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="mi-static-bad" type="module" onload="heard(event, this)" onerror="heard(event, this)">import "/mod?id=mi-dep-bad"; ran("mi-static-bad");</script>
+<script id="mi-static-good" type="module" onload="heard(event, this)" onerror="heard(event, this)">import "/mod?id=mi-dep-good"; ran("mi-static-good");</script>
+<link rel="stylesheet" id="s-none" href="/css?id=s-none" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="stylesheet" id="s-good" href="/css?id=s-good" integrity="sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk=" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="stylesheet" id="s-bad" href="/css?id=s-bad" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="stylesheet" id="s-malformed" href="/css?id=s-malformed" integrity="nonsense" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="stylesheet" id="s-strong-bad" href="/css?id=s-strong-bad" integrity="sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk= sha512-4lrDhF+MvhKAGi36WonUxV3EeQDztu3Jqe5ZDzwrkxL2ZdADnJOCi3tY8zlQvIF6CVWpxQAKjT4oBWnwh0XKaA==" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="stylesheet" id="s-nocors" href="{{B}}/css?id=s-nocors" integrity="sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk=" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="stylesheet" id="s-nocors-plain" href="{{B}}/css?id=s-nocors-plain" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="stylesheet" id="s-cors" href="{{B}}/css?id=s-cors&amp;cors=1" integrity="sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk=" crossorigin onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="stylesheet" id="s-cors-bad" href="{{B}}/css?id=s-cors-bad&amp;cors=1" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" crossorigin onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="stylesheet" id="s-cors-refused" href="{{B}}/css?id=s-cors-refused" integrity="sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk=" crossorigin onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="stylesheet" id="s-redir-out" href="/css?id=s-redir-out&amp;redir=B" integrity="sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk=" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="stylesheet" id="ss-good" href="/css?id=shared" integrity="sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk=" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="stylesheet" id="ss-bad" href="/css?id=shared" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="stylesheet" id="ss-plain" href="/css?id=shared" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="preload" as="style" id="p-style-good" href="/css?id=p-style-good" integrity="sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk=" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="preload" as="style" id="p-style-bad" href="/css?id=p-style-bad" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="preload" as="script" id="p-script-good" href="/js?id=p-script-good" integrity="sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo=" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="preload" as="script" id="p-script-bad" href="/js?id=p-script-bad" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="preload" as="style" id="p-style-nocors" href="{{B}}/css?id=p-style-nocors" integrity="sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk=" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="modulepreload" id="mp-good" href="/mod?id=mp-good" integrity="sha256-9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c=" onload="heard(event, this)" onerror="heard(event, this)">
+<link rel="modulepreload" id="mp-bad" href="/mod?id=mp-bad" integrity="sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=" onload="heard(event, this)" onerror="heard(event, this)">
+<p class="probe" id="probe">page</p>
+<script>
+// What a page's own script inserts.
+function insert(id, tag, set) {
+    var el = document.createElement(tag);
+    el.id = id;
+    el.onload = el.onerror = function (e) { heard(e, el); };
+    set(el);
+    document.head.appendChild(el);
+}
+insert('d-good', 'script', function (el) { el.src = '/js?id=d-good'; el.integrity = 'sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='; });
+insert('d-bad', 'script', function (el) { el.src = '/js?id=d-bad'; el.integrity = 'sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o='; });
+insert('d-bad-attr', 'script', function (el) { el.src = '/js?id=d-bad-attr'; el.setAttribute('integrity', 'sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o='); });
+insert('d-nocors', 'script', function (el) { el.src = B + '/js?id=d-nocors'; el.integrity = 'sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='; });
+insert('d-cors', 'script', function (el) { el.src = B + '/js?id=d-cors&cors=1'; el.integrity = 'sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='; el.crossOrigin = 'anonymous'; });
+insert('d-late', 'script', function (el) { el.src = '/js?id=d-late'; setTimeout(function () { el.integrity = 'sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o='; }, 0); });
+insert('d-module-good', 'script', function (el) { el.type = 'module'; el.src = '/mod?id=d-module-good'; el.integrity = 'sha256-9pdnUsDNr92xQnFUovuhFOCZ7WzzOMjxQnNJ2be+u9c='; });
+insert('d-module-bad', 'script', function (el) { el.type = 'module'; el.src = '/mod?id=d-module-bad'; el.integrity = 'sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o='; });
+insert('d-sheet-good', 'link', function (el) { el.rel = 'stylesheet'; el.href = '/css?id=d-sheet-good'; el.integrity = 'sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk='; });
+insert('d-sheet-bad', 'link', function (el) { el.rel = 'stylesheet'; el.href = '/css?id=d-sheet-bad'; el.integrity = 'sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o='; });
+var fetches = [["f-good", "/css?id=f", {"integrity": "sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk="}], ["f-bad", "/css?id=f", {"integrity": "sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o="}], ["f-malformed", "/css?id=f", {"integrity": "nonsense"}], ["f-strong-bad", "/css?id=f", {"integrity": "sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk= sha384-cA2k5ShGbDszTFJ5DCwUz0SM78jrtzK+xEyMQFDiO7NqJbEU9UCtZBjvgxiEUqsK"}], ["f-nocors", "B/css?id=f", {"integrity": "sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk=", "mode": "no-cors"}], ["f-nocors-malformed", "B/css?id=f", {"integrity": "nonsense", "mode": "no-cors"}], ["f-nocors-space", "B/css?id=f", {"integrity": " ", "mode": "no-cors"}], ["f-empty", "/css?id=f&empty=1", {"integrity": "sha256-47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="}], ["f-nocors-same", "/css?id=f", {"integrity": "sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk=", "mode": "no-cors"}], ["f-cors", "B/css?id=f&cors=1", {"integrity": "sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk="}], ["f-cors-bad", "B/css?id=f&cors=1", {"integrity": "sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o="}], ["f-manual", "/css?id=f&redir=A", {"integrity": "sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk=", "redirect": "manual"}], ["f-redir", "/css?id=f&redir=A", {"integrity": "sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk="}], ["f-404", "/css?id=f&status=404", {"integrity": "sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk="}], ["f-404-bad", "/css?id=f&status=404", {"integrity": "sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o="}], ["f-head", "/css?id=f", {"integrity": "sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk=", "method": "HEAD"}], ["f-data", "data:text/plain,other", {"integrity": "sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o="}], ["f-data-bad", "data:text/plain,other", {"integrity": "sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk="}], ["f-bad-cache", "/css?id=f&cache=1", {"integrity": "sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=", "cache": "reload"}]];
+var made = URL.createObjectURL(new Blob(['other'])), madeJs = URL.createObjectURL(new Blob(['ran(document.currentScript.id);\n'], { type: 'text/javascript' }));
+fetches.push(['f-blob', made, { integrity: 'sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o=' }], ['f-blob-bad', made, { integrity: 'sha256-WKDcCospgBqDQ2MoqZm0ZsHJKY62vzE01E1tJPL6dzk=' }]);
+insert('d-blob', 'script', function (el) { el.src = madeJs; el.integrity = 'sha256-kdIQi2g0jWN4ghWuOtbjFYTWuwfD69tvJQ4vFiKcijo='; });
+insert('d-blob-bad', 'script', function (el) { el.src = madeJs; el.integrity = 'sha256-2SmKENGwc1g33EvYXaxkGw887yekfl1TpU8vP1svz/o='; });
+fetches.forEach(function (f) {
+    fetch(f[1].replace(/^B/, B), f[2]).then(function (r) { note(f[0], r.type + ' ' + r.status); }, function (e) { note(f[0], e.name + ': ' + e.message); });
+});
+['mi-dyn-bad', 'mi-dyn-good'].forEach(function (id) {
+    import('/mod?id=' + id).then(function () { note(id, 'imported'); }, function (e) { note(id, e.name); });
+});
+// Read once everything has settled.
+function results() {
+    document.querySelectorAll('link[rel=stylesheet]').forEach(function (l) { note(l.id, l.sheet ? 'sheet' : 'no sheet'); });
+    return out;
+}
+</script>

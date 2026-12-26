@@ -83,9 +83,9 @@ s.src = '/ins.js';
 document.head.appendChild(s);
 </script>
 </head><body>hi</body></html>"#;
-    let huge = format!("var huge = true;\n{}", "// padding\n".repeat(MAX_PAGE_SCRIPT_BYTES / 11 + 1));
+    let huge = format!("var huge = true;\n{}", "// padding\n".repeat(4096 / 11 + 1));
     let (engine, view, server) = load(
-        EngineConfig::default(),
+        EngineConfig { script_size_limits: ScriptSizeLimits { script: 4096, ..Default::default() }, ..EngineConfig::default() },
         vec![
             Route::html("/", page),
             Route::ok("/defer.js", "text/javascript", "var d = 1;"),
@@ -101,14 +101,14 @@ document.head.appendChild(s);
             // In document order (LAT17): a script that will not run is
             // recorded when its turn comes, between the ones around it.
             "script parser inline#1 ran held=DOMContentLoaded event=-",
-            "script parser /missing.js fetch_failed (HTTP 404) held=DOMContentLoaded event=-",
+            "script parser /missing.js fetch_failed (HTTP 404) held=DOMContentLoaded event=error",
             "script parser inline#6 skipped (nomodule) held=DOMContentLoaded event=-",
-            "script parser /huge.js skipped (too large to run inside the script budget) held=DOMContentLoaded event=-",
+            "script parser /huge.js skipped (too large to run inside the script budget) held=DOMContentLoaded event=error",
             "script parser inline#8 threw held=DOMContentLoaded event=-",
             "script parser inline#9 ran held=DOMContentLoaded event=-",
-            "script defer /defer.js ran held=DOMContentLoaded event=-",
+            "script defer /defer.js ran held=DOMContentLoaded event=load",
             "script module /m.js ran held=DOMContentLoaded event=load",
-            "script async /async.js ran held=DOMContentLoaded event=-",
+            "script async /async.js ran held=DOMContentLoaded event=load",
             "lifecycle DOMContentLoaded held_by=[] count=0",
             "script inserted /ins.js ran held=load event=load",
             "lifecycle load held_by=[\"/ins.js\"] count=1",
@@ -209,7 +209,7 @@ document.head.appendChild(s);
     assert!(!log.contains("SECRET"), "{log}");
     let lines = lifecycle_lines(&records, server.port);
     assert!(
-        lines.contains(&"script parser unparseable#1 skipped (unparseable src) held=DOMContentLoaded event=-".to_string()),
+        lines.contains(&"script parser unparseable#1 skipped (unparseable src) held=DOMContentLoaded event=error".to_string()),
         "{lines:#?}"
     );
 }

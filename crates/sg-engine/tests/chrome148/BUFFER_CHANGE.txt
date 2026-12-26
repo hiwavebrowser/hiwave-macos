@@ -1,0 +1,579 @@
+==== sg-case 08c0f7d29620218c
+undefined | 0
+AB(0/10) | 
+undefined | 10
+AB(10/10) | 
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | 11
+AB(10/10) | 
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | -1
+AB(10/10) | 
+undefined | 5
+AB(5/10) | 
+undefined | undefined
+AB(0/10) | 
+undefined | NaN
+AB(0/10) | 
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | 9007199254740992
+AB(0/10) | 
+undefined | 1.9
+AB(1/10) | 
+TypeError: Cannot convert a Symbol value to a number | Symbol()
+AB(1/10) | 
+undefined | 
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | n
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | n
+AB(detached 0/0) | 
+0 | 
+true | 
+0 | 
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 
+0 | 
+# ok
+==== sg-case e723f44ab3f99a96
+AB(4) | transfer 
+AB(detached 0) | 
+AB(4/12) | transfer 
+AB(detached 0/0) | 
+AB(4) | transfer 
+AB(detached 0) | 
+AB(4/12) | transfer 
+AB(detached 0/0) | 
+AB(2) | transfer 2
+AB(detached 0) | 
+AB(2/12) | transfer 2
+AB(detached 0/0) | 
+AB(9) | transfer 9
+AB(detached 0) | 
+AB(9/12) | transfer 9
+AB(detached 0/0) | 
+AB(0) | transfer 0
+AB(detached 0) | 
+AB(0/12) | transfer 0
+AB(detached 0/0) | 
+RangeError: Invalid array buffer length | transfer -1
+AB(4) | 
+RangeError: Invalid array buffer length | transfer -1
+AB(4/12) | 
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | transfer 9007199254740992
+AB(4) | 
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | transfer 9007199254740992
+AB(4/12) | 
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | transfer 9007199254740991
+AB(4) | 
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | transfer 9007199254740991
+AB(4/12) | 
+AB(0) | transfer NaN
+AB(detached 0) | 
+AB(0/12) | transfer NaN
+AB(detached 0/0) | 
+AB(3) | transfer 3
+AB(detached 0) | 
+AB(3/12) | transfer 3
+AB(detached 0/0) | 
+AB(0) | transfer 
+AB(detached 0) | 
+AB(0/12) | transfer 
+AB(detached 0/0) | 
+RangeError: Invalid array buffer length | 
+AB(4/12) | 
+TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer | n
+TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer | n
+AB(4) | 
+true | 
+false | 
+AB(4) | transferToFixedLength 
+AB(detached 0) | 
+AB(4) | transferToFixedLength 
+AB(detached 0/0) | 
+AB(4) | transferToFixedLength 
+AB(detached 0) | 
+AB(4) | transferToFixedLength 
+AB(detached 0/0) | 
+AB(2) | transferToFixedLength 2
+AB(detached 0) | 
+AB(2) | transferToFixedLength 2
+AB(detached 0/0) | 
+AB(9) | transferToFixedLength 9
+AB(detached 0) | 
+AB(9) | transferToFixedLength 9
+AB(detached 0/0) | 
+AB(0) | transferToFixedLength 0
+AB(detached 0) | 
+AB(0) | transferToFixedLength 0
+AB(detached 0/0) | 
+RangeError: Invalid array buffer length | transferToFixedLength -1
+AB(4) | 
+RangeError: Invalid array buffer length | transferToFixedLength -1
+AB(4/12) | 
+RangeError: ArrayBuffer.prototype.transferToFixedLength: Invalid length parameter | transferToFixedLength 9007199254740992
+AB(4) | 
+RangeError: ArrayBuffer.prototype.transferToFixedLength: Invalid length parameter | transferToFixedLength 9007199254740992
+AB(4/12) | 
+RangeError: ArrayBuffer.prototype.transferToFixedLength: Invalid length parameter | transferToFixedLength 9007199254740991
+AB(4) | 
+RangeError: ArrayBuffer.prototype.transferToFixedLength: Invalid length parameter | transferToFixedLength 9007199254740991
+AB(4/12) | 
+AB(0) | transferToFixedLength NaN
+AB(detached 0) | 
+AB(0) | transferToFixedLength NaN
+AB(detached 0/0) | 
+AB(3) | transferToFixedLength 3
+AB(detached 0) | 
+AB(3) | transferToFixedLength 3
+AB(detached 0/0) | 
+AB(0) | transferToFixedLength 
+AB(detached 0) | 
+AB(0) | transferToFixedLength 
+AB(detached 0/0) | 
+AB(13) | 
+AB(detached 0/0) | 
+TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer | n
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | n
+AB(4) | 
+true | 
+false | 
+AB(1/12) | n
+# ok
+==== sg-case af359f59f66a1c8c
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | resize -1
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | resize 9007199254740992
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | resize Infinity
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | resize 20
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | resize 3
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | resize 
+RangeError: Invalid array buffer length | transfer -1
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | transfer 9007199254740992
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | transfer Infinity
+TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer | transfer 20
+TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer | transfer 3
+TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer | transfer 
+RangeError: Invalid array buffer length | transferToFixedLength -1
+RangeError: ArrayBuffer.prototype.transferToFixedLength: Invalid length parameter | transferToFixedLength 9007199254740992
+RangeError: ArrayBuffer.prototype.transferToFixedLength: Invalid length parameter | transferToFixedLength Infinity
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | transferToFixedLength 20
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | transferToFixedLength 3
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | transferToFixedLength 
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | resize -1
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | resize 9007199254740992
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | resize 3
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | resize 
+RangeError: Invalid array buffer length | transfer -1
+RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter | transfer 9007199254740992
+TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer | transfer 3
+TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer | transfer 
+RangeError: Invalid array buffer length | transferToFixedLength -1
+RangeError: ArrayBuffer.prototype.transferToFixedLength: Invalid length parameter | transferToFixedLength 9007199254740992
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | transferToFixedLength 3
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | transferToFixedLength 
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | slice -1
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | slice 9007199254740992
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | slice 3
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | slice 
+0 0 true true
+0 0 false true
+# ok
+==== sg-case 5282f870689e05ff
+AB(21) | 0 4 21 4
+AB(48) | 1 4 48 38
+AB(40) | 2 2 40 26
+AB(0) | 3 0 42 29
+AB(50/56) | 4 5 50 46
+AB(25/51) | 5 5 25 41
+AB(27/40) | 6 1 27 47
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 7 1 25 37
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | 8 1 44 25
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | 9 1 40 14
+AB(0) | 10 0 48 13
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 11 1 17 49
+AB(3/16) | 12 5 3 6
+AB(3/40) | 13 1 3 35
+AB(3/18) | 14 5 3 8
+AB(50) | 15 4 50 28
+AB(5/62) | 16 5 5 52
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 17 1 43 5
+AB(26/54) | 18 2 17 34
+AB(18) | 19 2 1 14
+AB(5) | 20 0 11 -2
+TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer | 21 2 32 37
+AB(47) | 22 4 47 -4
+AB(26) | 23 4 26 14
+AB(53/56) | 24 1 53 24
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 25 1 47 53
+AB(43) | 26 4 43 42
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 27 1 19 3
+AB(52) | 28 4 52 3
+AB(26/59) | 29 5 26 49
+AB(30) | 30 3 30 37
+RangeError: Invalid array buffer max length | 31 5 46 32
+AB(6/42) | 32 5 6 32
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 33 1 3 14
+AB(25) | 34 4 25 11
+AB(19) | 35 3 19 39
+AB(1) | 36 2 1 5
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 37 1 -5 18
+AB(37/56) | 38 1 37 52
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 39 1 51 14
+AB(6) | 40 0 23 33
+AB(18) | 41 4 18 54
+AB(24) | 42 2 24 9
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 43 1 21 35
+AB(33) | 44 2 33 1
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 45 1 7 45
+AB(34) | 46 3 34 -2
+RangeError: Invalid array buffer max length | 47 5 42 9
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | 48 3 2 22
+AB(42) | 49 4 42 44
+AB(25/41) | 50 2 19 31
+AB(12/37) | 51 2 12 54
+AB(1/64) | 52 5 1 54
+AB(43) | 53 2 43 54
+AB(41/59) | 54 2 41 31
+TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer | 55 2 20 41
+AB(15/22) | 56 5 15 12
+AB(0) | 57 0 -1 2
+AB(30) | 58 4 30 18
+AB(0) | 59 0 15 4
+AB(25) | 60 3 25 13
+AB(18/37) | 61 1 18 4
+AB(37) | 62 3 37 18
+AB(48) | 63 4 48 22
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | 64 3 36 46
+AB(6/60) | 65 5 6 50
+RangeError: Invalid array buffer max length | 66 5 29 18
+AB(0) | 67 0 32 38
+AB(40) | 68 3 40 54
+AB(4) | 69 2 4 44
+AB(38/39) | 70 1 38 54
+AB(3) | 71 4 -3 33
+AB(0) | 72 0 51 -4
+AB(51) | 73 4 51 -5
+AB(22) | 74 2 38 51
+AB(13/30) | 75 2 11 47
+RangeError: Invalid array buffer max length | 76 5 44 24
+AB(25) | 77 4 25 11
+RangeError: Invalid array buffer length | 78 2 -5 33
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 79 1 44 7
+AB(22/44) | 80 1 22 38
+AB(52) | 81 4 52 25
+RangeError: Invalid array buffer length | 82 3 -5 14
+AB(3) | 83 2 8 27
+AB(15) | 84 2 15 22
+AB(11) | 85 0 13 45
+AB(8) | 86 4 8 -1
+AB(53) | 87 4 53 15
+AB(0) | 88 0 31 26
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 89 1 53 49
+AB(0) | 90 0 28 16
+AB(17/48) | 91 2 4 11
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | 92 1 39 6
+AB(25) | 93 3 25 9
+AB(35/59) | 94 5 35 49
+AB(8) | 95 0 7 39
+AB(36/55) | 96 1 36 45
+AB(0) | 97 0 50 47
+AB(2) | 98 0 2 9
+AB(45) | 99 2 45 34
+AB(3) | 100 4 3 33
+AB(1) | 101 3 1 20
+AB(6/54) | 102 2 30 6
+AB(8/49) | 103 5 8 39
+AB(1) | 104 3 1 47
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | 105 0 43 12
+AB(41/41) | 106 1 41 18
+AB(46) | 107 3 46 14
+AB(0) | 108 0 24 20
+AB(28) | 109 3 28 33
+AB(9/48) | 110 1 9 17
+AB(5) | 111 3 5 14
+AB(37) | 112 3 37 3
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 113 1 8 50
+AB(15) | 114 3 15 2
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 115 1 27 37
+AB(29/40) | 116 5 29 30
+AB(13) | 117 2 38 22
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | 118 0 53 -2
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | 119 0 35 47
+AB(7/50) | 120 2 7 7
+AB(24/53) | 121 5 24 43
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 122 1 -2 -4
+AB(1/23) | 123 5 1 13
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | 124 3 0 3
+RangeError: Invalid array buffer max length | 125 5 45 24
+AB(0) | 126 0 -1 18
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | 127 0 18 45
+AB(35/47) | 128 1 35 0
+AB(14) | 129 3 14 39
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 130 1 30 23
+AB(0/30) | 131 1 0 -3
+AB(2) | 132 0 9 18
+AB(9/30) | 133 1 9 13
+AB(12) | 134 3 12 6
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 135 1 32 26
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 136 1 14 20
+AB(36) | 137 4 36 8
+AB(5/38) | 138 1 5 -4
+AB(2) | 139 3 2 0
+AB(39/40) | 140 5 39 30
+AB(0) | 141 0 11 53
+AB(4) | 142 4 -4 -4
+AB(4) | 143 4 -4 25
+AB(1) | 144 3 1 37
+AB(14) | 145 0 7 21
+AB(22) | 146 4 22 36
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | 147 0 26 32
+AB(1) | 148 3 1 50
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | 149 3 44 40
+AB(19/60) | 150 5 19 50
+AB(9/23) | 151 5 9 13
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 152 1 -1 44
+AB(38) | 153 3 38 12
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 154 1 15 0
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 155 1 36 33
+AB(4) | 156 0 -4 46
+AB(22) | 157 4 22 48
+RangeError: Invalid array buffer length | 158 2 40 18
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | 159 1 -5 19
+RangeError: Invalid array buffer max length | 160 5 19 -2
+AB(16) | 161 4 16 19
+AB(0) | 162 0 50 52
+AB(1) | 163 0 17 20
+AB(0) | 164 0 46 19
+AB(8) | 165 3 8 35
+AB(6) | 166 2 6 22
+AB(0) | 167 0 -2 10
+AB(0) | 168 0 41 0
+AB(3) | 169 2 3 -3
+AB(5) | 170 4 -5 1
+AB(0) | 171 0 23 54
+AB(15) | 172 3 15 4
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | 173 3 22 9
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | 174 3 11 24
+AB(26/49) | 175 1 26 21
+AB(37) | 176 3 37 43
+AB(30/50) | 177 1 30 31
+AB(2/45) | 178 2 2 4
+AB(30/50) | 179 2 35 0
+AB(0) | 180 0 36 42
+AB(36/47) | 181 5 36 37
+RangeError: Invalid array buffer max length | 182 5 46 17
+AB(46) | 183 2 46 33
+AB(44/59) | 184 2 44 42
+AB(33) | 185 4 33 21
+AB(7/34) | 186 2 34 13
+AB(16) | 187 2 9 6
+AB(3) | 188 4 3 21
+AB(24) | 189 2 24 5
+TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer | 190 2 22 -1
+AB(22/56) | 191 2 22 2
+AB(29) | 192 3 29 53
+AB(5) | 193 4 -5 5
+AB(52) | 194 4 52 31
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | 195 1 26 38
+AB(19) | 196 4 19 18
+AB(47) | 197 3 47 43
+AB(43/55) | 198 1 43 48
+AB(25) | 199 4 25 43
+AB(24/45) | 200 1 24 35
+RangeError: Invalid array buffer length | 201 3 -2 5
+AB(0) | 202 0 29 20
+AB(35/45) | 203 2 35 31
+AB(25) | 204 2 25 36
+AB(0) | 205 4 0 -4
+AB(27) | 206 4 27 33
+AB(0) | 207 0 46 10
+AB(12) | 208 4 12 37
+AB(8/36) | 209 1 8 3
+AB(17/52) | 210 2 28 30
+RangeError: Invalid array buffer max length | 211 5 25 4
+RangeError: Invalid array buffer max length | 212 5 52 21
+AB(10) | 213 3 10 27
+AB(20/52) | 214 2 19 29
+AB(43/59) | 215 5 43 49
+RangeError: Invalid array buffer length | 216 3 -2 -5
+AB(24) | 217 2 24 49
+AB(0) | 218 0 40 29
+AB(49) | 219 3 49 -4
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 220 1 26 10
+AB(9) | 221 3 9 38
+AB(21) | 222 2 21 19
+AB(51) | 223 4 51 25
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | 224 3 25 30
+AB(27/41) | 225 2 27 6
+AB(43) | 226 3 43 20
+AB(4/17) | 227 5 -4 7
+AB(0) | 228 0 22 8
+AB(0) | 229 0 53 50
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 230 1 34 -2
+AB(36/52) | 231 1 36 52
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 232 1 46 17
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 233 1 8 35
+AB(24/33) | 234 1 24 53
+RangeError: Invalid array buffer max length | 235 5 38 27
+AB(21/45) | 236 2 21 35
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 237 1 12 24
+AB(32/46) | 238 2 32 15
+AB(29/31) | 239 5 29 21
+RangeError: Invalid array buffer length | 240 3 -2 -5
+AB(41) | 241 2 41 34
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | 242 1 3 -2
+AB(7) | 243 4 7 28
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | 244 3 6 12
+AB(1) | 245 4 -1 38
+AB(43) | 246 3 43 37
+AB(4/10) | 247 5 -4 0
+AB(0) | 248 0 30 29
+AB(34) | 249 2 34 3
+AB(11/11) | 250 5 11 1
+AB(0) | 251 0 -1 19
+AB(41) | 252 4 41 1
+AB(36) | 253 2 36 27
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 254 1 6 32
+RangeError: Invalid array buffer max length | 255 5 40 4
+AB(13/27) | 256 5 13 17
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 257 1 29 8
+AB(21) | 258 2 9 53
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | 259 3 28 48
+AB(41) | 260 3 41 42
+AB(0) | 261 0 24 -1
+AB(50) | 262 4 50 10
+AB(4) | 263 2 24 19
+AB(45/46) | 264 1 45 42
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 265 1 17 42
+AB(4/12) | 266 5 -4 2
+AB(16) | 267 3 16 38
+AB(19/63) | 268 5 19 53
+AB(45) | 269 3 45 37
+AB(0) | 270 0 34 5
+TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer | 271 2 1 51
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 272 1 27 8
+AB(36) | 273 3 36 49
+AB(18) | 274 2 -4 13
+RangeError: Invalid array buffer max length | 275 5 35 6
+AB(0) | 276 0 37 35
+AB(12) | 277 2 -4 -2
+AB(3/38) | 278 5 -3 28
+AB(0) | 279 0 40 39
+AB(47) | 280 3 47 5
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 281 1 14 -2
+TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer | 282 0 51 27
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 283 1 10 11
+AB(8/56) | 284 5 8 46
+RangeError: Invalid array buffer max length | 285 5 51 12
+RangeError: Invalid array buffer max length | 286 5 21 10
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 287 1 -3 44
+RangeError: Invalid array buffer length | 288 3 -1 38
+RangeError: Invalid array buffer max length | 289 5 43 2
+AB(0) | 290 0 49 49
+AB(0) | 291 0 40 50
+AB(33/48) | 292 1 33 1
+RangeError: Invalid array buffer length | 293 3 -1 4
+AB(0/48) | 294 1 0 44
+AB(29) | 295 3 29 47
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | 296 1 33 15
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | 297 1 38 53
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | 298 1 29 39
+AB(1) | 299 3 1 -3
+AB(45) | 300 2 45 46
+AB(48) | 301 4 48 47
+AB(21) | 302 4 21 10
+AB(0) | 303 0 26 28
+AB(14) | 304 3 14 7
+AB(21/40) | 305 2 21 19
+AB(29) | 306 2 21 29
+AB(41/48) | 307 5 41 38
+AB(39) | 308 3 39 51
+AB(44) | 309 2 44 50
+AB(38) | 310 4 38 54
+AB(39) | 311 2 39 7
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 312 1 10 43
+AB(29) | 313 4 29 -5
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 314 1 17 36
+AB(39) | 315 4 39 18
+RangeError: Invalid array buffer max length | 316 5 41 15
+AB(2) | 317 4 -2 33
+RangeError: Invalid array buffer max length | 318 5 18 5
+AB(40/56) | 319 2 40 23
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 320 1 53 24
+AB(0) | 321 0 -1 19
+RangeError: ArrayBuffer.prototype.resize: Invalid length parameter | 322 1 -1 41
+AB(0) | 323 0 8 27
+AB(3) | 324 2 32 -5
+AB(50) | 325 2 50 3
+AB(1) | 326 4 1 22
+TypeError: Cannot perform ArrayBuffer.prototype.transferToFixedLength on a detached ArrayBuffer | 327 3 48 1
+AB(6/24) | 328 5 6 14
+AB(0) | 329 0 46 23
+AB(45/49) | 330 2 45 49
+AB(29) | 331 2 44 48
+AB(10/16) | 332 5 10 6
+AB(34) | 333 2 34 10
+AB(32) | 334 4 32 54
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 335 1 3 39
+AB(50) | 336 2 50 6
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 337 1 7 47
+AB(5) | 338 4 5 4
+AB(31) | 339 4 31 2
+AB(17/62) | 340 5 17 52
+AB(35) | 341 4 35 -4
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 342 1 8 51
+AB(2) | 343 4 2 46
+AB(0) | 344 0 -1 9
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 345 1 34 5
+AB(36) | 346 4 36 25
+AB(0) | 347 0 16 18
+AB(0) | 348 0 52 7
+RangeError: Invalid array buffer max length | 349 5 43 1
+AB(8/40) | 350 2 0 -5
+AB(50) | 351 4 50 -3
+AB(40) | 352 3 40 38
+AB(45) | 353 2 45 41
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 354 1 7 48
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 355 1 22 11
+AB(25/48) | 356 5 25 38
+AB(28) | 357 4 28 -3
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 358 1 11 41
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 359 1 19 45
+AB(44) | 360 3 44 33
+AB(34/42) | 361 1 34 26
+AB(4) | 362 4 4 45
+AB(28) | 363 0 6 41
+AB(0) | 364 0 46 45
+AB(15) | 365 3 15 15
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 366 1 20 29
+AB(12/56) | 367 1 12 -4
+AB(31/48) | 368 5 31 38
+AB(4/50) | 369 5 -4 40
+AB(8) | 370 3 8 5
+AB(51) | 371 4 51 20
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 372 1 -3 -2
+RangeError: Invalid array buffer max length | 373 5 33 18
+TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer> | 374 1 44 30
+AB(18/44) | 375 5 18 34
+AB(6/48) | 376 5 6 38
+AB(51) | 377 4 51 29
+AB(1/60) | 378 5 -1 50
+AB(0) | 379 0 49 51
+RangeError: Invalid array buffer max length | 380 5 50 33
+AB(19/32) | 381 2 13 0
+AB(47/52) | 382 1 47 51
+AB(11) | 383 4 11 52
+AB(2) | 384 4 2 38
+AB(3/57) | 385 1 3 25
+AB(29) | 386 3 29 -3
+AB(21) | 387 4 21 11
+AB(19) | 388 3 19 11
+AB(27) | 389 4 27 44
+AB(16) | 390 4 16 37
+TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer | 391 2 43 53
+AB(42/52) | 392 1 42 43
+AB(30) | 393 4 30 33
+AB(51) | 394 4 51 35
+AB(43) | 395 3 43 45
+AB(24) | 396 3 24 6
+AB(5/29) | 397 5 -5 19
+AB(4) | 398 2 18 8
+RangeError: Invalid array buffer max length | 399 5 50 27
+AB(3),AB(23),AB(4),AB(15),AB(0),AB(3/31),AB(12/51),AB(17)
+# ok

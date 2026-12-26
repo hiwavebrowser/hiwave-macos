@@ -1,0 +1,99 @@
+{
+ "chrome": "Chrome/148.0.7778.216",
+ "bare_1": {
+  "tables": 1,
+  "width": 30,
+  "height": 10,
+  "ms": 1
+ },
+ "bare_6": {
+  "tables": 6,
+  "width": 30,
+  "height": 10,
+  "ms": 0
+ },
+ "bare_12": {
+  "tables": 12,
+  "width": 30,
+  "height": 10,
+  "ms": 0
+ },
+ "bare_20": {
+  "tables": 20,
+  "width": 30,
+  "height": 10,
+  "ms": 0
+ },
+ "bare_24": {
+  "tables": 24,
+  "width": 30,
+  "height": 10,
+  "ms": 0
+ },
+ "bare_30": {
+  "tables": 30,
+  "width": 30,
+  "height": 10,
+  "ms": 1
+ },
+ "bare_60": {
+  "tables": 60,
+  "width": 30,
+  "height": 10,
+  "ms": 1
+ },
+ "bare_120": {
+  "tables": 120,
+  "width": 30,
+  "height": 10,
+  "ms": 3
+ },
+ "default_1": {
+  "tables": 1,
+  "width": 36,
+  "height": 16,
+  "ms": 0
+ },
+ "default_6": {
+  "tables": 6,
+  "width": 66,
+  "height": 46,
+  "ms": 0
+ },
+ "default_12": {
+  "tables": 12,
+  "width": 102,
+  "height": 82,
+  "ms": 0
+ },
+ "default_20": {
+  "tables": 20,
+  "width": 150,
+  "height": 130,
+  "ms": 0
+ },
+ "default_24": {
+  "tables": 24,
+  "width": 174,
+  "height": 154,
+  "ms": 0
+ },
+ "default_30": {
+  "tables": 30,
+  "width": 210,
+  "height": 190,
+  "ms": 0
+ },
+ "default_60": {
+  "tables": 60,
+  "width": 390,
+  "height": 370,
+  "ms": 1
+ },
+ "default_120": {
+  "tables": 120,
+  "width": 750,
+  "height": 730,
+  "ms": 2
+ }
+}

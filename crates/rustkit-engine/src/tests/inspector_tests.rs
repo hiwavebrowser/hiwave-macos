@@ -383,6 +383,8 @@ fn a_network_errors_kind_is_never_read_from_its_text() {
     }
     let lookup = NetError::HttpError(HttpError::LookupFailed("nowhere.test: no addresses".into()));
     assert_eq!(net_error_kind(&lookup), "dns");
+    let headers = NetError::HttpError(HttpError::HeadersTooLarge(1));
+    assert_eq!(net_error_kind(&headers), "headers_too_large");
 }
 
 /// A request's method is a standard one, else `OTHER`: a page chooses it

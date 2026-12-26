@@ -35,7 +35,7 @@
     var jsonParse = JSON.parse, isArray = Array.isArray, toString = String;
     var construct = Reflect.construct, objCreate = Object.create;
     var dispatch = uncurry(EventTarget.prototype.dispatchEvent), listen = uncurry(EventTarget.prototype.addEventListener);
-    var later = g.setTimeout, wakeSoon = __rk.wakeSoon, reportError = __rk.reportError, DOMExc = g.DOMException;
+    var later = __rk.queueTask, wakeSoon = __rk.wakeSoon, reportError = __rk.reportError, DOMExc = g.DOMException;
 
     // Channel state by object, and live channels by hub id (for delivery).
     var STATES = new WeakMap(), getState = uncurry(WeakMap.prototype.get), setState = uncurry(WeakMap.prototype.set);
@@ -140,7 +140,7 @@
         try { items = jsonParse(raw); } catch (_) {}
         if (!isArray(items)) return 0;
         for (var i = 0; i < items.length; i++) {
-            later(deliver, 0, items[i]);
+            later(deliver, items[i]);
         }
         return items.length;
     };

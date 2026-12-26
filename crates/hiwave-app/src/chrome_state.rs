@@ -84,6 +84,18 @@ impl<V: ChromeUi> CoalescedChrome<V> {
         (!parts.is_empty()).then(|| (format!("{{{}}}", parts.join(",")), deduped))
     }
 
+    /// The chrome's page is new (PAGE-RECOVERY): queue every value it was
+    /// last sent, except those this turn already has newer.
+    pub(crate) fn send_all_again(&self) {
+        let sent = std::mem::take(&mut *self.sent.borrow_mut());
+        let mut pending = self.pending.borrow_mut();
+        for (key, json) in sent {
+            if !pending.iter().any(|(k, _)| *k == key) {
+                pending.push((key, json));
+            }
+        }
+    }
+
     /// Record what a script that reached the chrome carried.
     fn note_sent(&self, result: &Result<(), String>, values: Vec<(&'static str, String)>) {
         if result.is_ok() {
@@ -172,6 +184,20 @@ mod tests {
             ..Default::default()
         };
         Arc::new(Mutex::new(crate::AppState::new(config).expect("app state in a temp dir")))
+    }
+
+    #[test]
+    fn a_new_chrome_page_is_sent_everything_again() {
+        let scripts = Rc::new(RefCell::new(Vec::new()));
+        let chrome = CoalescedChrome::new(Fake(scripts.clone()), true);
+        chrome.send_state("tabs", "[1]".into());
+        chrome.send_state("shield", "{}".into());
+        chrome.flush_state();
+        chrome.send_state("tabs", "[2]".into());
+        chrome.send_all_again();
+        chrome.flush_state();
+        let last = payload(scripts.borrow().last().unwrap());
+        assert_eq!(last, serde_json::json!({ "tabs": [2], "shield": {} }));
     }
 
     /// The object a bridge script carries.

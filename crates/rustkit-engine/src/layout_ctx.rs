@@ -22,9 +22,11 @@ use rustkit_layout::FontLoader;
 use crate::{EngineViewId, StyleRecord};
 
 pub(crate) struct LayoutCtx {
-    /// Decoded images: the build reads natural sizes from it (and decodes a
-    /// `data:` image in place).
+    /// The decode threads every page's images share, with their counters. The images themselves are each
+    /// page's own ([`crate::page_images`]).
     pub(crate) image_manager: Arc<ImageManager>,
+    /// What a build of no view reads.
+    pub(crate) viewless_images: Rc<crate::page_images::PageImages>,
     /// Webfont loader. PER-ENGINE AND Arc-SHARED per the 2026-08-08 design
     /// pin: one loader for the whole engine, with cross-site isolation
     /// provided by the partition key on every operation rather than by
@@ -44,17 +46,18 @@ pub(crate) struct LayoutCtx {
     /// only that view's). Set by `build_layout_for_view` around the build;
     /// `None` outside one.
     pub(crate) building: RefCell<Option<Rc<BuildView>>>,
-    /// Parsed SVG documents keyed by URL. SVGs referenced from <img> are
-    /// vector content — they bypass ImageManager's raster decode (which
-    /// rejects them as "Unknown image format") and are spliced into the
-    /// display list as vector commands at build time.
+    /// Parsed SVG documents keyed by their own content: inline `<svg>` markup
+    /// and `data:` URLs. Fetched ones are their page's
+    /// (`page_images::PageImages`). SVGs are vector content — they bypass
+    /// ImageManager's raster decode (which rejects them as "Unknown image
+    /// format") and are spliced into the display list as vector commands at
+    /// build time.
     pub(crate) svg_cache: RefCell<HashMap<String, rustkit_svg::SvgDocument>>,
-    /// The SVG images of `svg_cache` (fetched or data: URLs, not inline
-    /// `<svg>`), shared with the canvas image loader: a canvas
+    /// The `data:` SVG images of `svg_cache`, shared with the canvas image loader: a canvas
     /// `drawImage` of an SVG `<img>` rasterizes its path list (STR-7
     /// slice 3).
     pub(crate) canvas_svgs: crate::canvas_paint::CanvasSvgs,
-    /// Moves whenever an SVG image (fetched or a `data:` URL) enters `svg_cache`: an `<img>`'s
+    /// Moves whenever a `data:` SVG image enters `svg_cache`: an `<img>`'s
     /// natural size can come from there, so a kept box tree built before it is stale
     /// ([`Self::image_generation`]).
     pub(crate) svg_images: std::cell::Cell<u64>,
@@ -77,8 +80,10 @@ pub(crate) struct LayoutCtx {
 
 impl Default for LayoutCtx {
     fn default() -> Self {
+        let image_manager = Arc::new(ImageManager::new());
         Self {
-            image_manager: Arc::new(ImageManager::new()),
+            viewless_images: crate::page_images::PageImages::new(&image_manager, None),
+            image_manager,
             font_loader: Arc::new(FontLoader::new()),
             style_trace: RefCell::default(),
             building: RefCell::default(),
@@ -89,15 +94,6 @@ impl Default for LayoutCtx {
             svg_prepass: RefCell::default(),
             nested_contexts: std::cell::Cell::new(false),
         }
-    }
-}
-
-impl LayoutCtx {
-    /// What an `<img>`'s natural size can come from has changed when this moves: a raster image
-    /// entered or left the image cache, or an SVG image entered the SVG cache. The kept box tree
-    /// records it at its build and is refused when it differs (#1304; the SVG half after batch 108).
-    pub(crate) fn image_generation(&self) -> u64 {
-        self.image_manager.cache_generation().wrapping_add(self.svg_images.get())
     }
 }
 
@@ -113,8 +109,9 @@ pub(crate) struct BuildView {
     pub(crate) id: EngineViewId,
     /// `None` when the view is not (or no longer) in the engine.
     pub(crate) lay: Option<Rc<ViewLayout>>,
-    /// The document's URL: the font partition.
     pub(crate) url: Option<Url>,
+    /// The font partition: the top-level page's site.
+    pub(crate) font_site: rustkit_layout::TopLevelSite,
     /// The document base URL (`<base href>`, else the document's URL): relative
     /// resource URLs (NAV-FORMS).
     pub(crate) base_url: Option<Url>,
@@ -122,6 +119,8 @@ pub(crate) struct BuildView {
     pub(crate) viewport: Option<(f32, f32)>,
     /// The device pixel ratio an `<img>`'s `srcset` is selected for (E54b).
     pub(crate) dpr: f32,
+    /// Device px per CSS px (`rustkit_css::device_scale` while it builds).
+    pub(crate) scale: f32,
     /// Focus is per-VIEW but the recursive layout builder is view-agnostic,
     /// so the alternative was checking "is this node focused in ANY view",
     /// which would mark a node focused in one view while building another.
@@ -201,6 +200,7 @@ impl LayoutCtx {
         // after them: read before `build`, while it is certainly set.
         let partial_build = crate::restyle_build_active();
         crate::relayout_cause::set_last_build_partial(false);
+        rustkit_css::device_scale::set(view.scale);
         let prev = self.building.replace(Some(Rc::new(view)));
         let _restore = Restore { ctx: self, prev };
         let built = build();
@@ -560,10 +560,6 @@ impl LayoutCtx {
         self.building.borrow().as_ref().map(|b| b.external_sheet_owners.clone()).unwrap_or_default()
     }
 
-    pub(crate) fn building_url(&self) -> Option<Url> {
-        self.building.borrow().as_ref().and_then(|b| b.url.clone())
-    }
-
     /// The document base URL of the view being built.
     pub(crate) fn building_base_url(&self) -> Option<Url> {
         self.building.borrow().as_ref().and_then(|b| b.base_url.clone())
@@ -575,6 +571,8 @@ impl LayoutCtx {
 /// only reads, apart from the three outputs at the end.
 #[derive(Default)]
 pub(crate) struct ViewLayout {
+    /// The images of the view's page, its frames' included. `None` before the first document.
+    pub(crate) images: RefCell<Option<Rc<crate::page_images::PageImages>>>,
     /// Currently focused DOM node.
     pub(crate) focused_node: Cell<Option<rustkit_dom::NodeId>>,
     /// The element the pointer is over and the elements above it (raw
@@ -619,6 +617,8 @@ pub(crate) struct ViewLayout {
     /// The `<select>` drop-down open in this view, if one is
     /// (`select_popup`). Its commands follow the page's in the display list.
     pub(crate) select_popup: RefCell<Option<crate::select_popup::SelectPopup>>,
+    /// The message at an invalid form control, while it shows (`validity_bubble`).
+    pub(crate) validity_bubble: RefCell<Option<crate::validity_bubble::ValidityBubble>>,
     /// The press that closed a drop-down: its release is the popup's too,
     /// and goes nowhere on the page.
     pub(crate) select_popup_release: Cell<bool>,
@@ -627,7 +627,7 @@ pub(crate) struct ViewLayout {
     /// page's and the popup stays open.
     pub(crate) select_popup_opening_press: Cell<bool>,
     /// How many commands at the end of the view's display list are the
-    /// popup's (0 when none).
+    /// popup's and the validation message's (0 when none).
     pub(crate) select_popup_painted: Cell<usize>,
     /// Type-to-select on a focused, closed drop-down: the select (raw
     /// NodeId) and what has been typed at it.
@@ -899,6 +899,8 @@ pub(crate) struct ViewLayout {
     pub(crate) failed_images: RefCell<FailedImages>,
     /// E54: which `<img>` elements have heard `load`, and for which image.
     pub(crate) loaded_images: RefCell<LoadedImages>,
+    /// The `blob:` pictures this document's store answered for.
+    pub(crate) blob_images: RefCell<crate::blob_images::BlobImages>,
 }
 
 impl ViewLayout {
@@ -945,9 +947,8 @@ pub(crate) struct LoadedImages {
     /// like one in the document; it leaves the list once it has heard, and
     /// comes back if its `src` is written again.
     pub(crate) detached: Vec<usize>,
-    /// The URLs the engine gave up on (an image's budget ran out, or it got
-    /// no slot within its pass's cap) and which `<img>` elements were told
-    /// so, by [`Self::key`]. Not a failure: no event fires, and the element
+    /// The URLs the engine gave up on (`FetchedImages::gave_up`) and which
+    /// `<img>` elements were told so, by [`Self::key`]. Not a failure: no event fires, and the element
     /// reads as loading, but a `decode()` waiting on it resolves (E54 R1).
     /// A pass that asks for such a URL again takes it out.
     pub(crate) gave_up: std::collections::HashSet<String>,
@@ -977,13 +978,12 @@ impl LoadedImages {
 /// The current document's failed image loads ([`ViewLayout::failed_images`]).
 ///
 /// A URL is in `urls` only once its load has failed: an error status, a
-/// failed connection, bytes that do not decode (`FetchedImages::failed`).
+/// failed connection, a server that fell silent, bytes that do not decode
+/// (`FetchedImages::failed`).
 /// A request that is still out is not in here, however long it has been
 /// out, nor is one the load stopped waiting for (that one goes on as live
-/// work). Nor is one the engine gave up on, its own budget spent or no slot
-/// within the pass's cap (`FetchedImages::gave_up`): that image was slow,
-/// not broken, Chrome would still load it, and its element keeps what it
-/// paints and hears nothing. A pass that asks for a failed URL again takes
+/// work). Nor is one the engine gave up on (`FetchedImages::gave_up`): its
+/// element keeps what it paints and hears nothing. A pass that asks for a failed URL again takes
 /// it out when it starts the request.
 ///
 /// `error` goes to the `<img>` elements in the document and to those
@@ -1061,8 +1061,10 @@ mod tests {
             id: EngineViewId::new(),
             lay: Some(lay.clone()),
             url: None,
+            font_site: rustkit_layout::TopLevelSite::opaque(),
             base_url: None,
             dpr: 1.0,
+            scale: 1.0,
             viewport: None,
             focus: None,
             external_sheets: Rc::default(),

@@ -59,26 +59,6 @@
         var e = engineSelection ? engineSelection(el, s.start, s.end, s.dir) : null;
         if (e) { s.start = e.start; s.end = e.end; s.dir = e.dir; }
     }
-    // Validity (HTML §4.10.20.3) for the constraints this rung models.
-    var customValidity = new WeakMap();
-    function validityOf(el) {
-        var v = el.value, min = el.minLength, max = el.maxLength, pat = el.getAttribute('pattern');
-        var patternMismatch = false;
-        if (pat !== null && v !== '') {
-            try { patternMismatch = !new RegExp('^(?:' + pat + ')$').test(v); } catch (e) {}
-        }
-        var r = {
-            valueMissing: el.required && v === '',
-            tooShort: min > 0 && v !== '' && v.length < min,
-            tooLong: max >= 0 && v.length > max,
-            patternMismatch: patternMismatch,
-            typeMismatch: false, stepMismatch: false, rangeUnderflow: false,
-            rangeOverflow: false, badInput: false,
-            customError: !!customValidity.get(el)
-        };
-        r.valid = !Object.keys(r).some(function (k) { return r[k]; });
-        return r;
-    }
     [HTMLInputElement, HTMLTextAreaElement].forEach(function (C) {
         var P = C.prototype;
         getter(P, 'selectionStart', function () { return selectionOf(this).start; });
@@ -86,16 +66,6 @@
         getter(P, 'selectionDirection', function () { return selectionOf(this).dir; });
         P.setSelectionRange = function (start, end, dir) { setSelection(this, start, end, dir); };
         P.select = function () { setSelection(this, 0, this.value.length); };
-        getter(P, 'validity', function () { return validityOf(this); });
-        getter(P, 'willValidate', function () { return !this.disabled && !this.readOnly; });
-        getter(P, 'validationMessage', function () { return customValidity.get(this) || ''; });
-        P.setCustomValidity = function (msg) { customValidity.set(this, String(msg)); };
-        P.checkValidity = function () {
-            if (!this.willValidate || validityOf(this).valid) return true;
-            this.dispatchEvent(new Event('invalid', { cancelable: true }));
-            return false;
-        };
-        P.reportValidity = P.checkValidity;
         [['maxLength', 'maxlength'], ['minLength', 'minlength']].forEach(function (p) {
             accessor(P, p[0], function () {
                 var n = parseInt(this.getAttribute(p[1]), 10);

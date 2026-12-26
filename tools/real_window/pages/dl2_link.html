@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>DL2 link</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #00ff00; }
+  a { display: block; height: 100vh; font-size: 24px; }
+</style>
+<!-- The whole page is one link, described by the query (JSON): href, download, target, or blob (its text). -->
+<a id="a">file</a>
+<script>
+  var link = JSON.parse(decodeURIComponent(location.search.slice(1))), a = document.getElementById('a');
+  ['href', 'download', 'target'].forEach(function (k) { if (link[k] !== undefined) a.setAttribute(k, link[k]); });
+  if (link.blob !== undefined) {
+    // As export buttons do: a link made for the click, and its URL taken back at once.
+    a.href = '#';
+    a.addEventListener('click', function (e) {
+      e.preventDefault();
+      var made = document.createElement('a'), url = URL.createObjectURL(new Blob([link.blob], { type: 'text/csv' }));
+      made.href = url; made.download = link.download; made.click(); URL.revokeObjectURL(url);
+    });
+  }
+  fetch('/beacon?dl2-ready');
+</script>

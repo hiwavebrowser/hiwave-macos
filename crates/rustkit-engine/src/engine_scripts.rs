@@ -1,5 +1,9 @@
 use super::*;
 
+/// Why a script with an `src` that names nothing to fetch is not run. Its element hears `error`.
+const EMPTY_SRC: &str = "empty src";
+const UNPARSEABLE_SRC: &str = "unparseable src";
+
 impl Engine {
     /// Collect the document's `<script>`s in document order and start
     /// fetching the external ones. The returned feed borrows nothing from
@@ -22,14 +26,17 @@ impl Engine {
         // Collect in document order.
         enum Body {
             Inline(String),
-            /// The `src`, and a classic script's `crossorigin` credentials mode (SCRIPT-CROSSORIGIN-MODE).
-            External(Url, Option<rustkit_net::CredentialsMode>),
+            /// The `src`, a classic script's `crossorigin` credentials mode (SCRIPT-CROSSORIGIN-MODE), and the
+            /// `integrity` attribute.
+            External(Url, Option<rustkit_net::CredentialsMode>, Option<String>),
         }
         let mut entries: Vec<(String, usize, Result<(ScriptTiming, Body), ScriptOutcome>, bool, &'static str)> =
             Vec::new();
         let mut index = 0usize;
         // Inline import maps, for resolving the module graph prefetch.
         let mut import_maps: Vec<String> = Vec::new();
+        // The module URLs elements name, in document order.
+        let mut named_modules: Vec<(String, Option<String>)> = Vec::new();
         // The base URL in force where the parser meets each script: the first `<base
         // href>` before it in tree order, else the document's address (Chrome 148: a
         // `<script src>` before the `<base>` is fetched from the address, one after it
@@ -43,10 +50,11 @@ impl Engine {
                     frozen_base = Some(base.join(href.trim()).unwrap_or_else(|_| base.clone()));
                 }
             }
+            let script_base = frozen_base.as_ref().unwrap_or(base);
+            named_modules.extend(module_prefetch::named_module(node, script_base));
             if node.tag_name().map(|t| t.eq_ignore_ascii_case("script")) != Some(true) {
                 return;
             }
-            let script_base = frozen_base.as_ref().unwrap_or(base);
             if node.get_attribute("src").is_none()
                 && node
                     .get_attribute("type")
@@ -62,7 +70,7 @@ impl Engine {
                 Ok(ScriptTiming::Async) => "async",
                 _ => "parser",
             };
-            let src = node.get_attribute("src").map(str::trim);
+            let src = node.get_attribute("src").map(module_prefetch::without_spaces);
             let label = match src {
                 // Not the text itself: what does not parse cannot be reduced
                 // to origin and path, and its query may carry a session.
@@ -70,10 +78,15 @@ impl Engine {
                 None => format!("inline#{index}"),
             };
             let entry = timing.and_then(|timing| match src {
+                // Not the document's own URL: nothing is fetched (HTML, "prepare the script element").
+                Some("") => Err(ScriptOutcome::Skipped(EMPTY_SRC)),
                 Some(s) => script_base
                     .join(s)
-                    .map(|u| (timing, Body::External(u, script_cors::credentials(node.get_attribute("crossorigin")))))
-                    .map_err(|_| ScriptOutcome::Skipped("unparseable src")),
+                    .map(|u| {
+                        let cors = script_cors::credentials(node.get_attribute("crossorigin"));
+                        (timing, Body::External(u, cors, node.get_attribute("integrity").map(str::to_string)))
+                    })
+                    .map_err(|_| ScriptOutcome::Skipped(UNPARSEABLE_SRC)),
                 None => Ok((timing, Body::Inline(node.text_content()))),
             });
             entries.push((label, node.id.raw(), entry, is_module_script(node), kind));
@@ -108,6 +121,10 @@ impl Engine {
         // the scripts are all in; it never holds them. Boa takes the
         // answers (or awaits the one still out) when it asks for those
         // imports at run time.
+        let rules = Rc::new(module_prefetch::ModuleRules::new(
+            module_prefetch::merged_import_map(&import_maps, &base),
+            named_modules,
+        ));
         let prefetch = module_prefetch::ModulePrefetch::default();
         let (discovered, discoveries) = futures::channel::mpsc::unbounded::<module_prefetch::DiscoveredModule>();
         let walker = match &policy {
@@ -118,7 +135,7 @@ impl Engine {
                     policy.clone(),
                     loader.clone(),
                     base.clone(),
-                    import_maps,
+                    rules.clone(),
                     tokio::time::Instant::now() + SCRIPT_NETWORK_CAP,
                     inspector.clone(),
                 ))
@@ -145,6 +162,7 @@ impl Engine {
             .collect();
         let slots: Rc<std::cell::RefCell<Vec<Option<FetchedScript>>>> =
             Rc::new(std::cell::RefCell::new((0..meta.len()).map(|_| None).collect()));
+        let feed_rules = rules.clone();
         let scripts = futures::stream::iter(entries.into_iter().enumerate().map(move |(position, (label, node_id, entry, is_module, kind))| {
                 let loader = loader.clone();
                 let referrer = referrer.clone();
@@ -153,8 +171,9 @@ impl Engine {
                 let inspector = inspector.clone();
                 let discovered = discovered.clone();
                 let shared_module = match &entry {
-                    Ok((_, Body::External(url, _))) if is_module => {
+                    Ok((_, Body::External(url, ..))) if is_module => {
                         let shared = module_fetches.entry(url.clone()).or_insert_with(|| {
+                            let integrity = rules.integrity(url.as_str());
                             let (policy, loader, base, inspector, url) =
                                 (policy.clone(), loader.clone(), base.clone(), inspector.clone(), url.clone());
                             async move {
@@ -167,7 +186,7 @@ impl Engine {
                                     .begin_request(&url, "GET", ResourceType::Module, Some("parser"))
                                     .map(|g| g.waits_on(&rustkit_net::policy::SlotWait::new()));
                                 let wait = guard.as_ref().and_then(|g| g.slot()).cloned();
-                                let fetch = policy.fetch_module_waited(&loader, &url, &base, wait.as_ref());
+                                let fetch = policy.fetch_module_waited(&loader, &url, &base, wait.as_ref(), integrity.as_deref());
                                 let deadline = tokio::time::Instant::now() + SCRIPT_NETWORK_CAP;
                                 let guard = guard.map(|g| g.deadline(deadline));
                                 let fetched = tokio::time::timeout_at(deadline, fetch).await;
@@ -176,6 +195,7 @@ impl Engine {
                                     Ok(Ok(module)) => Ok((module.final_url.to_string(), module.source)),
                                     Ok(Err(denial)) => Err(ScriptOutcome::FetchFailed(match denial {
                                         rustkit_net::policy::Denial::BadStatus(status) => FetchFailure::Status(status),
+                                        rustkit_net::policy::Denial::Integrity(why) => FetchFailure::Integrity(why),
                                         denial => FetchFailure::Transport(format!("{denial}")),
                                     })),
                                     Err(_) => Err(ScriptOutcome::FetchFailed(FetchFailure::Transport(
@@ -195,7 +215,7 @@ impl Engine {
                     let mut label = label;
                     let external = matches!(entry, Ok((_, Body::External(..))));
                     let requested = match &entry {
-                        Ok((_, Body::External(url, _))) => Some(url.clone()),
+                        Ok((_, Body::External(url, ..))) => Some(url.clone()),
                         _ => None,
                     };
                     let fetch_started = std::time::Instant::now();
@@ -208,8 +228,8 @@ impl Engine {
                         Ok((timing, Body::Inline(text))) => Ok((timing, text)),
                         // A module is fetched through the policy's one
                         // module entry point (script destination, CORS,
-                        // JavaScript MIME, 2xx, shield, budgets); its
-                        // identity is the URL it ends up at.
+                        // JavaScript MIME, 2xx, shield, budgets); it runs
+                        // as the URL it ends up at.
                         // One fetch per module URL (see `module_fetches`).
                         Ok((timing, Body::External(..))) if is_module => match shared_module {
                             Some(shared) => shared.await.map(|(final_url, source)| {
@@ -222,7 +242,7 @@ impl Engine {
                             }),
                             None => Err(ScriptOutcome::Skipped("module fetch not started")),
                         },
-                        Ok((timing, Body::External(url, cors))) => {
+                        Ok((timing, Body::External(url, cors, integrity))) => {
                             let fetch = async {
                                 let deadline = tokio::time::Instant::now() + SCRIPT_NETWORK_CAP;
                                 let guard = inspector
@@ -253,13 +273,21 @@ impl Engine {
                                         // A crossorigin script the CORS check allowed is reported in full.
                                         without_detail = cors.is_none()
                                             && script_error_detail::of_response(page_url.as_ref(), &response);
+                                        let eligible =
+                                            script_cors::integrity_eligible(page_url.as_ref(), &response, cors.is_some());
                                         let received = guard.map(|g| g.received(&response));
-                                        match response.text().await {
+                                        match response.text_with_integrity(integrity.as_deref(), eligible).await {
                                             Ok(text) => {
                                                 if let Some(received) = received {
                                                     received.read(text.len());
                                                 }
                                                 Ok((timing, text))
+                                            }
+                                            Err(rustkit_net::NetError::Integrity(why)) => {
+                                                if let Some(received) = received {
+                                                    received.fail(FailureStage::Policy, inspector::INTEGRITY_REFUSED);
+                                                }
+                                                Err(ScriptOutcome::FetchFailed(FetchFailure::Integrity(why)))
                                             }
                                             Err(e) => {
                                                 if let Some(received) = received {
@@ -297,6 +325,7 @@ impl Engine {
                     };
                     let fetched = ScriptFetched {
                         kind,
+                        requested: requested.clone(),
                         fetch: external.then(|| fetch_started.elapsed()),
                         arrived: external.then(std::time::Instant::now),
                         without_detail,
@@ -343,7 +372,7 @@ impl Engine {
             futures::join!(fill, walk);
         }
         .boxed_local();
-        Some(ScriptFeed { entries: meta, parser_sheets: Rc::new(parser_sheets), slots, driver: Some(driver), prefetch })
+        Some(ScriptFeed { entries: meta, parser_sheets: Rc::new(parser_sheets), slots, driver: Some(driver), prefetch, rules: feed_rules })
     }
 
     /// Fetch and run external scripts the page inserted.
@@ -375,7 +404,7 @@ impl Engine {
         if nav_cancel::cancelled(watch) {
             return true;
         }
-        let Some(inserted) = self.views.get(&id).map(|view| view.live_inserted.clone()) else {
+        let Some((inserted, sizes)) = self.views.get(&id).map(|view| (view.live_inserted.clone(), view.script_sizes.clone())) else {
             return true;
         };
         let rounds = if wait { 4 } else { 1 };
@@ -393,6 +422,7 @@ impl Engine {
                     referrer,
                     inspector,
                     &inserted,
+                    &sizes,
                     deadline,
                     execute,
                 ),
@@ -534,6 +564,7 @@ impl Engine {
         .await;
         let parked = script_net::take_parked_deliveries();
         let handed = script_net::take_handed_requests();
+        let handed_sockets = script_net::take_handed_sockets();
         if let Some(view) = self.views.get_mut(&id) {
             for delivery in parked {
                 view.live_requests
@@ -541,6 +572,7 @@ impl Engine {
             }
             // The timer horizon's requests still out (LOAD-WAITS-ON-TIMER-BEACONS).
             view.live_requests.extend(handed);
+            view.web_sockets.extend(handed_sockets);
         }
         if let Some(view) = self.views.get_mut(&id) {
             log.append(&mut view.script_log);
@@ -648,6 +680,39 @@ impl Engine {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_net_requests())).unwrap_or_default()
     }
 
+    /// `window.stop()` in a parser-made script, or in its `load` or `error` handler: the parser stops where it is. What
+    /// follows the script in the document was never parsed (Chrome 148), no later parser script runs. The page itself goes
+    /// on: this script, its timers and its handlers are not stopped. True when the rest of the scripts do not run.
+    fn stop_parser_after(
+        &mut self,
+        id: EngineViewId,
+        bindings: &DomBindings,
+        document: Option<&Document>,
+        node_id: usize,
+        parser_blocking: bool,
+    ) -> bool {
+        if !bindings.take_stop_request() {
+            return false;
+        }
+        // Chrome 148: a stopped document never fires DOMContentLoaded or load.
+        bindings.mark_parser_stopped();
+        // What was in flight AT the stop() call is let go: the images script had written
+        // the `src` of then, which no fetch has started for. A write after the call (the
+        // same script, a timer, a later script) loads.
+        self.release_stopped_images(id, bindings.take_stopped_image_writes());
+        if !parser_blocking {
+            return false;
+        }
+        let mut at = document.and_then(|document| document.get_node(rustkit_dom::NodeId::new(node_id)));
+        while let Some(node) = at {
+            while let Some(next) = node.next_sibling() {
+                next.remove_from_parent();
+            }
+            at = node.parent();
+        }
+        true
+    }
+
     pub(crate) async fn run_page_scripts_with(
         &mut self,
         id: EngineViewId,
@@ -672,6 +737,7 @@ impl Engine {
         let document_url = view.url.clone();
         let inspector = view.inspector.clone();
         let view_document = view.document.clone();
+        let sizes = view.script_sizes.clone();
         bindings.set_scroll_state(view.scroll_offset, view.max_scroll_offset);
         if view.view_blurred {
             let _ = bindings.set_view_focused(false);
@@ -735,6 +801,20 @@ impl Engine {
                 .unwrap_or(message)
         };
 
+        // A script's `load` or `error` at its element, under the same guard as a script: a handler the budget stopped
+        // or a panic is the record given back, and after a panic nothing is fired.
+        let hear = |bindings: &DomBindings, node_id: usize, event: &str, source: &str| {
+            if poisoned.get() {
+                return None;
+            }
+            let record = run(bindings, source.to_string(), 0, &|_| {
+                #[cfg(test)]
+                timer_turn_tests_hook::at("script_event");
+                bindings.fire_script_event(node_id, event).map_err(strip)
+            });
+            matches!(record.outcome, ScriptOutcome::OverBudget | ScriptOutcome::EngineFailed(_)).then_some(record)
+        };
+
         // Import maps (inline only, as the spec has it) are read before any
         // module is resolved. A map that is not usable is reported and
         // changes nothing.
@@ -763,6 +843,9 @@ impl Engine {
                 }
             }
         }
+        for (url, integrity) in feed.rules.elements() {
+            bindings.name_module(url, integrity.as_deref());
+        }
         let _ = bindings.set_ready_state("loading");
         let scripts_started = std::time::Instant::now();
         let mut frame_at = std::time::Instant::now();
@@ -780,7 +863,7 @@ impl Engine {
                     Some((label, _, _, _, facts)) => facts.cancelled(&inspector, &label),
                     None => {
                         let (label, kind, _) = &feed.entries[position];
-                        ScriptFetched { kind, fetch: None, arrived: None, without_detail: true }.cancelled(&inspector, label);
+                        ScriptFetched { kind, requested: None, fetch: None, arrived: None, without_detail: true }.cancelled(&inspector, label);
                     }
                 }
             }
@@ -852,18 +935,43 @@ impl Engine {
             // Only a parser-blocking script (classic, no `defer`, no `async`) runs while the parser
             // still has a document to cut: `stop()` from any other finds it finished (Chrome 148).
             let parser_blocking = !is_module && matches!(&result, Ok((ScriptTiming::Classic, _)));
+            // The parser is done once the classic scripts have run: the
+            // deferred and module scripts (and the async ones this load runs
+            // after them) see `interactive` (HTML §13.2.7 "the end"; Chrome
+            // for Testing 148 fires `readystatechange` before the first of
+            // them). The DOMContentLoaded step's own update is then a no-op.
+            // Not after a panic: its listeners are the page's script too.
+            let ends = !parsing_ended && !poisoned.get() && feed.entries[position].2 >= 1;
+            if let (true, Some(bindings)) = (ends, slot.as_ref()) {
+                parsing_ended = true;
+                // A stop() a handler made before this point has made the document `complete`.
+                if !bindings.consume_stop() {
+                    let _ = bindings.set_ready_state("interactive");
+                }
+            }
             let source = match result {
                 Ok((_, text)) => Ok(text),
                 Err(outcome) if is_module => Err(outcome),
                 Err(outcome) => {
-                    // A classic script that will not run: logged in its place. One the CORS check refused
-                    // fires `error` at its element, as in Chrome 148 (SCRIPT-CROSSORIGIN-MODE).
-                    let cors = matches!(outcome, ScriptOutcome::FetchFailed(FetchFailure::Cors(_)));
+                    // A classic script that will not run: logged in its place. One that could not be fetched fires
+                    // `error` at its element, as in Chrome 148.
+                    let failed = matches!(
+                        outcome,
+                        ScriptOutcome::FetchFailed(_) | ScriptOutcome::Skipped(EMPTY_SRC | UNPARSEABLE_SRC)
+                    );
+                    let source = label.clone();
                     let record = ScriptRecord { source: label, bytes: 0, elapsed_ms: 0, outcome };
-                    facts.ended(&inspector, &record, None, cors.then_some("error"));
+                    let failed = failed && !poisoned.get();
+                    facts.ended(&inspector, &record, None, failed.then_some("error"));
                     inspector_glue::log_script(log, &inspector, record);
-                    if let (true, Some(bindings)) = (cors, slot.as_ref()) {
-                        let _ = bindings.fire_script_event(node_id, "error");
+                    if let (true, Some(bindings)) = (failed, slot.as_ref()) {
+                        log.extend(hear(bindings, node_id, "error", &source));
+                        inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
+                        let blocking = feed.entries[position].2 == 0;
+                        if self.stop_parser_after(id, bindings, view_document.as_deref(), node_id, blocking) {
+                            cancel_rest(feed, &mut rest);
+                            break;
+                        }
                     }
                     continue;
                 }
@@ -886,32 +994,21 @@ impl Engine {
                 cancel_rest(feed, &mut rest);
                 return;
             }
-            // The parser is done once the classic scripts have run: the
-            // deferred and module scripts (and the async ones this load runs
-            // after them) see `interactive` (HTML §13.2.7 "the end"; Chrome
-            // for Testing 148 fires `readystatechange` before the first of
-            // them). The DOMContentLoaded step's own update is then a no-op.
-            if !parsing_ended && feed.entries[position].2 >= 1 {
-                parsing_ended = true;
-                // A stop() a handler made before this point has made the document `complete`.
-                if !bindings.consume_stop() {
-                    let _ = bindings.set_ready_state("interactive");
-                }
-            }
             let text = match source {
                 Ok(text) => text,
                 Err(outcome) => {
                     // A module script that could not be fetched: logged, and
                     // its element hears `error`.
+                    let source_label = label.clone();
                     let record = ScriptRecord {
                         source: label,
                         bytes: 0,
                         elapsed_ms: 0,
                         outcome,
                     };
-                    facts.ended(&inspector, &record, None, Some("error"));
+                    facts.ended(&inspector, &record, None, (!poisoned.get()).then_some("error"));
                     log.push(record);
-                    let _ = bindings.fire_script_event(node_id, "error");
+                    log.extend(hear(bindings, node_id, "error", &source_label));
                     continue;
                 }
             };
@@ -930,23 +1027,29 @@ impl Engine {
                 log.push(record);
                 continue;
             }
-            // A script over MAX_PAGE_SCRIPT_BYTES is not started: Boa's
-            // parse of it alone would take more memory than a page should
-            // (about 85 bytes per source byte at its peak).
-            if text.len() > MAX_PAGE_SCRIPT_BYTES {
-                let record = ScriptRecord {
-                    source: label,
-                    bytes: text.len(),
-                    elapsed_ms: 0,
-                    outcome: ScriptOutcome::Skipped("too large to run inside the script budget"),
-                };
-                facts.ended(&inspector, &record, None, None);
+            // One that is too large is not started, and its element hears so, as one that was not fetched. An inline
+            // script has no `error` of its own.
+            if let Err(outcome) = sizes.admit(text.len(), &label, bindings, &inspector) {
+                let source = label.clone();
+                let fetched = !source.starts_with("inline#");
+                let record = ScriptRecord { source: label, bytes: text.len(), elapsed_ms: 0, outcome };
+                facts.ended(&inspector, &record, None, fetched.then_some("error"));
                 log.push(record);
+                if fetched {
+                    log.extend(hear(bindings, node_id, "error", &source));
+                    inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
+                    let blocking = feed.entries[position].2 == 0;
+                    if self.stop_parser_after(id, bindings, view_document.as_deref(), node_id, blocking) {
+                        cancel_rest(feed, &mut rest);
+                        break;
+                    }
+                }
                 continue;
             }
             if is_module {
-                // The identity of a module is the URL it was served from; an
-                // inline module is the document plus its position.
+                // A module runs as the URL it was served from, and is the
+                // module of the URL it was asked for as; an inline module is
+                // the document plus its position.
                 let module_url = match (label.strip_prefix("inline#"), &document_url) {
                     (Some(position), Some(document)) => format!("{document}#inline-module-{position}"),
                     _ => label.clone(),
@@ -966,7 +1069,8 @@ impl Engine {
                 let module_started = std::time::Instant::now();
                 let (begun, begin_stopped) = with_script_js(bindings, || {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        bindings.begin_module(&module_url, &text)
+                        let asked = facts.requested.as_ref().map_or(module_url.as_str(), Url::as_str);
+                        bindings.begin_module_served(asked, &module_url, &text)
                     }))
                 });
                 let (outcome, event) = if begin_stopped {
@@ -1139,36 +1243,22 @@ impl Engine {
                 let _ = bindings.set_current_script(None);
                 result
             });
-            facts.ended(&inspector, &record, Some(began), None);
+            // An external script that ran, whether or not it threw, fires `load`. An inline one has no event.
+            let loaded = external.is_some() && matches!(record.outcome, ScriptOutcome::Ran | ScriptOutcome::Threw(_));
+            facts.ended(&inspector, &record, Some(began), loaded.then_some("load"));
             let source = record.source.clone();
             inspector_glue::log_script(log, &inspector, record);
             // What its listeners threw (a synchronous `click()`, an `on*`
             // attribute) is this script's in the Inspector; the script log
             // keeps it for the next lifecycle step (`carried`).
             inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
-            // `window.stop()` in this script: the parser stops where it is. What follows the
-            // script in the document was never parsed (Chrome 148), no later parser script runs.
-            // The page itself goes on: this script, its timers and its handlers are not stopped.
-            if bindings.take_stop_request() {
-                // Chrome 148: a stopped document never fires DOMContentLoaded or load.
-                bindings.mark_parser_stopped();
-                // What was in flight AT the stop() call is let go: the images script had written
-                // the `src` of then, which no fetch has started for. A write after the call (the
-                // same script, a timer, a later script) loads.
-                self.release_stopped_images(id, bindings.take_stopped_image_writes());
-                if parser_blocking {
-                    if let Some(script) = view_document.as_ref().and_then(|document| document.get_node(rustkit_dom::NodeId::new(node_id))) {
-                        let mut at = Some(script);
-                        while let Some(node) = at {
-                            while let Some(next) = node.next_sibling() {
-                                next.remove_from_parent();
-                            }
-                            at = node.parent();
-                        }
-                    }
-                    cancel_rest(feed, &mut rest);
-                    break;
-                }
+            if loaded {
+                log.extend(hear(bindings, node_id, "load", &source));
+                inspector_glue::drain_script_reports(bindings, &inspector, &mut carried, &source);
+            }
+            if self.stop_parser_after(id, bindings, view_document.as_deref(), node_id, parser_blocking) {
+                cancel_rest(feed, &mut rest);
+                break;
             }
         }
         // The last script (or a promise reaction it queued, drained with
@@ -1355,6 +1445,18 @@ impl Engine {
                     return;
                 }
                 self.refresh_layout_for_script(id, bindings);
+            }
+            // The page's own scripts have run, and may have put the focus somewhere.
+            if let Some(turn) = (index == 1).then(|| self.autofocus_turn(id)).flatten() {
+                let record = run(bindings, "event:focus".to_string(), 0, &|_| {
+                    bindings.host_turn(&turn, &[]).map(|_| ()).map_err(strip)
+                });
+                if record.outcome != ScriptOutcome::Ran {
+                    inspector_glue::log_script(log, &inspector, record);
+                }
+                if poisoned.get() {
+                    return;
+                }
             }
             info!(%source, "Running page lifecycle step");
             load_phase(source);
@@ -1625,13 +1727,14 @@ impl Engine {
     /// as skipped, and the page's timers are left to the live loop. Does
     /// nothing when JavaScript is off.
     pub(crate) fn run_html_load_scripts(&mut self, id: EngineViewId, watch: &NavWatch) -> bool {
-        let (bindings, mut log, document, inspector) = match self.views.get_mut(&id) {
+        let (bindings, mut log, document, inspector, sizes) = match self.views.get_mut(&id) {
             Some(view) => match (view.bindings.take(), view.document.clone()) {
                 (Some(bindings), Some(document)) => (
                     bindings,
                     std::mem::take(&mut view.script_log),
                     document,
                     view.inspector.clone(),
+                    view.script_sizes.clone(),
                 ),
                 (bindings, _) => {
                     view.bindings = bindings;
@@ -1726,14 +1829,14 @@ impl Engine {
                     continue;
                 }
             };
-            if poisoned.get() || script_js_exhausted() || text.len() > MAX_PAGE_SCRIPT_BYTES {
-                let outcome = if poisoned.get() {
-                    ScriptOutcome::Skipped("JS engine panicked earlier on this page")
-                } else if text.len() > MAX_PAGE_SCRIPT_BYTES {
-                    ScriptOutcome::Skipped("too large to run inside the script budget")
-                } else {
-                    ScriptOutcome::OverBudget
-                };
+            let may_run = if poisoned.get() {
+                Err(ScriptOutcome::Skipped("JS engine panicked earlier on this page"))
+            } else if script_js_exhausted() {
+                Err(ScriptOutcome::OverBudget)
+            } else {
+                sizes.admit(text.len(), &label, &bindings, &inspector)
+            };
+            if let Err(outcome) = may_run {
                 log.push(ScriptRecord { source: label, bytes: text.len(), elapsed_ms: 0, outcome });
                 continue;
             }

@@ -1,0 +1,134 @@
+{
+ "chrome": "148.0.7778.216",
+ "page": "<!doctype html><style>body{margin:0}img{display:block}</style><body><script>\nvar heard = [];\nfunction make(kind, w, h, colour) {\n  if (kind === 'svg') return URL.createObjectURL(new Blob(['<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"' + w + '\" height=\"' + h + '\"><rect width=\"' + w + '\" height=\"' + h + '\" fill=\"' + colour + '\"/></svg>'], { type: 'image/svg+xml' }));\n  var c = document.createElement('canvas'); c.width = w; c.height = h;\n  var g = c.getContext('2d'); g.fillStyle = colour; g.fillRect(0, 0, w, h);\n  var bytes = Uint8Array.from(atob(c.toDataURL('image/png').split(',')[1]), function (x) { return x.charCodeAt(0); });\n  return URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));\n}\nfunction start(kind) {\n  window.green = make(kind, 7, 5, '#008000'); window.blue = make(kind, 9, 6, '#0000ff'); window.red = make(kind, 8, 8, '#ff0000');\n  var p = document.createElement('picture');\n  window.source = document.createElement('source'); source.setAttribute('width', 84); source.setAttribute('height', 29); source.setAttribute('srcset', green);\n  window.img = document.createElement('img'); img.setAttribute('width', 25); img.setAttribute('height', 25);\n  img.onload = function () { heard.push('load ' + img.naturalWidth); }; img.onerror = function () { heard.push('error'); };\n  p.appendChild(source); p.appendChild(img); img.src = red; document.body.appendChild(p);\n}\nfunction read() {\n  var r = img.getBoundingClientRect(), c = document.createElement('canvas'); c.width = 7; c.height = 5;\n  var g = c.getContext('2d'), pixel = 'none';\n  try { g.drawImage(img, 0, 0); pixel = Array.from(g.getImageData(2, 2, 1, 1).data).join(); } catch (e) {}\n  var shows = { }; shows[green] = 'green'; shows[blue] = 'blue'; shows[red] = 'red';\n  return [r.width + 'x' + r.height, 'natural ' + img.naturalWidth + 'x' + img.naturalHeight, 'pixel ' + pixel, 'names ' + (shows[img.currentSrc] || img.currentSrc), 'last ' + heard[heard.length - 1]].join(' | ');\n}\n</script></body>",
+ "cases": [
+  {
+   "kind": "png",
+   "name": "as made",
+   "script": "",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "painted": "0,128,0"
+  },
+  {
+   "kind": "png",
+   "name": "srcset is another blob",
+   "script": "source.setAttribute('srcset', blue);",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "84x29 | natural 9x6 | pixel 0,0,255,255 | names blue | last load 9",
+   "painted": "0,0,255"
+  },
+  {
+   "kind": "png",
+   "name": "srcset and size changed",
+   "script": "source.setAttribute('srcset', blue); source.setAttribute('width', 60); source.setAttribute('height', 40);",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "60x40 | natural 9x6 | pixel 0,0,255,255 | names blue | last load 9",
+   "painted": "0,0,255"
+  },
+  {
+   "kind": "png",
+   "name": "srcset is another blob, the first revoked",
+   "script": "source.setAttribute('srcset', blue); URL.revokeObjectURL(green);",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "84x29 | natural 9x6 | pixel 0,0,255,255 | names blue | last load 9",
+   "painted": "0,0,255"
+  },
+  {
+   "kind": "png",
+   "name": "srcset is another blob and back",
+   "script": "source.setAttribute('srcset', blue); source.setAttribute('srcset', green);",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "painted": "0,128,0"
+  },
+  {
+   "kind": "png",
+   "name": "srcset is a revoked blob",
+   "script": "URL.revokeObjectURL(blue); source.setAttribute('srcset', blue);",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "84x29 | natural 0x0 | pixel none | names blue | last error",
+   "painted": "206,222,249"
+  },
+  {
+   "kind": "png",
+   "name": "the source removed",
+   "script": "source.remove();",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "25x25 | natural 8x8 | pixel 255,0,0,255 | names red | last load 8",
+   "painted": "255,0,0"
+  },
+  {
+   "kind": "png",
+   "name": "srcset is another blob, set as a property",
+   "script": "source.srcset = blue;",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "84x29 | natural 9x6 | pixel 0,0,255,255 | names blue | last load 9",
+   "painted": "0,0,255"
+  },
+  {
+   "kind": "svg",
+   "name": "as made",
+   "script": "",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "painted": "0,128,0"
+  },
+  {
+   "kind": "svg",
+   "name": "srcset is another blob",
+   "script": "source.setAttribute('srcset', blue);",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "84x29 | natural 9x6 | pixel 0,0,255,255 | names blue | last load 9",
+   "painted": "0,0,255"
+  },
+  {
+   "kind": "svg",
+   "name": "srcset and size changed",
+   "script": "source.setAttribute('srcset', blue); source.setAttribute('width', 60); source.setAttribute('height', 40);",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "60x40 | natural 9x6 | pixel 0,0,255,255 | names blue | last load 9",
+   "painted": "0,0,255"
+  },
+  {
+   "kind": "svg",
+   "name": "srcset is another blob, the first revoked",
+   "script": "source.setAttribute('srcset', blue); URL.revokeObjectURL(green);",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "84x29 | natural 9x6 | pixel 0,0,255,255 | names blue | last load 9",
+   "painted": "0,0,255"
+  },
+  {
+   "kind": "svg",
+   "name": "srcset is another blob and back",
+   "script": "source.setAttribute('srcset', blue); source.setAttribute('srcset', green);",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "painted": "0,128,0"
+  },
+  {
+   "kind": "svg",
+   "name": "srcset is a revoked blob",
+   "script": "URL.revokeObjectURL(blue); source.setAttribute('srcset', blue);",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "84x29 | natural 0x0 | pixel none | names blue | last error",
+   "painted": "206,222,249"
+  },
+  {
+   "kind": "svg",
+   "name": "the source removed",
+   "script": "source.remove();",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "25x25 | natural 8x8 | pixel 255,0,0,255 | names red | last load 8",
+   "painted": "255,0,0"
+  },
+  {
+   "kind": "svg",
+   "name": "srcset is another blob, set as a property",
+   "script": "source.srcset = blue;",
+   "first": "84x29 | natural 7x5 | pixel 0,128,0,255 | names green | last load 7",
+   "got": "84x29 | natural 9x6 | pixel 0,0,255,255 | names blue | last load 9",
+   "painted": "0,0,255"
+  }
+ ]
+}

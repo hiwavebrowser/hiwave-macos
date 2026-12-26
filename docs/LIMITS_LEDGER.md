@@ -53,7 +53,6 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | Shadow DOM | Shadow DOM (attachShadow, slots, scoped style) is not provided with custom elements. | #465 | Script-visible half retired by #510; rendering retired by #671 (S0 slice 1, the flat tree); style scoping retired by #677 (S0 slice 2); what is left is in the #510 rows. | yes |
 | Shadow DOM | Nothing in a shadow tree is laid out or painted. | #510 | Retired by #671 (S0 slice 1): style, layout and paint walk the flat tree; slots render their assigned nodes or fallback; unassigned light children do not render; declarative shadow roots attach at parse. | yes |
 | Shadow DOM | Shadow tree styles apply to nothing; scoping, :host, ::slotted and ::part are not implemented. | #510 | Retired by #677 (S0 slice 2) except ::part: a shadow `<style>` applies to its own tree only, document rules stop at the boundary, `:host`/`:host()`/`:host-context()` and `::slotted()` are cascaded in the outer context. Left: `::part`, `::slotted()` followed by another pseudo-element, `:host::before`, `<link rel=stylesheet>` inside a shadow root. | yes |
-| Shadow DOM | slotchange does not fire and slot.assign() is a no-op for manual slot assignment. | #510 | Implement slotchange and manual slot assignment. | yes |
 | Shadow DOM | composedPath() does not hide the inside of a closed root from listeners outside it. | #510 | Hide closed-root internals in composedPath. | yes |
 | Shadow DOM | Selectors in ShadowRoot.querySelector cannot see out of the root; :host and ancestor context stop at the fragment. | #510 | Selector matching across the shadow boundary. | yes |
 | Shadow DOM | ShadowRoot adoptedStyleSheets are stored but apply to nothing, and activeElement is always null. | #510 | Apply adoptedStyleSheets (the document's are not applied either: one change for both). | yes |
@@ -162,7 +161,8 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | events and input | Focus moves at the release, not at the press, and a cancelled mousedown does not keep it from moving. | #517 | Press half retired by #525. | yes |
 | events and input | Only input, textarea and select take the engine's focus; links, buttons and tabindex elements get no focus ring and no keys. | #517 | Engine focus for links, buttons and tabindex elements | yes |
 | events and input | Focus events are not isTrusted and relatedTarget on a click-away blur is null. | #517 | Trusted focus events with relatedTarget | yes |
-| events and input | autofocus and Tab navigation are not handled, and :focus in matches/querySelector is unchanged. | #517 | Implement autofocus, Tab navigation and :focus matching | yes |
+| events and input | :focus in matches/querySelector is unchanged, and `autofocus` in a frame is not followed. | #517 | Implement :focus matching; ask frames for `autofocus` | yes |
+| events and input | A document keeps at most 1,000 `autofocus` elements until one can take the focus; later ones are not asked. | #2334 | Raise the cap. | yes |
 | events and input | A window losing or gaining keyboard focus does not blur or focus the page. | #517 | Forward window focus changes to the page | yes |
 | events and input | unhandledrejection and rejectionhandled are never fired, and form submits do not dispatch SubmitEvent. | #518 | Dispatch rejection events and use SubmitEvent for submit. | yes |
 | events and input | :checked on a compound left of a descendant or child combinator is not decided and stays permissive. | #520 | Ancestor state in the selector matcher. | yes |
@@ -299,6 +299,7 @@ implemented" or "not yet". Nothing here was inferred from the code.
 | rendering and images | A Linux build of this tree has no FreeType shaper and uses the 0.5em stub text shaper. | #503 | A FreeType shaper in this tree (hiwave-linux has one). | yes |
 | rendering and images | No disclosure triangle is drawn before a summary, so a default summary differs from Chrome by the marker and its indent. | #508 | Z2-D2 list markers | yes |
 | rendering and images | document.fonts never loads a font; FontFace.load() resolves but nothing is installed in the engine. | #513 | Install FontFace fonts in the engine. | yes |
+| rendering and images | `font-variation-settings` keeps the first 64 axes in tag order and drops the rest; a font's axes past the first 64 stay at their defaults. | #2318 | Raise `MAX_FONT_AXES` if a real font needs more. | yes |
 | rendering and images | The cursor does not change, so there is no pointer hand for cursor: pointer. | #523 | Apply the CSS cursor property to the native cursor. | yes |
 | DOM and parsing | Custom elements support autonomous elements only; customized built-ins via extends or is= are refused or absent. | #465 | Implement customized built-in elements (extends / is=). | yes |
 | DOM and parsing | adoptedCallback is not provided because there is only one document. | #465 | Multi-document support with adoptedCallback. | yes |

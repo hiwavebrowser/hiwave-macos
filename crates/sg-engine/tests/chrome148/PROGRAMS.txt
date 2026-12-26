@@ -1,0 +1,254 @@
+==== sg-case ee28ceef6922136a
+2147483648 -2147483649 4294967296 true -Infinity -Infinity 0 -Infinity
+# ok
+==== sg-case a797d59de6ed38db
+3.5 3 -1 1 NaN NaN Infinity -Infinity 1024 0.5 -8 NaN 1
+# ok
+==== sg-case 35099aa04c04d88a
+2147483648 0 2147483648 -2147483648 -2147483648 1 4294967295 1 -5
+# ok
+==== sg-case be19a7e0859dbb2e
+0 1661992960 -1661992960 0 16 12 0 NaN 5 0.5 NaN
+# ok
+==== sg-case 977ee8a6edbb6b11
+0.30000000000000004 1e+21 1e-7 123456789012345680000 Infinity 5e-324 0.000001 100 1.7976931348623157e+308 -1e-7 0.000001234
+# ok
+==== sg-case cb7c6006287539a0
+1 NaN 2 11 11 2 12 0 NaN 1 0 -5 -6 true false
+# ok
+==== sg-case a9798531cc8abb18
+NaN Infinity -Infinity NaN NaN 1000 NaN 7 1.2089258196146292e+24
+# ok
+==== sg-case fa06c97d7537d403
+true false false true true false false true true true
+# ok
+==== sg-case 50812dc34801cb78
+true false true false true false false true true true true true
+# ok
+==== sg-case 94f26f2b4a3c9ec3
+10
+# ok
+==== sg-case 5f7daaf6bb650373
+true true true �
+# ok
+==== sg-case 76c23f13c32f4348
+11
+3
+# ok
+==== sg-case cd31400bfa7875eb
+3,3 5,7 NaN,NaN
+# ok
+==== sg-case 3f1ca04d2cbf5ff9
+2 4 true
+# ok
+==== sg-case 25db9cb238cd21ac
+277 877
+# ok
+==== sg-case 8b069aea26cd0e46
+1 2 4 4 0 4
+# ok
+==== sg-case f52589c230c356dc
+909
+# ok
+==== sg-case 7f482fe4eb248d22
+6:6 3:3
+# ok
+==== sg-case 64ee2bc8378427cf
+3 1
+# ok
+==== sg-case 67396fcad7002fba
+10
+# ok
+==== sg-case 4dd9283f03bacf69
+210
+# ok
+==== sg-case 67be8f695fcba157
+0
+# ok
+==== sg-case 704c33138b933192
+3
+2
+1
+# ok
+==== sg-case 2255bb1048e689d4
+7
+# ok
+==== sg-case c677df8cf60362db
+115 214
+# ok
+==== sg-case 80a88d6f684d4869
+11
+# ok
+==== sg-case 047fcc8732e4910b
+3
+NaN
+# ok
+==== sg-case 147929b26a04600b
+undefined function object string number undefined boolean function
+# throw ReferenceError
+==== sg-case c4a87371c5764850
+5
+6
+5
+# ok
+==== sg-case a3b0f76b2daf5511
+2
+# throw ReferenceError
+==== sg-case 5965172e268d52d7
+undefined NaN
+# throw TypeError
+==== sg-case 0c853a063dbd356e
+2
+function
+3
+# ok
+==== sg-case d1cbc564aa3586bd
+1
+4
+5
+# ok
+==== sg-case 1605269794a38a67
+tdz
+w
+# ok
+==== sg-case e899c914f148273a
+22
+# ok
+==== sg-case 2e8b051673f5c349
+early3
+# ok
+==== sg-case 5718be2fa145da60
+1 hole
+# throw ReferenceError
+==== sg-case 0c42b3eadf564119
+inner
+# throw ReferenceError
+==== sg-case caaeffc21abbb543
+const
+1
+# throw TypeError
+==== sg-case 6d637510016ada9d
+rhs runs
+# throw TypeError
+==== sg-case 06d315f0eb2a2a66
+functionfunctionfunction
+# throw TypeError
+==== sg-case a337cfc6941b4050
+3
+8
+function
+# ok
+==== sg-case d93ca2a9e5ca97d4
+6 12 6 2
+# ok
+==== sg-case d2b0efb8c3f64ad6
+2 6
+# ok
+==== sg-case 08aa6a100c60d517
+2 undefined
+1 undefined undefined undefined 1 2 3 undefined
+# ok
+==== sg-case b0f5a393443eadea
+0 0
+0 1
+1 0
+1 1
+2 0
+# ok
+==== sg-case 33a8c5d7db277810
+1
+5
+# ok
+==== sg-case e0b5a7aa16a4d9bd
+11 12 3 s d d
+# ok
+==== sg-case 88593e2b8efa2e38
+ab b d cd
+# ok
+==== sg-case 92a56e5407dd3cd6
+2
+0
+-1
+# ok
+==== sg-case cf3c73670b510c88
+1 2 3 1 1
+# ok
+==== sg-case 16fd6de3dd93d058
+2584
+false
+# ok
+==== sg-case 48b3e69939150213
+a
+2
+# throw Uncaught
+==== sg-case 60c6e55d6c43b9c9
+caught
+p
+# ok
+==== sg-case 51074497f56ae108
+c 0
+2
+call
+# throw TypeError
+==== sg-case 1b7f9770e77d0bde
+6
+# throw TypeError
+==== sg-case 3693664d2524d0d6
+500
+# ok
+==== sg-case 6e913e9945947d60
+fin 0
+fin 1
+body
+fin 2
+body
+fin 3
+r tc over end
+# ok
+==== sg-case 43eea82e8413e66a
+t 0
+f 0
+f 1
+f 2
+2
+# ok
+==== sg-case 4545589d11f20d22
+a
+b
+c
+1
+1
+2
+3
+# ok
+==== sg-case f8321b5695a75b38
+1
+2
+swallowed
+# ok
+==== sg-case 3eff944af457395e
+2
+f
+3
+last
+# throw ReferenceError
+==== sg-case 72ff74172385333c
+f
+2
+# ok
+==== sg-case 3c67527e6c3020d7
+0123456789101112131415161718192021222324252627282930313233343536373839
+a1bc2 null undefined 0 1e+21 x
+y
+# ok
+==== sg-case 27bcd4374082c452
+2 3 abab 0 NaN 2
+v
+2 undefined undefined
+# ok
+==== sg-case 24eec38f56e518ee
+# throw SyntaxError
+==== sg-case 32952b956889d392
+# throw SyntaxError
+==== sg-case cbf29ce484222325
+# ok

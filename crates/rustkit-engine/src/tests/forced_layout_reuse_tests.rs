@@ -238,6 +238,9 @@ fn web_fonts_installed_after_the_read_are_built() {
         let face = rustkit_layout::webfonts::WebFontFace {
             family: "ReuseFace".into(),
             weight: 400,
+            weights: None,
+            stretches: None,
+            variations: Vec::new(),
             italic: false,
             data: std::sync::Arc::new(AHEM.to_vec()),
             unicode_range: Vec::new(),
@@ -261,8 +264,8 @@ fn an_image_that_arrives_after_the_read_is_built() {
     let images = held(&mut engine, view, |engine| {
         let url = Url::parse("http://forced-reuse.invalid/dot.png").unwrap();
         engine
-            .lctx
-            .image_manager
+            .images_of(view)
+            .manager
             .insert_fetched(&url, Some("image/png"), PNG)
             .expect("a 1x1 png decodes");
     });

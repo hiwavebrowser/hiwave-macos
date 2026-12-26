@@ -84,7 +84,7 @@ fn audio(page: &Page) -> Option<(f64, bool)> {
 /// The output's clock and the position, read in the same turn (the last feed): what is
 /// heard against what is shown. The clock read after the turn has run on by the time
 /// since, times the rate (R1 6298912453: 0.086 s at 2x, 43 ms after a turn at load 15).
-fn in_turn() -> (f64, f64) {
+pub(crate) fn in_turn() -> (f64, f64) {
     crate::media::MSE_AUDIO_TURN.with(|s| s.get()).expect("a turn fed a running output")
 }
 
@@ -250,7 +250,7 @@ fn play(page: &mut Page) {
 /// Pump until more than `before` start waits ended (heard or capped), for up to 5 s. A
 /// wait begins when the element can play, which under load is up to 0.7 s after
 /// `play()`: a fixed pump from `play()` can end inside the 0.5 s wait.
-fn until_start_ended(page: &mut Page, before: u32) {
+pub(crate) fn until_start_ended(page: &mut Page, before: u32) {
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(5) {
         run(page, 20);

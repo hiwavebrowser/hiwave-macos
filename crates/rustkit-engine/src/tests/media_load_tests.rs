@@ -18,7 +18,7 @@
 //! timing of its own; the event names are compared).
 
 use super::*;
-use crate::media_fetch_tests::serve_media;
+use crate::media_fetch_tests::{needs_decoder, serve_media};
 
 const RECEIPT: &str = include_str!("../../../../docs/diagnostics/2026-11-18/media_load_cft148.json");
 const COLOR_STEPS: &[u8] = include_bytes!("../../../../fixtures/media/color-steps.mp4");
@@ -130,6 +130,16 @@ fn check(label: &str, event_states: bool) {
 }
 
 fn check_except(label: &str, event_states: bool, skip: &[&str]) {
+    needs_decoder();
+    compare(label, event_states, skip);
+}
+
+/// [`check`] for a case that ends before any media is decoded: every build runs it.
+fn check_without_decoder(label: &str, event_states: bool) {
+    compare(label, event_states, &[]);
+}
+
+fn compare(label: &str, event_states: bool, skip: &[&str]) {
     let (case, got) = run(label);
     let mut failures = Vec::new();
     let events = |v: &serde_json::Value, states: bool| -> Vec<String> {
@@ -191,7 +201,7 @@ fn a_video_with_the_default_preload_loads_its_metadata() {
 
 #[test]
 fn a_video_with_preload_none_waits() {
-    check("video src preload=none", true);
+    check_without_decoder("video src preload=none", true);
 }
 
 /// The box takes the video's ratio once the metadata is in: 100x75.
@@ -221,7 +231,7 @@ fn source_selection_skips_a_type_that_cannot_play() {
 
 #[test]
 fn a_404_is_an_error() {
-    check("video 404", true);
+    check_without_decoder("video 404", true);
 }
 
 #[test]
@@ -238,6 +248,7 @@ fn an_audio_element_loads_its_metadata() {
 /// agrees; where it does not, RustKit's own answer and why.
 #[test]
 fn can_play_type_answers() {
+    needs_decoder();
     let receipt: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../docs/diagnostics/2026-11-18/media_codecs_cft148.json"
     ))

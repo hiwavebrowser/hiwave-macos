@@ -158,7 +158,13 @@
             text = r[0]; used = r[1];
         } else if (this._enc === 'utf-16le') {
             used = bytes.length - (bytes.length % 2);
-            for (var i = 0; i < used; i += 2) text += String.fromCharCode(bytes[i] | (bytes[i + 1] << 8));
+            var parts = [], units = [];
+            for (var i = 0; i < used; i += 2) {
+                units.push(bytes[i] | (bytes[i + 1] << 8));
+                if (units.length === 4096) { parts.push(String.fromCharCode.apply(null, units)); units = []; }
+            }
+            parts.push(String.fromCharCode.apply(null, units));
+            text = parts.join('');
             if (!stream && used < bytes.length) text += '\ufffd';
         } else {
             text = __rk.binaryDecode(bytes);

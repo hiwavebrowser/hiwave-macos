@@ -47,18 +47,21 @@ pub(super) fn control_value(host: &mut DomHost, args: &[JsValue]) -> (JsValue, D
                 v.chars().filter(|c| !matches!(c, '\r' | '\n')).collect()
             };
             host.values.insert(raw, v.clone());
+            host.user_edited.remove(&raw);
             v
         }
         Some(JsValue::Null) => {
             host.values.remove(&raw);
+            host.user_edited.remove(&raw);
             default()
         }
         _ => {
             let v = host.values.get(&raw).cloned().unwrap_or_else(default);
-            return (JsValue::String(v), DomDirty::Clean);
+            return (JsValue::String(host.value_of_shown(&node, v)), DomDirty::Clean);
         }
     };
     host.value_writes.push((raw, value.clone()));
+    host.controls_changed = true;
     (JsValue::String(value), DomDirty::Layout)
 }
 
@@ -75,6 +78,7 @@ pub(super) fn control_checked(host: &mut DomHost, args: &[JsValue]) -> DomDirty 
         _ => None,
     };
     host.checked_writes.push((node.id.raw(), state));
+    host.controls_changed = true;
     match state {
         Some(checked) => host.checked.insert(node.id.raw(), checked),
         None => host.checked.remove(&node.id.raw()),

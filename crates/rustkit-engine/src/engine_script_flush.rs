@@ -106,6 +106,7 @@ impl Engine {
         // IPC path, a toolbar's `history.back()`): a W-gate entry, so a
         // listener that spins without writing to the DOM is still seen.
         let _hold = wgate::hold("script");
+        self.enter_scale(id);
         let doc = &mut self.views.get_mut(&id).ok_or(EngineError::ViewNotFound(id))?.doc;
 
         let retired = doc.script_retired;
@@ -197,6 +198,7 @@ impl Engine {
     ) -> Result<bool, EngineError> {
         let laid = self.flush_script_dom_writes_and_follow(id, trigger);
         self.drop_forced_tree(id);
+        self.follow_validity_report(id);
         laid
     }
 
@@ -304,6 +306,10 @@ impl Engine {
             return;
         }
         view.title = title.clone();
+        // A frame's document has a view of its own; only the page's names the tab.
+        if view.framed {
+            return;
+        }
         let _ = self.event_tx.send(EngineEvent::TitleChanged {
             view_id: id,
             title: title.unwrap_or_default(),
@@ -598,8 +604,7 @@ impl Engine {
         let view = self.views.get(&id)?;
         let document = view.document.clone()?;
         let building = self.build_view(id);
-        let (width, height) = building.viewport?;
-        let bounds = (width as u32, height as u32);
+        let bounds = building.viewport?;
         let lctx = self.lctx.clone();
         let lay = view.lay.clone();
         let sheets = view.external_stylesheets.clone();
@@ -661,7 +666,7 @@ impl Engine {
                     &mut lay.checked_states.borrow_mut(),
                     writes,
                 );
-                lctx.install_web_fonts_for(&Engine::font_partition(building.url.as_ref()));
+                lctx.install_web_fonts_for(&building.font_site);
                 lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
                 lctx.svg_paint_transitions(&lay, &document);
                 lctx.note_svg_paint(&lay, &document);
@@ -724,7 +729,7 @@ impl Engine {
                 &mut lay.checked_states.borrow_mut(),
                 writes,
             );
-            lctx.install_web_fonts_for(&Engine::font_partition(building.url.as_ref()));
+            lctx.install_web_fonts_for(&building.font_site);
             lctx.cache_svg_paint_styles(&document, Some(&lay), &sheets, &owners, javascript_enabled, building.viewport);
             lctx.svg_paint_transitions(&lay, &document);
             lctx.note_svg_paint(&lay, &document);

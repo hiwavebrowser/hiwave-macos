@@ -293,7 +293,11 @@
         if (s.state !== OPENED || s.sendFlag) {
             throw domError("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.", 'InvalidStateError');
         }
-        name = String(name); value = String(value).replace(/^[ \t]+|[ \t]+$/g, '');
+        name = String(name); value = String(value);
+        var from = 0, to = value.length;
+        while (from < to && (value[from] === ' ' || value[from] === '\t')) from++;
+        while (to > from && (value[to - 1] === ' ' || value[to - 1] === '\t')) to--;
+        value = value.slice(from, to);
         if (!TOKEN.test(name) || /[\r\n\0]/.test(value)) {
             throw domError("Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '" + name + "' is not a valid HTTP header field name.", 'SyntaxError');
         }

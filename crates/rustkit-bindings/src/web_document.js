@@ -13,7 +13,7 @@
 // Honest limits: document.fonts never loads a font (FontFace.load() resolves,
 // the face is not installed in the engine), the collections are snapshots
 // taken when read (not live; their named properties are of that snapshot),
-// and the document is always visible and focused.
+// and the document is focused unless the engine says otherwise.
 (function (g) {
     var document = g.document;
     if (!document || !g.Document) return;
@@ -35,10 +35,13 @@
     getter('defaultView', function () { return g; });
 
     // ---- state
-    getter('visibilityState', function () { return 'visible'; });
-    getter('hidden', function () { return false; });
-    getter('webkitVisibilityState', function () { return 'visible'; });
-    getter('webkitHidden', function () { return false; });
+    // VIEW-PER-TAB VT2: hidden while the page's tab is behind another or its window is minimised
+    // (`__rk.pageHidden`, set by the engine with `visibilitychange`).
+    function state() { return __rk.pageHidden === true ? 'hidden' : 'visible'; }
+    getter('visibilityState', state);
+    getter('hidden', function () { return __rk.pageHidden === true; });
+    getter('webkitVisibilityState', state);
+    getter('webkitHidden', function () { return __rk.pageHidden === true; });
     getter('characterSet', function () { return 'UTF-8'; });
     getter('charset', function () { return 'UTF-8'; });
     getter('inputEncoding', function () { return 'UTF-8'; });
@@ -412,18 +415,22 @@
     }
     function headOf(d) { return d.head || d.documentElement.firstChild; }
     function bodyOf(d) { return d.body || d.documentElement.lastChild; }
+    // `html` without the tags `tag` matches, each of which ends with `>`: after the last one there is none.
+    function withoutTags(html, tag) {
+        var end = html.lastIndexOf('>') + 1;
+        return html.slice(0, end).replace(tag, '') + html.slice(end);
+    }
     // Markup with no script in it, into the head or the body.
     function insertMarkup(d, st, html) {
         if (!html) return;
         if (/<body[\s>]/i.test(html) || /<\/head\s*>/i.test(html)) st.inBody = true;
-        html = html.replace(/<!doctype[^>]*>/ig, '')
-            .replace(/<\/?(html|head|body)(\s[^>]*)?>/ig, '');
+        html = withoutTags(withoutTags(html, /<!doctype[^>]*>/ig), /<\/?(html|head|body)(\s[^>]*)?>/ig);
         if (!/\S/.test(html)) return;
         skeleton(d);
         if (!st.inBody) {
             var first = /<\s*([a-zA-Z][a-zA-Z0-9-]*)/.exec(html);
             if (first && !HEAD_TAGS.test(first[1])) st.inBody = true;
-            else if (!first && /\S/.test(html.replace(/<[^>]*>/g, ''))) st.inBody = true;
+            else if (!first && /\S/.test(withoutTags(html, /<[^>]*>/g))) st.inBody = true;
         }
         var target = st.inBody ? bodyOf(d) : headOf(d);
         target.insertAdjacentHTML('beforeend', html);
@@ -475,13 +482,22 @@
             st.buffer += rest;
         }
     }
+    // The first script in `html` that is closed: where it starts and ends, and its text. Null when there is none.
+    function writtenScript(html) {
+        var start = html.search(/<script\b/i), open = start < 0 ? -1 : html.indexOf('>', start), close = /<\/script\s*>/ig;
+        if (open < 0) return null;
+        close.lastIndex = open + 1;
+        var m = close.exec(html);
+        return m && { start: start, end: close.lastIndex, text: html.slice(open + 1, m.index) };
+    }
     // Parse what has been written so far; `final` (close): everything.
     function pump(d, st, final) {
-        var re = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/i, m;
-        while ((m = re.exec(st.buffer))) {
-            insertMarkup(d, st, st.buffer.slice(0, m.index));
-            st.buffer = st.buffer.slice(m.index + m[0].length);
-            runScript(d, st, m[0], m[2]);
+        var m;
+        while ((m = writtenScript(st.buffer))) {
+            var markup = st.buffer.slice(m.start, m.end);
+            insertMarkup(d, st, st.buffer.slice(0, m.start));
+            st.buffer = st.buffer.slice(m.end);
+            runScript(d, st, markup, m.text);
         }
         if (final) { insertMarkup(d, st, st.buffer); st.buffer = ''; return; }
         // A script not yet closed, or a tag cut off at the end, waits for the

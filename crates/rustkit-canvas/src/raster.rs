@@ -49,6 +49,11 @@ impl CanvasBitmap {
         Some(CanvasBitmap(Arc::new(pm)))
     }
 
+    /// A transparent bitmap; `None` when empty or past the canvas limit ([`crate::bitmap_fits`]).
+    pub fn transparent(width: u32, height: u32) -> Option<Self> {
+        crate::bitmap_fits(width, height).then(|| Pixmap::new(width, height)).flatten().map(|pm| CanvasBitmap(Arc::new(pm)))
+    }
+
     pub fn width(&self) -> u32 {
         self.0.width()
     }
@@ -1061,6 +1066,7 @@ pub(crate) fn unpremultiply_px(r: u8, g: u8, b: u8, a: u8) -> [u8; 4] {
 }
 
 /// Skia's unpremultiply (SkUnPreMultiply): `c * 255 / a`, rounded.
+// Adapted from Skia `include/core/SkUnPreMultiply.h` and `src/core/SkUnPreMultiply.cpp`, BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 fn unpremultiply(r: u8, g: u8, b: u8, a: u8) -> [u8; 4] {
     match a {
         0 => [0, 0, 0, 0],

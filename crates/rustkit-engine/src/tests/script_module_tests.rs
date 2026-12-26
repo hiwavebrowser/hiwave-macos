@@ -9,17 +9,17 @@ use crate::script_net_tests::serve_routes;
 type Routes = Vec<(&'static str, &'static str, String)>;
 
 fn load(routes: Routes) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
+    load_with(EngineConfig::default(), routes)
+}
+
+fn load_with(config: EngineConfig, routes: Routes) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
     let server = serve_routes(routes);
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let mut engine = Engine::new(config).expect("engine");
     let view = engine
         .create_headless_view(Bounds { x: 0, y: 0, width: 200, height: 100 })
         .expect("view");
     let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    rt.block_on(engine.load_url(view, url)).expect("load_url");
+    crate::as_the_app_tests::load(&mut engine, view, url);
     (engine, view, server)
 }
 
@@ -331,32 +331,34 @@ fn a_broken_import_map_is_reported_and_the_page_carries_on() {
 /// cannot be fetched rejects instead of hanging the load.
 #[test]
 fn dynamic_import_loads_modules_for_classic_scripts_timers_and_modules() {
-    let (mut engine, view, _server) = load(vec![
-        (
-            "/",
-            "text/html",
-            page(
-                r#"<script>
+    for config in crate::as_the_app_tests::both() {
+        let (mut engine, view, _server) = load_with(config, vec![
+            (
+                "/",
+                "text/html",
+                page(
+                    r#"<script>
 import('/lazy/a.js').then(function (m) { log.push('classic:' + m.name); });
 setTimeout(function () { import('/lazy/b.js').then(function (m) { log.push('timer:' + m.name); }); }, 50);
 import('/missing/gone.js').then(function () { log.push('RESOLVED'); }, function (e) { log.push('rejected:' + e.name); });
 import('bare-specifier').then(function () { log.push('RESOLVED'); }, function (e) { log.push('bare:' + e.name); });
 </script>
 <script type="module">const m = await import('/lazy/c.js'); log.push('module:' + m.name);</script>"#,
+                ),
             ),
-        ),
-        ("/lazy/a.js", JS, "export const name = 'A';".into()),
-        ("/lazy/b.js", JS, "export const name = 'B';".into()),
-        ("/lazy/c.js", JS, "export const name = 'C';".into()),
-    ]);
-    let got = log(&mut engine, view);
-    let mut parts: Vec<&str> = got.split(',').collect();
-    parts.sort();
-    assert_eq!(
-        parts,
-        vec!["bare:TypeError", "classic:A", "module:C", "rejected:TypeError", "timer:B"],
-        "{got}"
-    );
+            ("/lazy/a.js", JS, "export const name = 'A';".into()),
+            ("/lazy/b.js", JS, "export const name = 'B';".into()),
+            ("/lazy/c.js", JS, "export const name = 'C';".into()),
+        ]);
+        let got = log(&mut engine, view);
+        let mut parts: Vec<&str> = got.split(',').collect();
+        parts.sort();
+        assert_eq!(
+            parts,
+            vec!["bare:TypeError", "classic:A", "module:C", "rejected:TypeError", "timer:B"],
+            "{got}"
+        );
+    }
 }
 
 // S15 (microsoft.com: 87 static imports in 43 waves, ~8 s of idle network

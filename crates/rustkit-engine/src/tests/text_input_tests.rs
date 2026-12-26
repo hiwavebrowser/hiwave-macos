@@ -234,6 +234,31 @@ fn a_cmd_chord_the_page_cancels_is_claimed_and_carries_meta_key() {
     assert_eq!(js(&mut engine, id, "keys.join(' ')"), "t:true:false w:true:false");
 }
 
+/// Cmd+Enter with the keyboard in the page: one `keydown` with `metaKey` alone and no `keypress`, nothing submitted
+/// or typed, and it stays the page's to claim. Chrome 148 gives the same for Playwright's `Meta+Enter`.
+#[test]
+fn cmd_enter_is_the_pages_first_and_submits_nothing_itself() {
+    let (mut engine, id) = page();
+    js(
+        &mut engine,
+        id,
+        "var f = document.createElement('form'); document.body.appendChild(f); f.appendChild($('q')); \
+         window.seen = []; ['keydown', 'keypress', 'submit'].forEach(function (t) { document.addEventListener(t, function (e) { \
+         seen.push(t + ':' + e.key + ':' + e.metaKey + ':' + e.ctrlKey); if (window.take) e.preventDefault(); }); }); 0",
+    );
+    focus_end(&mut engine, id, "q");
+    assert!(!engine.handle_command_key(id, 0x0D, "", false, false), "not cancelled: the menu's");
+    js(&mut engine, id, "window.take = true");
+    assert!(engine.handle_command_key(id, 0x0D, "", false, false), "cancelled: the page's");
+    assert_eq!(js(&mut engine, id, "seen.join(' ')"), "keydown:Enter:true:false keydown:Enter:true:false");
+    assert_eq!(value(&mut engine, id, "q"), "hello");
+    // The same field does submit with a plain Enter.
+    js(&mut engine, id, "window.seen = []; window.take = false; f.onsubmit = function (e) { e.preventDefault(); }");
+    assert_eq!(engine.submit_focused_form(id), None, "the page cancelled it");
+    let heard = js(&mut engine, id, "seen.map(function (s) { return s.split(':')[0]; }).join(' ')");
+    assert_eq!(heard, "keydown keypress submit");
+}
+
 #[test]
 fn a_cmd_chord_in_a_text_field_edits_and_others_go_to_the_menu() {
     let (mut engine, id) = page();

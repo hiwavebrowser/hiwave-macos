@@ -1,0 +1,96 @@
+==== sg-case ef5926fa2fe83d52
+{"locale":"en","type":"cardinal","notation":"standard","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":3,"pluralCategories":["one","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+{"locale":"en","type":"ordinal","notation":"standard","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":3,"pluralCategories":["one","two","few","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+ooooootfoootooooooooooootfoooooootootooooooooooootooooofoo
+{"locale":"en","type":"cardinal","notation":"standard","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":3,"pluralCategories":["one","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+{"locale":"en","type":"cardinal","notation":"compact","compactDisplay":"short","minimumIntegerDigits":1,"minimumSignificantDigits":1,"maximumSignificantDigits":2,"pluralCategories":["one","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"morePrecision","trailingZeroDisplay":"auto"}
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+{"locale":"en","type":"ordinal","notation":"compact","compactDisplay":"short","minimumIntegerDigits":1,"minimumSignificantDigits":1,"maximumSignificantDigits":2,"pluralCategories":["one","two","few","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"morePrecision","trailingZeroDisplay":"auto"}
+ooooootfoootooooooooooootfoooooootoooooooooooooootooooofoo
+{"locale":"en","type":"cardinal","notation":"compact","compactDisplay":"long","minimumIntegerDigits":1,"minimumSignificantDigits":1,"maximumSignificantDigits":2,"pluralCategories":["one","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"morePrecision","trailingZeroDisplay":"auto"}
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+{"locale":"en","type":"cardinal","notation":"standard","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":3,"pluralCategories":["one","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+{"locale":"en","type":"cardinal","notation":"standard","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":0,"pluralCategories":["one","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+{"locale":"en","type":"ordinal","notation":"standard","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":0,"pluralCategories":["one","two","few","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+oooototfoootooooooooooootfoooooootootooooooooooootooooofoo
+{"locale":"en","type":"cardinal","notation":"standard","minimumIntegerDigits":1,"minimumFractionDigits":1,"maximumFractionDigits":3,"pluralCategories":["one","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+{"locale":"en","type":"ordinal","notation":"standard","minimumIntegerDigits":1,"minimumFractionDigits":2,"maximumFractionDigits":3,"pluralCategories":["one","two","few","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+ooooootfoootooooooooooootfoooooootootooooooooooootooooofoo
+{"locale":"en","type":"ordinal","notation":"compact","compactDisplay":"short","minimumIntegerDigits":1,"minimumFractionDigits":1,"maximumFractionDigits":3,"pluralCategories":["one","two","few","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+ooooootfoootooooooooooootfoooooootootooooooooooootooooofoo
+{"locale":"en","type":"cardinal","notation":"standard","minimumIntegerDigits":3,"minimumFractionDigits":0,"maximumFractionDigits":3,"pluralCategories":["one","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+{"locale":"en","type":"cardinal","notation":"standard","minimumIntegerDigits":1,"minimumSignificantDigits":1,"maximumSignificantDigits":1,"pluralCategories":["one","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+{"locale":"en","type":"ordinal","notation":"standard","minimumIntegerDigits":1,"minimumSignificantDigits":1,"maximumSignificantDigits":2,"pluralCategories":["one","two","few","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+ooooootfoootooooooooooootfoooooooooooooooooooooootooooofoo
+{"locale":"en","type":"cardinal","notation":"standard","minimumIntegerDigits":1,"minimumSignificantDigits":2,"maximumSignificantDigits":21,"pluralCategories":["one","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+{"locale":"en","type":"ordinal","notation":"compact","compactDisplay":"short","minimumIntegerDigits":1,"minimumSignificantDigits":3,"maximumSignificantDigits":21,"pluralCategories":["one","two","few","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+ooooootfoootooooooooooootfoooooootootooooooooooootooooofoo
+{"locale":"en","type":"cardinal","notation":"standard","minimumIntegerDigits":1,"minimumFractionDigits":0,"maximumFractionDigits":3,"pluralCategories":["one","other"],"roundingIncrement":1,"roundingMode":"halfExpand","roundingPriority":"auto","trailingZeroDisplay":"auto"}
+oooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+# ok
+==== sg-case 5605c29d4ce79ed1
+w-c length name prototype supportedLocalesOf --- 0 PluralRules
+constructor resolvedOptions select selectRange 'Intl.PluralRules' --c [object Intl.PluralRules]
+constructor w-c 0 PluralRules
+resolvedOptions w-c 0 resolvedOptions
+select w-c 1 select
+0 [object Intl.PluralRules] one
+true other
+1
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a Symbol value to a number
+RangeError: mine
+# ok
+==== sg-case 5062b04fccb303db
+TypeError: Method Intl.PluralRules.prototype.select called on incompatible receiver undefined
+TypeError: Method Intl.PluralRules.prototype.resolvedOptions called on incompatible receiver undefined
+TypeError: Method Intl.PluralRules.prototype.select called on incompatible receiver null
+TypeError: Method Intl.PluralRules.prototype.resolvedOptions called on incompatible receiver null
+TypeError: Method Intl.PluralRules.prototype.select called on incompatible receiver 5
+TypeError: Method Intl.PluralRules.prototype.resolvedOptions called on incompatible receiver 5
+TypeError: Method Intl.PluralRules.prototype.select called on incompatible receiver x
+TypeError: Method Intl.PluralRules.prototype.resolvedOptions called on incompatible receiver x
+TypeError: Method Intl.PluralRules.prototype.select called on incompatible receiver #<Object>
+TypeError: Method Intl.PluralRules.prototype.resolvedOptions called on incompatible receiver #<Object>
+TypeError: Method Intl.PluralRules.prototype.select called on incompatible receiver [object Array]
+TypeError: Method Intl.PluralRules.prototype.resolvedOptions called on incompatible receiver [object Array]
+TypeError: Method Intl.PluralRules.prototype.select called on incompatible receiver #<PluralRules>
+TypeError: Method Intl.PluralRules.prototype.resolvedOptions called on incompatible receiver #<PluralRules>
+TypeError: Method Intl.PluralRules.prototype.select called on incompatible receiver #<PluralRules>
+TypeError: Method Intl.PluralRules.prototype.resolvedOptions called on incompatible receiver #<PluralRules>
+TypeError: Method Intl.PluralRules.prototype.select called on incompatible receiver #<NumberFormat>
+TypeError: Method Intl.PluralRules.prototype.resolvedOptions called on incompatible receiver #<NumberFormat>
+TypeError: Constructor Intl.PluralRules requires 'new'
+TypeError: Constructor Intl.PluralRules requires 'new'
+RangeError: Invalid language tag: e
+TypeError: Cannot convert undefined or null to object
+TypeError: Intl.PluralRules called on null or undefined
+RangeError: Value x out of range for Intl.PluralRules options property type
+RangeError: Value null out of range for Intl.PluralRules options property type
+RangeError: Value x out of range for Intl.PluralRules options property notation
+RangeError: Value x out of range for Intl.PluralRules options property compactDisplay
+RangeError: Value x out of range for Intl.PluralRules options property localeMatcher
+RangeError: minimumIntegerDigits value is out of range.
+RangeError: minimumFractionDigits value is out of range.
+RangeError: maximumFractionDigits value is out of range.
+RangeError: maximumFractionDigits value is out of range.
+RangeError: maximumSignificantDigits value is out of range.
+RangeError: roundingIncrement value is out of range.
+RangeError: Value x out of range for Intl.PluralRules options property roundingMode
+RangeError: Value x out of range for Intl.PluralRules options property roundingPriority
+RangeError: Value x out of range for Intl.PluralRules options property trailingZeroDisplay
+# ok
+==== sg-case ee986292f1f498cd
+localeMatcher type notation compactDisplay minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits roundingIncrement roundingMode roundingPriority trailingZeroDisplay
+localeMatcher type = type notation = notation compactDisplay = compactDisplay minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits roundingIncrement roundingMode roundingPriority trailingZeroDisplay
+localeMatcher type notation compactDisplay minimumIntegerDigits = minimumIntegerDigits minimumFractionDigits maximumFractionDigits minimumSignificantDigits maximumSignificantDigits roundingIncrement = roundingIncrement roundingMode = roundingMode roundingPriority = roundingPriority trailingZeroDisplay = trailingZeroDisplay = minimumFractionDigits = maximumFractionDigits
+prototype length 0 type
+# ok

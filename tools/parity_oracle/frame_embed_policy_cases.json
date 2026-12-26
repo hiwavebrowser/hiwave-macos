@@ -1,0 +1,2018 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "no-headers",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [],
+   "loaded": true
+  },
+  {
+   "name": "xfo-deny",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "DENY"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-deny-same-origin",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "DENY"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-deny-lowercase",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "deny"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-deny-spaces",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "  DENY  "
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-sameorigin-cross",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-sameorigin-same",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-sameorigin-mixed-case",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SameOrigin"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-sameorigin-subdomain-parent",
+   "chain": [
+    "sub.a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-sameorigin-nested-a-b-a",
+   "chain": [
+    "a.test",
+    "b.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-sameorigin-nested-b-a-a",
+   "chain": [
+    "b.test",
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-sameorigin-nested-a-a-a",
+   "chain": [
+    "a.test",
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-allow-from",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "ALLOW-FROM http://a.test:PORT"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-allow-from-other",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "ALLOW-FROM http://c.test:PORT"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-allowall",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "ALLOWALL"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-unknown",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "banana"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-empty",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     ""
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-deny-semicolon",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "DENY;"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-deny-quoted",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "\"DENY\""
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-list-deny-sameorigin",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "DENY, SAMEORIGIN"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-list-sameorigin-deny",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN, DENY"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-list-sameorigin-twice-same",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN, SAMEORIGIN"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-list-sameorigin-twice-cross",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN, SAMEORIGIN"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-list-deny-twice",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "DENY,DENY"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-list-sameorigin-unknown-same",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN, banana"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-list-sameorigin-unknown-cross",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN, banana"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-list-unknown-deny",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "banana, DENY"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-list-deny-allowall",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "DENY, ALLOWALL"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-list-sameorigin-allowall-same",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN, ALLOWALL"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-list-unknown-twice",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "banana, apple"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-list-empty-item-deny",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     ", DENY"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-two-headers-deny-sameorigin",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "DENY"
+    ],
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-two-headers-sameorigin-twice",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ],
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-deny-csp-allows",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "DENY"
+    ],
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:PORT"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-deny-csp-refuses",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "DENY"
+    ],
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'none'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-deny-csp-without-frame-ancestors",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "DENY"
+    ],
+    [
+     "Content-Security-Policy",
+     "img-src 'self'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-deny-report-only-frame-ancestors",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "DENY"
+    ],
+    [
+     "Content-Security-Policy-Report-Only",
+     "frame-ancestors *"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "xfo-sameorigin-csp-star-cross",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ],
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-none",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'none'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-none-same-origin",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'none'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-empty",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-self-cross",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-self-same",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-self-unquoted",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors self"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-star",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-exact",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:PORT"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-exact-other",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://c.test:PORT"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-exact-trailing-slash",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:PORT/"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-exact-with-path",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:PORT/chain"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-exact-with-other-path",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:PORT/elsewhere/"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-host-no-port",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-host-no-scheme-no-port",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-host-no-scheme-port",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:PORT"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-host-port-star",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:*"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-host-wrong-port",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:1"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-https-host",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https://a.test:PORT"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-host-uppercase",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors HTTP://A.TEST:PORT"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-scheme-http",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http:"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-scheme-https",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https:"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-scheme-uppercase",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors HTTP:"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-wildcard-tld",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *.test:*"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-wildcard-own-host",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *.a.test:*"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-wildcard-subdomain",
+   "chain": [
+    "sub.a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *.a.test:*"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-wildcard-deep-subdomain",
+   "chain": [
+    "x.sub.a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *.a.test:*"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-wildcard-scheme",
+   "chain": [
+    "sub.a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://*.a.test:PORT"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-wildcard-inner",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.*.test:*"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-star-port",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *:PORT"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-star-wrong-port",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *:1"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-two-sources",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://c.test:PORT http://a.test:PORT"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-none-with-source",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'none' http://a.test:PORT"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-unknown-keyword-with-source",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'unsafe-inline' http://a.test:PORT"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-unknown-keyword-only",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'unsafe-inline'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-directive-mixed-case",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "Frame-Ancestors 'none'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-after-other-directive",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "img-src 'self'; frame-ancestors 'none'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-duplicate-first-none",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'none'; frame-ancestors *"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-duplicate-first-star",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *; frame-ancestors 'none'"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-default-src-none-only",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "default-src 'none'"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-frame-src-none-only",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-src 'none'"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-report-only-none",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy-Report-Only",
+     "frame-ancestors 'none'"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-two-headers-allow-refuse",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *"
+    ],
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'none'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-two-headers-refuse-allow",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'none'"
+    ],
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-comma-list-allow-refuse",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *, frame-ancestors 'none'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-comma-list-other-then-refuse",
+   "chain": [
+    "a.test",
+    "b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "img-src *, frame-ancestors 'none'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-nested-parent-only",
+   "chain": [
+    "a.test",
+    "b.test",
+    "c.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://b.test:PORT"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-nested-top-only",
+   "chain": [
+    "a.test",
+    "b.test",
+    "c.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:PORT"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-nested-both",
+   "chain": [
+    "a.test",
+    "b.test",
+    "c.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:PORT http://b.test:PORT"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-nested-self-a-b-a",
+   "chain": [
+    "a.test",
+    "b.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "fa-nested-self-a-a-a",
+   "chain": [
+    "a.test",
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "opaque-sandbox-no-headers",
+   "chain": [
+    "a.test",
+    "sandbox:b.test",
+    "c.test"
+   ],
+   "headers": [],
+   "loaded": true
+  },
+  {
+   "name": "opaque-sandbox-fa-star",
+   "chain": [
+    "a.test",
+    "sandbox:b.test",
+    "c.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-sandbox-fa-scheme",
+   "chain": [
+    "a.test",
+    "sandbox:b.test",
+    "c.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http:"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-sandbox-fa-hosts",
+   "chain": [
+    "a.test",
+    "sandbox:b.test",
+    "c.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:PORT http://b.test:PORT"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-sandbox-fa-self",
+   "chain": [
+    "a.test",
+    "sandbox:a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-sandbox-xfo-sameorigin",
+   "chain": [
+    "a.test",
+    "sandbox:a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-data-no-headers",
+   "chain": [
+    "a.test",
+    "data:",
+    "c.test"
+   ],
+   "headers": [],
+   "loaded": true
+  },
+  {
+   "name": "opaque-data-fa-star",
+   "chain": [
+    "a.test",
+    "data:",
+    "c.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-data-fa-star-and-data",
+   "chain": [
+    "a.test",
+    "data:",
+    "c.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors * data:"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "opaque-data-xfo-sameorigin",
+   "chain": [
+    "a.test",
+    "data:",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "sandboxed-leaf-fa-self",
+   "chain": [
+    "a.test",
+    "sandbox:a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "sandboxed-leaf-xfo-sameorigin",
+   "chain": [
+    "a.test",
+    "sandbox:a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "fa-nested-self-and-parent",
+   "chain": [
+    "a.test",
+    "b.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self' http://b.test:PORT"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "xfo-sameorigin-trailing-comma",
+   "chain": [
+    "a.test",
+    "a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN,"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-no-headers",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [],
+   "loaded": true
+  },
+  {
+   "name": "tls-http-source",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-http-source-any-port",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:*"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-http-source-port-80",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:80"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-http-source-port-443",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:443"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-https-source",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https://a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-https-source-port-443",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https://a.test:443"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-https-source-port-80",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https://a.test:80"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-host-only",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-host-port-443",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:443"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-host-port-80",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:80"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-scheme-http",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http:"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-scheme-https",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https:"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-star",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors *"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-self-cross",
+   "chain": [
+    "https://a.test",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-self-same",
+   "chain": [
+    "https://a.test",
+    "https://a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-xfo-sameorigin-same",
+   "chain": [
+    "https://a.test",
+    "https://a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-port-http-source-same-port",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:8443"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-port-https-source-same-port",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https://a.test:8443"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-port-http-source",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-port-https-source",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https://a.test"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "tls-port-http-source-any-port",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:*"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-port-host-same-port",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:8443"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "tls-port-host-only",
+   "chain": [
+    "https://a.test:8443",
+    "https://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "plain-http-source",
+   "chain": [
+    "http://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "plain-http-source-port-80",
+   "chain": [
+    "http://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors http://a.test:80"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "plain-https-source",
+   "chain": [
+    "http://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors https://a.test"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "plain-host-only",
+   "chain": [
+    "http://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "plain-host-port-443",
+   "chain": [
+    "http://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:443"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "mixed-no-headers",
+   "chain": [
+    "https://a.test",
+    "http://a.test"
+   ],
+   "headers": [],
+   "loaded": true
+  },
+  {
+   "name": "mixed-self",
+   "chain": [
+    "https://a.test",
+    "http://a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "mixed-host-only",
+   "chain": [
+    "https://a.test",
+    "http://a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "mixed-host-port-80",
+   "chain": [
+    "https://a.test",
+    "http://a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:80"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "mixed-host-port-443",
+   "chain": [
+    "https://a.test",
+    "http://a.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:443"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "mixed-xfo-sameorigin",
+   "chain": [
+    "https://a.test",
+    "http://a.test"
+   ],
+   "headers": [
+    [
+     "X-Frame-Options",
+     "SAMEORIGIN"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "mixed-port-no-headers",
+   "chain": [
+    "https://a.test:8443",
+    "http://a.test:8443"
+   ],
+   "headers": [],
+   "loaded": true
+  },
+  {
+   "name": "mixed-port-self",
+   "chain": [
+    "https://a.test:8443",
+    "http://a.test:8443"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors 'self'"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "mixed-port-host-only",
+   "chain": [
+    "https://a.test:8443",
+    "http://a.test:8080"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test"
+    ]
+   ],
+   "loaded": false
+  },
+  {
+   "name": "mixed-other-host-only",
+   "chain": [
+    "https://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test"
+    ]
+   ],
+   "loaded": true
+  },
+  {
+   "name": "mixed-other-host-port-80",
+   "chain": [
+    "https://a.test",
+    "http://b.test"
+   ],
+   "headers": [
+    [
+     "Content-Security-Policy",
+     "frame-ancestors a.test:80"
+    ]
+   ],
+   "loaded": true
+  }
+ ]
+}

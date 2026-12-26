@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The cargo target dir for a CI job on the self-hosted runner.
+# The cargo target dir and job limit for a CI job on the self-hosted runner.
 #
 # Run by the "Persistent cargo target dir (self-hosted runner only)" step of
-# the five routed macOS jobs in .github/workflows/parity.yml, straight after
+# every routed macOS job (parity.yml, develop-compile.yml), straight after
 # checkout. Checkout wipes the workspace, `target/` included, so those jobs
 # build in a directory outside it, which this script writes to $GITHUB_ENV as
 # CARGO_TARGET_DIR.
@@ -25,6 +25,10 @@
 # so a bad HOME cannot turn the path into a wider one. It prints sizes in GB
 # and no paths or names: the repository's job logs are public.
 #
+# It also writes CARGO_BUILD_JOBS, so a runner compiles with a few processes
+# instead of one per core: the runners share the machine with the gate's own
+# lanes, which start nothing while the load is high.
+#
 # Guarded by scripts/tests/test_batch_macos_runner_routing.py, which runs it
 # against a temporary HOME.
 set -uo pipefail
@@ -37,6 +41,9 @@ max_used_gb=80
 max_total_gb=200
 # ... or when the volume holding HOME has less than this free.
 min_free_gb=150
+
+# rustc processes per runner. 18 cores, up to four runners.
+cargo_jobs=4
 
 home="${HOME:-}"
 resolved=""
@@ -102,4 +109,5 @@ if [ -d "$target" ]; then
   fi
 fi
 
+echo "CARGO_BUILD_JOBS=$cargo_jobs" >> "$GITHUB_ENV"
 echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"

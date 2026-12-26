@@ -23,7 +23,7 @@ rustls-native-certs = "0.8"
 h2 = "0.4"
 
 # Async runtime
-tokio = { version = "1", features = ["net", "io-util", "time", "sync", "rt"] }
+tokio = { version = "1", features = ["net", "io-util", "macros", "time", "sync", "rt"] }
 
 # HTTP types
 http = "1.2"

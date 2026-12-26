@@ -1,0 +1,93 @@
+<!doctype html>
+<!-- data: and blob: URLs as scripts, sheets, images, fonts and fetch(), with and without crossorigin.
+     `result` is complete once every name in `names` has an entry. Chrome's: data_blob_crossorigin_cft148.json -->
+<script>
+var result = {}, names = [];
+function blob(text, type) { return URL.createObjectURL(new Blob([text], { type: type })); }
+function bytes(b64) { return Uint8Array.from(atob(b64), function (c) { return c.charCodeAt(0); }); }
+var FONT = 'AAEAAAAKAIAAAwAgT1MvMqA2vpoAAAEoAAAAYGNtYXCDAEfoAAABkAAAADxnbHlmTqZriAAAAdQAAAAwaGVhZDGCSCgAAACsAAAANmhoZWEHCgcKAAAA5AAAACRobXR4BdwAAAAAAYgAAAAIbG9jYQAMABgAAAHMAAAACG1heHAABQAGAAABCAAAACBuYW1ll1ObCwAAAgQAAABmcG9zdHt6RT4AAAJsAAAAOAABAAAAAQAAH09ZCV8PPPUAAwPoAAAAAOdCAhQAAAAA50ICFAAAAAAD6AMgAAAAAwACAAAAAAAAAAEAAAMg/zgAAAXcAAAB9APoAAEAAAAAAAAAAAAAAAAAAAABAAEAAAADAAQAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwXcAZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAAAAAAAAAAAPz8/PwAAW1dvIgMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAAF3AAAAAAAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAKAAAAAYABAABAAJbV28i//8AAFtXbyL//6SrkN8AAQAAAAAAAAAAAAAADAAYAAEAAAAAA+gDIAADAAAxESERA+gDIPzgAAEAAAAAA+gDIAADAAAxESERA+gDIPzgAAAABAA2AAEAAAAAAAEACQAAAAEAAAAAAAIABwAJAAMAAQQJAAEAEgAQAAMAAQQJAAIADgAiQ2prU3F1YXJlUmVndWxhcgBDAGoAawBTAHEAdQBhAHIAZQBSAGUAZwB1AGwAYQByAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAABAgEDB3VuaTZGMjIHdW5pNUI1Nw==';
+var PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+var MODES = [null, 'anonymous', 'use-credentials'];
+function each(kind, urls, make) {
+  Object.keys(urls).forEach(function (scheme) {
+    MODES.forEach(function (mode) {
+      var name = kind + ' ' + scheme + ' ' + (mode || 'none');
+      names.push(name);
+      make(name, urls[scheme](name), mode);
+    });
+  });
+}
+function insert(el, name, src, attr, mode, read) {
+  if (mode) el.setAttribute('crossorigin', mode);
+  el.onload = function () { result[name] = 'load ' + read(el); };
+  el.onerror = function () { result[name] = 'error ' + read(el); };
+  el[attr] = src;
+  document.head.appendChild(el);
+}
+</script>
+<script crossorigin="anonymous" src="data:text/javascript,window.parserAnonymous='ran'"></script>
+<script crossorigin="use-credentials" src="data:application/x-javascript; charset=utf-8;base64,d2luZG93LnBhcnNlckNyZWRlbnRpYWxzPSdyYW4n"></script>
+<script crossorigin defer src="data:text/javascript,window.parserDefer='ran'"></script>
+<script crossorigin type="module" src="data:text/javascript,window.parserModule='ran'"></script>
+<link rel="stylesheet" crossorigin="anonymous" href="data:text/css,html{--parser-sheet:applied}">
+<script>
+names.push('parser');
+window.addEventListener('load', function () {
+  result.parser = [window.parserAnonymous, window.parserCredentials, window.parserDefer, window.parserModule,
+    getComputedStyle(document.documentElement).getPropertyValue('--parser-sheet').trim()].join(' ');
+});
+var ran = {};
+each('script', {
+  data: function (n) { return 'data:text/javascript,' + encodeURIComponent('ran[' + JSON.stringify(n) + '] = 1'); },
+  blob: function (n) { return blob('ran[' + JSON.stringify(n) + '] = 1', 'text/javascript'); }
+}, function (name, url, mode) {
+  insert(document.createElement('script'), name, url, 'src', mode, function () { return ran[name] ? 'ran' : 'not run'; });
+});
+var sheet = 0;
+each('sheet', {
+  data: function (n) { return 'data:text/css,' + encodeURIComponent('html{--s' + (++sheet) + ':1}'); },
+  blob: function (n) { return blob('html{--s' + (++sheet) + ':1}', 'text/css'); }
+}, function (name, url, mode) {
+  var link = document.createElement('link'), at = '--s' + sheet;
+  link.rel = 'stylesheet';
+  insert(link, name, url, 'href', mode, function () {
+    return getComputedStyle(document.documentElement).getPropertyValue(at).trim() ? 'applied' : 'not applied';
+  });
+});
+each('image', {
+  data: function () { return 'data:image/png;base64,' + PNG; },
+  blob: function () { return blob(bytes(PNG), 'image/png'); }
+}, function (name, url, mode) {
+  insert(document.createElement('img'), name, url, 'src', mode, function (img) {
+    try {
+      var c = document.createElement('canvas'); c.width = c.height = 1;
+      var g = c.getContext('2d'); g.drawImage(img, 0, 0); g.getImageData(0, 0, 1, 1);
+      return 'readable';
+    } catch (e) { return e.name; }
+  });
+});
+['data', 'blob'].forEach(function (scheme) {
+  var name = 'font ' + scheme;
+  names.push(name);
+  var url = scheme === 'data' ? 'data:font/ttf;base64,' + FONT : blob(bytes(FONT), 'font/ttf');
+  new FontFace('F' + scheme, 'url(' + url + ')').load().then(function (f) { result[name] = f.status; }, function (e) { result[name] = e.name; });
+  ['cors', 'no-cors', 'same-origin'].forEach(function (mode) {
+    var name = 'fetch ' + scheme + ' ' + mode;
+    names.push(name);
+    fetch(scheme === 'data' ? 'data:text/plain,hello' : blob('hello', 'text/plain'), { mode: mode }).then(function (r) {
+      return r.text().then(function (t) { result[name] = r.type + ' ' + r.status + ' ' + t; });
+    }, function (e) { result[name] = e.name; });
+  });
+  var xname = 'xhr ' + scheme;
+  names.push(xname);
+  var x = new XMLHttpRequest();
+  x.onload = function () { result[xname] = x.status + ' ' + x.responseText; };
+  x.onerror = function () { result[xname] = 'error'; };
+  x.open('GET', scheme === 'data' ? 'data:text/plain,hello' : blob('hello', 'text/plain'));
+  x.send();
+  var iname = 'import ' + scheme;
+  names.push(iname);
+  import(scheme === 'data' ? 'data:text/javascript,export default 7' : blob('export default 7', 'text/javascript'))
+    .then(function (m) { result[iname] = 'module ' + m.default; }, function (e) { result[iname] = e.name; });
+});
+</script>

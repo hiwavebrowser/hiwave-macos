@@ -583,7 +583,7 @@ pub(crate) fn install(
                         let (w, hh) = store.contexts.get(&(*n as usize)).map(|c| (c.width, c.height)).unwrap_or((0, 0));
                         store.contexts.get(&(*n as usize)).and_then(|c| c.bitmap()).or_else(|| {
                             // A canvas nothing was drawn on: transparent, its size.
-                            CanvasBitmap::from_rgba(w, hh, &vec![0; w as usize * hh as usize * 4])
+                            CanvasBitmap::transparent(w, hh)
                         })
                     }
                     (Some("image" | "pattern"), _) => {

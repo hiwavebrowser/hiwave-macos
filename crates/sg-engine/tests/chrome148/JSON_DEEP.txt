@@ -1,0 +1,162 @@
+==== sg-case f79ec15d43ea1b1b
+1048576 1048575
+# ok
+==== sg-case 8f307ff6b1418f3d
+262144 1
+# ok
+==== sg-case 7a32b185f91d5e16
+SyntaxError "Unexpected end of JSON input"
+SyntaxError "Unexpected token 'x', ...\"[[[[[[[[[[x\" is not valid JSON"
+SyntaxError "Expected ',' or ']' after array element in JSON at position 1048577 (line 1 column 1048578)"
+# ok
+==== sg-case 2ee967757652f118
+SyntaxError "Unexpected end of JSON input"
+SyntaxError "Expected ',' or ']' after array element in JSON at position 1310723 (line 1 column 1310724)"
+# ok
+==== sg-case d16c0e123e0334f7
+RangeError Maximum call stack size exceeded
+true
+RangeError Maximum call stack size exceeded
+RangeError Maximum call stack size exceeded
+# ok
+==== sg-case 0d0700f49736a332
+num 400001
+dbl 400003
+str 400010
+und 400004
+obj 400007
+hole 400010
+sym 400002
+hid 400002
+bool 400004
+frozen 400007
+getter RangeError
+nul RangeError
+index RangeError
+up RangeError
+inst RangeError
+toJSON RangeError
+fn RangeError
+err RangeError
+# ok
+==== sg-case 6cf50950ca12df2b
+ran
+RangeError
+RangeError
+TypeError
+RangeError
+TypeError
+ran
+TypeError
+# ok
+==== sg-case acad39fa7f196e39
+100 200 true true true
+500 1000 true true true
+1000 2000 true true true
+2000 4000 true true true
+# ok
+==== sg-case a9ddad8282085ea4
+16384 0123456789abcdef true
+8192 b true
+# ok
+==== sg-case 212ea717cd6de1b0
+393216 851970 true
+317781 true
+# ok
+==== sg-case 74cf833542f3968b
+1 13 true true
+5 4920516 true
+true 11210349 26
+62 883 true true
+249 1639134089 true
+true -1973778392 24381
+63 899 true true
+253 -503178458 true
+true -1949753557 25154
+64 915 true true
+257 460006249 true
+true -1620343800 25939
+65 931 true true
+261 1125313124 true
+true -1088719187 26736
+66 947 true true
+265 1407062473 true
+true -400801688 27545
+200 3091 true true
+801 31899753 true
+true -1677549432 244491
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     ...
+    |     index 1 -> object with constructor 'Array'
+    --- index 0 closes the circle
+true
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     ...
+    |     index 1 -> object with constructor 'Array'
+    --- index 0 closes the circle
+true
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     ...
+    |     index 1 -> object with constructor 'Array'
+    --- index 0 closes the circle
+true
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     ...
+    |     index 1 -> object with constructor 'Array'
+    --- index 0 closes the circle
+true
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     ...
+    |     index 1 -> object with constructor 'Array'
+    --- index 0 closes the circle
+true
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     ...
+    |     index 1 -> object with constructor 'Array'
+    --- index 0 closes the circle
+true
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    |     ...
+    |     index 1 -> object with constructor 'Array'
+    --- index 0 closes the circle
+true
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    |     index 1 -> object with constructor 'Array'
+    --- index 0 closes the circle
+true
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Array'
+    --- index 0 closes the circle
+true
+# ok
+==== sg-case bfc69fa33336808f
+0 -1 0 
+1 -1 0 
+2 -1 0 
+3 -1 0 
+4 -1 0 
+5 -1 0 
+true true true 16031
+# ok

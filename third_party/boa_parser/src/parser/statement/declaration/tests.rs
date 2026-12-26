@@ -810,10 +810,19 @@ fn using_no_destructuring_object() {
     check_invalid_script("using {x, y} = resource;");
 }
 
-/// Checks that destructuring patterns are rejected for `using` declarations.
+/// `using [a, b] = resource` is element assignment, as in node.
+/// UsingDeclaration BindingList is `[~Pattern]`, so this is not a declaration.
 #[test]
 fn using_no_destructuring_array() {
-    check_invalid_script("using [a, b] = resource;");
+    let source = Source::from_bytes("using [a, b] = resource;");
+    let mut parser = Parser::new(source);
+    let scope = boa_ast::scope::Scope::new_global();
+    let result = parser.parse_script(&scope, &mut Interner::default());
+    assert!(
+        result.is_ok(),
+        "using [a, b] = resource should parse as element assignment: {:?}",
+        result.err()
+    );
 }
 
 /// Checks that destructuring patterns are rejected for `await using` declarations.

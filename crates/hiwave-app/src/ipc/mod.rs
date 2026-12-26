@@ -11,6 +11,11 @@ pub mod commands;
 use serde::{Deserialize, Serialize};
 use serde_json;
 
+/// What is wrong with a JSON text, without its values: serde's own message quotes them.
+pub fn json_fault(err: &serde_json::Error) -> String {
+    format!("{:?} error at line {} column {}", err.classify(), err.line(), err.column())
+}
+
 /// IPC message from JavaScript to Rust
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -22,11 +27,18 @@ pub enum IpcMessage {
     GoBack,
     GoForward,
     Reload,
+    FocusPage {
+        moves: u64,
+    },
     Stop,
 
     // Tab management
     CreateTab {
         url: Option<String>,
+    },
+    /// A new tab at the URL of tab `id`.
+    DuplicateTab {
+        id: String,
     },
     CloseTab {
         id: String,
@@ -96,6 +108,9 @@ pub enum IpcMessage {
     },
     OpenCommandPalette,
     CloseCommandPalette,
+
+    /// Delete the crash reports saved on this computer (CRASH-REPORTS).
+    DeleteCrashReports,
 
     // Shield (ad blocking)
     GetShieldStats,
@@ -185,11 +200,15 @@ pub enum IpcMessage {
     // Downloads
     GetDownloads,
     ClearDownloads,
+    /// By the list's `id`: the app opens only files it saved itself.
     OpenDownload {
-        path: String,
+        id: u64,
     },
     ShowDownloadInFolder {
-        path: String,
+        id: u64,
+    },
+    CancelDownload {
+        id: u64,
     },
     GetVisitHistory,
     ClearVisitHistory,
@@ -463,8 +482,8 @@ pub struct CommandItem {
 #[derive(Debug, Clone, Serialize)]
 pub struct ShieldStats {
     pub enabled: bool,
+    /// On the shown page.
     pub requests_blocked: u64,
-    pub trackers_blocked: u64,
 }
 
 /// Focus mode status for IPC responses
@@ -530,8 +549,8 @@ pub const JS_BRIDGE: &str = r#"
         log: (level, message) => window.ipc.postMessage(JSON.stringify({ cmd: 'log', level, message })),
         getDownloads: () => window.ipc.postMessage(JSON.stringify({ cmd: 'get_downloads' })),
         clearDownloads: () => window.ipc.postMessage(JSON.stringify({ cmd: 'clear_downloads' })),
-        openDownload: (path) => window.ipc.postMessage(JSON.stringify({ cmd: 'open_download', path })),
-        showDownloadInFolder: (path) => window.ipc.postMessage(JSON.stringify({ cmd: 'show_download_in_folder', path })),
+        openDownload: (id) => window.ipc.postMessage(JSON.stringify({ cmd: 'open_download', id })),
+        showDownloadInFolder: (id) => window.ipc.postMessage(JSON.stringify({ cmd: 'show_download_in_folder', id })),
 
         // Response handlers
         _handlers: {},
@@ -565,3 +584,15 @@ pub const JS_BRIDGE: &str = r#"
     console.log('Zen IPC bridge initialized');
 })();
 "#;
+
+#[cfg(test)]
+mod json_fault_tests {
+    use super::json_fault;
+
+    #[test]
+    fn a_json_fault_does_not_quote_the_value() {
+        let err = serde_json::from_str::<u32>("\n\"Wombat plan\"").unwrap_err();
+        assert!(err.to_string().contains("Wombat"), "{err}");
+        assert_eq!(json_fault(&err), "Data error at line 2 column 13");
+    }
+}

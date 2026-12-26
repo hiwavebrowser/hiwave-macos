@@ -32,7 +32,7 @@
     var observers = [];         // the observers with registrations, by creation
     var regs = new WeakMap();   // node -> [{ observer, options, source }]
     var STATE = typeof Symbol === 'function' ? Symbol('rustkit.mo') : '__rkMO';
-    var nextId = 0, queued = false;
+    var nextId = 0, queued = 0, turns = 0;   // `queued`: the pending microtask's turn, or 0
     var depth = 0, merging = null;   // batch(): target -> the records made for it
 
     function MutationRecord() { throw new TypeError('Illegal constructor'); }
@@ -97,14 +97,20 @@
             merging.set(target, { records: made, added: f.added || [], removed: f.removed || [] });
         }
         if (made.length && !queued) {
-            queued = true;
-            Promise.resolve().then(notify);
+            var mine = queued = ++turns;
+            HOOKS.notifyObservers = notify;
+            // With shadow roots the slots are part of the same step (web_shadow.js). A step that ran early has done this.
+            Promise.resolve().then(function () {
+                if (queued !== mine) return;
+                if (HOOKS.deliver) HOOKS.deliver(true); else notify();
+            });
         }
     }
 
     // DOM "notify mutation observers".
     function notify() {
-        queued = false;
+        queued = 0;
+        HOOKS.notifyObservers = undefined;
         observers.slice().forEach(function (mo) {
             var st = mo[STATE], records = st.records.splice(0);
             dropTransients(st, null);

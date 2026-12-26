@@ -1,4 +1,5 @@
-    var SLOT = Symbol('rustkit.node');
+    // A wrapper's record is under this symbol. No page can list or trap it (`define_private_symbols`).
+    var SLOT = __rk.nodeSlot;
     // The record behind a wrapper: engine-owned, so it inherits nothing (a page's Object.prototype
     // cannot answer for a field it does not have). Fields: id, gen, and the children caches.
     function slotRecord(id, t) { var r = objCreate(null); r.id = id; r.gen = gen; r.tok = null; r.t = t; return r; }
@@ -20,7 +21,7 @@
     var domVersion = 0;
     HOOKS.version = function () { return domVersion; };
     HOOKS.shadowEvent = HOOKS.shadowParent = HOOKS.retarget = HOOKS.hostOf = HOOKS.mutation = HOOKS.scripts = undefined;
-    HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.hasMatcher = HOOKS.frames = HOOKS.attrs = HOOKS.watched = undefined;
+    HOOKS.windowNamed = HOOKS.hasListener = HOOKS.loadSnapshot = HOOKS.loadReplay = HOOKS.nodeId = HOOKS.byTag = HOOKS.hasMatcher = HOOKS.frames = HOOKS.attrs = HOOKS.watched = HOOKS.slots = HOOKS.notifyObservers = HOOKS.deliver = undefined;
     HOOKS.promote = undefined;
     // On the host object, for the embedder's other scripts.
     __rk.domHooks = HOOKS;
@@ -486,7 +487,9 @@
         // gives it a token). Off the tree, the wrapper is the node's handle.
         w = (off && N.handle(gen, id, proto)) || objCreate(proto);
         var rec = slotRecord(id, t);
-        defineOwn(w, SLOT, { value: rec });
+        SLOT_DESC.value = rec;
+        defineOwn(w, SLOT, SLOT_DESC);
+        SLOT_DESC.value = undefined;
         if (tok) {
             rec.tok = tok;
             tok.ws[tok.n++] = w;

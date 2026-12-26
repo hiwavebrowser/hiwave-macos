@@ -155,6 +155,8 @@ pub struct PresentWork {
     /// Commands skipped in runs before the renderer walks individual commands.
     pub indexed_skipped: u64,
     pub index_rebuilt: bool,
+    /// Commands copied to device px for this frame (`FrameStats::scaled`).
+    pub scaled: u64,
     /// Extra walks after a glyph atlas reset and whether the renderer fell
     /// back to submitting one pass at a time.
     pub rebuilds: u64,
@@ -433,6 +435,7 @@ pub(crate) fn present_done(
         culled: stats.culled,
         indexed_skipped: stats.indexed_skipped,
         index_rebuilt: stats.index_rebuilt,
+        scaled: stats.scaled,
         rebuilds: stats.rebuilds,
         per_pass: stats.per_pass,
         quads: stats.quads,
@@ -509,6 +512,7 @@ pub(crate) fn frame_line(
             "culled": present.culled,
             "indexed_skipped": present.indexed_skipped,
             "index_rebuilt": present.index_rebuilt,
+            "scaled": present.scaled,
             "rebuilds": present.rebuilds,
             "per_pass": present.per_pass,
             "quads": present.quads,

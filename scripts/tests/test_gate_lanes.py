@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock as mock
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1] / "gate"
@@ -46,6 +47,32 @@ tier = "%s"
 """ % (SHA_A, SHA_B, extra, SHA_A, member_tier))
 
 
+def setUpModule():
+    """No stage here waits for the machine to be quiet: beside busy lanes `wait_load` would sleep up to an hour a call."""
+    global quiet
+    quiet = mock.patch.object(runner, "load1", lambda: 0.0)
+    quiet.start()
+
+
+def tearDownModule():
+    quiet.stop()
+
+
+def until(what, secs=60):
+    end = time.time() + secs
+    while not what() and time.time() < end:
+        time.sleep(0.05)
+    return bool(what())
+
+
+def gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
 class Bed:
     """A run dir, a store without a wall-clock limiter (commands run bare) and a Ctx whose checkout is a temp dir."""
 
@@ -72,11 +99,15 @@ class Split(unittest.TestCase):
         self.assertEqual([n for n, _, _ in before], ["merge", "members"])
         self.assertEqual([n for n, _, _ in after], ["engine", "counts", "realwindow"])
         self.assertEqual(list(side), ["crates", "captures", "test262"])
-        self.assertEqual([n for n, _, _ in side["captures"]], ["campaign", "board", "ab", "anim", "wpt"])
+        self.assertEqual([n for n, _, _ in side["captures"]], ["campaign", "board", "ab", "anim", "wpt", "scripts"])   # after wpt, which syncs the files they read
         self.assertEqual([n for n, _, _ in side["test262"]], ["test262"])
         crates = [n for n, _, _ in side["crates"]]
-        self.assertEqual(crates[-2:], ["scripts", "builds"])
-        self.assertEqual(crates[:-2], [n for n, _, _ in stages.SUITES if n not in ("headless", "r1")])   # suite order kept
+        self.assertEqual(crates[-1:], ["builds"])
+        every = [n for n, _, _ in stages.SUITES if n not in ("headless", "r1")]
+        self.assertEqual(crates[:-1], [n for n in every if n not in stages.TIP_ONLY])   # suite order kept
+        batch = cfg('linux_seat = "talos"')
+        batch.members[0].tip = True
+        self.assertEqual([n for n, _, _ in lanes.split(stages.stages(batch))[1]["crates"]][:-1], every)   # develop's tip: the crates no other suite has too
         # nothing lost, nothing twice
         self.assertEqual(sorted(n for n, _, _ in todo), sorted([n for n, _, _ in before + after] + [n for v in side.values() for n, _, _ in v]))
 
@@ -90,7 +121,7 @@ class Split(unittest.TestCase):
 
     def test_a_light_batch_has_two_lanes_and_a_skipped_stage_stays_out(self):
         _, side, _ = lanes.split(stages.stages(cfg(member_tier="light")))
-        self.assertEqual({l: [n for n, _, _ in v][-1] for l, v in side.items()}, {"crates": "builds", "captures": "campaign"})
+        self.assertEqual({l: [n for n, _, _ in v][-1] for l, v in side.items()}, {"crates": "builds", "captures": "scripts"})
         _, side, _ = lanes.split(stages.stages(cfg('stages_skip = ["test262", "app1"]')))
         self.assertNotIn("test262", side)
         self.assertNotIn("app1", [n for n, _, _ in side["crates"]])
@@ -119,23 +150,17 @@ class Run(unittest.TestCase):
     def test_the_lanes_overlap_keep_their_order_and_every_stage_is_timed_with_its_lane(self):
         with tempfile.TemporaryDirectory() as d:
             bed = Bed(d)
-            order, live, peak = [], set(), [0]
+            order = []
+            first, second = threading.Barrier(3), threading.Barrier(2)   # who waits here goes on only when the others run too, however slow the machine is
 
             def stage(name):
                 def fn(c):
-                    live.add(c.lane)
-                    peak[0] = max(peak[0], len(live))
                     order.append(name)
-                    time.sleep(0.3)
-                    live.discard(c.lane)
+                    (second if name in ("net", "board") else first).wait(60)   # raises when the lanes run one after another
                     return True
                 return (name, "light", fn)
             side = {"crates": [stage("js"), stage("net")], "captures": [stage("campaign"), stage("board")], "test262": [stage("css")]}
-            t0 = time.time()
-            self.assertTrue(lanes.run(bed.ctx, side, bed.st, bed.step))
-            wall = time.time() - t0
-            self.assertEqual(peak[0], 3)                                    # three lanes were running at once
-            self.assertLess(wall, 1.2)                                      # 5 x 0.3 s of stages in about 0.6 s
+            self.assertTrue(lanes.run(bed.ctx, side, bed.st, bed.step))     # three lanes were running at once, then two
             self.assertLess(order.index("js"), order.index("net"))          # a lane keeps its own order
             self.assertLess(order.index("campaign"), order.index("board"))
             self.assertEqual(sorted(bed.st["done"]), ["board", "campaign", "css", "js", "net"])
@@ -174,21 +199,19 @@ class Run(unittest.TestCase):
                 started.set()
                 # job control puts the sleep in a process group of its own, as the wall-clock limiter does with
                 # every command: stopping the command's own group would leave this sleep running
-                return c.sh("sleeper", ["bash", "-c", "set -m; sleep 30 & echo $! > %s; wait" % pidfile]) == 0
+                return c.sh("sleeper", ["bash", "-c", "set -m; sleep 300 & echo $! > %s; wait" % pidfile]) == 0
 
             def red(c):
-                started.wait(5)
-                time.sleep(0.3)        # let the sleep be well under way
+                started.wait(60)
+                self.assertTrue(until(lambda: pidfile.exists() and pidfile.read_text().strip()))   # the sleep is under way
                 return False
             never = []
             side = {"crates": [("js", "light", long_command), ("net", "light", lambda c: never.append("net") or True)],
                     "captures": [("campaign", "light", red), ("board", "full", lambda c: never.append("board") or True)]}
             t0 = time.time()
             self.assertFalse(lanes.run(bed.ctx, side, bed.st, bed.step))
-            self.assertLess(time.time() - t0, 10)                           # the 30 s command was stopped, not waited for
-            time.sleep(0.5)
-            with self.assertRaises(ProcessLookupError):                     # the work itself is gone, not just its wrapper
-                os.kill(int(pidfile.read_text()), 0)
+            self.assertLess(time.time() - t0, 200)                          # the 300 s command was stopped, not waited for
+            self.assertTrue(until(lambda: gone(int(pidfile.read_text()))))  # the work itself is gone, not just its wrapper
             self.assertEqual(never, [])                                     # nothing started after the red
             self.assertEqual(bed.st["done"], [])                            # the cut stage is not done
             times = bed.times()
@@ -274,9 +297,8 @@ class Run(unittest.TestCase):
             runner.load1 = lambda: 99.0              # a machine far over the limit
             try:
                 lane = bed.ctx.for_lane("crates", threading.Event())
-                t0 = time.time()
-                self.assertEqual(lane.wait_load("x"), 0.0)
-                self.assertLess(time.time() - t0, 1)
+                with mock.patch.object(runner.time, "sleep", side_effect=AssertionError("a lane waits for the load")):
+                    self.assertEqual(lane.wait_load("x"), 0.0)
                 self.assertNotIn("load gate", bed.times())
                 self.assertGreater(bed.ctx.wait_load("y", cap_s=0), -1)     # the row's gate runs (and gives up at its cap)
                 self.assertIn("STARTING ANYWAY", bed.times())
@@ -302,10 +324,11 @@ class Run(unittest.TestCase):
             bed = Bed(d)
             ev = threading.Event()
             lane = bed.ctx.for_lane("crates", ev)
-            threading.Timer(0.05, ev.set).start()                           # another lane's red, while this one runs
-            # the command ends by itself (exit 3) before the lane runner looks at the cancel flag (every 0.5 s),
-            # so nothing stopped it: its exit code is its own red, not a cut
-            self.assertEqual(lane.sh("own", ["bash", "-c", "sleep 0.2; exit 3"], wait=False), 3)
+            real = runner.subprocess.Popen.wait
+            # another lane's red while this command runs, which ends by itself (exit 3) before the lane runner looks at the
+            # cancel flag (every 0.5 s): nothing stopped it, so its exit code is its own red, not a cut
+            with mock.patch.object(runner.subprocess.Popen, "wait", lambda p, timeout=None: (ev.set(), real(p))[1]):
+                self.assertEqual(lane.sh("own", ["bash", "-c", "exit 3"], wait=False), 3)
             # a command the cancel does stop is a cut
             ev2 = threading.Event()
             lane2 = bed.ctx.for_lane("captures", ev2)
@@ -319,7 +342,7 @@ class Run(unittest.TestCase):
             both = threading.Barrier(2)
 
             def red(c):
-                both.wait(5)                                                # both lanes go red together
+                both.wait(60)                                               # both lanes go red together
                 return False
             side = {"crates": [("js", "light", red)], "captures": [("campaign", "light", red)]}
             self.assertFalse(lanes.run(bed.ctx, side, bed.st, bed.step))

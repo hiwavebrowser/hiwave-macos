@@ -1,0 +1,12 @@
+==== sg-case 1e3954ca9f85f378
+object parse,stringify,rawJSON,isRawJSON 1 0 [object JSON] [object JSON] JSON
+true true
+JSON false false true
+true true false true
+# ok
+==== sg-case 36d6f349f8c5194c
+1 undefined [1]
+parse,rawJSON,isRawJSON,x
+5
+undefined [{"a":1}]
+# ok

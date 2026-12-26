@@ -8,20 +8,24 @@
 //! sheet wherever it stands, makes the same URL in two links two sheets,
 //! and `sheet_under_media`, which puts a link's `media` list on its rules.
 
-use super::{sheet_under_media, sheets_in_link_order, SheetLink};
+use super::{sheet_under_media, sheets_in_link_order, SheetLink, SheetRequest};
 use rustkit_css::Stylesheet;
 use rustkit_dom::NodeId;
 use std::collections::HashMap;
 use url::Url;
 
-fn link(id: usize, path: &str) -> SheetLink {
-    SheetLink { owner: NodeId::new(id), url: Url::parse(&format!("http://sheets.test{path}")).unwrap() }
+fn request(path: &str) -> SheetRequest {
+    SheetRequest { url: Url::parse(&format!("http://sheets.test{path}")).unwrap(), cors: None, integrity: None }
 }
 
-fn fetched(entries: &[(&str, Option<&'static str>)]) -> HashMap<Url, Option<&'static str>> {
+fn link(id: usize, path: &str) -> SheetLink {
+    SheetLink { owner: NodeId::new(id), request: request(path) }
+}
+
+fn fetched(entries: &[(&str, Option<&'static str>)]) -> HashMap<SheetRequest, Option<&'static str>> {
     entries
         .iter()
-        .map(|(path, sheet)| (Url::parse(&format!("http://sheets.test{path}")).unwrap(), *sheet))
+        .map(|(path, sheet)| (request(path), *sheet))
         .collect()
 }
 
@@ -35,7 +39,7 @@ fn a_middle_late_sheet_lands_between_its_neighbours() {
     let early = fetched(&[("/0.css", Some("fast-0")), ("/2.css", Some("fast-2"))]);
     assert_eq!(sheets(&sheets_in_link_order(&links, &early)), vec!["fast-0", "fast-2"]);
     let mut all = early;
-    all.insert(Url::parse("http://sheets.test/1.css").unwrap(), Some("late-1"));
+    all.insert(request("/1.css"), Some("late-1"));
     assert_eq!(sheets(&sheets_in_link_order(&links, &all)), vec!["fast-0", "late-1", "fast-2"]);
 }
 

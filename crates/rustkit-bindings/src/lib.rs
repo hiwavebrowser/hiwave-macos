@@ -22,6 +22,12 @@ static LOCATION_HOOK: std::sync::atomic::AtomicPtr<()> =
 /// `url`, `replace` (`location.replace` / reload).
 pub type LocationDiag = fn(&str, bool);
 
+/// Tell the JS engine's Intl the host's default locale (Chrome's rule: `rustkit_common::locale::host_intl_locale`). The engine
+/// calls this once at start, before the first page or worker realm; until it does, Intl answers `en-US`.
+pub fn set_host_intl_default_locale() {
+    rustkit_js::set_intl_default_locale(&rustkit_common::locale::host_intl_locale());
+}
+
 pub fn set_location_armed(on: bool) {
     LOCATION_ARMED.with(|cell| cell.set(on));
 }
@@ -48,9 +54,11 @@ pub(crate) fn note_location(url: &str, replace: bool) {
     hook(url, replace);
 }
 mod net_bridge;
+mod web_socket;
 pub use broadcast_host::set_wake as set_broadcast_wake;
 pub use dom::editing::SharedEditStates;
 pub use net_bridge::{NetDelivery, NetRequest};
+pub use web_socket::{SocketCommand, SocketItem};
 pub use rustkit_js::{FetchedModule, ModuleHandle, ModuleState};
 #[cfg(test)]
 mod net_bridge_tests;
@@ -78,6 +86,8 @@ mod dnd_tests;
 mod web_beacon_tests;
 #[cfg(test)]
 mod web_blob_tests;
+#[cfg(test)]
+mod web_socket_tests;
 #[cfg(test)]
 mod web_utils_tests;
 #[cfg(test)]
@@ -112,6 +122,8 @@ mod attr_write_cost_tests;
 mod style_set_cost_tests;
 #[cfg(test)]
 mod native_style_tests;
+#[cfg(test)]
+mod css_alias_tests;
 mod inline_style;
 #[cfg(test)]
 mod style_write_cost_tests;
@@ -158,6 +170,8 @@ mod rejection_event_tests;
 #[cfg(test)]
 mod event_target_ctor_tests;
 #[cfg(test)]
+mod style_in_tests;
+#[cfg(test)]
 mod legacy_tests;
 #[cfg(test)]
 mod reflect_tests;
@@ -171,6 +185,8 @@ mod document_all_tests;
 mod document_members_tests;
 #[cfg(test)]
 mod web_intl_tests;
+#[cfg(test)]
+mod web_intl_native_tests;
 mod web_intl_likely;
 #[cfg(test)]
 mod web_match_media_tests;
@@ -211,6 +227,8 @@ mod child_realm_tests;
 #[cfg(test)]
 mod child_realm_hardening_tests;
 #[cfg(test)]
+mod node_slot_tests;
+#[cfg(test)]
 mod node_table_release_tests;
 #[cfg(test)]
 mod child_realm_release_tests;
@@ -218,6 +236,8 @@ mod child_realm_release_tests;
 mod internal_names_tests;
 #[cfg(test)]
 mod engine_event_origin_tests;
+#[cfg(test)]
+mod window_close_tests;
 #[cfg(test)]
 mod window_error_event_tests;
 #[cfg(test)]
@@ -231,6 +251,7 @@ mod bookkeeping_paths_tests;
 mod broadcast_host;
 mod web_canvas;
 mod web_media;
+mod web_download;
 mod web_open;
 mod worker_host;
 #[cfg(test)]
@@ -239,6 +260,8 @@ mod web_broadcast_tests;
 mod web_canvas_tests;
 #[cfg(test)]
 mod web_canvas_raster_tests;
+#[cfg(test)]
+mod web_validity_tests;
 mod web_crypto;
 mod web_dialogs;
 mod web_match_media;
@@ -256,7 +279,8 @@ pub mod events;
 pub use rustkit_canvas as canvas;
 pub use web_dialogs::{DialogAnswer, DialogHandler, DialogKind, DialogRequest};
 pub use web_media::{MediaCall, MediaCanPlay};
-pub use web_open::OpenRequest;
+pub use web_download::{by_attribute as downloads_by_attribute, DownloadRequest};
+pub use web_open::{CloseRights, OpenRequest};
 pub use web_canvas::{CanvasImageLoader, CanvasSnapshot, CanvasSource, CanvasTextExtent, CanvasTextMeasurer};
 #[doc(hidden)]
 pub use web_canvas::path_parses;
@@ -293,6 +317,16 @@ pub enum BindingError {
     InvalidArgument(String),
 }
 
+/// A control that must show its validation message ([`DomBindings::take_validity_report`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidityReport {
+    /// The control's raw NodeId.
+    pub node: usize,
+    pub message: String,
+    /// Its `title`, when what it breaks is its `pattern`; else empty.
+    pub hint: String,
+}
+
 /// An external classic script that script inserted
 /// ([`DomBindings::take_inserted_scripts`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -313,6 +347,14 @@ pub struct InsertedScript {
     pub inserted_at: std::time::Instant,
     /// Its `crossorigin` attribute when it had one (SCRIPT-CROSSORIGIN-MODE: a CORS request).
     pub crossorigin: Option<String>,
+    /// Its `integrity` attribute when it was inserted: what its response must match to run.
+    pub integrity: Option<String>,
+}
+
+/// An absent value for a host script's `__a` (see `DomBindings::host_turn_with`): the empty
+/// string, which the script reads back as `null`.
+fn host_opt<T: std::fmt::Display>(value: Option<T>) -> String {
+    value.map_or(String::new(), |v| v.to_string())
 }
 
 /// Mouse event data for JavaScript binding.
@@ -632,26 +674,30 @@ delete globalThis.__rustkit_app_read;
 /// never told its focus) reads the host object's own property.
 /// `host_object_tests` checks the list against the scripts.
 pub(crate) const HOST_SLOTS: &[&str] = &[
-    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "becomeFrame", "buildMediaControls", "builtins",
-    "canvasCall", "canvasSlot", "compose", "cookieAccess", "customForm",
+    "FocusEvent", "adoptTo", "advanceTimers", "advanceTimersFramed", "animatedStyle", "animationNow", "animationRound", "autofocus", "becomeFrame", "blobRecord", "buildMediaControls", "builtins",
+    "canvasCall", "canvasSlot", "closeRefused", "compose", "cookieAccess", "customForm",
     "decodeWait", "dispatchTo", "domDirty", "domHooks", "domReset", "dragStore", "dropEventProto", "dropTimers", "editKey",
     "finishComposing", "fire", "fireAnimation", "fireDrag", "fireError", "fireInput", "fireKey", "fireMouse", "fireOn",
-    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "framePending", "frameRounds", "hasCtor", "historyReset",
+    "fireRejection", "fireTextInput", "fireTransition", "fireWheel", "focusedElement", "followLink", "formEntries", "fragmentNavigation", "fragmentTarget", "framePending", "frameRounds", "hasCtor", "historyReset",
     "imageFailed", "imageFailedFor", "imageGaveUp", "imageLoaded", "imageLoadedFor", "imageWritten",
-    "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
+    "implicitSubmit", "inertDocumentMethods", "inertFrameDocument", "inlineStyleParses", "cssAliasCount", "cssAliasValue", "cssCanonicalName", "installFrameWrite", "isDispatching", "joinTimers", "keepCtor", "keepFinish", "likelySubtags", "linkSheet", "locationHashSync",
     "locationSync", "make", "markEdited", "matchMediaTagged", "mediaCall", "mediaChanges", "mediaControls", "mediaEvent", "metaReferrerPolicy", "mseAttach", "mseDetach", "mseErrored", "mseOpen", "mseRanges", "mseStatus", "net", "newTextEvent", "nextTimer", "parseColor",
-    "now", "observersTick", "pageFocus", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
+    "nodeSlot", "now", "observersTick", "pageAudible", "pageFocus", "pageHidden", "parseXml", "pendingFrameRound", "perfNow", "pickOption", "queueTask", "realTop", "registerProperty", "resizeHeld", "runTimers", "runTimersFramed", "scrollToFragment",
     "scrollToLocationFragment", "setAdoptedStyles", "setCurrentScript", "setDetClock", "setFocus", "setGridStamps", "setOneRound", "setSelection",
     "setDocState", "setSheetDisabled", "shadowHost", "sheetGeneration", "storageEvent", "styleNative", "sweepNodes", "takeEdited", "takeFocus", "takeSelection", "testRealMs", "timeOrigin", "timeRanges", "timelineNow", "treeTurn", "trust", "turnFrameAt", "uaShadow", "userEdit",
-    "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks",
+    "userScrolled", "userScrolledElement", "viewFocused", "wakeSoon", "wheelBlocks", "ws",
+    // STYLE-IN: the parsed CSS property list and the declarations' traps, shared with web_cssom.js.
+    "parsedCssProperty", "styleTraps",
     // Installed only in an app page loaded for its reads (`new_internal_page`).
     "appRead",
     // Installed only with nested browsing contexts on (web_frames.js).
     "frames",
     // The frame tree's shared state, which the runtime puts there itself.
     "shared",
+    "flatParent", "isFocusable",
     // Reserved for the workers and BroadcastChannel scripts (not installed in every realm).
     "broadcastPump", "workersPump",
+    "formState", "makeValidity", "validationMessage", "validity",
 ];
 
 /// Every name the embedder's scripts keep on the frame tree's shared state
@@ -731,6 +777,9 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // records nothing and only moves the recorder's copy of the page clock).
     var FR = __rk.fr;
     var Q = SHARED.timerQueue;
+    // VT2: a hidden page's timers wake once per this many ms of its clock (Chrome's hidden-page
+    // alignment; the bound is checked against tools/parity_oracle/hidden_tab_timers_chrome.py on Chrome 148).
+    var HIDDEN_WAKE_MS = 1000;
     // The tree's first document makes the record; its time origin is the
     // page clock's zero.
     var first = !Q;
@@ -754,6 +803,10 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         Q.frameTl = 0; Q.taskFrom = 0; Q.turnAt = 0; Q.turnReal = -1; Q.realTurn = false;
         // The animation clock's high-water mark (`__rk.animationNow`, TIMELINE2 R1).
         Q.animHigh = 0;
+        // VT2: a hidden page's last wake (its number on the HIDDEN_WAKE_MS grid), the first timer
+        // id set during it, whether it is still going (a turn ran out of time in it), and the
+        // timer ids a turn now holds back (-1 outside a hidden turn, 0 between wakes).
+        Q.hiddenWake = -1; Q.hiddenGate = -1; Q.hiddenOpen = false; Q.hiddenFrom = -1;
         // The last animation frame run, as its number on the tree's frame grid (below), and
         // whether a frame's callbacks are running now.
         Q.frameK = 0; Q.inFrame = false;
@@ -983,7 +1036,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         Q.inFrame = true;
         try { timer.run(timer); } finally { Q.inFrame = false; }
     }
-    function schedule(cb, ms, args, repeat, frame) {
+    function schedule(cb, ms, args, repeat, frame, task) {
         var delay = toNumber(ms) || 0;
         if (delay < 0) delay = 0;
         var id = Q.nextId++;
@@ -1000,7 +1053,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         // apart). Not on the stepped or deterministic clocks, which have no real turns.
         if ((Q.liveAt >= 0 || Q.realTurn) && !Q.det && !frame) { timer.setPage = treeNow(); timer.delay = delay; }
         if (frame) { timer.k = nextFrame(); timer.due = frameAt(timer.k); }
-        timer.every = repeat ? (delay > 1 ? delay : 1) : 0; timer.frame = !!frame;
+        timer.every = repeat ? (delay > 1 ? delay : 1) : 0; timer.frame = !!frame; timer.task = !!task;
         // The document that set it, and that document's own way to run it.
         timer.win = win; timer.run = call;
         timers[Q.count++] = timer;
@@ -1020,6 +1073,12 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     };
     window.clearTimeout = clearTimer;
     window.clearInterval = clearTimer;
+    // A task that is not a timer (a message's delivery: web_messaging.js, web_broadcast.js): queued
+    // as `setTimeout(cb, 0)` is, cancelled with `clearTimeout`, and never held by a hidden page's
+    // timer alignment (VT2, Chrome 148: hidden_tab_cft148.json "mc"/"pm").
+    __rk.queueTask = function (cb) {
+        return schedule(cb, 0, rest(arguments, 1), false, false, true);
+    };
     window.requestAnimationFrame = function (cb) {
         return schedule(function () {
             // The frame's time, as Chrome's callbacks get their frame's: the clock read now, less
@@ -1127,6 +1186,10 @@ const PAGE_LIFECYCLE_JS: &str = r#"
             for (var i = 0; i < Q.count; i++) {
                 var t = timers[i];
                 if (timersOnly && t.frame) continue;
+                // VT2: a hidden page's wake runs the timers set before it; one set or rescheduled
+                // in it (a chain's next link, an interval's next run) waits for the next wake.
+                // A task (a message, the engine's own wake) is not a timer and is never held.
+                if (Q.hiddenFrom >= 0 && !t.task && t.seq >= Q.hiddenFrom) continue;
                 // A timeout held for the page clock (`setPage`) is skipped, not waited on: the
                 // timers due behind it still run (LINKS-SLOW R1).
                 if (typeof t.setPage === 'number' && !Q.det) {
@@ -1355,6 +1418,22 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         Q.realTurn = !!real;
         turnBegins();
         var target = Q.now + delta;
+        // VT2: a hidden page (its tab behind another, its window minimised) wakes once per
+        // HIDDEN_WAKE_MS of its clock, on aligned boundaries, as Chrome's hidden pages do; between
+        // wakes a turn runs nothing and the clock moves on. No animation frame runs while hidden:
+        // the callbacks wait for the first turn after the page is shown. A hidden page playing
+        // sound keeps its timers at full rate (hidden_tab_cft148.json, "audible").
+        // Animation frames stay held either way. Between wakes only tasks run; a wake that ran
+        // out of time goes on in the next turn.
+        var hidden = __rk.pageHidden === true;
+        var throttled = hidden && __rk.pageAudible !== true;
+        if (throttled) {
+            var wakeAt = floorOf(target / HIDDEN_WAKE_MS);
+            if (wakeAt !== Q.hiddenWake) {
+                Q.hiddenWake = wakeAt; Q.hiddenGate = Q.nextId; Q.hiddenOpen = true;
+            }
+            Q.hiddenFrom = Q.hiddenOpen ? Q.hiddenGate : 0;
+        }
         var start = realNow();
         var ran = 0;
         var yielded = false;
@@ -1376,10 +1455,11 @@ const PAGE_LIFECYCLE_JS: &str = r#"
                     break;
                 }
             }
-        } finally { Q.liveAt = -1; }
+        } finally { Q.liveAt = -1; Q.hiddenFrom = -1; }
+        if (throttled && Q.hiddenOpen) Q.hiddenOpen = yielded || ran >= max;
         if (Q.now < target) Q.now = target;
         if (FR) FR(65535, 0, 0, Q.now);
-        if (ran >= max) return yielded ? -ran : ran;
+        if (ran >= max || hidden) return yielded ? -ran : ran;
         ran = frameRound(ran, max);
         return yielded ? -ran : ran;
     };
@@ -1462,6 +1542,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     // its time with timers still due (`Engine::pump_live`): the frame
     // callbacks due now run once, as a turn's round does.
     __rk.animationRound = function (max) {
+        if (__rk.pageHidden === true) return 0;
         return frameRound(0, max);
     };
     // A frame tree's turn opens (`true`: it has run no round yet) and closes (`false`), around
@@ -1512,18 +1593,26 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     function woke() { wake = null; }
     __rk.wakeSoon = function () {
         if (wake !== null && slotOf(wake) >= 0) return;
-        schedule(woke, 0, rest(arguments, 0), false);
+        schedule(woke, 0, rest(arguments, 0), false, false, true);
         wake = timers[Q.count - 1];
     };
     __rk.nextTimer = function (timersOnly) {
         // Only a number is a time; compared and subtracted here, with no
         // call. `timersOnly`: animation frames left out (the content loop's
         // exact wait is a timer's, never a frame's: LINKS-SLOW part 2 R1).
+        // VT2: a hidden page's frames are held, so they are left out too; its timers wait for the
+        // next wake (unless the wake is still going), its tasks do not.
+        var hidden = __rk.pageHidden === true;
+        var wakeNext = -1;
+        if (hidden && __rk.pageAudible !== true) {
+            var open = Q.hiddenOpen && floorOf(Q.now / HIDDEN_WAKE_MS) === Q.hiddenWake;
+            wakeNext = open ? Q.now : (floorOf(Q.now / HIDDEN_WAKE_MS) + 1) * HIDDEN_WAKE_MS;
+        }
         var due = -1, page = -1;
         for (var i = 0; i < Q.count; i++) {
             var at = timers[i].due;
             if (typeof at !== 'number') continue;
-            if (timersOnly === true && timers[i].frame) continue;
+            if ((timersOnly === true || hidden) && timers[i].frame) continue;
             // A timeout held for the page clock (`setPage`) is due when that clock has moved its
             // delay, if that is later.
             var t = timers[i];
@@ -1535,6 +1624,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
                 var left = t.setPage + t.delay - page;
                 if (left > 0 && turnNow() + left > at) at = turnNow() + left;
             }
+            if (wakeNext >= 0 && !t.task && at < wakeNext) at = wakeNext;
             if (due < 0 || at < due) due = at;
         }
         if (due < 0) return -1;
@@ -2189,35 +2279,37 @@ const WEB_STORAGE_JS: &str = r#"(function (g) {
     // a page's value can be a megabyte, and `out += c` copies all of `out` each time.
     var MARK = '\uDBFF\uDFFF', uncurry = Function.prototype.bind.bind(Function.prototype.call), P = String.prototype;
     var indexOf = uncurry(P.indexOf), slice = uncurry(P.slice), codeAt = uncurry(P.charCodeAt), wellFormed = uncurry(P.isWellFormed);
-    var join = uncurry(Array.prototype.join), fromCode = String.fromCharCode, parse = parseInt, hex = uncurry(Number.prototype.toString);
+    var create = Object.create, join = uncurry(Array.prototype.join), fromCode = String.fromCharCode, parse = parseInt, hex = uncurry(Number.prototype.toString);
+    // No prototype: a page's setter for `0` on Array.prototype is not run.
+    function pieces() { var list = create(null); list.length = 0; return list; }
     function enc(s) {
         if (typeof s !== 'string' || (indexOf(s, MARK) < 0 && wellFormed(s))) return s;
-        var out = [], from = 0, n = s.length;
+        var out = pieces(), from = 0, n = s.length;
         for (var i = 0; i < n; i++) {
             var c = codeAt(s, i);
             if (c < 0xD800 || c > 0xDFFF) continue;
             var d = c <= 0xDBFF && i + 1 < n ? codeAt(s, i + 1) : 0, pair = d >= 0xDC00 && d <= 0xDFFF;
             if (!pair || (c === 0xDBFF && d === 0xDFFF)) {
-                out[out.length] = slice(s, from, i);
-                out[out.length] = MARK + (pair ? MARK : hex(c, 16));
+                out[out.length++] = slice(s, from, i);
+                out[out.length++] = MARK + (pair ? MARK : hex(c, 16));
                 from = i + (pair ? 2 : 1);
             }
             if (pair) i++;
         }
-        out[out.length] = slice(s, from);
+        out[out.length++] = slice(s, from);
         return join(out, '');
     }
     function dec(s) {
         if (typeof s !== 'string') return s;
-        var out = [], from = 0, i;
+        var out = pieces(), from = 0, i;
         while ((i = indexOf(s, MARK, from)) >= 0) {
             var mark = slice(s, i + 2, i + 4) === MARK;
-            out[out.length] = slice(s, from, i);
-            out[out.length] = mark ? MARK : fromCode(parse(slice(s, i + 2, i + 6), 16));
+            out[out.length++] = slice(s, from, i);
+            out[out.length++] = mark ? MARK : fromCode(parse(slice(s, i + 2, i + 6), 16));
             from = i + (mark ? 4 : 6);
         }
         if (!from) return s;
-        out[out.length] = slice(s, from);
+        out[out.length++] = slice(s, from);
         return join(out, '');
     }
     function host(area, op, key, value) {
@@ -2395,9 +2487,13 @@ pub struct DomBindings {
     workers: worker_host::Guard,
     /// The tabs script asked to open, and the popups it was refused (see `web_open`).
     open: web_open::SharedOpen,
+    /// The files links asked to save (see `web_download`).
+    downloads: web_download::SharedDownloads,
     /// This press's `pointerdown` activated the page: its compatibility `mousedown`
     /// does not activate it again (one press is one activation, R1 on #1850).
     press_activated: std::cell::Cell<bool>,
+    /// What the page asked of its WebSockets (see `web_socket`).
+    sockets: web_socket::SharedSocketQueue,
     /// Takes this page's BroadcastChannels out of the hub when it goes away (see `broadcast_host`).
     broadcast: broadcast_host::Guard,
     /// Above 0 while the document is being unloaded: no dialog is shown
@@ -2596,10 +2692,7 @@ impl DomBindings {
     /// The viewport `node`'s frame gets until layout sizes frames:
     /// (width, height) in CSS px.
     pub fn frame_size(&self, node: usize) -> (f64, f64) {
-        let answer = self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.frames ? __rk.frames.size({node}) : '';"), &[]);
+        let answer = self.host_turn_with("return __rk.frames ? __rk.frames.size(+__a[0]) : '';", &[&node]);
         if let Ok(JsValue::String(size)) = answer {
             if let Some((w, h)) = size.split_once('x') {
                 if let (Ok(w), Ok(h)) = (w.parse::<f64>(), h.parse::<f64>()) {
@@ -2623,10 +2716,7 @@ impl DomBindings {
             let _ = child.runtime.borrow_mut().evaluate_host_bookkeeping(clear);
         }
         if !matches!(attached, Ok(true)) {
-            let _ = self
-                .runtime
-                .borrow_mut()
-                .evaluate_host_bookkeeping(&format!("if (__rk.frames) __rk.frames.attach({node}, null);"));
+            let _ = self.host_bookkeeping_with("if (__rk.frames) __rk.frames.attach(+__a[0], null);", &[&node]);
         }
         attached
     }
@@ -2637,12 +2727,13 @@ impl DomBindings {
     /// that takes what was handed over empties the place in a `finally`.
     fn hand_over(&self, node: usize, child: &DomBindings) -> Result<bool, BindingError> {
         child.runtime.borrow_mut().evaluate_host_bookkeeping("__rk.shared.handoff = globalThis;")?;
-        let attached = self.runtime.borrow_mut().evaluate_host_bookkeeping(&format!(
+        let attached = self.host_bookkeeping_with(
             "var S = __rk.shared, w = S.handoff, h = null; \
-             try {{ h = __rk.frames ? __rk.frames.attach({node}, w) : null; }} finally {{ S.handoff = null; }} \
-             if (h) {{ h.top = __rk.realTop; S.handoff = h; }} \
-             return !!h;"
-        ))?;
+             try { h = __rk.frames ? __rk.frames.attach(+__a[0], w) : null; } finally { S.handoff = null; } \
+             if (h) { h.top = __rk.realTop; S.handoff = h; } \
+             return !!h;",
+            &[&node],
+        )?;
         if !matches!(attached, JsValue::Boolean(true)) {
             return Ok(false);
         }
@@ -2657,10 +2748,10 @@ impl DomBindings {
     /// Fire `load` at this document's iframe `node` (the child's load is
     /// done, or a cross-origin frame was left blank).
     pub fn frame_loaded(&self, node: usize, initial: bool) -> Result<bool, BindingError> {
-        let fired = self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.frames ? __rk.frames.loaded({node}, {initial}) : false;"), &[])?;
+        let fired = self.host_turn_with(
+            "return __rk.frames ? __rk.frames.loaded(+__a[0], __a[1] === 'true') : false;",
+            &[&node, &initial],
+        )?;
         Ok(matches!(fired, JsValue::Boolean(true)))
     }
 
@@ -2738,9 +2829,7 @@ impl DomBindings {
     /// document in the script that inserted it).
     pub fn frame_holds_window(&self, node: usize) -> bool {
         matches!(
-            self.runtime
-                .borrow_mut()
-                .evaluate_host_bookkeeping(&format!("return !!(__rk.frames && __rk.frames.holds({node}));")),
+            self.host_bookkeeping_with("return !!(__rk.frames && __rk.frames.holds(+__a[0]));", &[&node]),
             Ok(JsValue::Boolean(true))
         )
     }
@@ -2798,6 +2887,7 @@ impl DomBindings {
         // global added after them made every page load measurably slower
         // (two app tests 1.4 s -> 3.0 s).
         runtime.reserve_host_slots(HOST_SLOTS)?;
+        runtime.define_private_symbols(&["nodeSlot"])?;
         runtime.reserve_shared_slots(SHARED_SLOTS)?;
         // Promise rejections are announced to the page (`__rk.fireRejection`,
         // dom.rs): `unhandledrejection` and `rejectionhandled` at the Window.
@@ -2858,7 +2948,7 @@ impl DomBindings {
         // XPath 1.0: document.evaluate, XPathEvaluator, XPathExpression, XPathResult (web_xpath.js).
         runtime.install_with_host(include_str!("web_xpath.js"))?;
         // FileReader over web_blob.js's Blob (web_file_reader.js); an EventTarget.
-        runtime.install_script(include_str!("web_file_reader.js"))?;
+        runtime.install_with_host(include_str!("web_file_reader.js"))?;
         // A constructible DataTransfer and the drag data store the engine's drag and
         // drop drives (web_dnd.js); replaces web_interfaces.js's interface-only one.
         runtime.install_with_host(include_str!("web_dnd.js"))?;
@@ -2900,6 +2990,8 @@ impl DomBindings {
         // (web_open.rs); web_history.js takes the functions.
         let open = web_open::SharedOpen::default();
         web_open::install(&mut *runtime, &open, &edit)?;
+        // `<a download>`: the files the page asks to save (web_download.rs); the same file takes it.
+        let downloads = web_download::install(&mut *runtime, page.realm)?;
         // history (pushState/replaceState/popstate) and the anchor URL parts;
         // needs the interface objects and window's EventTarget (web_history.js).
         runtime.install_with_host(include_str!("web_history.js"))?;
@@ -2909,6 +3001,9 @@ impl DomBindings {
         let scroll = web_scroll::SharedScroll::default();
         dom_host.borrow_mut().scroll_state = scroll.clone();
         web_scroll::install(&mut *runtime, &scroll, &dom_host, &dirty)?;
+        // Constraint validation: validity, checkValidity, reportValidity (web_validity.js); needs web_forms.js
+        // and scrollIntoView.
+        runtime.install_with_host(include_str!("web_validity.js"))?;
         // canvas.getContext('2d'), CanvasRenderingContext2D and canvas.width/height,
         // recorded by rustkit-canvas for the engine to paint (web_canvas.js).
         let canvases = web_canvas::SharedCanvases::default();
@@ -2992,7 +3087,9 @@ impl DomBindings {
             media,
             workers,
             open,
+            downloads,
             press_activated: std::cell::Cell::new(false),
+            sockets: Default::default(),
             broadcast,
             unloading: Rc::new(std::cell::Cell::new(0)),
         })
@@ -3081,9 +3178,7 @@ impl DomBindings {
     pub fn fire_media_event(&self, node: usize, event: Option<&str>, state: Option<&str>) -> Result<(), BindingError> {
         let event = event.unwrap_or("");
         let state = state.unwrap_or("");
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.mediaEvent({node}, __a[0] || null, __a[1] || null);"), &[event, state])?;
+        self.host_turn_with("return __rk.mediaEvent(+__a[0], __a[1] || null, __a[2] || null);", &[&node, &event, &state])?;
         Ok(())
     }
 
@@ -3108,9 +3203,7 @@ impl DomBindings {
     /// MSE §2.4.2: the element detaches MediaSource `id` (its load runs again): the
     /// MediaSource closes and fires its events now, inside the element's event sequence.
     pub fn mse_detach(&self, id: u32) -> Result<(), BindingError> {
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.mseDetach({id});"), &[])?;
+        self.host_turn_with("return __rk.mseDetach(+__a[0]);", &[&id])?;
         Ok(())
     }
 
@@ -3119,10 +3212,7 @@ impl DomBindings {
     /// playback position `now`. `None` once it is detached.
     pub fn mse_status(&self, id: u32, now: f64) -> Result<Option<String>, BindingError> {
         let now = if now.is_finite() { now } else { 0.0 };
-        let value = self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.mseStatus({id}, {now});"), &[])?;
+        let value = self.host_turn_with("return __rk.mseStatus(+__a[0], +__a[1]);", &[&id, &now])?;
         Ok(match value {
             JsValue::String(s) => Some(s),
             _ => None,
@@ -3132,9 +3222,7 @@ impl DomBindings {
     /// The element attached to MediaSource `id` took a decode error (its `error` is not
     /// null): the MediaSource takes no more appends (MSE §3.5.4 prepare append, web_mse.js).
     pub fn mse_decode_error(&self, id: u32) -> Result<(), BindingError> {
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("if (__rk.mseErrored) __rk.mseErrored({id});"), &[])?;
+        self.host_turn_with("if (__rk.mseErrored) __rk.mseErrored(+__a[0]);", &[&id])?;
         Ok(())
     }
 
@@ -3142,9 +3230,7 @@ impl DomBindings {
     /// controls>`): a closed user-agent shadow root (web_media_controls.js). Does nothing
     /// when the element already has a shadow root.
     pub fn build_media_controls(&self, node: usize) -> Result<(), BindingError> {
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.mediaControls({node});"), &[])?;
+        self.host_turn_with("return __rk.mediaControls(+__a[0]);", &[&node])?;
         Ok(())
     }
 
@@ -3267,6 +3353,28 @@ impl DomBindings {
         self.dom_host.borrow_mut().take_checked_writes()
     }
 
+    /// The control `reportValidity()` or a stopped submission focused last since the last call, with the
+    /// message to show at it.
+    pub fn take_validity_report(&self) -> Option<ValidityReport> {
+        self.dom_host.borrow_mut().take_validity_report()
+    }
+
+    /// Whether a click, a pick in a select or script changed a control's value or checkedness since the last call.
+    /// Typing is not counted: the engine makes that change itself.
+    pub fn take_controls_changed(&self) -> bool {
+        self.dom_host.borrow_mut().take_controls_changed()
+    }
+
+    /// The message the control `node` would show now: empty once it is valid. The page's `pattern` runs in it, so
+    /// the caller sets the limit, as for a listener.
+    pub fn validation_message(&self, node: usize) -> Result<String, BindingError> {
+        let source = format!("return __rk.validationMessage({node});");
+        match self.runtime.borrow_mut().evaluate_host_turn(&source, &[])? {
+            JsValue::String(message) => Ok(message),
+            _ => Ok(String::new()),
+        }
+    }
+
     /// The forms whose `submit` event ran uncancelled since the last call,
     /// as (the form's raw NodeId, the submitting button's). The engine
     /// builds the submission; nothing navigates until it does.
@@ -3357,6 +3465,12 @@ impl DomBindings {
         // the page's can be on this path.
         let bytes = self.runtime.borrow().blob_bytes(self.runtime.realm, url)?;
         Some(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// A handle on the `blob:` URLs this document may read that outlives a borrow of the bindings (the engine's image and
+    /// stylesheet loads and its display list ask it).
+    pub fn blob_urls(&self) -> rustkit_js::BlobUrls {
+        self.runtime.borrow().blob_urls(self.runtime.realm)
     }
 
     /// The external classic scripts script inserted since the last call,
@@ -3480,6 +3594,11 @@ impl DomBindings {
         self.media.borrow_mut().activated = true;
     }
 
+    /// The page's last user activation, numbered across all pages; 0 when it has had none.
+    pub fn last_activation(&self) -> u64 {
+        self.edit.last_activation.get()
+    }
+
     /// Whether the page has transient user activation.
     pub fn has_transient_activation(&self) -> bool {
         self.edit.has_activation()
@@ -3507,9 +3626,41 @@ impl DomBindings {
         state.push(OpenRequest { url: url.to_string(), opener, kind: kind.to_string(), frames: Vec::new() });
     }
 
+    /// The files the page's `<a download>` links asked to save since the last call, oldest first.
+    pub fn take_download_requests(&self) -> Vec<DownloadRequest> {
+        self.downloads.take()
+    }
+
+    /// A person's click on a link with a `download` attribute (`name`) that saves its URL
+    /// ([`downloads_by_attribute`]).
+    pub fn request_download(&self, url: &str, name: &str) {
+        self.downloads.request(url, name);
+    }
+
     /// Note a popup refused for want of a user activation.
     pub fn note_blocked_popup(&self, url: &str) {
         self.open.borrow_mut().note_blocked(url);
+    }
+
+    /// WINDOW-CLOSE: what the embedder knows about this page's tab, which decides whether
+    /// `window.close()` may close it ([`CloseRights`]).
+    pub fn set_close_rights(&self, rights: CloseRights) {
+        self.open.borrow_mut().close_rights = rights;
+    }
+
+    /// Whether the page's `window.close()` asked to close its tab since the last call.
+    pub fn take_close_request(&self) -> bool {
+        std::mem::take(&mut self.open.borrow_mut().close_asked)
+    }
+
+    /// The embedder kept the tab open after all: `window.closed` is false again, and the
+    /// console says `why`.
+    pub fn close_refused(&self, why: &str) -> Result<(), BindingError> {
+        let why = serde_json::to_string(why).unwrap_or_else(|_| "\"\"".into());
+        self.runtime
+            .borrow_mut()
+            .evaluate_with_host(&format!("if (__rk.closeRefused) __rk.closeRefused({why});"))?;
+        Ok(())
     }
 
     /// Run edit commands on `states` (the engine's edit states for this
@@ -3589,6 +3740,12 @@ impl DomBindings {
     /// reads the edit state's text rather than the default.
     pub fn sync_control_value(&self, node: usize, value: String) {
         self.dom_host.borrow_mut().sync_value(node, value);
+    }
+
+    /// The value of the control `node`, which shows `shown`, as script reads it: an email address the user typed
+    /// has its domain in ASCII.
+    pub fn value_of_shown(&self, node: &rustkit_dom::Node, shown: String) -> String {
+        self.dom_host.borrow().value_of_shown(node, shown)
     }
 
     /// Inject global JavaScript objects.
@@ -4316,9 +4473,10 @@ impl DomBindings {
 
     /// Tell the page the user scrolled an element: `scroll` fires at it.
     pub fn notify_element_scrolled(&self, node: usize) {
-        let _ = self.host_turn(&format!(
-            "return typeof __rk.userScrolledElement === 'function' && __rk.userScrolledElement({node})"
-        ), &[]);
+        let _ = self.host_turn_with(
+            "return typeof __rk.userScrolledElement === 'function' && __rk.userScrolledElement(+__a[0])",
+            &[&node],
+        );
     }
 
     /// Publish the computed style of each laid-out element (raw NodeId to
@@ -4377,7 +4535,7 @@ impl DomBindings {
             *kept = self.dom_host.borrow().frames_with_sandbox();
         }
         self.canvases.borrow_mut().clear();
-        runtime.evaluate_host_turn(&format!("return __rk.domReset({generation});"), &[])?;
+        runtime.evaluate_host_turn("return __rk.domReset(+__a[0]);", &[&generation.to_string()])?;
 
         debug!("Document bound to JS context");
         Ok(())
@@ -4391,6 +4549,7 @@ impl DomBindings {
         self.window.borrow_mut().location = location.clone();
         *self.inherited_origin.borrow_mut() = None;
         self.canvases.borrow_mut().origin = Some(url.origin());
+        self.downloads.set_document(url);
         // The file an `error` event names for code with no script of its own.
         self.runtime.borrow_mut().set_document_url(url.as_str());
 
@@ -4401,33 +4560,35 @@ impl DomBindings {
         runtime.set_realm_origin(self.runtime.realm, &location.origin);
         // BroadcastChannel's keys and senders: the engine's origin, not `location`'s (#1846 R2).
         self.broadcast.set_origin(&location.origin);
-        runtime.evaluate_host_turn(&format!(
+        // The parts ride in `__a` (IDLE-GROWTH): href, protocol, host, hostname, port,
+        // pathname, search, hash, origin.
+        runtime.evaluate_host_turn(
             r#"
-            if (__rk.locationSync) __rk.locationSync({:?});
-            else window.location.href = {:?};
-            window.location.protocol = {:?};
-            window.location.host = {:?};
-            window.location.hostname = {:?};
-            window.location.port = {:?};
-            window.location.pathname = {:?};
-            window.location.search = {:?};
-            if (__rk.locationHashSync) __rk.locationHashSync({:?});
-            window.location.origin = {:?};
-            __rk.setDocState(document, 'URL', {:?});
+            if (__rk.locationSync) __rk.locationSync(__a[0]);
+            else window.location.href = __a[0];
+            window.location.protocol = __a[1];
+            window.location.host = __a[2];
+            window.location.hostname = __a[3];
+            window.location.port = __a[4];
+            window.location.pathname = __a[5];
+            window.location.search = __a[6];
+            if (__rk.locationHashSync) __rk.locationHashSync(__a[7]);
+            window.location.origin = __a[8];
+            __rk.setDocState(document, 'URL', __a[0]);
             if (__rk.historyReset) __rk.historyReset();
             "#,
-            location.href,
-            location.href,
-            location.protocol,
-            location.host,
-            location.hostname,
-            location.port,
-            location.pathname,
-            location.search,
-            location.hash,
-            location.origin,
-            location.href
-        ), &[])?;
+            &[
+                &location.href,
+                &location.protocol,
+                &location.host,
+                &location.hostname,
+                &location.port,
+                &location.pathname,
+                &location.search,
+                &location.hash,
+                &location.origin,
+            ],
+        )?;
 
         Ok(())
     }
@@ -4439,13 +4600,15 @@ impl DomBindings {
         window.inner_height = height;
         window.outer_width = width;
         window.outer_height = height;
+        let dpr = f64::from(rustkit_css::device_scale::get());
+        window.device_pixel_ratio = dpr;
         drop(window);
 
         let mut runtime = self.runtime.borrow_mut();
         runtime.evaluate_script(&format!(
             "window.innerWidth = {}; window.innerHeight = {}; \
-             window.outerWidth = {}; window.outerHeight = {};",
-            width, height, width, height
+             window.outerWidth = {}; window.outerHeight = {}; window.devicePixelRatio = {};",
+            width, height, width, height, dpr
         ))?;
 
         Ok(())
@@ -4464,6 +4627,32 @@ impl DomBindings {
     /// script source). See [`JsRuntime::evaluate_host_turn`].
     pub fn host_turn(&self, body: &str, strings: &[&str]) -> Result<JsValue, BindingError> {
         self.runtime.borrow_mut().evaluate_host_turn(body, strings).map_err(Into::into)
+    }
+
+    /// One of the engine's own scripts as a turn, with `values` as its `__a`,
+    /// each as its `Display` text: a number reads back with `+__a[i]`, a bool
+    /// with `__a[i] === 'true'`, an absent value ([`host_opt`]) with
+    /// `__a[i] === '' ? null : +__a[i]`. What changes from call to call goes
+    /// here, never into the body, so the body is compiled once per realm
+    /// (IDLE-GROWTH); and a string needs no quoting.
+    fn host_turn_with(&self, body: &str, values: &[&dyn std::fmt::Display]) -> Result<JsValue, BindingError> {
+        let owned: Vec<String> = values.iter().map(|v| v.to_string()).collect();
+        let args: Vec<&str> = owned.iter().map(String::as_str).collect();
+        self.runtime.borrow_mut().evaluate_host_turn(body, &args).map_err(Into::into)
+    }
+
+    /// [`Self::host_turn_with`] for host bookkeeping (`evaluate_host_bookkeeping`).
+    fn host_bookkeeping_with(&self, body: &str, values: &[&dyn std::fmt::Display]) -> Result<JsValue, BindingError> {
+        let owned: Vec<String> = values.iter().map(|v| v.to_string()).collect();
+        let args: Vec<&str> = owned.iter().map(String::as_str).collect();
+        self.runtime.borrow_mut().evaluate_host_bookkeeping_with(body, &args).map_err(Into::into)
+    }
+
+    /// How many of the engine's own scripts this page's runtime has
+    /// compiled (see `JsRuntime::host_script_compiles`). For tests.
+    #[doc(hidden)]
+    pub fn host_script_compiles(&self) -> u64 {
+        self.runtime.borrow().host_script_compiles()
     }
 
     /// Run one of the engine's own scripts with the host object (`__rk`) in
@@ -4512,6 +4701,12 @@ impl DomBindings {
             .borrow_mut()
             .evaluate_script_named(script, path)
             .map_err(Into::into)
+    }
+
+    /// Keep the page's scripts whose text contains one of `texts` from running (see
+    /// [`JsRuntime::set_script_filter`]).
+    pub fn set_script_filter(&self, texts: Vec<String>) {
+        self.runtime.borrow_mut().set_script_filter(texts);
     }
 
     /// Show this page's alerts, confirms and prompts, and its frames', with
@@ -4685,9 +4880,7 @@ impl DomBindings {
     /// Fire `load` or `error` at a `<script>` element (by node id). Listener
     /// exceptions are queued, see [`Self::take_reported_errors`].
     pub fn fire_script_event(&self, node: usize, event_type: &str) -> Result<(), BindingError> {
-        self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fireOn({node}, {event_type:?});"
-        ), &[])?;
+        self.host_turn_with("return __rk.fireOn(+__a[0], __a[1]);", &[&node, &event_type])?;
         Ok(())
     }
 
@@ -4699,9 +4892,7 @@ impl DomBindings {
     pub fn fire_image_error(&self, node: usize) -> Result<(), BindingError> {
         self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
         self.canvases.borrow_mut().loaded.remove(&node);
-        self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.imageFailed({node});"
-        ), &[])?;
+        self.host_turn_with("return __rk.imageFailed(+__a[0]);", &[&node])?;
         Ok(())
     }
 
@@ -4722,9 +4913,7 @@ impl DomBindings {
             self.canvases.borrow_mut().loaded.insert(node, web_canvas::LoadedImage { src, srcset, url, width, height });
         }
         // The URL is an argument, never script source (`fire_key_event`).
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.imageLoaded({node}, {width}, {height}, __a[0]);"), &[url])?;
+        self.host_turn_with("return __rk.imageLoaded(+__a[0], +__a[1], +__a[2], __a[3]);", &[&node, &width, &height, &url])?;
         Ok(())
     }
 
@@ -4734,7 +4923,7 @@ impl DomBindings {
     /// waiting on it resolves, as before E54.
     pub fn fire_image_gave_up(&self, node: usize) -> Result<(), BindingError> {
         self.dom_host.borrow().image_loading.borrow_mut().remove(&node);
-        self.runtime.borrow_mut().evaluate_host_turn(&format!("return __rk.imageGaveUp({node});"), &[])?;
+        self.host_turn_with("return __rk.imageGaveUp(+__a[0]);", &[&node])?;
         Ok(())
     }
 
@@ -4782,27 +4971,34 @@ impl DomBindings {
             "pointerup" | "mouseup" | "click" => self.press_activated.set(false),
             _ => {}
         }
-        let result = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fireMouse({node}, {event_type:?}, {{ clientX: {}, clientY: {}, \
-             screenX: {}, screenY: {}, offsetX: {}, offsetY: {}, button: {}, buttons: {}, ctrlKey: {}, \
-             altKey: {}, shiftKey: {}, metaKey: {}, movementX: {}, movementY: {}, related: {}, detail: {} }})",
-            data.client_x,
-            data.client_y,
-            data.screen_x,
-            data.screen_y,
-            data.offset_x,
-            data.offset_y,
-            data.button,
-            data.buttons,
-            data.ctrl_key,
-            data.alt_key,
-            data.shift_key,
-            data.meta_key,
-            data.movement_x,
-            data.movement_y,
-            data.related_target.map_or("null".to_string(), |n| n.to_string()),
-            data.detail.map_or("null".to_string(), |n| n.to_string()),
-        ), &[])?;
+        let (related, detail) = (host_opt(data.related_target), host_opt(data.detail));
+        let result = self.host_turn_with(
+            "var a = __a; return __rk.fireMouse(+a[0], a[1], { clientX: +a[2], clientY: +a[3], \
+             screenX: +a[4], screenY: +a[5], offsetX: +a[6], offsetY: +a[7], button: +a[8], buttons: +a[9], \
+             ctrlKey: a[10] === 'true', altKey: a[11] === 'true', shiftKey: a[12] === 'true', \
+             metaKey: a[13] === 'true', movementX: +a[14], movementY: +a[15], \
+             related: a[16] === '' ? null : +a[16], detail: a[17] === '' ? null : +a[17] })",
+            &[
+                &node,
+                &event_type,
+                &data.client_x,
+                &data.client_y,
+                &data.screen_x,
+                &data.screen_y,
+                &data.offset_x,
+                &data.offset_y,
+                &data.button,
+                &data.buttons,
+                &data.ctrl_key,
+                &data.alt_key,
+                &data.shift_key,
+                &data.meta_key,
+                &data.movement_x,
+                &data.movement_y,
+                &related,
+                &detail,
+            ],
+        )?;
         Ok(!matches!(result, JsValue::Boolean(false)))
     }
 
@@ -4822,24 +5018,31 @@ impl DomBindings {
         data: &MouseEventBindingData,
         operation: &str,
     ) -> Result<(bool, String), BindingError> {
-        let result = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fireDrag({node}, {event_type:?}, {{ clientX: {}, clientY: {}, \
-             screenX: {}, screenY: {}, offsetX: {}, offsetY: {}, button: {}, buttons: {}, ctrlKey: {}, \
-             altKey: {}, shiftKey: {}, metaKey: {}, related: {} }}, {operation:?})",
-            data.client_x,
-            data.client_y,
-            data.screen_x,
-            data.screen_y,
-            data.offset_x,
-            data.offset_y,
-            data.button,
-            data.buttons,
-            data.ctrl_key,
-            data.alt_key,
-            data.shift_key,
-            data.meta_key,
-            data.related_target.map_or("null".to_string(), |n| n.to_string()),
-        ), &[])?;
+        let related = host_opt(data.related_target);
+        let result = self.host_turn_with(
+            "var a = __a; return __rk.fireDrag(+a[0], a[1], { clientX: +a[2], clientY: +a[3], \
+             screenX: +a[4], screenY: +a[5], offsetX: +a[6], offsetY: +a[7], button: +a[8], buttons: +a[9], \
+             ctrlKey: a[10] === 'true', altKey: a[11] === 'true', shiftKey: a[12] === 'true', \
+             metaKey: a[13] === 'true', related: a[14] === '' ? null : +a[14] }, a[15])",
+            &[
+                &node,
+                &event_type,
+                &data.client_x,
+                &data.client_y,
+                &data.screen_x,
+                &data.screen_y,
+                &data.offset_x,
+                &data.offset_y,
+                &data.button,
+                &data.buttons,
+                &data.ctrl_key,
+                &data.alt_key,
+                &data.shift_key,
+                &data.meta_key,
+                &related,
+                &operation,
+            ],
+        )?;
         Ok(match result {
             JsValue::String(s) => {
                 let (flag, op) = s.split_once(':').unwrap_or(("1", "none"));
@@ -4864,28 +5067,59 @@ impl DomBindings {
         if event_type == "keydown" && data.key != "Escape" {
             self.notify_user_activation();
         }
-        let node = node.map_or("null".to_string(), |n| n.to_string());
+        let node = host_opt(node);
         // What was typed goes in as an argument (`__a`), never in the
         // source: script source is compiled, can be quoted in an error and
         // can be captured for a log. The dispatchers are on the host
         // object, where no page script can call or replace them.
         // `textInput` rides the key path: the text a key is about to insert.
         if event_type == "textInput" {
-            let result = self
-                .runtime
-                .borrow_mut()
-                .evaluate_host_turn(&format!("return __rk.fireTextInput({node}, __a[0]);"), &[&data.key])?;
+            let result = self.host_turn_with(
+                "return __rk.fireTextInput(__a[0] === '' ? null : +__a[0], __a[1]);",
+                &[&node, &data.key],
+            )?;
             return Ok(!matches!(result, JsValue::Boolean(false)));
         }
-        let result = self.runtime.borrow_mut().evaluate_host_turn(
-            &format!(
-                "return __rk.fireKey({node}, {event_type:?}, {{ key: __a[0], code: __a[1], repeat: {}, \
-                 ctrlKey: {}, altKey: {}, shiftKey: {}, metaKey: {} }});",
-                data.repeat, data.ctrl_key, data.alt_key, data.shift_key, data.meta_key,
-            ),
-            &[&data.key, &data.code],
+        let result = self.host_turn_with(
+            "var a = __a; return __rk.fireKey(a[0] === '' ? null : +a[0], a[1], { key: a[2], code: a[3], \
+             repeat: a[4] === 'true', ctrlKey: a[5] === 'true', altKey: a[6] === 'true', \
+             shiftKey: a[7] === 'true', metaKey: a[8] === 'true' });",
+            &[
+                &node,
+                &event_type,
+                &data.key,
+                &data.code,
+                &data.repeat,
+                &data.ctrl_key,
+                &data.alt_key,
+                &data.shift_key,
+                &data.meta_key,
+            ],
         )?;
         Ok(!matches!(result, JsValue::Boolean(false)))
+    }
+
+    /// VIEW-PER-TAB VT2: the page's tab was hidden or shown. `document.visibilityState` and
+    /// `hidden` follow, and the document hears `visibilitychange` (HTML "update the visibility
+    /// state": only on a change; a new document starts in its view's state without one,
+    /// `announce` false). Returns whether it changed.
+    pub fn set_page_hidden(&self, hidden: bool, announce: bool) -> Result<bool, BindingError> {
+        let changed = self.runtime.borrow_mut().evaluate_with_host(&format!(
+            "(function () {{ if ((__rk.pageHidden === true) === {hidden}) return false; \
+             __rk.pageHidden = {hidden}; if (!{announce}) return true; \
+             var e = __rk.make('Event', 'visibilitychange', {{ bubbles: true }}); \
+             __rk.trust(e); __rk.dispatchTo(document, e); return true; }})()"
+        ))?;
+        Ok(matches!(changed, JsValue::Boolean(true)))
+    }
+
+    /// VIEW-PER-TAB VT2: the page is playing sound. A hidden page's timers then run at full rate,
+    /// as Chrome's do; its animation frames stay held.
+    pub fn set_page_audible(&self, audible: bool) -> Result<(), BindingError> {
+        self.runtime
+            .borrow_mut()
+            .evaluate_with_host(&format!("__rk.pageAudible = {audible};"))?;
+        Ok(())
     }
 
     /// The view lost or regained the system focus: `document.hasFocus()`
@@ -4931,7 +5165,7 @@ impl DomBindings {
         let result = self
             .runtime
             .borrow_mut()
-            .evaluate_with_host(&format!("return __rk.wheelBlocks({node});"))?;
+            .evaluate_with_host_args("return __rk.wheelBlocks(+__a[0]);", &[&node.to_string()])?;
         Ok(matches!(result, JsValue::Boolean(true)))
     }
 
@@ -4947,22 +5181,29 @@ impl DomBindings {
         delta_y: f64,
         cancelable: bool,
     ) -> Result<bool, BindingError> {
-        let result = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fireWheel({node}, {{ clientX: {}, clientY: {}, screenX: {}, screenY: {}, \
-             offsetX: {}, offsetY: {}, buttons: {}, ctrlKey: {}, altKey: {}, shiftKey: {}, metaKey: {}, \
-             deltaX: {delta_x}, deltaY: {delta_y} }}, {cancelable});",
-            data.client_x,
-            data.client_y,
-            data.screen_x,
-            data.screen_y,
-            data.offset_x,
-            data.offset_y,
-            data.buttons,
-            data.ctrl_key,
-            data.alt_key,
-            data.shift_key,
-            data.meta_key,
-        ), &[])?;
+        let result = self.host_turn_with(
+            "var a = __a; return __rk.fireWheel(+a[0], { clientX: +a[1], clientY: +a[2], screenX: +a[3], \
+             screenY: +a[4], offsetX: +a[5], offsetY: +a[6], buttons: +a[7], ctrlKey: a[8] === 'true', \
+             altKey: a[9] === 'true', shiftKey: a[10] === 'true', metaKey: a[11] === 'true', \
+             deltaX: +a[12], deltaY: +a[13] }, a[14] === 'true');",
+            &[
+                &node,
+                &data.client_x,
+                &data.client_y,
+                &data.screen_x,
+                &data.screen_y,
+                &data.offset_x,
+                &data.offset_y,
+                &data.buttons,
+                &data.ctrl_key,
+                &data.alt_key,
+                &data.shift_key,
+                &data.meta_key,
+                &delta_x,
+                &delta_y,
+                &cancelable,
+            ],
+        )?;
         Ok(!matches!(result, JsValue::Boolean(false)))
     }
 
@@ -4971,10 +5212,7 @@ impl DomBindings {
     /// `blur`/`focusout` and `focus`/`focusin`. The page may refuse (a
     /// disabled control); [`Self::take_focus_move`] has where it ended up.
     pub fn set_focus(&self, node: Option<usize>) -> Result<(), BindingError> {
-        let node = node.map_or("null".to_string(), |n| n.to_string());
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.setFocus({node});"), &[])?;
+        self.host_turn_with("return __rk.setFocus(__a[0] === '' ? null : +__a[0]);", &[&host_opt(node)])?;
         Ok(())
     }
 
@@ -5009,10 +5247,7 @@ impl DomBindings {
     /// editor would change them, and the host hears `input`. Returns whether
     /// anything changed.
     pub fn edit_key(&self, host: usize, op: &str, text: &str) -> Result<bool, BindingError> {
-        let result = self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.editKey({host}, {op:?}, __a[0]);"), &[text])?;
+        let result = self.host_turn_with("return __rk.editKey(+__a[0], __a[1], __a[2]);", &[&host, &op, &text])?;
         Ok(matches!(result, JsValue::Boolean(true)))
     }
 
@@ -5036,10 +5271,12 @@ impl DomBindings {
     /// changed. `data` is the inserted text, `None` for a deletion.
     pub fn fire_input_event(&self, node: usize, data: Option<&str>) -> Result<(), BindingError> {
         // The inserted text is an argument, as in `fire_key_event`.
-        let (data, text) = data.map_or(("null", ""), |d| ("__a[0]", d));
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.fireInput({node}, {data});"), &[text])?;
+        // `__a[1]`: whether there is text (a deletion has none).
+        let (has, text) = data.map_or((false, ""), |d| (true, d));
+        self.host_turn_with(
+            "return __rk.fireInput(+__a[0], __a[1] === 'true' ? __a[2] : null);",
+            &[&node, &has, &text],
+        )?;
         Ok(())
     }
 
@@ -5049,19 +5286,14 @@ impl DomBindings {
     /// changed (a disabled option, or the one already selected, does not
     /// change it and fires nothing).
     pub fn pick_option(&self, node: usize, index: usize) -> Result<bool, BindingError> {
-        let picked = self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.pickOption({node}, {index});"), &[])?;
+        let picked = self.host_turn_with("return __rk.pickOption(+__a[0], +__a[1]);", &[&node, &index])?;
         Ok(matches!(picked, JsValue::Boolean(true)))
     }
 
     /// Enter in a field (by node id): implicit submission of its form. An
     /// uncancelled `submit` is then in [`Self::take_submit_requests`].
     pub fn implicit_submit(&self, node: usize) -> Result<(), BindingError> {
-        self.runtime
-            .borrow_mut()
-            .evaluate_host_turn(&format!("return __rk.implicitSubmit({node});"), &[])?;
+        self.host_turn_with("return __rk.implicitSubmit(+__a[0]);", &[&node])?;
         Ok(())
     }
 
@@ -5079,12 +5311,27 @@ impl DomBindings {
 
     /// Parse and start a module (see `JsRuntime::begin_module`).
     pub fn begin_module(&self, url: &str, source: &str) -> Result<rustkit_js::ModuleHandle, String> {
-        self.runtime.borrow_mut().begin_module(url, source)
+        self.begin_module_served(url, url, source)
     }
 
-    /// The URLs a module graph has asked for since the last call.
-    pub fn take_module_requests(&self) -> Vec<String> {
+    /// Parse and start the module asked for as `url` and served from `served` (`JsRuntime::begin_module_served`).
+    pub fn begin_module_served(&self, url: &str, served: &str, source: &str) -> Result<rustkit_js::ModuleHandle, String> {
+        self.runtime.borrow_mut().begin_module_served(url, served, source)
+    }
+
+    /// The modules a graph has asked for since the last call.
+    pub fn take_module_requests(&self) -> Vec<rustkit_js::WantedModule> {
         self.runtime.borrow_mut().take_module_requests()
+    }
+
+    /// An element of this document's markup names the module `url` (`JsRuntime::name_module`).
+    pub fn name_module(&self, url: &str, integrity: Option<&str>) {
+        self.runtime.borrow_mut().name_module(url, integrity);
+    }
+
+    /// The integrity metadata this document holds the module at `url` to, if any (`JsRuntime::module_integrity`).
+    pub fn module_integrity(&self, url: &str) -> Option<String> {
+        self.runtime.borrow_mut().module_integrity(url)
     }
 
     /// Dynamic `import()` calls that rejected since the last call.
@@ -5096,16 +5343,21 @@ impl DomBindings {
     /// module is registered as the script it is ([`Self::register_script`]):
     /// reported in full only when the URL asked for and the URL it was
     /// served from are both of this document's origin.
-    pub fn supply_module(&self, requested: &str, outcome: Result<rustkit_js::FetchedModule, String>) {
+    pub fn supply_module(
+        &self,
+        requested: impl Into<rustkit_js::WantedModule>,
+        outcome: Result<rustkit_js::FetchedModule, String>,
+    ) {
+        let requested = requested.into();
         if let Ok(fetched) = &outcome {
             let document = self.document_url();
-            let muted = match (Url::parse(requested), Url::parse(&fetched.final_url)) {
+            let muted = match (Url::parse(&requested.url), Url::parse(&fetched.final_url)) {
                 (Ok(asked), Ok(landed)) => script_without_detail(document.as_ref(), [&asked], &landed),
                 _ => true,
             };
             self.register_script(&fetched.final_url, &fetched.final_url, muted);
         }
-        self.runtime.borrow_mut().supply_module(requested, outcome);
+        self.runtime.borrow_mut().supply_module(&requested, outcome);
     }
 
     /// This document's URL, as [`Self::set_location`] last gave it.
@@ -5124,10 +5376,10 @@ impl DomBindings {
     /// before `window` `load`. A state the document is already in changes
     /// nothing and fires nothing.
     pub fn set_ready_state(&self, state: &str) -> Result<(), BindingError> {
-        self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "if (document.readyState !== {0:?}) {{ __rk.setDocState(document, 'readyState', {0:?}); __rk.fire('document', 'readystatechange'); }}",
-            state
-        ), &[])?;
+        self.host_turn_with(
+            "if (document.readyState !== __a[0]) { __rk.setDocState(document, 'readyState', __a[0]); __rk.fire('document', 'readystatechange'); }",
+            &[&state],
+        )?;
         Ok(())
     }
 
@@ -5146,10 +5398,7 @@ impl DomBindings {
             LifecycleTarget::Window => "window",
             LifecycleTarget::Document => "document",
         };
-        self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fire({:?}, {:?});",
-            target, event_type
-        ), &[])?;
+        self.host_turn_with("return __rk.fire(__a[0], __a[1]);", &[&target, &event_type])?;
         Ok(())
     }
 
@@ -5192,10 +5441,7 @@ impl DomBindings {
     /// Run the page's timers on the virtual clock up to `horizon_ms`, at
     /// most `max_callbacks` of them. Returns how many ran.
     pub fn run_timers(&self, horizon_ms: u64, max_callbacks: u32) -> Result<u32, BindingError> {
-        let ran = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.runTimers({}, {})",
-            horizon_ms, max_callbacks
-        ), &[])?;
+        let ran = self.host_turn_with("return __rk.runTimers(+__a[0], +__a[1])", &[&horizon_ms, &max_callbacks])?;
         Ok(match ran {
             JsValue::Number(n) => n as u32,
             _ => 0,
@@ -5233,10 +5479,10 @@ impl DomBindings {
         frame_ms: u64,
         virtual_frames: bool,
     ) -> Result<(u32, bool), BindingError> {
-        let ran = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.runTimersFramed({}, {}, {}, {})",
-            horizon_ms, max_callbacks, frame_ms, virtual_frames
-        ), &[])?;
+        let ran = self.host_turn_with(
+            "return __rk.runTimersFramed(+__a[0], +__a[1], +__a[2], __a[3] === 'true')",
+            &[&horizon_ms, &max_callbacks, &frame_ms, &virtual_frames],
+        )?;
         Ok(match ran {
             JsValue::Number(n) if n < 0.0 => ((-n) as u32, true),
             JsValue::Number(n) => (n as u32, false),
@@ -5261,10 +5507,8 @@ impl DomBindings {
         slice: Option<std::time::Duration>,
     ) -> Result<u32, BindingError> {
         let slice_ms = slice.map_or(0, |slice| slice.as_millis().max(1) as u64);
-        let ran = self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.advanceTimers({}, {}, {})",
-            delta_ms, max_callbacks, slice_ms
-        ), &[])?;
+        let ran =
+            self.host_turn_with("return __rk.advanceTimers(+__a[0], +__a[1], +__a[2])", &[&delta_ms, &max_callbacks, &slice_ms])?;
         Ok(match ran {
             JsValue::Number(n) => n as u32,
             _ => 0,
@@ -5361,11 +5605,7 @@ impl DomBindings {
     /// The time of the frame a turn `delta_ms` on will run, on the tree's clock, when an
     /// animation frame callback is due by then (ANIM-UPDATE-ORDER; `__rk.turnFrameAt`).
     pub fn turn_frame_at(&self, delta_ms: u64) -> Option<f64> {
-        match self
-            .runtime
-            .borrow_mut()
-            .evaluate_host_bookkeeping(&format!("return __rk.turnFrameAt({delta_ms});"))
-        {
+        match self.host_bookkeeping_with("return __rk.turnFrameAt(+__a[0]);", &[&delta_ms]) {
             Ok(JsValue::Number(n)) if n.is_finite() && n >= 0.0 => Some(n),
             _ => None,
         }
@@ -5414,11 +5654,11 @@ impl DomBindings {
         property: &str,
         elapsed_s: f32,
     ) -> Result<(), BindingError> {
-        self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fireTransition({node}, {event_type:?}, {{ propertyName: {property:?}, \
-             elapsedTime: {elapsed_s}, pseudoElement: {pseudo:?} }});",
-            pseudo = pseudo.unwrap_or("")
-        ), &[])?;
+        self.host_turn_with(
+            "return __rk.fireTransition(+__a[0], __a[1], { propertyName: __a[2], elapsedTime: +__a[3], \
+             pseudoElement: __a[4] });",
+            &[&node, &event_type, &property, &elapsed_s, &pseudo.unwrap_or("")],
+        )?;
         Ok(())
     }
 
@@ -5435,11 +5675,11 @@ impl DomBindings {
         name: &str,
         elapsed_s: f32,
     ) -> Result<(), BindingError> {
-        self.runtime.borrow_mut().evaluate_host_turn(&format!(
-            "return __rk.fireAnimation({node}, {event_type:?}, {{ animationName: {name:?}, \
-             elapsedTime: {elapsed_s}, pseudoElement: {pseudo:?} }});",
-            pseudo = pseudo.unwrap_or("")
-        ), &[])?;
+        self.host_turn_with(
+            "return __rk.fireAnimation(+__a[0], __a[1], { animationName: __a[2], elapsedTime: +__a[3], \
+             pseudoElement: __a[4] });",
+            &[&node, &event_type, &name, &elapsed_s, &pseudo.unwrap_or("")],
+        )?;
         Ok(())
     }
 
@@ -7006,9 +7246,13 @@ mod tests {
             ),
             "HierarchyRequestError"
         );
+        // The comment `c.replaceWith` took out stays out when the call throws
+        // (#805: the nodes are checked as one fragment): the doctype and the
+        // first comment remain. Chrome for Testing 148.0.7778.216 on the same
+        // calls: ",2".
         assert_eq!(
             eval_string(&b, "[document.documentElement, document.childNodes.length].join()"),
-            ",3"
+            ",2"
         );
     }
 

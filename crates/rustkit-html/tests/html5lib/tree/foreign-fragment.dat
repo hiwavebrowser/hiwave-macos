@@ -1,0 +1,508 @@
+#data
+<nobr>X
+#document-fragment
+svg path
+#document
+| <nobr>
+|   "X"
+
+#data
+<font color></font>X
+#document-fragment
+svg path
+#document
+| <font>
+|   color=""
+| "X"
+
+#data
+<font></font>X
+#document-fragment
+svg path
+#document
+| <svg font>
+| "X"
+
+#data
+<g></path>X
+#document-fragment
+svg path
+#document
+| <svg g>
+|   "X"
+
+#data
+</path>X
+#document-fragment
+svg path
+#document
+| "X"
+
+#data
+</foreignObject>X
+#document-fragment
+svg foreignObject
+#document
+| "X"
+
+#data
+</desc>X
+#document-fragment
+svg desc
+#document
+| "X"
+
+#data
+</title>X
+#document-fragment
+svg title
+#document
+| "X"
+
+#data
+</svg>X
+#document-fragment
+svg svg
+#document
+| "X"
+
+#data
+</mfenced>X
+#document-fragment
+math mfenced
+#document
+| "X"
+
+#data
+</malignmark>X
+#document-fragment
+math malignmark
+#document
+| "X"
+
+#data
+</math>X
+#document-fragment
+math math
+#document
+| "X"
+
+#data
+</annotation-xml>X
+#document-fragment
+math annotation-xml
+#document
+| "X"
+
+#data
+</mtext>X
+#document-fragment
+math mtext
+#document
+| "X"
+
+#data
+</mi>X
+#document-fragment
+math mi
+#document
+| "X"
+
+#data
+</mo>X
+#document-fragment
+math mo
+#document
+| "X"
+
+#data
+</mn>X
+#document-fragment
+math mn
+#document
+| "X"
+
+#data
+</ms>X
+#document-fragment
+math ms
+#document
+| "X"
+
+#data
+<b></b><mglyph/><i></i><malignmark/><u></u><ms/>X
+#document-fragment
+math ms
+#document
+| <b>
+| <math mglyph>
+| <i>
+| <math malignmark>
+| <u>
+| <ms>
+|   "X"
+
+#data
+<malignmark></malignmark>
+#document-fragment
+math ms
+#document
+| <math malignmark>
+
+#data
+<div></div>
+#document-fragment
+math ms
+#document
+| <div>
+
+#data
+<figure></figure>
+#document-fragment
+math ms
+#document
+| <figure>
+
+#data
+<b></b><mglyph/><i></i><malignmark/><u></u><mn/>X
+#document-fragment
+math mn
+#document
+| <b>
+| <math mglyph>
+| <i>
+| <math malignmark>
+| <u>
+| <mn>
+|   "X"
+
+#data
+<malignmark></malignmark>
+#document-fragment
+math mn
+#document
+| <math malignmark>
+
+#data
+<div></div>
+#document-fragment
+math mn
+#document
+| <div>
+
+#data
+<figure></figure>
+#document-fragment
+math mn
+#document
+| <figure>
+
+#data
+<b></b><mglyph/><i></i><malignmark/><u></u><mo/>X
+#document-fragment
+math mo
+#document
+| <b>
+| <math mglyph>
+| <i>
+| <math malignmark>
+| <u>
+| <mo>
+|   "X"
+
+#data
+<malignmark></malignmark>
+#document-fragment
+math mo
+#document
+| <math malignmark>
+
+#data
+<div></div>
+#document-fragment
+math mo
+#document
+| <div>
+
+#data
+<figure></figure>
+#document-fragment
+math mo
+#document
+| <figure>
+
+#data
+<b></b><mglyph/><i></i><malignmark/><u></u><mi/>X
+#document-fragment
+math mi
+#document
+| <b>
+| <math mglyph>
+| <i>
+| <math malignmark>
+| <u>
+| <mi>
+|   "X"
+
+#data
+<malignmark></malignmark>
+#document-fragment
+math mi
+#document
+| <math malignmark>
+
+#data
+<div></div>
+#document-fragment
+math mi
+#document
+| <div>
+
+#data
+<figure></figure>
+#document-fragment
+math mi
+#document
+| <figure>
+
+#data
+<b></b><mglyph/><i></i><malignmark/><u></u><mtext/>X
+#document-fragment
+math mtext
+#document
+| <b>
+| <math mglyph>
+| <i>
+| <math malignmark>
+| <u>
+| <mtext>
+|   "X"
+
+#data
+<malignmark></malignmark>
+#document-fragment
+math mtext
+#document
+| <math malignmark>
+
+#data
+<div></div>
+#document-fragment
+math mtext
+#document
+| <div>
+
+#data
+<figure></figure>
+#document-fragment
+math mtext
+#document
+| <figure>
+
+#data
+<div></div>
+#document-fragment
+math annotation-xml
+#document
+| <div>
+
+#data
+<figure></figure>
+#document-fragment
+math annotation-xml
+#document
+| <math figure>
+
+#data
+<div></div>
+#document-fragment
+math math
+#document
+| <div>
+
+#data
+<figure></figure>
+#document-fragment
+math math
+#document
+| <math figure>
+
+#data
+<div></div>
+#document-fragment
+svg foreignObject
+#document
+| <div>
+
+#data
+<figure></figure>
+#document-fragment
+svg foreignObject
+#document
+| <figure>
+
+#data
+<div></div>
+#document-fragment
+svg title
+#document
+| <div>
+
+#data
+<figure></figure>
+#document-fragment
+svg title
+#document
+| <figure>
+
+#data
+<figure></figure>
+#document-fragment
+svg desc
+#document
+| <figure>
+
+#data
+<div><h1>X</h1></div>
+#document-fragment
+svg svg
+#document
+| <div>
+|   <h1>
+|     "X"
+
+#data
+<div></div>
+#document-fragment
+svg svg
+#document
+| <div>
+
+#data
+<div></div>
+#document-fragment
+svg desc
+#document
+| <div>
+
+#data
+<plaintext><foo>
+#document-fragment
+svg desc
+#document
+| <plaintext>
+|   "<foo>"
+
+#data
+<frameset>X
+#document-fragment
+svg desc
+#document
+| "X"
+
+#data
+<head>X
+#document-fragment
+svg desc
+#document
+| "X"
+
+#data
+<body>X
+#document-fragment
+svg desc
+#document
+| "X"
+
+#data
+<html>X
+#document-fragment
+svg desc
+#document
+| "X"
+
+#data
+<html class="foo">X
+#document-fragment
+svg desc
+#document
+| "X"
+
+#data
+<body class="foo">X
+#document-fragment
+svg desc
+#document
+| "X"
+
+#data
+<svg><p>
+#document-fragment
+div
+#document
+| <svg svg>
+| <p>
+
+#data
+<p>
+#document-fragment
+svg svg
+#document
+| <p>
+
+#data
+<svg></p><foo>
+#document-fragment
+div
+#document
+| <svg svg>
+| <p>
+| <foo>
+
+#data
+<svg></br><foo>
+#document-fragment
+div
+#document
+| <svg svg>
+| <br>
+| <foo>
+
+#data
+</p><foo>
+#document-fragment
+svg svg
+#document
+| <p>
+| <svg foo>
+
+#data
+</br><foo>
+#document-fragment
+svg svg
+#document
+| <br>
+| <svg foo>
+
+#data
+<body><foo>
+#document-fragment
+svg svg
+#document
+| <svg foo>
+
+#data
+<p><foo>
+#document-fragment
+svg svg
+#document
+| <p>
+|   <foo>
+
+#data
+<p></p><foo>
+#document-fragment
+svg svg
+#document
+| <p>
+| <svg foo>

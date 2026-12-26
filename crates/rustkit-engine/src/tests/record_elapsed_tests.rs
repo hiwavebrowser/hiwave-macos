@@ -4,7 +4,7 @@
 
 use super::*;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 
 fn load(script: &str) -> (Engine, EngineViewId) {
     load_with(EngineConfig::default(), script)

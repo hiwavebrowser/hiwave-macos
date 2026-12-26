@@ -1,0 +1,53 @@
+==== sg-case 3f6cb913c895ef17
+0n 1n -1n 9007199254740993n 18446744073709551615n 18446744073709551616n 340282366920938463463374607431768211456n 255n 255n 5n 15n 1000000n 0n 0n 68915718021581205938132336367n
+# ok
+==== sg-case 3c26f495dbdb8a58
+bigint bigint object bigint
+1 0 -5 1,2 1,0
+# ok
+==== sg-case 8d4c372fcb851678
+true false true n y or and 0 false
+3,2,1
+1n
+2n
+1n
+yes
+# ok
+==== sg-case 45404f7517505524
+true true false false true true false false true true true false true false
+# ok
+==== sg-case 802748fae28b241a
+1 -20 a1 1a 0 1 1 12 -7 8 1--2 x12 1[object Object]
+# ok
+==== sg-case 930c3b6b7552b50e
+a b c d e f 1,2,16,-1,4294967295,18446744073709551616
+y x undefined true false false
+4 true 4 false
+string index
+# ok
+==== sg-case aa8d08b100c00642
+five six seven eight 5 8
+1 2 get 3
+# ok
+==== sg-case a578159442d23f4f
+v true 1 v true
+string 1
+# ok
+==== sg-case 0f0b8445f32e80b3
+bigint
+none
+# ok
+==== sg-case 3546a06f26dbf145
+8 8 8
+true 100000000000000000000000000 99999999999999999999999999
+0,10,20,30,40
+# ok
+==== sg-case 0026770db22ee190
+8320987112741390144276341183223364380754172606361245952449277696409600000000000000
+118b5727f009f525dcfe0d58e8653c742de9d889c2efe3c5516f88700000000000000
+1
+222232244629420445529739893461909967206666939096499764990979600
+# ok
+==== sg-case aea8a98e660cc67c
+undefined TypeError TypeError undefined TypeError false TypeError TypeError
+# ok

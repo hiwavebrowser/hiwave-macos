@@ -22,6 +22,7 @@ import { writeFileSync, readFileSync } from 'fs';
 import { join as pathJoin } from 'path';
 import { getDeterministicLaunchOptions } from './deterministic.mjs';
 import { oracleLaunchOptions, oracleUserAgent, oracleWantsHeadedUa } from './realsite_launch.mjs';
+import { quietLaunch, replayLaunch } from './stay_offline.mjs';
 import { comparePixels } from './compare_pixels.mjs';
 
 const NAV_TIMEOUT_MS = 30000;
@@ -149,7 +150,7 @@ async function runActionsChrome(url, actionsArg, outDir, width, height, settleMs
     return { status: 'error', error: `failed to parse actions: ${e.message}` };
   }
 
-  const browser = await chromium.launch(getDeterministicLaunchOptions());
+  const browser = await chromium.launch(quietLaunch(getDeterministicLaunchOptions()));
   const result = { url, status: 'ok', error: null, captures: [], action_results: [] };
   try {
     const context = await browser.newContext({
@@ -241,7 +242,7 @@ async function runActionsChrome(url, actionsArg, outDir, width, height, settleMs
 
 async function recordHarChrome(url, harPath, width, height, settleMs) {
   const started = Date.now();
-  const browser = await chromium.launch(getDeterministicLaunchOptions());
+  const browser = await chromium.launch(quietLaunch(getDeterministicLaunchOptions()));
   const result = { url, status: 'ok', har_path: harPath, error: null };
   try {
     const context = await browser.newContext({
@@ -275,7 +276,8 @@ async function recordHarChrome(url, harPath, width, height, settleMs) {
 
 async function runTimestableChrome(url, outDir, prefix, harPath, width, height) {
   const started = Date.now();
-  const browser = await chromium.launch(getDeterministicLaunchOptions());
+  const replay = harPath ? replayLaunch(getDeterministicLaunchOptions()) : null;
+  const browser = await chromium.launch(replay ? replay.launch : quietLaunch(getDeterministicLaunchOptions()));
   const result = { url, status: 'ok', error: null, captures: [] };
   const milestones = [
     { label: '1s', targetMs: 1000 },
@@ -330,6 +332,12 @@ async function runTimestableChrome(url, outDir, prefix, harPath, width, height) 
     result.error = String(e.message || e).split('\n')[0];
   } finally {
     await browser.close();
+  }
+  try {
+    replay?.finish();
+  } catch (e) {
+    result.status = 'error';
+    result.error = e.message;
   }
   result.elapsed_ms = Date.now() - started;
   return result;
