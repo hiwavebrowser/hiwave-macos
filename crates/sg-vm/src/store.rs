@@ -301,6 +301,8 @@ classes! {
     Float32Array,
     Float64Array,
     Float16Array,
+    /// Two slots, which `intl/number_format.rs` in sg-builtins describes.
+    NumberFormat,
 }
 
 impl Class {

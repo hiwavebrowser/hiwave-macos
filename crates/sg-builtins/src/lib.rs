@@ -23,6 +23,7 @@ mod generator;
 mod iterator;
 mod glibc;
 mod global;
+mod intl;
 mod json;
 mod map;
 mod math;
@@ -88,6 +89,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     disposable::install(&cx)?;
     generator::install(&cx)?;
     global::install(&cx)?;
+    intl::install(&cx)?;
     // Keeps functions of `Function.prototype` and of the global object.
     console::install(&cx)?;
     json::install(&cx)?;
