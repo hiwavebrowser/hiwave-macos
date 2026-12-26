@@ -1,4 +1,4 @@
-==== sg-case bf514dbd2488059f
+==== sg-case 97506bfdb685082f
 formatRange 2
 formatRangeToParts 2
 {}
@@ -12,6 +12,8 @@ formatRangeToParts 2
 -0 – 0 stminusSign,stinteger,shliteral,eninteger
 ~1 shapproximatelySign,shinteger
 1,234–5,678 stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger
+1,000–2,000 stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger
+-1,000 – -2,000 stminusSign,stinteger,stgroup,stinteger,shliteral,enminusSign,eninteger,engroup,eninteger
 ~∞ shapproximatelySign,shinfinity
 1–∞ stinteger,shliteral,eninfinity
 {"signDisplay":"always"}
@@ -25,6 +27,8 @@ formatRangeToParts 2
 -0 – +0 stminusSign,stinteger,shliteral,enplusSign,eninteger
 ~+1 shapproximatelySign,shplusSign,shinteger
 +1,234 – +5,678 stplusSign,stinteger,stgroup,stinteger,shliteral,enplusSign,eninteger,engroup,eninteger
++1,000 – +2,000 stplusSign,stinteger,stgroup,stinteger,shliteral,enplusSign,eninteger,engroup,eninteger
+-1,000 – -2,000 stminusSign,stinteger,stgroup,stinteger,shliteral,enminusSign,eninteger,engroup,eninteger
 ~+∞ shapproximatelySign,shplusSign,shinfinity
 +1 – +∞ stplusSign,stinteger,shliteral,enplusSign,eninfinity
 {"signDisplay":"never"}
@@ -38,6 +42,8 @@ formatRangeToParts 2
 ~0 shapproximatelySign,shinteger
 ~1 shapproximatelySign,shinteger
 1,234–5,678 stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger
+1,000–2,000 stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger
+1,000–2,000 stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger
 ~∞ shapproximatelySign,shinfinity
 1–∞ stinteger,shliteral,eninfinity
 {"maximumFractionDigits":0}
@@ -51,6 +57,8 @@ formatRangeToParts 2
 -0 – 0 stminusSign,stinteger,shliteral,eninteger
 ~1 shapproximatelySign,shinteger
 1,234–5,678 stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger
+1,000–2,000 stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger
+-1,000 – -2,000 stminusSign,stinteger,stgroup,stinteger,shliteral,enminusSign,eninteger,engroup,eninteger
 ~∞ shapproximatelySign,shinfinity
 1–∞ stinteger,shliteral,eninfinity
 {"style":"percent"}
@@ -64,6 +72,8 @@ formatRangeToParts 2
 -0% – 0% stminusSign,stinteger,stpercentSign,shliteral,eninteger,enpercentSign
 ~100% shapproximatelySign,shinteger,shpercentSign
 123,400% – 567,800% stinteger,stgroup,stinteger,stpercentSign,shliteral,eninteger,engroup,eninteger,enpercentSign
+100,000% – 200,000% stinteger,stgroup,stinteger,stpercentSign,shliteral,eninteger,engroup,eninteger,enpercentSign
+-100,000–200,000% shminusSign,stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger,shpercentSign
 ~∞% shapproximatelySign,shinfinity,shpercentSign
 100% – ∞% stinteger,stpercentSign,shliteral,eninfinity,enpercentSign
 {"style":"currency","currency":"USD"}
@@ -77,6 +87,8 @@ $1.00 – -$1.00 stcurrency,stinteger,stdecimal,stfraction,shliteral,enminusSign
 -$0.00 – $0.00 stminusSign,stcurrency,stinteger,stdecimal,stfraction,shliteral,encurrency,eninteger,endecimal,enfraction
 ~$1.00 shapproximatelySign,shcurrency,shinteger,shdecimal,shfraction
 $1,234.00 – $5,678.00 stcurrency,stinteger,stgroup,stinteger,stdecimal,stfraction,shliteral,encurrency,eninteger,engroup,eninteger,endecimal,enfraction
+$1,000.00 – $2,000.00 stcurrency,stinteger,stgroup,stinteger,stdecimal,stfraction,shliteral,encurrency,eninteger,engroup,eninteger,endecimal,enfraction
+-$1,000.00–2,000.00 shminusSign,shcurrency,stinteger,stgroup,stinteger,stdecimal,stfraction,shliteral,eninteger,engroup,eninteger,endecimal,enfraction
 ~$∞ shapproximatelySign,shcurrency,shinfinity
 $1.00 – $∞ stcurrency,stinteger,stdecimal,stfraction,shliteral,encurrency,eninfinity
 {"style":"currency","currency":"USD","currencyDisplay":"code"}
@@ -90,6 +102,8 @@ USD 1.00 – -USD 1.00 stcurrency,stliteral,stinteger,stdecimal,stfraction,shl
 -USD 0.00 – USD 0.00 stminusSign,stcurrency,stliteral,stinteger,stdecimal,stfraction,shliteral,encurrency,enliteral,eninteger,endecimal,enfraction
 ~USD 1.00 shapproximatelySign,shcurrency,shliteral,shinteger,shdecimal,shfraction
 USD 1,234.00–5,678.00 shcurrency,stliteral,stinteger,stgroup,stinteger,stdecimal,shfraction,enliteral,eninteger,engroup,eninteger,endecimal,shfraction
+USD 1,000.00–2,000.00 shcurrency,stliteral,stinteger,stgroup,stinteger,stdecimal,shfraction,enliteral,eninteger,engroup,eninteger,endecimal,shfraction
+-USD 1,000.00–2,000.00 shminusSign,shcurrency,stliteral,stinteger,stgroup,stinteger,stdecimal,shfraction,enliteral,eninteger,engroup,eninteger,endecimal,shfraction
 ~USD∞ shapproximatelySign,shcurrency,shinfinity
 USD 1.00–∞ shcurrency,stliteral,stinteger,stdecimal,shfraction,enliteral,shinfinity
 {"style":"currency","currency":"USD","currencyDisplay":"name","maximumFractionDigits":0}
@@ -103,6 +117,8 @@ USD 1.00–∞ shcurrency,stliteral,stinteger,stdecimal,shfraction,enliteral,sh
 -0 – 0 US dollars stminusSign,stinteger,shliteral,eninteger,shliteral,shcurrency
 ~1 US dollar shapproximatelySign,shinteger,shliteral,shcurrency
 1,234–5,678 US dollars stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger,shliteral,shcurrency
+1,000–2,000 US dollars stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger,shliteral,shcurrency
+-1,000 – -2,000 US dollars stminusSign,stinteger,stgroup,stinteger,shliteral,enminusSign,eninteger,engroup,eninteger,shliteral,shcurrency
 ~∞ US dollars shapproximatelySign,shinfinity,shliteral,shcurrency
 1–∞ US dollars stinteger,shliteral,eninfinity,shliteral,shcurrency
 {"style":"currency","currency":"USD","currencySign":"accounting"}
@@ -116,6 +132,8 @@ $1.00 – ($1.00) stcurrency,stinteger,stdecimal,stfraction,shliteral,encurrency
 ($0.00) – $0.00 stliteral,stcurrency,stinteger,stdecimal,stfraction,shliteral,encurrency,eninteger,endecimal,enfraction
 ~$1.00 shapproximatelySign,shcurrency,shinteger,shdecimal,shfraction
 $1,234.00 – $5,678.00 stcurrency,stinteger,stgroup,stinteger,stdecimal,stfraction,shliteral,encurrency,eninteger,engroup,eninteger,endecimal,enfraction
+$1,000.00 – $2,000.00 stcurrency,stinteger,stgroup,stinteger,stdecimal,stfraction,shliteral,encurrency,eninteger,engroup,eninteger,endecimal,enfraction
+($1,000.00–2,000.00) shliteral,shcurrency,stinteger,stgroup,stinteger,stdecimal,stfraction,shliteral,eninteger,engroup,eninteger,endecimal,enfraction,shliteral
 ~$∞ shapproximatelySign,shcurrency,shinfinity
 $1.00 – $∞ stcurrency,stinteger,stdecimal,stfraction,shliteral,encurrency,eninfinity
 {"style":"currency","currency":"CAD"}
@@ -129,6 +147,8 @@ CA$1.00 – -CA$1.00 stcurrency,stinteger,stdecimal,stfraction,shliteral,enminus
 -CA$0.00 – CA$0.00 stminusSign,stcurrency,stinteger,stdecimal,stfraction,shliteral,encurrency,eninteger,endecimal,enfraction
 ~CA$1.00 shapproximatelySign,shcurrency,shinteger,shdecimal,shfraction
 CA$1,234.00–5,678.00 shcurrency,stinteger,stgroup,stinteger,stdecimal,stfraction,shliteral,eninteger,engroup,eninteger,endecimal,enfraction
+CA$1,000.00–2,000.00 shcurrency,stinteger,stgroup,stinteger,stdecimal,stfraction,shliteral,eninteger,engroup,eninteger,endecimal,enfraction
+-CA$1,000.00–2,000.00 shminusSign,shcurrency,stinteger,stgroup,stinteger,stdecimal,stfraction,shliteral,eninteger,engroup,eninteger,endecimal,enfraction
 ~CA$∞ shapproximatelySign,shcurrency,shinfinity
 CA$1.00–∞ shcurrency,stinteger,stdecimal,stfraction,shliteral,eninfinity
 {"style":"unit","unit":"meter"}
@@ -142,6 +162,8 @@ CA$1.00–∞ shcurrency,stinteger,stdecimal,stfraction,shliteral,eninfinity
 -0 – 0 m stminusSign,stinteger,shliteral,eninteger,shliteral,shunit
 ~1 m shapproximatelySign,shinteger,shliteral,shunit
 1,234–5,678 m stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger,shliteral,shunit
+1,000–2,000 m stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger,shliteral,shunit
+-1,000 – -2,000 m stminusSign,stinteger,stgroup,stinteger,shliteral,enminusSign,eninteger,engroup,eninteger,shliteral,shunit
 ~∞ m shapproximatelySign,shinfinity,shliteral,shunit
 1–∞ m stinteger,shliteral,eninfinity,shliteral,shunit
 {"style":"unit","unit":"meter","unitDisplay":"long"}
@@ -155,6 +177,8 @@ CA$1.00–∞ shcurrency,stinteger,stdecimal,stfraction,shliteral,eninfinity
 -0 – 0 meters stminusSign,stinteger,shliteral,eninteger,shliteral,shunit
 ~1 meter shapproximatelySign,shinteger,shliteral,shunit
 1,234–5,678 meters stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger,shliteral,shunit
+1,000–2,000 meters stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger,shliteral,shunit
+-1,000 – -2,000 meters stminusSign,stinteger,stgroup,stinteger,shliteral,enminusSign,eninteger,engroup,eninteger,shliteral,shunit
 ~∞ meters shapproximatelySign,shinfinity,shliteral,shunit
 1–∞ meters stinteger,shliteral,eninfinity,shliteral,shunit
 {"style":"unit","unit":"meter","unitDisplay":"narrow"}
@@ -168,6 +192,8 @@ CA$1.00–∞ shcurrency,stinteger,stdecimal,stfraction,shliteral,eninfinity
 -0 – 0m stminusSign,stinteger,shliteral,eninteger,shunit
 ~1m shapproximatelySign,shinteger,shunit
 1,234–5,678m stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger,shunit
+1,000–2,000m stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger,shunit
+-1,000 – -2,000m stminusSign,stinteger,stgroup,stinteger,shliteral,enminusSign,eninteger,engroup,eninteger,shunit
 ~∞m shapproximatelySign,shinfinity,shunit
 1–∞m stinteger,shliteral,eninfinity,shunit
 {"style":"unit","unit":"mile-per-hour","unitDisplay":"long"}
@@ -181,6 +207,8 @@ CA$1.00–∞ shcurrency,stinteger,stdecimal,stfraction,shliteral,eninfinity
 -0 – 0 miles per hour stminusSign,stinteger,shliteral,eninteger,shliteral,shunit
 ~1 mile per hour shapproximatelySign,shinteger,shliteral,shunit
 1,234–5,678 miles per hour stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger,shliteral,shunit
+1,000–2,000 miles per hour stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger,shliteral,shunit
+-1,000 – -2,000 miles per hour stminusSign,stinteger,stgroup,stinteger,shliteral,enminusSign,eninteger,engroup,eninteger,shliteral,shunit
 ~∞ miles per hour shapproximatelySign,shinfinity,shliteral,shunit
 1–∞ miles per hour stinteger,shliteral,eninfinity,shliteral,shunit
 {"notation":"scientific"}
@@ -194,6 +222,8 @@ CA$1.00–∞ shcurrency,stinteger,stdecimal,stfraction,shliteral,eninfinity
 -0E0 – 0E0 stminusSign,stinteger,stexponentSeparator,stexponentInteger,shliteral,eninteger,enexponentSeparator,enexponentInteger
 ~1E0 shapproximatelySign,shinteger,shexponentSeparator,shexponentInteger
 1.234E3 – 5.678E3 stinteger,stdecimal,stfraction,stexponentSeparator,stexponentInteger,shliteral,eninteger,endecimal,enfraction,enexponentSeparator,enexponentInteger
+1E3 – 2E3 stinteger,stexponentSeparator,stexponentInteger,shliteral,eninteger,enexponentSeparator,enexponentInteger
+-1E3 – -2E3 stminusSign,stinteger,stexponentSeparator,stexponentInteger,shliteral,enminusSign,eninteger,enexponentSeparator,enexponentInteger
 ~∞ shapproximatelySign,shinfinity
 1E0 – ∞ stinteger,stexponentSeparator,stexponentInteger,shliteral,eninfinity
 {"notation":"engineering"}
@@ -207,6 +237,8 @@ CA$1.00–∞ shcurrency,stinteger,stdecimal,stfraction,shliteral,eninfinity
 -0E0 – 0E0 stminusSign,stinteger,stexponentSeparator,stexponentInteger,shliteral,eninteger,enexponentSeparator,enexponentInteger
 ~1E0 shapproximatelySign,shinteger,shexponentSeparator,shexponentInteger
 1.234E3 – 5.678E3 stinteger,stdecimal,stfraction,stexponentSeparator,stexponentInteger,shliteral,eninteger,endecimal,enfraction,enexponentSeparator,enexponentInteger
+1E3 – 2E3 stinteger,stexponentSeparator,stexponentInteger,shliteral,eninteger,enexponentSeparator,enexponentInteger
+-1E3 – -2E3 stminusSign,stinteger,stexponentSeparator,stexponentInteger,shliteral,enminusSign,eninteger,enexponentSeparator,enexponentInteger
 ~∞ shapproximatelySign,shinfinity
 1E0 – ∞ stinteger,stexponentSeparator,stexponentInteger,shliteral,eninfinity
 {"notation":"compact"}
@@ -220,8 +252,70 @@ CA$1.00–∞ shcurrency,stinteger,stdecimal,stfraction,shliteral,eninfinity
 -0 – 0 stminusSign,stinteger,shliteral,eninteger
 ~1 shapproximatelySign,shinteger
 1.2K – 5.7K stinteger,stdecimal,stfraction,stcompact,shliteral,eninteger,endecimal,enfraction,encompact
+1K – 2K stinteger,stcompact,shliteral,eninteger,encompact
+-1–2K shminusSign,stinteger,shliteral,eninteger,shcompact
 ~∞ shapproximatelySign,shinfinity
 1–∞ stinteger,shliteral,eninfinity
+{"notation":"compact","compactDisplay":"long"}
+1–2 stinteger,shliteral,eninteger
+2–1 stinteger,shliteral,eninteger
+~1 shapproximatelySign,shinteger
+1–-1 stinteger,shliteral,enminusSign,eninteger
+-2 – -1 stminusSign,stinteger,shliteral,enminusSign,eninteger
+~-1 shapproximatelySign,shminusSign,shinteger
+-1 – 1 stminusSign,stinteger,shliteral,eninteger
+-0 – 0 stminusSign,stinteger,shliteral,eninteger
+~1 shapproximatelySign,shinteger
+1.2–5.7 thousand stinteger,stdecimal,stfraction,shliteral,eninteger,endecimal,enfraction,shliteral,shcompact
+1–2 thousand stinteger,shliteral,eninteger,shliteral,shcompact
+-1–2 thousand shminusSign,stinteger,shliteral,eninteger,shliteral,shcompact
+~∞ shapproximatelySign,shinfinity
+1–∞ stinteger,shliteral,eninfinity
+{"style":"currency","currency":"USD","notation":"compact"}
+$1 – $2 stcurrency,stinteger,shliteral,encurrency,eninteger
+$2 – $1 stcurrency,stinteger,shliteral,encurrency,eninteger
+~$1 shapproximatelySign,shcurrency,shinteger
+$1 – -$1 stcurrency,stinteger,shliteral,enminusSign,encurrency,eninteger
+-$2–1 shminusSign,shcurrency,stinteger,shliteral,eninteger
+~-$1 shapproximatelySign,shminusSign,shcurrency,shinteger
+-$1 – $1 stminusSign,stcurrency,stinteger,shliteral,encurrency,eninteger
+-$0 – $0 stminusSign,stcurrency,stinteger,shliteral,encurrency,eninteger
+~$1 shapproximatelySign,shcurrency,shinteger
+$1.2–5.7K shcurrency,stinteger,stdecimal,stfraction,shliteral,eninteger,endecimal,enfraction,shcompact
+$1–2K shcurrency,stinteger,shliteral,eninteger,shcompact
+-$1–2K shminusSign,shcurrency,stinteger,shliteral,eninteger,shcompact
+~$∞ shapproximatelySign,shcurrency,shinfinity
+$1 – $∞ stcurrency,stinteger,shliteral,encurrency,eninfinity
+{"style":"percent","notation":"compact"}
+100–200% stinteger,shliteral,eninteger,shunit
+200–100% stinteger,shliteral,eninteger,shunit
+~100% shapproximatelySign,shinteger,shunit
+100–-100% stinteger,shliteral,enminusSign,eninteger,shunit
+-200 – -100% stminusSign,stinteger,shliteral,enminusSign,eninteger,shunit
+~-100% shapproximatelySign,shminusSign,shinteger,shunit
+-100 – 100% stminusSign,stinteger,shliteral,eninteger,shunit
+-0 – 0% stminusSign,stinteger,shliteral,eninteger,shunit
+~100% shapproximatelySign,shinteger,shunit
+123K – 568K% stinteger,stcompact,shliteral,eninteger,encompact,shunit
+100K – 200K% stinteger,stcompact,shliteral,eninteger,encompact,shunit
+-100–200K% shminusSign,stinteger,shliteral,eninteger,shcompact,shunit
+~∞% shapproximatelySign,shinfinity,shunit
+100–∞% stinteger,shliteral,eninfinity,shunit
+{"style":"unit","unit":"percent"}
+1% – 2% stinteger,stunit,shliteral,eninteger,enunit
+2% – 1% stinteger,stunit,shliteral,eninteger,enunit
+~1% shapproximatelySign,shinteger,shunit
+1% – -1% stinteger,stunit,shliteral,enminusSign,eninteger,enunit
+-2–1% shminusSign,stinteger,shliteral,eninteger,shunit
+~-1% shapproximatelySign,shminusSign,shinteger,shunit
+-1% – 1% stminusSign,stinteger,stunit,shliteral,eninteger,enunit
+-0% – 0% stminusSign,stinteger,stunit,shliteral,eninteger,enunit
+~1% shapproximatelySign,shinteger,shunit
+1,234% – 5,678% stinteger,stgroup,stinteger,stunit,shliteral,eninteger,engroup,eninteger,enunit
+1,000% – 2,000% stinteger,stgroup,stinteger,stunit,shliteral,eninteger,engroup,eninteger,enunit
+-1,000–2,000% shminusSign,stinteger,stgroup,stinteger,shliteral,eninteger,engroup,eninteger,shunit
+~∞% shapproximatelySign,shinfinity,shunit
+1% – ∞% stinteger,stunit,shliteral,eninfinity,enunit
 TypeError Invalid start : undefined
 TypeError Invalid end : undefined
 TypeError Invalid start : undefined
