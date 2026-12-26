@@ -21,6 +21,7 @@ mod for_in;
 mod functions;
 mod generated;
 mod global;
+mod index_writes;
 mod iteration;
 mod iterator;
 mod json;
@@ -39,6 +40,7 @@ mod reviewed;
 mod set;
 mod string;
 mod symbols;
+mod tagged;
 mod vm_messages;
 
 fn on_script_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {

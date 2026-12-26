@@ -125,7 +125,11 @@ fn a_bigint_reads_back_as_it_was_made() {
 /// This store keeps no bytes of a buffer yet. The program stops: it is not told of an error it could catch.
 #[test]
 fn a_buffer_stops_the_program() {
-    for source in ["new ArrayBuffer();", "try { new ArrayBuffer(8, {maxByteLength: 9}); } catch (e) {} print('went on');", "class B extends ArrayBuffer {} new B(1);"] {
+    for source in [
+        "new ArrayBuffer();",
+        "try { new ArrayBuffer(8, {maxByteLength: 9}); } catch (e) {} print('went on');",
+        "class B extends ArrayBuffer {} new B(1);",
+    ] {
         let mut vm = Vm::new(HeapStore::new(1 << 14, 0)).expect("an empty heap has room");
         assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
         vm.set_native_stack(1 << 20);
@@ -135,4 +139,20 @@ fn a_buffer_stops_the_program() {
         assert!(matches!(end, Err(Halt::Unsupported("an ArrayBuffer on a store without bytes"))), "{end:?}: {source}");
         assert!(vm.output().is_empty(), "{source}");
     }
+}
+
+/// A string is read where it is: two readings at once see one and the same memory.
+#[test]
+fn a_string_is_read_in_place() {
+    let store = HeapStore::new(1 << 14, 0);
+    let units: Vec<u16> = (0..1000).collect();
+    let string = store.new_string(&units).expect("an empty heap has room");
+    store.with_string(string, |first| {
+        store.with_string(string, |second| {
+            assert_eq!((first, second), (&units[..], &units[..]));
+            assert_eq!(first.as_ptr(), second.as_ptr());
+        });
+    });
+    let empty = store.new_string(&[]).expect("there is room");
+    assert_eq!(store.with_string(empty, <[u16]>::len), 0);
 }
