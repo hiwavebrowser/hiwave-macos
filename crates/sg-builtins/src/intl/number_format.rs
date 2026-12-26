@@ -604,6 +604,8 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
             say("style", "currency")?;
             say("currency", std::str::from_utf8(&code).expect("currency codes are ASCII"))?;
             say("currencyDisplay", CURRENCY_DISPLAYS[display])?;
+            // With signs disabled Chrome reports the standard pattern even if accounting was requested.
+            let accounting = accounting && SIGNS[settings.sign] != "never";
             say("currencySign", CURRENCY_SIGNS[usize::from(accounting)])?;
         }
         Style::Unit { unit, display } => {
