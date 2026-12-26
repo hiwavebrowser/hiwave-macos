@@ -1,10 +1,8 @@
 //! A string's text as the methods see it: its length, one unit, the whole of it lent while a closure runs, and a new
 //! string filled in place. No other file here knows how the store keeps a string.
 use crate::Out;
+pub(crate) use sg_vm::MAX_STRING_LENGTH as MAX_LENGTH;
 use sg_vm::{names, Halt, Local, Scope, Store};
-
-/// How many units the longest string has, as in V8 on a 64-bit machine.
-pub(crate) const MAX_LENGTH: usize = 536_870_888;
 
 /// Text the store lends: a byte for each unit where every unit is below 256, or the units.
 #[derive(Clone, Copy)]

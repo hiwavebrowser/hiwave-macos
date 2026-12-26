@@ -326,7 +326,7 @@ def lane(a) -> int:
         st["group"], st["target"] = dict(GROUP), env["CARGO_TARGET_DIR"]
     post(sha, "pending", "running: build and suites", a.post)
     md = metadata(wt, env)
-    pl = paths.plan(paths.changed(wt, base, sha), wt, metadata=md)
+    pl = paths.plan(paths.changed(wt, base, sha), wt, metadata=md, revs=paths.span(wt, base, sha))
     if GROUP.get("window"):   # asked for by whoever cut the group: the whole window set, whatever the paths say
         pl["smoke"] = [s for s in paths.SMOKE if s in pl["smoke"] or s in ("startup", "realwindow")]
     if GROUP.get("after"):   # a repair after a red: the suites it cannot change are taken over
@@ -1141,7 +1141,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "plan":
         md = json.loads(Path(a.metadata).read_text()) if a.metadata else None
-        print(json.dumps(paths.plan(paths.changed(Path(a.wt), a.base, a.head), Path(a.wt), metadata=md), indent=1))
+        print(json.dumps(paths.plan(paths.changed(Path(a.wt), a.base, a.head), Path(a.wt), metadata=md, revs=paths.span(Path(a.wt), a.base, a.head)), indent=1))
         return 0
     if a.cmd == "trim":   # never through guarded(): that removes every --remove-after path at the end
         return trim_waiting(a)

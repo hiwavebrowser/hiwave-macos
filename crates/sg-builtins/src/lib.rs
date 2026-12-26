@@ -12,10 +12,14 @@
 mod array;
 mod bigint;
 mod boolean;
+mod buffer;
+mod console;
 mod date;
+mod disposable;
 mod error;
 mod fdlibm;
 mod function;
+mod generator;
 mod iterator;
 mod glibc;
 mod global;
@@ -32,55 +36,14 @@ mod set;
 mod sort;
 mod string;
 mod symbol;
+mod typed;
+mod weak;
 
-use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
+pub use promise::{announce, end_of_turn, late_handlers, queue_call, queue_microtask};
+use sg_vm::{intrinsic, kept, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
 /// What a native function returns.
 type Out<'s> = Result<Local<'s>, Halt>;
-
-/// The realm's registers this library keeps objects in.
-mod kept {
-    use sg_vm::intrinsic::LIBRARY;
-    pub const OBJECT: usize = LIBRARY;
-    pub const FUNCTION: usize = LIBRARY + 1;
-    pub const ARRAY: usize = LIBRARY + 2;
-    /// `Error`, then the others in `ErrorKind::ALL`'s order.
-    pub const ERROR: usize = LIBRARY + 3;
-    /// `Object.prototype.toString` as the realm made it, whatever the property holds later.
-    pub const OBJECT_TO_STRING: usize = LIBRARY + 10;
-    /// The arrays `join` is at work on, outermost first.
-    pub const JOINING: usize = LIBRARY + 11;
-    /// `Symbol.for`'s registry: an object with a symbol by each key, and one with the key by each symbol.
-    pub const SYMBOL_BY_KEY: usize = LIBRARY + 12;
-    pub const KEY_BY_SYMBOL: usize = LIBRARY + 13;
-    /// Two registers for each part of the library that is not built yet, to use as its file sees fit: this one and
-    /// the next. The last of them is `LIBRARY + 35`, and the realm has registers up to `intrinsic::FLOOR`. A part that uses
-    /// its registers takes the `allow` off its line. `Reflect` needed none: `LIBRARY + 28` and the next are free.
-    #[allow(dead_code)]
-    pub const BIGINT: usize = LIBRARY + 14;
-    pub const DATE: usize = LIBRARY + 16;
-    #[allow(dead_code)]
-    pub const GLOBAL: usize = LIBRARY + 18;
-    #[allow(dead_code)]
-    pub const JSON: usize = LIBRARY + 20;
-    #[allow(dead_code)]
-    pub const MAP: usize = LIBRARY + 22;
-    #[allow(dead_code)]
-    pub const NUMBER: usize = LIBRARY + 24;
-    #[allow(dead_code)]
-    pub const PROMISE: usize = LIBRARY + 26;
-    #[allow(dead_code)]
-    pub const REGEXP: usize = LIBRARY + 30;
-    #[allow(dead_code)]
-    pub const SET: usize = LIBRARY + 32;
-    pub const STRING: usize = LIBRARY + 34;
-    /// `%IteratorPrototype%` and `%ArrayIteratorPrototype%`.
-    pub const ITERATOR_PROTO: usize = LIBRARY + 36;
-    pub const ARRAY_ITERATOR_PROTO: usize = LIBRARY + 37;
-    /// `Error.prototype.toString` as the realm made it, whatever the property holds later.
-    pub const ERROR_TO_STRING: usize = LIBRARY + 38;
-    pub const AGGREGATE_ERROR_PROTO: usize = LIBRARY + 39;
-}
 
 /// Every global of the language, in the order V8's global object has them. Each starts as a name that is not built
 /// yet: reading one stops the program as unsupported, since a program that asks whether `Map` exists must not be
@@ -119,8 +82,14 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     math::install(&cx)?;
     // The rest have no order among themselves.
     bigint::install(&cx)?;
+    buffer::install(&cx)?;
+    typed::install(&cx)?;
     date::install(&cx)?;
+    disposable::install(&cx)?;
+    generator::install(&cx)?;
     global::install(&cx)?;
+    // Keeps functions of `Function.prototype` and of the global object.
+    console::install(&cx)?;
     json::install(&cx)?;
     map::install(&cx)?;
     number::install(&cx)?;
@@ -129,6 +98,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     regexp::install(&cx)?;
     set::install(&cx)?;
     string::install(&cx)?;
+    weak::install(&cx)?;
     // The realm made `print` before any of these; a shell adds it after them.
     cx.move_last(global, names::PRINT)
 }
@@ -145,15 +115,6 @@ fn absent<S: Store>(cx: &Scope<'_, S>, object: Local, names: &[&str]) -> Result<
         each.set_slot(setter, 0, object);
         each.set_slot(setter, 1, each.string(name)?);
         each.define_accessor(object, each.key(name)?, getter, setter, Attrs::CONFIGURABLE)?;
-    }
-    Ok(())
-}
-
-/// As [`absent`], for the standard properties a well-known symbol names. Assigning to one stops the program too.
-fn absent_symbols<S: Store>(cx: &Scope<'_, S>, object: Local, keys: &[Key]) -> Result<(), Halt> {
-    let getter = cx.at(intrinsic::NOT_BUILT);
-    for key in keys {
-        cx.define_accessor(object, *key, getter, getter, Attrs::CONFIGURABLE)?;
     }
     Ok(())
 }
@@ -175,9 +136,12 @@ fn absent_write<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let done = if !cx.is_object(receiver) {
         false
     } else if cx.same(receiver, holder) {
-        let ours = matches!(cx.own(holder, key)?, Some((attrs, ..)) if attrs.configurable());
+        let own = cx.own(holder, key)?.map(|(attrs, ..)| attrs);
+        let ours = own.is_some_and(Attrs::configurable);
+        let enumerable = own.is_some_and(Attrs::enumerable);
         if ours {
-            cx.define(holder, key, args.get(0), Attrs::HIDDEN)?;
+            let attrs = if enumerable { Attrs::DATA } else { Attrs::HIDDEN };
+            cx.define(holder, key, args.get(0), attrs)?;
         }
         ours
     } else {
@@ -243,6 +207,10 @@ fn link<S: Store>(cx: &Scope<'_, S>, proto: Local, constructor: Local) -> Result
 
 /// `LengthOfArrayLike`.
 fn length_of<S: Store>(cx: &Scope<'_, S>, object: Local) -> Result<u64, Halt> {
+    if cx.store().class(cx.peek(object)) == sg_vm::Class::Array {
+        // Its own property, always a number, and nothing can take its place.
+        return Ok(cx.store().length(cx.peek(object)).into());
+    }
     let scope = cx.child();
     let length = scope.get(object, names::LENGTH)?;
     scope.to_length(length)

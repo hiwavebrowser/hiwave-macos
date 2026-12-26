@@ -8,7 +8,7 @@ pub(crate) mod search;
 pub(crate) mod text;
 
 use crate::iterator::{result, wrong_receiver};
-use crate::message::{tell, wrong_value, Part};
+use crate::message::{tell, wrong_method, wrong_value, Part};
 use crate::{built, constructor, create_from, element, kept, length_of, link, members, Out};
 use sg_vm::{intrinsic, names, number_to_string, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
 use text::{each, fill, length, lend, too_long, unit, work, Filler, Lent, Unit, MAX_LENGTH};
@@ -613,7 +613,7 @@ fn ends_with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 /// `object[key]`, a method that takes over from `String`'s own; `None` where it is `undefined` or `null`. `quoting` is
 /// which of V8's two texts the error for any other value has.
-fn method_of<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key, symbol: &str, quoting: bool) -> Result<Option<Local<'s>>, Halt> {
+fn method_of<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key, quoting: bool) -> Result<Option<Local<'s>>, Halt> {
     let method = cx.get(object, key)?;
     if cx.is_nullish(method) {
         return Ok(None);
@@ -621,12 +621,7 @@ fn method_of<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key, symbol
     if cx.is_callable(method) {
         return Ok(Some(method));
     }
-    Err(if quoting {
-        let property = format!("' returned for property 'Symbol(Symbol.{symbol})' of object '");
-        tell(cx, ErrorKind::Type, &[Part::Text("'"), Part::Value(method), Part::Text(&property), Part::Value(object), Part::Text("' is not a function")])
-    } else {
-        wrong_value(cx, method, " is not a function")
-    })
+    Err(if quoting { wrong_method(cx, method, key, object) } else { wrong_value(cx, method, " is not a function") })
 }
 
 /// `replaceAll` and `matchAll` want a regular expression that is global.
@@ -657,7 +652,7 @@ fn by_pattern<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, name: &str, k
         if name == "matchAll" {
             global_only(cx, pattern, name)?;
         }
-        if let Some(method) = method_of(cx, pattern, key, name, name != "matchAll")? {
+        if let Some(method) = method_of(cx, pattern, key, name != "matchAll")? {
             return cx.call(method, pattern, &[this]);
         }
     }
@@ -682,7 +677,7 @@ fn search_<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 fn split<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let (this, separator, limit) = (coercible(cx, &args, "split")?, args.get(0), args.get(1));
     if cx.is_object(separator) {
-        if let Some(method) = method_of(cx, separator, Key::SPLIT, "split", false)? {
+        if let Some(method) = method_of(cx, separator, Key::SPLIT, false)? {
             return cx.call(method, separator, &[this, limit]);
         }
     }
@@ -736,7 +731,7 @@ fn replaced<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, name: &str, all
         if all {
             global_only(cx, pattern, name)?;
         }
-        if let Some(method) = method_of(cx, pattern, Key::REPLACE, "replace", all)? {
+        if let Some(method) = method_of(cx, pattern, Key::REPLACE, all)? {
             return cx.call(method, pattern, &[this, by]);
         }
     }
@@ -911,14 +906,81 @@ fn digits_in_order(a: Lent, b: Lent) -> Option<std::cmp::Ordering> {
     Some(order)
 }
 
+/// The ASCII characters that count, in the order of Chrome's English collation. A letter stands for both its cases.
+const ENGLISH: &[u8] = b"\t\n\x0B\x0C\r _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz";
+
+/// Each ASCII character's place in [`ENGLISH`], from 1. The other control characters count for nothing and have none.
+const PLACES: [u8; 128] = {
+    let mut places = [0; 128];
+    let mut i = 0;
+    while i < ENGLISH.len() {
+        places[ENGLISH[i] as usize] = i as u8 + 1;
+        places[ENGLISH[i].to_ascii_uppercase() as usize] = i as u8 + 1;
+        i += 1;
+    }
+    places
+};
+
+/// The order of two texts in English when both are made of [`ENGLISH`]: the first place that differs decides, then the
+/// length, then the first letter that differs in its case, where the small one comes first.
+fn english_order(a: Lent, b: Lent) -> Option<std::cmp::Ordering> {
+    let place = |unit: u16| PLACES.get(usize::from(unit)).copied().unwrap_or(0);
+    if !a.all(|unit| place(unit) != 0) || !b.all(|unit| place(unit) != 0) {
+        return None;
+    }
+    let mut case = std::cmp::Ordering::Equal;
+    for i in 0..a.len().min(b.len()) {
+        let (a, b) = (a.at(i), b.at(i));
+        if a != b {
+            let order = place(a).cmp(&place(b));
+            if order.is_ne() {
+                return Some(order);
+            }
+            case = case.then(b.cmp(&a));
+        }
+    }
+    Some(a.len().cmp(&b.len()).then(case))
+}
+
+/// The locales whose order was compared with Chrome's.
+const ENGLISH_LOCALES: [&str; 2] = ["en", "en-US"];
+
+/// The longest text the order of a whole language is asked for: nothing can interrupt that.
+const LONGEST: usize = 1 << 20;
+
+/// The order of two texts in English where [`english_order`] has none, if the realm was given one that knows it.
+fn in_full<S: Store>(cx: &Scope<'_, S>, a: Lent, b: Lent) -> Option<std::cmp::Ordering> {
+    let units = |text: Lent| each!(text, units => units.iter().map(|u| u.unit()).collect::<Vec<u16>>());
+    if a.len().max(b.len()) > LONGEST {
+        return None;
+    }
+    cx.collate(ENGLISH_LOCALES[0], &units(a), &units(b))
+}
+
 fn locale_compare<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let text = this_string(cx, &args, "localeCompare")?;
     let other = cx.to_string(args.get(0))?;
-    if !cx.is_undefined(args.get(1)) || !cx.is_undefined(args.get(2)) {
+    let named = args.get(1);
+    let english = if cx.is_undefined(named) {
+        cx.locale().is_some_and(|locale| ENGLISH_LOCALES.contains(&locale))
+    } else {
+        cx.kind(named) == Kind::String && lend(cx, named, |l| ENGLISH_LOCALES.iter().any(|name| l.same(Lent::One(name.as_bytes()))))
+    };
+    if !cx.is_undefined(args.get(2)) || !(english || cx.is_undefined(named)) {
         return Err(Halt::Unsupported("String.prototype.localeCompare with a locale"));
     }
-    cx.charge(work(length(cx, text)))?;
-    let order = lend(cx, text, |a| lend(cx, other, |b| if a.same(b) { Some(std::cmp::Ordering::Equal) } else { digits_in_order(a, b) }));
+    cx.charge(work(length(cx, text)).saturating_add(work(length(cx, other))))?;
+    let order = lend(cx, text, |a| {
+        lend(cx, other, |b| {
+            if a.same(b) {
+                Some(std::cmp::Ordering::Equal)
+            } else if english {
+                english_order(a, b).or_else(|| in_full(cx, a, b))
+            } else {
+                digits_in_order(a, b)
+            }
+        })
+    });
     order.map(|order| cx.int(order as i32)).ok_or(Halt::Unsupported("the order of two texts in a locale"))
 }
 

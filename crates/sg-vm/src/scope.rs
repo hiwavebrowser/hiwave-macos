@@ -4,9 +4,11 @@
 //! gives them out and takes them all back when it ends. Nothing here hands out a heap value that outlives the next
 //! allocation: [`Scope::peek`] is for tests of kind and for numbers.
 use crate::host::{Side, Zone};
-use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, RESERVE};
+use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, FUEL, RESERVE};
 use crate::runtime::Descriptor;
-use crate::store::{Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
+use crate::store::{Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
+use crate::typed::{slots, View};
+use sg_bigint::{BigInt, Error, Meter, Ref};
 use std::cell::Cell;
 use std::marker::PhantomData;
 
@@ -161,11 +163,12 @@ impl<'v, S: Store> Scope<'v, S> {
         Local::new(Repr::Slot(intrinsic as u32))
     }
 
-    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..FLOOR`, and the two
+    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..TEMPLATES`, and the two
     /// functions behind an error's `stack`), for the life of the realm: where the library holds an object it must
     /// find again without a property lookup.
     pub fn keep(&self, intrinsic: usize, value: Local) {
-        let the_library_s = (intrinsic::ARRAY_VALUES..intrinsic::FLOOR).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
+        let the_library_s =
+            (intrinsic::ARRAY_VALUES..intrinsic::TEMPLATES).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
         assert!(the_library_s, "not one of the library's registers");
         self.store().registers()[intrinsic].set(self.peek(value));
     }
@@ -275,6 +278,31 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().class(self.peek(object))
     }
 
+    // ---- bigints ----
+
+    /// A result of `sg_bigint` as a value, or as the error it is in Chrome. `Error::NotAnInteger` is the caller's to
+    /// word.
+    pub fn bigint(&self, result: Result<BigInt, Error>) -> R<Local<'_>> {
+        let v = self.vm.new_bigint(result)?;
+        self.root(v)
+    }
+
+    /// Runs `f` on a BigInt with the meter its work is charged to. `f` must allocate nothing in the store. Panics if it is
+    /// not a BigInt.
+    pub fn with_bigint<T>(&self, bigint: Local, f: impl FnOnce(Ref, &mut Meter) -> T) -> T {
+        self.vm.with_bigint(self.peek(bigint), f)
+    }
+
+    /// What to return for an error of `sg_bigint`, as in [`Scope::bigint`].
+    pub fn bigint_error(&self, error: Error) -> Halt {
+        self.vm.bigint_error(error)
+    }
+
+    /// `StringToBigInt`: `None` for a text that is no BigInt.
+    pub fn parse_bigint(&self, string: Local) -> R<Option<BigInt>> {
+        self.vm.parse_bigint(self.peek(string))
+    }
+
     // ---- keys ----
 
     /// The key for a name, interning it.
@@ -319,6 +347,9 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// A new object. `proto` is an object or `null`.
     pub fn object_with(&self, proto: Local, class: Class, slots: u8) -> R<Local<'_>> {
+        if !S::TABLES && matches!(class, Class::Map | Class::Set) {
+            return Err(Halt::Unsupported("a map or set on a store without tables"));
+        }
         let v = self.store().new_object(self.cell(proto)?, class, slots).map_err(OutOfMemory::halt)?;
         self.root(v)
     }
@@ -383,9 +414,14 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().extensible(self.peek(object))
     }
 
-    /// `[[PreventExtensions]]` of an ordinary object, which never refuses.
-    pub fn prevent_extensions(&self, object: Local) {
-        self.store().prevent_extensions(self.peek(object));
+    /// `[[PreventExtensions]]`. `false`, and nothing changes, for a typed array whose length can change with its buffer.
+    pub fn prevent_extensions(&self, object: Local) -> bool {
+        let (store, o) = (self.store(), self.peek(object));
+        if store.class(o).element_size().is_some() && store.bytes_info(store.slot(o, slots::BYTES)).maximum.is_some() {
+            return false;
+        }
+        store.prevent_extensions(o);
+        true
     }
 
     /// `IsArray`.
@@ -402,6 +438,16 @@ impl<'v, S: Store> Scope<'v, S> {
     pub fn get(&self, object: Local, key: Key) -> R<Local<'_>> {
         let v = self.vm.get(self.cell(object)?, key)?;
         self.root(v)
+    }
+
+    /// The value of an object's own element `index` with no property lookup, where the store lends it
+    /// ([`Store::with_elements`]). `None` says nothing about the element: it is then asked for the general way.
+    pub fn element(&self, object: Local, index: u32) -> R<Option<Local<'_>>> {
+        let value = self.store().with_elements(self.peek(object), |row| row.get(index as usize).copied()).flatten();
+        match value.filter(|v| v.kind() != Kind::Hole) {
+            Some(value) => self.root(value).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// `[[Get]]` of an object, with `receiver` as the `this` of a getter.
@@ -422,6 +468,13 @@ impl<'v, S: Store> Scope<'v, S> {
     /// `[[Set]]` of an object, for `receiver`: `false` when the assignment cannot be made.
     pub fn set_as(&self, object: Local, key: Key, value: Local, receiver: Local) -> R<bool> {
         self.vm.set(self.cell(object)?, key, self.cell(value)?, self.cell(receiver)?)
+    }
+
+    /// `object[index] = value` where that is no more than the store of one plain element: `true` when it is done, and
+    /// otherwise nothing has changed and [`Scope::set_as`] says what the assignment does. That one asks this first, so
+    /// only a caller that wants to know which of the two it was has a use for it.
+    pub fn put_element(&self, object: Local, index: u32, value: Local) -> R<bool> {
+        self.vm.put_element(self.cell(object)?, index, self.cell(value)?)
     }
 
     /// Makes `key` an own data property with these attributes, replacing what was there. For objects the library
@@ -461,14 +514,19 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.define_own(self.cell(object)?, key, &desc)
     }
 
-    /// `SameValue`.
-    pub fn same_value(&self, a: Local, b: Local) -> bool {
+    /// `SameValue`. It can stop, because two BigInts may be long.
+    pub fn same_value(&self, a: Local, b: Local) -> R<bool> {
         self.vm.same_value(self.peek(a), self.peek(b))
     }
 
-    /// `IsStrictlyEqual`.
-    pub fn strict_equal(&self, a: Local, b: Local) -> bool {
-        self.vm.strict_equal(self.peek(a), self.peek(b)).unwrap_or(false)
+    /// `IsStrictlyEqual`. It can stop, as [`Scope::same_value`] can.
+    pub fn strict_equal(&self, a: Local, b: Local) -> R<bool> {
+        self.vm.strict_equal(self.peek(a), self.peek(b))
+    }
+
+    /// [`Scope::strict_equal`], for a value of a row the store lends ([`Store::with_elements`]). It can stop too.
+    pub fn strict_equal_to(&self, a: Local, b: S::V) -> R<bool> {
+        self.vm.strict_equal(self.peek(a), b)
     }
 
     /// `CreateDataProperty`: `false` when the object refuses.
@@ -500,6 +558,106 @@ impl<'v, S: Store> Scope<'v, S> {
     /// `[[OwnPropertyKeys]]`.
     pub fn own_keys(&self, object: Local) -> R<Vec<Key>> {
         self.vm.own_keys(self.cell(object)?)
+    }
+
+    // ---- the table of a map or set: see `Store` ----
+
+    /// How many entries it has.
+    pub fn table_len(&self, table: Local) -> u32 {
+        self.store().table_len(self.peek(table))
+    }
+
+    /// Every key on its way to a table comes through here, to be charged for: a BigInt is a key by its value, which may
+    /// be long.
+    fn table_key<'k>(&self, key: Local<'k>) -> R<Local<'k>> {
+        match self.kind(key) {
+            Kind::BigInt => {
+                self.charge(self.with_bigint(key, |x, _| x.units()))?;
+                Ok(key)
+            }
+            _ => Ok(key),
+        }
+    }
+
+    /// The value stored with a key.
+    pub fn table_get(&self, table: Local, key: Local) -> R<Option<Local<'_>>> {
+        let key = self.peek(self.table_key(key)?);
+        self.store().table_get(self.peek(table), key).map(|value| self.root(value)).transpose()
+    }
+
+    pub fn table_has(&self, table: Local, key: Local) -> R<bool> {
+        let key = self.peek(self.table_key(key)?);
+        Ok(self.store().table_get(self.peek(table), key).is_some())
+    }
+
+    /// Stores `value` with `key`, in the entry that has the key or a new last one.
+    pub fn table_put(&self, table: Local, key: Local, value: Local) -> R<Put> {
+        self.store().table_put(self.cell(table)?, self.cell(self.table_key(key)?)?, self.cell(value)?).map_err(OutOfMemory::halt)
+    }
+
+    /// Deletes the entry with this key: whether there was one.
+    pub fn table_remove(&self, table: Local, key: Local) -> R<bool> {
+        Ok(self.store().table_remove(self.cell(table)?, self.cell(self.table_key(key)?)?))
+    }
+
+    pub fn table_clear(&self, table: Local) {
+        self.store().table_clear(self.peek(table));
+    }
+
+    /// The next entry from the cursor on, as its key and value, and the cursor for the one after it.
+    pub fn table_next(&self, table: Local, from: Cursor) -> R<Option<(Local<'_>, Local<'_>, Cursor)>> {
+        let Some((key, value, after)) = self.store().table_next(self.peek(table), from) else { return Ok(None) };
+        // Both are read before either is rooted, and rooting does not allocate.
+        Ok(Some((self.root(key)?, self.root(value)?, after)))
+    }
+
+    // ---- bytes: see `Store`. What makes or moves them can take a whole collection, also when it is refused, so each
+    // time the interrupt word is looked at ----
+
+    /// `None` when there is no memory for them.
+    pub fn new_bytes(&self, length: u64, maximum: Option<u64>) -> R<Option<Local<'_>>> {
+        self.charge(FUEL)?;
+        self.store().new_bytes(length, maximum).ok().map(|bytes| self.root(bytes)).transpose()
+    }
+
+    pub fn bytes_info(&self, bytes: Local) -> BytesInfo {
+        self.store().bytes_info(self.peek(bytes))
+    }
+
+    /// Whether they have this length now: not when there is no memory, nor when they cannot be that long.
+    pub fn set_bytes_length(&self, bytes: Local, length: u64) -> R<bool> {
+        self.charge(FUEL)?;
+        Ok(self.store().set_bytes_length(self.cell(bytes)?, length).unwrap_or(false))
+    }
+
+    /// Moves them to new ones. `None`, and nothing changed, when there is no memory, or they are detached.
+    pub fn transfer_bytes(&self, bytes: Local, length: u64, maximum: Option<u64>) -> R<Option<Local<'_>>> {
+        self.charge(FUEL)?;
+        let new = self.store().transfer_bytes(self.cell(bytes)?, length, maximum);
+        new.ok().flatten().map(|bytes| self.root(bytes)).transpose()
+    }
+
+    pub fn copy_bytes(&self, from: (Local, u64), to: (Local, u64), count: u64) -> bool {
+        self.store().copy_bytes((self.peek(from.0), from.1), (self.peek(to.0), to.1), count)
+    }
+
+    // ---- typed arrays: see `typed` ----
+
+    /// Where the elements of a typed array are now. `None` if its buffer is detached, or too short now for the array.
+    pub fn view(&self, array: Local) -> Option<View> {
+        let array = self.peek(array);
+        self.vm.typed_view(array, self.store().class(array).element_size()?)
+    }
+
+    /// Stores `d` as element `i` of a typed array, if there is one: nothing of the program runs.
+    pub fn put_number(&self, array: Local, i: u32, d: f64) {
+        let array = self.peek(array);
+        self.vm.save_element(array, self.store().class(array), i, d);
+    }
+
+    /// Whether `object` is a typed array and `key` stands for one of its elements, there or not.
+    pub fn is_element_key(&self, object: Local, key: Key) -> bool {
+        self.is_object(object) && self.vm.is_element_key(self.class(object), key)
     }
 
     // ---- functions ----
@@ -675,9 +833,24 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.around.now()
     }
 
+    /// The host's locale, if it has one.
+    pub fn locale(&self) -> Option<&str> {
+        self.vm.around.host.as_ref()?.locale()
+    }
+
+    /// The order of two texts in `locale`, where something was given that knows it ([`crate::Vm::set_collate`]).
+    pub fn collate(&self, locale: &str, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
+        self.vm.around.collate.get()?(locale, a, b)
+    }
+
     /// Hands `read` the local time zone at `at`, a time on `side`'s clock.
     pub fn zone<T>(&self, at: i64, side: Side, read: impl FnOnce(&Zone) -> T) -> R<T> {
         self.vm.around.zone(at, side, read)
+    }
+
+    /// Tells the host of a message of `console`.
+    pub fn console(&self, method: &str, text: &[u16]) {
+        self.vm.around.console(method, text);
     }
 
     // ---- conversions ----
@@ -692,6 +865,12 @@ impl<'v, S: Store> Scope<'v, S> {
             Some(d) => Ok(d),
             None => self.vm.to_number(self.cell(value)?),
         }
+    }
+
+    /// `ToNumeric`: a number, or a BigInt as it is.
+    pub fn to_numeric(&self, value: Local) -> R<Local<'_>> {
+        let v = self.vm.numeric(self.peek(value))?;
+        self.root(v)
     }
 
     /// `ToIntegerOrInfinity`.

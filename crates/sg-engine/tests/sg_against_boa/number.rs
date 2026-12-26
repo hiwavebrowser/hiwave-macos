@@ -9,13 +9,12 @@ pub(crate) fn with_help(programs: &[&str]) -> Vec<String> {
     programs.iter().map(|p| format!("{HELP}\n{p}")).collect()
 }
 
-/// These stop: there is no `Intl` for the first four and no BigInt for the last.
+/// These stop: there is no `Intl`.
 const MUST_STOP: &[&str] = &[
     "print((1234.5).toLocaleString());",
     "print(typeof Number.prototype.toLocaleString);",
     "print(Object.getOwnPropertyDescriptor(Number.prototype, 'toLocaleString').writable);",
     "print(new Number(1).toLocaleString('en-US'));",
-    "print(Number(BigInt(5)));",
 ];
 
 #[test]

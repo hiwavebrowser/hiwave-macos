@@ -59,8 +59,10 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
 /// `Object(value)`, with or without `new`.
 fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     // Constructed for a class that extends `Object`: the class's own kind of object, whatever the argument.
-    if args.new_target().is_some_and(|target| !cx.same_value(target, args.callee())) {
-        return create_from(cx, &args, intrinsic::OBJECT_PROTO, Class::Ordinary, 0);
+    if let Some(target) = args.new_target() {
+        if !cx.same_value(target, args.callee())? {
+            return create_from(cx, &args, intrinsic::OBJECT_PROTO, Class::Ordinary, 0);
+        }
     }
     let value = args.get(0);
     if cx.is_nullish(value) {
@@ -176,6 +178,8 @@ fn define_or_throw<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, propert
     }
     Err(if cx.has_own(object, key)? {
         about_key(cx, "Cannot redefine property: ", key, "")
+    } else if cx.is_element_key(object, key) {
+        cx.type_error("Invalid typed array index")
     } else {
         about_key(cx, "Cannot define property ", key, ", object is not extensible")
     })
@@ -434,8 +438,14 @@ fn values<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 /// `SetIntegrityLevel`.
 fn set_integrity<S: Store>(cx: &Scope<'_, S>, object: Local, frozen: bool) -> Result<(), Halt> {
-    cx.prevent_extensions(object);
+    if !cx.prevent_extensions(object) {
+        return Err(cx.type_error(if frozen { "Cannot freeze" } else { "Cannot seal" }));
+    }
     for key in cx.own_keys(object)? {
+        // Elements can be neither. V8 does the rest first, and then says so.
+        if cx.is_element_key(object, key) {
+            continue;
+        }
         let each = cx.child();
         each.charge(1)?;
         let mut d = Property { configurable: Some(false), ..Property::default() };
@@ -447,6 +457,10 @@ fn set_integrity<S: Store>(cx: &Scope<'_, S>, object: Local, frozen: bool) -> Re
         }
         define_or_throw(&each, object, key, &d)?;
     }
+    if cx.class(object).element_size().is_some() && cx.view(object).is_some_and(|view| view.length > 0) {
+        let what = if frozen { "freeze" } else { "seal" };
+        return Err(cx.type_error(&format!("Cannot {what} array buffer views with elements")));
+    }
     Ok(())
 }
 
@@ -455,7 +469,15 @@ fn test_integrity<S: Store>(cx: &Scope<'_, S>, object: Local, frozen: bool) -> R
     if cx.is_extensible(object) {
         return Ok(false);
     }
+    // V8 goes by the length a typed array was made with, also when its buffer is detached, and asks only whether it is
+    // frozen: one that is not extensible counts as sealed, though its elements are configurable.
+    if frozen && cx.class(object).element_size().is_some() && cx.to_number(cx.slot(object, sg_vm::typed::slots::LENGTH)?)? > 0.0 {
+        return Ok(false);
+    }
     for key in cx.own_keys(object)? {
+        if cx.is_element_key(object, key) {
+            continue;
+        }
         let each = cx.child();
         each.charge(1)?;
         let Some((attrs, ..)) = each.own(object, key)? else { continue };
@@ -490,8 +512,8 @@ fn seal<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn prevent_extensions<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = args.get(0);
-    if cx.is_object(object) {
-        cx.prevent_extensions(object);
+    if cx.is_object(object) && !cx.prevent_extensions(object) {
+        return Err(cx.type_error("Cannot prevent extensions"));
     }
     Ok(object)
 }
@@ -596,7 +618,7 @@ fn has_own<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 fn is<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    Ok(cx.boolean(cx.same_value(args.get(0), args.get(1))))
+    Ok(cx.boolean(cx.same_value(args.get(0), args.get(1))?))
 }
 
 fn has_own_property<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {

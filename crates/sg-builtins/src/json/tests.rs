@@ -196,6 +196,56 @@ fn both_ways_read_and_write_the_same() {
     }
 }
 
+/// On both sides of the depth up to which a container has a register, with something after each inner container.
+#[test]
+fn both_ways_read_and_write_the_same_at_every_depth() {
+    for stress in [0, 1] {
+        let (vm, _word) = realm(stress);
+        let cx = vm.scope();
+        for depth in [1, NEAR - 1, NEAR, NEAR + 1, NEAR + 2, 2 * NEAR + 5] {
+            let mut text = String::from("1");
+            for i in 0..depth {
+                text = if i % 3 == 0 { format!("{{\"a\":{text},\"b\":{i}}}") } else { format!("[{i},{text},[{i}]]") };
+            }
+            // Twice, so that the registers are used again.
+            let text: Vec<u16> = format!("[{text},{text}]").encode_utf16().collect();
+            assert_eq!(parsed::<true, _>(&cx, &text), parsed::<false, _>(&cx, &text), "{depth}");
+            let each = cx.child();
+            let value = read::<true, _>(&each, &text, None).unwrap();
+            // `describe` shows a string like this.
+            let same = format!("{text:?}");
+            assert!(written::<true, _>(&each, value) == same && written::<false, _>(&each, value) == same, "{depth}");
+        }
+    }
+}
+
+/// Where recursion has nearly filled the register stack: native code can count on 64 registers and no more. The
+/// containers that find none free are kept on the heap, whether that is all of them or those from some depth on.
+#[test]
+fn both_ways_read_and_write_the_same_in_a_full_register_stack() {
+    for stress in [0, 1] {
+        for free in [64, 100, 200, 300, 340, 400, 500] {
+            let (vm, _word) = realm(stress);
+            let cx = vm.scope();
+            let text: Vec<u16> = format!("{}1{}", "[0,{\"a\":".repeat(100), ",\"b\":2},[3]]".repeat(100)).encode_utf16().collect();
+            while cx.store().registers().len() - cx.store().top() > free {
+                register(&cx).unwrap();
+            }
+            // By the text alone: `describe` takes registers of its own for every level.
+            let same = format!("{text:?}");
+            assert!(there_and_back::<true, _>(&cx, &text).iter().all(|back| *back == same), "{free} free");
+            assert!(there_and_back::<false, _>(&cx, &text).iter().all(|back| *back == same), "{free} free");
+        }
+    }
+}
+
+/// `text` read, then written in both ways.
+fn there_and_back<const FAST: bool, S: Store>(cx: &Scope<'_, S>, text: &[u16]) -> [String; 2] {
+    let each = cx.child();
+    let value = read::<FAST, S>(&each, text, None).unwrap();
+    [written::<true, S>(&each, value), written::<false, S>(&each, value)]
+}
+
 fn seven<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
     Ok(cx.int(7))
 }

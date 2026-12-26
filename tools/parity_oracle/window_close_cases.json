@@ -1,0 +1,109 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "typed, 1 entry",
+   "history_length": 1,
+   "closed_in_turn": true,
+   "gone": true,
+   "console": []
+  },
+  {
+   "name": "typed, 2 entries",
+   "history_length": 2,
+   "closed_in_turn": false,
+   "gone": false,
+   "console": [
+    "Scripts may close only the windows that were opened by them."
+   ]
+  },
+  {
+   "name": "window.open, 1 entry",
+   "history_length": 1,
+   "closed_in_turn": true,
+   "gone": true,
+   "console": []
+  },
+  {
+   "name": "window.open, 2 entries",
+   "history_length": 2,
+   "closed_in_turn": true,
+   "gone": true,
+   "console": []
+  },
+  {
+   "name": "window.open noopener, 1 entry",
+   "history_length": 1,
+   "closed_in_turn": true,
+   "gone": true,
+   "console": []
+  },
+  {
+   "name": "window.open noopener, 2 entries",
+   "history_length": 2,
+   "closed_in_turn": true,
+   "gone": true,
+   "console": []
+  },
+  {
+   "name": "link target=_blank, 1 entry",
+   "history_length": 1,
+   "closed_in_turn": true,
+   "gone": true,
+   "console": []
+  },
+  {
+   "name": "link target=_blank, 2 entries",
+   "history_length": 2,
+   "closed_in_turn": true,
+   "gone": true,
+   "console": []
+  },
+  {
+   "name": "link target=_blank rel=opener, 1 entry",
+   "history_length": 1,
+   "closed_in_turn": true,
+   "gone": true,
+   "console": []
+  },
+  {
+   "name": "link target=_blank rel=opener, 2 entries",
+   "history_length": 2,
+   "closed_in_turn": true,
+   "gone": true,
+   "console": []
+  },
+  {
+   "name": "middle click, 1 entry",
+   "history_length": 1,
+   "closed_in_turn": true,
+   "gone": true,
+   "console": []
+  },
+  {
+   "name": "middle click, 2 entries",
+   "history_length": 2,
+   "closed_in_turn": false,
+   "gone": false,
+   "console": [
+    "Scripts may close only the windows that were opened by them."
+   ]
+  },
+  {
+   "name": "restored from the session, /p/two-b",
+   "history_length": 2,
+   "closed_in_turn": false,
+   "gone": false,
+   "console": [
+    "Scripts may close only the windows that were opened by them."
+   ]
+  },
+  {
+   "name": "restored from the session, /p/one",
+   "history_length": 1,
+   "closed_in_turn": true,
+   "gone": true,
+   "console": []
+  }
+ ]
+}

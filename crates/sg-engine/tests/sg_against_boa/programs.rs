@@ -106,3 +106,28 @@ const NUMBER_TEXT: &[&str] = &[
 fn numbers_are_written_as_chrome_writes_them() {
     as_chrome("NUMBER_TEXT", NUMBER_TEXT.iter().map(|p| (*p).to_owned()).collect());
 }
+
+/// The longest string there can be. One program, run without a collection at every allocation: it has to hold a
+/// string of half that length to ask.
+const STRING_LIMIT: &[&str] = &[
+    "var s = 'a'; for (var i = 0; i < 28; i++) s += s; print(s.length); try { var t = s + s; print(t.length); } catch (e) { print(e instanceof RangeError, e.message); } try { print([s, s].join('').length); } catch (e) { print(e instanceof RangeError, e.message); }",
+];
+
+/// Ignored in the ordinary run: the process peaks above 3 GB (3.24 GB measured on macOS, 2.6 GB on Linux). The full run on aftermath asks for it by name
+/// (`cargo test -p sg-engine --test sg_against_boa -- --ignored a_string_longer`); the check itself has a test in
+/// `sg-vm` (`a_string_fits_up_to_the_longest_and_no_further`).
+#[test]
+#[ignore = "holds a string of 2^28 units"]
+fn a_string_longer_than_chromes_longest_is_a_range_error() {
+    as_chrome_unmoved("STRING_LIMIT", STRING_LIMIT.iter().map(|p| (*p).to_owned()).collect());
+}
+
+/// `~` turns its operand into a number once.
+const BIT_NOT: &[&str] = &[
+    "var n = 0; var o = { valueOf() { n++; return 5; } }; print(~o, n); var m = 0; var p = { [Symbol.toPrimitive]() { m++; return '7'; } }; print(~p, m, ~'3', ~null, ~undefined, ~2.9, ~-0, ~4294967296.5, ~true); try { ~Symbol(); } catch (e) { print(e.name); }",
+];
+
+#[test]
+fn bitwise_not_converts_its_operand_once() {
+    as_chrome("BIT_NOT", BIT_NOT.iter().map(|p| (*p).to_owned()).collect());
+}

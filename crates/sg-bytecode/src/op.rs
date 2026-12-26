@@ -47,6 +47,8 @@ mod kind {
     pub type Name = u16;
     /// An index in the function's nested functions.
     pub type Fun = u16;
+    /// An index in the function's tagged templates.
+    pub type Tpl = u16;
     /// A slot in an environment, or a count of them.
     pub type Slot = u16;
     /// A register past the 256 an instruction can name.
@@ -73,6 +75,7 @@ pub enum Operand {
     K(u16),
     Name(u16),
     Fun(u16),
+    Tpl(u16),
     Slot(u16),
     Far(u16),
     Fb(u16),
@@ -243,6 +246,14 @@ ops! {
     /// `quiet` 0 the loop is leaving in good order: what the call throws is thrown, and so is a `TypeError` if it
     /// does not give an object. With `quiet` 1 the loop is already throwing: whatever the call does is dropped.
     IteratorClose { i: R, quiet: Int8 }
+    /// One element of an array pattern. `done` says the iterator is finished, or threw: then `d` is `undefined`
+    /// and nothing is asked. Otherwise `done` is true while `next` runs, and false again when it gave a value.
+    IteratorNext { d: W, i: R, n: R, done: R }
+    /// The rest element of an array pattern: an array of every value still to come.
+    IteratorRest { d: W, i: R, n: R, done: R }
+    /// The rest property of an object pattern: a new object with the enumerable properties `a` has of its own,
+    /// but for the keys in array `keys`.
+    CopyRest { d: W, a: R, keys: R }
 
     /// Element `index` of the arguments object in `a`, if it was passed, is from now on slot `slot` of the
     /// environment in `env`: the parameter's variable.
@@ -262,6 +273,9 @@ ops! {
     /// A new object whose prototype is `Object.prototype`.
     NewObject { d: W }
     NewArray { d: W }
+    /// What the function of tagged template `t` is given first: the frozen array of its strings. Each template has one
+    /// array, made when it is first reached and the same ever after.
+    LoadTemplate { d: W, t: Tpl }
     GetProp { d: W, o: R, name: Name, fb: Fb }
     /// An assignment: prototypes are searched for setters and read-only properties. Strict code throws when it fails.
     SetProp { o: R, name: Name, a: R, fb: Fb }
@@ -336,8 +350,22 @@ ops! {
     /// Throws the `TypeError` of a property read from `undefined` or `null`, before such a key is converted.
     CheckObject { a: R }
 
+    /// The first instruction of a generator function's body, after its parameters and declarations: makes the
+    /// generator object into `d` and keeps this frame's registers in it, to go on at `to`. The next instruction
+    /// returns `d` to the caller.
+    Generator { d: W, to: To }
+    /// Keeps this frame's registers in the generator `g`, to go on at `to`. The next instruction returns what is
+    /// yielded.
+    Suspend { g: R, to: To }
+    /// Where a generator goes on. `d` gets the value it was resumed with and `m` whether that was by `return`; if it
+    /// was by `throw`, the value is thrown here.
+    Resumed { d: W, m: R, g: R }
+
     /// `debugger;`
     Debugger { }
+    /// Stops the program as unsupported, with the words of [`crate::Function::not_built`]: the code of a function
+    /// whose body has something the compiler does not have yet.
+    NotBuilt { }
 }
 
 const _: () = assert!(std::mem::size_of::<Op>() == 8);

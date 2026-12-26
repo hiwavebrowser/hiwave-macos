@@ -1,6 +1,7 @@
 //! What the library's errors say: V8's messages, which name a value of the program in a way of their own.
 use crate::string::text::{length, work, MAX_LENGTH};
 use crate::{absent, kept, Out};
+use sg_vm::typed::slots::BYTES;
 use sg_vm::{intrinsic, names, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
 
 /// Whether a string can hold `name: message` of these lengths, or the one of them that is not empty.
@@ -39,6 +40,7 @@ pub(crate) fn refuse<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, message: Opti
 }
 
 /// A part of a message: text, what the program wrote, or a value to be named as [`shown`] does.
+#[derive(Clone, Copy)]
 pub(crate) enum Part<'a, 's> {
     Text(&'a str),
     Units(&'a [u16]),
@@ -60,6 +62,18 @@ pub(crate) fn tell<S: Store>(cx: &Scope<'_, S>, kind: ErrorKind, parts: &[Part])
         }
     }
     refuse(cx, kind, Some(&text))
+}
+
+/// Throws the `TypeError` for `method`, which `object` has under `key` where a function is wanted.
+pub(crate) fn wrong_method<S: Store>(cx: &Scope<'_, S>, method: Local, key: Key, object: Local) -> Halt {
+    match key_text(cx, key) {
+        Ok(key) => {
+            let returned = Part::Text("' returned for property '");
+            let parts = [Part::Text("'"), Part::Value(method), returned, Part::Units(&key), Part::Text("' of object '"), Part::Value(object)];
+            tell(cx, ErrorKind::Type, &[&parts[..], &[Part::Text("' is not a function")]].concat())
+        }
+        Err(halt) => halt,
+    }
 }
 
 /// Throws a `TypeError` that names `value` between `before` and `after`.
@@ -84,7 +98,7 @@ pub(crate) fn key_text<S: Store>(cx: &Scope<'_, S>, key: Key) -> Result<Vec<u16>
 }
 
 /// `Symbol(description)`, where a description of more than 128 units has lost its middle, as in V8's messages.
-fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<Vec<u16>, Halt> {
+pub(crate) fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<Vec<u16>, Halt> {
     let scope = cx.child();
     let description = scope.symbol_description(symbol)?;
     let mut text: Vec<u16> = "Symbol(".encode_utf16().collect();
@@ -150,7 +164,11 @@ pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<
         }
     }
     let tag = plain(&scope, value, Key::TO_STRING_TAG)?;
-    let tag = if scope.is_string(tag) { text_of(&scope, tag)? } else { units(class_name(scope.class(value)).to_owned()) };
+    let class = scope.class(value);
+    // A typed array on a resizable buffer is only an object here.
+    let resizable = class.element_size().is_some() && scope.bytes_info(scope.slot(value, BYTES)?).maximum.is_some();
+    let name = class_name(if resizable { Class::Ordinary } else { class });
+    let tag = if scope.is_string(tag) { text_of(&scope, tag)? } else { units(name.to_owned()) };
     let mut text = units("[object ".to_owned());
     text.extend(tag);
     text.push(u16::from(b']'));
@@ -168,15 +186,39 @@ fn class_name(class: Class) -> &'static str {
         Class::BigInt => "BigInt",
         Class::Arguments => "Arguments",
         Class::Date => "Date",
+        Class::Map => "Map",
+        Class::Set => "Set",
+        Class::WeakMap => "WeakMap",
+        Class::WeakSet => "WeakSet",
+        Class::MapIterator => "Map Iterator",
+        Class::SetIterator => "Set Iterator",
+        Class::ArrayBuffer => "ArrayBuffer",
+        Class::Uint8Array => "Uint8Array",
+        Class::Int8Array => "Int8Array",
+        Class::Uint16Array => "Uint16Array",
+        Class::Int16Array => "Int16Array",
+        Class::Uint32Array => "Uint32Array",
+        Class::Int32Array => "Int32Array",
+        Class::Uint8ClampedArray => "Uint8ClampedArray",
+        Class::Float32Array => "Float32Array",
+        Class::Float64Array => "Float64Array",
+        Class::Float16Array => "Float16Array",
+        Class::ArrayIterator => "Array Iterator",
         _ => "Object",
     }
 }
 
 /// The value of the nearest property `key`, or `undefined` when there is none or it is an accessor.
 fn plain<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key) -> Out<'s> {
-    match nearest(cx, object, key)? {
+    let at = register(cx, object)?;
+    if nearest_in(cx, at, key)?.is_none() {
+        return Ok(cx.undefined());
+    }
+    // These two are not built, but V8 has accessors there, so the answer is known.
+    let known = matches!(key, names::CONSTRUCTOR | Key::TO_STRING_TAG) && cx.same(at, cx.at(kept::ITERATOR_PROTO));
+    match cx.own(at, key)? {
         Some((attrs, value, _)) if !attrs.accessor() => Ok(value),
-        Some((_, getter, _)) if cx.same(getter, cx.at(intrinsic::NOT_BUILT)) => Err(Halt::Unsupported("a message about a built-in that is not there yet")),
+        Some((_, getter, _)) if !known && cx.same(getter, cx.at(intrinsic::NOT_BUILT)) => Err(Halt::Unsupported("a message about a built-in that is not there yet")),
         _ => Ok(cx.undefined()),
     }
 }

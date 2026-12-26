@@ -3,7 +3,7 @@
 //! The parser's scope analysis says which bindings an inner function captures. Those live in heap environments, one
 //! per scope that has any; every other binding is a register. Anything not built yet is `Unsupported`, never wrong code.
 use crate::asm::{AsmError, Assembler, Label};
-use crate::func::{Flags, Function};
+use crate::func::{Flags, Function, MAX_BIGINT_LIMBS};
 use crate::op::{Imm, Op};
 use crate::NEAR;
 use boa_ast::declaration::{Binding, LexicalDeclaration, Variable};
@@ -19,6 +19,7 @@ use boa_ast::function::{
     ArrowFunction, ClassDeclaration, ClassElement, ClassElementName, ClassExpression, ClassFieldDefinition, FormalParameterList, FunctionBody,
     FunctionDeclaration, FunctionExpression,
 };
+use boa_ast::pattern::{ArrayPattern, ArrayPatternElement, ObjectPattern, ObjectPatternElement, Pattern};
 use boa_ast::property::{MethodDefinitionKind, PropertyName};
 use boa_ast::operations::{
     bound_names, contains, lexically_declared_names, var_declared_names, var_scoped_declarations, ContainsSymbol, VarScopedDeclaration,
@@ -32,6 +33,12 @@ use boa_parser::{Parser, Source};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod generator;
+mod iteration;
+mod tagged;
+use generator::Hoisted;
+use iteration::Bind;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompileError {
     /// The program is not JavaScript: a `SyntaxError` with this message.
@@ -44,8 +51,6 @@ pub enum CompileError {
     /// One function needs more registers, constants or feedback slots than the format has.
     TooLarge,
 }
-
-mod iteration;
 
 type R<T = ()> = Result<T, CompileError>;
 
@@ -91,8 +96,8 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
         if strict {
             for d in &last_functions(var_scoped_declarations(&script))? {
                 let r = f.temp()?;
-                f.closure_of(d, r)?;
-                f.initialise(d.name().sym(), r)?;
+                f.hoisted(d, r)?;
+                f.initialise(d.name(), r)?;
                 f.free(r);
             }
         } else {
@@ -110,15 +115,19 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
                             }
                         }
                     }
-                    VarScopedDeclaration::FunctionDeclaration(d) => {
-                        declared.insert(d.name().sym());
+                    VarScopedDeclaration::FunctionDeclaration(_) | VarScopedDeclaration::GeneratorDeclaration(_) => {
+                        let d = match d {
+                            VarScopedDeclaration::FunctionDeclaration(d) => Hoisted::Function(d),
+                            VarScopedDeclaration::GeneratorDeclaration(d) => Hoisted::Generator(d),
+                            _ => unreachable!("matched above"),
+                        };
+                        declared.insert(d.name());
                         let r = f.temp()?;
-                        f.closure_of(&d, r)?;
-                        let name = f.name(d.name().sym())?;
+                        f.hoisted(&d, r)?;
+                        let name = f.name(d.name())?;
                         f.asm.emit(Op::DeclareFunction { name, a: r });
                         f.free(r);
                     }
-                    VarScopedDeclaration::GeneratorDeclaration(_) => return unsupported("generator"),
                     _ => return unsupported("async function"),
                 }
             }
@@ -128,19 +137,18 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
 }
 
 /// The functions to create on entry: for each name, the last declaration.
-fn last_functions(declarations: Vec<VarScopedDeclaration>) -> R<Vec<FunctionDeclaration>> {
+fn last_functions(declarations: Vec<VarScopedDeclaration>) -> R<Vec<Hoisted>> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for d in declarations.into_iter().rev() {
-        match d {
-            VarScopedDeclaration::VariableDeclaration(_) => {}
-            VarScopedDeclaration::FunctionDeclaration(f) => {
-                if seen.insert(f.name().sym()) {
-                    out.push(f);
-                }
-            }
-            VarScopedDeclaration::GeneratorDeclaration(_) => return unsupported("generator"),
+        let f = match d {
+            VarScopedDeclaration::VariableDeclaration(_) => continue,
+            VarScopedDeclaration::FunctionDeclaration(f) => Hoisted::Function(f),
+            VarScopedDeclaration::GeneratorDeclaration(g) => Hoisted::Generator(g),
             _ => return unsupported("async function"),
+        };
+        if seen.insert(f.name()) {
+            out.push(f);
         }
     }
     out.reverse();
@@ -327,6 +335,8 @@ struct Body<'a, 'b> {
     uses_this: bool,
     /// A class's constructor, which starts by giving the new object the class's fields.
     fields_first: bool,
+    /// The register a generator function keeps its generator in.
+    generator: Option<u8>,
     ctx: Context,
     /// The constructor of a class that extends, itself: what it returns is checked.
     derived: bool,
@@ -363,7 +373,7 @@ impl<'a> Unit<'a> {
             let mut f = Body {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
-                jumped_over: false, uses_this: false, fields_first: false,
+                jumped_over: false, uses_this: false, fields_first: false, generator: None,
                 ctx: Context::default(), derived: false, number_key: false,
             };
             let done = body(&mut f);
@@ -384,6 +394,27 @@ impl<'a> Unit<'a> {
                     return Ok(Rc::new(Function { name, params, length, flags, near: near as u16, far, ..f }));
                 }
             }
+        }
+    }
+
+    /// A function inside another, as [`Unit::function`]. Where its body has something the compiler does not have
+    /// yet, the function is made all the same and stops the program when it is called: the parser has checked the
+    /// whole body, and nothing a program can see of a function before calling it (its name, its length, what kind
+    /// of function it is) comes from compiling the body.
+    fn inner(
+        &'a self, chain: &mut Vec<ScopeRec>, name: String, flags: Flags, params: u8, length: u32,
+        body: impl for<'b> Fn(&mut Body<'a, 'b>) -> R,
+    ) -> R<Rc<Function>> {
+        match self.function(chain, name.clone(), flags, params, length, body) {
+            Err(CompileError::Unsupported(what)) => {
+                let mut asm = Assembler::new();
+                asm.emit(Op::NotBuilt {});
+                asm.emit(Op::ReturnUndefined {});
+                let length = u16::try_from(length).unwrap_or(u16::MAX);
+                let near = u16::from(params) + 2;
+                Ok(Rc::new(Function { name, params, length, flags, near, not_built: Some(what), ..asm.finish()? }))
+            }
+            other => other,
         }
     }
 
@@ -454,6 +485,7 @@ fn same_when_strict(e: &Expression) -> bool {
         Expression::Unary(u) => u.op() != UnaryOp::Delete && same_when_strict(u.target()),
         Expression::Binary(b) => same_when_strict(b.lhs()) && same_when_strict(b.rhs()),
         Expression::Call(c) => same_when_strict(c.function()) && c.args().iter().all(same_when_strict),
+        Expression::TaggedTemplate(t) => same_when_strict(t.tag()) && t.exprs().iter().all(same_when_strict),
         Expression::New(n) => same_when_strict(n.constructor()) && n.arguments().iter().all(same_when_strict),
         Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
             same_when_strict(p.target()) && !matches!(p.field(), PropertyAccessField::Expr(e) if !same_when_strict(e))
@@ -917,7 +949,7 @@ impl<'a> Body<'a, '_> {
                 if params.as_ref().len() > LOCAL_LIMIT - 2 {
                     return Err(CompileError::TooLarge);
                 }
-                unit.function(chain, text, flags, params.as_ref().len() as u8, params.length(), |b| {
+                unit.inner(chain, text, flags, params.as_ref().len() as u8, params.length(), |b| {
                     (b.ctx, b.derived, b.fields_first) = (in_constructor, derived, has_fields && !derived);
                     b.body(None, params, k.body(), k.scopes(), None)?;
                     // Reaching the end is `return;`.
@@ -926,7 +958,7 @@ impl<'a> Body<'a, '_> {
             })?,
             None => self.nest(|unit, chain| {
                 let text = name.map(|n| unit.text(n)).unwrap_or_default();
-                unit.function(chain, text, flags, 0, 0, |b| {
+                unit.inner(chain, text, flags, 0, 0, |b| {
                     (b.ctx, b.derived) = (in_constructor, derived);
                     if !derived {
                         b.uses_this = has_fields;
@@ -1076,7 +1108,7 @@ impl<'a> Body<'a, '_> {
             let elements = c.elements;
             let method = Flags { strict: true, method: true, ..Flags::default() };
             let fields = self.nest(|unit, chain| {
-                unit.function(chain, String::new(), method, 0, 0, |b| {
+                unit.inner(chain, String::new(), method, 0, 0, |b| {
                     b.ctx = Context { home: Home::Prototype, ..Context::default() };
                     b.fields(elements, &given)
                 })
@@ -1116,7 +1148,7 @@ impl<'a> Body<'a, '_> {
                         Some(init) => {
                             // The key is its argument: a function or class with no name is named after it.
                             let value = self.nest(|unit, chain| {
-                                unit.function(chain, String::new(), method, 1, 0, |b| {
+                                unit.inner(chain, String::new(), method, 1, 0, |b| {
                                     b.ctx = Context { home: Home::Class, ..Context::default() };
                                     let t = b.temp()?;
                                     b.no_new_target(contains(init, ContainsSymbol::NewTarget))?;
@@ -1142,7 +1174,7 @@ impl<'a> Body<'a, '_> {
                         None => self.undefined(w),
                         Some(init) => {
                             let value = self.nest(|unit, chain| {
-                                unit.function(chain, String::new(), method, 1, 0, |b| {
+                                unit.inner(chain, String::new(), method, 1, 0, |b| {
                                     b.ctx = Context { home: Home::Class, ..Context::default() };
                                     let t = b.temp()?;
                                     b.no_new_target(contains(init, ContainsSymbol::NewTarget))?;
@@ -1426,6 +1458,7 @@ impl<'a> Body<'a, '_> {
             Expression::ClassExpression(c) if c.name().is_none() => self.class(&ClassParts { name: Some(name), ..ClassParts::from(&**c) }, None, d),
             Expression::FunctionExpression(f) if !f.has_binding_identifier() => self.function_expression(f, Some(name), d),
             Expression::ArrowFunction(f) => self.arrow_function(f, Some(name), d),
+            Expression::GeneratorExpression(g) if !g.has_binding_identifier() => self.generator_expression(g, Some(name), d),
             _ => self.expr_to(e, d),
         }
     }
@@ -1449,13 +1482,18 @@ impl<'a> Body<'a, '_> {
         name_scope: Option<&Scope>,
     ) -> R {
         let split = params.has_expressions();
+        // The parser's flag is set by a parameter's own default only. A default or a computed key inside a
+        // parameter's pattern is a parameter expression as well: the parameters after it are not ready while it runs,
+        // and the body's names are not in its scope. The scopes this compiles from were made by that flag, so such an
+        // expression is taken only where it reads no name at all, which is where the two cannot differ.
+        iteration::closed_patterns(params, split)?;
         let vars = var_declared_names(body);
         let functions = last_functions(var_scoped_declarations(body))?;
         // `arguments` is the object unless the name is a parameter's, or (with no default expressions) a function's
         // or a `let`'s in the body; an arrow function reads the one outside it.
         let named = |n: Sym| n == Sym::ARGUMENTS;
         let hidden = params.as_ref().iter().any(|p| bound_names(p.variable()).into_iter().any(named))
-            || (!split && (functions.iter().any(|d| named(d.name().sym())) || lexically_declared_names(body).into_iter().any(named)));
+            || (!split && (functions.iter().any(|d| named(d.name())) || lexically_declared_names(body).into_iter().any(named)));
         // Beside default expressions a body `var arguments` is a new variable that starts as the object, so the
         // object is wanted even when no code names the parameters' own `arguments`.
         let wanted = scopes.arguments_object_accessed() || (split && vars.iter().copied().any(named));
@@ -1489,16 +1527,19 @@ impl<'a> Body<'a, '_> {
         let outer = if split { analysed.split_off(usize::from(scopes.lexical_scope().is_some()) + usize::from(scopes.parameters_scope().is_some())) } else { Vec::new() };
         let mut param_names = Vec::new();
         for (i, p) in params.as_ref().iter().enumerate() {
-            let Binding::Identifier(id) = p.variable().binding() else { return unsupported("destructuring") };
             // The frame starts with the rest of the arguments, as an array, in this parameter's register.
             self.flags.rest |= p.is_rest_param();
-            // Where a parameter has a default value, each one holds nothing until its turn comes, as a `let` does: a
-            // default, or a function made in one, that asks for a later parameter finds that out when it runs.
-            param_names.push(if split {
-                Decl { name: id.sym(), kind: Kind::Let, value: None }
-            } else {
-                Decl { name: id.sym(), kind: Kind::Var, value: Some(2 + i as u8) }
-            });
+            match p.variable().binding() {
+                // Where a parameter has a default value, each one holds nothing until its turn comes, as a `let`
+                // does: a default, or a function made in one, that asks for a later parameter finds that out when
+                // it runs.
+                Binding::Identifier(id) if split => param_names.push(Decl { name: id.sym(), kind: Kind::Let, value: None }),
+                Binding::Identifier(id) => param_names.push(Decl { name: id.sym(), kind: Kind::Var, value: Some(2 + i as u8) }),
+                // The names of a pattern are variables of their own, with nothing in them until the pattern runs.
+                Binding::Pattern(_) => {
+                    param_names.extend(bound_names(p.variable()).iter().map(|&name| Decl { name, kind: Kind::Let, value: None }));
+                }
+            }
         }
         let locals = |f: &mut Self, s: &mut Vec<Decl>| {
             s.extend(vars.iter().map(|&name| Decl { name, kind: Kind::Var, value: None }));
@@ -1534,16 +1575,32 @@ impl<'a> Body<'a, '_> {
             let Some(env) = self.chain[scope].env else { return unsupported("arguments") };
             self.asm.emit(Op::MapArgument { a, env, index: i as u8, slot });
         }
+        for (i, p) in params.as_ref().iter().enumerate().filter(|_| !split) {
+            if let Binding::Pattern(pattern) = p.variable().binding() {
+                self.pattern(pattern, 2 + i as u8, Bind::Init)?;
+            }
+        }
         if split {
             for (i, p) in params.as_ref().iter().enumerate() {
                 let r = 2 + i as u8;
+                if let Binding::Pattern(pattern) = p.variable().binding() {
+                    if let Some(init) = p.init() {
+                        let given = self.asm.label();
+                        self.asm.jump(Op::JumpNotUndefined { a: r, to: 0 }, given);
+                        self.expr_to(init, r)?;
+                        self.asm.bind(given);
+                    }
+                    self.pattern(pattern, r, Bind::Init)?;
+                    continue;
+                }
+                let name = bound_names(p.variable())[0];
                 if let Some(init) = p.init() {
                     let given = self.asm.label();
                     self.asm.jump(Op::JumpNotUndefined { a: r, to: 0 }, given);
-                    self.default_value(init, in_turn[i], r)?;
+                    self.default_value(init, name, r)?;
                     self.asm.bind(given);
                 }
-                self.initialise(in_turn[i], r)?;
+                self.initialise(name, r)?;
             }
             // The body's `var`s are new bindings; one named as a parameter starts with its value.
             let copies: Vec<(Sym, usize, Bound)> = vars.iter().filter_map(|&n| self.find(n).filter(|(i, _)| self.chain[*i].function == self.depth).map(|(i, b)| (n, i, b))).collect();
@@ -1557,9 +1614,12 @@ impl<'a> Body<'a, '_> {
         }
         for d in functions {
             let t = self.temp()?;
-            self.closure_of(&d, t)?;
-            self.initialise(d.name().sym(), t)?;
+            self.hoisted(&d, t)?;
+            self.initialise(d.name(), t)?;
             self.free(t);
+        }
+        if self.flags.generator {
+            self.generator_start()?;
         }
         self.statements(body.statement_list())
     }
@@ -1580,7 +1640,8 @@ impl<'a> Body<'a, '_> {
                     self.free(t);
                     Ok(())
                 }
-                Declaration::GeneratorDeclaration(_) => unsupported("generator"),
+                // Created on entry to the function; in a block it is refused before this.
+                Declaration::GeneratorDeclaration(_) => Ok(()),
                 _ => unsupported("async function"),
             },
         })
@@ -1595,8 +1656,17 @@ impl<'a> Body<'a, '_> {
 
     fn variables(&mut self, list: &[Variable], lexical: bool) -> R {
         for v in list {
-            let Binding::Identifier(id) = v.binding() else { return unsupported("destructuring") };
-            let name = id.sym();
+            let name = match v.binding() {
+                Binding::Identifier(id) => id.sym(),
+                Binding::Pattern(p) => {
+                    let Some(e) = v.init() else { return unsupported("destructuring") };
+                    let t = self.temp()?;
+                    self.expr_to(e, t)?;
+                    self.pattern(p, t, if lexical { Bind::Init } else { Bind::Assign })?;
+                    self.free(t);
+                    continue;
+                }
+            };
             match v.init() {
                 None if !lexical => {}
                 None => {
@@ -1645,6 +1715,9 @@ impl<'a> Body<'a, '_> {
             .collect();
         if !functions.is_empty() && !self.flags.strict {
             return unsupported("a function in a block of sloppy code");
+        }
+        if list.statements().iter().any(|i| matches!(i, StatementListItem::Declaration(d) if matches!(&**d, Declaration::GeneratorDeclaration(_)))) {
+            return unsupported("a generator declared in a block");
         }
         let analysed: Vec<&Scope> = scope.into_iter().collect();
         self.enter(&analysed, |f, s| {
@@ -1884,12 +1957,20 @@ impl<'a> Body<'a, '_> {
         self.asm.bind(handler);
         // Inner `try` statements were added while the block was compiled, so they come first.
         self.asm.handler(start, stop, handler, value);
-        let parameter = match catch.parameter() {
-            None => None,
-            Some(Binding::Identifier(id)) => Some(id.sym()),
-            Some(Binding::Pattern(_)) => return unsupported("destructuring"),
-        };
-        self.enter(&[catch.scope()], |_, s| s.extend(parameter.map(|name| Decl { name, kind: Kind::Var, value: Some(value) })))?;
+        match catch.parameter() {
+            Some(Binding::Pattern(p)) => {
+                let names = bound_names(p);
+                self.enter(&[catch.scope()], |_, s| s.extend(names.iter().map(|&name| Decl { name, kind: Kind::Let, value: None })))?;
+                self.pattern(p, value, Bind::Init)?;
+            }
+            parameter => {
+                let name = match parameter {
+                    Some(Binding::Identifier(id)) => Some(id.sym()),
+                    _ => None,
+                };
+                self.enter(&[catch.scope()], |_, s| s.extend(name.map(|name| Decl { name, kind: Kind::Var, value: Some(value) })))?;
+            }
+        }
         self.block(catch.block())?;
         self.leave();
         self.asm.bind(end);
@@ -1975,6 +2056,7 @@ impl<'a> Body<'a, '_> {
                 self.asm.bind(end);
             }
             Expression::Call(c) => self.call(c, d)?,
+            Expression::TaggedTemplate(t) => self.tagged_template(t, d)?,
             Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
                 let r = self.reference(p, false, false)?;
                 self.load(r, d)?;
@@ -2023,7 +2105,8 @@ impl<'a> Body<'a, '_> {
                 let Some((i, b)) = self.find(self.unit.own.new_target) else { return unsupported("new.target") };
                 self.get(i, b.place, d)?;
             }
-            Expression::GeneratorExpression(_) | Expression::Yield(_) => return unsupported("generator"),
+            Expression::GeneratorExpression(g) => return self.generator_expression(g, g.name().map(Identifier::sym), d),
+            Expression::Yield(y) => return self.yield_(y, d),
             _ => return unsupported("expression"),
         }
         self.top = top;
@@ -2038,7 +2121,13 @@ impl<'a> Body<'a, '_> {
             LiteralKind::Bool(b) => Op::LoadImm { d, v: if *b { Imm::True } else { Imm::False } },
             LiteralKind::Null => Op::LoadImm { d, v: Imm::Null },
             LiteralKind::Undefined => Op::LoadImm { d, v: Imm::Undefined },
-            LiteralKind::BigInt(_) => return unsupported("bigint"),
+            LiteralKind::BigInt(n) => {
+                let limbs: Rc<[u64]> = n.iter_u64_digits().collect();
+                if limbs.len() > MAX_BIGINT_LIMBS {
+                    return unsupported("a bigint literal longer than a bigint can be");
+                }
+                Op::LoadConst { d, k: self.asm.bigint(limbs)? }
+            }
         };
         self.asm.emit(op);
         Ok(())
@@ -2284,7 +2373,18 @@ impl<'a> Body<'a, '_> {
                 return Ok(());
             }
             AssignTarget::Access(_) => return unsupported("super"),
-            AssignTarget::Pattern(_) => return unsupported("destructuring"),
+            AssignTarget::Pattern(p) => {
+                // The value is the whole right-hand side, whatever the pattern takes from it.
+                let top = self.top;
+                let t = self.temp()?;
+                self.expr_to(a.rhs(), t)?;
+                self.pattern(p, t, Bind::Assign)?;
+                if let Some(d) = d {
+                    self.asm.emit(Op::Move { d, a: t });
+                }
+                self.top = top;
+                return Ok(());
+            }
         };
         let op = match a.op() {
             AssignOp::Assign => {
@@ -2330,14 +2430,12 @@ impl<'a> Body<'a, '_> {
         self.write(name, t)
     }
 
-    fn call(&mut self, c: &Call, d: u8) -> R {
-        let (w, this) = (self.temp()?, self.temp()?);
-        let mut function = c.function();
+    /// Evaluates what is called into `w` and, into the register after it, the `this` it is called on.
+    fn callee(&mut self, mut function: &Expression, w: u8, this: u8) -> R {
         while let Expression::Parenthesized(p) = function {
             function = p.expression();
         }
         match function {
-            Expression::Identifier(id) if self.unit.text(id.sym()) == "eval" => return unsupported("direct eval"),
             // A method: `this` is the object the function was read from.
             Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
                 self.expr_to(p.target(), this)?;
@@ -2364,6 +2462,19 @@ impl<'a> Body<'a, '_> {
                 self.undefined(this);
             }
         }
+        Ok(())
+    }
+
+    fn call(&mut self, c: &Call, d: u8) -> R {
+        let (w, this) = (self.temp()?, self.temp()?);
+        let mut function = c.function();
+        while let Expression::Parenthesized(p) = function {
+            function = p.expression();
+        }
+        if matches!(function, Expression::Identifier(id) if self.unit.text(id.sym()) == "eval") {
+            return unsupported("direct eval");
+        }
+        self.callee(function, w, this)?;
         let at = c.span().start();
         if Self::spreads(c.args()) {
             let list = self.argument_list(c.args())?;
@@ -2772,7 +2883,7 @@ fn nested<'a>(
     if params.as_ref().len() > LOCAL_LIMIT - 2 {
         return Err(CompileError::TooLarge);
     }
-    unit.function(chain, name, flags, params.as_ref().len() as u8, params.length(), |f| {
+    unit.inner(chain, name, flags, params.as_ref().len() as u8, params.length(), |f| {
         f.ctx = ctx;
         f.body(self_name, params, body, scopes, name_scope)
     })

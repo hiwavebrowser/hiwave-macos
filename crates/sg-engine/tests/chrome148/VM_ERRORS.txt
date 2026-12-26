@@ -1,0 +1,16 @@
+==== sg-case 5db5b490db3b27b5
+true true TypeError true true 0 true [object Error] true
+true true TypeError true true 0 true [object Error] true
+true true TypeError true true 0 true [object Error] true
+true true TypeError true true 0 true [object Error] true
+true true TypeError true true 0 true [object Error] true
+true true TypeError true true 0 true [object Error] true
+true true TypeError true true 0 true [object Error] true
+# ok
+==== sg-case f4ec532d5417396e
+true TypeError
+finally
+true TypeError
+finally
+1,9,1,9,1,9
+# ok

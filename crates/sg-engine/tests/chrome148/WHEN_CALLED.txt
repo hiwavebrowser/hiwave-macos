@@ -1,0 +1,30 @@
+==== sg-case 11e92f3cf0a66bbb
+function f 2 true length,name,prototype
+# ok
+==== sg-case bde8fa3d34f2ddc0
+m 1 false get p 0 set p 1 m,p
+# ok
+==== sg-case 626f9d5ebfa6ea05
+function A 2 m 1 s constructor,m,v length,name,prototype,s
+# ok
+==== sg-case 6d0c43e6f0acd856
+a 1 false named 3 true c 0 function function function
+# ok
+==== sg-case b522a6e89f28d092
+inner1function inner1function
+# ok
+==== sg-case 4da5c7d876e2ebb5
+4 6 2 1 2,4,6
+# ok
+==== sg-case 153ba748d7d81b87
+1 f g 0 true true
+# ok
+==== sg-case 68efa9423f9ec151
+D 0 true 2 1 1
+# ok
+==== sg-case ec7ad73cbaae7941
+bound f 0 function true true 0
+# ok
+==== sg-case 89f734557d25142e
+f,function {} f
+# ok

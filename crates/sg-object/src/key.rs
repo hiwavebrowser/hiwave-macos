@@ -31,6 +31,11 @@ impl PropertyKey {
         }
     }
 
+    /// The index, atom number or private name's number the key was made from.
+    pub const fn number(self) -> u32 {
+        self.0 as u32
+    }
+
     pub const fn is_symbol(self) -> bool {
         self.0 & SYMBOL != 0
     }

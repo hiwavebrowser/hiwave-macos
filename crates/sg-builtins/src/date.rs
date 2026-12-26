@@ -10,7 +10,7 @@ use crate::iterator::wrong_receiver;
 use crate::message::complain;
 use crate::{built, constructor, create_from, kept, lacking, link, members, Out};
 use calendar::{day_number, is_leap, weekday, year_month_day, DAY};
-use sg_vm::{intrinsic, names, Args, Attrs, Class, Halt, Hint, Key, Kind, Local, Scope, Side, Store};
+use sg_vm::{names, Args, Attrs, Class, Halt, Hint, Key, Kind, Local, Scope, Side, Store};
 
 /// The furthest a time can be from 1970, either way.
 const FURTHEST: f64 = 8.64e15;

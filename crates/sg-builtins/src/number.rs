@@ -51,7 +51,9 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
 
 /// Called, the argument as a number; with `new`, an object holding that.
 fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let value = cx.number(if args.is_empty() { 0.0 } else { cx.to_number(args.get(0))? });
+    let value = if args.is_empty() { cx.int(0) } else { cx.to_numeric(args.get(0))? };
+    // Here alone a BigInt becomes a number.
+    let value = if cx.kind(value) == Kind::BigInt { cx.number(cx.with_bigint(value, |x, _| sg_bigint::to_f64(x))) } else { value };
     if args.new_target().is_none() {
         return Ok(value);
     }

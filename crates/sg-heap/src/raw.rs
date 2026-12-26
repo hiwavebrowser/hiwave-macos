@@ -8,19 +8,45 @@ use crate::{header_kind, header_slots, space, value_slots, Heap, Word, DATA, HEA
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// Counts one lending, until it is dropped: also when the reader panics.
-struct Lent<'a>(&'a Cell<usize>);
+/// How many lendings to readers are under way, or [`TO_A_WRITER`]. While there is any, nothing moves and no data
+/// changes, but for what the one writer does.
+#[derive(Default)]
+pub(crate) struct Loans(Cell<usize>);
+
+const TO_A_WRITER: usize = usize::MAX;
+
+impl Loans {
+    /// Panics if anything is lent. `what` would move or change it.
+    pub(crate) fn assert_none(&self, what: &str) {
+        assert_eq!(self.0.get(), 0, "{what} while a part of the heap is lent (Heap::lend_units, lend_bytes)");
+    }
+
+    pub(crate) fn assert_no_writer(&self) {
+        assert_ne!(self.0.get(), TO_A_WRITER, "bytes are lent to a writer (Heap::lend_bytes_mut)");
+    }
+}
+
+/// One lending, until it is dropped: also when the borrower panics.
+pub(crate) struct Lent<'a>(&'a Loans);
 
 impl<'a> Lent<'a> {
-    fn new(count: &'a Cell<usize>) -> Self {
-        count.set(count.get() + 1);
-        Lent(count)
+    pub(crate) fn to_reader(loans: &'a Loans) -> Self {
+        loans.assert_no_writer();
+        loans.0.set(loans.0.get() + 1);
+        Lent(loans)
+    }
+
+    pub(crate) fn to_writer(loans: &'a Loans) -> Self {
+        loans.assert_none("lending to a writer");
+        loans.0.set(TO_A_WRITER);
+        Lent(loans)
     }
 }
 
 impl Drop for Lent<'_> {
     fn drop(&mut self) {
-        self.0.set(self.0.get() - 1);
+        let count = &self.0 .0;
+        count.set(if count.get() == TO_A_WRITER { 0 } else { count.get() - 1 });
     }
 }
 
@@ -91,7 +117,7 @@ impl<W: Word> Heap<W> {
     }
 
     pub fn write_data(&self, object: W, index: u32, word: u64) -> bool {
-        assert_eq!(self.lent.get(), 0, "a write while words are lent (Heap::lend_units)");
+        self.lent.assert_none("a write");
         let at = self.data_word(object, index);
         // SAFETY: `data_word` checked that the word is inside a data object.
         at.inspect(|&at| unsafe { space::write(at, word) }).is_some()
@@ -116,7 +142,7 @@ impl<W: Word> Heap<W> {
         // stored to (`write_data` panics). A data object has no other writer.
         let slice =
             unsafe { std::slice::from_raw_parts(std::ptr::with_exposed_provenance(at as usize), units as usize) };
-        let _lent = Lent::new(&self.lent);
+        let _lent = Lent::to_reader(&self.lent);
         Some(f(slice))
     }
 

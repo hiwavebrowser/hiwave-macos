@@ -310,6 +310,7 @@ impl BodySink for Gate {
                 headers: headers.clone(),
                 from_cache: false,
                 encoded_body_size: None,
+                over_http2: false,
                 redirect_chain,
                 redirect_headers,
                 body: crate::ResponseBody::Empty,

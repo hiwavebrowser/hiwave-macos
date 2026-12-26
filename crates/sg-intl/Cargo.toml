@@ -1,0 +1,13 @@
+[package]
+name = "sg-intl"
+version = "0.1.0"
+edition = "2021"
+description = "sg engine: what depends on a language, by the ICU4X crates and the locale data the app ships"
+authors = ["HiWave Team"]
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+boa_icu_provider = "~0.22.0"
+icu_collator = { version = "~2.3.1", default-features = false, features = ["serde"] }
+icu_normalizer = { version = "~2.3.0", default-features = false, features = ["serde"] }
+sg-vm = { path = "../sg-vm" }
