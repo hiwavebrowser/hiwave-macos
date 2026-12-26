@@ -90,6 +90,16 @@ mod tests {
     use boa_ast::LinearPosition;
 
     #[test]
+    fn columns_reuse_one_index_across_lines() {
+        let map = SourceMap::new("🌊x\r\n🌊🌊y\u{2028}z");
+        assert_eq!(map.column(1, 2), 3);
+        let index = map.wide.get().unwrap().as_ptr();
+        assert_eq!(map.column(2, 3), 5);
+        assert_eq!(map.column(3, 1), 1);
+        assert_eq!(index, map.wide.get().unwrap().as_ptr());
+    }
+
+    #[test]
     fn every_character_range_matches_the_original_bytes() {
         let input = "a🌊🌊é中".repeat(131);
         let map = SourceMap::new(&input);

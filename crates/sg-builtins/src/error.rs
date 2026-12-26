@@ -207,30 +207,45 @@ fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, args: Option<&Args>, skip:
     Ok(())
 }
 
+/// Write directly into the encoding the store expects. Bytes bound the number of units
+/// from above. Only count exactly when that upper bound would reject the fragment.
+struct StackText(Vec<u16>);
+
+impl std::fmt::Write for StackText {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        let room = 32 * 1024 - self.0.len();
+        if s.len() > room && (s.len() > 3 * room || s.encode_utf16().count() > room) {
+            return Err(std::fmt::Error);
+        }
+        self.0.extend(s.encode_utf16());
+        Ok(())
+    }
+}
+
+#[test]
+fn stack_limit_counts_utf16_units_and_never_splits_a_pair() {
+    use std::fmt::Write;
+    let mut text = StackText(vec![0; 32 * 1024 - 3]);
+    text.write_str("界").unwrap();
+    assert!(text.write_str("🌊a").is_err());
+    text.write_str("🌊").unwrap();
+    assert_eq!(text.0.len(), 32 * 1024);
+    assert!(text.write_str("a").is_err());
+}
+
 /// Only the suffix survives the native call. No register, closure or script is kept alive by it.
 /// Stop at the script or the requested limit. A native re-entry without enough callers, an
 /// unpositioned instruction or a method needing receiver inference leaves the stack unknown.
 fn frames<S: Store>(
     cx: &Scope<'_, S>, args: &Args, mut skip: Option<Local>, mut left: usize, visited: &mut u32,
 ) -> Option<Vec<u16>> {
-    use std::fmt::{self, Write};
-
-    // Write directly into the encoding the store expects. Failure leaves a stack unknown.
-    struct Text(Vec<u16>);
-    impl Write for Text {
-        fn write_str(&mut self, s: &str) -> fmt::Result {
-            if self.0.len().saturating_add(s.len()) > 32 * 1024 {
-                return Err(fmt::Error);
-            }
-            self.0.extend(s.encode_utf16());
-            Ok(())
-        }
-    }
-
-    let mut text = Text(Vec::new());
-    for depth in 0.. {
+    use std::fmt::Write;
+    let mut text = StackText(Vec::new());
+    let mut depth = 0;
+    while left > 0 {
         *visited += 1;
         let (callee, f, pc, construct) = args.frame(depth)?;
+        depth += 1;
         let script = cx.is_undefined(callee);
         if let Some(until) = skip {
             if script {
@@ -249,11 +264,11 @@ fn frames<S: Store>(
         let (name, open, close) = if script || f.name.is_empty() { ("", "", "") } else { (f.name.as_str(), " (", ")") };
         write!(text, "\n    at {prefix}{name}{open}<anonymous>:{}:{}{close}", at.line, at.column).ok()?;
         left -= 1;
-        if left == 0 || script {
-            return Some(text.0);
+        if script {
+            break;
         }
     }
-    None
+    Some(text.0)
 }
 
 /// `Error.captureStackTrace(object, constructorOpt)`: omit calls through the given function.
