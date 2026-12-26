@@ -1,8 +1,9 @@
 //! `Intl.NumberFormat` in English, and what `toLocaleString` of numbers does with it.
 //!
-//! Built: the styles `decimal` and `percent`, the notations `standard` and `compact`, digits, grouping and signs. Other
-//! styles, notations and ways of rounding stop the program, once their options were read.
+//! Built: every style and notation, digits, grouping and signs. The names of currencies, a unit per another and other
+//! ways of rounding stop the program, once their options were read.
 use super::decimal::{exponent, Decimal};
+use super::style::{digits_of, symbol, unit_name, unit_text, Style, CURRENCY_DISPLAYS, CURRENCY_SIGNS, UNIT_DISPLAYS};
 use super::{invalid, locale, supported_locales_of, within, Options, ENGLISH};
 use crate::iterator::wrong_receiver;
 use crate::string::text::{length, work};
@@ -12,7 +13,7 @@ use sg_vm::{
 };
 
 const PROTO: usize = kept::NUMBER;
-/// The slots of an object of the class: its [`Settings`], and the function `format` gave, once it did.
+/// Two slots: settings including style, and the bound function once requested.
 const SETTINGS: u8 = 0;
 const BOUND: u8 = 1;
 const SLOTS: u8 = 2;
@@ -57,7 +58,7 @@ pub(super) enum Digits {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Settings {
     pub(super) locale: usize,
-    percent: bool,
+    style: Style,
     pub(super) notation: usize,
     grouping: usize,
     sign: usize,
@@ -68,8 +69,10 @@ pub(super) struct Settings {
 
 pub(super) const NOTATIONS: [&str; 4] = ["standard", "compact", "scientific", "engineering"];
 pub(super) const COMPACT: usize = 1;
+const SCIENTIFIC: usize = 2;
+const ENGINEERING: usize = 3;
 /// The compact notation in words.
-pub(super) const COMPACT_LONG: usize = 2;
+pub(super) const COMPACT_LONG: usize = 4;
 const GROUPINGS: [&str; 3] = ["auto", "always", "min2"];
 const ALWAYS_GROUPED: usize = 1;
 const TWO_BEFORE_A_GROUP: usize = 2;
@@ -80,13 +83,13 @@ const ROUNDINGS: [&str; 9] =
 const INCREMENTS: [u32; 15] = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
 
 /// The bits [`Settings::packed`] gives each of its numbers.
-const WIDTHS: [u32; 9] = [1, 1, 2, 2, 3, 5, 2, 7, 7];
+const WIDTHS: [u32; 8] = [1, 3, 2, 3, 5, 2, 7, 7];
 
 impl Settings {
     pub(super) const fn plain(locale: usize) -> Settings {
         Settings {
             locale,
-            percent: false,
+            style: Style::Decimal,
             notation: 0,
             grouping: 0,
             sign: 0,
@@ -99,39 +102,35 @@ impl Settings {
     fn read<S: Store>(cx: &Scope<'_, S>, locale: usize, options: &Options<'_, '_, S>) -> Result<Settings, Halt> {
         options.one_of("localeMatcher", &["best fit", "lookup"])?;
         numbering_system(cx, options.get("numberingSystem")?)?;
-        let style = options.one_of("style", &["decimal", "percent", "currency", "unit"])?;
-        let currency = options.get("currency")?;
-        if !cx.is_undefined(currency) {
-            currency_code(cx, currency)?;
-        } else if style == 2 {
-            return Err(cx.type_error("Currency code is required with currency style."));
-        }
-        options.one_of("currencyDisplay", &["symbol", "code", "narrowSymbol", "name"])?;
-        options.one_of("currencySign", &["standard", "accounting"])?;
-        if !cx.is_undefined(options.get("unit")?) {
-            return Err(Halt::Unsupported("a number with a unit"));
-        }
-        options.one_of("unitDisplay", &["short", "narrow", "long"])?;
-        if style > 1 {
-            return Err(Halt::Unsupported("a number with a currency or a unit"));
-        }
-        let percent = style == 1;
+        let style = Style::read(cx, options)?;
         let mut notation = options.one_of("notation", &NOTATIONS)?;
-        if notation > COMPACT {
-            return Err(Halt::Unsupported("a number in scientific notation"));
-        }
         let whole = options.number("minimumIntegerDigits", 1, 21)?.unwrap_or(1);
-        let digits = read_digits(cx, options, percent, notation == COMPACT)?;
+        let digits = read_digits(cx, options, style, notation)?;
         let long = options.one_of("compactDisplay", &["short", "long"])? == 1;
         let grouping = grouping(cx, options)?.unwrap_or(if notation == COMPACT { TWO_BEFORE_A_GROUP } else { 0 });
         let sign = options.one_of("signDisplay", &SIGNS)?;
         if notation == COMPACT && long {
             notation = COMPACT_LONG;
         }
-        Ok(Settings { locale, percent, notation, grouping, sign, whole, digits })
+        Ok(Settings { locale, style, notation, grouping, sign, whole, digits })
     }
 
-    /// All of it in one number that is not negative.
+    /// The 30 shared settings bits and 20 style bits fit exactly in a single JS number.
+    /// PluralRules uses only the low bits and keeps its existing integer representation.
+    fn format_bits(&self) -> f64 {
+        let bits = (self.style.packed() as u64) << 30 | self.packed() as u64;
+        debug_assert!(bits < 1 << 50);
+        bits as f64
+    }
+
+    fn from_format_bits(value: f64) -> Settings {
+        let bits = value as u64;
+        let mut settings = Settings::unpacked((bits & ((1 << 30) - 1)) as i32);
+        settings.style = Style::unpacked((bits >> 30) as i32);
+        settings
+    }
+
+    /// All of it but the style in one number that is not negative.
     pub(super) fn packed(&self) -> i32 {
         let (kind, least, most) = match self.digits {
             Digits::Fraction { least, most } => (0, least, most),
@@ -140,7 +139,6 @@ impl Settings {
         };
         let parts = [
             self.locale as u32,
-            u32::from(self.percent),
             self.notation as u32,
             self.grouping as u32,
             self.sign as u32,
@@ -159,7 +157,7 @@ impl Settings {
             *part = rest & ((1 << width) - 1);
             rest >>= width;
         }
-        let [locale, percent, notation, grouping, sign, whole, kind, least, most] = parts;
+        let [locale, notation, grouping, sign, whole, kind, least, most] = parts;
         let digits = match kind {
             0 => Digits::Fraction { least, most },
             1 => Digits::Significant { least, most },
@@ -167,7 +165,7 @@ impl Settings {
         };
         Settings {
             locale: locale as usize,
-            percent: percent == 1,
+            style: Style::Decimal,
             notation: notation as usize,
             grouping: grouping as usize,
             sign: sign as usize,
@@ -197,22 +195,12 @@ fn numbering_system<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<(), Hal
     }
 }
 
-/// Checked whatever the style is.
-fn currency_code<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<(), Halt> {
-    let units = cx.to_units(value)?;
-    if units.len() == 3 && units.iter().all(|unit| u8::try_from(*unit).is_ok_and(|c| c.is_ascii_alphabetic())) {
-        Ok(())
-    } else {
-        Err(invalid(cx, "Invalid currency code : ", &units))
-    }
-}
-
 /// `SetNumberFormatDigitOptions`. The numbers of digits are read before the ways of rounding and converted after them.
 pub(super) fn read_digits<S: Store>(
     cx: &Scope<'_, S>,
     options: &Options<'_, '_, S>,
-    percent: bool,
-    compact: bool,
+    style: Style,
+    notation: usize,
 ) -> Result<Digits, Halt> {
     const FRACTION: [&str; 2] = ["minimumFractionDigits", "maximumFractionDigits"];
     const SIGNIFICANT: [&str; 2] = ["minimumSignificantDigits", "maximumSignificantDigits"];
@@ -234,10 +222,17 @@ pub(super) fn read_digits<S: Store>(
         let most = within(cx, SIGNIFICANT[1], significant[1], least, 21)?.unwrap_or(21);
         return Ok(Digits::Significant { least, most });
     }
-    if compact && !given(fraction) {
+    if notation == COMPACT && !given(fraction) {
         return Ok(Digits::Short);
     }
-    let usual = if percent { 0 } else { 3 };
+    let (usual_least, usual) = match style {
+        Style::Percent => (0, 0),
+        Style::Currency { code, .. } if notation == 0 => {
+            let digits = digits_of(&code);
+            (digits, digits)
+        }
+        _ => (0, 3),
+    };
     let least = within(cx, FRACTION[0], fraction[0], 0, 100)?;
     let most = within(cx, FRACTION[1], fraction[1], 0, 100)?;
     match (least, most) {
@@ -245,7 +240,10 @@ pub(super) fn read_digits<S: Store>(
             Err(cx.range_error("maximumFractionDigits value is out of range."))
         }
         (Some(least), most) => Ok(Digits::Fraction { least, most: most.unwrap_or(usual.max(least)) }),
-        (None, most) => Ok(Digits::Fraction { least: 0, most: most.unwrap_or(usual) }),
+        (None, most) => {
+            let most = most.unwrap_or(usual);
+            Ok(Digits::Fraction { least: usual_least.min(most), most })
+        }
     }
 }
 
@@ -327,12 +325,9 @@ impl Number {
     }
 }
 
-/// A piece of the text, and what `formatToParts` calls it.
-type Piece = (&'static str, String);
-
 impl Settings {
     pub(super) fn is_compact(&self) -> bool {
-        self.notation >= COMPACT
+        matches!(self.notation, COMPACT | COMPACT_LONG)
     }
 
     /// Rounds `number`, and says how many digits it has to show after the point.
@@ -372,79 +367,117 @@ impl Settings {
         (power, after)
     }
 
-    /// The pieces of `number`'s text in their order.
-    fn write(&self, number: Number) -> Vec<Piece> {
-        let mut pieces = Vec::new();
-        let mut power = 0;
-        // Zero as it is shown: a number that was rounded to it is one too.
-        let mut nothing = false;
-        match number.size {
-            Size::NotANumber => {
-                nothing = true;
-                pieces.push(("nan", "NaN".to_owned()));
-            }
-            Size::Infinite => pieces.push(("infinity", "∞".to_owned())),
-            Size::Finite(mut number) => {
-                if self.percent {
-                    number.shift(2);
-                }
-                let after;
-                (power, after) = self.scale(&mut number);
-                nothing = number.is_zero();
-                self.write_digits(&number, after, &mut pieces);
-            }
+    /// Scale the significand and account for a carry across the exponent boundary.
+    fn scientific(&self, number: &mut Decimal) -> (i64, usize) {
+        let step = if self.notation == ENGINEERING { 3 } else { 1 };
+        let exponent = number.magnitude().div_euclid(step) * step;
+        number.shift(-exponent);
+        let after = self.round(number);
+        if number.magnitude() == step {
+            number.shift(-step);
+            return (exponent + step, self.round(number));
         }
-        if let Some((short, long)) = usize::try_from(power - 1).ok().and_then(|at| THOUSANDS.get(at)) {
-            if self.notation == COMPACT_LONG {
-                pieces.push(("literal", " ".to_owned()));
-                pieces.push(("compact", (*long).to_owned()));
-            } else {
-                pieces.push(("compact", (*short).to_owned()));
-            }
-        }
-        if self.percent {
-            pieces.push((if self.is_compact() { "unit" } else { "percentSign" }, "%".to_owned()));
-        }
-        let (minus, plus) = (Some(("minusSign", "-")), Some(("plusSign", "+")));
-        let either = if number.negative { minus } else { plus };
-        let sign = match SIGNS[self.sign] {
-            "never" => None,
-            "always" => either,
-            "exceptZero" if nothing => None,
-            "exceptZero" => either,
-            "negative" if nothing => None,
-            _ if number.negative => minus,
-            _ => None,
-        };
-        if let Some((name, text)) = sign {
-            pieces.insert(0, (name, text.to_owned()));
-        }
-        pieces
+        (exponent, after)
     }
 
-    fn write_digits(&self, number: &Decimal, after: usize, pieces: &mut Vec<Piece>) {
-        let (whole, fraction) = number.text(self.whole as usize, after);
-        // How many digits there are before the first is set apart from the rest.
-        let from = match self.grouping {
-            NOT_GROUPED => usize::MAX,
-            TWO_BEFORE_A_GROUP => 5,
-            0 if self.is_compact() => 5,
-            _ => 4,
+    /// Emit borrowed pieces directly to the output string or the JS parts array.
+    fn write(&self, mut number: Number, mut put: impl FnMut(&str, &str) -> Result<(), Halt>) -> Result<(), Halt> {
+        let scientific = matches!(self.notation, SCIENTIFIC | ENGINEERING);
+        let (mut power, mut after) = (0, 0);
+        let nothing = match &mut number.size {
+            Size::NotANumber => true,
+            Size::Infinite => false,
+            Size::Finite(n) => {
+                if self.style == Style::Percent {
+                    n.shift(2);
+                }
+                (power, after) = if scientific { self.scientific(n) } else { self.scale(n) };
+                n.is_zero()
+            }
         };
-        // One to three digits, then always three.
-        let first = if whole.len() < from { whole.len() } else { (whole.len() - 1) % 3 + 1 };
-        let (head, mut rest) = whole.split_at(first);
-        pieces.push(("integer", head.to_owned()));
-        while !rest.is_empty() {
-            let (group, more) = rest.split_at(3);
-            pieces.push(("group", ",".to_owned()));
-            pieces.push(("integer", group.to_owned()));
-            rest = more;
+        let show = match SIGNS[self.sign] {
+            "never" => false,
+            "always" => true,
+            "exceptZero" => !nothing,
+            "negative" => number.negative && !nothing,
+            _ => number.negative,
+        };
+        let currency = matches!(self.style, Style::Currency { .. });
+        // A compact suffix uses the compact sign pattern even in accounting mode.
+        let parentheses = show && number.negative && (!self.is_compact() || power == 0)
+            && matches!(self.style, Style::Currency { accounting: true, .. });
+        if parentheses {
+            put("literal", "(")?;
+        } else if show && number.negative {
+            put("minusSign", "-")?;
+        } else if show {
+            put("plusSign", "+")?;
         }
-        if !fraction.is_empty() {
-            pieces.push(("decimal", ".".to_owned()));
-            pieces.push(("fraction", fraction));
+        if let Style::Currency { code, display, .. } = self.style {
+            let symbol = symbol(&code, display);
+            put("currency", symbol)?;
+            if matches!(number.size, Size::Finite(_)) && symbol.ends_with(char::is_alphabetic) {
+                put("literal", "\u{a0}")?;
+            }
         }
+        let mut one = false;
+        match number.size {
+            Size::NotANumber => put("nan", "NaN")?,
+            Size::Infinite => put("infinity", "∞")?,
+            Size::Finite(n) => {
+                let (whole, fraction) = n.text(self.whole as usize, after);
+                one = power == 0 && fraction.is_empty() && whole.trim_start_matches('0') == "1";
+                let from = match self.grouping {
+                    NOT_GROUPED => usize::MAX,
+                    TWO_BEFORE_A_GROUP => 5,
+                    0 if self.is_compact() => 5,
+                    _ => 4,
+                };
+                let first = if whole.len() < from { whole.len() } else { (whole.len() - 1) % 3 + 1 };
+                let (head, mut rest) = whole.split_at(first);
+                put("integer", head)?;
+                while !rest.is_empty() {
+                    let (group, more) = rest.split_at(3);
+                    put("group", ",")?;
+                    put("integer", group)?;
+                    rest = more;
+                }
+                if !fraction.is_empty() {
+                    put("decimal", ".")?;
+                    put("fraction", &fraction)?;
+                }
+                if scientific {
+                    put("exponentSeparator", "E")?;
+                    if power < 0 {
+                        put("exponentMinusSign", "-")?;
+                    }
+                    put("exponentInteger", &power.unsigned_abs().to_string())?;
+                } else if power > 0 {
+                    let (short, long) = THOUSANDS[power as usize - 1];
+                    if self.notation == COMPACT_LONG && !currency {
+                        put("literal", " ")?;
+                        put("compact", long)?;
+                    } else {
+                        put("compact", short)?;
+                    }
+                }
+            }
+        }
+        match self.style {
+            Style::Percent => put(if self.is_compact() { "unit" } else { "percentSign" }, "%")?,
+            Style::Unit { unit, display } => {
+                let label = unit_text(unit, display, one);
+                if label.starts_with(' ') {
+                    put("literal", " ")?;
+                }
+                put("unit", label.trim_start())?;
+            }
+            _ => {}
+        }
+        if parentheses {
+            put("literal", ")")?;
+        }
+        Ok(())
     }
 }
 
@@ -452,7 +485,12 @@ impl Settings {
 const THOUSANDS: [(&str, &str); 4] = [("K", "thousand"), ("M", "million"), ("B", "billion"), ("T", "trillion")];
 
 fn text<'s, S: Store>(cx: &'s Scope<'_, S>, settings: Settings, number: Number) -> Out<'s> {
-    cx.string(&settings.write(number).into_iter().map(|(_, text)| text).collect::<String>())
+    let mut result = String::new();
+    settings.write(number, |_, text| {
+        result.push_str(text);
+        Ok(())
+    })?;
+    cx.string(&result)
 }
 
 /// `toLocaleString` of the number or BigInt `value`, for `asker`.
@@ -483,7 +521,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let made = create_from(cx, &args, PROTO, Class::NumberFormat, SLOTS)?;
     let locale = locale(cx, args.get(0))?;
     let settings = Settings::read(cx, locale, &Options::new(cx, args.get(1), "Intl.NumberFormat")?)?;
-    cx.set_slot(made, SETTINGS, cx.int(settings.packed()));
+    cx.set_slot(made, SETTINGS, cx.number(settings.format_bits()));
     cx.set_slot(made, BOUND, cx.undefined());
     Ok(made)
 }
@@ -498,7 +536,7 @@ fn is_format<S: Store>(cx: &Scope<'_, S>, value: Local) -> bool {
 
 fn settings_of<S: Store>(cx: &Scope<'_, S>, format: Local) -> Result<Settings, Halt> {
     let scope = cx.child();
-    Ok(Settings::unpacked(scope.to_int32(scope.slot(format, SETTINGS)?)?))
+    Ok(Settings::from_format_bits(scope.to_number(scope.slot(format, SETTINGS)?)?))
 }
 
 /// `UnwrapNumberFormat`. No object has a format hidden in it, see [`construct`].
@@ -534,15 +572,19 @@ fn format_to_parts<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s
     if !is_format(cx, args.this()) {
         return Err(wrong_receiver(cx, args.this(), "Intl.NumberFormat.prototype.formatToParts"));
     }
-    let pieces = settings_of(cx, args.this())?.write(Number::of(cx, args.get(0))?);
+    let settings = settings_of(cx, args.this())?;
+    let number = Number::of(cx, args.get(0))?;
     let list = cx.array()?;
-    for (i, (name, text)) in (0..).zip(pieces) {
+    let mut i = 0;
+    settings.write(number, |name, text| {
         let each = cx.child();
         let piece = each.object()?;
         each.create(piece, each.key("type")?, each.string(name)?)?;
-        each.create(piece, each.key("value")?, each.string(&text)?)?;
+        each.create(piece, each.key("value")?, each.string(text)?)?;
         each.create(list, Key::Index(i), piece)?;
-    }
+        i += 1;
+        Ok(())
+    })?;
     Ok(list)
 }
 
@@ -555,7 +597,23 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
     let count = |name: &str, number: u32| put(name, cx.int(number as i32));
     say("locale", ENGLISH[settings.locale])?;
     say("numberingSystem", "latn")?;
-    say("style", if settings.percent { "percent" } else { "decimal" })?;
+    match settings.style {
+        Style::Decimal => say("style", "decimal")?,
+        Style::Percent => say("style", "percent")?,
+        Style::Currency { code, display, accounting } => {
+            say("style", "currency")?;
+            say("currency", std::str::from_utf8(&code).expect("currency codes are ASCII"))?;
+            say("currencyDisplay", CURRENCY_DISPLAYS[display])?;
+            // With signs disabled Chrome reports the standard pattern even if accounting was requested.
+            let accounting = accounting && SIGNS[settings.sign] != "never";
+            say("currencySign", CURRENCY_SIGNS[usize::from(accounting)])?;
+        }
+        Style::Unit { unit, display } => {
+            say("style", "unit")?;
+            say("unit", unit_name(unit))?;
+            say("unitDisplay", UNIT_DISPLAYS[display])?;
+        }
+    }
     count("minimumIntegerDigits", settings.whole)?;
     let (fraction, significant) = match settings.digits {
         Digits::Fraction { least, most } => (Some((least, most)), None),
@@ -574,7 +632,7 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
         Some(name) => say("useGrouping", name)?,
         None => put("useGrouping", cx.boolean(false))?,
     }
-    say("notation", if settings.is_compact() { "compact" } else { "standard" })?;
+    say("notation", if settings.is_compact() { "compact" } else { NOTATIONS[settings.notation] })?;
     if settings.is_compact() {
         say("compactDisplay", if settings.notation == COMPACT_LONG { "long" } else { "short" })?;
     }
@@ -588,13 +646,14 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
 
 #[cfg(test)]
 mod tests {
-    use super::{Digits, Settings};
+    use super::{Digits, Settings, Style};
 
     #[test]
     fn settings_fit_one_number() {
+        assert_eq!(super::WIDTHS.iter().sum::<u32>(), 30);
         let all = Settings {
             locale: 1,
-            percent: true,
+            style: Style::Decimal,
             notation: 2,
             grouping: 3,
             sign: 4,
@@ -605,6 +664,11 @@ mod tests {
         for settings in digits.map(|digits| Settings { digits, ..all }).into_iter().chain([Settings::plain(0)]) {
             assert!(settings.packed() >= 0);
             assert_eq!(Settings::unpacked(settings.packed()), settings);
+            let currency = Style::Currency { code: *b"ZZZ", display: 2, accounting: true };
+            for style in [Style::Decimal, Style::Percent, currency, Style::Unit { unit: 44, display: 2 }] {
+                let format = Settings { style, ..settings };
+                assert_eq!(Settings::from_format_bits(format.format_bits()), format);
+            }
         }
     }
 }

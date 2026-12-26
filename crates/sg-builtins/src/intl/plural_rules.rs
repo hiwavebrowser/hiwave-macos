@@ -1,5 +1,6 @@
 //! `Intl.PluralRules` in English: which form of a word goes with a number, as in `1 day` and `2 days`, or `1st` and `2nd`.
 use super::number_format::{read_digits, Digits, Number, Settings, Size, COMPACT, COMPACT_LONG, NOTATIONS};
+use super::style::Style;
 use super::{locale, supported_locales_of, Options, ENGLISH};
 use crate::iterator::wrong_receiver;
 use crate::{built, create_from, kept, lacking, link, members, Out};
@@ -43,7 +44,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     let long = options.one_of("compactDisplay", &["short", "long"])? == 1;
     settings.whole = options.number("minimumIntegerDigits", 1, 21)?.unwrap_or(1);
-    settings.digits = read_digits(cx, &options, false, settings.notation == COMPACT)?;
+    settings.digits = read_digits(cx, &options, Style::Decimal, settings.notation)?;
     if settings.notation == COMPACT && long {
         settings.notation = COMPACT_LONG;
     }
