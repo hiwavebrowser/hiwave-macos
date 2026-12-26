@@ -279,6 +279,8 @@ ops! {
     /// A new object whose prototype is `Object.prototype`.
     NewObject { d: W }
     NewArray { d: W }
+    /// A new regular expression: a literal's text and its flags, as `sg_regexp::Flags::bits` gives them.
+    RegExp { d: W, source: Name, flags: Int32 }
     /// What the function of tagged template `t` is given first: the frozen array of its strings. Each template has one
     /// array, made when it is first reached and the same ever after.
     LoadTemplate { d: W, t: Tpl }

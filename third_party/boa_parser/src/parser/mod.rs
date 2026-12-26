@@ -153,6 +153,12 @@ impl<'a, R: ReadChar> Parser<'a, R> {
         self.cursor.set_stack_budget(bytes);
     }
 
+    /// HIWAVE PATCH (regexp-by-caller): a regular expression literal's flags are checked as before, and its pattern is not:
+    /// the caller finds its mistakes in the finished tree.
+    pub fn set_regexp_by_caller(&mut self) {
+        self.cursor.set_regexp_by_caller();
+    }
+
     /// Parse the full input as a [ECMAScript Script][spec] into the boa AST representation without source text.
     /// The resulting `Script` can be compiled into boa bytecode and executed in the boa vm.
     ///

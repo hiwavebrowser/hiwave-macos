@@ -5,6 +5,7 @@
 //! attached and stays as its test double. Native code, the built-in library included, works through a [`Scope`].
 #![forbid(unsafe_code)]
 
+mod attached;
 mod convert;
 mod elements;
 mod generator;
@@ -14,6 +15,7 @@ mod iterate;
 mod jobs;
 pub mod model;
 mod numeric;
+mod regexp;
 mod registers;
 mod runtime;
 mod scope;

@@ -5,6 +5,7 @@
 //!
 //! A call from JavaScript to JavaScript pushes a frame record and stays in the loop. Native code that calls back in
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
+use crate::attached::Attached;
 use crate::convert::{string_to_number, to_int32, with_number_text};
 use crate::host::{Around, Collate, Host, Retag};
 use crate::jobs::{no_resume, Promises, Resume};
@@ -179,6 +180,7 @@ pub struct Vm<S: Store> {
     pub(crate) resuming: Cell<Option<u32>>,
     pub(crate) resume: Cell<Resume<S>>,
     pub(crate) running_jobs: Cell<bool>,
+    pub(crate) attached: Attached,
 }
 
 impl<S: Store> Vm<S> {
@@ -207,6 +209,7 @@ impl<S: Store> Vm<S> {
             resuming: Cell::new(None),
             resume: Cell::new(no_resume),
             running_jobs: Cell::new(false),
+            attached: Attached::default(),
         };
         vm.realm().map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -686,6 +689,7 @@ impl<S: Store> Vm<S> {
             Op::NewObject { d } => set!(d, ok!(store.new_object(&registers[intrinsic::OBJECT_PROTO], Class::Ordinary, 0))),
             Op::LoadTemplate { d, t } => set!(d, ok!(self.template(at, usize::from(t)))),
             Op::NewArray { d } => set!(d, ok!(store.new_object(&registers[intrinsic::ARRAY_PROTO], Class::Array, 0))),
+            Op::RegExp { d, source, flags } => set!(d, ok!(self.regexp_literal(at.consts[usize::from(source)].atom, flags))),
             Op::GetProp { d, o, name, fb: _ } => {
                 let key = at.consts[usize::from(name)].key;
                 set!(d, ok!(self.get(&r[usize::from(o)], key)));
@@ -1261,7 +1265,7 @@ impl<S: Store> Vm<S> {
                     }
                     // Everything about objects is out of the loop: see `object_op`.
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::NewObject { .. }
-                    | Op::NewArray { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
+                    | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
                     | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }

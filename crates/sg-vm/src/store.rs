@@ -309,6 +309,8 @@ classes! {
     PluralRules,
     /// One slot: the language tag, in its canonical form.
     Locale,
+    /// Slot 0 is the pattern's text as it was given, 1 the flags as a number, 2 the library's.
+    RegExp,
 }
 
 impl Class {
@@ -321,6 +323,8 @@ impl Class {
 impl Class {
     /// The slots an error is made with.
     pub const ERROR_SLOTS: u8 = 3;
+    /// The slots of a regular expression.
+    pub const REGEXP_SLOTS: u8 = 3;
 
     /// Whether the index properties of such an object are the ones stored with it and no others, so that a store that
     /// finds none stored knows there is none. The classes it is true of are listed, and a new one is not among them
@@ -390,6 +394,12 @@ names! {
     INPUT = "input",
     JOIN = "join",
     THEN = "then",
+    LAST_INDEX = "lastIndex",
+    EXEC = "exec",
+    SOURCE = "source",
+    FLAGS = "flags",
+    GROUPS = "groups",
+    INDICES = "indices",
 }
 
 /// Where a walk through a table goes on: at the first entry whose number is not below `number`. An entry's number says
