@@ -2,7 +2,7 @@
 //! Uses a test-only `makeProxy` / `revokeProxy` / `op_*` harness; global `Proxy` stays unbuilt until Step 4.
 use sg_bytecode::compile;
 use sg_vm::model::Model;
-use sg_vm::{intrinsic, Args, Attrs, Class, Halt, Key, Local, Property, Scope, Store, Vm};
+use sg_vm::{intrinsic, Args, Attrs, Class, Halt, Key, Local, NativeFn, Property, Scope, Store, Vm};
 
 fn install_harness<S: Store>(vm: &Vm<S>) {
     let cx = vm.scope();
@@ -50,7 +50,7 @@ fn install_harness<S: Store>(vm: &Vm<S>) {
         let enumerable = if has("enumerable")? { Some(cx.to_boolean(cx.get(d, cx.key("enumerable")?)?)) } else { None };
         let configurable = if has("configurable")? { Some(cx.to_boolean(cx.get(d, cx.key("configurable")?)?)) } else { None };
         let prop = Property { value, getter: None, setter: None, writable, enumerable, configurable };
-        Ok(cx.boolean(cx.define_own(obj, key, prop)?))
+        Ok(cx.boolean(cx.define_own(obj, key, &prop)?))
     }
     fn get_desc<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
         let obj = args.get(0);
@@ -64,8 +64,8 @@ fn install_harness<S: Store>(vm: &Vm<S>) {
         Ok(out)
     }
 
-    for (name, len, f) in [
-        ("makeProxy", 2, make_proxy::<S> as _),
+    let entries: [(&str, u32, NativeFn<S>); 10] = [
+        ("makeProxy", 2, make_proxy::<S>),
         ("revokeProxy", 1, revoke::<S>),
         ("getProto", 1, get_proto::<S>),
         ("setProto", 2, set_proto::<S>),
@@ -75,7 +75,8 @@ fn install_harness<S: Store>(vm: &Vm<S>) {
         ("ownKeys", 1, keys::<S>),
         ("defProp", 3, def_prop::<S>),
         ("getDesc", 2, get_desc::<S>),
-    ] {
+    ];
+    for (name, len, f) in entries {
         let func = cx.function(name, len, f).unwrap();
         cx.define(global, cx.key(name).unwrap(), func, Attrs::HIDDEN).unwrap();
     }
