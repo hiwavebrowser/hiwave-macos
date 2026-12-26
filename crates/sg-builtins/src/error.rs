@@ -110,6 +110,17 @@ fn aggregate<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Ok(error)
 }
 
+/// The `AggregateError` a built-in throws, with the array of `errors`.
+pub(crate) fn aggregate_of<'s, S: Store>(cx: &'s Scope<'_, S>, message: &str, errors: Local) -> Out<'s> {
+    let error = cx.error_object(cx.at(kept::AGGREGATE_ERROR_PROTO))?;
+    let text = cx.string(message)?;
+    cx.define(error, names::MESSAGE, text, Attrs::HIDDEN)?;
+    cx.define(error, cx.key("errors")?, errors, Attrs::HIDDEN)?;
+    cx.set_slot(error, MESSAGE, text);
+    capture(cx, error)?;
+    Ok(error)
+}
+
 /// The property as text, or `missing` when it is `undefined`.
 fn text_of<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, missing: &str) -> Result<Vec<u16>, Halt> {
     let scope = cx.child();
