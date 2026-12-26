@@ -286,6 +286,8 @@ classes! {
     FinalizationRegistry,
     /// What a call of a generator function makes: five slots, which `generator.rs` describes.
     Generator,
+    /// What `console.createTask` makes.
+    ConsoleTask,
     /// As `DisposableStack`.
     AsyncDisposableStack,
 }

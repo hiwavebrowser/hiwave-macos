@@ -40,6 +40,8 @@ pub trait Host {
     fn locale(&self) -> Option<&str> {
         None
     }
+    /// A call of `console.method` made a message, and this is its text.
+    fn console(&self, _method: &str, _text: &str) {}
 }
 
 /// The order of two texts in a locale, or `None` where it is not known.
@@ -74,6 +76,12 @@ impl Around {
         let answer = read(&zone);
         *last.borrow_mut() = Some(zone);
         Ok(answer)
+    }
+
+    pub(crate) fn console(&self, method: &str, text: &[u16]) {
+        if let Some(host) = &self.host {
+            host.console(method, &String::from_utf16_lossy(text));
+        }
     }
 
     pub(crate) fn forget(&self) {
