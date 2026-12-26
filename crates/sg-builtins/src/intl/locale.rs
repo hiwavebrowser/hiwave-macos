@@ -119,8 +119,14 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     } else {
         let parts = Parts::of(&tag);
         let old = [Some(parts.language), parts.script, parts.region];
-        let all: Vec<&str> = new.iter().zip(old).filter_map(|(new, old)| new.as_deref().or(old)).collect();
-        retag(cx, TagForm::Canonical, &all.join("-"))?
+        let mut all = String::with_capacity(17);
+        for part in new.iter().zip(old).filter_map(|(new, old)| new.as_deref().or(old)) {
+            if !all.is_empty() {
+                all.push('-');
+            }
+            all.push_str(part);
+        }
+        retag(cx, TagForm::Canonical, &all)?
     };
     cx.set_slot(made, TAG, cx.string(&tag)?);
     Ok(made)
@@ -143,12 +149,13 @@ impl<'a> Parts<'a> {
 }
 
 /// The tag of `this`, for the property or method `name`.
-fn own_tag<S: Store>(cx: &Scope<'_, S>, args: &Args, name: &str) -> Result<String, Halt> {
+fn own_tag<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args, name: &str) -> Out<'s> {
+    tag_of(cx, args.this())?.ok_or_else(|| wrong_receiver(cx, args.this(), &format!("Intl.Locale.prototype.{name}")))
+}
+
+fn tag_text<S: Store>(cx: &Scope<'_, S>, args: &Args, name: &str) -> Result<String, Halt> {
     let scope = cx.child();
-    match tag_of(&scope, args.this())? {
-        Some(tag) => Ok(String::from_utf16_lossy(&scope.units(tag))),
-        None => Err(wrong_receiver(cx, args.this(), &format!("Intl.Locale.prototype.{name}"))),
-    }
+    Ok(String::from_utf16_lossy(&scope.units(own_tag(&scope, args, name)?)))
 }
 
 fn maybe<'s, S: Store>(cx: &'s Scope<'_, S>, text: Option<&str>) -> Out<'s> {
@@ -156,23 +163,23 @@ fn maybe<'s, S: Store>(cx: &'s Scope<'_, S>, text: Option<&str>) -> Out<'s> {
 }
 
 fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    cx.string(&own_tag(cx, &args, "toString")?)
+    own_tag(cx, &args, "toString")
 }
 
 fn base_name<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    cx.string(&own_tag(cx, &args, "baseName")?)
+    own_tag(cx, &args, "baseName")
 }
 
 fn language<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    cx.string(Parts::of(&own_tag(cx, &args, "language")?).language)
+    cx.string(Parts::of(&tag_text(cx, &args, "language")?).language)
 }
 
 fn script<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    maybe(cx, Parts::of(&own_tag(cx, &args, "script")?).script)
+    maybe(cx, Parts::of(&tag_text(cx, &args, "script")?).script)
 }
 
 fn region<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    maybe(cx, Parts::of(&own_tag(cx, &args, "region")?).region)
+    maybe(cx, Parts::of(&tag_text(cx, &args, "region")?).region)
 }
 
 /// The getters for what only an extension of the tag could give.
@@ -199,7 +206,7 @@ fn numeric<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 /// A new object with the tag of `this` in the form `form`.
 fn changed<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, name: &str, form: TagForm) -> Out<'s> {
-    let tag = retag(cx, form, &own_tag(cx, args, name)?)?;
+    let tag = retag(cx, form, &tag_text(cx, args, name)?)?;
     let made = cx.object_with(cx.at(PROTO), Class::Locale, SLOTS)?;
     cx.set_slot(made, TAG, cx.string(&tag)?);
     Ok(made)
