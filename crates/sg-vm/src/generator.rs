@@ -5,7 +5,8 @@
 //! register stack, wherever that is by then, and enters the loop at the instruction kept beside them; stopping
 //! copies them out again. Nothing holds a place in the register stack across the two.
 
-use crate::interp::{intrinsic, Failure, Halt, Vm, RESERVE};
+use crate::interp::{Failure, Halt, Vm, RESERVE};
+use crate::registers::{intrinsic, kept};
 use crate::scope::{Local, Scope};
 use crate::store::{names, Callable, Class, ErrorKind, OutOfMemory, Store, Word};
 use sg_bytecode::Function;
@@ -48,7 +49,7 @@ impl<S: Store> Vm<S> {
         let callee = cx.root(registers[base].get())?;
         // The function's `prototype` as it is now, or the realm's when that is no object.
         let mut proto = cx.get(callee, names::PROTOTYPE)?;
-        for realm in [intrinsic::GENERATOR_PROTO, intrinsic::OBJECT_PROTO] {
+        for realm in [kept::GENERATOR_PROTO, intrinsic::OBJECT_PROTO] {
             if !cx.is_object(proto) {
                 proto = cx.at(realm);
             }
@@ -159,7 +160,7 @@ impl<S: Store> Vm<S> {
     /// A new generator function's own properties beside `length` and `name`: its prototype is the realm's for
     /// generator functions, and its `prototype` a new object with nothing in it.
     pub(crate) fn furnish_generator(&self, cx: &Scope<'_, S>, f: Local) -> R<()> {
-        let (functions, generators) = (cx.at(intrinsic::GENERATOR_FUNCTION_PROTO), cx.at(intrinsic::GENERATOR_PROTO));
+        let (functions, generators) = (cx.at(kept::GENERATOR_FUNCTION_PROTO), cx.at(kept::GENERATOR_PROTO));
         if cx.is_object(functions) {
             cx.set_proto(f, functions);
         }

@@ -1,5 +1,5 @@
 //! Emitting code with labels.
-use crate::func::{Const, Function, Handler, Position};
+use crate::func::{Const, Function, Handler, Part, Position};
 use crate::op::Op;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -14,7 +14,7 @@ pub enum AsmError {
     JumpTooFar,
     /// A label was used and never bound.
     Unbound,
-    /// More than 65 535 constants, functions or feedback slots, or 2^32 instructions.
+    /// More than 65 535 constants, functions, templates or feedback slots, or 2^32 instructions.
     TooLarge,
 }
 
@@ -110,6 +110,13 @@ impl Assembler {
         let k = index(self.function.functions.len())?;
         self.function.functions.push(f);
         Ok(k)
+    }
+
+    /// The strings of one tagged template. Every template is one of its own, whatever strings it has.
+    pub fn template(&mut self, parts: Box<[Part]>) -> Result<u16, AsmError> {
+        let t = index(self.function.templates.len())?;
+        self.function.templates.push(parts);
+        Ok(t)
     }
 
     /// Protects `start..end`. Call for inner ranges first.

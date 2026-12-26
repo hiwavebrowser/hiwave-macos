@@ -15,12 +15,16 @@ mod builtins;
 mod classes;
 mod date;
 mod destructuring;
+mod disposable;
+mod early;
 mod errors;
+mod escapes;
 mod for_in;
 mod functions;
 mod generated;
 mod generators;
 mod global;
+mod index_writes;
 mod iteration;
 mod iterator;
 mod json;
@@ -39,6 +43,7 @@ mod reviewed;
 mod set;
 mod string;
 mod symbols;
+mod tagged;
 mod vm_messages;
 
 fn on_script_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {

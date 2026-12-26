@@ -2,7 +2,8 @@
 //!
 //! Checked here, for a function and every function in it:
 //! - every register an instruction names is in the frame, a call's window included;
-//! - every constant, name, nested function and feedback slot is in its table, and a name is a string;
+//! - every constant, name, nested function, tagged template and feedback slot is in its table, and a name is a string;
+//! - a tagged template has at least one part, and each part's constants are strings;
 //! - every jump lands on an instruction, only `Loop` goes backwards, and the last instruction does not continue;
 //! - every handler's range is not empty, its target is after it, and two ranges are apart or nested with the
 //!   inner one first, so `Function::handler` finds the innermost one;
@@ -30,6 +31,8 @@ pub enum Fault {
     /// A `Name` that is not a string.
     Name,
     Function,
+    /// An instruction's template that is not there, or one with no part or a part that is not a string.
+    Template,
     Feedback,
     /// An empty range, a target that is not after it in the code, or two ranges that overlap without the one
     /// listed first being inside the other.
@@ -41,7 +44,7 @@ pub enum Fault {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VerifyError {
     /// The instruction, or the handler for `Fault::Handler` (the later of two that do not nest), or the position
-    /// for `Fault::Position`. Which function it is in is not said.
+    /// for `Fault::Position`, or the template when it is the template itself that is wrong. Which function it is in is not said.
     pub at: usize,
     pub fault: Fault,
 }
@@ -70,6 +73,12 @@ fn verify_one(f: &Function) -> Result<(), VerifyError> {
     shape(!f.code.is_empty() && u32::try_from(f.code.len()).is_ok())?;
     for (pc, &op) in f.code.iter().enumerate() {
         check(f, pc, op).map_err(|fault| VerifyError { at: pc, fault })?;
+    }
+    let string = |k: u16| matches!(f.consts.get(usize::from(k)), Some(Const::Str(_)));
+    for (at, t) in f.templates.iter().enumerate() {
+        if t.is_empty() || !t.iter().all(|part| string(part.raw) && part.cooked.is_none_or(string)) {
+            return Err(VerifyError { at, fault: Fault::Template });
+        }
     }
     let last = f.code.len() - 1;
     if !f.code[last].ends_flow() {
@@ -135,6 +144,7 @@ fn check(f: &Function, pc: usize, op: Op) -> Result<(), Fault> {
         Operand::K(k) => need(usize::from(k) < f.consts.len(), Fault::Constant),
         Operand::Name(k) => need(matches!(f.consts.get(usize::from(k)), Some(Const::Str(_))), Fault::Name),
         Operand::Fun(k) => need(usize::from(k) < f.functions.len(), Fault::Function),
+        Operand::Tpl(t) => need(usize::from(t) < f.templates.len(), Fault::Template),
         Operand::Fb(k) => need(k < f.feedback, Fault::Feedback),
         Operand::Rel(_) | Operand::To(_) | Operand::Imm(_) | Operand::Argc(_) | Operand::Depth(_) | Operand::Slot(_) => {}
         Operand::Int8(_) | Operand::Int32(_) => {}

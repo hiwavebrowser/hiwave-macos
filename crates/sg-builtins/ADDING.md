@@ -11,11 +11,12 @@ a program which reads one stops instead of being told the name does not exist.
   the programs that stop while the part is not built. A program leaves `MUST_STOP` when the part answers it and
   goes into a recorded list;
 - its recorded answers, `crates/sg-engine/tests/chrome148/LIST.txt`;
-- in `src/lib.rs` one thing only: the `#[allow(dead_code)]` on its register's line in `kept` comes off when the
-  part uses the register. Its `mod` line, its `install` call and its two registers are there already.
+- nothing in `src/lib.rs`: its `mod` line and its `install` call are there already. So are its two registers, in the
+  list `kept` of `crates/sg-vm/src/registers.rs`. A part that needs more adds a line there with how many it takes; two
+  that overlap do not compile.
 
 Everything else has no file yet: `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry`, `Proxy`, `DataView`, the
-typed arrays, `Atomics`, `Intl`, `Temporal`, the disposable stacks, `WebAssembly`, `console`. Their globals are
+typed arrays, `Atomics`, `Intl`, `Temporal`, `AsyncDisposableStack`, `WebAssembly`, `console`. Their globals are
 marked as not built by `GLOBALS` in `src/lib.rs`. A part among them
 starts by asking for its file, its `mod` and `install` lines and its registers.
 
@@ -61,6 +62,7 @@ starts by asking for its file, its `mod` and `install` lines and its registers.
   are the interpreter's.
 - **A promise from native code**: `cx.vm().promises()` makes, resolves and rejects one, and waits for one. A thing that
   is to happen later is a job: an object put in the queue with `cx.enqueue`, never a call from where it is settled.
+  `queue_call` makes one that calls a function, the host's own ones too.
 - **A method that a value may have**: `iterator::method`, the language's `GetMethod`, with Chrome's error for what is
   there and is no function.
 - **A message that names a value**: `message::complain(cx, before, value, after)`. It finds the text Chrome shows for
@@ -74,6 +76,8 @@ starts by asking for its file, its `mod` and `install` lines and its registers.
 - **Reading many elements**: `array::elements` has `get_at` and `find_at`, which read a plain one with no property lookup
   (`Scope::element`), and `seek` for a loop that runs none of the program's code. The rules for a row the store lends
   are at `Store::with_elements`.
+- **Writing an element**: `Scope::set_as` and what is built on it write a plain one with no property lookup by themselves.
+  `Scope::put_element` is for a method that has to know whether that happened, as `push` does.
 - **A map or set**: `Scope::table_put` and its neighbours, on an object of class `Map` or `Set`. `table_next` walks it
   with a `Cursor`, which stays right whatever the program does to the entries meanwhile. A key is looked up anew after
   any code of the program has run.

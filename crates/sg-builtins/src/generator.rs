@@ -11,8 +11,8 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let functions = cx.object_with(cx.at(intrinsic::FUNCTION_PROTO), Class::Ordinary, 0)?;
     let generators = cx.object_with(cx.at(kept::ITERATOR_PROTO), Class::Ordinary, 0)?;
-    cx.keep(intrinsic::GENERATOR_FUNCTION_PROTO, functions);
-    cx.keep(intrinsic::GENERATOR_PROTO, generators);
+    cx.keep(kept::GENERATOR_FUNCTION_PROTO, functions);
+    cx.keep(kept::GENERATOR_PROTO, generators);
     // `GeneratorFunction` is no global: a program reaches it through a generator function.
     let constructor = cx.constructor("GeneratorFunction", 1, from_text::<S>)?;
     cx.set_proto(constructor, cx.at(kept::FUNCTION));
