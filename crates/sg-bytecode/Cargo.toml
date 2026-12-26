@@ -11,3 +11,5 @@ license = "AGPL-3.0-or-later"
 boa_ast = { version = "0.22", features = ["annex-b"] }
 boa_interner = "0.22"
 boa_parser = { version = "0.22", features = ["annex-b"] }
+# Whether a literal is a regular expression.
+sg-regexp = { path = "../sg-regexp" }

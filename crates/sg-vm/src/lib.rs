@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod async_fn;
+mod attached;
 mod convert;
 mod elements;
 mod generator;
@@ -15,6 +16,7 @@ mod iterate;
 mod jobs;
 pub mod model;
 mod numeric;
+mod regexp;
 mod registers;
 mod runtime;
 mod scope;
