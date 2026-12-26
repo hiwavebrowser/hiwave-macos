@@ -16,7 +16,7 @@ function take(skip) {
 function via() { return take(take); }
 function direct() { return Error('direct'); }
 Error.stackTraceLimit = 2;
-let e = middle();
+var e = middle();
 Error.stackTraceLimit = 1;
 e.name = 'Renamed';
 show(e);
@@ -35,5 +35,7 @@ show(recurse(4));
 Error.stackTraceLimit = 10;
 var o = {}; if (Error.captureStackTrace) Error.captureStackTrace(o); print(typeof o.stack);
 Error.stackTraceLimit = 1; print(typeof new Error('m').stack);
+Error.stackTraceLimit = 10;
 var e = new Error('m'); Error.stackTraceLimit = 0; print(typeof e.stack);
+Error.stackTraceLimit = 10;
 var e = new Error('m'); print(typeof e.stack);

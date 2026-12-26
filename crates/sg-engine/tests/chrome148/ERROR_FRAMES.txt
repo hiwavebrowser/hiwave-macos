@@ -1,4 +1,4 @@
-==== sg-case 312122dd32bafc4e
+==== sg-case d376ae41e9586462
 Renamed: bad
     at leaf (<anonymous>:6:12)
     at middle (<anonymous>:9:12)
@@ -19,4 +19,8 @@ Error: inside
 Error
     at recurse (<anonymous>:32:49)
     at recurse (<anonymous>:32:34)
+string
+string
+string
+string
 # ok
