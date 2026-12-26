@@ -1,0 +1,22 @@
+==== sg-case bef61ee5a82a86e8
+"function outer /* keep */(x) {\n    return function nested( y ) { /* body */ return x + y; };\n}"
+"function nested( y ) { /* body */ return x + y; }"
+"( x /* a */ ) => (x + 1)"
+"['m' + marker](x) {return x}"
+"get size() { return 3; }"
+"set size(n) {}"
+"async work(x) { return x; }"
+"class Example {\n    constructor( x ) { this.x = x; }\n    static hello( ) { return 1; }\n    method(){ return this.x; }\n}"
+"hello( ) { return 1; }"
+"method(){ return this.x; }"
+"class Empty extends Example {}"
+"function* generator(x) { yield x; }"
+"async function task() { return 1; }"
+"async (x) => x"
+"function () { return '🌊'; }"
+"class { value(){} }"
+"x=>x"
+"function () { [native code] }"
+"function Array() { [native code] }"
+true
+# ok

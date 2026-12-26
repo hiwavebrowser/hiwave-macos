@@ -8,31 +8,31 @@ impl<'a> Body<'a, '_> {
         if f.contains_direct_eval() {
             return unsupported("direct eval");
         }
-        self.async_fn(Some(f.name().sym()), false, false, f.parameters(), f.body(), f.scopes(), None, d)
+        self.async_fn(Some(f.name().sym()), false, false, f.parameters(), f.body(), f.scopes(), None, f.linear_span(), d)
     }
 
     pub(super) fn async_expression(&mut self, f: &AsyncFunctionExpression, name: Option<Sym>, d: u8) -> R {
         if f.contains_direct_eval() {
             return unsupported("direct eval");
         }
-        self.async_fn(name, f.has_binding_identifier(), false, f.parameters(), f.body(), f.scopes(), f.name_scope(), d)
+        self.async_fn(name, f.has_binding_identifier(), false, f.parameters(), f.body(), f.scopes(), f.name_scope(), f.linear_span(), d)
     }
 
     pub(super) fn async_arrow(&mut self, f: &AsyncArrowFunction, name: Option<Sym>, d: u8) -> R {
         if f.contains_direct_eval() {
             return unsupported("direct eval");
         }
-        self.async_fn(name, false, true, f.parameters(), f.body(), f.scopes(), None, d)
+        self.async_fn(name, false, true, f.parameters(), f.body(), f.scopes(), None, f.linear_span(), d)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn async_fn(
         &mut self, name: Option<Sym>, named: bool, arrow: bool, params: &FormalParameterList, body: &FunctionBody,
-        scopes: &FunctionScopes, name_scope: Option<&Scope>, d: u8,
+        scopes: &FunctionScopes, name_scope: Option<&Scope>, span: LinearSpan, d: u8,
     ) -> R {
         let strict = self.flags.strict || body.strict();
         let flags = Flags { strict, arrow, async_fn: true, ..Flags::default() };
-        self.function_in(Context::default(), name, "", named, flags, params, body, scopes, name_scope, d)
+        self.function_in(Context::default(), name, "", named, flags, params, body, scopes, name_scope, Some(span), d)
     }
 
     /// The start of an async function: creates the promise and suspended state before parameter evaluation so any
@@ -127,7 +127,7 @@ impl<'a> Body<'a, '_> {
             async_fn: matches!(m.kind(), MethodDefinitionKind::Async),
             ..Flags::default()
         };
-        self.function_in(Context::default(), literal, prefix, false, flags, m.parameters(), m.body(), m.scopes(), None, a)?;
+        self.function_in(Context::default(), literal, prefix, false, flags, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), a)?;
         if literal.is_none() {
             self.asm.emit(Op::NameFunction { f: a, k, kind });
         }

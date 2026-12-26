@@ -82,6 +82,8 @@ pub struct Flags {
 /// ([`Flags::new_target`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Function {
+    /// One shared script and the byte range of this definition. Absent for synthetic functions.
+    pub source: Option<(Rc<str>, u32, u32)>,
     pub name: String,
     /// Parameters that get a register. Arguments past them are dropped.
     pub params: u8,
