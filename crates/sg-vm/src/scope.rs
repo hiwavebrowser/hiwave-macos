@@ -3,7 +3,7 @@
 //! A [`Local`] names a register above the running frames, so the collector keeps what it holds current. A [`Scope`]
 //! gives them out and takes them all back when it ends. Nothing here hands out a heap value that outlives the next
 //! allocation: [`Scope::peek`] is for tests of kind and for numbers.
-use crate::host::{Side, Zone};
+use crate::host::{Side, TagForm, Zone};
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, FUEL, RESERVE};
 use crate::runtime::Descriptor;
 use crate::store::{Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
@@ -664,6 +664,22 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.save_element(array, self.store().class(array), i, d);
     }
 
+    /// As [`Scope::view`], for a `DataView`: its elements are its bytes.
+    pub fn data_view(&self, view: Local) -> Option<View> {
+        self.vm.typed_view(self.peek(view), 1)
+    }
+
+    /// The number that the bytes from `at` on are, as an element of a typed array of `class`; `little` says that the
+    /// lowest byte is first. `None` if they are not all there.
+    pub fn read_as(&self, class: Class, bytes: Local, at: u64, little: bool) -> R<Option<Local<'_>>> {
+        self.vm.read_as(class, self.peek(bytes), at, little).map(|value| self.root(value)).transpose()
+    }
+
+    /// Stores `d` as [`Scope::read_as`] reads it. `false`, and nothing is stored, if not all of its bytes are there.
+    pub fn write_as(&self, class: Class, bytes: Local, at: u64, d: f64, little: bool) -> bool {
+        self.vm.write_as(class, self.peek(bytes), at, d, little)
+    }
+
     /// Whether `object` is a typed array and `key` stands for one of its elements, there or not.
     pub fn is_element_key(&self, object: Local, key: Key) -> bool {
         self.is_object(object) && self.vm.is_element_key(self.class(object), key)
@@ -850,6 +866,11 @@ impl<'v, S: Store> Scope<'v, S> {
     /// The order of two texts in `locale`, where something was given that knows it ([`crate::Vm::set_collate`]).
     pub fn collate(&self, locale: &str, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
         self.vm.around.collate.get()?(locale, a, b)
+    }
+
+    /// A language tag in one of its forms, where something was given that knows them ([`crate::Vm::set_retag`]).
+    pub fn retag(&self, form: TagForm, tag: &str) -> Option<String> {
+        self.vm.around.retag.get()?(form, tag)
     }
 
     /// Hands `read` the local time zone at `at`, a time on `side`'s clock.

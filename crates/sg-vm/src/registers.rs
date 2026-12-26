@@ -73,8 +73,8 @@ pub mod kept {
         /// part is built yet.
         DATE: 38, 2;
         GLOBAL: 40, 2;
-        /// `JSON` needed none of its two, and 43 is free.
         ASYNC_DISPOSABLE_STACK_PROTO: 42, 1;
+        LOCALE: 43, 1;
         MAP: 44, 2;
         NUMBER: 46, 2;
         /// `Promise.prototype` and `Promise`.
@@ -92,6 +92,7 @@ pub mod kept {
         ERROR_TO_STRING: 60, 1;
         AGGREGATE_ERROR_PROTO: 61, 1;
         BUFFER: 62, 1;
+        DATA_VIEW: 64, 1;
         /// The lists of rejected promises, see `promise/rejected.rs`.
         REJECTED: 67, 1;
         /// The prototypes of `WeakMap`, `WeakSet`, `WeakRef` and `FinalizationRegistry`.

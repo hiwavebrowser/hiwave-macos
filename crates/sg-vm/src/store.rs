@@ -303,6 +303,12 @@ classes! {
     Float16Array,
     /// Two slots, which `intl/number_format.rs` in sg-builtins describes.
     NumberFormat,
+    /// Its slots are a typed array's; the buffer is always there.
+    DataView,
+    /// Two slots, which `intl/plural_rules.rs` in sg-builtins describes.
+    PluralRules,
+    /// One slot: the language tag, in its canonical form.
+    Locale,
 }
 
 impl Class {

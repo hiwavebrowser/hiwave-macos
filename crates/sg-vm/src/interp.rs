@@ -7,7 +7,7 @@
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
 use crate::async_fn::async_resume;
 use crate::convert::{string_to_number, to_int32, with_number_text};
-use crate::host::{Around, Collate, Host};
+use crate::host::{Around, Collate, Host, Retag};
 use crate::jobs::{Promises, Resume};
 use crate::numeric::Operator;
 pub(crate) use crate::registers::intrinsic;
@@ -289,6 +289,11 @@ impl<S: Store> Vm<S> {
     /// Says who knows the order of texts in a language. Without it a program that needs that stops.
     pub fn set_collate(&self, collate: Collate) {
         self.around.collate.set(Some(collate));
+    }
+
+    /// Says who knows the forms of language tags. Without it a program that needs one stops.
+    pub fn set_retag(&self, retag: Retag) {
+        self.around.retag.set(Some(retag));
     }
 
     /// The host calls this when the system's time zone has changed.
