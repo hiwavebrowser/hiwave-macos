@@ -108,6 +108,11 @@ where
         };
 
         let mut init_is_async_of = false;
+        // HIWAVE PATCH (early-errors): the left side of `of` may not start with an unescaped `let`.
+        let starts_with_let = matches!(
+            cursor.peek(0, interner).or_abrupt()?.kind(),
+            TokenKind::Keyword((Keyword::Let, false))
+        );
         let init = match cursor.peek(0, interner).or_abrupt()?.kind().clone() {
             TokenKind::Keyword((Keyword::Var, _)) => {
                 cursor.advance(interner);
@@ -192,11 +197,11 @@ where
             }
             (Some(init), TokenKind::Keyword((kw @ (Keyword::In | Keyword::Of), false))) => {
                 if kw == &Keyword::Of
-                    && let ForLoopInitializer::Expression(ast::Expression::Identifier(ident)) = init
-                    && ident.sym() == Sym::LET
+                    && starts_with_let
+                    && matches!(init, ForLoopInitializer::Expression(_))
                 {
                     return Err(Error::general(
-                        "'let' cannot be used as the iterable in a for-of loop",
+                        "the left-hand side of a for-of loop may not start with 'let'",
                         position,
                     ));
                 }
@@ -294,6 +299,10 @@ where
                 } else {
                     ForOfLoop::new(init, expr, body, r#await).into()
                 });
+            }
+            // HIWAVE PATCH (early-errors): `for await` has no classic form.
+            (_, _) if r#await => {
+                return Err(Error::general("`for await` needs an `of`", position));
             }
             (init, _) => init,
         };

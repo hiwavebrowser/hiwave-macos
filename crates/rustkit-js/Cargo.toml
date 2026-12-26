@@ -47,6 +47,8 @@ tokio = { version = "1.42", features = ["sync", "time"] }
 rustkit-flight = { path = "../rustkit-flight", features = ["enabled"] }
 # Only to force a collection in tests/gc_weak_cycle.rs.
 boa_gc = "0.22"
+# The vendored crate itself, in tests/regex_memory.rs.
+regress = { version = "0.12.0", features = ["utf16"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1.42", features = ["rt-multi-thread", "macros"] }
 

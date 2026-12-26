@@ -17,7 +17,7 @@ Object.defineProperty(to, k, {get: function () { log.push('get ' + k); return v;
 var A = Array.prototype;
 "#;
 
-fn showing(programs: &[&str]) -> Vec<String> {
+pub(super) fn showing(programs: &[&str]) -> Vec<String> {
     programs.iter().map(|p| format!("{SHOW}{p}")).collect()
 }
 
@@ -193,6 +193,7 @@ const ARRAY_SORTING: &[&str] = &[
 [2, 3, 4, 5, 6, 7, 8, 9, 17, 33, 63, 64, 65, 130, 300].forEach(function (n) { [function (x, y) { return x - y; }, function (x, y) { return y - x; }, function (x, y) { return x > y; }, function () { return -1; }, function (x, y) { return (x * y) % 3 - 1; }].forEach(function (c, i) { print(n, i, pairs(n, c, true)); print(n, i, pairs(n, c, false)); }); });"#,
     r#"[[3, 1, 2], [1, 2, 3], [3, 2, 1], [2, 2, 1], [1, 3, 2, 4], [4, 3, 2, 1], [2, 1, 4, 3, 6, 5], [1, 2, 3, 0, 7, 6, 5]].forEach(function (a) { ['sort', 'toSorted'].forEach(function (n) { var s = []; a.slice()[n](function (x, y) { s.push(x + ':' + y); return x - y; }); print(n, a.join(), s.join(' ')); }); });
 ['sort', 'toSorted'].forEach(function (n) { [0, 1, 2].forEach(function (l) { A[n].call(spy({0: 'b', 1: 'a', length: l})); said(n + ' ' + l); }); }); var p = Object.create({0: 'x'}); p.length = 1; A.sort.call(p); print(Object.keys(p).join()); p.length = 2; A.sort.call(p); print(Object.keys(p).join());"#,
+    r#"var mixed = [10, '1', '10', 9, 1, null, 'nul', 'nulls', true, 'tru\u00e9', 'true!', false, 1.5, '1.', '1.50', -1, '-', '', 1e21, '1e', NaN, 'NaM', 'NaO', Infinity, '\u0131', '\u00ff', '\ud83d', 0.1, '0.10', 1e-7]; function kinds(a) { return a.map(function (v) { return typeof v === 'string' ? '"' + escape(v) + '"' : String(v); }).join(' '); } print(kinds(mixed.slice().sort())); print(kinds(mixed.toSorted())); print(kinds(mixed.slice().reverse().sort())); for (var n = 2; n < 30; n += 3) print(n, kinds(mixed.slice(0, n).sort()), kinds(mixed.slice(n).toSorted())); var many = []; for (var i = 0; i < 200; i++) many.push(i % 3 ? i * 37 % 101 : '' + i * 53 % 97); print(kinds(many.sort()));"#,
 ];
 
 /// One program for many: the seed is the last line, and the steps are drawn from it by the program itself, so Chrome
@@ -245,16 +246,24 @@ fn lending(stress: u32) -> SgEngine {
     SgEngine::with_stress(stress).lending_elements()
 }
 
-/// As [`crate::as_chrome`], with every element looked up the general way and then with rows of them lent.
-fn as_chrome(list: &str, programs: Vec<String>) {
-    crate::as_chrome(list, programs.clone());
-    as_chrome_in(list, programs, lending);
+/// The same, and writing plain elements in one step.
+fn lending_and_putting(stress: u32) -> SgEngine {
+    lending(stress).putting_elements()
 }
 
-/// As [`crate::as_chrome_unmoved`], both ways too.
+/// As [`crate::as_chrome`], with every element looked up the general way, then with rows of them lent, and then with
+/// direct writes too.
+fn as_chrome(list: &str, programs: Vec<String>) {
+    crate::as_chrome(list, programs.clone());
+    as_chrome_in(list, programs.clone(), lending);
+    as_chrome_in(list, programs, lending_and_putting);
+}
+
+/// As [`crate::as_chrome_unmoved`], all three ways too.
 fn as_chrome_unmoved(list: &str, programs: Vec<String>) {
     crate::as_chrome_unmoved(list, programs.clone());
-    against_recorded_at(list, list, programs, |want, got| want == got, &[0], lending);
+    against_recorded_at(list, list, programs.clone(), |want, got| want == got, &[0], lending);
+    against_recorded_at(list, list, programs, |want, got| want == got, &[0], lending_and_putting);
 }
 
 #[test]
@@ -337,42 +346,49 @@ fn array_elements_lent_or_not_answer_as_chrome_does() {
     as_chrome("ARRAY_LENT", showing(ARRAY_LENT));
 }
 
-/// How many times each call asks an object for a property of its own, for every element of `a`: with nothing lent, and
-/// with rows of elements lent. The second column is what is left for the store's own short ways to do away with.
-const LOOKUPS: &[(&str, f64, f64)] = &[
-    ("a.forEach(yes)", 2.0, 0.0),
-    ("a.map(yes)", 2.0, 0.0),
-    ("a.filter(yes)", 2.0, 0.0),
-    ("a.every(yes)", 2.0, 0.0),
-    ("a.some(no)", 2.0, 0.0),
-    ("a.find(no)", 1.0, 0.0),
-    ("a.findIndex(no)", 1.0, 0.0),
-    ("a.findLast(no)", 1.0, 0.0),
-    ("a.reduce(yes)", 2.0, 0.0),
-    ("a.reduceRight(yes)", 2.0, 0.0),
-    ("a.indexOf(-1)", 2.0, 0.0),
-    ("a.lastIndexOf(-1)", 2.0, 0.0),
-    ("a.includes(-1)", 1.0, 0.0),
-    ("a.join()", 1.0, 0.0),
-    ("a.slice()", 2.0, 0.0),
-    ("a.concat(1)", 2.0, 0.0),
-    ("a.flat()", 2.0, 0.0),
-    ("a.flatMap(yes)", 2.0, 0.0),
-    ("a.toReversed()", 1.0, 0.0),
-    ("a.toSpliced(1, 1)", 1.0, 0.0),
-    ("a.with(1, 1)", 1.0, 0.0),
-    ("a.toSorted()", 5.0, 0.0),
-    // These write into the array they are called on, and each write still looks.
-    ("a.sort()", 7.0, 1.0),
-    ("a.reverse()", 3.0, 1.0),
-    ("a.fill(1)", 1.0, 1.0),
+/// How many times each call asks an object for a property of its own, for every element of `a`: with nothing lent, with
+/// rows of elements lent, and with elements written in one step too.
+const LOOKUPS: &[(&str, f64, f64, f64)] = &[
+    ("a.forEach(yes)", 2.0, 0.0, 0.0),
+    ("a.map(yes)", 2.0, 0.0, 0.0),
+    ("a.filter(yes)", 2.0, 0.0, 0.0),
+    ("a.every(yes)", 2.0, 0.0, 0.0),
+    ("a.some(no)", 2.0, 0.0, 0.0),
+    ("a.find(no)", 1.0, 0.0, 0.0),
+    ("a.findIndex(no)", 1.0, 0.0, 0.0),
+    ("a.findLast(no)", 1.0, 0.0, 0.0),
+    ("a.reduce(yes)", 2.0, 0.0, 0.0),
+    ("a.reduceRight(yes)", 2.0, 0.0, 0.0),
+    ("a.indexOf(-1)", 2.0, 0.0, 0.0),
+    ("a.lastIndexOf(-1)", 2.0, 0.0, 0.0),
+    ("a.includes(-1)", 1.0, 0.0, 0.0),
+    ("a.join()", 1.0, 0.0, 0.0),
+    ("a.slice()", 2.0, 0.0, 0.0),
+    ("a.concat(1)", 2.0, 0.0, 0.0),
+    ("a.flat()", 2.0, 0.0, 0.0),
+    ("a.flatMap(yes)", 2.0, 0.0, 0.0),
+    ("a.toReversed()", 1.0, 0.0, 0.0),
+    ("a.toSpliced(1, 1)", 1.0, 0.0, 0.0),
+    ("a.with(1, 1)", 1.0, 0.0, 0.0),
+    ("a.toSorted()", 3.0, 0.0, 0.0),
+    // These write into an array the program may have changed.
+    ("a.sort()", 5.0, 1.0, 0.0),
+    ("a.reverse()", 3.0, 1.0, 0.0),
+    ("a.fill(1)", 1.0, 1.0, 0.0),
+    ("a.unshift(0)", 3.0, 1.0, 0.0),
+    ("(function (b, n) { for (var i = 0; i < n; i++) b[i] = 1; })(a, a.length)", 1.0, 1.0, 0.0),
+    ("(function (b, n) { for (var i = 0; i < n; i++) b[i] = 1; })([], a.length)", 5.0, 5.0, 0.0),
+    ("(function (b, n) { for (var i = 0; i < n; i++) b[i] = 1; })(new Array(a.length), a.length)", 5.0, 5.0, 0.0),
+    // What is left is finding `push` itself: on the array, then on its prototype.
+    ("(function (b, n) { for (var i = 0; i < n; i++) b.push(1); })([], a.length)", 8.0, 8.0, 2.0),
+    ("[].push.apply([], a)", 6.0, 6.0, 1.0),
 ];
 
 #[test]
-fn array_methods_look_up_no_element_that_is_lent() {
+fn array_methods_look_up_no_plain_element() {
     use sg_vm::{model::Model, Vm};
     let counted = on_script_thread(|| {
-        let lookups = |call: &str, length: u32, lends: bool| {
+        let lookups = |call: &str, length: u32, lends: bool, puts: bool| {
             let mut vm = Vm::new(Model::new(1 << 17, 0)).unwrap();
             vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
             assert!(sg_builtins::install(&vm).is_ok());
@@ -382,6 +398,7 @@ fn array_methods_look_up_no_element_that_is_lent() {
                 vm.scope().store().lookups()
             };
             vm.scope().store().lend_elements(lends);
+            vm.scope().store().put_elements(puts);
             // From 1000 on, so that the text of each comes after the one before it and a sort compares each pair once.
             let made = run(&format!(
                 "var a = []; for (var i = 0; i < {length}; i++) a.push(1000 + i); \
@@ -389,8 +406,9 @@ fn array_methods_look_up_no_element_that_is_lent() {
             ));
             run(call) - made
         };
-        let each = |call, lends| (lookups(call, 500, lends) - lookups(call, 100, lends)) as f64 / 400.0;
-        LOOKUPS.iter().map(|&(call, ..)| (call, each(call, false), each(call, true))).collect::<Vec<_>>()
+        let each = |call, lends, puts| (lookups(call, 500, lends, puts) - lookups(call, 100, lends, puts)) as f64 / 400.0;
+        let ways = |call| (call, each(call, false, false), each(call, true, false), each(call, true, true));
+        LOOKUPS.iter().map(|&(call, ..)| ways(call)).collect::<Vec<_>>()
     });
     assert_eq!(counted, LOOKUPS);
 }

@@ -42,3 +42,6 @@ function line(name, tags) { var h = [2166136261]; tags.forEach((tag) => forms(h,
 var scripts = 'Adlm Arab Armn Beng Bopo Brai Cans Cher Copt Cyrl Deva Ethi Geor Goth Grek Gujr Guru Hang Hani Hans Hant Hebr Hira Hmng Jpan Kana Khmr Knda Kore Laoo Latn Mlym Mong Mymr Nkoo Olck Orya Qaai Runr Shaw Sinh Syrc Taml Telu Tfng Thaa Thai Tibt Vaii Yiii Zinh Zsye Zxxx Zyyy Zzzz'.split(' ');
 var two = letters(2), three = letters(3), pick = (l) => l[rnd(l.length)];
 for (var i = 0; i < 40; i++) { var tags = []; for (var j = 0; j < 1000; j++) { var tag = rnd(5) ? pick(two) : rnd(4) ? pick(three) : 'und'; if (rnd(3)) tag += '-' + pick(scripts); if (rnd(4)) tag += '-' + (rnd(5) ? pick(two) : String(rnd(1000)).padStart(3, '0')); tags.push(tag); } line(i, tags); }
+
+// fallback.txt
+['und-Latn', 'und-Zzzz', 'xx-Zzzz', 'abcde', 'jaw'].forEach((l) => { line(l + ' letters', letters(2).map((r) => l + '-' + r)); var n = []; for (var i = 0; i < 1000; i++) n.push(l + '-' + String(i).padStart(3, '0')); line(l + ' digits', n); });

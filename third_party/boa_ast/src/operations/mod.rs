@@ -1027,6 +1027,11 @@ impl<'ast> Visitor<'ast> for VarDeclaredNamesVisitor<'_> {
         ControlFlow::Continue(())
     }
 
+    // HIWAVE PATCH (early-errors): what a `case` compares with declares nothing; a function in it keeps its names.
+    fn visit_case(&mut self, node: &'ast crate::statement::Case) -> ControlFlow<Self::BreakTy> {
+        self.visit(node.body())
+    }
+
     fn visit_labelled_item(&mut self, node: &'ast LabelledItem) -> ControlFlow<Self::BreakTy> {
         match node {
             LabelledItem::FunctionDeclaration(_) => ControlFlow::Continue(()),
@@ -1770,7 +1775,7 @@ where
     }
 }
 
-/// Returns `true` if the given node contains a `CoverInitializedName`.
+/// Returns `true` if the given node contains a `CoverInitializedName` or a literal with two `__proto__: value`.
 #[must_use]
 pub fn contains_invalid_object_literal<N>(node: &N) -> bool
 where
@@ -1786,6 +1791,10 @@ where
             &mut self,
             node: &'ast crate::expression::literal::ObjectLiteral,
         ) -> ControlFlow<Self::BreakTy> {
+            // HIWAVE PATCH (early-errors)
+            if node.has_duplicate_proto() {
+                return ControlFlow::Break(());
+            }
             for pd in node.properties() {
                 if let PropertyDefinition::CoverInitializedName(..) = pd {
                     return ControlFlow::Break(());

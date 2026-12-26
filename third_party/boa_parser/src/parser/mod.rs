@@ -294,7 +294,16 @@ impl<'a, R: ReadChar> Parser<'a, R> {
         allow_yield: bool,
         allow_await: bool,
     ) -> ParseResult<FormalParameterList> {
-        FormalParameters::new(allow_yield, allow_await).parse(&mut self.cursor, interner)
+        let parameters =
+            FormalParameters::new(allow_yield, allow_await).parse(&mut self.cursor, interner)?;
+        // HIWAVE PATCH (early-errors): parameters inside a script are checked with the statement they are in.
+        if contains_invalid_object_literal(&parameters) {
+            return Err(Error::lex(LexError::Syntax(
+                "invalid object literal in formal parameters".into(),
+                Position::new(1, 1),
+            )));
+        }
+        Ok(parameters)
     }
 }
 
@@ -624,13 +633,53 @@ where
     }
 }
 
+/// Whether strict code may not bind or assign `name`.
+///
+/// HIWAVE PATCH (early-errors).
+fn refused_in_strict(name: Sym) -> bool {
+    [Sym::EVAL, Sym::ARGUMENTS].contains(&name) || name.is_strict_reserved_identifier()
+}
+
+/// It is a Syntax Error if a function's body declares a name twice with `let`, `const`, `using` or `class`, or
+/// once so and once with `var` or `function`. Holds for a class's static block too.
+///
+/// HIWAVE PATCH (early-errors): upstream checks scripts, modules and blocks only.
+fn check_declared_twice(
+    body: &boa_ast::function::FunctionBody,
+    position: Position,
+) -> ParseResult<()> {
+    let names = lexically_declared_names(body);
+    if names.is_empty() {
+        return Ok(());
+    }
+    let mut lexical_names = FxHashSet::default();
+    if names.into_iter().all(|name| lexical_names.insert(name))
+        && var_declared_names(body).is_disjoint(&lexical_names)
+    {
+        return Ok(());
+    }
+    Err(Error::general(
+        "lexical name declared multiple times",
+        position,
+    ))
+}
+
 /// Helper to check if any parameter names are declared in the given list.
+///
+/// HIWAVE PATCH (early-errors): a body that is `strict` by its own directive makes the names strict code too.
 fn name_in_lexically_declared_names(
     bound_names: &[Sym],
     lexical_names: &[Sym],
+    strict: bool,
     position: Position,
     interner: &Interner,
 ) -> ParseResult<()> {
+    if strict && bound_names.iter().any(|name| refused_in_strict(*name)) {
+        return Err(Error::general(
+            "unexpected parameter name in strict mode",
+            position,
+        ));
+    }
     for name in bound_names {
         if lexical_names.contains(name) {
             return Err(Error::general(
