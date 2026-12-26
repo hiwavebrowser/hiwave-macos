@@ -439,16 +439,13 @@ impl Store for HeapStore {
         Ok(Value(scope.get(string)))
     }
 
-    /// `f` gets a copy of the units, so nothing of the heap is borrowed while it runs.
+    /// `f` gets the units where they are, so while it runs the store may be read and nothing more: allocating,
+    /// collecting and writing into a data object panic.
     fn with_string<R>(&self, string: Value, f: impl FnOnce(&[u16]) -> R) -> R {
         assert_eq!(self.heap.kind_of(string.0), Some(STRING_KIND), "not a string");
-        let word = |i| self.heap.read_data(string.0, i).expect("a word of the string");
-        let length = word(0) as u32 as usize;
-        let mut units = Vec::with_capacity(length);
-        for i in 0..length {
-            units.push((word(1 + (i / 4) as u32) >> (16 * (i % 4))) as u16);
-        }
-        f(&units)
+        // The length is the low half of the first word.
+        let length = self.heap.read_data(string.0, 0).expect("a string's length") as u32;
+        self.heap.lend_units(string.0, 1, length, f).expect("the units are inside the string")
     }
 
     fn new_bigint(&self, negative: bool, limbs: &[u64]) -> Result<Value, OutOfMemory> {
