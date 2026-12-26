@@ -120,6 +120,11 @@ pub(crate) fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<
 /// here: a function of the program is its source text, which the engine does not keep.
 pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<Vec<u16>>, Halt> {
     let scope = cx.child();
+    let value = if scope.is_object(value) && scope.class(value) == Class::Proxy {
+        scope.unwrap_proxy(value)?
+    } else {
+        value
+    };
     if scope.kind(value) == Kind::Symbol {
         return symbol_text(&scope, value).map(Some);
     }
@@ -288,9 +293,7 @@ fn joined(name: Vec<u16>, message: Vec<u16>) -> Vec<u16> {
 
 /// A register that starts with `object` in it, for a walk that puts one object after another there.
 pub(crate) fn register<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local) -> Out<'s> {
-    let register = cx.proto(object)?;
-    cx.assign(register, object);
-    Ok(register)
+    cx.fresh(object)
 }
 
 /// Leaves in the register `at` the object with a property `key`: the one that is there, or the first it inherits
@@ -299,6 +302,9 @@ pub(crate) fn nearest_in<S: Store>(cx: &Scope<'_, S>, at: Local, key: Key) -> Re
     loop {
         let each = cx.child();
         each.charge(1)?;
+        if each.class(at) == Class::Proxy {
+            return Ok(None);
+        }
         if let Some((attrs, ..)) = each.own(at, key)? {
             return Ok(Some(attrs));
         }
