@@ -2498,7 +2498,12 @@ impl<'a> Body<'a, '_> {
             return unsupported("direct eval");
         }
         self.callee(function, w, this)?;
-        let at = c.span().start();
+        // The parser's call span starts at the arguments. A stack names the callee.
+        let at = match function {
+            Expression::Identifier(id) => id.span().start(),
+            Expression::PropertyAccess(PropertyAccess::Simple(p)) => p.field().span().start(),
+            _ => c.span().start(),
+        };
         if Self::spreads(c.args()) {
             let list = self.argument_list(c.args())?;
             self.asm.position(at.line_number(), at.column_number());

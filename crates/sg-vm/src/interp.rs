@@ -134,6 +134,19 @@ struct Frame<'a> {
     construct: bool,
 }
 
+/// Borrow the active run only for the duration of a direct native call.
+pub(crate) struct Trace<'a> {
+    current: Frame<'a>,
+    callers: &'a [Frame<'a>],
+}
+
+impl Trace<'_> {
+    pub(crate) fn frame(&self, depth: usize) -> Option<(u32, &Function, u32, bool)> {
+        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
+        Some((frame.base, &frame.at.f, frame.pc.checked_sub(1)?, frame.construct))
+    }
+}
+
 /// A function in native code. The arguments are the registers of the call window, so they are rooted; everything it
 /// makes is rooted in `scope`, which ends when it returns.
 pub type NativeFn<S> = for<'s, 'v> fn(&'s Scope<'v, S>, Args<'s>) -> Result<Local<'s>, Halt>;
@@ -422,6 +435,10 @@ impl<S: Store> Vm<S> {
 
     #[inline(never)]
     pub(crate) fn call_native(&self, n: u32, window: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+        self.invoke_native(n, window, argc, construct, None)
+    }
+
+    fn invoke_native(&self, n: u32, window: usize, argc: usize, construct: bool, trace: Option<&Trace<'_>>) -> Result<S::V, Halt> {
         let (function, constructor) = {
             let natives = self.natives.borrow();
             let native = &natives[n as usize];
@@ -431,7 +448,7 @@ impl<S: Store> Vm<S> {
             return Err(self.unworded(ErrorKind::Type, "not a constructor"));
         }
         let scope = Scope::open(self);
-        let result = function(&scope, Args::new(window, argc, construct))?;
+        let result = function(&scope, Args::new(window, argc, construct, trace))?;
         Ok(scope.peek(result))
     }
 
@@ -1185,7 +1202,11 @@ impl<S: Store> Vm<S> {
                                 top = top.max(end);
                                 store.set_top(top);
                             }
-                            Some(Callable::Native(n)) => set!(d, ok!(self.call_native(n, from, usize::from(argc), construct))),
+                            Some(Callable::Native(n)) => {
+                                let current = Frame { at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing };
+                                let trace = Trace { current, callers: &frames };
+                                set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
+                            }
                             None => break 'op self.unworded(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
                         }
                     }

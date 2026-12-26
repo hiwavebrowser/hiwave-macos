@@ -32,3 +32,8 @@ show(new Builder().error);
 function recurse(n) { return n ? recurse(n-1) : new Error(); }
 Error.stackTraceLimit = 2.9;
 show(recurse(4));
+Error.stackTraceLimit = 10;
+var o = {}; if (Error.captureStackTrace) Error.captureStackTrace(o); print(typeof o.stack);
+Error.stackTraceLimit = 1; print(typeof new Error('m').stack);
+var e = new Error('m'); Error.stackTraceLimit = 0; print(typeof e.stack);
+var e = new Error('m'); print(typeof e.stack);

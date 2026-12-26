@@ -11,8 +11,7 @@ const STACK: u8 = 0;
 const KNOWN: u8 = 1;
 const MESSAGE: u8 = 2;
 
-/// In [`KNOWN`]: the stack is its first line, which is written when it is first read. `undefined` there says that
-/// calls belong to it, which nothing here records.
+/// The first line is written on first read, followed by any captured suffix in [`STACK`].
 const FIRST_LINE: i32 = 1;
 /// In [`KNOWN`]: the stack is what [`STACK`] holds.
 const SETTLED: i32 = 2;
@@ -99,7 +98,7 @@ fn make<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, default: usize, mes
         cx.define(error, names::CAUSE, cause, Attrs::HIDDEN)?;
     }
     cx.set_slot(error, MESSAGE, text);
-    capture(cx, error)?;
+    capture(cx, error, Some(args), None)?;
     Ok(error)
 }
 
@@ -136,7 +135,7 @@ pub(crate) fn suppress<'s, S: Store>(cx: &'s Scope<'_, S>, error: Local, hidden:
     let text = cx.string("An error was suppressed during disposal")?;
     cx.define(made, names::MESSAGE, text, Attrs::HIDDEN)?;
     cx.set_slot(made, MESSAGE, text);
-    capture(cx, made)?;
+    capture(cx, made, None, None)?;
     hide(cx, made, error, hidden)?;
     Ok(made)
 }
@@ -148,7 +147,7 @@ pub(crate) fn aggregate_of<'s, S: Store>(cx: &'s Scope<'_, S>, message: &str, er
     cx.define(error, names::MESSAGE, text, Attrs::HIDDEN)?;
     cx.define(error, cx.key("errors")?, errors, Attrs::HIDDEN)?;
     cx.set_slot(error, MESSAGE, text);
-    capture(cx, error)?;
+    capture(cx, error, None, None)?;
     Ok(error)
 }
 
@@ -178,24 +177,78 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 /// Notes what can be said of the calls under way for the `stack` whose values are in `slots`. V8 looks for a plain
 /// number in `Error.stackTraceLimit`, on `Error` or what it inherits from, without running a getter: with none the
 /// stack is `undefined`, and with one that leaves no room for a call it is its first line.
-fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local) -> Result<(), Halt> {
+fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, args: Option<&Args>, skip: Option<Local>) -> Result<(), Halt> {
     let scope = cx.child();
     let limit = match nearest(&scope, scope.at(kept::ERROR), scope.key("stackTraceLimit")?)? {
         Some((attrs, value, _)) if !attrs.accessor() && matches!(scope.kind(value), Kind::Int32 | Kind::Double) => Some(scope.to_number(value)?),
         _ => None,
     };
+    let mut suffix = scope.undefined();
     let known = match limit {
         None => scope.int(SETTLED),
-        Some(limit) if limit >= 1.0 => scope.undefined(),
+        Some(limit) if limit >= 1.0 => {
+            if let Some(text) = args.and_then(|args| frames(&scope, args, skip, limit as usize)) {
+                scope.charge(crate::string::text::work(text.len()))?;
+                suffix = scope.string(&text)?;
+                scope.int(FIRST_LINE)
+            } else {
+                scope.undefined()
+            }
+        }
         Some(_) => scope.int(FIRST_LINE),
     };
-    scope.set_slot(slots, STACK, scope.undefined());
+    scope.set_slot(slots, STACK, suffix);
     scope.set_slot(slots, KNOWN, known);
     Ok(())
 }
 
-/// `Error.captureStackTrace(object)`: gives any object the `stack` an error has. The function that may come second
-/// says which calls to leave out, so it matters only to a stack that this engine cannot tell.
+/// Only the suffix survives the native call. No register, closure or script is kept alive by it.
+/// Stop at the script or the requested limit. A native re-entry without enough callers, an
+/// unpositioned instruction or a method needing receiver inference leaves the stack unknown.
+fn frames<S: Store>(cx: &Scope<'_, S>, args: &Args, mut skip: Option<Local>, mut left: usize) -> Option<String> {
+    use std::fmt::Write;
+    let mut text = String::new();
+    for depth in 0.. {
+        let (callee, f, pc, construct) = args.frame(depth)?;
+        let script = cx.is_undefined(callee);
+        if let Some(until) = skip {
+            if script {
+                return Some(text);
+            }
+            if cx.same(until, callee) {
+                skip = None;
+            }
+            continue;
+        }
+        let at = f.position(pc as usize)?;
+        if at.pc != pc || f.flags.method || (!script && f.source.is_none()) {
+            return None;
+        }
+        // Bound temporary storage even for deeply recursive functions with very long names.
+        if text.len().saturating_add(f.name.len()) > 64 * 1024 {
+            return None;
+        }
+        text.push_str("\n    at ");
+        if construct {
+            text.push_str("new ");
+        }
+        if !script && !f.name.is_empty() {
+            text.push_str(&f.name);
+            text.push_str(" (");
+        }
+        write!(text, "<anonymous>:{}:{}", at.line, at.column).ok()?;
+        if !script && !f.name.is_empty() {
+            text.push(')');
+        }
+        left -= 1;
+        if left == 0 || script {
+            return Some(text);
+        }
+    }
+    None
+}
+
+/// `Error.captureStackTrace(object, constructorOpt)`: omit calls through the given function.
 fn capture_stack_trace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = args.get(0);
     if !cx.is_object(object) {
@@ -216,7 +269,7 @@ fn capture_stack_trace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Ou
         cx.define(object, Key::CAPTURED_STACK, slots, Attrs::WRITABLE)?;
         slots
     };
-    capture(cx, slots)?;
+    capture(cx, slots, Some(&args), cx.is_callable(args.get(1)).then(|| args.get(1)))?;
     Ok(cx.undefined())
 }
 
@@ -251,9 +304,7 @@ fn is_known<S: Store>(cx: &Scope<'_, S>, slots: Local, known: i32) -> Result<boo
     Ok(scope.same(scope.slot(slots, KNOWN)?, scope.int(known)))
 }
 
-/// The getter of every error's own `stack`, and of the one `captureStackTrace` gives. V8 answers with the text of
-/// the calls that were under way, which nothing here records: the program stops, unless it has assigned a `stack`
-/// of its own or the limit left no call to tell. Asked of an object that has none, the answer is `undefined`.
+/// Render the first line lazily. A missing capture still stops the program.
 fn stack<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let Some((owner, slots)) = owner_of(cx, args.this())? else { return Ok(cx.undefined()) };
     if is_known(cx, slots, SETTLED)? {
@@ -266,7 +317,7 @@ fn stack<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     if cx.is_callable(prepare) {
         return Err(Halt::Unsupported("Error.prepareStackTrace"));
     }
-    let text = match first_line(cx, owner, slots) {
+    let mut text = match first_line(cx, owner, slots) {
         Ok(units) => units,
         // V8 writes what went wrong in the line's place.
         Err(Halt::Throw) => {
@@ -292,6 +343,10 @@ fn stack<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     // Writing the line ran the program's code, which may have given the object another stack meanwhile.
     if !is_known(cx, slots, FIRST_LINE)? {
         return Err(Halt::Unsupported("a stack that changes while it is read"));
+    }
+    let suffix = cx.slot(slots, STACK)?;
+    if cx.is_string(suffix) {
+        text.extend(cx.units(suffix));
     }
     let text = cx.string_units(&text)?;
     cx.set_slot(slots, STACK, text);
