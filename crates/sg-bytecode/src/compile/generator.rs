@@ -1,12 +1,13 @@
 //! Generator functions and `yield`.
 use super::*;
 use boa_ast::expression::Yield;
-use boa_ast::function::{GeneratorDeclaration, GeneratorExpression};
+use boa_ast::function::{AsyncFunctionDeclaration, GeneratorDeclaration, GeneratorExpression};
 
 /// A function a scope creates on entry.
 pub(super) enum Hoisted {
     Function(FunctionDeclaration),
     Generator(GeneratorDeclaration),
+    Async(AsyncFunctionDeclaration),
 }
 
 impl Hoisted {
@@ -14,6 +15,7 @@ impl Hoisted {
         match self {
             Hoisted::Function(f) => f.name().sym(),
             Hoisted::Generator(g) => g.name().sym(),
+            Hoisted::Async(a) => a.name().sym(),
         }
     }
 }
@@ -24,6 +26,7 @@ impl<'a> Body<'a, '_> {
             Hoisted::Function(f) => self.closure_of(f, r),
             Hoisted::Generator(g) if g.contains_direct_eval() => unsupported("direct eval"),
             Hoisted::Generator(g) => self.generator(Some(g.name().sym()), false, g.parameters(), g.body(), g.scopes(), None, r),
+            Hoisted::Async(a) => self.async_declaration(a, r),
         }
     }
 
