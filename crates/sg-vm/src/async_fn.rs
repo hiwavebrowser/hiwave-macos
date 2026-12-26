@@ -87,6 +87,9 @@ impl<S: Store> Vm<S> {
 
     /// Resumes a suspended async function from the promise job queue.
     fn resume_async(&self, state: &Cell<S::V>, value: &Cell<S::V>, throws: bool) -> R<()> {
+        if !state.get().is_object() {
+            return Err(Halt::Unsupported("await"));
+        }
         let store = &self.store;
         if self.too_deep() {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
