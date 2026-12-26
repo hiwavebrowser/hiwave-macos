@@ -1,0 +1,502 @@
+==== sg-case 578200dc76ece013
+load
+TypeError: undefined is not an integer typed array. | 
+TypeError: undefined is not an integer typed array. | 
+TypeError: 1 is not an integer typed array. | 
+TypeError: #<Object> is not an integer typed array. | 
+TypeError: [object Array] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: #<DataView> is not an integer typed array. | 
+TypeError: #<ArrayBuffer> is not an integer typed array. | 
+0 | 
+TypeError: ab is not an integer typed array. | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+0 | 
+0 | 
+0 | 
+0 | 
+0 | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+TypeError: Cannot convert a Symbol value to a number | 
+0 | 
+0 | 
+0 | 
+0 | i
+RangeError: Invalid atomic access index | i
+0 | 
+0 | 
+TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer | 
+store
+TypeError: undefined is not an integer typed array. | 
+TypeError: undefined is not an integer typed array. | 
+TypeError: 1 is not an integer typed array. | 
+TypeError: #<Object> is not an integer typed array. | 
+TypeError: [object Array] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: #<DataView> is not an integer typed array. | 
+TypeError: #<ArrayBuffer> is not an integer typed array. | 
+1 | v
+TypeError: ab is not an integer typed array. | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+1 | v
+1 | v
+1 | v
+1 | v
+1 | v
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+TypeError: Cannot convert a Symbol value to a number | 
+1 | v
+1 | v
+1 | v
+1 | i v
+RangeError: Invalid atomic access index | i
+TypeError: Cannot convert a Symbol value to a number | 
+1 | 
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | 
+add
+TypeError: undefined is not an integer typed array. | 
+TypeError: undefined is not an integer typed array. | 
+TypeError: 1 is not an integer typed array. | 
+TypeError: #<Object> is not an integer typed array. | 
+TypeError: [object Array] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: #<DataView> is not an integer typed array. | 
+TypeError: #<ArrayBuffer> is not an integer typed array. | 
+0 | v
+TypeError: ab is not an integer typed array. | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+0 | v
+0 | v
+0 | v
+0 | v
+0 | v
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+TypeError: Cannot convert a Symbol value to a number | 
+0 | v
+0 | v
+0 | v
+0 | i v
+RangeError: Invalid atomic access index | i
+TypeError: Cannot convert a Symbol value to a number | 
+0 | 
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | 
+sub
+TypeError: undefined is not an integer typed array. | 
+TypeError: undefined is not an integer typed array. | 
+TypeError: 1 is not an integer typed array. | 
+TypeError: #<Object> is not an integer typed array. | 
+TypeError: [object Array] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: #<DataView> is not an integer typed array. | 
+TypeError: #<ArrayBuffer> is not an integer typed array. | 
+0 | v
+TypeError: ab is not an integer typed array. | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+0 | v
+0 | v
+0 | v
+0 | v
+0 | v
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+TypeError: Cannot convert a Symbol value to a number | 
+0 | v
+0 | v
+0 | v
+0 | i v
+RangeError: Invalid atomic access index | i
+TypeError: Cannot convert a Symbol value to a number | 
+0 | 
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | 
+and
+TypeError: undefined is not an integer typed array. | 
+TypeError: undefined is not an integer typed array. | 
+TypeError: 1 is not an integer typed array. | 
+TypeError: #<Object> is not an integer typed array. | 
+TypeError: [object Array] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: #<DataView> is not an integer typed array. | 
+TypeError: #<ArrayBuffer> is not an integer typed array. | 
+0 | v
+TypeError: ab is not an integer typed array. | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+0 | v
+0 | v
+0 | v
+0 | v
+0 | v
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+TypeError: Cannot convert a Symbol value to a number | 
+0 | v
+0 | v
+0 | v
+0 | i v
+RangeError: Invalid atomic access index | i
+TypeError: Cannot convert a Symbol value to a number | 
+0 | 
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | 
+or
+TypeError: undefined is not an integer typed array. | 
+TypeError: undefined is not an integer typed array. | 
+TypeError: 1 is not an integer typed array. | 
+TypeError: #<Object> is not an integer typed array. | 
+TypeError: [object Array] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: #<DataView> is not an integer typed array. | 
+TypeError: #<ArrayBuffer> is not an integer typed array. | 
+0 | v
+TypeError: ab is not an integer typed array. | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+0 | v
+0 | v
+0 | v
+0 | v
+0 | v
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+TypeError: Cannot convert a Symbol value to a number | 
+0 | v
+0 | v
+0 | v
+0 | i v
+RangeError: Invalid atomic access index | i
+TypeError: Cannot convert a Symbol value to a number | 
+0 | 
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | 
+xor
+TypeError: undefined is not an integer typed array. | 
+TypeError: undefined is not an integer typed array. | 
+TypeError: 1 is not an integer typed array. | 
+TypeError: #<Object> is not an integer typed array. | 
+TypeError: [object Array] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: #<DataView> is not an integer typed array. | 
+TypeError: #<ArrayBuffer> is not an integer typed array. | 
+0 | v
+TypeError: ab is not an integer typed array. | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+0 | v
+0 | v
+0 | v
+0 | v
+0 | v
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+TypeError: Cannot convert a Symbol value to a number | 
+0 | v
+0 | v
+0 | v
+0 | i v
+RangeError: Invalid atomic access index | i
+TypeError: Cannot convert a Symbol value to a number | 
+0 | 
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | 
+exchange
+TypeError: undefined is not an integer typed array. | 
+TypeError: undefined is not an integer typed array. | 
+TypeError: 1 is not an integer typed array. | 
+TypeError: #<Object> is not an integer typed array. | 
+TypeError: [object Array] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: #<DataView> is not an integer typed array. | 
+TypeError: #<ArrayBuffer> is not an integer typed array. | 
+0 | v
+TypeError: ab is not an integer typed array. | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+0 | v
+0 | v
+0 | v
+0 | v
+0 | v
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+TypeError: Cannot convert a Symbol value to a number | 
+0 | v
+0 | v
+0 | v
+0 | i v
+RangeError: Invalid atomic access index | i
+TypeError: Cannot convert a Symbol value to a number | 
+0 | 
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | 
+compareExchange
+TypeError: undefined is not an integer typed array. | 
+TypeError: undefined is not an integer typed array. | 
+TypeError: 1 is not an integer typed array. | 
+TypeError: #<Object> is not an integer typed array. | 
+TypeError: [object Array] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: #<DataView> is not an integer typed array. | 
+TypeError: #<ArrayBuffer> is not an integer typed array. | 
+0 | v w
+TypeError: ab is not an integer typed array. | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+0 | v w
+0 | v w
+0 | v w
+0 | v w
+0 | v w
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+TypeError: Cannot convert a Symbol value to a number | 
+0 | v w
+0 | v w
+0 | v w
+0 | i v w
+RangeError: Invalid atomic access index | i
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | 
+wait
+TypeError: undefined is not an int32 or BigInt64 typed array. | 
+TypeError: undefined is not an int32 or BigInt64 typed array. | 
+TypeError: 1 is not an int32 or BigInt64 typed array. | 
+TypeError: #<Object> is not an int32 or BigInt64 typed array. | 
+TypeError: [object Array] is not an int32 or BigInt64 typed array. | 
+TypeError: [object Uint8ClampedArray] is not an int32 or BigInt64 typed array. | 
+TypeError: [object Float64Array] is not an int32 or BigInt64 typed array. | 
+TypeError: #<DataView> is not an int32 or BigInt64 typed array. | 
+TypeError: #<ArrayBuffer> is not an int32 or BigInt64 typed array. | 
+TypeError: [object Uint8Array] is not an int32 or BigInt64 typed array. | 
+TypeError: ab is not an int32 or BigInt64 typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: Cannot perform Atomics.wait on a detached or out-of-bounds ArrayBuffer | 
+waitAsync
+TypeError: undefined is not an int32 or BigInt64 typed array. | 
+TypeError: undefined is not an int32 or BigInt64 typed array. | 
+TypeError: 1 is not an int32 or BigInt64 typed array. | 
+TypeError: #<Object> is not an int32 or BigInt64 typed array. | 
+TypeError: [object Array] is not an int32 or BigInt64 typed array. | 
+TypeError: [object Uint8ClampedArray] is not an int32 or BigInt64 typed array. | 
+TypeError: [object Float64Array] is not an int32 or BigInt64 typed array. | 
+TypeError: #<DataView> is not an int32 or BigInt64 typed array. | 
+TypeError: #<ArrayBuffer> is not an int32 or BigInt64 typed array. | 
+TypeError: [object Uint8Array] is not an int32 or BigInt64 typed array. | 
+TypeError: ab is not an int32 or BigInt64 typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: Cannot perform Atomics.wait on a detached or out-of-bounds ArrayBuffer | 
+notify
+TypeError: undefined is not an int32 or BigInt64 typed array. | 
+TypeError: undefined is not an int32 or BigInt64 typed array. | 
+TypeError: 1 is not an int32 or BigInt64 typed array. | 
+TypeError: #<Object> is not an int32 or BigInt64 typed array. | 
+TypeError: [object Array] is not an int32 or BigInt64 typed array. | 
+TypeError: [object Uint8ClampedArray] is not an int32 or BigInt64 typed array. | 
+TypeError: [object Float64Array] is not an int32 or BigInt64 typed array. | 
+TypeError: #<DataView> is not an int32 or BigInt64 typed array. | 
+TypeError: #<ArrayBuffer> is not an int32 or BigInt64 typed array. | 
+TypeError: [object Uint8Array] is not an int32 or BigInt64 typed array. | 
+TypeError: ab is not an int32 or BigInt64 typed array. | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+0 | v
+0 | v
+0 | v
+0 | v
+0 | v
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+TypeError: Cannot convert a Symbol value to a number | 
+0 | v
+0 | v
+0 | v
+0 | i v
+RangeError: Invalid atomic access index | i
+TypeError: Cannot convert a Symbol value to a number | 
+0 | 
+TypeError: Cannot perform Atomics.notify on a detached or out-of-bounds ArrayBuffer | 
+isLockFree
+false | 
+false | 
+true | 
+false | 
+true | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+false | 
+TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer | 
+pause
+undefined | 
+undefined | 
+undefined | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+# ok
+==== sg-case 6ef7c7ebe7d313a2
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Uint8Array] is not an int32 or BigInt64 typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+TypeError: [object Uint8Array] is not an int32 or BigInt64 typed array. | 
+TypeError: [object Int32Array] is not a shared typed array. | 
+0 | 
+0 | 
+0 | 
+0 | 
+0 | 
+0 | 
+0 | 
+0 | 
+0 | 
+TypeError: Cannot convert a Symbol value to a number | 
+0 | 
+0 | c
+0 | 
+0 | 
+TypeError: [object Uint8Array] is not an int32 or BigInt64 typed array. | 
+TypeError: [object Uint32Array] is not an int32 or BigInt64 typed array. | 
+RangeError: Invalid atomic access index | i
+false | 
+false | 
+true | 
+true | 
+false | 
+true | 
+false | 
+true | 
+false | 
+true | 
+false | 
+false | 
+false | 
+false | 
+false | 
+true | n
+TypeError: Cannot convert a Symbol value to a number | 
+false | 
+undefined | 
+undefined | 
+undefined | 
+undefined | 
+undefined | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+undefined | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+TypeError: Atomics.pause argument must be undefined or an integer | 
+undefined | 
+true | 
+# ok

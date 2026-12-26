@@ -1,0 +1,380 @@
+==== sg-case 98b4e5e9de408c05
+0 []
+0 | 
+0 | 
+true | 
+RangeError: Offset is outside the bounds of the DataView | 
+RangeError: Offset is outside the bounds of the DataView | 
+RangeError: Offset is outside the bounds of the DataView | i v
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i v
+Uint8Array[0,5,0,0,0,0,0,0]@0/8 | v
+0 [2]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+0 [2,2]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+0 [2,3]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+0 [0,8]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+Uint8Array[0,5,0,0,0,0,0,0]@0/8 | v
+2 []
+2 | 
+0 | 
+true | 
+0 | 
+RangeError: Offset is outside the bounds of the DataView | 
+undefined | i v
+0 | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+Uint8Array[0,5]@0/2 | i v
+Uint8Array[0,5,0,0,0,0,0,0]@0/8 | v
+2 [2]
+0 | 
+2 | 
+true | 
+RangeError: Offset is outside the bounds of the DataView | 
+RangeError: Offset is outside the bounds of the DataView | 
+RangeError: Offset is outside the bounds of the DataView | i v
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+2 [2,2]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+2 [2,3]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+2 [0,8]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+Uint8Array[0,5,0,0,0,0,0,0]@0/8 | v
+4 []
+4 | 
+0 | 
+true | 
+0 | 
+RangeError: Offset is outside the bounds of the DataView | 
+undefined | i v
+0 | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+Uint8Array[0,5,0,0]@0/4 | i v
+Uint8Array[0,5,0,0,0,0,0,0]@0/8 | v
+4 [2]
+2 | 
+2 | 
+true | 
+0 | 
+RangeError: Offset is outside the bounds of the DataView | 
+undefined | i v
+0 | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+Uint8Array[0,0,0,5]@0/4 | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+4 [2,2]
+2 | 
+2 | 
+true | 
+0 | 
+RangeError: Offset is outside the bounds of the DataView | 
+undefined | i v
+0 | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+Uint8Array[0,0,0,5]@0/4 | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+4 [2,3]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+4 [0,8]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+Uint8Array[0,5,0,0,0,0,0,0]@0/8 | v
+6 []
+6 | 
+0 | 
+true | 
+0 | 
+0 | 
+undefined | i v
+0 | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+Uint8Array[0,5,0,0,0,0]@0/6 | i v
+Uint8Array[0,5,0,0,0,0,0,0]@0/8 | v
+6 [2]
+4 | 
+2 | 
+true | 
+0 | 
+RangeError: Offset is outside the bounds of the DataView | 
+undefined | i v
+0 | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+Uint8Array[0,0,0,5,0,0]@0/6 | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+6 [2,2]
+2 | 
+2 | 
+true | 
+0 | 
+RangeError: Offset is outside the bounds of the DataView | 
+undefined | i v
+0 | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+Uint8Array[0,0,0,5,0,0]@0/6 | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+6 [2,3]
+3 | 
+2 | 
+true | 
+0 | 
+RangeError: Offset is outside the bounds of the DataView | 
+undefined | i v
+0 | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+Uint8Array[0,0,0,5,0,0]@0/6 | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+6 [0,8]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+Uint8Array[0,5,0,0,0,0,0,0]@0/8 | v
+12 []
+12 | 
+0 | 
+true | 
+0 | 
+0 | 
+undefined | i v
+0 | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+Uint8Array[0,5,0,0,0,0,0,0,0,0,0,0]@0/12 | i v
+Uint8Array[0,5,0,0,0,0,0,0]@0/8 | v
+12 [2]
+10 | 
+2 | 
+true | 
+0 | 
+0 | 
+undefined | i v
+0 | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+Uint8Array[0,0,0,5,0,0,0,0,0,0,0,0]@0/12 | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+12 [2,2]
+2 | 
+2 | 
+true | 
+0 | 
+RangeError: Offset is outside the bounds of the DataView | 
+undefined | i v
+0 | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+Uint8Array[0,0,0,5,0,0,0,0,0,0,0,0]@0/12 | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+12 [2,3]
+3 | 
+2 | 
+true | 
+0 | 
+RangeError: Offset is outside the bounds of the DataView | 
+undefined | i v
+0 | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+Uint8Array[0,0,0,5,0,0,0,0,0,0,0,0]@0/12 | i v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+12 [0,8]
+8 | 
+0 | 
+true | 
+0 | 
+0 | 
+undefined | i v
+0 | i
+RangeError: Offset is outside the bounds of the DataView | i
+RangeError: Offset is outside the bounds of the DataView | i
+Uint8Array[0,5,0,0,0,0,0,0,0,0,0,0]@0/12 | i v
+Uint8Array[0,5,0,0,0,0,0,0]@0/8 | v
+-1 []
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | v
+-1 [2]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | v
+-1 [2,2]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | v
+-1 [2,3]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | v
+-1 [0,8]
+TypeError: Cannot perform get DataView.prototype.byteLength on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform get DataView.prototype.byteOffset on a detached or out-of-bounds ArrayBuffer | 
+true | 
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform DataView.prototype.getInt8 on a detached or out-of-bounds ArrayBuffer | i
+RangeError: Offset is outside the bounds of the DataView | i
+TypeError: Cannot perform DataView.prototype.getInt16 on a detached or out-of-bounds ArrayBuffer | i
+TypeError: Cannot perform DataView.prototype.setInt8 on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer | v
+TypeError: Method get DataView.prototype.buffer called on incompatible receiver #<Object> | 
+TypeError: Method get DataView.prototype.buffer called on incompatible receiver undefined | 
+TypeError: Method get DataView.prototype.buffer called on incompatible receiver [object Uint8Array] | 
+TypeError: Method get DataView.prototype.buffer called on incompatible receiver #<DataView> | 
+TypeError: Method get DataView.prototype.byteLength called on incompatible receiver #<Object> | 
+TypeError: Method get DataView.prototype.byteLength called on incompatible receiver undefined | 
+TypeError: Method get DataView.prototype.byteLength called on incompatible receiver [object Uint8Array] | 
+TypeError: Method get DataView.prototype.byteLength called on incompatible receiver #<DataView> | 
+TypeError: Method get DataView.prototype.byteOffset called on incompatible receiver #<Object> | 
+TypeError: Method get DataView.prototype.byteOffset called on incompatible receiver undefined | 
+TypeError: Method get DataView.prototype.byteOffset called on incompatible receiver [object Uint8Array] | 
+TypeError: Method get DataView.prototype.byteOffset called on incompatible receiver #<DataView> | 
+3 | 
+true | 
+{} | 
+[5,[0]] | 
+[object DataView] | 
+TypeError: Method Map.prototype.get called on incompatible receiver #<S> | 
+# ok

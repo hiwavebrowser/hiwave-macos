@@ -28,7 +28,7 @@ const KINDS: [(&str, Class); 10] = [
 /// The most bytes a buffer can have, were there memory for them.
 const MOST: u64 = (1 << 35) - 1;
 /// The largest index there is, 2^53 - 1.
-const MOST_INDEX: f64 = 9_007_199_254_740_991.0;
+pub(crate) const MOST_INDEX: f64 = 9_007_199_254_740_991.0;
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
@@ -94,7 +94,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     kind::<9, S>(&cx, typed, proto)
 }
 
-fn getter<S: Store>(cx: &Scope<'_, S>, proto: Local, name: &str, function: NativeFn<S>) -> Result<(), Halt> {
+pub(crate) fn getter<S: Store>(cx: &Scope<'_, S>, proto: Local, name: &str, function: NativeFn<S>) -> Result<(), Halt> {
     let getter = cx.function(&format!("get {name}"), 0, function)?;
     cx.define_accessor(proto, cx.key(name)?, getter, cx.undefined(), Attrs::CONFIGURABLE)
 }
@@ -138,7 +138,7 @@ fn wrong_offset<S: Store>(cx: &Scope<'_, S>, given: Local) -> Halt {
     tell(cx, ErrorKind::Range, &[Part::Text("Start offset "), Part::Value(given), Part::Text(" is outside the bounds of the buffer")])
 }
 
-fn detached_error<S: Store>(cx: &Scope<'_, S>, method: &str) -> Halt {
+pub(crate) fn detached_error<S: Store>(cx: &Scope<'_, S>, method: &str) -> Halt {
     cx.type_error(&format!("Cannot perform {method} on a detached or out-of-bounds ArrayBuffer"))
 }
 

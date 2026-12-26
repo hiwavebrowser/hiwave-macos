@@ -10,10 +10,12 @@
 #![forbid(unsafe_code)]
 
 mod array;
+mod atomics;
 mod bigint;
 mod boolean;
 mod buffer;
 mod console;
+mod dataview;
 mod date;
 mod disposable;
 mod error;
@@ -84,6 +86,8 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     bigint::install(&cx)?;
     buffer::install(&cx)?;
     typed::install(&cx)?;
+    dataview::install(&cx)?;
+    atomics::install(&cx)?;
     date::install(&cx)?;
     disposable::install(&cx)?;
     generator::install(&cx)?;

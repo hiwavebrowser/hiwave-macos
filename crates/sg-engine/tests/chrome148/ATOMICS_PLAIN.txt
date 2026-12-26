@@ -1,0 +1,971 @@
+==== sg-case fb7a311c248d7604
+[100,100] | 
+[7,7] | 
+[100,107] | 
+[100,93] | 
+[100,4] | 
+[100,103] | 
+[100,99] | 
+[100,7] | 
+[100,100] | 
+[100,100] | 
+[7,7] | 
+[100,107] | 
+[100,93] | 
+[100,4] | 
+[100,103] | 
+[100,99] | 
+[100,7] | 
+[100,100] | 
+[100,100] | 
+[7,7] | 
+[100,107] | 
+[100,93] | 
+[100,4] | 
+[100,103] | 
+[100,99] | 
+[100,7] | 
+[100,100] | 
+[100,100] | 
+[7,7] | 
+[100,107] | 
+[100,93] | 
+[100,4] | 
+[100,103] | 
+[100,99] | 
+[100,7] | 
+[100,100] | 
+[100,100] | 
+[7,7] | 
+[100,107] | 
+[100,93] | 
+[100,4] | 
+[100,103] | 
+[100,99] | 
+[100,7] | 
+[100,100] | 
+[100,100] | 
+[7,7] | 
+[100,107] | 
+[100,93] | 
+[100,4] | 
+[100,103] | 
+[100,99] | 
+[100,7] | 
+[100,100] | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Uint8ClampedArray] is not an integer typed array. | 
+TypeError: [object Float32Array] is not an integer typed array. | 
+TypeError: [object Float32Array] is not an integer typed array. | 
+TypeError: [object Float32Array] is not an integer typed array. | 
+TypeError: [object Float32Array] is not an integer typed array. | 
+TypeError: [object Float32Array] is not an integer typed array. | 
+TypeError: [object Float32Array] is not an integer typed array. | 
+TypeError: [object Float32Array] is not an integer typed array. | 
+TypeError: [object Float32Array] is not an integer typed array. | 
+TypeError: [object Float32Array] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: [object Float64Array] is not an integer typed array. | 
+TypeError: [object Float16Array] is not an integer typed array. | 
+TypeError: [object Float16Array] is not an integer typed array. | 
+TypeError: [object Float16Array] is not an integer typed array. | 
+TypeError: [object Float16Array] is not an integer typed array. | 
+TypeError: [object Float16Array] is not an integer typed array. | 
+TypeError: [object Float16Array] is not an integer typed array. | 
+TypeError: [object Float16Array] is not an integer typed array. | 
+TypeError: [object Float16Array] is not an integer typed array. | 
+TypeError: [object Float16Array] is not an integer typed array. | 
+[-1,255] | Uint8Array store -1
+[300,44] | Uint8Array store 300
+[70000,112] | Uint8Array store 70000
+[3000000000,0] | Uint8Array store 3000000000
+[-3000000000,0] | Uint8Array store -3000000000
+[1,1] | Uint8Array store 1.9
+[-1,255] | Uint8Array store -1.9
+[0,0] | Uint8Array store NaN
+[Infinity,0] | Uint8Array store Infinity
+[-Infinity,0] | Uint8Array store -Infinity
+[0,0] | Uint8Array store 0
+[5,5] | Uint8Array store 5
+[0,0] | Uint8Array store undefined
+[0,0] | Uint8Array store null
+[1,1] | Uint8Array store true
+[100000000000000000000,0] | Uint8Array store 100000000000000000000
+[77,76] | Uint8Array add -1
+[77,121] | Uint8Array add 300
+[77,189] | Uint8Array add 70000
+[77,77] | Uint8Array add 3000000000
+[77,77] | Uint8Array add -3000000000
+[77,78] | Uint8Array add 1.9
+[77,76] | Uint8Array add -1.9
+[77,77] | Uint8Array add NaN
+[77,77] | Uint8Array add Infinity
+[77,77] | Uint8Array add -Infinity
+[77,77] | Uint8Array add 0
+[77,82] | Uint8Array add 5
+[77,77] | Uint8Array add undefined
+[77,77] | Uint8Array add null
+[77,78] | Uint8Array add true
+[77,77] | Uint8Array add 100000000000000000000
+[77,78] | Uint8Array sub -1
+[77,33] | Uint8Array sub 300
+[77,221] | Uint8Array sub 70000
+[77,77] | Uint8Array sub 3000000000
+[77,77] | Uint8Array sub -3000000000
+[77,76] | Uint8Array sub 1.9
+[77,78] | Uint8Array sub -1.9
+[77,77] | Uint8Array sub NaN
+[77,77] | Uint8Array sub Infinity
+[77,77] | Uint8Array sub -Infinity
+[77,77] | Uint8Array sub 0
+[77,72] | Uint8Array sub 5
+[77,77] | Uint8Array sub undefined
+[77,77] | Uint8Array sub null
+[77,76] | Uint8Array sub true
+[77,77] | Uint8Array sub 100000000000000000000
+[77,77] | Uint8Array and -1
+[77,12] | Uint8Array and 300
+[77,64] | Uint8Array and 70000
+[77,0] | Uint8Array and 3000000000
+[77,0] | Uint8Array and -3000000000
+[77,1] | Uint8Array and 1.9
+[77,77] | Uint8Array and -1.9
+[77,0] | Uint8Array and NaN
+[77,0] | Uint8Array and Infinity
+[77,0] | Uint8Array and -Infinity
+[77,0] | Uint8Array and 0
+[77,5] | Uint8Array and 5
+[77,0] | Uint8Array and undefined
+[77,0] | Uint8Array and null
+[77,1] | Uint8Array and true
+[77,0] | Uint8Array and 100000000000000000000
+[77,255] | Uint8Array or -1
+[77,109] | Uint8Array or 300
+[77,125] | Uint8Array or 70000
+[77,77] | Uint8Array or 3000000000
+[77,77] | Uint8Array or -3000000000
+[77,77] | Uint8Array or 1.9
+[77,255] | Uint8Array or -1.9
+[77,77] | Uint8Array or NaN
+[77,77] | Uint8Array or Infinity
+[77,77] | Uint8Array or -Infinity
+[77,77] | Uint8Array or 0
+[77,77] | Uint8Array or 5
+[77,77] | Uint8Array or undefined
+[77,77] | Uint8Array or null
+[77,77] | Uint8Array or true
+[77,77] | Uint8Array or 100000000000000000000
+[77,178] | Uint8Array xor -1
+[77,97] | Uint8Array xor 300
+[77,61] | Uint8Array xor 70000
+[77,77] | Uint8Array xor 3000000000
+[77,77] | Uint8Array xor -3000000000
+[77,76] | Uint8Array xor 1.9
+[77,178] | Uint8Array xor -1.9
+[77,77] | Uint8Array xor NaN
+[77,77] | Uint8Array xor Infinity
+[77,77] | Uint8Array xor -Infinity
+[77,77] | Uint8Array xor 0
+[77,72] | Uint8Array xor 5
+[77,77] | Uint8Array xor undefined
+[77,77] | Uint8Array xor null
+[77,76] | Uint8Array xor true
+[77,77] | Uint8Array xor 100000000000000000000
+[77,255] | Uint8Array exchange -1
+[77,44] | Uint8Array exchange 300
+[77,112] | Uint8Array exchange 70000
+[77,0] | Uint8Array exchange 3000000000
+[77,0] | Uint8Array exchange -3000000000
+[77,1] | Uint8Array exchange 1.9
+[77,255] | Uint8Array exchange -1.9
+[77,0] | Uint8Array exchange NaN
+[77,0] | Uint8Array exchange Infinity
+[77,0] | Uint8Array exchange -Infinity
+[77,0] | Uint8Array exchange 0
+[77,5] | Uint8Array exchange 5
+[77,0] | Uint8Array exchange undefined
+[77,0] | Uint8Array exchange null
+[77,1] | Uint8Array exchange true
+[77,0] | Uint8Array exchange 100000000000000000000
+[77,77] | Uint8Array compareExchange -1
+[77,77] | Uint8Array compareExchange 300
+[77,77] | Uint8Array compareExchange 70000
+[77,77] | Uint8Array compareExchange 3000000000
+[77,77] | Uint8Array compareExchange -3000000000
+[77,77] | Uint8Array compareExchange 1.9
+[77,77] | Uint8Array compareExchange -1.9
+[77,77] | Uint8Array compareExchange NaN
+[77,77] | Uint8Array compareExchange Infinity
+[77,77] | Uint8Array compareExchange -Infinity
+[77,77] | Uint8Array compareExchange 0
+[77,77] | Uint8Array compareExchange 5
+[77,77] | Uint8Array compareExchange undefined
+[77,77] | Uint8Array compareExchange null
+[77,77] | Uint8Array compareExchange true
+[77,77] | Uint8Array compareExchange 100000000000000000000
+[77,200] | 
+[77,112] | 
+[77,200] | 
+[77,112] | 
+[77,200] | 
+[77,112] | 
+[77,200] | 
+[77,112] | 
+[77,200] | 
+[77,112] | 
+[77,200] | 
+[77,112] | 
+[77,200] | 
+[77,112] | 
+[255,5] | 
+[255,5] | 
+[-1,-1] | Int8Array store -1
+[300,44] | Int8Array store 300
+[70000,112] | Int8Array store 70000
+[3000000000,0] | Int8Array store 3000000000
+[-3000000000,0] | Int8Array store -3000000000
+[1,1] | Int8Array store 1.9
+[-1,-1] | Int8Array store -1.9
+[0,0] | Int8Array store NaN
+[Infinity,0] | Int8Array store Infinity
+[-Infinity,0] | Int8Array store -Infinity
+[0,0] | Int8Array store 0
+[5,5] | Int8Array store 5
+[0,0] | Int8Array store undefined
+[0,0] | Int8Array store null
+[1,1] | Int8Array store true
+[100000000000000000000,0] | Int8Array store 100000000000000000000
+[77,76] | Int8Array add -1
+[77,121] | Int8Array add 300
+[77,-67] | Int8Array add 70000
+[77,77] | Int8Array add 3000000000
+[77,77] | Int8Array add -3000000000
+[77,78] | Int8Array add 1.9
+[77,76] | Int8Array add -1.9
+[77,77] | Int8Array add NaN
+[77,77] | Int8Array add Infinity
+[77,77] | Int8Array add -Infinity
+[77,77] | Int8Array add 0
+[77,82] | Int8Array add 5
+[77,77] | Int8Array add undefined
+[77,77] | Int8Array add null
+[77,78] | Int8Array add true
+[77,77] | Int8Array add 100000000000000000000
+[77,78] | Int8Array sub -1
+[77,33] | Int8Array sub 300
+[77,-35] | Int8Array sub 70000
+[77,77] | Int8Array sub 3000000000
+[77,77] | Int8Array sub -3000000000
+[77,76] | Int8Array sub 1.9
+[77,78] | Int8Array sub -1.9
+[77,77] | Int8Array sub NaN
+[77,77] | Int8Array sub Infinity
+[77,77] | Int8Array sub -Infinity
+[77,77] | Int8Array sub 0
+[77,72] | Int8Array sub 5
+[77,77] | Int8Array sub undefined
+[77,77] | Int8Array sub null
+[77,76] | Int8Array sub true
+[77,77] | Int8Array sub 100000000000000000000
+[77,77] | Int8Array and -1
+[77,12] | Int8Array and 300
+[77,64] | Int8Array and 70000
+[77,0] | Int8Array and 3000000000
+[77,0] | Int8Array and -3000000000
+[77,1] | Int8Array and 1.9
+[77,77] | Int8Array and -1.9
+[77,0] | Int8Array and NaN
+[77,0] | Int8Array and Infinity
+[77,0] | Int8Array and -Infinity
+[77,0] | Int8Array and 0
+[77,5] | Int8Array and 5
+[77,0] | Int8Array and undefined
+[77,0] | Int8Array and null
+[77,1] | Int8Array and true
+[77,0] | Int8Array and 100000000000000000000
+[77,-1] | Int8Array or -1
+[77,109] | Int8Array or 300
+[77,125] | Int8Array or 70000
+[77,77] | Int8Array or 3000000000
+[77,77] | Int8Array or -3000000000
+[77,77] | Int8Array or 1.9
+[77,-1] | Int8Array or -1.9
+[77,77] | Int8Array or NaN
+[77,77] | Int8Array or Infinity
+[77,77] | Int8Array or -Infinity
+[77,77] | Int8Array or 0
+[77,77] | Int8Array or 5
+[77,77] | Int8Array or undefined
+[77,77] | Int8Array or null
+[77,77] | Int8Array or true
+[77,77] | Int8Array or 100000000000000000000
+[77,-78] | Int8Array xor -1
+[77,97] | Int8Array xor 300
+[77,61] | Int8Array xor 70000
+[77,77] | Int8Array xor 3000000000
+[77,77] | Int8Array xor -3000000000
+[77,76] | Int8Array xor 1.9
+[77,-78] | Int8Array xor -1.9
+[77,77] | Int8Array xor NaN
+[77,77] | Int8Array xor Infinity
+[77,77] | Int8Array xor -Infinity
+[77,77] | Int8Array xor 0
+[77,72] | Int8Array xor 5
+[77,77] | Int8Array xor undefined
+[77,77] | Int8Array xor null
+[77,76] | Int8Array xor true
+[77,77] | Int8Array xor 100000000000000000000
+[77,-1] | Int8Array exchange -1
+[77,44] | Int8Array exchange 300
+[77,112] | Int8Array exchange 70000
+[77,0] | Int8Array exchange 3000000000
+[77,0] | Int8Array exchange -3000000000
+[77,1] | Int8Array exchange 1.9
+[77,-1] | Int8Array exchange -1.9
+[77,0] | Int8Array exchange NaN
+[77,0] | Int8Array exchange Infinity
+[77,0] | Int8Array exchange -Infinity
+[77,0] | Int8Array exchange 0
+[77,5] | Int8Array exchange 5
+[77,0] | Int8Array exchange undefined
+[77,0] | Int8Array exchange null
+[77,1] | Int8Array exchange true
+[77,0] | Int8Array exchange 100000000000000000000
+[77,77] | Int8Array compareExchange -1
+[77,77] | Int8Array compareExchange 300
+[77,77] | Int8Array compareExchange 70000
+[77,77] | Int8Array compareExchange 3000000000
+[77,77] | Int8Array compareExchange -3000000000
+[77,77] | Int8Array compareExchange 1.9
+[77,77] | Int8Array compareExchange -1.9
+[77,77] | Int8Array compareExchange NaN
+[77,77] | Int8Array compareExchange Infinity
+[77,77] | Int8Array compareExchange -Infinity
+[77,77] | Int8Array compareExchange 0
+[77,77] | Int8Array compareExchange 5
+[77,77] | Int8Array compareExchange undefined
+[77,77] | Int8Array compareExchange null
+[77,77] | Int8Array compareExchange true
+[77,77] | Int8Array compareExchange 100000000000000000000
+[77,-56] | 
+[77,112] | 
+[77,-56] | 
+[77,112] | 
+[77,-56] | 
+[77,112] | 
+[77,-56] | 
+[77,112] | 
+[77,-56] | 
+[77,112] | 
+[77,-56] | 
+[77,112] | 
+[77,-56] | 
+[77,112] | 
+[-1,5] | 
+[-1,5] | 
+[-1,65535] | Uint16Array store -1
+[300,300] | Uint16Array store 300
+[70000,4464] | Uint16Array store 70000
+[3000000000,24064] | Uint16Array store 3000000000
+[-3000000000,41472] | Uint16Array store -3000000000
+[1,1] | Uint16Array store 1.9
+[-1,65535] | Uint16Array store -1.9
+[0,0] | Uint16Array store NaN
+[Infinity,0] | Uint16Array store Infinity
+[-Infinity,0] | Uint16Array store -Infinity
+[0,0] | Uint16Array store 0
+[5,5] | Uint16Array store 5
+[0,0] | Uint16Array store undefined
+[0,0] | Uint16Array store null
+[1,1] | Uint16Array store true
+[100000000000000000000,0] | Uint16Array store 100000000000000000000
+[77,76] | Uint16Array add -1
+[77,377] | Uint16Array add 300
+[77,4541] | Uint16Array add 70000
+[77,24141] | Uint16Array add 3000000000
+[77,41549] | Uint16Array add -3000000000
+[77,78] | Uint16Array add 1.9
+[77,76] | Uint16Array add -1.9
+[77,77] | Uint16Array add NaN
+[77,77] | Uint16Array add Infinity
+[77,77] | Uint16Array add -Infinity
+[77,77] | Uint16Array add 0
+[77,82] | Uint16Array add 5
+[77,77] | Uint16Array add undefined
+[77,77] | Uint16Array add null
+[77,78] | Uint16Array add true
+[77,77] | Uint16Array add 100000000000000000000
+[77,78] | Uint16Array sub -1
+[77,65313] | Uint16Array sub 300
+[77,61149] | Uint16Array sub 70000
+[77,41549] | Uint16Array sub 3000000000
+[77,24141] | Uint16Array sub -3000000000
+[77,76] | Uint16Array sub 1.9
+[77,78] | Uint16Array sub -1.9
+[77,77] | Uint16Array sub NaN
+[77,77] | Uint16Array sub Infinity
+[77,77] | Uint16Array sub -Infinity
+[77,77] | Uint16Array sub 0
+[77,72] | Uint16Array sub 5
+[77,77] | Uint16Array sub undefined
+[77,77] | Uint16Array sub null
+[77,76] | Uint16Array sub true
+[77,77] | Uint16Array sub 100000000000000000000
+[77,77] | Uint16Array and -1
+[77,12] | Uint16Array and 300
+[77,64] | Uint16Array and 70000
+[77,0] | Uint16Array and 3000000000
+[77,0] | Uint16Array and -3000000000
+[77,1] | Uint16Array and 1.9
+[77,77] | Uint16Array and -1.9
+[77,0] | Uint16Array and NaN
+[77,0] | Uint16Array and Infinity
+[77,0] | Uint16Array and -Infinity
+[77,0] | Uint16Array and 0
+[77,5] | Uint16Array and 5
+[77,0] | Uint16Array and undefined
+[77,0] | Uint16Array and null
+[77,1] | Uint16Array and true
+[77,0] | Uint16Array and 100000000000000000000
+[77,65535] | Uint16Array or -1
+[77,365] | Uint16Array or 300
+[77,4477] | Uint16Array or 70000
+[77,24141] | Uint16Array or 3000000000
+[77,41549] | Uint16Array or -3000000000
+[77,77] | Uint16Array or 1.9
+[77,65535] | Uint16Array or -1.9
+[77,77] | Uint16Array or NaN
+[77,77] | Uint16Array or Infinity
+[77,77] | Uint16Array or -Infinity
+[77,77] | Uint16Array or 0
+[77,77] | Uint16Array or 5
+[77,77] | Uint16Array or undefined
+[77,77] | Uint16Array or null
+[77,77] | Uint16Array or true
+[77,77] | Uint16Array or 100000000000000000000
+[77,65458] | Uint16Array xor -1
+[77,353] | Uint16Array xor 300
+[77,4413] | Uint16Array xor 70000
+[77,24141] | Uint16Array xor 3000000000
+[77,41549] | Uint16Array xor -3000000000
+[77,76] | Uint16Array xor 1.9
+[77,65458] | Uint16Array xor -1.9
+[77,77] | Uint16Array xor NaN
+[77,77] | Uint16Array xor Infinity
+[77,77] | Uint16Array xor -Infinity
+[77,77] | Uint16Array xor 0
+[77,72] | Uint16Array xor 5
+[77,77] | Uint16Array xor undefined
+[77,77] | Uint16Array xor null
+[77,76] | Uint16Array xor true
+[77,77] | Uint16Array xor 100000000000000000000
+[77,65535] | Uint16Array exchange -1
+[77,300] | Uint16Array exchange 300
+[77,4464] | Uint16Array exchange 70000
+[77,24064] | Uint16Array exchange 3000000000
+[77,41472] | Uint16Array exchange -3000000000
+[77,1] | Uint16Array exchange 1.9
+[77,65535] | Uint16Array exchange -1.9
+[77,0] | Uint16Array exchange NaN
+[77,0] | Uint16Array exchange Infinity
+[77,0] | Uint16Array exchange -Infinity
+[77,0] | Uint16Array exchange 0
+[77,5] | Uint16Array exchange 5
+[77,0] | Uint16Array exchange undefined
+[77,0] | Uint16Array exchange null
+[77,1] | Uint16Array exchange true
+[77,0] | Uint16Array exchange 100000000000000000000
+[77,77] | Uint16Array compareExchange -1
+[77,77] | Uint16Array compareExchange 300
+[77,77] | Uint16Array compareExchange 70000
+[77,77] | Uint16Array compareExchange 3000000000
+[77,77] | Uint16Array compareExchange -3000000000
+[77,77] | Uint16Array compareExchange 1.9
+[77,77] | Uint16Array compareExchange -1.9
+[77,77] | Uint16Array compareExchange NaN
+[77,77] | Uint16Array compareExchange Infinity
+[77,77] | Uint16Array compareExchange -Infinity
+[77,77] | Uint16Array compareExchange 0
+[77,77] | Uint16Array compareExchange 5
+[77,77] | Uint16Array compareExchange undefined
+[77,77] | Uint16Array compareExchange null
+[77,77] | Uint16Array compareExchange true
+[77,77] | Uint16Array compareExchange 100000000000000000000
+[77,200] | 
+[77,4464] | 
+[77,200] | 
+[77,4464] | 
+[77,77] | 
+[77,77] | 
+[77,77] | 
+[77,77] | 
+[77,200] | 
+[77,4464] | 
+[77,200] | 
+[77,4464] | 
+[77,200] | 
+[77,4464] | 
+[65535,5] | 
+[65535,5] | 
+[-1,-1] | Int16Array store -1
+[300,300] | Int16Array store 300
+[70000,4464] | Int16Array store 70000
+[3000000000,24064] | Int16Array store 3000000000
+[-3000000000,-24064] | Int16Array store -3000000000
+[1,1] | Int16Array store 1.9
+[-1,-1] | Int16Array store -1.9
+[0,0] | Int16Array store NaN
+[Infinity,0] | Int16Array store Infinity
+[-Infinity,0] | Int16Array store -Infinity
+[0,0] | Int16Array store 0
+[5,5] | Int16Array store 5
+[0,0] | Int16Array store undefined
+[0,0] | Int16Array store null
+[1,1] | Int16Array store true
+[100000000000000000000,0] | Int16Array store 100000000000000000000
+[77,76] | Int16Array add -1
+[77,377] | Int16Array add 300
+[77,4541] | Int16Array add 70000
+[77,24141] | Int16Array add 3000000000
+[77,-23987] | Int16Array add -3000000000
+[77,78] | Int16Array add 1.9
+[77,76] | Int16Array add -1.9
+[77,77] | Int16Array add NaN
+[77,77] | Int16Array add Infinity
+[77,77] | Int16Array add -Infinity
+[77,77] | Int16Array add 0
+[77,82] | Int16Array add 5
+[77,77] | Int16Array add undefined
+[77,77] | Int16Array add null
+[77,78] | Int16Array add true
+[77,77] | Int16Array add 100000000000000000000
+[77,78] | Int16Array sub -1
+[77,-223] | Int16Array sub 300
+[77,-4387] | Int16Array sub 70000
+[77,-23987] | Int16Array sub 3000000000
+[77,24141] | Int16Array sub -3000000000
+[77,76] | Int16Array sub 1.9
+[77,78] | Int16Array sub -1.9
+[77,77] | Int16Array sub NaN
+[77,77] | Int16Array sub Infinity
+[77,77] | Int16Array sub -Infinity
+[77,77] | Int16Array sub 0
+[77,72] | Int16Array sub 5
+[77,77] | Int16Array sub undefined
+[77,77] | Int16Array sub null
+[77,76] | Int16Array sub true
+[77,77] | Int16Array sub 100000000000000000000
+[77,77] | Int16Array and -1
+[77,12] | Int16Array and 300
+[77,64] | Int16Array and 70000
+[77,0] | Int16Array and 3000000000
+[77,0] | Int16Array and -3000000000
+[77,1] | Int16Array and 1.9
+[77,77] | Int16Array and -1.9
+[77,0] | Int16Array and NaN
+[77,0] | Int16Array and Infinity
+[77,0] | Int16Array and -Infinity
+[77,0] | Int16Array and 0
+[77,5] | Int16Array and 5
+[77,0] | Int16Array and undefined
+[77,0] | Int16Array and null
+[77,1] | Int16Array and true
+[77,0] | Int16Array and 100000000000000000000
+[77,-1] | Int16Array or -1
+[77,365] | Int16Array or 300
+[77,4477] | Int16Array or 70000
+[77,24141] | Int16Array or 3000000000
+[77,-23987] | Int16Array or -3000000000
+[77,77] | Int16Array or 1.9
+[77,-1] | Int16Array or -1.9
+[77,77] | Int16Array or NaN
+[77,77] | Int16Array or Infinity
+[77,77] | Int16Array or -Infinity
+[77,77] | Int16Array or 0
+[77,77] | Int16Array or 5
+[77,77] | Int16Array or undefined
+[77,77] | Int16Array or null
+[77,77] | Int16Array or true
+[77,77] | Int16Array or 100000000000000000000
+[77,-78] | Int16Array xor -1
+[77,353] | Int16Array xor 300
+[77,4413] | Int16Array xor 70000
+[77,24141] | Int16Array xor 3000000000
+[77,-23987] | Int16Array xor -3000000000
+[77,76] | Int16Array xor 1.9
+[77,-78] | Int16Array xor -1.9
+[77,77] | Int16Array xor NaN
+[77,77] | Int16Array xor Infinity
+[77,77] | Int16Array xor -Infinity
+[77,77] | Int16Array xor 0
+[77,72] | Int16Array xor 5
+[77,77] | Int16Array xor undefined
+[77,77] | Int16Array xor null
+[77,76] | Int16Array xor true
+[77,77] | Int16Array xor 100000000000000000000
+[77,-1] | Int16Array exchange -1
+[77,300] | Int16Array exchange 300
+[77,4464] | Int16Array exchange 70000
+[77,24064] | Int16Array exchange 3000000000
+[77,-24064] | Int16Array exchange -3000000000
+[77,1] | Int16Array exchange 1.9
+[77,-1] | Int16Array exchange -1.9
+[77,0] | Int16Array exchange NaN
+[77,0] | Int16Array exchange Infinity
+[77,0] | Int16Array exchange -Infinity
+[77,0] | Int16Array exchange 0
+[77,5] | Int16Array exchange 5
+[77,0] | Int16Array exchange undefined
+[77,0] | Int16Array exchange null
+[77,1] | Int16Array exchange true
+[77,0] | Int16Array exchange 100000000000000000000
+[77,77] | Int16Array compareExchange -1
+[77,77] | Int16Array compareExchange 300
+[77,77] | Int16Array compareExchange 70000
+[77,77] | Int16Array compareExchange 3000000000
+[77,77] | Int16Array compareExchange -3000000000
+[77,77] | Int16Array compareExchange 1.9
+[77,77] | Int16Array compareExchange -1.9
+[77,77] | Int16Array compareExchange NaN
+[77,77] | Int16Array compareExchange Infinity
+[77,77] | Int16Array compareExchange -Infinity
+[77,77] | Int16Array compareExchange 0
+[77,77] | Int16Array compareExchange 5
+[77,77] | Int16Array compareExchange undefined
+[77,77] | Int16Array compareExchange null
+[77,77] | Int16Array compareExchange true
+[77,77] | Int16Array compareExchange 100000000000000000000
+[77,200] | 
+[77,4464] | 
+[77,200] | 
+[77,4464] | 
+[77,77] | 
+[77,77] | 
+[77,77] | 
+[77,77] | 
+[77,200] | 
+[77,4464] | 
+[77,200] | 
+[77,4464] | 
+[77,200] | 
+[77,4464] | 
+[-1,5] | 
+[-1,5] | 
+[-1,4294967295] | Uint32Array store -1
+[300,300] | Uint32Array store 300
+[70000,70000] | Uint32Array store 70000
+[3000000000,3000000000] | Uint32Array store 3000000000
+[-3000000000,1294967296] | Uint32Array store -3000000000
+[1,1] | Uint32Array store 1.9
+[-1,4294967295] | Uint32Array store -1.9
+[0,0] | Uint32Array store NaN
+[Infinity,0] | Uint32Array store Infinity
+[-Infinity,0] | Uint32Array store -Infinity
+[0,0] | Uint32Array store 0
+[5,5] | Uint32Array store 5
+[0,0] | Uint32Array store undefined
+[0,0] | Uint32Array store null
+[1,1] | Uint32Array store true
+[100000000000000000000,1661992960] | Uint32Array store 100000000000000000000
+[77,76] | Uint32Array add -1
+[77,377] | Uint32Array add 300
+[77,70077] | Uint32Array add 70000
+[77,3000000077] | Uint32Array add 3000000000
+[77,1294967373] | Uint32Array add -3000000000
+[77,78] | Uint32Array add 1.9
+[77,76] | Uint32Array add -1.9
+[77,77] | Uint32Array add NaN
+[77,77] | Uint32Array add Infinity
+[77,77] | Uint32Array add -Infinity
+[77,77] | Uint32Array add 0
+[77,82] | Uint32Array add 5
+[77,77] | Uint32Array add undefined
+[77,77] | Uint32Array add null
+[77,78] | Uint32Array add true
+[77,1661993037] | Uint32Array add 100000000000000000000
+[77,78] | Uint32Array sub -1
+[77,4294967073] | Uint32Array sub 300
+[77,4294897373] | Uint32Array sub 70000
+[77,1294967373] | Uint32Array sub 3000000000
+[77,3000000077] | Uint32Array sub -3000000000
+[77,76] | Uint32Array sub 1.9
+[77,78] | Uint32Array sub -1.9
+[77,77] | Uint32Array sub NaN
+[77,77] | Uint32Array sub Infinity
+[77,77] | Uint32Array sub -Infinity
+[77,77] | Uint32Array sub 0
+[77,72] | Uint32Array sub 5
+[77,77] | Uint32Array sub undefined
+[77,77] | Uint32Array sub null
+[77,76] | Uint32Array sub true
+[77,2632974413] | Uint32Array sub 100000000000000000000
+[77,77] | Uint32Array and -1
+[77,12] | Uint32Array and 300
+[77,64] | Uint32Array and 70000
+[77,0] | Uint32Array and 3000000000
+[77,0] | Uint32Array and -3000000000
+[77,1] | Uint32Array and 1.9
+[77,77] | Uint32Array and -1.9
+[77,0] | Uint32Array and NaN
+[77,0] | Uint32Array and Infinity
+[77,0] | Uint32Array and -Infinity
+[77,0] | Uint32Array and 0
+[77,5] | Uint32Array and 5
+[77,0] | Uint32Array and undefined
+[77,0] | Uint32Array and null
+[77,1] | Uint32Array and true
+[77,0] | Uint32Array and 100000000000000000000
+[77,4294967295] | Uint32Array or -1
+[77,365] | Uint32Array or 300
+[77,70013] | Uint32Array or 70000
+[77,3000000077] | Uint32Array or 3000000000
+[77,1294967373] | Uint32Array or -3000000000
+[77,77] | Uint32Array or 1.9
+[77,4294967295] | Uint32Array or -1.9
+[77,77] | Uint32Array or NaN
+[77,77] | Uint32Array or Infinity
+[77,77] | Uint32Array or -Infinity
+[77,77] | Uint32Array or 0
+[77,77] | Uint32Array or 5
+[77,77] | Uint32Array or undefined
+[77,77] | Uint32Array or null
+[77,77] | Uint32Array or true
+[77,1661993037] | Uint32Array or 100000000000000000000
+[77,4294967218] | Uint32Array xor -1
+[77,353] | Uint32Array xor 300
+[77,69949] | Uint32Array xor 70000
+[77,3000000077] | Uint32Array xor 3000000000
+[77,1294967373] | Uint32Array xor -3000000000
+[77,76] | Uint32Array xor 1.9
+[77,4294967218] | Uint32Array xor -1.9
+[77,77] | Uint32Array xor NaN
+[77,77] | Uint32Array xor Infinity
+[77,77] | Uint32Array xor -Infinity
+[77,77] | Uint32Array xor 0
+[77,72] | Uint32Array xor 5
+[77,77] | Uint32Array xor undefined
+[77,77] | Uint32Array xor null
+[77,76] | Uint32Array xor true
+[77,1661993037] | Uint32Array xor 100000000000000000000
+[77,4294967295] | Uint32Array exchange -1
+[77,300] | Uint32Array exchange 300
+[77,70000] | Uint32Array exchange 70000
+[77,3000000000] | Uint32Array exchange 3000000000
+[77,1294967296] | Uint32Array exchange -3000000000
+[77,1] | Uint32Array exchange 1.9
+[77,4294967295] | Uint32Array exchange -1.9
+[77,0] | Uint32Array exchange NaN
+[77,0] | Uint32Array exchange Infinity
+[77,0] | Uint32Array exchange -Infinity
+[77,0] | Uint32Array exchange 0
+[77,5] | Uint32Array exchange 5
+[77,0] | Uint32Array exchange undefined
+[77,0] | Uint32Array exchange null
+[77,1] | Uint32Array exchange true
+[77,1661992960] | Uint32Array exchange 100000000000000000000
+[77,77] | Uint32Array compareExchange -1
+[77,77] | Uint32Array compareExchange 300
+[77,77] | Uint32Array compareExchange 70000
+[77,77] | Uint32Array compareExchange 3000000000
+[77,77] | Uint32Array compareExchange -3000000000
+[77,77] | Uint32Array compareExchange 1.9
+[77,77] | Uint32Array compareExchange -1.9
+[77,77] | Uint32Array compareExchange NaN
+[77,77] | Uint32Array compareExchange Infinity
+[77,77] | Uint32Array compareExchange -Infinity
+[77,77] | Uint32Array compareExchange 0
+[77,77] | Uint32Array compareExchange 5
+[77,77] | Uint32Array compareExchange undefined
+[77,77] | Uint32Array compareExchange null
+[77,77] | Uint32Array compareExchange true
+[77,77] | Uint32Array compareExchange 100000000000000000000
+[77,200] | 
+[77,70000] | 
+[77,200] | 
+[77,70000] | 
+[77,77] | 
+[77,77] | 
+[77,77] | 
+[77,77] | 
+[77,200] | 
+[77,70000] | 
+[77,77] | 
+[77,77] | 
+[77,200] | 
+[77,70000] | 
+[4294967295,5] | 
+[4294967295,5] | 
+[-1,-1] | Int32Array store -1
+[300,300] | Int32Array store 300
+[70000,70000] | Int32Array store 70000
+[3000000000,-1294967296] | Int32Array store 3000000000
+[-3000000000,1294967296] | Int32Array store -3000000000
+[1,1] | Int32Array store 1.9
+[-1,-1] | Int32Array store -1.9
+[0,0] | Int32Array store NaN
+[Infinity,0] | Int32Array store Infinity
+[-Infinity,0] | Int32Array store -Infinity
+[0,0] | Int32Array store 0
+[5,5] | Int32Array store 5
+[0,0] | Int32Array store undefined
+[0,0] | Int32Array store null
+[1,1] | Int32Array store true
+[100000000000000000000,1661992960] | Int32Array store 100000000000000000000
+[77,76] | Int32Array add -1
+[77,377] | Int32Array add 300
+[77,70077] | Int32Array add 70000
+[77,-1294967219] | Int32Array add 3000000000
+[77,1294967373] | Int32Array add -3000000000
+[77,78] | Int32Array add 1.9
+[77,76] | Int32Array add -1.9
+[77,77] | Int32Array add NaN
+[77,77] | Int32Array add Infinity
+[77,77] | Int32Array add -Infinity
+[77,77] | Int32Array add 0
+[77,82] | Int32Array add 5
+[77,77] | Int32Array add undefined
+[77,77] | Int32Array add null
+[77,78] | Int32Array add true
+[77,1661993037] | Int32Array add 100000000000000000000
+[77,78] | Int32Array sub -1
+[77,-223] | Int32Array sub 300
+[77,-69923] | Int32Array sub 70000
+[77,1294967373] | Int32Array sub 3000000000
+[77,-1294967219] | Int32Array sub -3000000000
+[77,76] | Int32Array sub 1.9
+[77,78] | Int32Array sub -1.9
+[77,77] | Int32Array sub NaN
+[77,77] | Int32Array sub Infinity
+[77,77] | Int32Array sub -Infinity
+[77,77] | Int32Array sub 0
+[77,72] | Int32Array sub 5
+[77,77] | Int32Array sub undefined
+[77,77] | Int32Array sub null
+[77,76] | Int32Array sub true
+[77,-1661992883] | Int32Array sub 100000000000000000000
+[77,77] | Int32Array and -1
+[77,12] | Int32Array and 300
+[77,64] | Int32Array and 70000
+[77,0] | Int32Array and 3000000000
+[77,0] | Int32Array and -3000000000
+[77,1] | Int32Array and 1.9
+[77,77] | Int32Array and -1.9
+[77,0] | Int32Array and NaN
+[77,0] | Int32Array and Infinity
+[77,0] | Int32Array and -Infinity
+[77,0] | Int32Array and 0
+[77,5] | Int32Array and 5
+[77,0] | Int32Array and undefined
+[77,0] | Int32Array and null
+[77,1] | Int32Array and true
+[77,0] | Int32Array and 100000000000000000000
+[77,-1] | Int32Array or -1
+[77,365] | Int32Array or 300
+[77,70013] | Int32Array or 70000
+[77,-1294967219] | Int32Array or 3000000000
+[77,1294967373] | Int32Array or -3000000000
+[77,77] | Int32Array or 1.9
+[77,-1] | Int32Array or -1.9
+[77,77] | Int32Array or NaN
+[77,77] | Int32Array or Infinity
+[77,77] | Int32Array or -Infinity
+[77,77] | Int32Array or 0
+[77,77] | Int32Array or 5
+[77,77] | Int32Array or undefined
+[77,77] | Int32Array or null
+[77,77] | Int32Array or true
+[77,1661993037] | Int32Array or 100000000000000000000
+[77,-78] | Int32Array xor -1
+[77,353] | Int32Array xor 300
+[77,69949] | Int32Array xor 70000
+[77,-1294967219] | Int32Array xor 3000000000
+[77,1294967373] | Int32Array xor -3000000000
+[77,76] | Int32Array xor 1.9
+[77,-78] | Int32Array xor -1.9
+[77,77] | Int32Array xor NaN
+[77,77] | Int32Array xor Infinity
+[77,77] | Int32Array xor -Infinity
+[77,77] | Int32Array xor 0
+[77,72] | Int32Array xor 5
+[77,77] | Int32Array xor undefined
+[77,77] | Int32Array xor null
+[77,76] | Int32Array xor true
+[77,1661993037] | Int32Array xor 100000000000000000000
+[77,-1] | Int32Array exchange -1
+[77,300] | Int32Array exchange 300
+[77,70000] | Int32Array exchange 70000
+[77,-1294967296] | Int32Array exchange 3000000000
+[77,1294967296] | Int32Array exchange -3000000000
+[77,1] | Int32Array exchange 1.9
+[77,-1] | Int32Array exchange -1.9
+[77,0] | Int32Array exchange NaN
+[77,0] | Int32Array exchange Infinity
+[77,0] | Int32Array exchange -Infinity
+[77,0] | Int32Array exchange 0
+[77,5] | Int32Array exchange 5
+[77,0] | Int32Array exchange undefined
+[77,0] | Int32Array exchange null
+[77,1] | Int32Array exchange true
+[77,1661992960] | Int32Array exchange 100000000000000000000
+[77,77] | Int32Array compareExchange -1
+[77,77] | Int32Array compareExchange 300
+[77,77] | Int32Array compareExchange 70000
+[77,77] | Int32Array compareExchange 3000000000
+[77,77] | Int32Array compareExchange -3000000000
+[77,77] | Int32Array compareExchange 1.9
+[77,77] | Int32Array compareExchange -1.9
+[77,77] | Int32Array compareExchange NaN
+[77,77] | Int32Array compareExchange Infinity
+[77,77] | Int32Array compareExchange -Infinity
+[77,77] | Int32Array compareExchange 0
+[77,77] | Int32Array compareExchange 5
+[77,77] | Int32Array compareExchange undefined
+[77,77] | Int32Array compareExchange null
+[77,77] | Int32Array compareExchange true
+[77,77] | Int32Array compareExchange 100000000000000000000
+[77,200] | 
+[77,70000] | 
+[77,200] | 
+[77,70000] | 
+[77,77] | 
+[77,77] | 
+[77,77] | 
+[77,77] | 
+[77,200] | 
+[77,70000] | 
+[77,77] | 
+[77,77] | 
+[77,200] | 
+[77,70000] | 
+[-1,5] | 
+[-1,5] | 
+# ok
+==== sg-case 3c2e7e0dd16ada0a
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+RangeError: Invalid atomic access index | 
+3 | i
+1 | 
+1 | 
+0 | 
+511 | 
+4294967295 | 
+[5,4294967294] | 
+[-128,127] | 
+[4294967295,3] | 
+[-1,3] | 
+# ok

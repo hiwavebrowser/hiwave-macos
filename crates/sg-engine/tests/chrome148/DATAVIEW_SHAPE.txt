@@ -1,0 +1,49 @@
+==== sg-case 376298403a43eb1e
+function 1 DataView
+length number 0 0 1
+name DataView 0 0 1
+prototype object 0 0 0
+--
+constructor f:DataView/1P 1 0 1
+buffer get f:get buffer/0 set undefined 0 0 1
+byteLength get f:get byteLength/0 set undefined 0 0 1
+byteOffset get f:get byteOffset/0 set undefined 0 0 1
+getInt8 f:getInt8/1 1 0 1
+setInt8 f:setInt8/2 1 0 1
+getUint8 f:getUint8/1 1 0 1
+setUint8 f:setUint8/2 1 0 1
+getInt16 f:getInt16/1 1 0 1
+setInt16 f:setInt16/2 1 0 1
+getUint16 f:getUint16/1 1 0 1
+setUint16 f:setUint16/2 1 0 1
+getInt32 f:getInt32/1 1 0 1
+setInt32 f:setInt32/2 1 0 1
+getUint32 f:getUint32/1 1 0 1
+setUint32 f:setUint32/2 1 0 1
+getFloat32 f:getFloat32/1 1 0 1
+setFloat32 f:setFloat32/2 1 0 1
+getFloat64 f:getFloat64/1 1 0 1
+setFloat64 f:setFloat64/2 1 0 1
+getFloat16 f:getFloat16/1 1 0 1
+setFloat16 f:setFloat16/2 1 0 1
+Symbol(Symbol.toStringTag) DataView 0 0 1
+true [object DataView]
+--
+object [object Atomics]
+load f:load/2 1 0 1
+store f:store/3 1 0 1
+add f:add/3 1 0 1
+sub f:sub/3 1 0 1
+and f:and/3 1 0 1
+or f:or/3 1 0 1
+xor f:xor/3 1 0 1
+exchange f:exchange/3 1 0 1
+compareExchange f:compareExchange/4 1 0 1
+isLockFree f:isLockFree/1 1 0 1
+wait f:wait/4 1 0 1
+waitAsync f:waitAsync/4 1 0 1
+notify f:notify/3 1 0 1
+pause f:pause/0 1 0 1
+Symbol(Symbol.toStringTag) Atomics 0 0 1
+true
+# ok
