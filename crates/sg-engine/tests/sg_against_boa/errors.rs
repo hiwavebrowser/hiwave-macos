@@ -130,3 +130,8 @@ const STACK_STOPS: &[&str] = &[
 fn a_stack_the_engine_cannot_tell_stops_the_program() {
     must_stop(STACK_STOPS);
 }
+
+#[test]
+fn captured_frames_match_chrome() {
+    as_chrome("ERROR_FRAMES", vec![include_str!("../chrome148/ERROR_FRAMES.js").to_owned()]);
+}

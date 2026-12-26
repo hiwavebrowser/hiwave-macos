@@ -1,0 +1,22 @@
+==== sg-case 312122dd32bafc4e
+Renamed: bad
+    at leaf (<anonymous>:6:12)
+    at middle (<anonymous>:9:12)
+Renamed: bad
+    at leaf (<anonymous>:6:12)
+    at middle (<anonymous>:9:12)
+TypeError: bad
+    at leaf (<anonymous>:6:12)
+Error: direct
+    at direct (<anonymous>:17:28)
+Saved: here
+    at take (<anonymous>:13:11)
+Saved: here
+    at via (<anonymous>:16:25)
+Saved: here
+Error: inside
+    at new Builder (<anonymous>:30:35)
+Error
+    at recurse (<anonymous>:32:49)
+    at recurse (<anonymous>:32:34)
+# ok
