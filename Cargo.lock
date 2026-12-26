@@ -5883,6 +5883,7 @@ dependencies = [
  "base64",
  "boa_engine",
  "boa_gc",
+ "regress",
  "rustkit-flight",
  "rustkit-wasm",
  "serde_json",
