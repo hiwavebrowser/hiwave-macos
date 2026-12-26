@@ -9,20 +9,23 @@
 //! A map or set has its table (`sg_object::table`) beside its other slots. The low half of a string's or
 //! BigInt's first word tells its length, and the high half is its hash, 0 until it is asked for.
 //!
-//! Not built yet: the bytes of buffers, so a program that makes one stops; the prototype is a slot and not part of the
-//! shape, the shape table is never swept, and atoms and symbols are kept for good.
+//! Not built yet: the prototype is a slot and not part of the shape, the shape table is never swept, and atoms and
+//! symbols are kept for good.
 #![forbid(unsafe_code)]
 
 use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, BIGINT, STRING, SYMBOL};
 use sg_object::{object, table, Attributes, PropertyKey, Root, Seed, ShapeTable};
 use sg_value::Value;
-use sg_vm::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
+use sg_vm::{
+    names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word, MOST_BYTES,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::rc::Rc;
 
 const ENV_KIND: u16 = object::FIRST_FREE_KIND;
+const BYTES_KIND: u16 = object::FIRST_FREE_KIND + 1;
 const STRING_KIND: u16 = STRING | 1;
 const SYMBOL_KIND: u16 = SYMBOL | 1;
 /// The low half of word 0 is twice the number of limbs, plus 1 for a negative value; the limbs follow.
@@ -408,7 +411,6 @@ impl table::Keys for TableKeys<'_> {
 impl Store for HeapStore {
     type V = Value;
     const TABLES: bool = true;
-    const BYTES: bool = false;
 
     fn registers(&self) -> &[Cell<Value>] {
         &self.roots.registers
@@ -838,34 +840,57 @@ impl Store for HeapStore {
         })
     }
 
-    // Not built yet, and never called: see `BYTES`.
+    // All of these are the heap's own. What it does not limit is how long one piece can be.
 
-    fn new_bytes(&self, _: u64, _: Option<u64>) -> Result<Value, OutOfMemory> {
-        Err(OutOfMemory)
+    fn new_bytes(&self, length: u64, maximum: Option<u64>) -> Result<Value, OutOfMemory> {
+        if length > MOST_BYTES {
+            return Err(OutOfMemory);
+        }
+        let scope = self.heap.scope();
+        let bytes = scope.alloc_bytes(BYTES_KIND, length, maximum).map_err(oom)?;
+        Ok(scope.get(bytes))
     }
 
-    fn bytes_info(&self, _: Value) -> BytesInfo {
-        BytesInfo { length: 0, maximum: None, detached: true }
+    fn bytes_info(&self, bytes: Value) -> BytesInfo {
+        let sg_heap::BytesInfo { length, maximum, detached } = self.heap.bytes_info(bytes).expect("not bytes");
+        BytesInfo { length, maximum, detached }
     }
 
-    fn set_bytes_length(&self, _: &Cell<Value>, _: u64) -> Result<bool, OutOfMemory> {
-        Ok(false)
+    fn set_bytes_length(&self, bytes: &Cell<Value>, length: u64) -> Result<bool, OutOfMemory> {
+        // One that cannot be so long says so first, as in every store.
+        if length > MOST_BYTES && self.bytes_info(bytes.get()).maximum.is_some_and(|maximum| length <= maximum) {
+            return Err(OutOfMemory);
+        }
+        self.with(bytes.get(), |scope, bytes| scope.set_bytes_length(bytes, length).map_err(oom))
     }
 
-    fn transfer_bytes(&self, _: &Cell<Value>, _: u64, _: Option<u64>) -> Result<Option<Value>, OutOfMemory> {
-        Ok(None)
+    fn transfer_bytes(
+        &self,
+        bytes: &Cell<Value>,
+        length: u64,
+        maximum: Option<u64>,
+    ) -> Result<Option<Value>, OutOfMemory> {
+        if length > MOST_BYTES && !self.bytes_info(bytes.get()).detached {
+            return Err(OutOfMemory);
+        }
+        self.with(bytes.get(), |scope, bytes| {
+            let moved = scope.transfer_bytes(bytes, length, maximum).map_err(oom)?;
+            Ok(moved.map(|moved| scope.get(moved)))
+        })
     }
 
-    fn copy_bytes(&self, _: (Value, u64), _: (Value, u64), _: u64) -> bool {
-        false
+    fn copy_bytes(&self, from: (Value, u64), to: (Value, u64), count: u64) -> bool {
+        self.heap.copy_bytes((from.0, from.1), (to.0, to.1), count)
     }
 
-    fn read_bytes<const N: usize>(&self, _: Value, _: u64) -> Option<[u8; N]> {
-        None
+    #[inline]
+    fn read_bytes<const N: usize>(&self, bytes: Value, at: u64) -> Option<[u8; N]> {
+        self.heap.read_bytes(bytes, at)
     }
 
-    fn write_bytes<const N: usize>(&self, _: Value, _: u64, _: [u8; N]) -> bool {
-        false
+    #[inline]
+    fn write_bytes<const N: usize>(&self, bytes: Value, at: u64, value: [u8; N]) -> bool {
+        self.heap.write_bytes(bytes, at, value)
     }
 
     fn global(&self, atom: u32) -> u32 {

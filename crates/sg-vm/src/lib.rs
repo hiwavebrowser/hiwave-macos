@@ -26,4 +26,4 @@ pub use interp::{Counts, Halt, Hint, NativeFn, Seen, Vm, FUEL};
 pub use jobs::{Promises, Resume};
 pub use registers::{intrinsic, kept};
 pub use scope::{Args, Local, Property, Scope};
-pub use store::{index_of, names, Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
+pub use store::{index_of, names, Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word, MOST_BYTES};

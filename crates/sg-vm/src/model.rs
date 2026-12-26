@@ -5,7 +5,7 @@
 //!
 //! Properties are kept in a list per object, with no shapes: this is the object model's stand-in as well as the
 //! heap's, and it is here to be right, not fast.
-use crate::store::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
+use crate::store::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word, MOST_BYTES};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -160,9 +160,8 @@ impl Bytes {
     }
 }
 
-/// The most bytes in one piece, and in all. And how much all maximums may come to: they take no memory here, but where
+/// The most bytes in all. And how much all maximums may come to: they take no memory here, but where
 /// each has its addresses set aside these run out, and a program can see it.
-const MOST_BYTES: u64 = 1 << 30;
 const ALL_BYTES: u64 = 4 << 30;
 const ALL_MAXIMUMS: u64 = 1 << 40;
 
@@ -614,7 +613,6 @@ const OBJECT: u64 = 0xFFFD;
 impl Store for Model {
     type V = Value;
     const TABLES: bool = true;
-    const BYTES: bool = true;
 
     fn registers(&self) -> &[Cell<Value>] {
         &self.registers
