@@ -23,7 +23,16 @@ use crate::{
 use boa_interner::{Interner, Sym, ToInternedString};
 use num_bigint::BigInt;
 
-use super::Expression;
+use super::{Expression, Identifier, RESERVED_IDENTIFIERS_STRICT};
+
+/// Whether strict code may not assign to `target`.
+///
+/// HIWAVE PATCH (early-errors).
+fn refused_in_strict(target: &Identifier, strict: bool) -> bool {
+    strict
+        && ([Sym::EVAL, Sym::ARGUMENTS].contains(&target.sym())
+            || RESERVED_IDENTIFIERS_STRICT.contains(&target.sym()))
+}
 
 /// Literals represent values in ECMAScript.
 ///
