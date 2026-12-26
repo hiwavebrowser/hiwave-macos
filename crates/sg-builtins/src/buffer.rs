@@ -127,7 +127,7 @@ fn detached<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 /// `SpeciesConstructor`, or `None` where that is the default.
-fn species_constructor<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local) -> Result<Option<Local<'s>>, Halt> {
+pub(crate) fn species_constructor<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local) -> Result<Option<Local<'s>>, Halt> {
     let constructor = cx.get(object, names::CONSTRUCTOR)?;
     if cx.is_undefined(constructor) {
         return Ok(None);

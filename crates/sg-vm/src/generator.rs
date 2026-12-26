@@ -162,7 +162,7 @@ impl<S: Store> Vm<S> {
     pub(crate) fn furnish_generator(&self, cx: &Scope<'_, S>, f: Local) -> R<()> {
         let (functions, generators) = (cx.at(kept::GENERATOR_FUNCTION_PROTO), cx.at(kept::GENERATOR_PROTO));
         if cx.is_object(functions) {
-            cx.set_proto(f, functions);
+            cx.set_proto(f, functions)?;
         }
         let proto = if cx.is_object(generators) { cx.object_with(generators, Class::Ordinary, 0)? } else { cx.object()? };
         cx.define(f, names::PROTOTYPE, proto, crate::store::Attrs::WRITABLE)

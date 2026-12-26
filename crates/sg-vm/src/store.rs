@@ -301,6 +301,8 @@ classes! {
     Float32Array,
     Float64Array,
     Float16Array,
+    /// Two slots, which `intl/number_format.rs` in sg-builtins describes.
+    NumberFormat,
     /// Slot 0 is the pattern's text as it was given, 1 the flags as a number, 2 the library's.
     RegExp,
 }

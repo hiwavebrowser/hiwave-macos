@@ -15,7 +15,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     cx.keep(kept::GENERATOR_PROTO, generators);
     // `GeneratorFunction` is no global: a program reaches it through a generator function.
     let constructor = cx.constructor("GeneratorFunction", 1, from_text::<S>)?;
-    cx.set_proto(constructor, cx.at(kept::FUNCTION));
+    cx.set_proto(constructor, cx.at(kept::FUNCTION))?;
     cx.define(constructor, cx.key("prototype")?, functions, Attrs::NONE)?;
     cx.define(functions, cx.key("constructor")?, constructor, Attrs::CONFIGURABLE)?;
     cx.define(functions, cx.key("prototype")?, generators, Attrs::CONFIGURABLE)?;
