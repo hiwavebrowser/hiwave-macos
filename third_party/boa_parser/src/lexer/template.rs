@@ -1,7 +1,10 @@
 //! Boa's lexing for ECMAScript template literals.
 
 use crate::{
-    lexer::{Cursor, Error, Token, TokenKind, Tokenizer, string::UTF16CodeUnitsBuffer},
+    lexer::{
+        Cursor, Error, Token, TokenKind, Tokenizer,
+        string::{UTF16CodeUnitsBuffer, hex_value},
+    },
     source::ReadChar,
 };
 use boa_ast::PositionGroup;
@@ -104,7 +107,7 @@ impl TemplateString {
                             let mut s = String::with_capacity(2);
                             s.push(char::from_u32(u32::from(*iter.next()?))?);
                             s.push(char::from_u32(u32::from(*iter.next()?))?);
-                            u16::from_str_radix(&s, 16).ok()?.into()
+                            hex_value(&s)?
                         }
                         // Unicode Escape
                         Some(0x75 /* u */) => {
@@ -118,7 +121,7 @@ impl TemplateString {
                                     }
                                     buffer.push(char::from_u32(u32::from(next))?);
                                 }
-                                let cp = u32::from_str_radix(&buffer, 16).ok()?;
+                                let cp = hex_value(&buffer)?;
                                 if cp > 0x10_FFFF {
                                     return None;
                                 }
@@ -129,7 +132,7 @@ impl TemplateString {
                                 s.push(char::from_u32(u32::from(*iter.next()?))?);
                                 s.push(char::from_u32(u32::from(*iter.next()?))?);
                                 s.push(char::from_u32(u32::from(*iter.next()?))?);
-                                u16::from_str_radix(&s, 16).ok()?.into()
+                                hex_value(&s)?
                             }
                         }
                         // NonOctalDecimalEscapeSequence

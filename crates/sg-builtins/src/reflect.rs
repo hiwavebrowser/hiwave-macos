@@ -139,8 +139,7 @@ fn is_extensible<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
 }
 
 fn prevent_extensions<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    cx.prevent_extensions(target(cx, &args, "preventExtensions")?);
-    Ok(cx.boolean(true))
+    Ok(cx.boolean(cx.prevent_extensions(target(cx, &args, "preventExtensions")?)))
 }
 
 fn own_keys<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
