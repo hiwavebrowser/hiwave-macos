@@ -36,15 +36,16 @@ impl<'a> SourceMap<'a> {
                 return Some(pos);
             }
             let i = index.partition_point(|&(units, _)| units <= pos);
-            let (mut units, mut byte) = index[i - 1];
-            for ch in source[byte..].chars() {
-                if units >= pos {
-                    break;
-                }
-                units += ch.len_utf16();
+            let (units, mut byte) = index[i - 1];
+            let mut remaining = pos - units;
+            let mut chars = source[byte..].chars();
+            while remaining != 0 {
+                let ch = chars.next()?;
+                // A position inside a surrogate pair has no UTF-8 boundary.
+                remaining = remaining.checked_sub(ch.len_utf16())?;
                 byte += ch.len_utf8();
             }
-            (units == pos).then_some(byte)
+            Some(byte)
         };
         let start = byte_at(span.start().pos())?;
         let end = byte_at(span.end().pos())?;
@@ -57,6 +58,25 @@ impl<'a> SourceMap<'a> {
 mod tests {
     use super::*;
     use boa_ast::LinearPosition;
+
+    #[test]
+    fn every_character_range_matches_the_original_bytes() {
+        let input = "a🌊🌊é中".repeat(131);
+        let map = SourceMap::new(&input);
+        let mut units = 0;
+        for (byte, ch) in input.char_indices() {
+            let start = LinearPosition::new(units);
+            units += ch.len_utf16();
+            let end = LinearPosition::new(units);
+            let (_, a, b) = map.slice(LinearSpan::new(start, end)).unwrap();
+            assert_eq!((a as usize, b as usize), (byte, byte + ch.len_utf8()));
+            if ch.len_utf16() == 2 {
+                let middle = LinearPosition::new(units - 1);
+                assert!(map.slice(LinearSpan::new(start, middle)).is_none());
+                assert!(map.slice(LinearSpan::new(middle, end)).is_none());
+            }
+        }
+    }
 
     #[test]
     fn nested_definitions_share_one_script_across_utf16_boundaries() {
