@@ -1,0 +1,34 @@
+==== sg-case 453a7b2e80b8ca0a
+function selectRange 2
+en cardinal {"other":225}
+other other
+en ordinal {"other":225}
+other other
+en-US cardinal {"other":225}
+other other
+en-US ordinal {"other":225}
+other other
+TypeError Invalid startRange : undefined
+TypeError Invalid endRange : undefined
+TypeError Invalid startRange : undefined
+TypeError Invalid endRange : undefined
+RangeError Invalid startRange : NaN
+RangeError Invalid startRange : NaN
+RangeError Invalid endRange : NaN
+RangeError Invalid startRange : NaN
+RangeError Invalid endRange : NaN
+TypeError Cannot convert a BigInt value to a number
+TypeError Cannot convert a Symbol value to a number
+other
+other
+TypeError Method Intl.PluralRules.prototype.selectRange called on incompatible receiver #<Object>
+TypeError Method Intl.PluralRules.prototype.selectRange called on incompatible receiver null
+TypeError Invalid endRange : undefined
+
+RangeError Invalid startRange : NaN
+x,y
+RangeError Invalid endRange : NaN
+x,y,y,x
+Error second
+x,y,y,x,x
+# ok

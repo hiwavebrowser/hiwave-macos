@@ -222,3 +222,8 @@ fn supported_values_match_chrome() {
 fn list_format_matches_chrome() {
     as_chrome("LIST_FORMAT", vec![include_str!("../chrome148/LIST_FORMAT.js").to_owned()]);
 }
+
+#[test]
+fn plural_ranges_match_chrome() {
+    as_chrome("PLURAL_RANGE", vec![include_str!("../chrome148/PLURAL_RANGE.js").to_owned()]);
+}
