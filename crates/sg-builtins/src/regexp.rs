@@ -1,14 +1,16 @@
 //! `RegExp` and `RegExp.prototype`: the constructor, what an object says of itself, `exec` and `test`. The matching is in
-//! [`run`]. The methods behind a string's `match`, `replace`, `search` and `split` are not built yet.
+//! [`run`], and the symbol methods (`match`, `matchAll`, `replace`, `search`, `split`) are in [`symbol`].
 mod last;
 mod run;
+mod symbol;
 
 use crate::iterator::wrong_receiver;
 use crate::map::species;
-use crate::message::{nearest_in, register, tell, Part};
+use crate::message::{tell, Part};
 use crate::object::refused_assignment;
 use crate::string::text::work;
-use crate::{absent_keys, built, constructor, is_absent, kept, link, members, proto_from, Out};
+use crate::{built, constructor, kept, link, members, proto_from, Out};
+pub(crate) use symbol::by_pattern;
 use sg_regexp::{Flags, Refused};
 use sg_vm::{is_space, names, Args, Attrs, Class, ErrorKind, Halt, Key, Local, NativeFn, Scope, Store};
 
@@ -24,6 +26,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let proto = cx.object()?;
     cx.keep(kept::REGEXP, proto);
     let regexp = constructor(&cx, "RegExp", 2, construct::<S>, proto, &[])?;
+    cx.keep(kept::REGEXP_CONSTRUCTOR, regexp);
     last::install(&cx, regexp)?;
     members(&cx, regexp, &[built("escape", 1, escape::<S>)])?;
     species(&cx, regexp)?;
@@ -49,7 +52,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     }
     let methods = [built("compile", 2, compile::<S>), built("toString", 0, to_string::<S>), built("test", 1, run::test::<S>)];
     members(&cx, proto, &methods)?;
-    absent_keys(&cx, proto, &[Key::MATCH, Key::MATCH_ALL, Key::REPLACE, Key::SEARCH, Key::SPLIT])
+    symbol::install(&cx, proto)
 }
 
 fn is_ours<S: Store>(cx: &Scope<'_, S>, value: Local) -> bool {
@@ -61,11 +64,6 @@ pub(crate) fn is_regexp<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<boo
     let scope = cx.child();
     if !scope.is_object(value) {
         return Ok(false);
-    }
-    let holder = register(&scope, value)?;
-    if nearest_in(&scope, holder, Key::MATCH)?.is_some() && is_absent(&scope, holder, Key::MATCH)? {
-        // The method that is not there yet: a function, so the answer is known.
-        return Ok(true);
     }
     let says = scope.get(value, Key::MATCH)?;
     Ok(if scope.is_undefined(says) { is_ours(&scope, value) } else { scope.to_boolean(says) })
@@ -109,7 +107,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 /// A pattern and flags as a program gives them, made strings and found to be a regular expression.
-fn checked<'s, S: Store>(cx: &'s Scope<'_, S>, pattern: Local<'s>, flags: Local<'s>) -> Result<(Local<'s>, Flags), Halt> {
+pub(super) fn checked<'s, S: Store>(cx: &'s Scope<'_, S>, pattern: Local<'s>, flags: Local<'s>) -> Result<(Local<'s>, Flags), Halt> {
     let or_empty = |value: Local<'s>| if cx.is_undefined(value) { cx.key_value(names::EMPTY) } else { cx.to_string(value) };
     let (source, flags) = (or_empty(pattern)?, or_empty(flags)?);
     let given = cx.units(flags);
@@ -151,14 +149,20 @@ fn compile<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Ok(this)
 }
 
-/// `Set(regexp, "lastIndex", to, true)`.
-fn set_last<S: Store>(cx: &Scope<'_, S>, regexp: Local, to: usize) -> Result<(), Halt> {
+/// `Set(regexp, "lastIndex", value, true)`.
+pub(super) fn set_last_value<S: Store>(cx: &Scope<'_, S>, regexp: Local, value: Local) -> Result<(), Halt> {
     let scope = cx.child();
-    if scope.set_as(regexp, names::LAST_INDEX, scope.number(to as f64), regexp)? {
+    if scope.set_as(regexp, names::LAST_INDEX, value, regexp)? {
         Ok(())
     } else {
         Err(refused_assignment(&scope, regexp, names::LAST_INDEX, false))
     }
+}
+
+/// `Set(regexp, "lastIndex", to, true)`.
+pub(super) fn set_last<S: Store>(cx: &Scope<'_, S>, regexp: Local, to: u64) -> Result<(), Halt> {
+    let scope = cx.child();
+    set_last_value(&scope, regexp, scope.number(to as f64))
 }
 
 // ---- what it says of itself ----
