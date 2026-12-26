@@ -212,3 +212,8 @@ fn unit_pairs_match_chrome() {
 fn style_parts_match_chrome() {
     as_chrome("STYLE_PARTS", vec![include_str!("../chrome148/STYLE_PARTS.js").to_owned()]);
 }
+
+#[test]
+fn supported_values_match_chrome() {
+    as_chrome("SUPPORTED_VALUES", vec![include_str!("../chrome148/SUPPORTED_VALUES.js").to_owned()]);
+}
