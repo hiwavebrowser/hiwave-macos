@@ -99,7 +99,7 @@ fn same_or_nan_bytes(want: &str, got: &str) -> bool {
     let (wl, gl): (Vec<&str>, Vec<&str>) = (want.lines().collect(), got.lines().collect());
     wl.len() == gl.len()
         && wl.iter().zip(gl).all(|(a, b)| {
-            if a == b {
+            if *a == b {
                 return true;
             }
             let width = match a.split_whitespace().next() {
