@@ -72,9 +72,66 @@ fn the_constructor_answers_as_chromes_does() {
     check("DATAVIEW_MAKE", MAKE);
 }
 
+/// Whether two `DATAVIEW_USE` outputs agree: every line and byte identical, except that `NumericToRawBytes` permits
+/// any IEEE-754 NaN bit pattern when writing NaN (V8 leaks its internal `kUndefinedNan` payload for `undefined`,
+/// whereas SG writes canonical quiet NaN).
+fn same_or_nan_bytes(want: &str, got: &str) -> bool {
+    let bytes_of = |token: &str| -> Option<Vec<u8>> {
+        let inner = token.strip_prefix("Uint8Array[")?.strip_suffix("]@0/16")?;
+        inner.split(',').map(|s| s.parse::<u8>().ok()).collect()
+    };
+    let is_nan_bytes = |slice: &[u8], little: bool| -> bool {
+        let mut buf = [0u8; 8];
+        buf[..slice.len()].copy_from_slice(slice);
+        if !little {
+            buf[..slice.len()].reverse();
+        }
+        match slice.len() {
+            2 => {
+                let bits = u16::from_le_bytes([buf[0], buf[1]]);
+                (bits & 0x7c00) == 0x7c00 && (bits & 0x03ff) != 0
+            }
+            4 => f32::from_bits(u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]])).is_nan(),
+            8 => f64::from_bits(u64::from_le_bytes(buf)).is_nan(),
+            _ => false,
+        }
+    };
+    let (wl, gl): (Vec<&str>, Vec<&str>) = (want.lines().collect(), got.lines().collect());
+    wl.len() == gl.len()
+        && wl.iter().zip(gl).all(|(a, b)| {
+            if a == b {
+                return true;
+            }
+            let width = match a.split_whitespace().next() {
+                Some("Float16") => 2,
+                Some("Float32") => 4,
+                Some("Float64") => 8,
+                _ => return false,
+            };
+            let (ta, tb): (Vec<&str>, Vec<&str>) = (a.split_whitespace().collect(), b.split_whitespace().collect());
+            ta.len() == tb.len()
+                && ta.iter().enumerate().zip(tb).all(|((i, wa), wb)| {
+                    if *wa == wb {
+                        return true;
+                    }
+                    if i == 0 {
+                        return false;
+                    }
+                    let (Some(ba), Some(bb)) = (bytes_of(wa), bytes_of(wb)) else { return false };
+                    let little = i % 2 == 0;
+                    ba.len() == 16
+                        && bb.len() == 16
+                        && ba[0] == bb[0]
+                        && ba[1 + width..] == bb[1 + width..]
+                        && is_nan_bytes(&ba[1..1 + width], little)
+                        && is_nan_bytes(&bb[1..1 + width], little)
+                })
+        })
+}
+
 #[test]
 fn numbers_are_read_and_written_as_in_chrome() {
-    check("DATAVIEW_USE", USE);
+    against_chrome("DATAVIEW_USE", USE.iter().map(|p| format!("{PRELUDE}{p}")).collect(), same_or_nan_bytes);
 }
 
 #[test]

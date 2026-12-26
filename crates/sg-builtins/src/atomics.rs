@@ -124,7 +124,8 @@ fn compare_exchange<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
 }
 
 fn is_lock_free<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let size = cx.to_integer(args.get(0))?;
+    // Chrome checks the number itself, so 4.9 is false.
+    let size = cx.to_number(args.get(0))?;
     Ok(cx.boolean([1.0, 2.0, 4.0, 8.0].contains(&size)))
 }
 
@@ -147,7 +148,8 @@ fn wait<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 fn wait_async<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    Err(complain(cx, "", waitable(cx, &args, "Atomics.waitAsync")?, " is not a shared typed array."))
+    // Chrome's detached-buffer error names `Atomics.wait` here too.
+    Err(complain(cx, "", waitable(cx, &args, "Atomics.wait")?, " is not a shared typed array."))
 }
 
 /// Wakes nobody: only memory that is shared can be waited on. The arguments are converted and checked all the same.
