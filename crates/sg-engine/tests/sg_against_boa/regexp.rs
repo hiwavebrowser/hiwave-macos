@@ -1,18 +1,7 @@
-//! `RegExp`: its lists, and what must stop while it is not built. What a pattern matches is the matcher's business
-//! (`crates/rustkit-js/tests/regex_chrome148.txt`); these lists ask for the objects around it.
+//! `RegExp`: its lists, covering shape, construction, `exec`/`test`, legacy statics, literals, and the five
+//! `Symbol.{match, matchAll, replace, search, split}` methods plus `String.prototype` dispatch. What a pattern matches
+//! is the matcher's business (`crates/rustkit-js/tests/regex_chrome148.txt`); these lists ask for the objects around it.
 use super::*;
-
-/// What this part lacks must stop the program instead of answering. A program leaves the list when the part answers
-/// it, and goes into a recorded list.
-const MUST_STOP: &[&str] = &[
-    "print('a-b'.split(/-/).length);",
-    "print('a-b'.replace(/-/, ''));",
-    "print('a-b'.match(/-/));",
-    "print('a-b'.search(/-/));",
-    "print(typeof RegExp.prototype[Symbol.replace]);",
-    "print(Object.getOwnPropertyDescriptor(RegExp.prototype, Symbol.split));",
-    "/a/[Symbol.match]('a');",
-];
 
 /// `T` gives what a function returns or throws, `D` a property's descriptor, `M` everything a match has.
 const HELP: &str = "function T(f) { try { var v = f(); return typeof v === 'string' ? JSON.stringify(v) : String(v); } catch (e) { return e.name + ': ' + e.message; } }
@@ -81,6 +70,19 @@ const LITERALS: &[&str] = &[
     "print('before'); () => /(?<a>.)(?<a>.)/;",
 ];
 
+/// `[Symbol.match]`, `[Symbol.matchAll]`, `[Symbol.replace]`, `[Symbol.search]`, `[Symbol.split]` and `String.prototype` dispatch.
+const METHODS: &[&str] = &[
+    r"var P = RegExp.prototype; print(Reflect.ownKeys(P).map(String).join(',')); for (var s of [Symbol.match, Symbol.matchAll, Symbol.replace, Symbol.search, Symbol.split]) { print(String(s), D(P, s), (function () { try { new P[s](); } catch (e) { return e.name; } })()); for (var v of [undefined, null, 1, 'a', true, Symbol('x')]) print(String(s), typeof v, T(function () { return P[s].call(v, 'a', 'b'); })); } var it = /a/g[Symbol.matchAll]('a'), IP = Object.getPrototypeOf(it); print(Object.getPrototypeOf(IP) === Iterator.prototype, Reflect.ownKeys(IP).map(String).join(','), D(IP, 'next'), D(IP, Symbol.toStringTag)); for (var v of [{}, null, 1, undefined, IP]) print('iter', typeof v, T(function () { return IP.next.call(v); }));",
+    r"print(M('abc'.match(/b/)), 'abc'.match(/z/), JSON.stringify('ababa'.match(/a/g)), 'xyz'.match(/a/g)); var r = /a/g; r.lastIndex = 4; print(JSON.stringify(r[Symbol.match]('aba')), r.lastIndex); print(JSON.stringify('a\u{1f438}b'.match(/(?:)/g)), JSON.stringify('a\u{1f438}b'.match(/(?:)/gu)), JSON.stringify('a\u{1f438}b'.match(/(?:)/gv))); var r2 = /a/y; r2.lastIndex = 1; print(M(r2[Symbol.match]('ba')), r2.lastIndex); print(M('abc'.match('b')), M('abc'.match()), M('null'.match(null)), M('abc'.match({toString: function () { return 'b'; }}))); var r3 = /abc/; r3[Symbol.match] = null; print(JSON.stringify('x/abc/y'.match(r3)), 'abc'.match(r3));",
+    r"var log = []; var o = {get flags() { log.push('flags'); return 'g'; }, get global() { log.push('global'); return true; }, set lastIndex(v) { log.push('set:' + v); }, get lastIndex() { log.push('get'); return 0; }, exec: function (s) { log.push('exec:' + s); return log.length < 5 ? {0: ''} : null; }}; print(JSON.stringify(RegExp.prototype[Symbol.match].call(o, 'a')), log.join()); print(T(function () { return RegExp.prototype[Symbol.match].call({flags: '', exec: function () { return 5; }}, 'a'); })); var ro = /a/g; Object.defineProperty(ro, 'lastIndex', {writable: false, value: 0}); print(T(function () { return 'a'.match(ro); })); var saved = RegExp.prototype[Symbol.match]; RegExp.prototype[Symbol.match] = function (s) { return ['custom', s, this.source]; }; print(JSON.stringify('hi'.match('x'))); RegExp.prototype[Symbol.match] = 5; print(T(function () { return 'hi'.match('x'); })); RegExp.prototype[Symbol.match] = saved;",
+    r"var r = /a(b)?/g; r.lastIndex = 1; var out = []; for (var m of 'abaa'.matchAll(r)) out.push([m[0], m[1], m.index]); print(JSON.stringify(out), r.lastIndex); var it = /a/[Symbol.matchAll]('aaa'); print(M(it.next().value), JSON.stringify(it.next()), JSON.stringify(it.next())); print(JSON.stringify(Array.from('a\u{1f438}b'.matchAll(/(?:)/gu)).map(function (m) { return m.index; })), JSON.stringify(Array.from('a\u{1f438}b'.matchAll(/(?:)/g)).map(function (m) { return m.index; }))); print(JSON.stringify(Array.from('ab'.matchAll()).map(function (m) { return [m[0], m.index]; })), JSON.stringify(Array.from('anullb'.matchAll(null)).map(function (m) { return [m[0], m.index]; }))); print(JSON.stringify('abc'.matchAll('b').map(function (m) { return m[0] + '@' + m.index; }).toArray()));",
+    r"print(T(function () { return 'a'.matchAll(/a/); }), T(function () { return 'a'.matchAll({[Symbol.match]: true, flags: ''}); }), T(function () { return 'a'.matchAll({[Symbol.match]: true, flags: null}); })); var r = /abc/g; r[Symbol.matchAll] = null; print(JSON.stringify(Array.from('x/abc/gy'.matchAll(r)).map(function (m) { return m[0]; }))); var seen = []; class Sub extends RegExp { static get [Symbol.species]() { seen.push('species'); return function (p, f) { seen.push(String(p) + ':' + f); return new RegExp(p, f); }; } } print(Array.from('aba'.matchAll(new Sub('a', 'g'))).length, seen.join()); print(T(function () { var x = /a/g; x.constructor = 1; return x[Symbol.matchAll]('a'); })); print(T(function () { var x = /a/g; x.constructor = {[Symbol.species]: 1}; return x[Symbol.matchAll]('a'); }));",
+    r"print('a-b-c'.replace(/-/, '+'), 'a-b-c'.replace(/-/g, '+'), 'a-b-c'.replaceAll(/-/g, '+'), T(function () { return 'a-b'.replaceAll(/-/, '+'); })); print('ab'.replace(/(a)(b)/, '$$|$&|$`|$' + '\'' + '|$0|$00|$01|$1|$02|$2|$03|$3|$10|$12|$20|$99')); print('abcdefghijkl'.replace(/(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(l)/, '$0|$00|$01|$1|$10|$12|$13|$99')); print('ab'.replace(/(a)(z)?/, '[$1][$2][$3]')); print('xy'.replace(/(?<first>x)(?<second>y)?/, '$<first>-$<second>-$<missing>-$<>-$<unclosed')); print('xy'.replace(/(x)/, '$<no_groups>')); print('a\u{1f438}b'.replace(/(?:)/gu, '|'), 'a\u{1f438}b'.replace(/(?:)/g, '|'));",
+    r"var calls = []; print('a1b22'.replace(/([a-z])(\d+)/g, function () { calls.push(Array.prototype.slice.call(arguments)); return arguments[2] + arguments[1]; }), JSON.stringify(calls)); calls = []; print('k=1'.replace(/(?<k>\w+)=(?<v>\d+)/, function () { calls.push(Array.prototype.slice.call(arguments)); return 'ok'; }), JSON.stringify(calls)); var strictThis; 'a'.replace(/a/, function () { 'use strict'; strictThis = this; return 'b'; }); print(strictThis); print(T(function () { return RegExp.prototype[Symbol.replace].call({flags: '', exec: function () { return {0: 'a', index: 0, length: 1, groups: null}; }}, 'a', '$<a>'); })); print(RegExp.prototype[Symbol.replace].call({flags: '', exec: function () { return {0: 'a', index: 0, length: 1, groups: {get a() { return 42; }}}; }}, 'a', '$<a>')); var step = 0; print(RegExp.prototype[Symbol.replace].call({flags: 'g', exec: function () { step++; if (step === 1) return {0: 'bc', index: 1, length: 1}; if (step === 2) return {0: 'b', index: 1, length: 1}; if (step === 3) return {0: 'd', index: 3, length: 1}; return null; }}, 'abcd', 'X'));",
+    r"print('a-b'.search(/-/), 'abc'.search(/z/), 'abc'.search('b'), 'abc'.search(), 'null'.search(null), 'abc'.search({[Symbol.search]: null})); var r = /b/g; r.lastIndex = 5; print('abc'.search(r), r.lastIndex); var ro = /a/; Object.defineProperty(ro, 'lastIndex', {writable: false, value: 0}); print('ba'.search(ro)); var ro2 = /a/; Object.defineProperty(ro2, 'lastIndex', {writable: false, value: 2}); print(T(function () { return 'ba'.search(ro2); })); var rneg = /a/; rneg.lastIndex = -0; print('a'.search(rneg), Object.is(rneg.lastIndex, -0)); print(RegExp.prototype[Symbol.search].call({lastIndex: 0, exec: function () { return {index: 'custom'}; }}, 'a')); var rnull = /abc/; rnull[Symbol.search] = null; print('x/abc/y'.search(rnull), 'abc'.search(rnull));",
+    r"print(JSON.stringify('a-b-c'.split(/-/)), JSON.stringify('a-b-c'.split(/-/, 0)), JSON.stringify('a-b-c'.split(/-/, 2)), JSON.stringify('a-b-c'.split(/(-)/, 3)), JSON.stringify('a-b-c'.split(/(x)?-(y)?/))); print(JSON.stringify(''.split(/(?:)/)), JSON.stringify(''.split(/a/)), JSON.stringify(''.split(/a?/))); print(JSON.stringify('ab'.split(/(?:)/)), JSON.stringify('a\u{1f438}b'.split(/(?:)/u)), JSON.stringify('a\u{1f438}b'.split(/(?:)/)), JSON.stringify('ab'.split(/^/)), JSON.stringify('ab'.split(/$/))); var seen = []; var r = /-/i; r.constructor = {[Symbol.species]: function (p, f) { seen.push(f); return new RegExp(p, f); }}; print(JSON.stringify('a-b'.split(r)), seen.join()); var ry = /-/y; ry.constructor = {[Symbol.species]: function (p, f) { seen.push(f); return new RegExp(p, f); }}; print(JSON.stringify('a-b'.split(ry)), seen.join());",
+];
+
 fn programs(list: &[&str]) -> Vec<String> {
     list.iter().map(|program| format!("{HELP}{program}")).collect()
 }
@@ -111,6 +113,6 @@ fn literals_answer_as_chrome() {
 }
 
 #[test]
-fn what_regexp_lacks_stops_the_program() {
-    must_stop(MUST_STOP);
+fn symbol_methods_answer_as_chrome() {
+    as_chrome("REGEXP_METHODS", programs(METHODS));
 }
