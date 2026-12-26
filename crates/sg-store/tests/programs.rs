@@ -108,7 +108,7 @@ fn a_bigint_reads_back_as_it_was_made() {
     for value in values {
         let register = &store.registers()[0];
         register.set(store.new_bigint(value.0, value.1).expect("room"));
-        assert_eq!(register.get().kind(), Kind::BigInt);
+        assert_eq!(Word::kind(register.get()), Kind::BigInt);
         for _ in 0..5 {
             store.new_string(&[0x61; 9]).expect("room");
             assert!(read(register.get(), value), "{value:?}");
