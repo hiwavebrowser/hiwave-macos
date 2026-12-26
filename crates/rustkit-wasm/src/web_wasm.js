@@ -53,22 +53,13 @@
         try { return f(); } catch (e) { throw convert(e); }
     }
 
-    // A BufferSource as a copy of its bytes in a fresh ArrayBuffer.
-    function bytes(source, who) {
-        if (source instanceof ArrayBuffer) return source.slice(0);
-        if (ArrayBuffer.isView(source)) {
-            return source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength);
-        }
-        throw new TypeError(who + ': Argument 0 must be a buffer source');
-    }
-
     function requireNew(target, who) {
         if (!target) throw new TypeError('WebAssembly.' + who + '(): WebAssembly.' + who + " must be invoked with 'new'");
     }
 
     function Module(source) {
         requireNew(new.target, 'Module');
-        var id = guard(function () { return N.compile(bytes(source, 'WebAssembly.Module()')); });
+        var id = guard(function () { return N.compile(source); });
         moduleIds.set(this, id);
     }
     function idOf(module, who) {
@@ -295,7 +286,7 @@
 
     var WebAssembly = {
         validate: function validate(source) {
-            return N.validate(bytes(source, 'WebAssembly.validate()'));
+            return N.validate(source);
         },
         compile: function compile(source) {
             return settle(function () { return new Module(source); });

@@ -34,6 +34,16 @@ fn eval(rt: &mut JsRuntime, src: &str) -> String {
     }
 }
 
+/// Chrome 148.0.7778.216 reads the exact input span without invoking script.
+#[test]
+fn module_input_handoff() {
+    let fixture = include_str!("../tests/fixtures/wasm_input.js");
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/wasm_input_cft148.json")).unwrap();
+    let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &format!("{fixture}()"))).unwrap();
+    assert_eq!(actual, expected);
+}
+
 /// Chrome: typeof "object", toString [object WebAssembly], every
 /// constructor's length 1, the three error classes subclass Error.
 #[test]
