@@ -18,7 +18,7 @@ pub(super) enum Style {
 pub(super) const CURRENCY_DISPLAYS: [&str; 4] = ["symbol", "code", "narrowSymbol", "name"];
 const CODE: usize = 1;
 const NARROW_SYMBOL: usize = 2;
-pub(super) const NAME: usize = 3;
+pub(super) const CURRENCY_NAME: usize = 3;
 pub(super) const CURRENCY_SIGNS: [&str; 2] = ["standard", "accounting"];
 pub(super) const UNIT_DISPLAYS: [&str; 3] = ["short", "narrow", "long"];
 const NARROW: usize = 1;
