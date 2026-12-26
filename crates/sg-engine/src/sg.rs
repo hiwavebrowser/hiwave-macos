@@ -58,6 +58,7 @@ impl SgEngine {
         vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
         vm.set_host(Box::new(SystemClock));
         assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
+        sg_intl::install(&vm);
         SgEngine { vm }
     }
 
