@@ -62,6 +62,7 @@ starts by asking for its file, its `mod` and `install` lines and its registers.
   are the interpreter's.
 - **A promise from native code**: `cx.vm().promises()` makes, resolves and rejects one, and waits for one. A thing that
   is to happen later is a job: an object put in the queue with `cx.enqueue`, never a call from where it is settled.
+  `queue_call` makes one that calls a function, the host's own ones too.
 - **A method that a value may have**: `iterator::method`, the language's `GetMethod`, with Chrome's error for what is
   there and is no function.
 - **A message that names a value**: `message::complain(cx, before, value, after)`. It finds the text Chrome shows for

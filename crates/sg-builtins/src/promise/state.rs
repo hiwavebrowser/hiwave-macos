@@ -28,7 +28,7 @@ pub(super) const HANDLED: i32 = 4;
 pub(super) const ANNOUNCED: i32 = 8;
 
 // A reaction's slots. A job is a reaction whose promise is settled, or one for a thenable.
-/// The promise waited for; `undefined` in a job for a thenable.
+/// The promise waited for; `undefined` in a job for a thenable, and `null` in one that only calls a function.
 const SOURCE: u8 = 1;
 /// The handlers, `undefined` where there is none. `null` for the second: the first is a suspended function.
 const ON_FULFILLED: u8 = 2;
@@ -42,6 +42,9 @@ const REJECT: u8 = 5;
 const RESOLVES: u8 = 2;
 const THENABLE: u8 = 3;
 const THEN: u8 = 4;
+
+/// The other slot of a job that only calls a function.
+const CALLS: u8 = 2;
 
 /// What waits for a promise.
 pub(super) enum Reaction<'s> {
@@ -249,6 +252,9 @@ pub(super) fn run<S: Store>(cx: &Scope<'_, S>, job: Local) -> Result<(), Halt> {
     if cx.is_undefined(source) {
         return follow(cx, job);
     }
+    if cx.is_nullish(source) {
+        return cx.call(cx.slot(job, CALLS)?, cx.undefined(), &[]).map(|_| ());
+    }
     let fulfilled = state(cx, source)? & SETTLED == FULFILLED;
     let value = value(cx, source)?;
     let (on_fulfilled, on_rejected) = (cx.slot(job, ON_FULFILLED)?, cx.slot(job, ON_REJECTED)?);
@@ -271,6 +277,19 @@ pub(super) fn run<S: Store>(cx: &Scope<'_, S>, job: Local) -> Result<(), Halt> {
         (true, Ok(value)) => cx.call(settles, cx.undefined(), &[value]).map(|_| ()),
         (true, Err(reason)) => cx.call(cx.slot(job, REJECT)?, cx.undefined(), &[reason]).map(|_| ()),
     }
+}
+
+/// Puts a call of `function`, which must be callable, in the queue behind the jobs of promises that wait there. It gets
+/// no arguments: a function of the host's keeps what it needs in slots ([`Scope::closure`]). What it throws comes out of
+/// [`sg_vm::Vm::run_jobs`].
+pub fn queue_call<S: Store>(cx: &Scope<'_, S>, function: Local) -> Result<(), Halt> {
+    debug_assert!(cx.is_callable(function));
+    let scope = cx.child();
+    let job = scope.object_with(scope.null(), Class::Ordinary, CALLS + 1)?;
+    scope.set_slot(job, SOURCE, scope.null());
+    scope.set_slot(job, CALLS, function);
+    scope.enqueue(job, job);
+    Ok(())
 }
 
 /// `NewPromiseResolveThenableJob`.
