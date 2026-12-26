@@ -1404,6 +1404,7 @@ pub use script_budget::{
     SCRIPT_LAYOUT_UNITS_PER_ELEMENT, forced_layout_elements, js_bytecode_ops, js_work_units,
 };
 mod engine_live;
+#[cfg(test)]
 pub(crate) use engine_live::spare_is_wanted;
 mod lists;
 mod engine_anim_frame;
