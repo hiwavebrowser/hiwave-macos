@@ -2437,11 +2437,6 @@ impl Engine {
             }
             self.relayout(id)?;
         }
-        // The first frame of a stylesheet page is ready here. Yield so the load's poll loop
-        // publishes it before an image wait or a script serves the window's input.
-        if deferred {
-            tokio::task::yield_now().await;
-        }
 
         // Load images
         if nav_cancel::cancelled(watch) {
