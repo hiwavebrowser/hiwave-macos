@@ -723,6 +723,13 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.native_name(self.peek(value))
     }
 
+    /// Borrow the definition directly from the loaded script, without consulting JS properties.
+    pub fn function_source(&self, value: Local) -> Option<&str> {
+        let Callable::Script { code, .. } = self.store().callable(self.peek(value))? else { return None };
+        let (text, start, end) = self.vm.loaded(code).f.source.as_ref()?;
+        text.get(*start as usize..*end as usize)
+    }
+
     /// The name a function was made with, a string, found without running any of the program's code or reading `name`:
     /// - a program's function: the one the source gives it, also by what an anonymous function is the value of;
     /// - one in native code: the one it was installed under;

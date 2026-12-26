@@ -9,6 +9,7 @@ use sg_engine::{BoaEngine, Engine, SgEngine};
 
 mod arguments;
 mod array;
+mod async_fn;
 mod atomics;
 mod bigint;
 mod buffer;

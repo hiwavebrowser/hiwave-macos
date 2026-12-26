@@ -112,6 +112,8 @@ pub mod kept {
         /// The text of the last RegExp match, and what `RegExp.input` gives.
         REGEXP_SUBJECT: 86, 1;
         REGEXP_INPUT: 87, 1;
+        /// The prototype of every async function (`%AsyncFunction.prototype%`).
+        ASYNC_FUNCTION_PROTO: 88, 1;
     }
 }
 

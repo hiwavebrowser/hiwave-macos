@@ -365,9 +365,17 @@ ops! {
     /// Keeps this frame's registers in the generator `g`, to go on at `to`. The next instruction returns what is
     /// yielded.
     Suspend { g: R, to: To }
-    /// Where a generator goes on. `d` gets the value it was resumed with and `m` whether that was by `return`; if it
-    /// was by `throw`, the value is thrown here.
+    /// Where a generator or async function goes on. `d` gets the value it was resumed with and `m` whether that was
+    /// by `return`; if it was by `throw`, the value is thrown here.
     Resumed { d: W, m: R, g: R }
+    /// The first instruction of an async function: makes its promise and suspended state into `d`.
+    Async { d: W }
+    /// `await a`: saves this frame's registers into async state `g` to go on at `to`, waits on `a`, and puts the
+    /// function's promise into `d` so the next instruction can return it.
+    Await { d: W, a: R, g: R, to: To }
+    /// Resolves (`reject` 0) or rejects (`reject` 1) the promise of async state `g` with `a`, drops `g`'s frame, and
+    /// puts the promise into `d`.
+    AsyncSettle { d: W, g: R, a: R, reject: Int8 }
 
     /// `debugger;`
     Debugger { }

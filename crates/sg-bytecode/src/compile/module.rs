@@ -22,7 +22,7 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
             CompileError::Syntax(e.to_string())
         }
     })?;
-    let unit = Unit::new(&mut interner);
+    let unit = Unit::new(&mut interner, source);
     let mut parts = Parts {
         unit: &unit,
         module: Module::default(),
@@ -225,7 +225,7 @@ impl<'a, 't> Parts<'a, 't> {
             let mine = f.chain.last().into_iter().flat_map(|s| &s.names);
             *slots.borrow_mut() = mine.filter_map(|(name, b)| if let Place::Slot(slot) = b.place { Some((*name, slot)) } else { None }).collect();
             hoist(f, true)?;
-            let code = f.nest(|unit, chain| {
+            let code = f.nest(None, |unit, chain| {
                 unit.function(chain, String::new(), strict, 0, 0, |f| {
                     // An attempt before this one may have passed the declarations.
                     f.chain.last_mut().into_iter().flat_map(|s| s.names.values_mut()).for_each(|b| b.ready = false);

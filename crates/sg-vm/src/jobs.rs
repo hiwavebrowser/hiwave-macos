@@ -53,10 +53,6 @@ impl<S: Store> Promises<S> {
     }
 }
 
-pub(crate) fn no_resume<S: Store>(_: &Scope<'_, S>, _: Local<'_>, _: Local<'_>, _: bool) -> Result<(), Halt> {
-    Err(Halt::Unsupported("await"))
-}
-
 impl<S: Store> Vm<S> {
     /// The library calls this once, when it is installed.
     pub fn set_promises(&self, promises: Promises<S>) {
