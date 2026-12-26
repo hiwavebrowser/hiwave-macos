@@ -209,7 +209,7 @@ impl<S: Store> Vm<S> {
         }
         match self.primitive_proto(v.kind()) {
             Some(proto) => self.get_from(self.registers()[proto].get(), key, base),
-            None => Err(self.error(ErrorKind::Type, &format!("Cannot read properties of {}", if v.kind() == Kind::Null { "null" } else { "undefined" }))),
+            None => Err(self.unworded(ErrorKind::Type, &format!("Cannot read properties of {}", if v.kind() == Kind::Null { "null" } else { "undefined" }))),
         }
     }
 
@@ -217,7 +217,7 @@ impl<S: Store> Vm<S> {
     #[inline(never)]
     pub(crate) fn get_element(&self, base: &Cell<S::V>, key: &Cell<S::V>) -> R<S::V> {
         if base.get().is_nullish() {
-            return Err(self.error(ErrorKind::Type, &format!("Cannot read properties of {}", if base.get().kind() == Kind::Null { "null" } else { "undefined" })));
+            return Err(self.unworded(ErrorKind::Type, &format!("Cannot read properties of {}", if base.get().kind() == Kind::Null { "null" } else { "undefined" })));
         }
         let key = self.to_key(key)?;
         self.get(base, key)
@@ -324,8 +324,13 @@ impl<S: Store> Vm<S> {
 
     /// `[[Set]]` on an object: `false` when the assignment cannot be made.
     pub(crate) fn set(&self, object: &Cell<S::V>, key: Key, value: &Cell<S::V>, receiver: &Cell<S::V>) -> R<bool> {
+        let own = object.get().bits() == receiver.get().bits();
+        if let (true, Key::Index(index)) = (own, key) {
+            if self.put_element(receiver, index, value)? {
+                return Ok(true);
+            }
+        }
         let mut o = object.get();
-        let own = o.bits() == receiver.get().bits();
         let mut first = true;
         loop {
             if self.is_string_index(o, key) {
@@ -410,8 +415,16 @@ impl<S: Store> Vm<S> {
 
     /// An array's `length = value`.
     fn set_array_length(&self, array: &Cell<S::V>, value: &Cell<S::V>) -> R<bool> {
-        let refuse = |kind, why: &str| Err(self.error(kind, &format!("Failed to set the 'length' property on 'Array': {why}")));
-        let v = if value.get().is_object() { self.to_primitive(value, Hint::Number)? } else { value.get() };
+        // Chrome names the array's class in the text: `Array` here, and the program's own for an array of a subclass,
+        // which is not built.
+        let plain = self.store.proto(array.get()).bits() == self.store.registers()[intrinsic::ARRAY_PROTO].get().bits();
+        let refuse = |kind, why: &str| {
+            Err(if plain { self.error(kind, &format!("Failed to set the 'length' property on 'Array': {why}")) } else { self.unworded(kind, why) })
+        };
+        let v = match self.primitive_of(value, Hint::Number)? {
+            Some(v) => v,
+            None => return Err(self.unworded(ErrorKind::Type, "no primitive for an array's length")),
+        };
         let number = match primitive_number(&self.store, v) {
             Some(d) => d,
             None if v.kind() == Kind::BigInt => return refuse(ErrorKind::Type, "Cannot convert a BigInt value to a number"),
@@ -443,7 +456,7 @@ impl<S: Store> Vm<S> {
         } else {
             match self.primitive_proto(v.kind()) {
                 None => {
-                    return Err(self.error(ErrorKind::Type, &format!("Cannot set properties of {}", if v.kind() == Kind::Null { "null" } else { "undefined" })));
+                    return Err(self.unworded(ErrorKind::Type, &format!("Cannot set properties of {}", if v.kind() == Kind::Null { "null" } else { "undefined" })));
                 }
                 Some(proto) => {
                     let own = v.kind() == Kind::String && (key == names::LENGTH || matches!(key, Key::Index(i) if self.store.with_string(v, |s| (i as usize) < s.len())));
@@ -452,7 +465,7 @@ impl<S: Store> Vm<S> {
             }
         };
         if !done && strict {
-            return Err(self.error(ErrorKind::Type, "Cannot assign to a read-only property"));
+            return Err(self.unworded(ErrorKind::Type, "Cannot assign to a read-only property"));
         }
         Ok(())
     }
@@ -460,7 +473,7 @@ impl<S: Store> Vm<S> {
     #[inline(never)]
     pub(crate) fn set_element(&self, base: &Cell<S::V>, key: &Cell<S::V>, value: &Cell<S::V>, strict: bool) -> R<()> {
         if base.get().is_nullish() {
-            return Err(self.error(ErrorKind::Type, &format!("Cannot set properties of {}", if base.get().kind() == Kind::Null { "null" } else { "undefined" })));
+            return Err(self.unworded(ErrorKind::Type, &format!("Cannot set properties of {}", if base.get().kind() == Kind::Null { "null" } else { "undefined" })));
         }
         let key = self.to_key(key)?;
         self.assign(base, key, value, strict)
@@ -498,7 +511,7 @@ impl<S: Store> Vm<S> {
             !(v.kind() == Kind::String && (key == names::LENGTH || matches!(key, Key::Index(i) if self.store.with_string(v, |s| (i as usize) < s.len()))))
         };
         if !done && strict {
-            return Err(self.error(ErrorKind::Type, "Cannot delete a property that is not configurable"));
+            return Err(self.unworded(ErrorKind::Type, "Cannot delete a property that is not configurable"));
         }
         Ok(done)
     }
@@ -541,11 +554,11 @@ impl<S: Store> Vm<S> {
             return Ok(());
         }
         if !self.is_constructor(parent.get()) {
-            return Err(self.error(ErrorKind::Type, "Class extends value is not a constructor or null"));
+            return Err(self.unworded(ErrorKind::Type, "Class extends value is not a constructor or null"));
         }
         let above = self.get(parent, names::PROTOTYPE)?;
         if !above.is_object() && above.kind() != Kind::Null {
-            return Err(self.error(ErrorKind::Type, "Class extends value does not have valid prototype property"));
+            return Err(self.unworded(ErrorKind::Type, "Class extends value does not have valid prototype property"));
         }
         self.store.set_proto(proto.get(), above);
         self.store.set_proto(f.get(), parent.get());
@@ -556,7 +569,7 @@ impl<S: Store> Vm<S> {
     #[inline(never)]
     pub(crate) fn construct_list(&self, f: &Cell<S::V>, target: &Cell<S::V>, list: &Cell<S::V>) -> R<S::V> {
         if !self.is_constructor(f.get()) {
-            return Err(self.error(ErrorKind::Type, "Super constructor is not a constructor"));
+            return Err(self.unworded(ErrorKind::Type, "Super constructor is not a constructor"));
         }
         let cx = Scope::open(self);
         let (f, target, list) = (cx.root(f.get())?, cx.root(target.get())?, cx.root(list.get())?);
@@ -581,7 +594,7 @@ impl<S: Store> Vm<S> {
         if self.define_own(object, key, &desc)? {
             Ok(())
         } else {
-            Err(self.error(ErrorKind::Type, "Cannot redefine property"))
+            Err(self.unworded(ErrorKind::Type, "Cannot redefine property"))
         }
     }
 
@@ -595,9 +608,9 @@ impl<S: Store> Vm<S> {
     pub(crate) fn private_get(&self, object: &Cell<S::V>, name: S::V) -> R<S::V> {
         let found = if object.get().is_object() { self.store.own(object.get(), Self::private_key(name)) } else { None };
         match found {
-            None => Err(self.error(ErrorKind::Type, "Cannot read private member from an object whose class did not declare it")),
+            None => Err(self.unworded(ErrorKind::Type, "Cannot read private member from an object whose class did not declare it")),
             Some(p) if !p.attrs.accessor() => Ok(p.value),
-            Some(p) if p.value.is_undefined() => Err(self.error(ErrorKind::Type, "Private member was defined without a getter")),
+            Some(p) if p.value.is_undefined() => Err(self.unworded(ErrorKind::Type, "Private member was defined without a getter")),
             Some(p) => self.call(p.value, object, &[]),
         }
     }
@@ -608,13 +621,13 @@ impl<S: Store> Vm<S> {
         let key = Self::private_key(name);
         let found = if object.get().is_object() { self.store.own(object.get(), key) } else { None };
         match found {
-            None => Err(self.error(ErrorKind::Type, "Cannot write private member to an object whose class did not declare it")),
+            None => Err(self.unworded(ErrorKind::Type, "Cannot write private member to an object whose class did not declare it")),
             Some(p) if !p.attrs.accessor() && p.attrs.writable() => {
                 self.store.put(object.get(), key, value.get());
                 Ok(())
             }
-            Some(p) if !p.attrs.accessor() => Err(self.error(ErrorKind::Type, "Private method is not writable")),
-            Some(p) if p.setter.is_undefined() => Err(self.error(ErrorKind::Type, "Private member was defined without a setter")),
+            Some(p) if !p.attrs.accessor() => Err(self.unworded(ErrorKind::Type, "Private method is not writable")),
+            Some(p) if p.setter.is_undefined() => Err(self.unworded(ErrorKind::Type, "Private member was defined without a setter")),
             Some(p) => self.call(p.setter, object, &[value]).map(|_| ()),
         }
     }
@@ -625,7 +638,7 @@ impl<S: Store> Vm<S> {
     pub(crate) fn private_define(&self, object: &Cell<S::V>, name: S::V, value: &Cell<S::V>, field: bool) -> R<()> {
         let key = Self::private_key(name);
         if self.store.own(object.get(), key).is_some() {
-            return Err(self.error(ErrorKind::Type, "Cannot initialize a private member twice on the same object"));
+            return Err(self.unworded(ErrorKind::Type, "Cannot initialize a private member twice on the same object"));
         }
         let attrs = if field { Attrs::WRITABLE } else { Attrs::NONE };
         self.store.define_data(object, key, attrs, value).map_err(OutOfMemory::halt)
@@ -636,7 +649,7 @@ impl<S: Store> Vm<S> {
     pub(crate) fn private_define_accessor(&self, object: &Cell<S::V>, name: S::V, getter: &Cell<S::V>, setter: &Cell<S::V>) -> R<()> {
         let key = Self::private_key(name);
         if self.store.own(object.get(), key).is_some() {
-            return Err(self.error(ErrorKind::Type, "Cannot initialize a private member twice on the same object"));
+            return Err(self.unworded(ErrorKind::Type, "Cannot initialize a private member twice on the same object"));
         }
         self.store.define_accessor(object, key, Attrs::ACCESSOR, getter, setter).map_err(OutOfMemory::halt)
     }
@@ -644,7 +657,7 @@ impl<S: Store> Vm<S> {
     /// `#name in object`.
     pub(crate) fn private_has(&self, object: S::V, name: S::V) -> R<bool> {
         if !object.is_object() {
-            return Err(self.error(ErrorKind::Type, "Cannot use 'in' operator to search for a private member in a value that is not an object"));
+            return Err(self.unworded(ErrorKind::Type, "Cannot use 'in' operator to search for a private member in a value that is not an object"));
         }
         Ok(self.store.own(object, Self::private_key(name)).is_some())
     }
@@ -772,6 +785,10 @@ impl<S: Store> Vm<S> {
             };
             self.store.define_accessor(object, key, attrs, getter, setter).map_err(OutOfMemory::halt)?;
         } else if desc.is_data() && was.accessor() {
+            // A data property without a value would keep `undefined` where the marker of what is not built stood.
+            if desc.value.is_none() && kept_value.get().bits() == self.store.registers()[intrinsic::NOT_BUILT].get().bits() {
+                return Err(Halt::Unsupported("a built-in that is not there yet"));
+            }
             let mut attrs = attrs.without(Attrs::ACCESSOR);
             if desc.writable == Some(true) {
                 attrs = attrs.with(Attrs::WRITABLE);
@@ -848,15 +865,23 @@ impl<S: Store> Vm<S> {
     }
 
     /// `ToPrimitive` of an object.
-    #[inline(never)]
     pub(crate) fn to_primitive(&self, value: &Cell<S::V>, hint: Hint) -> R<S::V> {
+        match self.primitive_of(value, hint)? {
+            Some(v) => Ok(v),
+            None => Err(self.error(ErrorKind::Type, "Cannot convert object to primitive value")),
+        }
+    }
+
+    /// As [`Vm::to_primitive`], or nothing where the object gives no primitive: the caller has the error's text.
+    #[inline(never)]
+    fn primitive_of(&self, value: &Cell<S::V>, hint: Hint) -> R<Option<S::V>> {
         if !value.get().is_object() {
-            return Ok(value.get());
+            return Ok(Some(value.get()));
         }
         let exotic = self.get(value, Key::TO_PRIMITIVE)?;
         if !exotic.is_nullish() {
             if self.store.callable(exotic).is_none() {
-                return Err(self.error(ErrorKind::Type, "Symbol.toPrimitive is not a function"));
+                return Err(self.unworded(ErrorKind::Type, "Symbol.toPrimitive is not a function"));
             }
             let cx = Scope::open(self);
             let method = cx.root(exotic)?;
@@ -866,10 +891,7 @@ impl<S: Store> Vm<S> {
                 Hint::String => "string",
             })?;
             let result = self.call(cx.peek(method), value, &[cx.cell(hint)?])?;
-            if result.is_object() {
-                return Err(self.error(ErrorKind::Type, "Cannot convert object to primitive value"));
-            }
-            return Ok(result);
+            return Ok((!result.is_object()).then_some(result));
         }
         let order = if hint == Hint::String { [names::TO_STRING, names::VALUE_OF] } else { [names::VALUE_OF, names::TO_STRING] };
         for name in order {
@@ -877,11 +899,11 @@ impl<S: Store> Vm<S> {
             if self.store.callable(method).is_some() {
                 let result = self.call(method, value, &[])?;
                 if !result.is_object() {
-                    return Ok(result);
+                    return Ok(Some(result));
                 }
             }
         }
-        Err(self.error(ErrorKind::Type, "Cannot convert object to primitive value"))
+        Ok(None)
     }
 
     /// `ToNumber`.
@@ -1120,7 +1142,7 @@ impl<S: Store> Vm<S> {
         }
         let proto = self.get(constructor, names::PROTOTYPE)?;
         if !proto.is_object() {
-            return Err(self.error(ErrorKind::Type, "Function has non-object prototype in instanceof check"));
+            return Err(self.unworded(ErrorKind::Type, "Function has non-object prototype in instanceof check"));
         }
         let mut o = self.store.proto(value.get());
         while o.is_object() {

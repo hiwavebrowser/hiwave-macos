@@ -34,6 +34,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod iteration;
+mod tagged;
 use iteration::Bind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -456,6 +457,7 @@ fn same_when_strict(e: &Expression) -> bool {
         Expression::Unary(u) => u.op() != UnaryOp::Delete && same_when_strict(u.target()),
         Expression::Binary(b) => same_when_strict(b.lhs()) && same_when_strict(b.rhs()),
         Expression::Call(c) => same_when_strict(c.function()) && c.args().iter().all(same_when_strict),
+        Expression::TaggedTemplate(t) => same_when_strict(t.tag()) && t.exprs().iter().all(same_when_strict),
         Expression::New(n) => same_when_strict(n.constructor()) && n.arguments().iter().all(same_when_strict),
         Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
             same_when_strict(p.target()) && !matches!(p.field(), PropertyAccessField::Expr(e) if !same_when_strict(e))
@@ -2018,6 +2020,7 @@ impl<'a> Body<'a, '_> {
                 self.asm.bind(end);
             }
             Expression::Call(c) => self.call(c, d)?,
+            Expression::TaggedTemplate(t) => self.tagged_template(t, d)?,
             Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
                 let r = self.reference(p, false, false)?;
                 self.load(r, d)?;
@@ -2390,14 +2393,12 @@ impl<'a> Body<'a, '_> {
         self.write(name, t)
     }
 
-    fn call(&mut self, c: &Call, d: u8) -> R {
-        let (w, this) = (self.temp()?, self.temp()?);
-        let mut function = c.function();
+    /// Evaluates what is called into `w` and, into the register after it, the `this` it is called on.
+    fn callee(&mut self, mut function: &Expression, w: u8, this: u8) -> R {
         while let Expression::Parenthesized(p) = function {
             function = p.expression();
         }
         match function {
-            Expression::Identifier(id) if self.unit.text(id.sym()) == "eval" => return unsupported("direct eval"),
             // A method: `this` is the object the function was read from.
             Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
                 self.expr_to(p.target(), this)?;
@@ -2424,6 +2425,19 @@ impl<'a> Body<'a, '_> {
                 self.undefined(this);
             }
         }
+        Ok(())
+    }
+
+    fn call(&mut self, c: &Call, d: u8) -> R {
+        let (w, this) = (self.temp()?, self.temp()?);
+        let mut function = c.function();
+        while let Expression::Parenthesized(p) = function {
+            function = p.expression();
+        }
+        if matches!(function, Expression::Identifier(id) if self.unit.text(id.sym()) == "eval") {
+            return unsupported("direct eval");
+        }
+        self.callee(function, w, this)?;
         let at = c.span().start();
         if Self::spreads(c.args()) {
             let list = self.argument_list(c.args())?;

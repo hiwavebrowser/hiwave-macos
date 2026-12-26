@@ -64,6 +64,9 @@ pub struct Config {
     /// Allocation fails when a full collection leaves the old space holding more memory than this, the holes in
     /// its pages included. A scavenge may pass it by what it promotes.
     pub max_old_bytes: usize,
+    /// The most that the maximums of all bytes objects may come to, those of dead ones included until they are swept. A
+    /// maximum takes no memory. At most 2^62.
+    pub max_all_maximums: u64,
     /// The old space is first collected when it holds this much. After that, at twice what the last collection
     /// kept, and never below this.
     pub first_old_collection_bytes: usize,
@@ -73,7 +76,13 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { nursery_bytes: 1 << 20, max_old_bytes: 4 << 30, first_old_collection_bytes: 16 << 20, stress: 0 }
+        Config {
+            nursery_bytes: 1 << 20,
+            max_old_bytes: 4 << 30,
+            max_all_maximums: 1 << 40,
+            first_old_collection_bytes: 16 << 20,
+            stress: 0,
+        }
     }
 }
 
@@ -164,6 +173,7 @@ pub struct Heap<W: Word> {
 impl<W: Word> Heap<W> {
     /// Panics if the nursery cannot be allocated.
     pub fn new(config: Config) -> Self {
+        assert!(config.max_all_maximums <= 1 << 62, "more than can be counted");
         let words = (config.nursery_bytes / 8).max(HEADER_WORDS);
         let semispace = || RefCell::new(Space::new(words).expect("no memory for the nursery"));
         Heap {
@@ -213,7 +223,7 @@ impl<W: Word> Heap<W> {
         counters.allocations += 1;
         counters.allocated_bytes += words as u64 * 8;
         self.counters.set(counters);
-        // SAFETY: `bump` returned `words` unused words at `addr`, inside a space this heap owns.
+        // SAFETY: `bump` or `OldSpace::alloc` returned `words` unused words at `addr`, inside a space this heap owns.
         unsafe {
             space::write(addr, header(kind, slots) | sort);
             space::write(addr + 8, 0);
