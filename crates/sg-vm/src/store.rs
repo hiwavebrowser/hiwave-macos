@@ -311,6 +311,8 @@ classes! {
     Locale,
     /// Slot 0 is the pattern's text as it was given, 1 the flags as a number, 2 the library's.
     RegExp,
+    /// Slot 0 is the matcher, `undefined` once finished; 1 the string; 2 flags (bit 0 global, bit 1 unicode).
+    RegExpStringIterator,
 }
 
 impl Class {
@@ -334,7 +336,7 @@ impl Class {
         matches!(
             self,
             Ordinary | Array | Function | Error | Boolean | Number | Symbol | BigInt | Global | ArrayIterator
-                | StringIterator | RawJson | Date | Map | Set | MapIterator | SetIterator | IteratorHelper
+                | StringIterator | RegExpStringIterator | RawJson | Date | Map | Set | MapIterator | SetIterator | IteratorHelper
                 | WrappedIterator | ArrayBuffer | Promise
         )
     }
