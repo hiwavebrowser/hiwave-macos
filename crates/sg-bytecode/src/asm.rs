@@ -170,7 +170,9 @@ fn patch(op: &mut Op, target: u32, rel: Result<i16, AsmError>) -> Result<(), Asm
         | Op::JumpNotNullish { to, .. }
         | Op::JumpNotUndefined { to, .. }
         | Op::ForInNext { to, .. }
-        | Op::IteratorStep { to, .. } => *to = target,
+        | Op::IteratorStep { to, .. }
+        | Op::Generator { to, .. }
+        | Op::Suspend { to, .. } => *to = target,
         Op::JumpEq { to, .. }
         | Op::JumpNe { to, .. }
         | Op::JumpStrictEq { to, .. }

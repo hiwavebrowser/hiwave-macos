@@ -7,6 +7,7 @@
 
 mod convert;
 mod elements;
+mod generator;
 mod host;
 mod interp;
 mod iterate;
@@ -20,6 +21,7 @@ mod store;
 mod text_add;
 mod word_value;
 
+pub use generator::Sent;
 pub use convert::{is_space, number_to_string, string_fits, string_to_number, to_int32, with_number_text, MAX_STRING_LENGTH};
 pub use host::{Collate, Host, Side, Zone};
 pub use interp::{Counts, Halt, Hint, NativeFn, Seen, Vm, FUEL};

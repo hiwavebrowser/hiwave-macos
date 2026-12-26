@@ -22,6 +22,7 @@ mod escapes;
 mod for_in;
 mod functions;
 mod generated;
+mod generators;
 mod global;
 mod index_writes;
 mod iteration;
