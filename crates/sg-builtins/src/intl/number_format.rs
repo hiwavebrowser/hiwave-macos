@@ -1,9 +1,9 @@
 //! `Intl.NumberFormat` in English, and what `toLocaleString` of numbers does with it.
 //!
-//! Built: every style and notation, digits, grouping and signs. The names of currencies, a unit per another and other
-//! ways of rounding stop the program, once their options were read.
+//! Built: every style and notation, digits, grouping and signs. Other rounding modes stop the program.
+use super::currency_names;
 use super::decimal::{exponent, Decimal};
-use super::style::{digits_of, symbol, unit_name, unit_text, Style, CURRENCY_DISPLAYS, CURRENCY_SIGNS, UNIT_DISPLAYS};
+use super::style::{digits_of, symbol, unit_name, unit_text, Style, CURRENCY_DISPLAYS, CURRENCY_NAME, CURRENCY_SIGNS, UNIT_DISPLAYS};
 use super::{invalid, locale, supported_locales_of, within, Options, ENGLISH};
 use crate::iterator::wrong_receiver;
 use crate::string::text::{length, work};
@@ -402,10 +402,15 @@ impl Settings {
             "negative" => number.negative && !nothing,
             _ => number.negative,
         };
-        let currency = matches!(self.style, Style::Currency { .. });
-        // A compact suffix uses the compact sign pattern even in accounting mode.
+        // A name follows the number, using its ordinary sign. Only a prefix can use parentheses.
+        let prefix = match &self.style {
+            Style::Currency { code, display, accounting } if *display != CURRENCY_NAME => {
+                Some((symbol(code, *display), *accounting))
+            }
+            _ => None,
+        };
         let parentheses = show && number.negative && (!self.is_compact() || power == 0)
-            && matches!(self.style, Style::Currency { accounting: true, .. });
+            && matches!(prefix, Some((_, true)));
         if parentheses {
             put("literal", "(")?;
         } else if show && number.negative {
@@ -413,8 +418,7 @@ impl Settings {
         } else if show {
             put("plusSign", "+")?;
         }
-        if let Style::Currency { code, display, .. } = self.style {
-            let symbol = symbol(&code, display);
+        if let Some((symbol, _)) = prefix {
             put("currency", symbol)?;
             if matches!(number.size, Size::Finite(_)) && symbol.ends_with(char::is_alphabetic) {
                 put("literal", "\u{a0}")?;
@@ -454,7 +458,7 @@ impl Settings {
                     put("exponentInteger", &power.unsigned_abs().to_string())?;
                 } else if power > 0 {
                     let (short, long) = THOUSANDS[power as usize - 1];
-                    if self.notation == COMPACT_LONG && !currency {
+                    if self.notation == COMPACT_LONG && prefix.is_none() {
                         put("literal", " ")?;
                         put("compact", long)?;
                     } else {
@@ -465,6 +469,10 @@ impl Settings {
         }
         match self.style {
             Style::Percent => put(if self.is_compact() { "unit" } else { "percentSign" }, "%")?,
+            Style::Currency { code, display: CURRENCY_NAME, .. } => {
+                put("literal", " ")?;
+                put("currency", currency_names::name(&code, one))?;
+            }
             Style::Unit { unit, display } => {
                 let label = unit_text(unit, display, one);
                 if label.starts_with(' ') {
@@ -610,7 +618,7 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
         }
         Style::Unit { unit, display } => {
             say("style", "unit")?;
-            say("unit", unit_name(unit))?;
+            say("unit", &unit_name(unit))?;
             say("unitDisplay", UNIT_DISPLAYS[display])?;
         }
     }

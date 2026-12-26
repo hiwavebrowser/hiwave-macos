@@ -1,5 +1,6 @@
 //! Currencies and units in English: how each is written, as Chrome writes it.
 use super::{invalid, Options};
+use std::borrow::Cow;
 use crate::message::{tell, Part};
 use sg_vm::{ErrorKind, Halt, Local, Scope, Store};
 
@@ -17,7 +18,7 @@ pub(super) enum Style {
 pub(super) const CURRENCY_DISPLAYS: [&str; 4] = ["symbol", "code", "narrowSymbol", "name"];
 const CODE: usize = 1;
 const NARROW_SYMBOL: usize = 2;
-const NAME: usize = 3;
+pub(super) const CURRENCY_NAME: usize = 3;
 pub(super) const CURRENCY_SIGNS: [&str; 2] = ["standard", "accounting"];
 pub(super) const UNIT_DISPLAYS: [&str; 3] = ["short", "narrow", "long"];
 const NARROW: usize = 1;
@@ -43,18 +44,14 @@ impl Style {
         } else if style == 3 {
             return Err(cx.type_error(&format!("Invalid unit argument for {}() ''", options.asker)));
         } else {
-            None
+            0
         };
         let unit_display = options.one_of("unitDisplay", &UNIT_DISPLAYS)?;
         match style {
             0 => Ok(Style::Decimal),
             1 => Ok(Style::Percent),
-            2 if display == NAME => Err(Halt::Unsupported("the names of currencies")),
             2 => Ok(Style::Currency { code, display, accounting }),
-            _ => match unit {
-                Some(unit) => Ok(Style::Unit { unit, display: unit_display }),
-                None => Err(Halt::Unsupported("a unit per another")),
-            },
+            _ => Ok(Style::Unit { unit, display: unit_display }),
         }
     }
 
@@ -99,16 +96,17 @@ fn currency_code<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<[u8; 3], H
     }
 }
 
-/// The place in [`UNITS`] of the unit `value` names, or `None` for one per another. Checked whatever the style is.
-fn unit_of<S: Store>(cx: &Scope<'_, S>, value: Local, asker: &str) -> Result<Option<usize>, Halt> {
+/// Index the numerator in the first row and each denominator in a subsequent row.
+/// All 45 + 45² possibilities fit the existing packed style.
+fn unit_of<S: Store>(cx: &Scope<'_, S>, value: Local, asker: &str) -> Result<usize, Halt> {
     let units = cx.to_units(value)?;
     let text = String::from_utf16_lossy(&units);
     let place = |name: &str| UNITS.iter().position(|unit| unit.0 == name);
     if let Some(unit) = place(&text) {
-        return Ok(Some(unit));
+        return Ok(unit);
     }
-    if text.split_once("-per-").is_some_and(|(unit, per)| place(unit).is_some() && place(per).is_some()) {
-        return Ok(None);
+    if let Some((a, b)) = text.split_once("-per-").and_then(|(a, b)| place(a).zip(place(b))) {
+        return Ok(a + UNITS.len() * (b + 1));
     }
     if units.contains(&0) || String::from_utf16(&units).is_err() {
         return Err(Halt::Unsupported("the message for such a text"));
@@ -143,7 +141,7 @@ pub(super) fn digits_of(code: &[u8; 3]) -> u32 {
 }
 
 /// How a unit is written after a number, with a space where there is one. `one` as in `1 day`.
-pub(super) fn unit_text(unit: usize, display: usize, one: bool) -> &'static str {
+fn simple(unit: usize, display: usize, one: bool) -> &'static str {
     let (_, short, narrow, long) = &UNITS[unit];
     let forms = match display {
         NARROW => return narrow,
@@ -237,8 +235,40 @@ const UNITS: [Unit; 45] = [
     ("year", [" yr", " yrs"], "y", [" year", " years"]),
 ];
 
-pub(super) fn unit_name(unit: usize) -> &'static str {
-    UNITS[unit].0
+fn split(unit: usize) -> (usize, Option<usize>) {
+    (unit % UNITS.len(), (unit / UNITS.len()).checked_sub(1))
+}
+
+pub(super) fn unit_name(unit: usize) -> Cow<'static, str> {
+    let (a, b) = split(unit);
+    match b {
+        None => Cow::Borrowed(UNITS[a].0),
+        Some(b) => Cow::Owned(format!("{}-per-{}", UNITS[a].0, UNITS[b].0)),
+    }
+}
+
+pub(super) fn unit_text(unit: usize, display: usize, one: bool) -> Cow<'static, str> {
+    let (a, b) = split(unit);
+    let label = simple(a, display, one);
+    let Some(b) = b else { return Cow::Borrowed(label) };
+    if display == LONG {
+        return Cow::Owned(format!("{label} per {}", simple(b, LONG, true).trim_start()));
+    }
+    let denominator = UNITS[b].0;
+    match (UNITS[a].0, denominator) {
+        ("percent", _) => return Cow::Borrowed("%"),
+        ("mile", "hour") => return Cow::Borrowed(if display == NARROW { "mph" } else { " mph" }),
+        ("mile", "gallon") => return Cow::Borrowed(if display == NARROW { "mpg" } else { " mpg" }),
+        _ => {}
+    }
+    let per = match (display, denominator) {
+        (0, "gallon") => "gal US",
+        (0, "month") => "m",
+        (0, "day" | "hour" | "second" | "week" | "year") => simple(b, NARROW, true),
+        (NARROW, "foot" | "inch" | "minute" | "pound") => simple(b, 0, true),
+        _ => simple(b, display, true),
+    };
+    Cow::Owned(format!("{label}/{}", per.trim_start()))
 }
 
 #[cfg(test)]
@@ -248,8 +278,8 @@ mod tests {
     #[test]
     fn a_style_fits_one_number() {
         let currency = |code: &[u8; 3], display, accounting| Style::Currency { code: *code, display, accounting };
-        let last = Style::Unit { unit: UNITS.len() - 1, display: 2 };
-        for style in [Style::Decimal, Style::Percent, currency(b"AZQ", 2, true), currency(b"ZAZ", 0, false), last] {
+        let last = Style::Unit { unit: UNITS.len() * (UNITS.len() + 1) - 1, display: 2 };
+        for style in [Style::Decimal, Style::Percent, currency(b"AZQ", 2, true), currency(b"ZAZ", 3, false), last] {
             assert!(style.packed() >= 0);
             assert_eq!(Style::unpacked(style.packed()), style);
         }
