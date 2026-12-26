@@ -96,6 +96,9 @@ pub struct Function {
     pub templates: Vec<Box<[Part]>>,
     pub handlers: Vec<Handler>,
     pub positions: Vec<Position>,
+    /// What the compiler does not have yet, for a function whose body it could not compile: its code is then one
+    /// [`Op::NotBuilt`], so the program stops when the function is called and not before.
+    pub not_built: Option<&'static str>,
 }
 
 impl Function {

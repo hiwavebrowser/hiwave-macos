@@ -93,7 +93,11 @@ impl SgEngine {
         let program = self.vm.load(&main).map_err(|e| format!("bad bytecode: {e:?}"))?;
         let end = match self.vm.run(program) {
             Ok(_) => End::Normal,
-            Err(Halt::Throw) => End::Threw(self.vm.thrown_name().unwrap_or_else(|| "Uncaught".to_owned())),
+            Err(Halt::Throw) => match self.vm.name_of_thrown() {
+                Ok(name) => End::Threw(name.unwrap_or_else(|| "Uncaught".to_owned())),
+                Err(Halt::Unsupported(what)) => return Err(what.to_owned()),
+                Err(_) => return Err("interrupted".to_owned()),
+            },
             Err(Halt::Interrupted) => return Err("interrupted".to_owned()),
             Err(Halt::Unsupported(what)) => return Err(what.to_owned()),
         };
