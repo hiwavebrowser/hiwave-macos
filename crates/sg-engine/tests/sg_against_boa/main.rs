@@ -48,6 +48,7 @@ mod string;
 mod symbols;
 mod tagged;
 mod typed;
+mod typed_methods;
 mod vm_messages;
 mod weak;
 mod when_called;

@@ -1,4 +1,4 @@
-//! The typed arrays: their elements, constructors and iterators. The other methods are not built yet.
+//! The typed arrays: their elements, constructors and iterators.
 use super::*;
 
 /// Stands before each program. `T` prints what a function returns or throws and what was written down in `L`
