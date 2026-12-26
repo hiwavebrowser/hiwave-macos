@@ -1,6 +1,6 @@
 //! Async functions and `await`: suspended frame state and resumption through the promise job queue.
 use crate::generator::{Sent, DONE, FRAME, HOW, PC, RUNNING, STATE, VALUE, WAITING};
-use crate::interp::{Halt, Vm, RESERVE};
+use crate::interp::{Failure, Halt, Vm, RESERVE};
 use crate::registers::kept;
 use crate::scope::{Local, Scope};
 use crate::store::{Callable, Class, ErrorKind, OutOfMemory, Store, Word};
