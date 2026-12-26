@@ -82,7 +82,9 @@ pub mod kept {
         /// The prototypes of what an iterator's lazy methods and `Iterator.from` make.
         ITERATOR_HELPER_PROTO: 50, 1;
         WRAPPED_ITERATOR_PROTO: 51, 1;
-        REGEXP: 52, 2;
+        /// `RegExp.prototype`, and its `exec` as the realm made it.
+        REGEXP: 52, 1;
+        REGEXP_EXEC: 53, 1;
         SET: 54, 2;
         STRING: 56, 2;
         /// `%IteratorPrototype%` and `%ArrayIteratorPrototype%`.
@@ -105,6 +107,9 @@ pub mod kept {
         /// The prototype of every generator function, and the one their `prototype` objects have.
         GENERATOR_FUNCTION_PROTO: 84, 1;
         GENERATOR_PROTO: 85, 1;
+        /// The text of the last RegExp match, and what `RegExp.input` gives.
+        REGEXP_SUBJECT: 86, 1;
+        REGEXP_INPUT: 87, 1;
     }
 }
 

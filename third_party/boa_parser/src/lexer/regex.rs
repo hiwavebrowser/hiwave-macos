@@ -147,16 +147,19 @@ impl<R> Tokenizer<R> for RegexLiteral {
             }
         }
 
-        // Only try to parse and validate, do not optimize/compile.
-        drop(
-            // HIWAVE PATCH (regex-escapes): an iterator that is cheap to clone; the parser looks ahead with a clone.
-            regress::backends::try_parse(body.iter().copied(), flags.into()).map_err(|error| {
-                Error::syntax(
-                    format!("Invalid regular expression literal: {error}"),
-                    start_pos,
-                )
-            })?,
-        );
+        // HIWAVE PATCH (regexp-by-caller): not where the caller does it.
+        if !cursor.regexp_by_caller() {
+            // Only try to parse and validate, do not optimize/compile.
+            drop(
+                // HIWAVE PATCH (regex-escapes): an iterator that is cheap to clone; the parser looks ahead with a clone.
+                regress::backends::try_parse(body.iter().copied(), flags.into()).map_err(|error| {
+                    Error::syntax(
+                        format!("Invalid regular expression literal: {error}"),
+                        start_pos,
+                    )
+                })?,
+            );
+        }
 
         let mut flags_buf = [0u8; MAXIMUM_REGEX_FLAGS];
         let flags_str = flags.write_to_buf(&mut flags_buf);
