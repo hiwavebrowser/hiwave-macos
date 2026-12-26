@@ -278,6 +278,12 @@ classes! {
     Promise,
     /// Slot 0 is what it will dispose of, as `disposable.rs` in sg-builtins describes, `undefined` once it is disposed.
     DisposableStack,
+    /// These four are described in `weak.rs` of sg-builtins. One slot each: a map with the entries, a set with them, the
+    /// target, and a set.
+    WeakMap,
+    WeakSet,
+    WeakRef,
+    FinalizationRegistry,
 }
 
 impl Class {
