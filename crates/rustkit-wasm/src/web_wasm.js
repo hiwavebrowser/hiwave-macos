@@ -124,17 +124,16 @@
             throw new RangeError("WebAssembly.Memory(): Property 'maximum': value " + maximum + ' is below the lower bound ' + initial);
         }
         var made = guard(function () { return N.memoryNew(initial, maximum === undefined ? -1 : maximum); });
-        bindMemory(this, made[0], made[1]);
+        bindMemory(this, made);
     }
-    function bindMemory(object, id, buffer) {
+    function bindMemory(object, id) {
         memoryIds.set(object, id);
         memoriesById[id] = object;
-        Object.defineProperty(object, '__rkBuffer', { value: buffer });
     }
-    function exportedMemory(id, buffer) {
+    function exportedMemory(id) {
         if (memoriesById[id]) return memoriesById[id];
         var m = Object.create(Memory.prototype);
-        bindMemory(m, id, buffer);
+        bindMemory(m, id);
         return m;
     }
     function memId(m, who) {
@@ -143,11 +142,7 @@
     }
     Object.defineProperty(Memory.prototype, 'buffer', {
         get: function () {
-            memId(this, 'WebAssembly.Memory.buffer');
-            if (this.__rkBuffer === null) {
-                throw new TypeError('WebAssembly.Memory.buffer: growable empty memory has no stable buffer');
-            }
-            return this.__rkBuffer;
+            return N.memoryBuffer(memId(this, 'WebAssembly.Memory.buffer'));
         },
         configurable: true
     });
@@ -268,7 +263,7 @@
         var rows = guard(function () { return N.instantiate(id, given); });
         var exports = Object.create(null);
         rows.forEach(function (r) {
-            if (r[1] === 'memory') exports[r[0]] = exportedMemory(r[2], r[3]);
+            if (r[1] === 'memory') exports[r[0]] = exportedMemory(r[2]);
             else if (r[1] === 'table') exports[r[0]] = tableFor(r[2]);
             else if (r[1] === 'global') exports[r[0]] = globalFor(r[2]);
             else exports[r[0]] = exportFor(r[1], r[2], r[3]);

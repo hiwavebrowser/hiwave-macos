@@ -65,20 +65,12 @@ pub struct WasmRealm {
     /// them with their owning `Module` / `Instance` objects.
     modules: RefCell<Vec<(wasmi::Module, HashMap<String, u32>)>>,
     funcs: RefCell<Vec<wasmi::Func>>,
-    /// Memories by id: the wasmi memory and, for stable storage, the
-    /// `ArrayBuffer` that views its bytes (`from_external_bytes`; wasmi owns
-    /// them). The buffer reads as detached once `memory_live` is cleared at
-    /// the realm's drop; the memory is dropped with the store (Rust ownership,
-    /// not a root inside the GC graph). Only growable empty module memories
-    /// lack a stable view.
-    memories: RefCell<Vec<(wasmi::Memory, Option<boa_engine::JsObject>)>>,
+    /// Create a view only if script reads the buffer.
+    memories: RefCell<Vec<MemoryEntry>>,
     /// Handle identity as for func_ids, including empty memories with equal data pointers.
     memory_ids: RefCell<HashMap<String, usize>>,
     /// Bytes allocated by JS. The store limiter also counts module-defined memories.
     memory_bytes: Cell<usize>,
-    /// True while the store (and so every memory's bytes) lives: the `ArrayBuffer`s over wasmi's memory
-    /// read as detached once it is cleared, at `drop`.
-    memory_live: Rc<Cell<bool>>,
     /// Tables and globals by id.
     tables: RefCell<Vec<wasmi::Table>>,
     globals: RefCell<Vec<wasmi::Global>>,
@@ -127,7 +119,6 @@ impl WasmRealm {
             memories: RefCell::default(),
             memory_ids: RefCell::default(),
             memory_bytes: Cell::new(0),
-            memory_live: Rc::new(Cell::new(true)),
             tables: RefCell::default(),
             globals: RefCell::default(),
             func_ids: RefCell::default(),
@@ -160,7 +151,9 @@ impl WasmRealm {
 impl Drop for WasmRealm {
     fn drop(&mut self) {
         // Before the store goes: every `ArrayBuffer` over a memory's bytes now reads as detached.
-        self.memory_live.set(false);
+        for entry in self.memories.get_mut() {
+            entry.invalidate();
+        }
         CALLERS.with(|c| {
             c.borrow_mut().remove(&self.id);
         });
@@ -519,41 +512,60 @@ enum ExternHandle {
     Global(wasmi::Global),
 }
 
-/// Imported and re-exported memories retain their wrapper and buffer.
-fn register_memory(realm: &WasmRealm, memory: wasmi::Memory, context: &mut Context) -> JsResult<(usize, Option<boa_engine::JsObject>)> {
-    let key = format!("{memory:?}");
-    if let Some(&id) = realm.memory_ids.borrow().get(&key) {
-        return Ok((id, realm.memories.borrow()[id].1.clone()));
-    }
-    let view = memory_view(realm, memory, context)?;
-    let mut memories = realm.memories.borrow_mut();
-    let id = memories.len();
-    memories.push((memory, view.clone()));
-    realm.memory_ids.borrow_mut().insert(key, id);
-    Ok((id, view))
+struct MemoryEntry {
+    memory: wasmi::Memory,
+    view: Option<(boa_engine::JsObject, Rc<Cell<bool>>)>,
 }
 
-/// Only expose storage whose address is stable for the life of the store.
-fn memory_view(realm: &WasmRealm, memory: wasmi::Memory, context: &mut Context) -> JsResult<Option<boa_engine::JsObject>> {
+impl MemoryEntry {
+    fn invalidate(&mut self) {
+        if let Some((_, live)) = self.view.take() {
+            live.set(false);
+        }
+    }
+}
+
+/// Imported and re-exported memories retain their wrapper and buffer.
+fn register_memory(realm: &WasmRealm, memory: wasmi::Memory) -> usize {
+    let mut ids = realm.memory_ids.borrow_mut();
+    *ids.entry(format!("{memory:?}")).or_insert_with(|| {
+        let mut memories = realm.memories.borrow_mut();
+        let id = memories.len();
+        memories.push(MemoryEntry { memory, view: None });
+        id
+    })
+}
+
+fn memory_view(realm: &WasmRealm, id: usize, context: &mut Context) -> JsResult<JsValue> {
+    let memory = {
+        let entries = realm.memories.borrow();
+        let entry = entries.get(id).ok_or_else(JsNativeError::typ)?;
+        if let Some((buffer, _)) = &entry.view {
+            return Ok(buffer.clone().into());
+        }
+        entry.memory
+    };
     // The limiter permits initial allocation from zero. A growable empty
     // memory needs view invalidation before its first allocation.
     if realm.with_store(|s| memory.size(s.ctx()) == 0 && memory.ty(s.ctx()).maximum() != Some(0)) {
-        return Ok(None);
+        return Err(JsNativeError::typ().with_message("WebAssembly.Memory.buffer: growable empty memory has no stable buffer").into());
     }
     let (ptr, size) = realm.with_store(|s| {
         let ctx = s.ctx();
         (memory.data_ptr(&ctx), memory.size(&ctx) as usize * PAGE)
     });
-    // A detach key nothing outside this crate has: script cannot
-    // detach the buffer (`transfer()` is a TypeError), and the engine
-    // never does while the store lives.
+    // Each generation owns a distinct lifetime flag. Never revive an old view.
+    let live = Rc::new(Cell::new(true));
     let key = JsValue::from(boa_engine::JsSymbol::new(Some(js_string!("wasm memory"))).ok_or_else(JsNativeError::typ)?);
     // SAFETY: the store owns the allocation and its limiter refuses to relocate
     // populated memories. Empty memories reach here only with a zero maximum.
     // The realm invalidates all views before dropping the store. No Rust slice
     // into the allocation is retained across a call to script or wasm.
-    let buffer = unsafe { JsArrayBuffer::from_external_bytes(ptr, size, realm.memory_live.clone(), key, context)? };
-    Ok(Some(buffer.into()))
+    let buffer: boa_engine::JsObject = unsafe {
+        JsArrayBuffer::from_external_bytes(ptr, size, live.clone(), key, context)?
+    }.into();
+    realm.memories.borrow_mut()[id].view = Some((buffer.clone(), live));
+    Ok(buffer.into())
 }
 
 /// The natives the prelude takes, for `context`'s realm (the current one):
@@ -665,7 +677,7 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
                         wasmi::ExternType::Memory(_) => {
                             // The prelude hands a WebAssembly.Memory over as its id, anything else as -1.
                             let id = value.as_number().filter(|n| *n >= 0.0).map(|n| n as usize);
-                            let memory = id.and_then(|id| realm.memories.borrow().get(id).map(|m| m.0)).ok_or_else(|| {
+                            let memory = id.and_then(|id| realm.memories.borrow().get(id).map(|m| m.memory)).ok_or_else(|| {
                                 wasm_error(
                                     "LinkError",
                                     format!("Import \"{}\" \"{}\": memory import must be a WebAssembly.Memory object", key.0, key.1),
@@ -783,9 +795,8 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
                 rows.push(JsArray::from_iter(row, context).into());
             }
             for (name, memory) in exported_memories {
-                let (id, view) = register_memory(&realm, memory, context)?;
-                let view = view.map(JsValue::from).unwrap_or_else(JsValue::null);
-                let row: [JsValue; 4] = [js_string!(name).into(), js_string!("memory").into(), JsValue::from(id as u32), view];
+                let id = register_memory(&realm, memory);
+                let row: [JsValue; 3] = [js_string!(name).into(), js_string!("memory").into(), JsValue::from(id as u32)];
                 rows.push(JsArray::from_iter(row, context).into());
             }
             for (func, name, arity, index) in linked {
@@ -865,7 +876,7 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
     };
 
     let w = weak.clone();
-    // memoryNew(initial, maximum | -1) -> [memId, buffer]
+    // memoryNew(initial, maximum | -1) -> memId
     let memory_new = unsafe {
         NativeFunction::from_closure(move |_, args, context| {
             let realm = realm_of(&w)?;
@@ -885,10 +896,16 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
             let memory = realm
                 .with_store(|s| wasmi::Memory::new(s.ctx(), ty))
                 .map_err(|e| JsNativeError::range().with_message(format!("WebAssembly.Memory(): {e}")))?;
-            let (id, view) = register_memory(&realm, memory, context)?;
             realm.memory_bytes.set(realm.memory_bytes.get() + len);
-            let row: [JsValue; 2] = [JsValue::from(id as u32), view.ok_or_else(JsNativeError::typ)?.into()];
-            Ok(JsArray::from_iter(row, context).into())
+            Ok(JsValue::from(register_memory(&realm, memory) as u32))
+        })
+    };
+    let w = weak.clone();
+    let memory_buffer = unsafe {
+        NativeFunction::from_closure(move |_, args, context| {
+            let realm = realm_of(&w)?;
+            let id = args.first().cloned().unwrap_or_default().to_u32(context)? as usize;
+            memory_view(&realm, id, context)
         })
     };
     let w = weak.clone();
@@ -897,10 +914,15 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
         NativeFunction::from_closure(move |_, args, context| {
             let realm = realm_of(&w)?;
             let id = args.first().cloned().unwrap_or_default().to_u32(context)? as usize;
-            let delta = args.get(1).cloned().unwrap_or_default().to_u32(context)?;
-            let memory = realm.memories.borrow().get(id).map(|m| m.0).ok_or_else(JsNativeError::typ)?;
+            // Conversion may call script. Do it before reading the current generation.
+            let delta = args.get(1).cloned().unwrap_or_default().to_number(context)?.trunc();
+            if !(0.0..=f64::from(u32::MAX)).contains(&delta) {
+                return Err(JsNativeError::typ().with_message("WebAssembly.Memory.grow(): invalid delta").into());
+            }
+            let memory = realm.memories.borrow().get(id).map(|m| m.memory).ok_or_else(JsNativeError::typ)?;
             let pages = realm.with_store(|s| memory.size(s.ctx()));
-            if delta == 0 {
+            if delta == 0.0 {
+                realm.memories.borrow_mut()[id].invalidate();
                 return Ok(JsValue::from(pages as u32));
             }
             Err(JsNativeError::range()
@@ -1013,6 +1035,7 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
         .function(global_new, js_string!("globalNew"), 3)
         .function(global_op, js_string!("globalOp"), 3)
         .function(memory_new, js_string!("memoryNew"), 2)
+        .function(memory_buffer, js_string!("memoryBuffer"), 1)
         .function(memory_grow, js_string!("memoryGrow"), 2)
         .function(validate, js_string!("validate"), 1)
         .function(compile, js_string!("compile"), 1)
@@ -1026,6 +1049,29 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn memory_view_is_lazy_and_only_the_live_generation_is_cached() {
+        use boa_engine::{js_string, property::Attribute, Context, Source};
+        let mut cx = Context::default();
+        let realm = super::WasmRealm::new();
+        let natives = super::natives(&mut cx, &realm).unwrap();
+        cx.register_global_property(js_string!("W"), natives, Attribute::all()).unwrap();
+        cx.eval(Source::from_bytes("let id = W.memoryNew(1, 1)")).unwrap();
+        assert!(realm.memories.borrow()[0].view.is_none());
+        cx.eval(Source::from_bytes("let old = W.memoryBuffer(id)")).unwrap();
+        let live = realm.memories.borrow()[0].view.as_ref().unwrap().1.clone();
+        assert!(live.get());
+        cx.eval(Source::from_bytes("W.memoryGrow(id, 0)")).unwrap();
+        assert!(!live.get());
+        assert!(realm.memories.borrow()[0].view.is_none());
+        cx.eval(Source::from_bytes("let current = W.memoryBuffer(id)")).unwrap();
+        let current = realm.memories.borrow()[0].view.as_ref().unwrap().1.clone();
+        assert!(!live.get());
+        assert!(current.get());
+        drop(realm);
+        assert!(!current.get());
+    }
+
     #[test]
     fn input_view_borrows_the_original_allocation() {
         use boa_engine::{Context, Source};
