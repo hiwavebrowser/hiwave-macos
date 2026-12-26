@@ -8,7 +8,7 @@
 use crate::convert::{string_to_number, to_int32, with_number_text};
 use crate::host::{Around, Collate, Host};
 use crate::jobs::{no_resume, Promises, Resume};
-use crate::numeric::{Operands, Operator};
+use crate::numeric::Operator;
 pub(crate) use crate::registers::intrinsic;
 use crate::scope::{Args, Local, Scope};
 use crate::store::{names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
@@ -947,10 +947,7 @@ impl<S: Store> Vm<S> {
                             } else if let (Some(x), Some(y)) = (as_number(a), as_number(b)) {
                                 set!($d, S::V::number($double(x, y)));
                             } else {
-                                match ok!(self.operands(Operator::$op, a, b)) {
-                                    Operands::Numbers(x, y) => set!($d, S::V::number($double(x, y))),
-                                    Operands::Done(v) => set!($d, v),
-                                }
+                                set!($d, ok!(self.arithmetic(Operator::$op, a, b)));
                             }
                         }
                     }};
@@ -962,13 +959,9 @@ impl<S: Store> Vm<S> {
                             $f(x, y)
                         } else {
                             see!($fb, seen(a, b));
-                            let operands = match (as_number(a), as_number(b)) {
-                                (Some(x), Some(y)) => Operands::Numbers(x, y),
-                                _ => ok!(self.operands(Operator::$op, a, b)),
-                            };
-                            match operands {
-                                Operands::Numbers(x, y) => $f(to_int32(x), to_int32(y)),
-                                Operands::Done(v) => v,
+                            match (as_number(a), as_number(b)) {
+                                (Some(x), Some(y)) => $f(to_int32(x), to_int32(y)),
+                                _ => ok!(self.arithmetic(Operator::$op, a, b)),
                             }
                         };
                         set!($d, v);
@@ -1580,7 +1573,7 @@ pub(crate) fn primitive_units<S: Store>(store: &S, v: S::V) -> Option<Vec<u16>> 
 }
 
 /// `Number::exponentiate`, which differs from IEEE `pow` when the exponent is NaN or the base is ±1 and the exponent infinite.
-fn power(a: f64, b: f64) -> f64 {
+pub(crate) fn power(a: f64, b: f64) -> f64 {
     if b.is_nan() || a.abs() == 1.0 && b.is_infinite() {
         f64::NAN
     } else {

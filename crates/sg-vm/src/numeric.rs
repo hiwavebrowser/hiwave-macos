@@ -2,7 +2,8 @@
 //! else: an operand is converted, once, and then both are numbers, both are BigInts, or the program made a mistake.
 //!
 //! The arithmetic is `sg_bigint`'s. It works on what the store lends, so an error object is made only after the loan.
-use crate::interp::{primitive_number, utf16, Failure, Halt, Hint, Relation, Vm};
+use crate::convert::to_int32;
+use crate::interp::{power, primitive_number, utf16, Failure, Halt, Hint, Relation, Vm};
 use crate::scope::Scope;
 use crate::store::{ErrorKind, Kind, OutOfMemory, Store, Word};
 use sg_bigint::{BigInt, Error, Meter, Ref};
@@ -35,10 +36,27 @@ pub(crate) enum Operator {
     BitNot,
 }
 
-/// The operands of an operator, converted: two numbers it still has to work on, or its result for two BigInts.
-pub(crate) enum Operands<V> {
-    Numbers(f64, f64),
-    Done(V),
+impl Operator {
+    /// The result for two numbers, as the interpreter's loop has it for those it meets itself.
+    fn of_numbers<V: Word>(self, x: f64, y: f64) -> V {
+        let (i, j) = (to_int32(x), to_int32(y));
+        match self {
+            Operator::Add | Operator::Inc => V::number(x + y),
+            Operator::Sub | Operator::Dec => V::number(x - y),
+            Operator::Mul => V::number(x * y),
+            Operator::Div => V::number(x / y),
+            Operator::Mod => V::number(x % y),
+            Operator::Exp => V::number(power(x, y)),
+            Operator::BitAnd => V::int32(i & j),
+            Operator::BitOr => V::int32(i | j),
+            Operator::BitXor => V::int32(i ^ j),
+            Operator::Shl => V::int32(i.wrapping_shl(j as u32)),
+            Operator::Shr => V::int32(i.wrapping_shr(j as u32)),
+            Operator::Ushr => V::number((i as u32).wrapping_shr(j as u32).into()),
+            Operator::Neg => V::from_f64(-x),
+            Operator::BitNot => V::int32(!i),
+        }
+    }
 }
 
 /// Runs `f` on a BigInt. As in [`Store::with_bigint`], `f` allocates nothing in the store.
@@ -63,13 +81,14 @@ impl<S: Store> Vm<S> {
         self.number_of(value).map(S::V::number)
     }
 
-    /// The operands of `op` that are not both numbers already: each is converted once, the left one first, and only
-    /// then does it matter whether they go together.
+    /// `op` for operands that are not both numbers already: each is converted once, the left one first, and only then
+    /// does it matter whether they go together. All of it is here and none in the interpreter's loop, which is one
+    /// function: what an operator does there takes registers from all the others.
     #[cold]
     #[inline(never)]
-    pub(crate) fn operands(&self, op: Operator, a: S::V, b: S::V) -> R<Operands<S::V>> {
+    pub(crate) fn arithmetic(&self, op: Operator, a: S::V, b: S::V) -> R<S::V> {
         if let (Some(x), Some(y)) = (primitive_number(&self.store, a), primitive_number(&self.store, b)) {
-            return Ok(Operands::Numbers(x, y));
+            return Ok(op.of_numbers(x, y));
         }
         let cx = Scope::open(self);
         let (a, b) = (cx.cell(cx.root(a)?)?, cx.cell(cx.root(b)?)?);
@@ -77,10 +96,10 @@ impl<S: Store> Vm<S> {
         b.set(self.numeric(b.get())?);
         let (a, b) = (a.get(), b.get());
         match (a.kind(), b.kind()) {
-            (Kind::BigInt, Kind::BigInt) => self.compute(op, a, b).map(Operands::Done),
-            (Kind::BigInt, _) if matches!(op, Operator::Inc | Operator::Dec) => self.compute(op, a, a).map(Operands::Done),
+            (Kind::BigInt, Kind::BigInt) => self.compute(op, a, b),
+            (Kind::BigInt, _) if matches!(op, Operator::Inc | Operator::Dec) => self.compute(op, a, a),
             (Kind::BigInt, _) | (_, Kind::BigInt) => Err(self.error(ErrorKind::Type, "Cannot mix BigInt and other types, use explicit conversions")),
-            _ => Ok(Operands::Numbers(self.number_of(a)?, self.number_of(b)?)),
+            _ => Ok(op.of_numbers(self.number_of(a)?, self.number_of(b)?)),
         }
     }
 
@@ -93,7 +112,7 @@ impl<S: Store> Vm<S> {
             return self.compute(op, a, a);
         }
         let x = self.number_of(a)?;
-        Ok(if op == Operator::Neg { S::V::from_f64(-x) } else { S::V::int32(!crate::convert::to_int32(x)) })
+        Ok(op.of_numbers(x, x))
     }
 
     /// The result of `op` for two BigInts. An operator with one operand gets it twice.
