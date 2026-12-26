@@ -1300,6 +1300,10 @@ fn main() {
     };
     result.elapsed_ms = Some(started.elapsed().as_millis() as u64);
     write_har(args.dump_har.as_deref());
+    // Debug: how deep grids' second passes for a cyclic percentage nested on this page, and how
+    // many the nesting cap left out (rustkit-layout `percent_pass_depth_seen`).
+    let (depth, capped) = rustkit_layout::grid::percent_pass_depth_seen();
+    eprintln!("grid percent passes: deepest {depth}, capped {capped}");
 
     // Output JSON result
     println!("{}", serde_json::to_string(&result).unwrap());

@@ -1804,6 +1804,9 @@ mod grid_item_percent_block_tests;
 #[path = "tests/grid_item_percent_padding_tests.rs"]
 mod grid_item_percent_padding_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/grid_pct_height_tests.rs"]
+mod grid_pct_height_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/grid_percent_height_cyclic_tests.rs"]
 mod grid_percent_height_cyclic_tests;
 #[cfg(test)]

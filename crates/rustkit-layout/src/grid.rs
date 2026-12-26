@@ -2317,12 +2317,19 @@ fn layout_grid_container_in(
         lent_columns.clone(),
         lent_rows.clone(),
         &[],
+        &[],
+        false,
     );
     // SUBGRID: a row subgrid's items measured taller than the estimates
     // its rows were sized from. Size the rows again with those heights as
     // floors and lay out again (once).
     if let Some(floors) = pass.rerun_floors.take() {
-        SUBGRID_RERUNS.with(|n| n.set(n.get() + 1));
+        if !pass.percent {
+            SUBGRID_RERUNS.with(|n| n.set(n.get() + 1));
+        }
+        let _depth = pass.percent.then(PercentPassDepth::enter);
+        let reflow = std::mem::take(&mut pass.reflow);
+        let percent_pass = pass.percent;
         pass = layout_grid_pass(
             container,
             container_width,
@@ -2331,6 +2338,8 @@ fn layout_grid_container_in(
             lent_columns,
             lent_rows,
             &floors,
+            &reflow,
+            percent_pass,
         );
     }
     if lends_rows {
@@ -2341,6 +2350,14 @@ fn layout_grid_container_in(
 thread_local! {
     /// Grid layouts run a second pass for their row subgrids on this thread (tests).
     static SUBGRID_RERUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Grid layouts run a second pass for a cyclic percentage height on this thread (tests).
+    static PERCENT_RERUNS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The grid layouts on this thread that ran a second pass for a cyclic percentage height, for tests.
+#[doc(hidden)]
+pub fn percent_reruns_for_test() -> u64 {
+    PERCENT_RERUNS.with(|n| n.get())
 }
 
 /// The grid layouts on this thread that ran a second pass for their row subgrids, for tests.
@@ -2358,6 +2375,11 @@ struct GridPassReport {
     /// For a grid with row subgrids among its items: per row, the size the
     /// subgrids' items need, when one is larger than its row.
     rerun_floors: Option<Vec<f32>>,
+    /// The second pass is for a cyclic percentage (not only for subgrids).
+    percent: bool,
+    /// The cyclic items a grid inside left its second pass in (`DEFERRED`):
+    /// the second pass lays their subtrees out again, whatever their width.
+    reflow: Vec<usize>,
 }
 
 /// One grid layout of `container` on `lent_*` tracks (SUBGRID), with
@@ -2370,6 +2392,8 @@ fn layout_grid_pass(
     lent_columns: Option<LentTracks>,
     lent_rows: Option<LentTracks>,
     row_floors: &[f32],
+    reflow_items: &[usize],
+    percent_pass: bool,
 ) -> GridPassReport {
     let _walk = crate::positioned::ContainingBlockWalk::inside(container);
     let style = &container.style;
@@ -2821,6 +2845,21 @@ fn layout_grid_pass(
         stretch_auto_tracks(&mut grid.rows, container_height, row_gap);
     }
 
+    // A second pass for a cyclic percentage lays the items out in the rows
+    // the first pass found. Neither the items' estimates nor their heights
+    // with the percentage filled size them again: a `height: 100%` child
+    // under a 50px header would grow its 350 row to 400 (Chrome 148 keeps
+    // 350 and the child overflows), and an estimate Phase 9.5 shrank would
+    // come back.
+    if percent_pass {
+        for (track, &size) in grid.rows.iter_mut().zip(row_floors) {
+            track.base_size = size;
+            track.growth_limit = size;
+            track.size = size;
+        }
+        position_tracks(&mut grid.rows, row_gap);
+    }
+
     // Apply content alignment (align-content for rows)
     // For auto-height containers, skip row alignment - there's no "free space" to distribute
     // when the container sizes to its content.
@@ -2933,6 +2972,17 @@ fn layout_grid_pass(
     // The rows a row subgrid spans.
     let mut subgrid_rows: Vec<bool> = vec![false; grid.rows.len()];
     let container_align_items = container.style.align_items;
+    // An item laid out with a cyclic percentage (below): the grid is laid
+    // out once more with its final rows.
+    let mut percent_rerun = false;
+    let mut cyclic_items: Vec<usize> = Vec::new();
+    let mut deferred_items: Vec<usize> = Vec::new();
+    let _deferred_scope = DeferredScope::enter();
+    let in_fixed_rows_of = |item_idx: usize| {
+        row_spans.get(item_idx).is_some_and(|&(r0, r1)| {
+            r0 < grid.rows.len() && (r0..r1.clamp(r0 + 1, grid.rows.len())).all(|r| track_is_fixed(&grid.rows[r]))
+        })
+    };
     let mut phase9_idx: usize = 0;
     for child in container.children.iter_mut() {
         if !is_grid_item(child) {
@@ -3154,6 +3204,30 @@ fn layout_grid_pass(
                 let percent_base = (!matches!(child.style.height, Length::Auto)
                     || stretches_to_its_row(child, &container_align_items))
                 .then_some(grid_item_height);
+                // While intrinsic rows are sized, a stretched item's area is
+                // only the estimate, and a child's percentage height is
+                // cyclic (css-grid-1 §6.6, css-sizing-3 §5.2.1): the child
+                // counts its content, and the percentage fills the final row
+                // in a second pass (GitHub's header panels: a `height: 100%`
+                // flex column was pinned to the estimate, so the row never
+                // grew; Chrome 148 sizes it from the content).
+                // A grid with a definite height has its rows before this
+                // phase (Phase 9.5 does not change them): no cycle.
+                let cyclic = row_floors.is_empty()
+                    && !has_definite_height
+                    && PERCENT_SECOND_PASS.with(|on| on.get())
+                    && percent_base.is_some()
+                    && matches!(child.style.height, Length::Auto)
+                    && !in_fixed_rows_of(item_idx)
+                    && has_percent_sized_child(child);
+                percent_rerun |= cyclic;
+                if cyclic {
+                    cyclic_items.push(item_idx);
+                }
+                // Its children are being measured: a grid inside them leaves
+                // its own second pass to the layout at the final size.
+                let _measuring = cyclic.then(Measuring::enter);
+                let percent_base = if cyclic { None } else { percent_base };
                 // The grid item's own ratio inputs, read before the loop
                 // below takes a mutable borrow of its children (see the
                 // out-of-flow arm in Phase 9).
@@ -3199,6 +3273,11 @@ fn layout_grid_pass(
                     grid_item_height, grid_item_y
                 );
 
+                // A grid inside a measured item leaves its second pass to
+                // the layout at the final size (`DEFERRED`); note which
+                // items it was in, for the second pass to lay out again.
+                let deferred_before = cyclic.then(|| DEFERRED.with(|d| d.replace(false)));
+                let reflow_subtree = reflow_items.contains(&item_idx);
                 for grandchild in &mut child.children {
                     // DEBUG: Mark that we've been here by setting a specific height
                     trace!("Phase 9: Processing grandchild with position={:?}", grandchild.position);
@@ -3446,8 +3525,13 @@ fn layout_grid_pass(
                     // rather than a wrong answer. Nothing here is guarded by a
                     // test, because every test written for it stayed green
                     // without it.
-                    let width_changed =
-                        (grandchild.dimensions.content.width - stale_width).abs() > 0.01;
+                    // In a second pass for a cyclic percentage the subtree a
+                    // grid deferred its own second pass in is laid out again
+                    // at the same width: without it the grid kept its
+                    // measured layout (a percentage child in it its content
+                    // height, not its row's).
+                    let width_changed = reflow_subtree
+                        || (grandchild.dimensions.content.width - stale_width).abs() > 0.01;
                     if width_changed
                         && !grandchild.children.is_empty()
                         && !grandchild.style.display.is_flex()
@@ -3470,7 +3554,16 @@ fn layout_grid_pass(
                         // one, against the item's definite height; `auto`
                         // when the item has none (the arm below).
                         l if percent_resolved => {
-                            grandchild.length_to_px(l, grid_item_height).max(0.0)
+                            let h = grandchild.length_to_px(l, grid_item_height).max(0.0);
+                            // `box-sizing: border-box`: the percentage is the
+                            // border box (a padded `height: 100%` child of a
+                            // 40px row is 40 tall in Chrome 148, not 60).
+                            if grandchild.style.box_sizing == BoxSizing::BorderBox {
+                                let d = &grandchild.dimensions;
+                                (h - (d.padding.top + d.padding.bottom + d.border.top + d.border_with_gutter().bottom)).max(0.0)
+                            } else {
+                                h
+                            }
                         }
                         rustkit_css::Length::Px(h) => *h,
                         // For auto height, the height its children gave it.
@@ -3563,7 +3656,20 @@ fn layout_grid_pass(
                             grandchild.percent_height_is_auto = false;
                             crate::flex::layout_flex_container(grandchild, &grandchild_containing);
                         } else if grandchild.style.display.is_grid() {
-                            layout_grid_container(grandchild, grandchild.dimensions.content.width, grandchild.dimensions.content.height);
+                            if cyclic && crate::flex::has_percentage(&grandchild.style.height) {
+                                // Measured: its percentage is `auto`, so it
+                                // is sized by its content at this width, not
+                                // held at the block pre-pass's height (laid
+                                // out at the container's width).
+                                layout_grid_container_at_percent_height(
+                                    grandchild,
+                                    grandchild.dimensions.content.width,
+                                    grandchild.dimensions.content.height,
+                                    None,
+                                );
+                            } else {
+                                layout_grid_container(grandchild, grandchild.dimensions.content.width, grandchild.dimensions.content.height);
+                            }
                         }
                         // Block containers re-flowed above, before the height
                         // resolution that depends on their reflowed extent.
@@ -3599,6 +3705,13 @@ fn layout_grid_pass(
                         + grandchild.dimensions.padding.bottom + grandchild.dimensions.border_with_gutter().bottom;
                     seam_margins.reset();
                     seam_margins.add_margin(grandchild.dimensions.margin.bottom);
+                }
+                if let Some(before) = deferred_before {
+                    let deferred = DEFERRED.with(|d| d.get());
+                    if deferred {
+                        deferred_items.push(item_idx);
+                    }
+                    DEFERRED.with(|d| d.set(before || deferred));
                 }
                 // Record the item's real flowed content height for Phase 9.5.
                 // current_y now stops at the last border-box bottom; the last
@@ -3663,7 +3776,7 @@ fn layout_grid_pass(
     // real height is unknown, keep the grow-only behaviour.
     // What Phase 9.5 adds to each row, for the L0 differential.
     let mut phase_9_5_row_delta: Option<Vec<f32>> = None;
-    if !has_definite_height && !grid.rows.is_empty() {
+    if !has_definite_height && !percent_pass && !grid.rows.is_empty() {
         // Per row: the tallest single-row item's margin box (`None` = no
         // single-row item with a known height), and whether the row may
         // shrink to it.
@@ -4439,7 +4552,7 @@ fn layout_grid_pass(
                     .max(subgrid_row_needs.get(i).copied().unwrap_or(0.0))
             })
             .collect();
-        return GridPassReport { row_needs, rerun_floors: None };
+        return GridPassReport { row_needs, rerun_floors: None, percent: false, reflow: Vec::new() };
     }
     // Another pass changes something only where a row is short of what
     // the subgrids' items need, or where their estimate was over and set
@@ -4452,10 +4565,190 @@ fn layout_grid_pass(
             && !track_is_fixed(track)
             && (need > track.size + 0.5 || (estimate > need + 0.5 && estimate >= track.size - 0.5))
     });
+    // A cyclic percentage was laid out at `auto`: the rows are final now, and
+    // a second pass at these sizes lets it fill its row. Not needed where
+    // every such child already has the height it resolves to (it set its row),
+    // unless a grid inside left its own pass to this one. Inside a measurement
+    // the pass is left to the layout at the final size (`Measuring`), so
+    // nested grids are laid out twice per level, not twice per level per level.
+    let deferred_inside = DEFERRED.with(|d| d.get());
+    let mut needed = percent_rerun && row_floors.is_empty() && (deferred_inside || {
+        let mut idx = 0usize;
+        container.children.iter().filter(|c| is_grid_item(c)).any(|item| {
+            idx += 1;
+            cyclic_items.contains(&(idx - 1)) && percent_children_would_move(item)
+        })
+    });
+    if needed && MEASURING.with(|m| m.get()) > 0 {
+        needed = false;
+        DEFERRED.with(|d| d.set(true));
+    }
+    // Each level of such grids nested in one another measures what is inside
+    // it once more, so the work grows with the square of the depth. Below
+    // `PERCENT_PASS_DEPTH_CAP` of them the percentages keep their measured
+    // (`auto`) heights instead.
+    if needed && PERCENT_PASS_DEPTH.with(|d| d.get()) >= PERCENT_PASS_DEPTH_CAP {
+        needed = false;
+        PERCENT_CAPPED.with(|n| n.set(n.get() + 1));
+        PERCENT_CAPPED_SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    let rerun_floors = if needed {
+        PERCENT_RERUNS.with(|n| n.set(n.get() + 1));
+        Some((0..grid.rows.len()).map(|i| grid.rows[i].size.max(subgrid_row_needs.get(i).copied().unwrap_or(0.0))).collect())
+    } else {
+        (off && row_floors.is_empty()).then_some(subgrid_row_needs)
+    };
     GridPassReport {
         row_needs: Vec::new(),
-        rerun_floors: (off && row_floors.is_empty()).then_some(subgrid_row_needs),
+        rerun_floors,
+        percent: needed,
+        reflow: if needed { deferred_items } else { Vec::new() },
     }
+}
+
+thread_local! {
+    /// Grid items whose children are being measured with a cyclic percentage.
+    static MEASURING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// A grid inside a measurement left its second pass to the final layout.
+    static DEFERRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+thread_local! {
+    /// Off only in tests that measure what the cyclic percentage costs (develop's layout).
+    static PERCENT_SECOND_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Turn the cyclic percentage (and its second pass) off or on on this thread, for tests
+/// that compare the work with and without it.
+#[doc(hidden)]
+pub fn set_percent_second_pass_for_test(on: bool) {
+    PERCENT_SECOND_PASS.with(|c| c.set(on));
+}
+
+/// See `PERCENT_PASS_DEPTH`: the second passes nested in one another that still run.
+const PERCENT_PASS_DEPTH_CAP: u32 = 4;
+
+thread_local! {
+    /// Second passes for a cyclic percentage that this layout is inside.
+    static PERCENT_PASS_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Second passes left out under `PERCENT_PASS_DEPTH_CAP` (tests).
+    static PERCENT_CAPPED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// In this process, on any thread: the deepest nesting of second passes for a
+/// cyclic percentage that ran, and the second passes the cap left out.
+static PERCENT_PASS_DEPTH_SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static PERCENT_CAPPED_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The deepest nesting of grid second passes for a cyclic percentage that ran in
+/// this process, and how many the nesting cap (`PERCENT_PASS_DEPTH_CAP`, 4) left
+/// out, for the capture tool's debug line: a page that reaches the cap is drawn
+/// with some percentages at their measured heights.
+pub fn percent_pass_depth_seen() -> (u32, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (PERCENT_PASS_DEPTH_SEEN.load(Relaxed), PERCENT_CAPPED_SEEN.load(Relaxed))
+}
+
+/// The second passes left out under the nesting cap on this thread, for tests.
+#[doc(hidden)]
+pub fn percent_passes_capped_for_test() -> u64 {
+    PERCENT_CAPPED.with(|n| n.get())
+}
+
+/// While alive, a grid's second pass for a cyclic percentage is running.
+struct PercentPassDepth;
+
+impl PercentPassDepth {
+    fn enter() -> Self {
+        let depth = PERCENT_PASS_DEPTH.with(|d| {
+            d.set(d.get() + 1);
+            d.get()
+        });
+        PERCENT_PASS_DEPTH_SEEN.fetch_max(depth, std::sync::atomic::Ordering::Relaxed);
+        PercentPassDepth
+    }
+}
+
+impl Drop for PercentPassDepth {
+    fn drop(&mut self) {
+        PERCENT_PASS_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    }
+}
+
+/// Whether a grid item's children are being measured on this thread: a grid
+/// in them leaves its second pass to the layout at the final size, so the
+/// layout memo keeps such results apart from final ones.
+pub(crate) fn measuring() -> bool {
+    MEASURING.with(|m| m.get() > 0)
+}
+
+/// One grid pass's view of `DEFERRED`: it starts clear, and on drop (every
+/// return) what the pass saw is added back to its caller's.
+struct DeferredScope(bool);
+
+impl DeferredScope {
+    fn enter() -> Self {
+        DeferredScope(DEFERRED.with(|d| d.replace(false)))
+    }
+}
+
+impl Drop for DeferredScope {
+    fn drop(&mut self) {
+        let before = self.0;
+        DEFERRED.with(|d| d.set(d.get() || before));
+    }
+}
+
+/// While alive, a grid item's children are being measured (see `MEASURING`).
+struct Measuring;
+
+impl Measuring {
+    fn enter() -> Self {
+        MEASURING.with(|m| m.set(m.get() + 1));
+        Measuring
+    }
+}
+
+impl Drop for Measuring {
+    fn drop(&mut self) {
+        MEASURING.with(|m| m.set(m.get().saturating_sub(1)));
+    }
+}
+
+/// Whether a child of `item` with a percentage height, laid out at `auto`,
+/// would get another height at the item's final content height. Only a plain
+/// percentage `height` on a child with no vertical margin, padding or border
+/// is compared; anything else is taken to move. A child that has percentage
+/// children of its own moves them when it becomes definite, so it counts as
+/// moving too (a `height: 50%` grandchild was its content, 200, not 100).
+fn percent_children_would_move(item: &LayoutBox) -> bool {
+    let base = item.dimensions.content.height;
+    item.children.iter().filter(|c| c.is_in_flow_child()).any(|c| {
+        let s = &c.style;
+        if !([&s.height, &s.min_height, &s.max_height].into_iter().any(crate::flex::has_percentage)) {
+            return false;
+        }
+        if has_percent_sized_child(c) {
+            return true;
+        }
+        let d = &c.dimensions;
+        let edges = d.margin.top + d.margin.bottom + d.padding.top + d.padding.bottom + d.border.top + d.border.bottom;
+        match (&s.height, crate::flex::has_percentage(&s.min_height) || crate::flex::has_percentage(&s.max_height)) {
+            (Length::Percent(p), false) if edges.abs() < 0.01 => (base * p / 100.0 - d.content.height).abs() > 0.5,
+            _ => true,
+        }
+    })
+}
+
+/// Whether an in-flow child of `item` has a percentage `height`,
+/// `min-height` or `max-height`.
+fn has_percent_sized_child(item: &LayoutBox) -> bool {
+    item.children.iter().any(|c| {
+        c.is_in_flow_child()
+            && [&c.style.height, &c.style.min_height, &c.style.max_height]
+                .into_iter()
+                .any(crate::flex::has_percentage)
+    })
 }
 
 /// The min- or max-content width (content box) of a grid container whose

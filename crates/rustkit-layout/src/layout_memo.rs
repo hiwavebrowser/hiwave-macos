@@ -152,6 +152,9 @@ pub(crate) struct MemoKey {
     /// FLEX-REMEASURE: the box shares its parent's float context, which is empty (a box whose shared
     /// context holds floats is not memoised): a restore writes the empty context back.
     shares_floats: bool,
+    /// The box is laid out inside a grid item's measurement, where a grid leaves its second pass to
+    /// the layout at the final size (`grid::measuring`): such a result is not the final one.
+    measuring: bool,
 }
 
 /// The fields layout writes on a descendant, positions relative to the memoised box's content
@@ -324,6 +327,7 @@ fn key_for(b: &LayoutBox, definite_height: Option<f32>, margin: &MarginCollapseC
         margin: margin.clone(),
         inputs: input_fingerprint(b),
         shares_floats: b.context_floats.is_some(),
+        measuring: crate::grid::measuring(),
     }
 }
 
@@ -976,6 +980,7 @@ fn flex_key(
         margin: MarginCollapseContext::new(),
         inputs: input_fingerprint(b),
         shares_floats: false,
+        measuring: crate::grid::measuring(),
     }
 }
 
