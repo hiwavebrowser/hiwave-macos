@@ -37,9 +37,23 @@ impl Endpoint {
         self.fields.iter().position(|f| matches!(f.0, "integer" | "infinity")).unwrap_or(self.fields.len())
     }
 
-    fn has(&self, kind: &str) -> bool {
-        self.fields.iter().any(|field| field.0 == kind)
+    /// The exponent stays with its own endpoint. Compact notation can be shared.
+    fn after_digits(&self) -> usize {
+        self.fields.iter().rposition(|field| matches!(field.0, "integer" | "infinity" | "fraction" | "exponentInteger"))
+            .map_or(0, |i| i + 1)
     }
+
+    fn before_label(&self, label: bool) -> usize {
+        let mut end = self.fields.len();
+        if label {
+            end -= 1;
+            if end > 0 && self.value(end - 1) == " " {
+                end -= 1;
+            }
+        }
+        end
+    }
+
 }
 
 pub(super) fn format<'s, S: Store, const PARTS: bool>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -63,7 +77,8 @@ pub(super) fn format<'s, S: Store, const PARTS: bool>(cx: &'s Scope<'_, S>, args
     if matches!(b.size, Size::NotANumber) {
         return Err(tell(cx, ErrorKind::Range, &[Part::Text("Invalid end : "), Part::Value(end)]));
     }
-    let same_sign = a.negative == b.negative;
+    let zero = |n: &Number| matches!(&n.size, Size::Finite(d) if d.is_zero());
+    let same_sign = a.negative == b.negative || (zero(&a) && zero(&b));
     let a = Endpoint::new(settings, a)?;
     let b = Endpoint::new(settings, b)?;
     let list = if PARTS { cx.array()? } else { cx.undefined() };
@@ -97,56 +112,31 @@ fn write(
         }
         return Ok(());
     }
-    let (mut left, mut right) = (a.fields.len(), b.fields.len());
-    let (mut from, mut to) = (0, 0);
-    let mut label = None;
-    let mut spaced = a.first_digit() != 0 || a.has("compact") || a.has("exponentSeparator");
-    let percent = matches!(settings.style, Style::Percent | Style::Unit { .. } if a.text.ends_with('%'));
-    if settings.notation == COMPACT_LONG {
-        return Err(Halt::Unsupported("long compact number ranges"));
-    }
-    if percent {
-        if a.first_digit() != 0 && a.value(0) == b.value(0) && !a.has("compact") && !a.has("exponentSeparator") {
-            from = 1;
-            to = 1;
-            left -= 1;
-            right -= 1;
-            spaced = false;
-        } else {
-            spaced = true;
+    // English plural ranges take the plural label even when the last endpoint is one.
+    use std::borrow::Cow;
+    let label = match settings.style {
+        Style::Currency { code, display: CURRENCY_NAME, .. } => {
+            Some(("currency", Cow::Owned(format!(" {}", currency_names::name(&code, false)))))
         }
-    } else {
-        match settings.style {
-            Style::Currency { code, display: CURRENCY_NAME, .. } => {
-                label = Some(("currency", std::borrow::Cow::Owned(format!(" {}", currency_names::name(&code, false)))));
-            }
-            Style::Unit { unit, display } => label = Some(("unit", unit_text(unit, display, false))),
-            Style::Currency { code, display, .. } => {
-                let prefix = symbol(&code, display);
-                let same = a.value(0) == b.value(0) && a.first_digit() > 0 && b.first_digit() > 0;
-                if same && (prefix.chars().count() > 1 || a.value(0) != prefix) {
-                    from = a.first_digit();
-                    to = b.first_digit();
-                    if a.text.ends_with(')') && b.text.ends_with(')') {
-                        left -= 1;
-                        right -= 1;
-                    }
-                    spaced = a.has("compact") || a.has("exponentSeparator");
-                }
-            }
-            _ => {}
+        Style::Unit { unit, display } if !a.text.ends_with('%') || settings.is_compact() => {
+            Some(("unit", unit_text(unit, display, false)))
         }
-    }
-    if label.is_some() {
-        left -= 1;
-        right -= 1;
-        if left > 0 && a.value(left - 1) == " " {
-            left -= 1;
-        }
-        if right > 0 && b.value(right - 1) == " " {
-            right -= 1;
-        }
-    }
+        Style::Percent if settings.is_compact() => Some(("unit", Cow::Borrowed("%"))),
+        _ => None,
+    };
+    let (a_end, b_end) = (a.before_label(label.is_some()), b.before_label(label.is_some()));
+    let (first, second) = (a.first_digit(), b.first_digit());
+    let (after, last) = (a.after_digits(), b.after_digits());
+    let prefix = a.text[..a.offset(first)].trim_end_matches('\u{a0}');
+    let suffix = &a.text[a.offset(after)..a.offset(a_end)];
+    // A common multi-character affix wraps the range. Single signs and single
+    // currency symbols repeat. Currency spacing is inserted separately from the prefix.
+    let collapse = prefix.chars().count() + suffix.chars().count() > 1
+        && prefix == b.text[..b.offset(second)].trim_end_matches('\u{a0}')
+        && suffix == &b.text[b.offset(last)..b.offset(b_end)];
+    let (from, to, left, right) = if collapse { (first, second, after, last) } else { (0, 0, a_end, b_end) };
+    let spaced = (!collapse && (first > 0 || after < a_end))
+        || a.fields.iter().any(|field| field.0 == "exponentSeparator");
     // Chrome counts a non-breaking space after a shared currency code in the start span.
     // Both spans then end one unit early. A field crossing the end is marked shared.
     let shift = from > 0 && a.value(from - 1) == "\u{a0}";
@@ -158,15 +148,14 @@ fn write(
     for i in to..right {
         put(b.fields[i].0, b.value(i), if shift && i + 1 == right { SHARED } else { END })?;
     }
+    for i in right..b_end {
+        put(b.fields[i].0, b.value(i), SHARED)?;
+    }
     if let Some((kind, label)) = label {
         if label.starts_with(' ') {
             put("literal", " ", SHARED)?;
         }
         put(kind, label.trim_start(), SHARED)?;
-    } else {
-        for i in right..b.fields.len() {
-            put(b.fields[i].0, b.value(i), SHARED)?;
-        }
     }
     Ok(())
 }
