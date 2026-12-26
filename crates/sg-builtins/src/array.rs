@@ -125,7 +125,7 @@ fn set_key<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, value: Local) -
     if cx.set_as(object, key, value, object)? {
         return Ok(());
     }
-    let length = is_length(cx, object, key) && is_writable(cx, object, key)?;
+    let length = is_length(cx, object, key)? && is_writable(cx, object, key)?;
     Err(refused_assignment(cx, object, key, length))
 }
 
@@ -149,7 +149,7 @@ fn create_at<S: Store>(cx: &Scope<'_, S>, object: Local, index: u64, value: Loca
         Ok(())
     } else if scope.has_own(object, key)? {
         Err(about_key(&scope, "Cannot redefine property: ", key, ""))
-    } else if !scope.is_extensible(object) {
+    } else if !scope.is_extensible(object)? {
         Err(about_key(&scope, "Cannot define property ", key, ", object is not extensible"))
     } else {
         // An element past the end of an array whose length is fixed.
@@ -186,7 +186,7 @@ fn array_of_length<'s, S: Store>(cx: &'s Scope<'_, S>, length: u64) -> Out<'s> {
 
 /// `ArraySpeciesCreate`.
 fn species_create<'s, S: Store>(cx: &'s Scope<'_, S>, original: Local, length: u64) -> Result<Answer<'s>, Halt> {
-    if !cx.is_array(original) {
+    if !cx.is_array(original)? {
         return Answer::plain(cx, length);
     }
     let mut c = cx.get(original, names::CONSTRUCTOR)?;
@@ -251,7 +251,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 fn is_array<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    Ok(cx.boolean(cx.is_array(args.get(0))))
+    Ok(cx.boolean(cx.is_array(args.get(0))?))
 }
 
 fn from<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -337,7 +337,7 @@ fn concat<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         let spreads = cx.is_object(item) && {
             let says = cx.get(item, Key::IS_CONCAT_SPREADABLE)?;
             if cx.is_undefined(says) {
-                cx.is_array(item)
+                cx.is_array(item)?
             } else {
                 cx.to_boolean(says)
             }
@@ -568,7 +568,7 @@ fn flatten<S: Store>(
         if let (Some((f, this)), 1) = (map, levels.len()) {
             value = scope.call(f, this, &[value, scope.number(k as f64), source])?;
         }
-        if levels.len() as f64 <= depth && scope.is_array(value) {
+        if levels.len() as f64 <= depth && scope.is_array(value)? {
             if levels.len() == MAX_NESTING {
                 return Err(scope.range_error("Maximum call stack size exceeded"));
             }

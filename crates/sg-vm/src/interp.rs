@@ -230,7 +230,7 @@ impl<S: Store> Vm<S> {
         let thrower = cx.function_with("", 0, throw_type_error::<S>, false, cx.at(FUNCTION_PROTO))?;
         cx.define(thrower, names::LENGTH, cx.int(0), Attrs::NONE)?;
         cx.define(thrower, names::NAME, cx.key_value(names::EMPTY)?, Attrs::NONE)?;
-        cx.prevent_extensions(thrower);
+        cx.prevent_extensions(thrower)?;
         registers[THROW_TYPE_ERROR].set(cx.peek(thrower));
         let getter = cx.function_with("", 0, stack_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
         registers[STACK_GETTER].set(cx.peek(getter));

@@ -388,45 +388,47 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(self.store().proto(self.peek(object)))
     }
 
+    // The next four cannot fail yet: they will run a program's code when the object is a proxy.
+
     /// `[[SetPrototypeOf]]` of an ordinary object: `false` when the object is not extensible or `proto` has
     /// `object` among its own prototypes. `proto` is an object or `null`.
-    pub fn set_proto(&self, object: Local, proto: Local) -> bool {
+    pub fn set_proto(&self, object: Local, proto: Local) -> R<bool> {
         let store = self.store();
         let (object, proto) = (self.peek(object), self.peek(proto));
         if store.proto(object).bits() == proto.bits() {
-            return true;
+            return Ok(true);
         }
         if !store.extensible(object) {
-            return false;
+            return Ok(false);
         }
         let mut p = proto;
         while p.is_object() {
             if p.bits() == object.bits() {
-                return false;
+                return Ok(false);
             }
             p = store.proto(p);
         }
         store.set_proto(object, proto);
-        true
+        Ok(true)
     }
 
-    pub fn is_extensible(&self, object: Local) -> bool {
-        self.store().extensible(self.peek(object))
+    pub fn is_extensible(&self, object: Local) -> R<bool> {
+        Ok(self.store().extensible(self.peek(object)))
     }
 
     /// `[[PreventExtensions]]`. `false`, and nothing changes, for a typed array whose length can change with its buffer.
-    pub fn prevent_extensions(&self, object: Local) -> bool {
+    pub fn prevent_extensions(&self, object: Local) -> R<bool> {
         let (store, o) = (self.store(), self.peek(object));
         if store.class(o).element_size().is_some() && store.bytes_info(store.slot(o, slots::BYTES)).maximum.is_some() {
-            return false;
+            return Ok(false);
         }
         store.prevent_extensions(o);
-        true
+        Ok(true)
     }
 
     /// `IsArray`.
-    pub fn is_array(&self, value: Local) -> bool {
-        self.is_object(value) && self.class(value) == Class::Array
+    pub fn is_array(&self, value: Local) -> R<bool> {
+        Ok(self.is_object(value) && self.class(value) == Class::Array)
     }
 
     /// An array's `length`. Panics if it is not an array.

@@ -111,7 +111,7 @@ fn kind<const KIND: usize, S: Store>(outer: &Scope<'_, S>, typed: Local, typed_p
     let proto = cx.object_with(typed_proto, Class::Ordinary, 0)?;
     cx.keep(kept::TYPED + KIND, proto);
     let made = constructor(&cx, name, 3, construct::<KIND, S>, proto, &[])?;
-    cx.set_proto(made, typed);
+    cx.set_proto(made, typed)?;
     link(&cx, proto, made)?;
     let size = cx.key("BYTES_PER_ELEMENT")?;
     for object in [made, proto] {
@@ -228,7 +228,7 @@ fn iterates_unseen<S: Store>(cx: &Scope<'_, S>, source: Local, iterator: Local) 
     if !is_array {
         return Ok(true);
     }
-    if !cx.is_extensible(source) {
+    if !cx.is_extensible(source)? {
         return Ok(false);
     }
     for i in 0..length_of(cx, source)? {

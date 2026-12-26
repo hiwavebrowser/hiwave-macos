@@ -70,7 +70,7 @@ fn bind<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let target = callable(cx, &args, "bind")?;
     let bound = cx.standing_for(target, bound::<S>, cx.is_constructor(target), 3)?;
     let proto = cx.proto(target)?;
-    cx.set_proto(bound, proto);
+    cx.set_proto(bound, proto)?;
     cx.set_slot(bound, THIS, args.get(0));
     let first: Vec<Local> = (1..args.len()).map(|i| args.get(i)).collect();
     let kept_arguments = cx.array_of(&first)?;
