@@ -121,7 +121,7 @@ fn a_bigint_reads_back_as_it_was_made() {
     for value in values {
         let register = &store.registers()[0];
         register.set(store.new_bigint(value.0, value.1).expect("room"));
-        assert_eq!(register.get().kind(), Kind::BigInt);
+        assert_eq!(Word::kind(register.get()), Kind::BigInt);
         for _ in 0..5 {
             store.new_string(&[0x61; 9]).expect("room");
             assert!(read(register.get(), value), "{value:?}");
@@ -167,4 +167,20 @@ fn what_there_is_no_memory_for_is_refused_and_changes_nothing() {
         assert_eq!(store.read_bytes(cell.get(), 0), Some([1, 2, 3, 4]));
         assert_eq!(store.bytes_info(cell.get()), BytesInfo { length: 4, maximum: Some(1 << 34), detached: false });
     }
+}
+
+/// A string is read where it is: two readings at once see one and the same memory.
+#[test]
+fn a_string_is_read_in_place() {
+    let store = HeapStore::new(1 << 14, 0);
+    let units: Vec<u16> = (0..1000).collect();
+    let string = store.new_string(&units).expect("an empty heap has room");
+    store.with_string(string, |first| {
+        store.with_string(string, |second| {
+            assert_eq!((first, second), (&units[..], &units[..]));
+            assert_eq!(first.as_ptr(), second.as_ptr());
+        });
+    });
+    let empty = store.new_string(&[]).expect("there is room");
+    assert_eq!(store.with_string(empty, <[u16]>::len), 0);
 }

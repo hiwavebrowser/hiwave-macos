@@ -1,11 +1,12 @@
 //! Array declaration Expression.
 
+use super::refused_in_strict;
 use crate::expression::Expression;
 use crate::expression::operator::assign::{AssignOp, AssignTarget};
 use crate::pattern::{ArrayPattern, ArrayPatternElement, Pattern};
 use crate::visitor::{VisitWith, Visitor, VisitorMut};
 use crate::{Span, Spanned};
-use boa_interner::{Interner, Sym, ToInternedString};
+use boa_interner::{Interner, ToInternedString};
 use core::ops::ControlFlow;
 
 /// An array is an ordered collection of data (either primitive or object depending upon the
@@ -68,7 +69,7 @@ impl ArrayLiteral {
             };
             match expr {
                 Expression::Identifier(ident) => {
-                    if strict && *ident == Sym::ARGUMENTS {
+                    if refused_in_strict(ident, strict) {
                         return None;
                     }
 
@@ -80,6 +81,9 @@ impl ArrayLiteral {
                 Expression::Spread(spread) => {
                     match spread.target() {
                         Expression::Identifier(ident) => {
+                            if refused_in_strict(ident, strict) {
+                                return None;
+                            }
                             bindings.push(ArrayPatternElement::SingleNameRest { ident: *ident });
                         }
                         Expression::PropertyAccess(access) => {

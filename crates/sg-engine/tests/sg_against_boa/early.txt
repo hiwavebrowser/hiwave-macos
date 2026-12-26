@@ -1,0 +1,1170 @@
+# delete with a private name
+class A { #x; m(o) { delete o.#x; } }
+class A { #x; m(o) { delete (o.#x); } }
+class A { #x; m(o) { delete ((o.#x)); } }
+class A { #x; m(o) { delete o?.#x; } }
+class A { #x; m(o) { delete o?.a.#x; } }
+class A { #x; m(o) { delete o.a?.#x; } }
+class A { #x; m(o) { delete (o?.#x); } }
+class A { #x; m(o) { delete ((o?.a.#x)); } }
+class A { #x; m(o) { delete o?.a?.#x; } }
+class A { #x; m(o) { delete o?.[0].#x; } }
+class A { #x; m(o) { delete o?.().#x; } }
+class A { #x; m(o) { delete o.#x.#x; } }
+class A { #x; m(o) { delete o?.#x.#x; } }
+class A { #x; m(o) { return () => delete o?.#x; } }
+class A { #x; m(o) { delete this?.#x; } }
+class A { #x; m(o) { delete o?.#x.a; } }
+class A { #x; m(o) { delete o.#x?.a; } }
+class A { #x; m(o) { delete o?.#x(); } }
+class A { #x; m(o) { delete o?.#x[0]; } }
+class A { #x; m(o) { delete o.#x.a; } }
+class A { #x; m(o) { delete o.#x(); } }
+class A { #x; m(o) { delete (o.#x).a; } }
+class A { #x; m(o) { delete (o?.#x).a; } }
+class A { #x; m(o) { delete o[o?.#x]; } }
+class A { #x; m(o) { delete (0, o.#x); } }
+class A { #x; m(o) { delete (0, o?.#x); } }
+class A { #x; m(o) { delete (o?.#x || 1); } }
+class A { #x; m(o) { delete void o?.#x; } }
+class A { #x; m(o) { delete new o.#x; } }
+class A { #x; m(o) { delete o?.a`t`; } }
+var o; delete o?.a;
+var o; delete (o?.a.b);
+
+# delete of a name in strict code
+'use strict'; var a; delete a;
+'use strict'; var a; delete (a);
+'use strict'; var a; delete ((a));
+'use strict'; var a; delete a.b;
+'use strict'; var a; delete a?.b;
+'use strict'; delete (0, f);
+'use strict'; delete this;
+var a; delete a;
+class A { m(a) { delete a; } }
+
+# a for head that starts with let
+var y; for (let.x of y);
+var y; for (let.x.y of y);
+var y; for (let().x of y);
+var y; for (let[0].x of y);
+var y; for (let of y);
+var y; for (let of of y);
+var y; for (let in y);
+var y; for (let.x in y);
+var y; for (let().x in y);
+var y; for ((let.x) of y);
+var y; for ((let).x of y);
+var y; for ((let) of y);
+var y; for (let.x; false;);
+var y; for (let; false;);
+var y; for (let = 1; false;);
+var y; for (let(); false;);
+var y; for (l\u0065t.x of y);
+var y; for (l\u0065t of y);
+var y; for (let⏎x of y);
+var y; for (let⏎.x of y);
+var y; for (let.x = 1 of y);
+var y; for ([let.x] of y);
+var y; for ({ a: let.x } of y);
+var y; for (let let of y);
+var y; for (let [let] of y);
+var y; for (let let in y);
+async function z() { for await (let.x of y); }
+async function z() { for await (let().x of y); }
+async function z() { for await (let.x.y of y); }
+async function z() { for await (let of y); }
+async function z() { for await ((let.x) of y); }
+async function z() { for await ((let).x of y); }
+async function z() { for await ((let) of y); }
+async function z() { for await ([let.x] of y); }
+async function z() { for await (let x of y); }
+async function z() { for await (let x in y); }
+async function z() { for await (let.x in y); }
+async function z() { for await (let x = 1 of y); }
+async function z() { for await (let x; ;); }
+async function z() { for await (async of y); }
+async function z() { for await (async.x of y); }
+async function z() { for await (x.y of y); }
+'use strict'; var y; for (let.x in y);
+var async; for (async of []);
+var async; for (async.x of []);
+var async; for ((async) of []);
+var async; for (async of => 1; false;);
+var async; for (\u0061sync of []);
+var async; for (async in {});
+function z() { for await (var x of y); }
+
+# yield as a name
+function* g() { var yield; }
+function* g() { let yield; }
+function* g() { var { yield } = {}; }
+function* g() { var [yield] = []; }
+function* g() { function yield() {} }
+function* g() { function* yield() {} }
+function* g() { class yield {} }
+function* g() { (class yield {}); }
+function* g() { (function yield() {}); }
+function* g() { (function* yield() {}); }
+function* g() { try {} catch (yield) {} }
+function* g() { yield: 1; }
+function* g() { break yield; }
+function* g() { ({ yield }); }
+function* g() { ({ yield: 1 }); }
+function* g() { ({ yield() {} }).yield; }
+function* g() { void yield; }
+function* g() { void (yield); }
+function* g() { yield = 1; }
+function* g() { yi\u0065ld; }
+function* g() { var yi\u0065ld; }
+function* g() { (yield) => 1; }
+function* g() { yield => 1; }
+function* g() { (a = yield) => 1; }
+function* g() { (a = (yield)) => 1; }
+function* g() { ({ a = yield }) => 1; }
+function* g() { (a, b = [yield]) => 1; }
+function* g() { (a = yield); }
+function* g() { (function (yield) {}); }
+function* g() { (function (a = yield) {}); }
+function* g() { (function* (a = yield) {}); }
+function* g() { (function () { var yield; }); }
+function* g() { (() => { var yield; }); }
+function* g() { (() => yield); }
+function* g() { ({ m(yield) {} }); }
+function* g() { ({ m(a = yield) {} }); }
+function* g() { ({ [yield]() {} }); }
+function* g() { class A { [yield]() {} } }
+function* g() { class A { a = yield; } }
+function* g() { class A { static { yield; } } }
+function* g(yield) {}
+function* g(a = yield) {}
+function* g(a = yield 1) {}
+function* g(a = function () { yield; }) {}
+function* g() { yield⏎1; }
+function* g() { yield ? 1 : 2; }
+function* g() { yield * 1; }
+function* g() { yield /re/; }
+function* yield() {}
+(function* yield() {});
+({ *m(yield) {} });
+({ *m(a = yield) {} });
+({ *yield() {} });
+class A { *m() { var yield; } }
+class A { m() { var yield; } }
+'use strict'; var yield;
+'use strict'; yield: 1;
+'use strict'; (yield) => 1;
+'use strict'; function yield() {}
+'use strict'; ({ yield });
+'use strict'; ({ yield: 1 });
+var yield; yield: 1;
+var yield = (yield) => yield;
+
+# await as a name
+async function z() { var await; }
+async function z() { let await; }
+async function z() { var { await } = {}; }
+async function z() { function await() {} }
+async function z() { async function await() {} }
+async function z() { class await {} }
+async function z() { (function await() {}); }
+async function z() { (async function await() {}); }
+async function z() { try {} catch (await) {} }
+async function z() { await: 1; }
+async function z() { break await; }
+async function z() { ({ await }); }
+async function z() { ({ await: 1 }); }
+async function z() { await; }
+async function z() { void await; }
+async function z() { aw\u0061it 1; }
+async function z() { var aw\u0061it; }
+async function z() { (await) => 1; }
+async function z() { await => 1; }
+async function z() { (a = await 1) => 1; }
+async function z() { (a = (await 1)) => 1; }
+async function z() { ({ a = await 1 }) => 1; }
+async function z() { async (a = await 1) => 1; }
+async function z() { async (await) => 1; }
+async function z() { (a = await 1); }
+async function z() { (function (await) {}); }
+async function z() { (function () { var await; }); }
+async function z() { (function () { await 1; }); }
+async function z() { (() => { await 1; }); }
+async function z() { (() => { var await; }); }
+async function z() { ({ m(a = await 1) {} }); }
+async function z() { ({ [await 1]() {} }); }
+async function z() { class A { a = await 1; } }
+async function z() { class A { static { await 1; } } }
+async function z() { class A extends (await 1) {} }
+async function z(await) {}
+async function z(a = await 1) {}
+async function z(a = () => await 1) {}
+async function z(a = async () => await 1) {}
+async function await() {}
+(async function await() {});
+({ async m(await) {} });
+({ async m(a = await 1) {} });
+({ async await() {} });
+async (await) => 1;
+async await => 1;
+async (a = await 1) => 1;
+async (a = await) => 1;
+async ({ a = await 1 }) => 1;
+async ([a = await 1]) => 1;
+async (a = async (b = await 1) => 1) => 1;
+async (a = function () { await; }) => 1;
+async () => { var await; };
+async () => { (await) => 1; };
+async () => (function () { return await; });
+async () => class { a = await; };
+(async (a = await) => 1);
+(await) => 1;
+await => 1;
+var await; await: 1;
+var await = async (x) => await x;
+class A { static { await; } }
+class A { static { var await; } }
+class A { static { (await) => 1; } }
+class A { static { await: 1; } }
+class A { static { (function await() {}); } }
+class A { static { function await() {} } }
+class A { static { class await {} } }
+class A { static { (function () { await; }); } }
+class A { static { () => await; } }
+class A { static { async () => await 1; } }
+class A { static { arguments; } }
+class A { static { (() => arguments); } }
+class A { static { (function () { arguments; }); } }
+class A { static { return; } }
+class A { static { super(); } }
+class A { static { super.x; } }
+class A { a = arguments; }
+class A { a = () => arguments; }
+class A { a = function () { arguments; }; }
+class A { [arguments.length] = 1; }
+async function* z() { yield await; }
+async function* z() { var yield; }
+async function* z() { var await; }
+async function* z(a = await 1) {}
+async function* z(a = yield) {}
+async function* z() { for await (var x of yield) await x; }
+
+# a function where a statement is wanted
+if (1) function g() {}
+if (1) ; else function g() {}
+if (1) function* g() {}
+if (1) async function g() {}
+if (1) async function* g() {}
+if (1) ; else function* g() {}
+if (1) a: function g() {}
+if (1) ; else a: function g() {}
+if (1) class A {}
+if (1) let a;
+if (1) let⏎a;
+if (1) let⏎{}
+if (1) const a = 1;
+if (1) { function* g() {} }
+while (0) function g() {}
+while (0) function* g() {}
+while (0) async function g() {}
+while (0) a: function g() {}
+while (0) a: b: function g() {}
+while (0) { function g() {} }
+do function g() {} while (0);
+do a: function g() {} while (0);
+for (;0;) function g() {}
+for (;0;) a: function g() {}
+for (var a in {}) function g() {}
+for (var a in {}) a: function g() {}
+for (var a of []) function g() {}
+for (var a of []) a: function g() {}
+for (var a of []) let [b] = [];
+for (var a of []) let⏎a;
+while (0) let [b] = [];
+while (0) let⏎a;
+with ({}) function g() {}
+with ({}) function* g() {}
+with ({}) async function g() {}
+with ({}) a: function g() {}
+with ({}) class A {}
+with ({}) let a;
+with ({}) ;
+a: function g() {}
+a: b: function g() {}
+a: function* g() {}
+a: async function g() {}
+a: async function* g() {}
+a: class A {}
+a: let a;
+a: { function* g() {} }
+if (1) a: 1;
+'use strict'; if (1) function g() {}
+'use strict'; a: function g() {}
+'use strict'; if (1) { function g() {} }
+'use strict'; with ({}) ;
+'use strict'; (function () { with ({}) ; });
+'use strict'; () => { with ({}) ; };
+(function () { 'use strict'; with ({}) ; });
+class A { m() { with ({}) ; } }
+class A extends (function () { with ({}) ; }) {}
+class A { [(function () { with ({}) ; })]() {} }
+
+# super and new.target
+super();
+super.x;
+() => super.x;
+() => super();
+async () => super.x;
+async () => super();
+async (a = super.x) => 1;
+(function () { super.x; });
+({ m() { super.x; } });
+({ m() { super(); } });
+({ m() { (() => super.x); } });
+({ m() { (async () => super.x); } });
+({ m() { (function () { super.x; }); } });
+({ m(a = super.x) {} });
+({ async m() { super.x; } });
+({ *m() { super.x; } });
+({ get m() { return super.x; } });
+({ m: function () { super.x; } });
+({ m: () => super.x });
+({ [super.x]() {} });
+class A { constructor() { super(); } }
+class A { constructor() { super.x; } }
+class A { m() { super(); } }
+class A extends Object { m() { super(); } }
+class A extends Object { constructor() { super(); } }
+class A extends Object { constructor() { () => super(); } }
+class A extends Object { constructor() { async () => super(); } }
+class A extends Object { constructor() { (function () { super(); }); } }
+class A extends Object { constructor() { ({ m() { super(); } }); } }
+class A extends Object { constructor(a = super()) {} }
+class A extends Object { get x() { super(); } }
+class A extends Object { a = super(); }
+class A extends Object { a = super.x; }
+class A extends Object { a = () => super.x; }
+class A extends Object { static { super.x; } }
+class A extends super.x {}
+class A { m() { super?.x; } }
+class A { m() { delete super.x; } }
+class A { #x; m() { super.#x; } }
+class A { m() { new super; } }
+class A { m() { new super.x; } }
+class A { m() { super; } }
+new.target;
+() => new.target;
+async () => new.target;
+async (a = new.target) => 1;
+new.target = 1;
+new.target++;
+for (new.target of []);
+[new.target] = [];
+({ a: new.target } = {});
+new.t\u0061rget;
+n\u0065w.target;
+new.other;
+
+# arguments and eval as names
+'use strict'; arguments = 1;
+'use strict'; eval++;
+'use strict'; var arguments;
+'use strict'; (arguments) => 1;
+'use strict'; async (arguments) => 1;
+'use strict'; async arguments => 1;
+'use strict'; [arguments] = [];
+'use strict'; ({ eval } = {});
+'use strict'; ({ a: eval } = {});
+'use strict'; for (eval of []);
+'use strict'; for (arguments in {});
+'use strict'; try {} catch (eval) {}
+'use strict'; function eval() {}
+'use strict'; (function arguments() {});
+'use strict'; class eval {}
+'use strict'; arguments.x = 1;
+'use strict'; async () => arguments;
+'use strict'; async (a = arguments) => 1;
+async () => arguments;
+async () => { arguments = 1; };
+async () => { 'use strict'; arguments = 1; };
+async (a, a) => 1;
+(a, a) => 1;
+async (a) => { let a; };
+async (a = 1) => { 'use strict'; };
+async ({ a }) => { 'use strict'; };
+async function z(a = 1) { 'use strict'; }
+async function z(a, a) {}
+async function z(a, a) { 'use strict'; }
+function* g(a, a) {}
+function* g(a) { let a; }
+({ m(a, a) {} });
+({ async m(a, a) {} });
+
+# private names nobody declared
+var o; o.#x;
+var o; o?.#x;
+var o; o?.a.#x;
+var o; #x in o;
+class A { m(o) { o.#x; } }
+class A { m(o) { o?.#x; } }
+class A { m(o) { o?.a.#x; } }
+class A { m(o) { o?.#x.a; } }
+class A { m(o) { o?.#x(); } }
+class A { m(o) { o?.[o.#x]; } }
+class A { m(o) { o?.(o.#x); } }
+class A { m(o) { o?.a(o?.#x); } }
+class A { m(o) { return #x in o; } }
+class A { #x; m(o) { o?.#y; } }
+class A { #x; m(o) { o?.#x; } }
+class A { #x; m(o) { o?.a.#x.b; } }
+class A { #x; m(o) { return class { m() { o?.#x; } }; } }
+class A { #x; m(o) { return class { m() { o?.#y; } }; } }
+class A { #x; m(o) { return () => o?.#x; } }
+class A { #x; m(o) { return async () => o?.#y; } }
+class A { m() { return class { #x; }; } n(o) { o?.#x; } }
+class A { [o?.#x]; #x; }
+class A extends (o?.#x) { #x; }
+class A { #x; #x; }
+class A { get #x() {} set #x(v) {} }
+class A { get #x() {} get #x() {} }
+class A { static get #x() {} set #x(v) {} }
+class A { #constructor; }
+class A { # x; }
+class A { #x; m(o) { o?.# x; } }
+class A { #x; m(o) { o?.a = 1; } }
+class A { #x; m(o) { new o?.#x; } }
+class A { #x; m(o) { o?.#x`t`; } }
+class A { #x; m(o) { 1 + #x in o; } }
+class A { #x; m(o) { #x; } }
+class A { #x; m(o) { #x in #x in o; } }
+class A { #x; m(o) { (#x) in o; } }
+
+# using
+{ using a = null; }
+{ using a; }
+{ using a, b = null; }
+{ using a = null, b; }
+{ using [a] = null; }
+{ using {a} = null; }
+{ using a = null, a = null; }
+{ using a = null; let a; }
+{ using a = null; var a; }
+{ using let = null; }
+using a = null;
+if (1) using a = null;
+a: using a = null;
+while (0) using a = null;
+for (using a of []);
+for (using a in {});
+for (using a = null of []);
+for (using a = null; false;);
+for (using a; false;);
+for (using of of []);
+for (using of []);
+for (using in {});
+switch (1) { case 1: using a = null; }
+switch (1) { default: using a = null; }
+switch (1) { case 1: { using a = null; } }
+var using; using;
+var using; using: 1;
+async function z() { await using a = null; }
+async function z() { await using a; }
+async function z() { await using [a] = null; }
+async function z() { for (await using a in {}); }
+async function z() { switch (1) { case 1: await using a = null; } }
+function z() { await using a = null; }
+class A { static { using a = null; } }
+
+# an object literal that is no pattern
+({ a = 1 });
+({ a = 1 }).b;
+({ a = 1 }) => 1;
+({ a = 1 } = {});
+({ a = 1 }) = {};
+[{ a = 1 }];
+[{ a = 1 }] = [{}];
+[{ a = 1 }].b;
+({ b: { a = 1 } });
+({ b: { a = 1 } } = { b: {} });
+({ a = 1, b });
+f({ a = 1 });
+async({ a = 1 });
+async ({ a = 1 }) => 1;
+async ({ a = 1 }, b);
+(0, { a = 1 });
+({ a = 1 }, 0);
+({ a = 1 }, b) => 1;
+var x = { a = 1 };
+var x; x = { a = 1 };
+var x; x = { a = 1 } = {};
+for ({ a = 1 } of []);
+for ({ a = 1 } in {});
+for ({ a = 1 }; false;);
+for (var a of { a = 1 });
+return { a = 1 };
+`${{ a = 1 }}`;
+({ a = 1 }) ? 1 : 2;
+function* g() { yield { a = 1 }; }
+async function z() { await { a = 1 }; }
+() => ({ a = 1 });
+(a = { a = 1 }) => 1;
+({ get a = 1 });
+({ __proto__: 1, __proto__: 2 });
+({ __proto__: 1, __proto__: 2 } = {});
+({ __proto__: a, __proto__: b }) => 1;
+({ __proto__: 1, ['__proto__']: 2 });
+({ __proto__: 1, __proto__() {} });
+
+# regular expressions
+/(/;
+/)/;
+/[/;
+/[b-a]/;
+/a**/;
+/*/;
+/?/;
+/a{2,1}/;
+/\u{110000}/u;
+/\1/u;
+/\1/;
+/(?<a>.)(?<a>.)/;
+/(?<a>.)|(?<a>.)/;
+/(?<a/;
+/(?<1a>.)/;
+/\k<a>/;
+/\k<a>(?<b>.)/;
+/\k/u;
+/{1}/;
+/{1}/u;
+/{/;
+/}/u;
+/]/u;
+/(?=a)*/;
+/(?=a)*/u;
+/(?<=a)*/;
+/\c/u;
+/\c/;
+/\p{Nope}/u;
+/\p{Nope}/;
+/\P{L}/u;
+/[\d-z]/u;
+/[\d-z]/;
+/[a--b]/v;
+/[a&&&b]/v;
+/[(]/v;
+/(?i:a)/;
+/(?i-i:a)/;
+/(?-:a)/;
+/(?ii:a)/;
+/(?g:a)/;
+/a/gg;
+/a/x;
+/a/uv;
+/a/dgimsuy;
+/a/\u0067;
+/a⏎/;
+/\⏎/;
+/a(?:/;
+async () => /(/;
+function* g() { yield /(/; }
+class A { a = /(/; }
+({ m() { /(/; } });
+
+# others next to what is not built
+function* g() { return super.x; }
+function* g() { let a; let a; }
+async function z() { let a; var a; }
+async function z() { break; }
+async function z() { continue; }
+async function z() { a: { continue a; } }
+async function z() { a: a: 1; }
+async function z() { return⏎1; }
+async () => { return; };
+async () => { break; };
+async a, b => 1;
+async⏎function z() {}
+async⏎(a) => 1;
+async⏎a => 1;
+async (a) => 1;
+async (a, ...b, c) => 1;
+async (...a,) => 1;
+async (a,) => 1;
+async (,) => 1;
+async () => {} ();
+async () => {} || 1;
+async () => 1, 2;
+new async () => 1;
+new async() => 1;
+\u0061sync () => 1;
+\u0061sync function z() {}
+({ \u0061sync m() {} });
+({ async *m() {} });
+({ async get m() {} });
+({ async m });
+({ *m });
+({ async m: 1 });
+class A { async constructor() {} }
+class A { *constructor() {} }
+class A { get constructor() {} }
+class A { constructor() {} constructor() {} }
+class A { static prototype() {} }
+class A { static prototype; }
+class A { constructor; }
+class A { 'constructor'; }
+class A { ['constructor']; }
+class A { static async *prototype() {} }
+class A { async *#x() {} }
+class A { async⏎a() {} }
+class A { async a }
+new.target(async () => { super(); });
+import.meta;
+import('a');
+import('a', 'b', 'c');
+import();
+import(...a);
+new import('a');
+import a from 'a';
+export var a;
+
+# a name declared twice in the body of a function
+let a; let a;
+let a; var a;
+var a; let a;
+let a; function a() {}
+function a() {} let a;
+const a = 1; class a {}
+let a; { var a; }
+let a; if (1) { for (;;) { var a; } }
+let a; for (var a of []);
+let a; { let a; }
+let a; { function a() {} }
+let a; (function () { var a; });
+let a; (function a() {});
+let a; a: 1;
+var a; var a;
+var a; function a() {} function a() {}
+function a() {} function a() {}
+'use strict'; function a() {} function a() {}
+let [a, a] = [];
+let { a, b: a } = {};
+let a, b; var c, b;
+let a; try {} catch { var a; }
+let a; try {} catch (a) { var b; }
+let arguments;
+let arguments; var arguments;
+let f;
+() => { let a; let a; };
+() => { let a; var a; };
+(a) => { var a; };
+(a) => { let a; };
+(a) => { { let a; } };
+async () => { let a; let a; };
+async (a) => { var a; };
+(function () { let a; let a; });
+(function a() { let a; });
+(function (a) { function a() {} });
+(function (a) { let a; });
+(function* () { let a; var a; });
+(async function () { let a; let a; });
+(async function* () { let a; let a; });
+function* g() { let a; function a() {} }
+async function* g() { let a; let a; }
+({ m() { let a; let a; } });
+({ get m() { let a; let a; } });
+({ set m(b) { let a; let a; } });
+({ set m(a) { let a; } });
+({ *m() { let a; let a; } });
+({ async m() { let a; let a; } });
+({ async *m() { let a; let a; } });
+class A { m() { let a; let a; } }
+class A { constructor() { let a; let a; } }
+class A { get m() { let a; let a; } }
+class A { set m(b) { let a; let a; } }
+class A { static async *m() { let a; let a; } }
+class A { #m() { let a; let a; } }
+class A { static { let a; let a; } }
+class A { static { let a; var a; } }
+class A { static { function a() {} function a() {} } }
+class A { x = () => { let a; let a; }; }
+{ let a; let a; }
+{ let a; var a; }
+{ function a() {} function a() {} }
+{ function a() {} let a; }
+{ function* a() {} function* a() {} }
+{ async function a() {} function a() {} }
+'use strict'; { function a() {} function a() {} }
+switch (1) { case 1: let a; case 2: let a; }
+switch (1) { case 1: let a; case 2: var a; }
+switch (1) { case 1: function a() {} case 2: function a() {} }
+try {} catch (a) { let a; }
+try {} catch (a) { var a; }
+try {} catch ([a]) { var a; }
+try {} catch (a) { for (var a of []); }
+try {} catch ([a, a]) {}
+for (let a of []) { var a; }
+for (let a of []) { let a; }
+for (let a; false;) { var a; }
+for (let a, a; false;);
+for (let [a, a] of []);
+{ using a = null; { let a; } }
+
+# more delete, new and optional chains
+class A { #x; m(o) { new o?.#x(); } }
+class A { #x; m(o) { new o.#x; } }
+class A { #x; m(o) { new o.#x(); } }
+class A { #x; m(o) { new (o?.#x); } }
+class A { #x; m(o) { new (o?.#x)(); } }
+var o; new o?.a;
+var o; new o?.a();
+var o; new o?.();
+var o; new o?.[0];
+var o; new o()?.a;
+var o; new (o)?.a;
+var o; new new o()?.a;
+var o; new new o?.a;
+var o; new (o?.a);
+var o; new o.a?.b;
+var o; new o`t`?.a;
+var o; new o ?.1 : 2;
+var o; o?.a = 1;
+var o; o?.a++;
+var o; --o?.a;
+var o; [o?.a] = [];
+var o; ({ a: o?.a } = {});
+var o; for (o?.a of []);
+var o; for (o?.a in {});
+var o; o?.a`t`;
+var o; o?.`t`;
+var o; o?.a.b = 1;
+var o; (o?.a) = 1;
+var o; (o?.a).b = 1;
+var o; o?.a += 1;
+
+# more for heads
+var y; for ((let) in y);
+var y; for (let[0] in y);
+var y; for (let[0] of y);
+var y; for (let() of y);
+var y; for (let.x = 1; false;);
+var y; for (let.x, 1; false;);
+var y; for (let + 1; false;);
+var y; for (l\u0065t in y);
+var y; for (l\u0065t; false;);
+var y; for (l\u0065t x of y);
+var y; for (l\u0065t[0] of y);
+var y; for (l\u0065t = 1; false;);
+async function z() { for await (;;); }
+async function z() { for await (var x; ;); }
+async function z() { for await (const x = 1; ;); }
+async function z() { for await (x; ;); }
+async function z() { for await (var x in y); }
+async function z() { for await (l\u0065t of y); }
+async function z() { for await (l\u0065t.x of y); }
+async function z() { for await (var x = 1 of y); }
+async function z() { for await (const x of y); }
+async function z() { for await (var x of y, y); }
+async function z() { for await (var x of (y, y)); }
+async function z() { for await (var [x] of y) { var x; } }
+async function z() { for await (let x of y) { var x; } }
+
+# yield and await in the parts of a class
+function* g() { class A { a = () => yield; } }
+function* g() { class A { a = function* () { yield; }; } }
+function* g() { class A { static a = yield; } }
+function* g() { class A { #a = yield; } }
+function* g() { class A { static #a = yield; } }
+function* g() { class A { [yield] = 1; } }
+function* g() { class A { static [yield] = 1; } }
+function* g() { class A extends (yield) {} }
+function* g() { class A { m(a = yield) {} } }
+function* g() { class A { a = { [yield]: 1 }; } }
+async function z() { class A { a = await; } }
+async function z() { class A { a = () => await 1; } }
+async function z() { class A { a = async () => await 1; } }
+async function z() { class A { static a = await 1; } }
+async function z() { class A { #a = await 1; } }
+async function z() { class A { static #a = await 1; } }
+async function z() { class A { [await 1] = 1; } }
+async function z() { class A { static [await 1] = 1; } }
+async function z() { class A { a = { await }; } }
+async function z() { class A { a = [await]; } }
+async function z() { class A { m(a = await 1) {} } }
+async function z() { class A { async m(a = await 1) {} } }
+class A { static { class B { a = await; } } }
+class A { static { class B { a = await 1; } } }
+class A { static { class B { [await] = 1; } } }
+class A { a = await; }
+class A { a = await 1; }
+class A { a = yield; }
+class A { async m(a = await 1) {} }
+class A { async m(a = await) {} }
+class A { async m(a = async () => await 1) {} }
+class A { async m(a = function () { await; }) {} }
+class A { async *m(a = await 1) {} }
+class A { async *m(a = yield) {} }
+class A { async #m(a = await 1) {} }
+class A { static async m(a = await 1) {} }
+({ async m(a = await) {} });
+({ async m(a = async () => await 1) {} });
+({ async m({ a = await 1 }) {} });
+({ async m([a] = [await 1]) {} });
+({ async *m(a = await 1) {} });
+
+# await in the arguments of a function called async
+async function z() { async({ a = await 1 }); }
+async function z() { async(a, b = await 1) => 1; }
+async function z() { async(a = await 1)⏎=> 1; }
+async function z() { async(await); }
+async function z() { async(a = await); }
+async function z() { async(a = async (b) => await b) => 1; }
+function* g() { async(a = yield 1) => 1; }
+function* g() { async (yield) => 1; }
+async(await 1);
+async(a = await 1);
+async(a, b)⏎=> 1;
+async(...a, b) => 1;
+async() => 1;
+async(1) => 1;
+async(a.b) => 1;
+async((a)) => 1;
+async(a)(b) => 1;
+
+# strict code in a class and in names
+class A { [(function () { var public; })]() {} }
+class A { [(function () { with ({}) ; })] = 1; }
+class A { static [(function () { with ({}) ; })]() {} }
+class A { static [(function () { with ({}) ; })] = 1; }
+class A { get [(function () { with ({}) ; })]() {} }
+class A { set [(function () { with ({}) ; })](v) {} }
+class A { static get [(function () { with ({}) ; })]() {} }
+class A { *[(function () { with ({}) ; })]() {} }
+class A { async [(function () { with ({}) ; })]() {} }
+class A { [(function () { var a; delete a; })]() {} }
+class A { [010]() {} }
+class A { 010() {} }
+class A { ['\01']() {} }
+class A { '\01'() {} }
+class A { [static]() {} }
+class A { [yield]() {} }
+class A { [eval = 1]() {} }
+class A { [(a, a) => 1]() {} }
+class A { [function (a, a) {}]() {} }
+class A { [a] = 1; static b = 1; }
+class A { [a]() {} static() {} }
+class A { [a]; static; }
+class A { [a]⏎static⏎b() {} }
+class A { [a]() {} let() {} yield() {} public() {} }
+class A { [a] = 1; public = 1; }
+({ [(function () { with ({}) ; })]() {} });
+
+# eval and arguments as parts of a pattern in strict code
+'use strict'; ({ a: arguments } = {});
+'use strict'; ({ a: eval = 1 } = {});
+'use strict'; ({ a: arguments = 1 } = {});
+'use strict'; ({ eval = 1 } = {});
+'use strict'; ({ ['a']: eval } = {});
+'use strict'; ({ ['a']: eval = 1 } = {});
+'use strict'; ({ ...eval } = {});
+'use strict'; ({ ...arguments } = {});
+'use strict'; ({ 1: eval } = {});
+'use strict'; ({ a: { b: eval } } = {});
+'use strict'; ({ a: [eval] } = {});
+'use strict'; [eval] = [];
+'use strict'; [eval = 1] = [];
+'use strict'; [...eval] = [];
+'use strict'; [[eval]] = [];
+'use strict'; [{ a: eval }] = [];
+'use strict'; ({ a: eval.b } = {});
+'use strict'; ({ a: (eval) } = {});
+'use strict'; ({ eval: a } = {});
+'use strict'; var a; ({ eval: a, arguments: a } = {});
+'use strict'; ({ a: eval });
+'use strict'; ({ a: eval }) => 1;
+'use strict'; ({ a: eval = 1 }) => 1;
+'use strict'; ({ ...eval }) => 1;
+'use strict'; ([eval]) => 1;
+'use strict'; (...eval) => 1;
+'use strict'; (eval = 1) => 1;
+'use strict'; var { a: eval } = {};
+'use strict'; let [eval] = [];
+'use strict'; (function ({ a: eval }) {});
+'use strict'; for ({ a: eval } of []);
+'use strict'; for ([eval] in {});
+({ a: eval } = {});
+({ a: eval, b: arguments }) => 1;
+(eval) => { 'use strict'; };
+(function (eval) { 'use strict'; });
+(function eval() { 'use strict'; });
+
+# using as a name
+var using; using = 1;
+var using; using.a;
+var using; using();
+var using; using[0];
+var using; using[0] = 1;
+var using; using++;
+var using; using + 1;
+var using; using⏎a;
+var using; using⏎a = 1;
+var using; using, 1;
+var using; using `t`;
+var using; using in {};
+var using; using instanceof Object;
+var using; using ? 1 : 2;
+var using; using => 1;
+var using; (using);
+var using; { using }
+var using; if (1) using;
+var using; if (1) using = 1; else using;
+var using; { using⏎a; }
+var using; { using⏎a = 1; }
+{ using await = null; }
+{ using yield = null; }
+{ using of = null; }
+{ using in = null; }
+{ using async = null; }
+{ using a = null, b = null; }
+{ using a⏎= null; }
+{ us\u0069ng a; }
+{ us\u0069ng⏎a = null; }
+l\u0065t a = null;
+{ l\u0065t a = null; }
+var let; l\u0065t⏎a = 1;
+var let; { l\u0065t⏎a = 1; }
+
+# a doubled __proto__
+({ __proto__: a, '__proto__': b });
+({ __proto__: a, '__proto__': b }) => 1;
+({ __proto__: a, __proto__: b }, c) => 1;
+(c, { __proto__: a, __proto__: b }) => 1;
+([{ __proto__: a, __proto__: b }]) => 1;
+({ c: { __proto__: a, __proto__: b } }) => 1;
+({ c: { __proto__: a, __proto__: b } } = {});
+({ c: { __proto__: a, __proto__: b } });
+[{ __proto__: a, __proto__: b }] = [];
+[{ __proto__: a, __proto__: b }];
+({ __proto__: a, __proto__: b }).c;
+({ __proto__: a, __proto__: b }, 0);
+({ __proto__: a, __proto__: b } = {}) => 1;
+({ __proto__: a, __proto__: b } += 1);
+async ({ __proto__: a, __proto__: b }) => 1;
+async({ __proto__: a, __proto__: b });
+for ({ __proto__: a, __proto__: b } of []);
+for ({ __proto__: a, __proto__: b } in {});
+for ({ __proto__: a, __proto__: b }; false;);
+({ __proto__: a, __proto__ });
+({ __proto__: a, get __proto__() {} });
+({ __proto__: a, 'x': 1, "__proto__": b });
+({ __proto__: a, __proto__: b, __proto__: c });
+(() => ({ __proto__: 1, __proto__: 2 }));
+var a = { __proto__: 1, __proto__: 2 };
+
+# a line break after a word in front of a class member
+class A { async = 1; }
+class A { async() {} }
+class A { async; a }
+class A { async }
+class A { get }
+class A { get; set; static; }
+class A { static async }
+class A { static async; }
+
+# words as labels and as the parameter of an arrow
+of: 1;
+async: 1;
+let: 1;
+get: 1;
+static: 1;
+a: using: 1;
+of: for (;;) break of;
+async: for (;;) continue async;
+let⏎: 1;
+let⏎=> 1;
+'use strict'; let: 1;
+'use strict'; using: 1;
+'use strict'; static: 1;
+if (1) of: 1;
+if (1) let: 1;
+if (1) async: 1;
+of => 1;
+async => 1;
+let => 1;
+using => 1;
+static => 1;
+'use strict'; let => 1;
+'use strict'; using => 1;
+async of => 1;
+async using => 1;
+async let => 1;
+async async => 1;
+async static => 1;
+'use strict'; async let => 1;
+(using) => 1;
+(let) => 1;
+(async) => 1;
+(of, using, async) => 1;
+(let, a) => 1;
+async (let) => 1;
+var a = using => using;
+var a = async => async;
+f(async => 1, of => 1);
+async⏎=> 1;
+async a⏎=> 1;
+
+# strict code that begins in the body
+(arguments) => { 'use strict'; };
+eval => { 'use strict'; };
+arguments => { 'use strict'; };
+async (eval) => { 'use strict'; };
+async eval => { 'use strict'; };
+(a, eval) => { 'use strict'; };
+(public) => { 'use strict'; };
+public => { 'use strict'; };
+async (public) => { 'use strict'; };
+(yield) => { 'use strict'; };
+(a) => { 'use strict'; eval; };
+(function (public) { 'use strict'; });
+(function public() { 'use strict'; });
+function public() { 'use strict'; }
+function g(public) { 'use strict'; }
+({ m(public) { 'use strict'; } });
+({ m(eval) { 'use strict'; } });
+({ set m(eval) { 'use strict'; } });
+({ async m(eval) { 'use strict'; } });
+({ *m(eval) { 'use strict'; } });
+(function* (eval) { 'use strict'; });
+(async function (eval) { 'use strict'; });
+(eval) => { (function () { 'use strict'; }); };
+(eval) => 1;
+class A { static async⏎a() {} }
+class A { async⏎*a() {} }
+class A { async⏎a = 1; }
+class A { async⏎#a() {} }
+class A { async⏎[a]() {} }
+class A { async⏎constructor() {} }
+class A { async⏎static a() {} }
+class A { async⏎get a() {} }
+class A { static async⏎constructor() {} }
+class A { async⏎'a'() {} }
+class A { async⏎}
+class A { async⏎() {} }
+class A { async⏎= 1; }
+class A { get⏎a() {} }
+class A { set⏎a(v) {} }
+class A { get⏎*a() {} }
+class A { static⏎a() {} }
+class A { static⏎async⏎a() {} }
+class A { static⏎async a() {} }
+({ async⏎a() {} });
+({ async⏎*a() {} });
+({ async⏎() {} });
+({ get⏎a() {} });
+
+# names of a function inside, wherever a statement has one
+let e, t; if ([1].some(function (e) { var t; return e; })) {}
+let e, t; if ([1].some(t => t)) {}
+let e, t; if ((class { static { var t; } })) {}
+let e, t; if (({ m(e) { var t; } }.m)) {}
+let e, t; if (1) {} else if ([1].some(function (e) { var t; return e; })) {}
+let e, t; if (1) {} else if ([1].some(t => t)) {}
+let e, t; if (1) {} else if ((class { static { var t; } })) {}
+let e, t; if (1) {} else if (({ m(e) { var t; } }.m)) {}
+let e, t; while ([1].some(function (e) { var t; return e; })) break;
+let e, t; while ([1].some(t => t)) break;
+let e, t; while ((class { static { var t; } })) break;
+let e, t; while (({ m(e) { var t; } }.m)) break;
+let e, t; do {} while ([1].some(function (e) { var t; return e; }));
+let e, t; do {} while ([1].some(t => t));
+let e, t; do {} while ((class { static { var t; } }));
+let e, t; do {} while (({ m(e) { var t; } }.m));
+let e, t; for ([1].some(function (e) { var t; return e; });;) break;
+let e, t; for ([1].some(t => t);;) break;
+let e, t; for ((class { static { var t; } });;) break;
+let e, t; for (({ m(e) { var t; } }.m);;) break;
+let e, t; for (;[1].some(function (e) { var t; return e; });) break;
+let e, t; for (;[1].some(t => t);) break;
+let e, t; for (;(class { static { var t; } });) break;
+let e, t; for (;({ m(e) { var t; } }.m);) break;
+let e, t; for (;;[1].some(function (e) { var t; return e; })) break;
+let e, t; for (;;[1].some(t => t)) break;
+let e, t; for (;;(class { static { var t; } })) break;
+let e, t; for (;;({ m(e) { var t; } }.m)) break;
+let e, t; for (var i = [1].some(function (e) { var t; return e; });;) break;
+let e, t; for (var i = [1].some(t => t);;) break;
+let e, t; for (var i = (class { static { var t; } });;) break;
+let e, t; for (var i = ({ m(e) { var t; } }.m);;) break;
+let e, t; for (var i in [1].some(function (e) { var t; return e; })) ;
+let e, t; for (var i in [1].some(t => t)) ;
+let e, t; for (var i in (class { static { var t; } })) ;
+let e, t; for (var i in ({ m(e) { var t; } }.m)) ;
+let e, t; for (var i of [1].some(function (e) { var t; return e; })) ;
+let e, t; for (var i of [1].some(t => t)) ;
+let e, t; for (var i of (class { static { var t; } })) ;
+let e, t; for (var i of ({ m(e) { var t; } }.m)) ;
+let e, t; switch ([1].some(function (e) { var t; return e; })) {}
+let e, t; switch ([1].some(t => t)) {}
+let e, t; switch ((class { static { var t; } })) {}
+let e, t; switch (({ m(e) { var t; } }.m)) {}
+let e, t; switch (true) { case [1].some(function (e) { var t; return e; }): }
+let e, t; switch (true) { case [1].some(t => t): }
+let e, t; switch (true) { case (class { static { var t; } }): }
+let e, t; switch (true) { case ({ m(e) { var t; } }.m): }
+let e, t; switch (true) { case 1: default: case [1].some(function (e) { var t; return e; }): break; }
+let e, t; switch (true) { case 1: default: case [1].some(t => t): break; }
+let e, t; switch (true) { case 1: default: case (class { static { var t; } }): break; }
+let e, t; switch (true) { case 1: default: case ({ m(e) { var t; } }.m): break; }
+let e, t; { switch (true) { case [1].some(function (e) { var t; return e; }): } }
+let e, t; { switch (true) { case [1].some(t => t): } }
+let e, t; { switch (true) { case (class { static { var t; } }): } }
+let e, t; { switch (true) { case ({ m(e) { var t; } }.m): } }
+let e, t; return [1].some(function (e) { var t; return e; });
+let e, t; return [1].some(t => t);
+let e, t; return (class { static { var t; } });
+let e, t; return ({ m(e) { var t; } }.m);
+let e, t; throw [1].some(function (e) { var t; return e; });
+let e, t; throw [1].some(t => t);
+let e, t; throw (class { static { var t; } });
+let e, t; throw ({ m(e) { var t; } }.m);
+let e, t; with ([1].some(function (e) { var t; return e; })) ;
+let e, t; with ([1].some(t => t)) ;
+let e, t; with ((class { static { var t; } })) ;
+let e, t; with (({ m(e) { var t; } }.m)) ;
+let e, t; l: with ([1].some(function (e) { var t; return e; })) ;
+let e, t; l: with ([1].some(t => t)) ;
+let e, t; l: with ((class { static { var t; } })) ;
+let e, t; l: with (({ m(e) { var t; } }.m)) ;
+let e, t; var i = [1].some(function (e) { var t; return e; });
+let e, t; var i = [1].some(t => t);
+let e, t; var i = (class { static { var t; } });
+let e, t; var i = ({ m(e) { var t; } }.m);
+let e, t; var { i = [1].some(function (e) { var t; return e; }) } = {};
+let e, t; var { i = [1].some(t => t) } = {};
+let e, t; var { i = (class { static { var t; } }) } = {};
+let e, t; var { i = ({ m(e) { var t; } }.m) } = {};
+let e, t; var { [[1].some(function (e) { var t; return e; })]: i } = {};
+let e, t; var { [[1].some(t => t)]: i } = {};
+let e, t; var { [(class { static { var t; } })]: i } = {};
+let e, t; var { [({ m(e) { var t; } }.m)]: i } = {};
+let e, t; let j = [1].some(function (e) { var t; return e; });
+let e, t; let j = [1].some(t => t);
+let e, t; let j = (class { static { var t; } });
+let e, t; let j = ({ m(e) { var t; } }.m);
+let e, t; let { j = [1].some(function (e) { var t; return e; }) } = {};
+let e, t; let { j = [1].some(t => t) } = {};
+let e, t; let { j = (class { static { var t; } }) } = {};
+let e, t; let { j = ({ m(e) { var t; } }.m) } = {};
+let e, t; try { throw 1; } catch ({ k = [1].some(function (e) { var t; return e; }) }) {}
+let e, t; try { throw 1; } catch ({ k = [1].some(t => t) }) {}
+let e, t; try { throw 1; } catch ({ k = (class { static { var t; } }) }) {}
+let e, t; try { throw 1; } catch ({ k = ({ m(e) { var t; } }.m) }) {}
+let t; switch (1) { case 1: var t; }
+let t; switch (1) { default: var t; }
+let t; switch (true) { case 1: case 2: { var t; } }
+{ let t; switch (1) { case 1: var t; } }
+let t; switch (1) { case 1: let t; }
+switch (1) { case 1: let t; case (function () { var t; }): }
+switch (1) { case 1: let t; case [1].some(t => t): }
+class A { static { let t; switch (1) { case [1].some(t => t): } } }
+class A { static { let t; switch (1) { case 1: var t; } } }
+let t; if (1) var t;
+let t; l: for (;;) { var t; }

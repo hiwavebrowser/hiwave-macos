@@ -66,6 +66,17 @@ impl UTF16CodeUnitsBuffer for Vec<u16> {
     }
 }
 
+/// The value of an escape's hexadecimal digits, or `None` when `text` is anything else.
+///
+/// HIWAVE PATCH (digits-without-sign): `from_str_radix` alone takes a leading `+` for part of the number, so
+/// `"\x+1"` was a character.
+pub(super) fn hex_value(text: &str) -> Option<u32> {
+    if !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(text, 16).ok()
+}
+
 impl<R> Tokenizer<R> for StringLiteral {
     fn lex(
         &mut self,
@@ -264,7 +275,7 @@ impl StringLiteral {
                 }
             }
 
-            let Ok(code_point) = u32::from_str_radix(&s, 16) else {
+            let Some(code_point) = hex_value(&s) else {
                 return Err(Error::syntax(
                     "malformed Unicode character escape sequence",
                     start_pos,
@@ -306,11 +317,8 @@ impl StringLiteral {
                 }
             }
 
-            let Ok(code_point) = u16::from_str_radix(&s, 16) else {
-                return Err(Error::syntax("invalid Unicode escape sequence", start_pos));
-            };
-
-            Ok(u32::from(code_point))
+            hex_value(&s)
+                .ok_or_else(|| Error::syntax("invalid Unicode escape sequence", start_pos))
         }
     }
 
@@ -341,14 +349,8 @@ impl StringLiteral {
             }
         }
 
-        let Ok(code_point) = u16::from_str_radix(&s, 16) else {
-            return Err(Error::syntax(
-                "invalid Hexadecimal escape sequence",
-                start_pos,
-            ));
-        };
-
-        Ok(u32::from(code_point))
+        hex_value(&s)
+            .ok_or_else(|| Error::syntax("invalid Hexadecimal escape sequence", start_pos))
     }
 
     fn take_legacy_octal_escape_sequence<R>(
