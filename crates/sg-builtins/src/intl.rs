@@ -6,6 +6,7 @@
 //! ([`sg_vm::Host::locale`]); it is never read from the system.
 mod currency_names;
 mod decimal;
+mod list_format;
 mod locale;
 pub(crate) mod number_format;
 mod plural_rules;
@@ -41,6 +42,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         match name {
             "getCanonicalLocales" => members(&cx, intl, &[built(name, 1, get_canonical_locales::<S>)])?,
             "supportedValuesOf" => members(&cx, intl, &[built(name, 1, values::supported_values_of::<S>)])?,
+            "ListFormat" => list_format::install(&cx, intl)?,
             "Locale" => locale::install(&cx, intl)?,
             "NumberFormat" => number_format::install(&cx, intl)?,
             "PluralRules" => plural_rules::install(&cx, intl)?,

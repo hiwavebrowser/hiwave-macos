@@ -313,6 +313,8 @@ classes! {
     RegExp,
     /// Slot 0 is the target, 1 the handler; both `null` once revoked. Left out of `stores_its_indices`.
     Proxy,
+    /// One slot for the locale, type and style of Intl.ListFormat.
+    ListFormat,
 }
 
 impl Class {

@@ -114,6 +114,7 @@ pub mod kept {
         REGEXP_INPUT: 87, 1;
         /// The prototype of every async function (`%AsyncFunction.prototype%`).
         ASYNC_FUNCTION_PROTO: 88, 1;
+        LIST_FORMAT_PROTO: 89, 1;
     }
 }
 
