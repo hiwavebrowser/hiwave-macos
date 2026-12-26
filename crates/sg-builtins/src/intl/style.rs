@@ -235,6 +235,10 @@ const UNITS: [Unit; 45] = [
     ("year", [" yr", " yrs"], "y", [" year", " years"]),
 ];
 
+pub(super) fn units() -> impl Iterator<Item = &'static str> {
+    UNITS.iter().map(|entry| entry.0)
+}
+
 fn split(unit: usize) -> (usize, Option<usize>) {
     (unit % UNITS.len(), (unit / UNITS.len()).checked_sub(1))
 }

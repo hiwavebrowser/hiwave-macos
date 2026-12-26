@@ -10,6 +10,7 @@ mod locale;
 pub(crate) mod number_format;
 mod plural_rules;
 mod style;
+mod values;
 
 use crate::message::{tell, Part};
 use crate::string::text::{length, work};
@@ -39,6 +40,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     for name in NAMES {
         match name {
             "getCanonicalLocales" => members(&cx, intl, &[built(name, 1, get_canonical_locales::<S>)])?,
+            "supportedValuesOf" => members(&cx, intl, &[built(name, 1, values::supported_values_of::<S>)])?,
             "Locale" => locale::install(&cx, intl)?,
             "NumberFormat" => number_format::install(&cx, intl)?,
             "PluralRules" => plural_rules::install(&cx, intl)?,
@@ -188,11 +190,11 @@ fn canonical_list<S: Store>(cx: &Scope<'_, S>, locales: Local) -> Result<Vec<Str
     Ok(list)
 }
 
-fn array_of<'s, S: Store>(cx: &'s Scope<'_, S>, texts: &[String]) -> Out<'s> {
+fn array_of<'s, S: Store>(cx: &'s Scope<'_, S>, texts: impl IntoIterator<Item = impl AsRef<str>>) -> Out<'s> {
     let list = cx.array()?;
     for (i, text) in (0..).zip(texts) {
         let each = cx.child();
-        each.create(list, Key::Index(i), each.string(text)?)?;
+        each.create(list, Key::Index(i), each.string(text.as_ref())?)?;
     }
     Ok(list)
 }
