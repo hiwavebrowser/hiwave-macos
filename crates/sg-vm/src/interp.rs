@@ -20,7 +20,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod module;
 mod template;
+pub use module::ModuleId;
 
 /// Back-edges and calls between two looks at the interrupt word.
 pub const FUEL: u32 = 4096;
@@ -173,6 +175,7 @@ pub struct Vm<S: Store> {
     /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
     pub(crate) has_instance: Cell<u32>,
     pub(crate) around: Around,
+    modules: RefCell<module::Modules>,
     pub(crate) promises: Cell<Promises<S>>,
     /// The instruction the next run of the loop starts at, when it is a generator going on: its frame is in place.
     pub(crate) resuming: Cell<Option<u32>>,
@@ -202,6 +205,7 @@ impl<S: Store> Vm<S> {
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
             around: Around::default(),
+            modules: RefCell::new(module::Modules::new()),
             promises: Cell::new(Promises::missing()),
             resuming: Cell::new(None),
             resume: Cell::new(async_resume::<S>),
@@ -825,6 +829,7 @@ impl<S: Store> Vm<S> {
                     store.set_slot(get!(a), 0, get!(env));
                 }
             }
+            Op::ImportMeta { d, env, depth, slot } => set!(d, ok!(self.import_meta(&r[usize::from(env)], depth, slot))),
             Op::NotBuilt {} => return Err(Halt::Unsupported(at.f.not_built.unwrap_or("a function that is not built"))),
             Op::CheckObject { a } => {
                 let v = get!(a);
@@ -1241,6 +1246,10 @@ impl<S: Store> Vm<S> {
                     Op::CopyEnv { d, a } => set!(d, ok!(store.copy_env(&r[usize::from(a)]))),
                     Op::LoadEnv { d, env, depth, slot } => set!(d, store.env_get(get!(env), depth, slot)),
                     Op::StoreEnv { env, depth, slot, a } => store.env_set(get!(env), depth, slot, get!(a)),
+                    Op::LoadImport { d, env, depth, slot, name } => {
+                        let v = store.env_get(get!(env), depth, slot);
+                        set!(d, if v.kind() == Kind::Hole { ok!(self.read_import(get!(env), depth, slot, &at, name)) } else { v });
+                    }
 
                     Op::LoadGlobal { d, name, fb: _ } | Op::LoadGlobalOrUndefined { d, name, fb: _ } => {
                         let v = store.global_get(at.consts[usize::from(name)].global);
@@ -1264,7 +1273,7 @@ impl<S: Store> Vm<S> {
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
-                    | Op::IteratorClose { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
                     Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),
                     Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),
