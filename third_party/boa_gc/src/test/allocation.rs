@@ -1,3 +1,18 @@
+/// HIWAVE PATCH (gc-buffer-bytes): what may wait for a collection, by what the last one left.
+#[test]
+fn the_buffer_limit_follows_the_live_boxes_and_buffers() {
+    const MIB: usize = 1 << 20;
+    let limit = |boxes: usize, buffers: usize| crate::buffer_limit(boxes * MIB, buffers * MIB) / MIB;
+    assert_eq!(limit(0, 0), 64);
+    assert_eq!(limit(8, 0), 64);
+    assert_eq!(limit(30, 0), 240);
+    assert_eq!(limit(500, 0), 512);
+    assert_eq!(limit(30, 100), 340);
+    // Kept buffers: half as much again, so their collections get rarer as they grow.
+    assert_eq!(limit(0, 1000), 1500);
+    assert_eq!(crate::buffer_limit(usize::MAX, usize::MAX), usize::MAX);
+}
+
 mod miri {
     use boa_macros::{Finalize, Trace};
 
