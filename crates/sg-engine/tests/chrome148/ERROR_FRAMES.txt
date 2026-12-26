@@ -1,4 +1,4 @@
-==== sg-case a1b1cd191a0bb2e1
+==== sg-case 88eb7fad6df0caf4
 Renamed: bad
     at leaf (<anonymous>:10:12)
     at middle (<anonymous>:13:12)
@@ -23,4 +23,6 @@ string
 string
 string
 string
+Error: 🌊🌊
+    at wide (<anonymous>:46:47)
 # ok

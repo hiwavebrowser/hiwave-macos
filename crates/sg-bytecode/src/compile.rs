@@ -2111,11 +2111,11 @@ impl<'a> Body<'a, '_> {
                 let at = n.call().span().start();
                 if Self::spreads(n.arguments()) {
                     let list = self.argument_list(n.arguments())?;
-                    self.asm.position(at.line_number(), at.column_number());
+                    self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
                     self.asm.emit(Op::ConstructList { d, f: w, t: w, list });
                 } else {
                     let argc = self.arguments(n.arguments())?;
-                    self.asm.position(at.line_number(), at.column_number());
+                    self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
                     let fb = self.asm.feedback()?;
                     self.asm.emit(Op::Construct { d, w, argc, fb });
                 }
@@ -2506,12 +2506,12 @@ impl<'a> Body<'a, '_> {
         };
         if Self::spreads(c.args()) {
             let list = self.argument_list(c.args())?;
-            self.asm.position(at.line_number(), at.column_number());
+            self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
             self.asm.emit(Op::CallList { d, f: w, this, list });
             return Ok(());
         }
         let argc = self.arguments(c.args())?;
-        self.asm.position(at.line_number(), at.column_number());
+        self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
         let fb = self.asm.feedback()?;
         self.asm.emit(Op::Call { d, w, argc, fb });
         Ok(())

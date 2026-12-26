@@ -187,9 +187,14 @@ fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, args: Option<&Args>, skip:
     let known = match limit {
         None => scope.int(SETTLED),
         Some(limit) if limit >= 1.0 => {
-            if let Some(text) = args.and_then(|args| frames(&scope, args, skip, limit as usize)) {
+            let mut visited = 0;
+            let frames = args.and_then(|args| frames(&scope, args, skip, limit as usize, &mut visited));
+            scope.charge(visited)?;
+            if let Some(text) = frames {
                 scope.charge(crate::string::text::work(text.len()))?;
-                suffix = scope.string(&text)?;
+                if !text.is_empty() {
+                    suffix = scope.string_units(&text)?;
+                }
                 scope.int(FIRST_LINE)
             } else {
                 scope.undefined()
@@ -205,15 +210,31 @@ fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, args: Option<&Args>, skip:
 /// Only the suffix survives the native call. No register, closure or script is kept alive by it.
 /// Stop at the script or the requested limit. A native re-entry without enough callers, an
 /// unpositioned instruction or a method needing receiver inference leaves the stack unknown.
-fn frames<S: Store>(cx: &Scope<'_, S>, args: &Args, mut skip: Option<Local>, mut left: usize) -> Option<String> {
-    use std::fmt::Write;
-    let mut text = String::new();
+fn frames<S: Store>(
+    cx: &Scope<'_, S>, args: &Args, mut skip: Option<Local>, mut left: usize, visited: &mut u32,
+) -> Option<Vec<u16>> {
+    use std::fmt::{self, Write};
+
+    // Write directly into the encoding the store expects. Failure leaves a stack unknown.
+    struct Text(Vec<u16>);
+    impl Write for Text {
+        fn write_str(&mut self, s: &str) -> fmt::Result {
+            if self.0.len().saturating_add(s.len()) > 32 * 1024 {
+                return Err(fmt::Error);
+            }
+            self.0.extend(s.encode_utf16());
+            Ok(())
+        }
+    }
+
+    let mut text = Text(Vec::new());
     for depth in 0.. {
+        *visited += 1;
         let (callee, f, pc, construct) = args.frame(depth)?;
         let script = cx.is_undefined(callee);
         if let Some(until) = skip {
             if script {
-                return Some(text);
+                return Some(text.0);
             }
             if cx.same(until, callee) {
                 skip = None;
@@ -224,25 +245,12 @@ fn frames<S: Store>(cx: &Scope<'_, S>, args: &Args, mut skip: Option<Local>, mut
         if at.pc != pc || f.flags.method || (!script && f.source.is_none()) {
             return None;
         }
-        // Bound temporary storage even for deeply recursive functions with very long names.
-        if text.len().saturating_add(f.name.len()) > 64 * 1024 {
-            return None;
-        }
-        text.push_str("\n    at ");
-        if construct {
-            text.push_str("new ");
-        }
-        if !script && !f.name.is_empty() {
-            text.push_str(&f.name);
-            text.push_str(" (");
-        }
-        write!(text, "<anonymous>:{}:{}", at.line, at.column).ok()?;
-        if !script && !f.name.is_empty() {
-            text.push(')');
-        }
+        let prefix = if construct { "new " } else { "" };
+        let (name, open, close) = if script || f.name.is_empty() { ("", "", "") } else { (f.name.as_str(), " (", ")") };
+        write!(text, "\n    at {prefix}{name}{open}<anonymous>:{}:{}{close}", at.line, at.column).ok()?;
         left -= 1;
         if left == 0 || script {
-            return Some(text);
+            return Some(text.0);
         }
     }
     None
@@ -346,7 +354,8 @@ fn stack<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     let suffix = cx.slot(slots, STACK)?;
     if cx.is_string(suffix) {
-        text.extend(cx.units(suffix));
+        cx.charge(crate::string::text::work(crate::string::text::length(cx, suffix)))?;
+        cx.store().with_string(cx.peek(suffix), |units| text.extend_from_slice(units));
     }
     let text = cx.string_units(&text)?;
     cx.set_slot(slots, STACK, text);

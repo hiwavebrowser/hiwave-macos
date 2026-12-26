@@ -43,3 +43,6 @@ Error.stackTraceLimit = 10;
 var e = new Error('m'); Error.stackTraceLimit = 0; print(typeof e.stack);
 Error.stackTraceLimit = 10;
 var e = new Error('m'); print(typeof e.stack);
+function wide() { let marker = '🌊🌊'; return new Error(marker); }
+Error.stackTraceLimit = 1;
+show(wide());
