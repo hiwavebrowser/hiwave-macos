@@ -10,6 +10,6 @@ for (let key of ['calendar','collation','currency','numberingSystem','timeZone',
 let calls = 0;
 print(values({toString(){calls++; return 'unit'}}).length, calls);
 for (let key of ['units','Currency','',null,undefined,42,Symbol()]) {
-    try { values(key); } catch (e) { print(e.name, e.message); }
+    try { values(key); } catch (e) { print(e.name, JSON.stringify(e.message)); }
 }
 try { values({toString(){throw 17}}); } catch(e) { print(e); }

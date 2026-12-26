@@ -168,3 +168,7 @@ const NAMES: [(&str, [&str; 2]); 159] = [
     ("ZMW", ["Zambian kwacha", "Zambian kwachas"]),
     ("ZWL", ["Zimbabwean dollar (2009–2024)", "Zimbabwean dollars (2009–2024)"]),
 ];
+
+pub(super) fn codes() -> impl Iterator<Item = &'static str> {
+    NAMES.iter().map(|entry| entry.0)
+}
