@@ -2,6 +2,9 @@
 //!
 //! Engine configuration, limits and module metadata shared by JS bindings.
 
+// With no JS binding the interpreter helpers are compiled for standalone tests only.
+#![cfg_attr(not(feature = "boa"), expect(dead_code, reason = "no JS binding selected"))]
+
 use std::collections::HashMap;
 use wasmi::{TrapCode, ValType};
 
@@ -179,7 +182,7 @@ fn kind_name(ty: &wasmi::ExternType) -> &'static str {
 }
 
 /// The JS half: a script that evaluates to a function taking the natives
-/// object (`natives`) and defining `WebAssembly` on the global object. The
+/// object (`natives`) and defining `WebAssembly` on the global object.
 /// The embedder evaluates it in the destination realm.
 pub const PRELUDE: &str = include_str!("web_wasm.js");
 
@@ -194,6 +197,18 @@ mod tests {
         let engine = super::engine();
         assert!(super::validate(&engine, &HEADER));
         assert!(!super::validate(&engine, &HEADER[..7]));
+    }
+
+    #[test]
+    fn memory_limit_is_cumulative_and_rejects_relocation() {
+        use super::{Limits, MAX_REALM_MEMORY, PAGE};
+        use wasmi::ResourceLimiter;
+
+        let mut limits = Limits { allocated: 0 };
+        assert!(limits.memory_growing(0, PAGE, None).unwrap());
+        assert!(!limits.memory_growing(PAGE, PAGE * 2, None).unwrap());
+        assert!(limits.memory_growing(0, MAX_REALM_MEMORY - PAGE, None).unwrap());
+        assert!(!limits.memory_growing(0, PAGE, None).unwrap());
     }
 
     fn with_sections(sections: &[(u8, &[u8])]) -> Vec<u8> {
