@@ -93,6 +93,8 @@ pub mod kept {
         BUFFER: 62, 1;
         /// The lists of rejected promises, see `promise/rejected.rs`.
         REJECTED: 67, 1;
+        /// The prototypes of `WeakMap`, `WeakSet`, `WeakRef` and `FinalizationRegistry`.
+        WEAK: 68, 4;
         /// The prototype of every generator function, and the one their `prototype` objects have.
         GENERATOR_FUNCTION_PROTO: 84, 1;
         GENERATOR_PROTO: 85, 1;

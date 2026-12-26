@@ -118,13 +118,19 @@ pub(crate) fn construct_with<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>
         return Err(cx.type_error(&format!("Constructor {} requires 'new'", of.name)));
     }
     let made = create_from(cx, args, of.proto, of.class, 0)?;
-    let items = args.get(0);
+    fill(cx, made, args.get(0), of.adder, of.pairs)
+}
+
+/// Gives each element of `items`, if there are any, to `made`'s method `adder`, an entry as its key and value, and
+/// returns `made`.
+pub(crate) fn fill<'s, S: Store>(cx: &'s Scope<'_, S>, made: Local<'s>, items: Local, adder: &str, pairs: bool) -> Out<'s> {
     if cx.is_nullish(items) {
         return Ok(made);
     }
-    let adder = cx.get_named(made, of.adder)?;
+    let property = adder;
+    let adder = cx.get_named(made, property)?;
     if !cx.is_callable(adder) {
-        let property = format!("' returned for property '{}' of object '", of.adder);
+        let property = format!("' returned for property '{property}' of object '");
         let parts = [Part::Text("'"), Part::Value(adder), Part::Text(&property), Part::Value(made), Part::Text("' is not a function")];
         return Err(tell(cx, ErrorKind::Type, &parts));
     }
@@ -133,7 +139,7 @@ pub(crate) fn construct_with<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>
         let each = cx.child();
         let Some(item) = items.step(&each)? else { return Ok(made) };
         let give = || {
-            if !of.pairs {
+            if !pairs {
                 return each.call(adder, made, &[item]);
             }
             if !each.is_object(item) {

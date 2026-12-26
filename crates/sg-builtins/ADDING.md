@@ -15,10 +15,9 @@ a program which reads one stops instead of being told the name does not exist.
   list `kept` of `crates/sg-vm/src/registers.rs`. A part that needs more adds a line there with how many it takes; two
   that overlap do not compile.
 
-Everything else has no file yet: `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry`, `Proxy`, `DataView`, the
-typed arrays, `Atomics`, `Intl`, `Temporal`, `AsyncDisposableStack`, `WebAssembly`, `console`. Their globals are
-marked as not built by `GLOBALS` in `src/lib.rs`. A part among them
-starts by asking for its file, its `mod` and `install` lines and its registers.
+Everything else has no file yet: `Proxy`, `DataView`, the typed arrays, `Atomics`, `Intl`, `Temporal`,
+`AsyncDisposableStack`, `WebAssembly`, `console`. Their globals are marked as not built by `GLOBALS` in `src/lib.rs`.
+A part among them starts by asking for its file, its `mod` and `install` lines and its registers.
 
 ## The order of work
 
