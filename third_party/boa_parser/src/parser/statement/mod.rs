@@ -212,8 +212,17 @@ impl Statement {
                 cursor.advance(interner);
                 Ok(ast::Statement::Empty)
             }
+            // HIWAVE PATCH (early-errors): `of:`, `async:`, `let:` and `using:` are labels too.
             TokenKind::IdentifierName(_)
-            | TokenKind::Keyword((Keyword::Await | Keyword::Yield, _)) => {
+            | TokenKind::Keyword((
+                Keyword::Await
+                | Keyword::Yield
+                | Keyword::Of
+                | Keyword::Async
+                | Keyword::Let
+                | Keyword::Using,
+                _,
+            )) => {
                 // Labelled Statement check
                 cursor.set_goal(InputElement::Div);
                 let tok = cursor.peek(1, interner)?;

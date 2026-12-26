@@ -6,9 +6,9 @@
 //! A call from JavaScript to JavaScript pushes a frame record and stays in the loop. Native code that calls back in
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
 use crate::convert::{string_to_number, to_int32, with_number_text};
-use crate::host::{Around, Host};
+use crate::host::{Around, Collate, Host, Retag};
 use crate::jobs::{no_resume, Promises, Resume};
-use crate::numeric::{Operands, Operator};
+use crate::numeric::Operator;
 pub(crate) use crate::registers::intrinsic;
 use crate::scope::{Args, Local, Scope};
 use crate::store::{names, Attrs, Callable, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
@@ -175,6 +175,8 @@ pub struct Vm<S: Store> {
     pub(crate) around: Around,
     modules: RefCell<module::Modules>,
     pub(crate) promises: Cell<Promises<S>>,
+    /// The instruction the next run of the loop starts at, when it is a generator going on: its frame is in place.
+    pub(crate) resuming: Cell<Option<u32>>,
     pub(crate) resume: Cell<Resume<S>>,
     pub(crate) running_jobs: Cell<bool>,
 }
@@ -202,6 +204,7 @@ impl<S: Store> Vm<S> {
             around: Around::default(),
             modules: RefCell::new(module::Modules::new()),
             promises: Cell::new(Promises::missing()),
+            resuming: Cell::new(None),
             resume: Cell::new(no_resume),
             running_jobs: Cell::new(false),
         };
@@ -231,7 +234,7 @@ impl<S: Store> Vm<S> {
         let thrower = cx.function_with("", 0, throw_type_error::<S>, false, cx.at(FUNCTION_PROTO))?;
         cx.define(thrower, names::LENGTH, cx.int(0), Attrs::NONE)?;
         cx.define(thrower, names::NAME, cx.key_value(names::EMPTY)?, Attrs::NONE)?;
-        cx.prevent_extensions(thrower);
+        cx.prevent_extensions(thrower)?;
         registers[THROW_TYPE_ERROR].set(cx.peek(thrower));
         let getter = cx.function_with("", 0, stack_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
         registers[STACK_GETTER].set(cx.peek(getter));
@@ -284,6 +287,16 @@ impl<S: Store> Vm<S> {
     pub fn set_host(&mut self, host: Box<dyn Host>) {
         self.around.host = Some(host);
         self.zone_changed();
+    }
+
+    /// Says who knows the order of texts in a language. Without it a program that needs that stops.
+    pub fn set_collate(&self, collate: Collate) {
+        self.around.collate.set(Some(collate));
+    }
+
+    /// Says who knows the forms of language tags. Without it a program that needs one stops.
+    pub fn set_retag(&self, retag: Retag) {
+        self.around.retag.set(Some(retag));
     }
 
     /// The host calls this when the system's time zone has changed.
@@ -381,7 +394,7 @@ impl<S: Store> Vm<S> {
 
     /// Calls what is in the window at `base`: the callee, `this`, then `argc` arguments, all below the stack's top.
     pub(crate) fn call_window(&self, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
-        if self.stack.get().abs_diff(stack_address()) > self.native_stack {
+        if self.too_deep() {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
         // A call no instruction made: by native code, a conversion or an accessor. The loop it starts has a budget
@@ -394,7 +407,12 @@ impl<S: Store> Vm<S> {
         }
     }
 
-    fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+    /// Whether native code is as deep as it may call back in.
+    pub(crate) fn too_deep(&self) -> bool {
+        self.stack.get().abs_diff(stack_address()) > self.native_stack
+    }
+
+    pub(crate) fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
         if self.counting.get() {
             self.interpret::<true>(entry, this, base, argc, construct)
         } else {
@@ -452,7 +470,7 @@ impl<S: Store> Vm<S> {
             Some(Callable::Native(n)) => self.natives.borrow()[n as usize].constructor,
             Some(Callable::Script { code, .. }) => {
                 let flags = self.loaded(code).f.flags;
-                !flags.arrow && !flags.method
+                !flags.arrow && !flags.method && !flags.generator
             }
             None => false,
         }
@@ -678,21 +696,16 @@ impl<S: Store> Vm<S> {
             }
             Op::GetElem { d, o, k, fb: _ } => {
                 let (object, key) = (&r[usize::from(o)], &r[usize::from(k)]);
-                // An array's own element.
-                let fast = match (object.get().is_object(), key.get().as_int32()) {
-                    // An arguments object's element may be a parameter, which the stored value does not follow.
-                    (true, Some(i)) if i >= 0 && store.class(object.get()) != Class::Arguments => {
-                        store.own(object.get(), Key::Index(i as u32)).filter(|p| !p.attrs.accessor()).map(|p| p.value)
-                    }
-                    _ => None,
-                };
-                set!(d, match fast {
+                set!(d, match self.own_element(object.get(), key.get()) {
                     Some(v) => v,
                     None => ok!(self.get_element(object, key)),
                 });
             }
             Op::SetElem { o, k, a, fb: _ } => {
-                ok!(self.set_element(&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)], at.f.flags.strict));
+                let (object, key, value) = (&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)]);
+                if !self.save_primitive(object.get(), key.get(), value.get()) {
+                    ok!(self.write_element(object, key, value, at.f.flags.strict));
+                }
             }
             Op::DefineProp { o, name, a, fb: _ } => {
                 let key = at.consts[usize::from(name)].key;
@@ -812,6 +825,7 @@ impl<S: Store> Vm<S> {
                 }
             }
             Op::ImportMeta { d, env, depth, slot } => set!(d, ok!(self.import_meta(&r[usize::from(env)], depth, slot))),
+            Op::NotBuilt {} => return Err(Halt::Unsupported(at.f.not_built.unwrap_or("a function that is not built"))),
             Op::CheckObject { a } => {
                 let v = get!(a);
                 if v.is_nullish() {
@@ -831,7 +845,7 @@ impl<S: Store> Vm<S> {
         let registers = self.store.registers();
         let this = &registers[from + 1];
         if construct {
-            if f.flags.arrow || f.flags.method {
+            if f.flags.arrow || f.flags.method || f.flags.generator {
                 return Err(self.unworded(ErrorKind::Type, "not a constructor"));
             }
             // The register holds `new.target` until now: the new object's prototype is that function's `prototype`,
@@ -857,8 +871,9 @@ impl<S: Store> Vm<S> {
         let registers = store.registers();
         let mut frames: Vec<Frame> = Vec::new();
         let mut at = entry;
-        let (mut pc, mut base) = (0usize, start);
-        let mut top = store.top().max(self.prepare(&at, this, base, argc, construct, 0)?);
+        let resumed = self.resuming.take();
+        let (mut pc, mut base) = (resumed.map_or(0, |pc| pc as usize), start);
+        let mut top = store.top().max(if resumed.is_some() { start + at.f.frame_size() } else { self.prepare(&at, this, base, argc, construct, 0)? });
         store.set_top(top);
         let mut constructing = construct;
         // The code and the feedback slots are the function's, kept apart from it: the loop reads them at every
@@ -937,10 +952,7 @@ impl<S: Store> Vm<S> {
                             } else if let (Some(x), Some(y)) = (as_number(a), as_number(b)) {
                                 set!($d, S::V::number($double(x, y)));
                             } else {
-                                match ok!(self.operands(Operator::$op, a, b)) {
-                                    Operands::Numbers(x, y) => set!($d, S::V::number($double(x, y))),
-                                    Operands::Done(v) => set!($d, v),
-                                }
+                                set!($d, ok!(self.arithmetic(Operator::$op, a, b)));
                             }
                         }
                     }};
@@ -952,13 +964,9 @@ impl<S: Store> Vm<S> {
                             $f(x, y)
                         } else {
                             see!($fb, seen(a, b));
-                            let operands = match (as_number(a), as_number(b)) {
-                                (Some(x), Some(y)) => Operands::Numbers(x, y),
-                                _ => ok!(self.operands(Operator::$op, a, b)),
-                            };
-                            match operands {
-                                Operands::Numbers(x, y) => $f(to_int32(x), to_int32(y)),
-                                Operands::Done(v) => v,
+                            match (as_number(a), as_number(b)) {
+                                (Some(x), Some(y)) => $f(to_int32(x), to_int32(y)),
+                                _ => ok!(self.arithmetic(Operator::$op, a, b)),
                             }
                         };
                         set!($d, v);
@@ -1260,8 +1268,11 @@ impl<S: Store> Vm<S> {
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
-                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } => ok!(self.object_op(op, r, &at)),
+                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
+                    Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),
+                    Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),
+                    Op::Resumed { d, m, g } => ok!(self.generator_told(base, d, m, g)),
                 }
                 continue 'run;
             };
@@ -1363,6 +1374,9 @@ impl<S: Store> Vm<S> {
         let f = cx.root(function.get())?;
         cx.define(f, names::LENGTH, cx.int(loaded.f.length.into()), Attrs::CONFIGURABLE)?;
         cx.define(f, names::NAME, cx.key_value(Key::Name(loaded.name))?, Attrs::CONFIGURABLE)?;
+        if loaded.f.flags.generator {
+            return self.furnish_generator(&cx, f);
+        }
         // A class's constructor gets the class's prototype object ([`Op::Class`]).
         if !loaded.f.flags.arrow && !loaded.f.flags.method && !loaded.f.flags.class {
             let proto = cx.object()?;
@@ -1568,7 +1582,7 @@ pub(crate) fn primitive_units<S: Store>(store: &S, v: S::V) -> Option<Vec<u16>> 
 }
 
 /// `Number::exponentiate`, which differs from IEEE `pow` when the exponent is NaN or the base is ±1 and the exponent infinite.
-fn power(a: f64, b: f64) -> f64 {
+pub(crate) fn power(a: f64, b: f64) -> f64 {
     if b.is_nan() || a.abs() == 1.0 && b.is_infinite() {
         f64::NAN
     } else {

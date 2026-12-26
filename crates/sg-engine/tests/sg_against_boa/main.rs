@@ -9,17 +9,26 @@ use sg_engine::{BoaEngine, Engine, SgEngine};
 
 mod arguments;
 mod array;
+mod atomics;
 mod bigint;
 mod buffer;
 mod builtins;
 mod classes;
+mod console;
+mod dataview;
 mod date;
 mod destructuring;
+mod disposable;
+mod early;
 mod errors;
+mod escapes;
 mod for_in;
 mod functions;
 mod generated;
+mod generators;
 mod global;
+mod index_writes;
+mod intl;
 mod iteration;
 mod iterator;
 mod json;
@@ -40,7 +49,11 @@ mod set;
 mod string;
 mod symbols;
 mod tagged;
+mod typed;
+mod typed_methods;
 mod vm_messages;
+mod weak;
+mod when_called;
 
 fn on_script_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     rustkit_js::spawn_script_thread("sg-against-boa", f).expect("thread").join().expect("engine panicked")

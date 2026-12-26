@@ -5,7 +5,7 @@
 //!
 //! Properties are kept in a list per object, with no shapes: this is the object model's stand-in as well as the
 //! heap's, and it is here to be right, not fast.
-use crate::store::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word};
+use crate::store::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word, MOST_BYTES};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -130,6 +130,13 @@ struct Obj {
     length_writable: bool,
 }
 
+impl Obj {
+    /// Whether an index is kept among the other properties.
+    fn lists_an_index(&self) -> bool {
+        self.props.iter().any(|p| matches!(p.key, Key::Index(_)))
+    }
+}
+
 #[derive(Default)]
 struct Bytes {
     data: Vec<u8>,
@@ -153,9 +160,8 @@ impl Bytes {
     }
 }
 
-/// The most bytes in one piece, and in all. And how much all maximums may come to: they take no memory here, but where
+/// The most bytes in all. And how much all maximums may come to: they take no memory here, but where
 /// each has its addresses set aside these run out, and a program can see it.
-const MOST_BYTES: u64 = 1 << 30;
 const ALL_BYTES: u64 = 4 << 30;
 const ALL_MAXIMUMS: u64 = 1 << 40;
 
@@ -217,6 +223,8 @@ pub struct Model {
     table_most: u32,
     /// How many closures of `with_string` and `with_bigint` are running: none may allocate, though here it would do no harm.
     lent: Cell<u32>,
+    /// Whether `put_element` ever does it.
+    puts_elements: Cell<bool>,
     /// Whether `with_elements` answers.
     lends_elements: Cell<bool>,
     lookups: Cell<u64>,
@@ -234,6 +242,7 @@ impl Model {
             made: Cell::new(0),
             table_most: Room::MOST,
             lent: Cell::new(0),
+            puts_elements: Cell::new(false),
             lends_elements: Cell::new(false),
             lookups: Cell::new(0),
         };
@@ -247,6 +256,11 @@ impl Model {
     /// Lets no table have more than `most` places (a power of two), so that a test can fill one.
     pub fn with_table_most(self, most: u32) -> Self {
         Model { table_most: most, ..self }
+    }
+
+    /// Lets `put_element` do what its contract allows. It is off at first, so that a test can run a program both ways.
+    pub fn put_elements(&self, puts: bool) {
+        self.puts_elements.set(puts);
     }
 
     pub fn collections(&self) -> u64 {
@@ -525,6 +539,25 @@ impl Heap {
         g
     }
 
+    /// Whether an assignment gives this object, which has no element `index`, a new plain one and does nothing else.
+    fn takes_new_element(&self, o: &Obj, index: u32) -> bool {
+        let fits = index < o.length || index == o.length && o.length_writable && index != u32::MAX;
+        // How far past the last element a new one may be.
+        let near = index as usize <= o.elements.len() + 1024;
+        if o.class != Class::Array || !o.extensible || !fits || !near || o.lists_an_index() {
+            return false;
+        }
+        let mut proto = o.proto;
+        while proto.kind() == Kind::Object {
+            let p = self.obj(proto);
+            if !p.class.stores_its_indices() || !p.elements.is_empty() || p.lists_an_index() {
+                return false;
+            }
+            proto = p.proto;
+        }
+        true
+    }
+
     fn define(&mut self, object: Value, key: Key, attrs: Attrs, value: Value, setter: Value) {
         if self.global_of(self.obj(object), key).is_some() {
             let Key::Name(atom) = key else { unreachable!() };
@@ -580,7 +613,6 @@ const OBJECT: u64 = 0xFFFD;
 impl Store for Model {
     type V = Value;
     const TABLES: bool = true;
-    const BYTES: bool = true;
 
     fn registers(&self) -> &[Cell<Value>] {
         &self.registers
@@ -812,6 +844,29 @@ impl Store for Model {
         o.props.iter_mut().find(|p| p.key == key).expect("put is for a property the object has").value = value;
     }
 
+    fn put_element(&self, object: &Cell<Value>, index: u32, value: &Cell<Value>) -> Result<bool, OutOfMemory> {
+        if !self.puts_elements.get() {
+            return Ok(false);
+        }
+        self.collect_if_stressed();
+        let mut heap = self.heap.borrow_mut();
+        let i = index as usize;
+        let o = heap.obj(object.get());
+        let there = o.elements.get(i).is_some_and(|v| v.kind() != Kind::Hole);
+        if !o.class.stores_its_indices() || !there && !heap.takes_new_element(o, index) {
+            return Ok(false);
+        }
+        let o = heap.obj_mut(object.get());
+        if i >= o.elements.len() {
+            o.elements.resize(i + 1, Value::hole());
+        }
+        o.elements[i] = value.get();
+        if o.class == Class::Array {
+            o.length = o.length.max(index + 1);
+        }
+        Ok(true)
+    }
+
     fn remove(&self, object: Value, key: Key) {
         let mut heap = self.heap.borrow_mut();
         if let Some(g) = heap.global_of(heap.obj(object), key) {
@@ -881,7 +936,7 @@ impl Store for Model {
         }
         let heap = self.heap.borrow();
         let o = heap.obj(object);
-        if matches!(o.class, Class::String | Class::Arguments) {
+        if !o.class.stores_its_indices() {
             return None;
         }
         self.lent.set(self.lent.get() + 1);

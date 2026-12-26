@@ -24,7 +24,7 @@ impl<S: Store> Vm<S> {
         cx.define(strings, cx.key("raw")?, raws, Attrs::NONE)?;
         for array in [strings, raws] {
             store.freeze_length(cx.peek(array));
-            cx.prevent_extensions(array);
+            cx.prevent_extensions(array)?;
         }
         if !kept.get().is_object() {
             kept.set(cx.peek(cx.array()?));

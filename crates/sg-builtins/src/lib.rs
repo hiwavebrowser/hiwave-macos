@@ -10,16 +10,22 @@
 #![forbid(unsafe_code)]
 
 mod array;
+mod atomics;
 mod bigint;
 mod boolean;
 mod buffer;
+mod console;
+mod dataview;
 mod date;
+mod disposable;
 mod error;
 mod fdlibm;
 mod function;
+mod generator;
 mod iterator;
 mod glibc;
 mod global;
+mod intl;
 mod json;
 mod map;
 mod math;
@@ -33,8 +39,10 @@ mod set;
 mod sort;
 mod string;
 mod symbol;
+mod typed;
+mod weak;
 
-pub use promise::{announce, end_of_turn, late_handlers};
+pub use promise::{announce, end_of_turn, late_handlers, queue_call, queue_microtask};
 use sg_vm::{intrinsic, kept, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
 /// What a native function returns.
@@ -78,8 +86,16 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     // The rest have no order among themselves.
     bigint::install(&cx)?;
     buffer::install(&cx)?;
+    typed::install(&cx)?;
+    dataview::install(&cx)?;
+    atomics::install(&cx)?;
     date::install(&cx)?;
+    disposable::install(&cx)?;
+    generator::install(&cx)?;
     global::install(&cx)?;
+    intl::install(&cx)?;
+    // Keeps functions of `Function.prototype` and of the global object.
+    console::install(&cx)?;
     json::install(&cx)?;
     map::install(&cx)?;
     number::install(&cx)?;
@@ -88,6 +104,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     regexp::install(&cx)?;
     set::install(&cx)?;
     string::install(&cx)?;
+    weak::install(&cx)?;
     // The realm made `print` before any of these; a shell adds it after them.
     cx.move_last(global, names::PRINT)
 }
@@ -125,9 +142,12 @@ fn absent_write<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let done = if !cx.is_object(receiver) {
         false
     } else if cx.same(receiver, holder) {
-        let ours = matches!(cx.own(holder, key)?, Some((attrs, ..)) if attrs.configurable());
+        let own = cx.own(holder, key)?.map(|(attrs, ..)| attrs);
+        let ours = own.is_some_and(Attrs::configurable);
+        let enumerable = own.is_some_and(Attrs::enumerable);
         if ours {
-            cx.define(holder, key, args.get(0), Attrs::HIDDEN)?;
+            let attrs = if enumerable { Attrs::DATA } else { Attrs::HIDDEN };
+            cx.define(holder, key, args.get(0), attrs)?;
         }
         ours
     } else {
@@ -193,6 +213,10 @@ fn link<S: Store>(cx: &Scope<'_, S>, proto: Local, constructor: Local) -> Result
 
 /// `LengthOfArrayLike`.
 fn length_of<S: Store>(cx: &Scope<'_, S>, object: Local) -> Result<u64, Halt> {
+    if cx.store().class(cx.peek(object)) == sg_vm::Class::Array {
+        // Its own property, always a number, and nothing can take its place.
+        return Ok(cx.store().length(cx.peek(object)).into());
+    }
     let scope = cx.child();
     let length = scope.get(object, names::LENGTH)?;
     scope.to_length(length)

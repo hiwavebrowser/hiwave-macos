@@ -111,9 +111,8 @@ const BIGINT_JSON: &[&str] = &[
     r#"E(function () { return JSON.stringify(1n); }); E(function () { return JSON.stringify({a: [1n]}); }); E(function () { return JSON.stringify(Object(1n)); }); S(JSON.stringify({a: 1n}, function (k, v) { return typeof v === 'bigint' ? v + 'n' : v; }), JSON.stringify([1], function (k, v) { return k === '0' ? 'x' : v; }), JSON.stringify({1: 'a', 2: 'b'}, [1n, 2]), JSON.stringify([1], null, 2n), JSON.parse(5n)); BigInt.prototype.toJSON = function (k) { return typeof this + this + k; }; S(JSON.stringify(1n), JSON.stringify({a: 1n, b: Object(2n)}), JSON.stringify([3n])); BigInt.prototype.toJSON = function () { 'use strict'; return typeof this; }; S(JSON.stringify(1n));"#,
 ];
 
-/// What needs a part that is not built: the locales' formats and the typed arrays.
+/// What needs a host's locale, which there is none of here, and the typed arrays.
 const MUST_STOP: &[&str] = &[
-    "print(typeof BigInt.prototype.toLocaleString);",
     "print((1234n).toLocaleString());",
     "print(typeof BigInt64Array);",
 ];

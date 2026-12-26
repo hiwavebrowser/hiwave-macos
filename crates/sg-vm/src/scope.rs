@@ -3,10 +3,11 @@
 //! A [`Local`] names a register above the running frames, so the collector keeps what it holds current. A [`Scope`]
 //! gives them out and takes them all back when it ends. Nothing here hands out a heap value that outlives the next
 //! allocation: [`Scope::peek`] is for tests of kind and for numbers.
-use crate::host::{Side, Zone};
+use crate::host::{Side, TagForm, Zone};
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, FUEL, RESERVE};
 use crate::runtime::Descriptor;
 use crate::store::{Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
+use crate::typed::{slots, View};
 use sg_bigint::{BigInt, Error, Meter, Ref};
 use std::cell::Cell;
 use std::marker::PhantomData;
@@ -349,9 +350,6 @@ impl<'v, S: Store> Scope<'v, S> {
         if !S::TABLES && matches!(class, Class::Map | Class::Set) {
             return Err(Halt::Unsupported("a map or set on a store without tables"));
         }
-        if !S::BYTES && class == Class::ArrayBuffer {
-            return Err(Halt::Unsupported("an ArrayBuffer on a store without bytes"));
-        }
         let v = self.store().new_object(self.cell(proto)?, class, slots).map_err(OutOfMemory::halt)?;
         self.root(v)
     }
@@ -390,40 +388,47 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(self.store().proto(self.peek(object)))
     }
 
+    // The next four cannot fail yet: they will run a program's code when the object is a proxy.
+
     /// `[[SetPrototypeOf]]` of an ordinary object: `false` when the object is not extensible or `proto` has
     /// `object` among its own prototypes. `proto` is an object or `null`.
-    pub fn set_proto(&self, object: Local, proto: Local) -> bool {
+    pub fn set_proto(&self, object: Local, proto: Local) -> R<bool> {
         let store = self.store();
         let (object, proto) = (self.peek(object), self.peek(proto));
         if store.proto(object).bits() == proto.bits() {
-            return true;
+            return Ok(true);
         }
         if !store.extensible(object) {
-            return false;
+            return Ok(false);
         }
         let mut p = proto;
         while p.is_object() {
             if p.bits() == object.bits() {
-                return false;
+                return Ok(false);
             }
             p = store.proto(p);
         }
         store.set_proto(object, proto);
-        true
+        Ok(true)
     }
 
-    pub fn is_extensible(&self, object: Local) -> bool {
-        self.store().extensible(self.peek(object))
+    pub fn is_extensible(&self, object: Local) -> R<bool> {
+        Ok(self.store().extensible(self.peek(object)))
     }
 
-    /// `[[PreventExtensions]]` of an ordinary object, which never refuses.
-    pub fn prevent_extensions(&self, object: Local) {
-        self.store().prevent_extensions(self.peek(object));
+    /// `[[PreventExtensions]]`. `false`, and nothing changes, for a typed array whose length can change with its buffer.
+    pub fn prevent_extensions(&self, object: Local) -> R<bool> {
+        let (store, o) = (self.store(), self.peek(object));
+        if store.class(o).element_size().is_some() && store.bytes_info(store.slot(o, slots::BYTES)).maximum.is_some() {
+            return Ok(false);
+        }
+        store.prevent_extensions(o);
+        Ok(true)
     }
 
     /// `IsArray`.
-    pub fn is_array(&self, value: Local) -> bool {
-        self.is_object(value) && self.class(value) == Class::Array
+    pub fn is_array(&self, value: Local) -> R<bool> {
+        Ok(self.is_object(value) && self.class(value) == Class::Array)
     }
 
     /// An array's `length`. Panics if it is not an array.
@@ -465,6 +470,13 @@ impl<'v, S: Store> Scope<'v, S> {
     /// `[[Set]]` of an object, for `receiver`: `false` when the assignment cannot be made.
     pub fn set_as(&self, object: Local, key: Key, value: Local, receiver: Local) -> R<bool> {
         self.vm.set(self.cell(object)?, key, self.cell(value)?, self.cell(receiver)?)
+    }
+
+    /// `object[index] = value` where that is no more than the store of one plain element: `true` when it is done, and
+    /// otherwise nothing has changed and [`Scope::set_as`] says what the assignment does. That one asks this first, so
+    /// only a caller that wants to know which of the two it was has a use for it.
+    pub fn put_element(&self, object: Local, index: u32, value: Local) -> R<bool> {
+        self.vm.put_element(self.cell(object)?, index, self.cell(value)?)
     }
 
     /// Makes `key` an own data property with these attributes, replacing what was there. For objects the library
@@ -629,6 +641,48 @@ impl<'v, S: Store> Scope<'v, S> {
 
     pub fn copy_bytes(&self, from: (Local, u64), to: (Local, u64), count: u64) -> bool {
         self.store().copy_bytes((self.peek(from.0), from.1), (self.peek(to.0), to.1), count)
+    }
+
+    // ---- typed arrays: see `typed` ----
+
+    /// Where the elements of a typed array are now. `None` if its buffer is detached, or too short now for the array.
+    pub fn view(&self, array: Local) -> Option<View> {
+        let array = self.peek(array);
+        self.vm.typed_view(array, self.store().class(array).element_size()?)
+    }
+
+    /// Element `i` of a typed array as a number, if there is one: nothing of the program runs.
+    pub fn number_at(&self, array: Local, i: u32) -> Option<f64> {
+        let array = self.peek(array);
+        let element = self.vm.load_element(array, self.store().class(array), i)?;
+        element.as_int32().map(f64::from).or_else(|| element.as_f64())
+    }
+
+    /// Stores `d` as element `i` of a typed array, if there is one: nothing of the program runs.
+    pub fn put_number(&self, array: Local, i: u32, d: f64) {
+        let array = self.peek(array);
+        self.vm.save_element(array, self.store().class(array), i, d);
+    }
+
+    /// As [`Scope::view`], for a `DataView`: its elements are its bytes.
+    pub fn data_view(&self, view: Local) -> Option<View> {
+        self.vm.typed_view(self.peek(view), 1)
+    }
+
+    /// The number that the bytes from `at` on are, as an element of a typed array of `class`; `little` says that the
+    /// lowest byte is first. `None` if they are not all there.
+    pub fn read_as(&self, class: Class, bytes: Local, at: u64, little: bool) -> R<Option<Local<'_>>> {
+        self.vm.read_as(class, self.peek(bytes), at, little).map(|value| self.root(value)).transpose()
+    }
+
+    /// Stores `d` as [`Scope::read_as`] reads it. `false`, and nothing is stored, if not all of its bytes are there.
+    pub fn write_as(&self, class: Class, bytes: Local, at: u64, d: f64, little: bool) -> bool {
+        self.vm.write_as(class, self.peek(bytes), at, d, little)
+    }
+
+    /// Whether `object` is a typed array and `key` stands for one of its elements, there or not.
+    pub fn is_element_key(&self, object: Local, key: Key) -> bool {
+        self.is_object(object) && self.vm.is_element_key(self.class(object), key)
     }
 
     // ---- functions ----
@@ -809,9 +863,24 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.around.host.as_ref()?.locale()
     }
 
+    /// The order of two texts in `locale`, where something was given that knows it ([`crate::Vm::set_collate`]).
+    pub fn collate(&self, locale: &str, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
+        self.vm.around.collate.get()?(locale, a, b)
+    }
+
+    /// A language tag in one of its forms, where something was given that knows them ([`crate::Vm::set_retag`]).
+    pub fn retag(&self, form: TagForm, tag: &str) -> Option<String> {
+        self.vm.around.retag.get()?(form, tag)
+    }
+
     /// Hands `read` the local time zone at `at`, a time on `side`'s clock.
     pub fn zone<T>(&self, at: i64, side: Side, read: impl FnOnce(&Zone) -> T) -> R<T> {
         self.vm.around.zone(at, side, read)
+    }
+
+    /// Tells the host of a message of `console`.
+    pub fn console(&self, method: &str, text: &[u16]) {
+        self.vm.around.console(method, text);
     }
 
     // ---- conversions ----

@@ -71,6 +71,8 @@ pub struct Flags {
     /// The value of a key that is a number, and without a name. It may have been written `5: ..`, which names it, or
     /// `[5]: ..`, which does not.
     pub number_key: bool,
+    /// A generator function: a call makes a generator, and it cannot be constructed.
+    pub generator: bool,
 }
 
 /// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses
@@ -96,6 +98,9 @@ pub struct Function {
     pub templates: Vec<Box<[Part]>>,
     pub handlers: Vec<Handler>,
     pub positions: Vec<Position>,
+    /// What the compiler does not have yet, for a function whose body it could not compile: its code is then one
+    /// [`Op::NotBuilt`], so the program stops when the function is called and not before.
+    pub not_built: Option<&'static str>,
 }
 
 impl Function {

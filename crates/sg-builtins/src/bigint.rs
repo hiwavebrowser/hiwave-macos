@@ -1,6 +1,6 @@
 //! `BigInt`, its two functions, and its prototype. The arithmetic is in `sg-bigint` and the operators in `sg-vm`.
 use crate::message::{tell, Part};
-use crate::{built, constructor, lacking, link, members, Out};
+use crate::{built, constructor, intl, link, members, Out};
 use sg_bigint::{BigInt, Error};
 use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Hint, Key, Kind, Local, Scope, Store};
 
@@ -14,8 +14,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let bigint = constructor(&cx, "BigInt", 1, construct::<S>, proto, &statics)?;
     link(&cx, proto, bigint)?;
     let methods = [
-        // Needs the locales' formats.
-        lacking("toLocaleString"),
+        built("toLocaleString", 0, to_locale_string::<S>),
         built("toString", 0, to_string::<S>),
         built("valueOf", 0, value_of::<S>),
     ];
@@ -98,4 +97,9 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn value_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     this_bigint(cx, args.this(), "valueOf")
+}
+
+fn to_locale_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let value = this_bigint(cx, args.this(), "toLocaleString")?;
+    intl::number_format::to_locale_string(cx, value, &args, "BigInt.prototype.toLocaleString")
 }
