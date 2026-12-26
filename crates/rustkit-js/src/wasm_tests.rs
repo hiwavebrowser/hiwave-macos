@@ -291,8 +291,7 @@ fn memory_descriptor_and_import_errors() {
 /// - grow(n > 0) fails: a RangeError from JS and -1 from wasm. Chrome 148
 ///   grows (grow(1) answers 1, the old buffer is detached, the new one is
 ///   131072 long) and fails only past the maximum (RangeError / -1);
-/// - a module-defined memory's exported buffer is a TypeError naming the
-///   limit; the module itself runs (memory.size 1). Chrome: 65536 bytes.
+/// Module-defined memory exposes its bytes even with growth disabled.
 #[test]
 fn w1_limits_grow_and_module_defined_memory() {
     let mut rt = rt();
@@ -303,8 +302,8 @@ fn w1_limits_grow_and_module_defined_memory() {
             r.push(ex.grow(1), m.buffer.byteLength); \
             var own = new WebAssembly.Instance(new WebAssembly.Module({OWNMEM})).exports; \
             r.push(Object.prototype.toString.call(own.mem), own.size()); \
-            try {{ own.mem.buffer; r.push('buffer'); }} catch (e) {{ r.push(e.constructor.name); }} r.join('|')")),
-        "RangeError|-1|65536|[object WebAssembly.Memory]|1|TypeError"
+            r.push(own.mem.buffer.byteLength); r.join('|')")),
+        "RangeError|-1|65536|[object WebAssembly.Memory]|1|65536"
     );
 }
 
@@ -497,7 +496,6 @@ fn portable_memory_cases() {
     let mut expected = chrome.clone();
     // Fixed-size memories. Remove each override when its case matches Chrome.
     for (key, baseline) in [
-        ("exported", serde_json::json!("TypeError")),
         ("zero", serde_json::json!([1, true, 65536])),
         ("callback", serde_json::json!(["RangeError", 65536, 65536, 42])),
         ("empty", serde_json::json!(["RangeError", 0])),
@@ -507,4 +505,14 @@ fn portable_memory_cases() {
         expected[key] = baseline;
     }
     assert_eq!(actual, expected, "Chrome 148: {chrome}");
+}
+
+/// Same JS fixture in pinned Chrome 148 and in a fresh RustKit realm.
+#[test]
+fn exported_memory_aliases() {
+    let fixture = include_str!("../tests/fixtures/wasm_exports.js");
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/wasm_exports_cft148.json")).unwrap();
+    let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &format!("{fixture}()"))).unwrap();
+    assert_eq!(actual, expected);
 }
