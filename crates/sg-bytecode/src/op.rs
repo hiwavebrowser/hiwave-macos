@@ -279,6 +279,8 @@ ops! {
     /// A new object whose prototype is `Object.prototype`.
     NewObject { d: W }
     NewArray { d: W }
+    /// A new regular expression: a literal's text and its flags, as `sg_regexp::Flags::bits` gives them.
+    RegExp { d: W, source: Name, flags: Int32 }
     /// What the function of tagged template `t` is given first: the frozen array of its strings. Each template has one
     /// array, made when it is first reached and the same ever after.
     LoadTemplate { d: W, t: Tpl }
@@ -356,8 +358,30 @@ ops! {
     /// Throws the `TypeError` of a property read from `undefined` or `null`, before such a key is converted.
     CheckObject { a: R }
 
+    /// The first instruction of a generator function's body, after its parameters and declarations: makes the
+    /// generator object into `d` and keeps this frame's registers in it, to go on at `to`. The next instruction
+    /// returns `d` to the caller.
+    Generator { d: W, to: To }
+    /// Keeps this frame's registers in the generator `g`, to go on at `to`. The next instruction returns what is
+    /// yielded.
+    Suspend { g: R, to: To }
+    /// Where a generator or async function goes on. `d` gets the value it was resumed with and `m` whether that was
+    /// by `return`; if it was by `throw`, the value is thrown here.
+    Resumed { d: W, m: R, g: R }
+    /// The first instruction of an async function: makes its promise and suspended state into `d`.
+    Async { d: W }
+    /// `await a`: saves this frame's registers into async state `g` to go on at `to`, waits on `a`, and puts the
+    /// function's promise into `d` so the next instruction can return it.
+    Await { d: W, a: R, g: R, to: To }
+    /// Resolves (`reject` 0) or rejects (`reject` 1) the promise of async state `g` with `a`, drops `g`'s frame, and
+    /// puts the promise into `d`.
+    AsyncSettle { d: W, g: R, a: R, reject: Int8 }
+
     /// `debugger;`
     Debugger { }
+    /// Stops the program as unsupported, with the words of [`crate::Function::not_built`]: the code of a function
+    /// whose body has something the compiler does not have yet.
+    NotBuilt { }
 }
 
 const _: () = assert!(std::mem::size_of::<Op>() == 8);

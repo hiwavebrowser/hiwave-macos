@@ -54,7 +54,7 @@ impl<S: Store> Vm<S> {
             let each = cx.child();
             let object = each.root(object(*module)?)?;
             each.define(object, Key::TO_STRING_TAG, each.string("Module")?, Attrs::NONE)?;
-            each.prevent_extensions(object);
+            let _ = each.prevent_extensions(object)?;
         }
         // Nothing from here on can fail.
         let all = self.store.registers()[intrinsic::MODULES].get();

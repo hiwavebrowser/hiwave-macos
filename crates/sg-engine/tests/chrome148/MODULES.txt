@@ -132,9 +132,9 @@ a
 ==== sg-case a39371bdd8fc3cd1
 a
 # throw Uncaught
-==== sg-case cab08653156a2603
+==== sg-case 6eba129298c7383c
 1
-# throw TypeError: Cannot read properties of null (reading 'x')
+# throw TypeError: Cannot convert undefined or null to object
 ==== sg-case 8938a0a4432a92ec
 block 10
 111 10 10

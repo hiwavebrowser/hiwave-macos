@@ -69,11 +69,14 @@ pub mod kept {
         /// `Symbol.for`'s registry: an object with a symbol by each key, and one with the key by each symbol.
         SYMBOL_BY_KEY: 34, 1;
         KEY_BY_SYMBOL: 35, 1;
+        SUPPRESSED_ERROR_PROTO: 36, 1;
+        DISPOSABLE_STACK_PROTO: 37, 1;
         /// Two registers for each part of the library, to use as its file sees fit: this one and the next. Not every
         /// part is built yet.
         DATE: 38, 2;
         GLOBAL: 40, 2;
-        JSON: 42, 2;
+        ASYNC_DISPOSABLE_STACK_PROTO: 42, 1;
+        LOCALE: 43, 1;
         MAP: 44, 2;
         NUMBER: 46, 2;
         /// `Promise.prototype` and `Promise`.
@@ -81,7 +84,9 @@ pub mod kept {
         /// The prototypes of what an iterator's lazy methods and `Iterator.from` make.
         ITERATOR_HELPER_PROTO: 50, 1;
         WRAPPED_ITERATOR_PROTO: 51, 1;
-        REGEXP: 52, 2;
+        /// `RegExp.prototype`, and its `exec` as the realm made it.
+        REGEXP: 52, 1;
+        REGEXP_EXEC: 53, 1;
         SET: 54, 2;
         STRING: 56, 2;
         /// `%IteratorPrototype%` and `%ArrayIteratorPrototype%`.
@@ -91,8 +96,24 @@ pub mod kept {
         ERROR_TO_STRING: 60, 1;
         AGGREGATE_ERROR_PROTO: 61, 1;
         BUFFER: 62, 1;
+        DATA_VIEW: 64, 1;
         /// The lists of rejected promises, see `promise/rejected.rs`.
         REJECTED: 67, 1;
+        /// The prototypes of `WeakMap`, `WeakSet`, `WeakRef` and `FinalizationRegistry`.
+        WEAK: 68, 4;
+        /// `%TypedArray%.prototype.values`, which is its iterator too, and `%ArrayIteratorPrototype%.next`, as the realm made them.
+        TYPED_VALUES: 72, 1;
+        ARRAY_ITERATOR_NEXT: 73, 1;
+        /// The prototypes of the ten typed arrays, in the order of `typed::KINDS`.
+        TYPED: 74, 10;
+        /// The prototype of every generator function, and the one their `prototype` objects have.
+        GENERATOR_FUNCTION_PROTO: 84, 1;
+        GENERATOR_PROTO: 85, 1;
+        /// The text of the last RegExp match, and what `RegExp.input` gives.
+        REGEXP_SUBJECT: 86, 1;
+        REGEXP_INPUT: 87, 1;
+        /// The prototype of every async function (`%AsyncFunction.prototype%`).
+        ASYNC_FUNCTION_PROTO: 88, 1;
     }
 }
 

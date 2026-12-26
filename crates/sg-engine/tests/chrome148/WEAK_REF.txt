@@ -1,0 +1,72 @@
+==== sg-case 07dbf6305fd8fa77
+true 1 false true
+TypeError: WeakRef: invalid target
+TypeError: WeakRef: invalid target
+TypeError: WeakRef: invalid target
+TypeError: WeakRef: invalid target
+TypeError: WeakRef: invalid target
+TypeError: WeakRef: invalid target
+true
+true
+true
+true
+true
+true
+# ok
+==== sg-case 3f974efaa1958c45
+undefined undefined undefined true false true false
+TypeError: FinalizationRegistry.prototype.register: target and holdings must not be same
+TypeError: FinalizationRegistry.prototype.register: invalid target
+TypeError: FinalizationRegistry.prototype.register: invalid target
+TypeError: FinalizationRegistry.prototype.register: invalid target
+TypeError: Invalid unregisterToken ('5')
+undefined
+TypeError: Invalid unregisterToken ('null')
+TypeError: Invalid unregisterToken ('undefined')
+TypeError: Invalid unregisterToken ('5')
+TypeError: Invalid unregisterToken ('Symbol(r)')
+false
+undefined true
+TypeError: FinalizationRegistry.prototype.register: target and holdings must not be same
+TypeError: FinalizationRegistry.prototype.register: invalid target
+TypeError: FinalizationRegistry: cleanup must be callable
+TypeError: FinalizationRegistry: cleanup must be callable
+TypeError: FinalizationRegistry: cleanup must be callable
+TypeError: FinalizationRegistry: cleanup must be callable
+TypeError: FinalizationRegistry: cleanup must be callable
+# ok
+==== sg-case 6bbf7af9dffcb2fc
+true false true false
+false true
+undefined
+# ok
+==== sg-case 717457c91d3cac21
+true true true true
+TypeError
+TypeError
+5
+undefined
+3
+# ok
+==== sg-case 2edb6305554fc990
+prototype read
+true
+prototype read
+true
+prototype read
+true
+prototype read
+true
+TypeError: WeakRef: invalid target
+TypeError: FinalizationRegistry: cleanup must be callable
+prototype read
+TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+# ok
+==== sg-case f9b40ee801de1a32
+TypeError: Method Map.prototype.get called on incompatible receiver [object WeakMap]
+TypeError: Method Map.prototype.get called on incompatible receiver [object WeakSet]
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object]
+TypeError: Method Map.prototype.get called on incompatible receiver [object Object]
+1 true
+2
+# ok

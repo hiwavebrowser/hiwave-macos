@@ -87,7 +87,7 @@ pub(crate) fn set_prototype<S: Store>(cx: &Scope<'_, S>, object: Local, proto: L
         let now = scope.proto(object)?;
         return Ok(scope.same(now, proto));
     }
-    Ok(cx.set_proto(object, proto))
+    cx.set_proto(object, proto)
 }
 
 /// As [`set_prototype`], for what throws when the object refuses.
@@ -96,7 +96,7 @@ fn set_prototype_or_throw<S: Store>(cx: &Scope<'_, S>, object: Local, proto: Loc
         Ok(())
     } else if cx.same(object, cx.at(intrinsic::OBJECT_PROTO)) {
         Err(cx.type_error("Immutable prototype object 'Object.prototype' cannot have their prototype set"))
-    } else if cx.is_extensible(object) {
+    } else if cx.is_extensible(object)? {
         Err(cx.type_error("Cyclic __proto__ value"))
     } else {
         Err(complain(cx, "", object, " is not extensible"))
@@ -162,7 +162,7 @@ fn define_or_throw<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, propert
     if is_absent(cx, object, key)? {
         return Err(Halt::Unsupported("redefining a built-in that is not there yet"));
     }
-    let length_was_writable = is_length(cx, object, key) && is_writable(cx, object, key)?;
+    let length_was_writable = is_length(cx, object, key)? && is_writable(cx, object, key)?;
     if cx.define_own(object, key, property)? {
         return Ok(());
     }
@@ -178,13 +178,15 @@ fn define_or_throw<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, propert
     }
     Err(if cx.has_own(object, key)? {
         about_key(cx, "Cannot redefine property: ", key, "")
+    } else if cx.is_element_key(object, key) {
+        cx.type_error("Invalid typed array index")
     } else {
         about_key(cx, "Cannot define property ", key, ", object is not extensible")
     })
 }
 
-pub(crate) fn is_length<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> bool {
-    key == names::LENGTH && cx.is_array(object)
+pub(crate) fn is_length<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<bool, Halt> {
+    Ok(key == names::LENGTH && cx.is_array(object)?)
 }
 
 pub(crate) fn is_writable<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<bool, Halt> {
@@ -232,7 +234,7 @@ pub(crate) fn refused_assignment<S: Store>(cx: &Scope<'_, S>, object: Local, key
             }
             Some(attrs) if !attrs.writable() => read_only(key),
             Some(_) if length => Ok(element_stays(cx, of_length, object)),
-            _ if cx.is_extensible(object) && cx.is_array(object) => read_only(names::LENGTH),
+            _ if cx.is_extensible(object)? && cx.is_array(object)? => read_only(names::LENGTH),
             _ => Ok(about_key(cx, "Cannot add property ", key, ", object is not extensible")),
         }
     };
@@ -272,7 +274,7 @@ fn assign<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
             let Some((attrs, value, _)) = each.own(from, key)? else { continue };
             if attrs.enumerable() {
                 let v = own_value(&each, from, key, attrs, value)?;
-                let length = is_length(&each, to, key) && is_writable(&each, to, key)?;
+                let length = is_length(&each, to, key)? && is_writable(&each, to, key)?;
                 if !each.set_as(to, key, v, to)? {
                     return Err(refused_assignment(&each, to, key, length));
                 }
@@ -436,10 +438,16 @@ fn values<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 /// `SetIntegrityLevel`.
 fn set_integrity<S: Store>(cx: &Scope<'_, S>, object: Local, frozen: bool) -> Result<(), Halt> {
-    cx.prevent_extensions(object);
+    if !cx.prevent_extensions(object)? {
+        return Err(cx.type_error(if frozen { "Cannot freeze" } else { "Cannot seal" }));
+    }
     // Chrome refuses to seal a module's namespace where it refuses to freeze it.
     let frozen = frozen || cx.class(object) == Class::Namespace;
     for key in cx.own_keys(object)? {
+        // Elements can be neither. V8 does the rest first, and then says so.
+        if cx.is_element_key(object, key) {
+            continue;
+        }
         let each = cx.child();
         each.charge(1)?;
         let mut d = Property { configurable: Some(false), ..Property::default() };
@@ -451,21 +459,34 @@ fn set_integrity<S: Store>(cx: &Scope<'_, S>, object: Local, frozen: bool) -> Re
         }
         define_or_throw(&each, object, key, &d)?;
     }
+    if cx.class(object).element_size().is_some() && cx.view(object).is_some_and(|view| view.length > 0) {
+        let what = if frozen { "freeze" } else { "seal" };
+        return Err(cx.type_error(&format!("Cannot {what} array buffer views with elements")));
+    }
     Ok(())
 }
 
 /// `TestIntegrityLevel`.
 fn test_integrity<S: Store>(cx: &Scope<'_, S>, object: Local, frozen: bool) -> Result<bool, Halt> {
-    if cx.is_extensible(object) {
+    if cx.is_extensible(object)? {
+        return Ok(false);
+    }
+    let array = cx.is_array(object)?;
+    // V8 goes by the length a typed array was made with, also when its buffer is detached, and asks only whether it is
+    // frozen: one that is not extensible counts as sealed, though its elements are configurable.
+    if frozen && cx.class(object).element_size().is_some() && cx.to_number(cx.slot(object, sg_vm::typed::slots::LENGTH)?)? > 0.0 {
         return Ok(false);
     }
     for key in cx.own_keys(object)? {
+        if cx.is_element_key(object, key) {
+            continue;
+        }
         let each = cx.child();
         each.charge(1)?;
         let Some((attrs, ..)) = each.own(object, key)? else { continue };
         // V8 does not look at whether an array's `length` can be written, nor a function's own `prototype`.
         let looked_at = || match key {
-            names::LENGTH => !cx.is_array(object),
+            names::LENGTH => !array,
             names::PROTOTYPE => !cx.is_constructor(object) || cx.is_native(object),
             _ => true,
         };
@@ -494,15 +515,15 @@ fn seal<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn prevent_extensions<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = args.get(0);
-    if cx.is_object(object) {
-        cx.prevent_extensions(object);
+    if cx.is_object(object) && !cx.prevent_extensions(object)? {
+        return Err(cx.type_error("Cannot prevent extensions"));
     }
     Ok(object)
 }
 
 fn is_extensible<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = args.get(0);
-    Ok(cx.boolean(cx.is_object(object) && cx.is_extensible(object)))
+    Ok(cx.boolean(cx.is_object(object) && cx.is_extensible(object)?))
 }
 
 fn is_frozen<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -718,6 +739,7 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
                     Class::String => "String",
                     Class::Arguments => "Arguments",
                     Class::Date => "Date",
+                    Class::RegExp => "RegExp",
                     _ => "Object",
                 }
             }
