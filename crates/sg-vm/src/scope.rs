@@ -7,7 +7,7 @@ use crate::host::{Side, TagForm, Zone};
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, FUEL, RESERVE};
 use crate::runtime::Descriptor;
 use crate::store::{Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
-use crate::typed::{slots, View};
+use crate::typed::View;
 use sg_bigint::{BigInt, Error, Meter, Ref};
 use std::cell::Cell;
 use std::marker::PhantomData;

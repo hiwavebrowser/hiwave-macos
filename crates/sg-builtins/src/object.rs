@@ -344,9 +344,9 @@ enum Listed {
 }
 
 /// `[[Get]]` of a property that [`Scope::own`] just gave: its value, which nothing can have changed since, or what
-/// its getter answers.
+/// its getter or proxy `get` trap answers.
 fn own_value<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local, key: Key, attrs: Attrs, value: Local<'s>) -> Out<'s> {
-    if attrs.accessor() {
+    if attrs.accessor() || cx.class(object) == Class::Proxy {
         cx.get(object, key)
     } else {
         Ok(value)

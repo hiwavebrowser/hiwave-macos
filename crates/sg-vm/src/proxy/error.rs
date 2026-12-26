@@ -62,7 +62,11 @@ impl<S: Store> Vm<S> {
     pub(crate) fn record_define_refusal(&self, object: S::V, key: Key) -> bool {
         let class = self.store.class(object);
         let refusal = if self.is_element_key(class, key) {
-            Refusal::InvalidTypedIndex
+            if self.element_at(object, key).is_some() {
+                Refusal::CannotRedefine(key)
+            } else {
+                Refusal::InvalidTypedIndex
+            }
         } else if self.is_string_index(object, key)
             || (class == Class::String && key == crate::names::LENGTH)
             || (class == Class::Array && key == crate::names::LENGTH)

@@ -857,14 +857,9 @@ impl<S: Store> Vm<S> {
             if f.flags.arrow || f.flags.method || f.flags.generator || f.flags.async_fn {
                 return Err(self.unworded(ErrorKind::Type, "not a constructor"));
             }
-            // The register holds `new.target` until now: the new object's prototype is that function's `prototype`,
-            // which for a function is its own data property.
-            let own = self.store.own(this.get(), names::PROTOTYPE);
-            if own.as_ref().is_some_and(|p| p.attrs.accessor()) {
-                return Err(Halt::Unsupported("a getter for prototype"));
-            }
-            let proto = own.map(|p| p.value).filter(|p| p.is_object());
-            this.set(proto.unwrap_or_else(|| registers[intrinsic::OBJECT_PROTO].get()));
+            // The register holds `new.target` until now: `GetPrototypeFromConstructor` reads its `prototype`.
+            let proto = self.construct_proto(this.get())?;
+            this.set(if proto.is_object() { proto } else { registers[intrinsic::OBJECT_PROTO].get() });
             this.set(self.store.new_object(this, Class::Ordinary, 0).map_err(OutOfMemory::halt)?);
         } else if this.get().is_nullish() {
             this.set(registers[intrinsic::GLOBAL].get());
