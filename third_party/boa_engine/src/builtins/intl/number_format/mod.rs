@@ -955,7 +955,8 @@ pub(crate) fn js_string_to_fixed_decimal(string: &JsString) -> Option<Decimal> {
     // Parse numbers that begin with `0b`, `0o` and `0x`.
     let s = if let Some(base) = base {
         let string = &string[2..];
-        if string.is_empty() {
+        // HIWAVE PATCH (digits-without-sign): `from_str_radix` takes a sign and underscores too.
+        if string.is_empty() || !string.chars().all(|c| c.is_digit(base)) {
             return None;
         }
         let int = BigInt::from_str_radix(string, base).ok()?;

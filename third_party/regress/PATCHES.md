@@ -54,3 +54,23 @@ apart from "no match". The older entry points never poll. One single-character r
 the input. Marked `HIWAVE PATCH (regex-steps)`.
 
 **Tests.** `crates/rustkit-js/tests/regex_steps.rs`.
+
+## Patch: an escape's digits have no sign (`digits-without-sign`)
+
+**Why.** `/\u+041/u` matched an `A`: `from_str_radix` takes a leading `+`. And when a high surrogate's escape was
+followed by a `\u` that is no low surrogate, the pattern went on behind that `\u`: `/\uD83D\u0041/` looked for `0041`.
+
+**What.** `src/parse.rs`: `hex_value` checks the digits; the position to go back to is taken before the `\u`; a wrong `\u` is an error with `v` too. Marked
+`HIWAVE PATCH (digits-without-sign)`; the whole of it is in `third_party/boa_engine/patches/digits-without-sign.md`.
+
+**Tests.** `crates/rustkit-js/tests/digits_without_sign.rs`.
+
+## Patch: a pattern without `u` is code units (`code-units`)
+
+**Why.** `/\uD83D\uDE00/` never matched the character it is written for: the two escapes were joined to one code point
+though the text is matched by code units. And `/\u{2}/` matched U+0002 where it means two `u`.
+
+**What.** `src/parse.rs`: `try_escape_unicode_sequence` joins a pair and reads `\u{...}` only with `u` or `v` and in a
+group's name. Marked `HIWAVE PATCH (code-units)`.
+
+**Tests.** `crates/rustkit-js/tests/digits_without_sign.rs`.

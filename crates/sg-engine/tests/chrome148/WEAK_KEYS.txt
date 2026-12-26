@@ -1,0 +1,101 @@
+==== sg-case f052c3d8d52e8809
+TypeError: Invalid value used as weak map key
+TypeError: Invalid value used in weak set
+undefined false false false false
+TypeError: Invalid value used as weak map key
+TypeError: Invalid value used in weak set
+undefined false false false false
+TypeError: Invalid value used as weak map key
+TypeError: Invalid value used in weak set
+undefined false false false false
+TypeError: Invalid value used as weak map key
+TypeError: Invalid value used in weak set
+undefined false false false false
+TypeError: Invalid value used as weak map key
+TypeError: Invalid value used in weak set
+undefined false false false false
+TypeError: Invalid value used as weak map key
+TypeError: Invalid value used in weak set
+undefined false false false false
+TypeError: Invalid value used as weak map key
+TypeError: Invalid value used in weak set
+undefined false false false false
+true true 0 true true
+true true 1 true true
+true true 2 true true
+true true 3 true true
+true true 4 true true
+true true 5 true true
+true true 6 true true
+0 true false false undefined true false
+1 true false false undefined true false
+2 true false false undefined true false
+3 true false false undefined true false
+4 true false false undefined true false
+5 true false false undefined true false
+6 true false false undefined true false
+# ok
+==== sg-case 717342963e940980
+true undefined false undefined
+true
+true undefined
+3 undefined false false
+frozen
+TypeError: Invalid value used as weak map key
+TypeError: Invalid value used in weak set
+# ok
+==== sg-case 4e6eb63b23a5e0ef
+1 1 1
+true Symbol(z)
+5 5
+TypeError: Invalid value used as weak map key
+TypeError: Invalid value used as weak map key
+TypeError: WeakMap.prototype.getOrInsertComputed is not a function
+TypeError: WeakMap.prototype.getOrInsertComputed is not a function
+TypeError: WeakMap.prototype.getOrInsertComputed is not a function
+'outer'
+outer
+thrown 'out'
+true 1
+true
+# ok
+==== sg-case 4eb027cfcd38f31c
+TypeError: Invalid value used as weak map key
+TypeError: Iterator value 5 is not an entry object
+TypeError: Invalid value used as weak map key
+TypeError: Invalid value used in weak set
+TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: Iterator value x is not an entry object
+'v'
+TypeError: Invalid value used in weak set
+false
+TypeError: Invalid value used as weak map key
+# ok
+==== sg-case 50a86cbb9dde26c6
+open
+next
+return
+TypeError: Iterator value 5 is not an entry object
+open
+next
+return
+TypeError: Invalid value used as weak map key
+open
+next
+return
+TypeError: Invalid value used in weak set
+open
+next
+next
+true
+TypeError: '5' returned for property 'set' of object '#<WeakMap>' is not a function
+true
+mine 1 2
+mine 3 4
+add read
+add 1
+add 2
+add read
+TypeError: 'null' returned for property 'add' of object '#<WeakSet>' is not a function
+# ok

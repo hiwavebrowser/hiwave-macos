@@ -204,13 +204,6 @@ Error N Error: M N: M M Error true 1: 2 RangeError: r
 TypeError
 TypeError
 # ok
-==== sg-case 27a356b5e4830032
-true true TypeError true true string
-true true true
-true true
-true
-made
-# ok
 ==== sg-case d0bdbd2e9ca40357
 MyErr: bad true true true
 via call false true true

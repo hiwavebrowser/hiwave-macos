@@ -1,0 +1,310 @@
+==== sg-case 274e63a1ea1fb10e
+TypeError: Cannot read properties of null (reading 'x')
+TypeError: Cannot read properties of undefined (reading 'x')
+TypeError: Cannot read properties of null (reading '0')
+TypeError: Cannot read properties of undefined (reading 'a b')
+TypeError: object null is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: Cannot read properties of undefined
+# ok
+==== sg-case f8f430a70266c270
+TypeError: Cannot read properties of null (reading 'b')
+TypeError: Cannot read properties of undefined (reading 'b')
+TypeError: Cannot read properties of null (reading 'x')
+TypeError: Cannot read properties of undefined (reading 'y')
+TypeError: Cannot read properties of undefined (reading '1.5')
+# ok
+==== sg-case 8fda22dfa49c7e1c
+TypeError: Cannot set properties of null (setting 'x')
+TypeError: Cannot set properties of undefined (setting 'x')
+TypeError: Cannot set properties of null (setting '1')
+TypeError: Cannot set properties of undefined (setting 'Symbol(s)')
+TypeError: Cannot read properties of null (reading 'x')
+TypeError: Cannot read properties of undefined (reading 'x')
+TypeError: Cannot convert undefined or null to object
+# ok
+==== sg-case 56dde27c6bd65a33
+TypeError: o.f is not a function
+TypeError: o.a.g is not a function
+TypeError: und is not a function
+TypeError: o.k is not a function
+TypeError: o.str is not a function
+TypeError: o[1] is not a function
+TypeError: 1 is not a function
+TypeError: null is not a function
+# ok
+==== sg-case b8827639f3d69291
+TypeError: o[name] is not a function
+TypeError: o[s] is not a function
+TypeError: Cannot read properties of undefined (reading 'b')
+TypeError: (intermediate value)(...) is not a function
+TypeError: [1,2].nope is not a function
+TypeError: "str" is not a function
+TypeError: (o.x || o.y) is not a function
+TypeError: .new.target is not a function
+# ok
+==== sg-case ead15a140ebf4770
+TypeError: f(...) is not a function
+TypeError: o.m(...).q is not a function
+TypeError: o?.z is not a function
+TypeError: this.nothing is not a function
+TypeError: globalThis.nothing is not a function
+TypeError: arguments[0] is not a function
+TypeError: "x" is not a function
+# ok
+==== sg-case fe18d64e8d51b362
+TypeError: (intermediate value).none is not a function
+TypeError: (intermediate value).none is not a function
+TypeError: (intermediate value).g is not a function
+# ok
+==== sg-case a255b0b4e744825c
+TypeError: 5 is not iterable
+TypeError: o is not iterable
+TypeError: und is not iterable
+TypeError: o is not iterable
+TypeError: null is not iterable
+TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+TypeError: und is not iterable (cannot read property undefined)
+TypeError: Cannot read properties of undefined (reading 'q')
+# ok
+==== sg-case 344fc27913f78235
+TypeError: null is not iterable
+TypeError: o is not iterable
+TypeError: number 1 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: .for is not iterable
+# ok
+==== sg-case 8c12c0a190c6e9ac
+TypeError: bad is not iterable
+TypeError: Result of the Symbol.iterator method is not an object
+TypeError: number 1 is not a function
+TypeError: Iterator result 7 is not an object
+TypeError: Iterator result 7 is not an object
+TypeError: Iterator result 7 is not an object
+# ok
+==== sg-case 24c031600e3902fb
+TypeError: Cannot destructure property 'a' of 'null' as it is null.
+TypeError: Cannot destructure property 'a' of 'undefined' as it is undefined.
+TypeError: Cannot destructure 'null' as it is null.
+TypeError: Cannot read properties of undefined (reading 'b')
+TypeError: Cannot read properties of null (reading 'b')
+TypeError: Cannot destructure property 'a' of 'undefined' as it is undefined.
+TypeError: Cannot destructure property 'a' of 'null' as it is null.
+TypeError: Cannot destructure 'null' as it is null.
+TypeError: Cannot destructure 'null' as it is null.
+# ok
+==== sg-case 9ceff30b79b17fcf
+TypeError: 5 is not a constructor
+TypeError: o.f is not a constructor
+TypeError: o.h is not a constructor
+TypeError: und is not a constructor
+TypeError: (intermediate value) is not a constructor
+TypeError: Math.max is not a constructor
+TypeError: o.g.call is not a constructor
+TypeError: o.f is not a constructor
+TypeError: o.f is not a constructor
+TypeError: null is not a constructor
+# ok
+==== sg-case 8a4b7a5fdabb1bea
+TypeError: m.method is not a constructor
+TypeError: C.s is not a constructor
+TypeError: Object.getOwnPropertyDescriptor(...).get is not a constructor
+TypeError: Symbol is not a constructor
+TypeError: (intermediate value).bind(...).bind is not a constructor
+# ok
+==== sg-case 43bf8074298bcbf7
+ReferenceError: Cannot access 'x' before initialization
+ReferenceError: Cannot access 'y' before initialization
+ReferenceError: Cannot access 'z' before initialization
+ReferenceError: Cannot access 'K' before initialization
+ReferenceError: Cannot access 'b' before initialization
+ReferenceError: Cannot access 'q' before initialization
+# ok
+==== sg-case 73706a404a210ff0
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+ReferenceError: undeclared is not defined
+ReferenceError: nowhere is not defined
+ReferenceError: nowhere2 is not defined
+# ok
+==== sg-case fe8d2855a907bd89
+TypeError: Assignment to constant variable.
+TypeError: Assignment to constant variable.
+function
+no error
+# ok
+==== sg-case cb638ce60d8a8a8f
+TypeError: Right-hand side of 'instanceof' is not an object
+TypeError: Right-hand side of 'instanceof' is not callable
+TypeError: Right-hand side of 'instanceof' is not an object
+TypeError: Function has non-object prototype '1' in instanceof check
+no error
+TypeError: number 1 is not a function
+TypeError: Function has non-object prototype 'undefined' in instanceof check
+# ok
+==== sg-case 239bf58127a88162
+TypeError: Cannot use 'in' operator to search for 'a' in 1
+TypeError: Cannot use 'in' operator to search for 'a' in str
+TypeError: Cannot use 'in' operator to search for '1' in null
+TypeError: Cannot use 'in' operator to search for 'Symbol(d)' in undefined
+TypeError: Cannot use 'in' operator to search for '#<Object>' in true
+TypeError: Cannot use 'in' operator to search for 'k1' in 5
+TypeError: Cannot use 'in' operator to search for 'function repeat() { [native code] }' in 1
+# ok
+==== sg-case 90a8d4db32bb0f09
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert object to primitive value
+TypeError: number 1 is not a function
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert object to primitive value
+TypeError: Cannot convert object to primitive value
+# ok
+==== sg-case a6e0c0fe7f9ca19c
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a number
+TypeError: Cannot convert a Symbol value to a number
+# ok
+==== sg-case f644cef7244d43d7
+RangeError: Maximum call stack size exceeded
+RangeError: Maximum call stack size exceeded
+RangeError: Maximum call stack size exceeded
+# ok
+==== sg-case f05dd95a9629b00b
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+RangeError: Failed to set the 'length' property on 'Array': Invalid array length
+TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+TypeError: Cannot add property 5, object is not extensible
+TypeError: Cannot assign to read only property '0' of object '[object Array]'
+# ok
+==== sg-case 783b86078b0aac6b
+TypeError: Cannot read private member #x from an object whose class did not declare it
+TypeError: Cannot write private member #x to an object whose class did not declare it
+TypeError: Cannot use 'in' operator to search for '#x' in 1
+TypeError: Cannot read properties of null (reading '#x')
+TypeError: Cannot set properties of undefined (setting '#x')
+TypeError: o[#x] is not a function
+TypeError: Cannot read private member #x from an object whose class did not declare it
+# ok
+==== sg-case 0174e659604d9146
+TypeError: Private method '#m' is not writable
+TypeError: '#g' was defined without a setter
+TypeError: '#s' was defined without a getter
+TypeError: Receiver must be an instance of class B
+TypeError: '#g' was defined without a setter
+TypeError: Receiver must be an instance of class B
+# ok
+==== sg-case e7a2999908158b1c
+TypeError: Cannot initialize private methods of class Stamp twice on the same object
+TypeError: Cannot initialize private methods of class M twice on the same object
+frozen took it
+no error
+# ok
+==== sg-case 72fd9cb1e7de814d
+TypeError: Class extends value 5 is not a constructor or null
+TypeError: Super constructor null of C is not a constructor
+TypeError: Class extends value does not have valid prototype property 3
+TypeError: Class extends value () => 1 is not a constructor or null
+TypeError: Class constructor C cannot be invoked without 'new'
+TypeError: Class constructor D cannot be invoked without 'new'
+ReferenceError: Super constructor may only be called once
+# ok
+==== sg-case cfda5110fae97897
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+TypeError: Derived constructors may only return object or undefined
+TypeError: Super constructor null of C is not a constructor
+TypeError: Super constructor #<Object> of C is not a constructor
+TypeError: Cannot read private member #x from an object whose class did not declare it
+# ok
+==== sg-case ef1c59037943cc6e
+TypeError: Cannot read properties of undefined (reading 'b')
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+TypeError: Cannot read properties of undefined (reading 'y')
+TypeError: C is not a function or its return value is not iterable
+# ok
+==== sg-case 929988d1cec6f95a
+TypeError: Cannot assign to read only property 'x' of object '#<Object>'
+TypeError: Cannot set property g of #<Object> which has only a getter
+TypeError: Cannot add property y, object is not extensible
+TypeError: Cannot delete property 'x' of #<Object>
+TypeError: Cannot add property Symbol(sym), object is not extensible
+TypeError: Cannot add property 0, object is not extensible
+TypeError: Cannot delete property 'x' of #<Object>
+TypeError: Cannot add property 0, object is not extensible
+TypeError: Cannot assign to read only property 'length' of string 'str'
+TypeError: Cannot create property 'x' on number '5'
+TypeError: Cannot assign to read only property '0' of string 'str'
+# ok
+==== sg-case f42725a9a56205a2
+TypeError: Cannot add property x, object is not extensible
+TypeError: Cannot assign to read only property '0' of object '[object Array]'
+TypeError: Cannot add property 1, object is not extensible
+TypeError: Cannot add property y, object is not extensible
+TypeError: Cannot add property z, object is not extensible
+TypeError: Cannot delete property '0' of [object Array]
+TypeError: Cannot assign to read only property 'name' of function 'function Fn() {}'
+TypeError: Cannot assign to read only property 'undefined' of object '#<Window>'
+TypeError: Cannot assign to read only property 'NaN' of object '#<Window>'
+TypeError: Cannot assign to read only property 'PI' of object '#<Object>'
+# ok
+==== sg-case 26a7f9af05ee79a2
+TypeError: Cannot redefine property: x
+TypeError: Cannot define property Symbol(sym), object is not extensible
+TypeError: Cannot define property 0, object is not extensible
+RangeError: Invalid array length
+TypeError: Object.defineProperty called on non-object
+TypeError: Property description must be an object: 1
+TypeError: Getter must be a function: 1
+TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+# ok
+==== sg-case 9518e8704322d818
+TypeError: Cannot convert a Symbol value to a string
+TypeError: o[big] is not a function
+TypeError: Cannot read properties of null (reading 'Symbol(01234567890123456789012345678901234567890123456789012345...<omitted>...45678901234567890123456789012345678901234567890123456789)')
+TypeError: Cannot use 'in' operator to search for 'Symbol(01234567890123456789012345678901234567890123456789012345...<omitted>...45678901234567890123456789012345678901234567890123456789)' in 1
+TypeError: Cannot add property Symbol(01234567890123456789012345678901234567890123456789012345...<omitted>...45678901234567890123456789012345678901234567890123456789), object is not extensible
+TypeError: o[long] is not a function
+# ok
+==== sg-case 4e1892799800e296
+TypeError: Cannot read properties of null (reading '#<Object>')
+TypeError: Cannot read properties of null
+TypeError: Cannot read properties of null (reading 'function () {}')
+TypeError: Cannot read properties of null (reading '0')
+TypeError: Cannot read properties of null (reading '1e+21')
+TypeError: Cannot read properties of null (reading 'true')
+TypeError: Cannot read properties of null (reading 'null')
+TypeError: Cannot read properties of null (reading 'undefined')
+TypeError: Cannot read properties of null (reading 'null')
+TypeError: Cannot read properties of null (reading '')
+TypeError: Cannot read properties of null (reading 'it's')
+TypeError: Cannot read properties of null (reading 'line
+break')
+# ok
+==== sg-case 42738821e6643603
+TypeError: o[{}] is not a function
+TypeError: o[0] is not a function
+TypeError: o[1e+21] is not a function
+TypeError: o. is not a function
+TypeError: o.it's is not a function
+TypeError: o[3] is not a function
+TypeError: o[o] is not a function
+no error
+TypeError: o?.q is not a function
+TypeError: (o , o.w) is not a function
+TypeError: (0 , o.w) is not a function
+TypeError: Cannot read properties of undefined (reading 'y')
+# ok
