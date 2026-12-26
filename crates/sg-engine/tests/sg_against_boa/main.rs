@@ -28,6 +28,7 @@ mod generated;
 mod generators;
 mod global;
 mod index_writes;
+mod intl;
 mod iteration;
 mod iterator;
 mod json;
