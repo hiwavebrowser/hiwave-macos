@@ -945,6 +945,18 @@ fn english_order(a: Lent, b: Lent) -> Option<std::cmp::Ordering> {
 /// The locales whose order was compared with Chrome's.
 const ENGLISH_LOCALES: [&str; 2] = ["en", "en-US"];
 
+/// The longest text the order of a whole language is asked for: nothing can interrupt that.
+const LONGEST: usize = 1 << 20;
+
+/// The order of two texts in English where [`english_order`] has none, if the realm was given one that knows it.
+fn in_full<S: Store>(cx: &Scope<'_, S>, a: Lent, b: Lent) -> Option<std::cmp::Ordering> {
+    let units = |text: Lent| each!(text, units => units.iter().map(|u| u.unit()).collect::<Vec<u16>>());
+    if a.len().max(b.len()) > LONGEST {
+        return None;
+    }
+    cx.collate(ENGLISH_LOCALES[0], &units(a), &units(b))
+}
+
 fn locale_compare<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let text = this_string(cx, &args, "localeCompare")?;
     let other = cx.to_string(args.get(0))?;
@@ -963,7 +975,7 @@ fn locale_compare<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s>
             if a.same(b) {
                 Some(std::cmp::Ordering::Equal)
             } else if english {
-                english_order(a, b)
+                english_order(a, b).or_else(|| in_full(cx, a, b))
             } else {
                 digits_in_order(a, b)
             }

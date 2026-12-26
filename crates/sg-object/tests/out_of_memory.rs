@@ -10,7 +10,7 @@ const DATA: Attributes = Attributes::DATA;
 
 /// A heap in which only the store's own arrays can run out: the values are immediates.
 fn small() -> Heap<Value> {
-    Heap::new(Config { nursery_bytes: 4096, max_old_bytes: 1 << 20, first_old_collection_bytes: 16 << 10, stress: 0 })
+    Heap::new(Config { nursery_bytes: 4096, max_old_bytes: 1 << 20, first_old_collection_bytes: 16 << 10, ..Config::default() })
 }
 
 /// Every key has the number of its place, and the object lists as many keys as there are.

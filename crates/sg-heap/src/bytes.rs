@@ -6,12 +6,15 @@
 //! that belongs to the object: the object is then old from birth, so it stays where it is, and the sweep that finds
 //! it dead frees the block. Its bytes count as the old space's.
 //!
+//! What the maximums of all objects come to has a limit of its own, `Config::max_all_maximums`: each is counted until
+//! its object is detached or swept.
+//!
 //! Every access is checked against the length here, whatever length the caller goes by. The length is never more than
 //! the room, and the bytes between the two are zero.
 
 use crate::raw::Lent;
 use crate::{space, Heap, Local, OutOfMemory, Scope, Word, BYTES, HEADER_WORDS, LARGE_BYTES, MARKED};
-use std::alloc::{alloc_zeroed, dealloc, Layout};
+use std::alloc::{alloc_zeroed, dealloc, realloc, Layout};
 use std::collections::BTreeMap;
 
 const LENGTH: u64 = 0;
@@ -57,6 +60,20 @@ impl Block {
         Ok(Block { bytes, layout })
     }
 
+    /// Gives back what is past the first `room` bytes, which may move. Keeps it all if the system will not have it.
+    fn shrink(&mut self, room: usize) {
+        assert!(0 < room && room <= self.layout.size());
+        let layout = Layout::from_size_align(room, self.layout.align()).expect("less than a size that was good");
+        // SAFETY: `bytes` was allocated with the layout beside it, and `room` is neither 0 nor more than its size. If
+        // this returns null, nothing has changed. If not, the old block is gone and `bytes` is not used again.
+        let bytes = unsafe { realloc(self.bytes, self.layout, room) };
+        if !bytes.is_null() {
+            // Field by field: a new `Block` in place of this one would free the old bytes again.
+            self.bytes = bytes;
+            self.layout = layout;
+        }
+    }
+
     fn address(&self) -> u64 {
         self.bytes.expose_provenance() as u64
     }
@@ -64,25 +81,39 @@ impl Block {
 
 impl Drop for Block {
     fn drop(&mut self) {
-        // SAFETY: `bytes` was allocated with `layout` in `new` and is freed only here.
+        // SAFETY: `bytes` was allocated with `layout`, in `new` or in `shrink`, and is freed only here.
         unsafe { dealloc(self.bytes, self.layout) };
     }
 }
 
-/// The blocks, by the address of the object each belongs to.
+/// What an object holds outside the spaces.
 #[derive(Default)]
-pub(crate) struct Blocks(BTreeMap<u64, Block>);
+struct Held {
+    block: Option<Block>,
+    /// Its maximum, once that is counted.
+    maximum: u64,
+}
+
+/// What every object holds that has a block or a maximum, by the object's address.
+#[derive(Default)]
+pub(crate) struct Blocks {
+    held: BTreeMap<u64, Held>,
+    /// The sum of the maximums in `held`.
+    maximums: u64,
+}
 
 impl Blocks {
-    /// Frees the blocks of the objects without a mark, before the sweep clears the marks. Returns their bytes.
+    /// Frees what the objects without a mark hold, before the sweep clears the marks. Returns the bytes of their blocks.
     pub(crate) fn sweep(&mut self) -> usize {
         let mut freed = 0;
-        self.0.retain(|&owner, block| {
-            // SAFETY: an owner is an object of the old space. It loses its block in the sweep that finds it dead, so
-            // its header is still there.
+        let maximums = &mut self.maximums;
+        self.held.retain(|&owner, held| {
+            // SAFETY: an owner is an object of the old space. It loses its entry in the sweep that finds it dead, so its
+            // header is still there.
             let live = unsafe { space::read(owner) } & MARKED != 0;
             if !live {
-                freed += block.layout.size();
+                freed += held.block.as_ref().map_or(0, |block| block.layout.size());
+                *maximums -= held.maximum;
             }
             live
         });
@@ -204,8 +235,13 @@ impl<W: Word> Heap<W> {
         true
     }
 
-    /// Leaves the object without bytes. A block is no longer in the table.
+    /// Leaves the object without bytes and its maximum no longer counted. A block is no longer in the table.
     fn strip(&self, addr: u64) {
+        let mut old = self.old.borrow_mut();
+        if let Some(held) = old.blocks.held.remove(&addr) {
+            assert!(held.block.is_none(), "a block that is still counted");
+            old.blocks.maximums -= held.maximum;
+        }
         let resizable = self.own(addr, MAXIMUM) & RESIZABLE;
         self.set_own(addr, LENGTH, 0);
         self.set_own(addr, MAXIMUM, DETACHED | resizable);
@@ -215,7 +251,7 @@ impl<W: Word> Heap<W> {
 
     fn take_block(&self, owner: u64) -> Option<Block> {
         let mut old = self.old.borrow_mut();
-        let block = old.blocks.0.remove(&owner)?;
+        let block = old.blocks.held.get_mut(&owner)?.block.take()?;
         old.count_block(-(block.layout.size() as isize));
         Some(block)
     }
@@ -226,9 +262,44 @@ impl<W: Word> Heap<W> {
         let (room, place) = (block.layout.size(), block.address());
         let mut old = self.old.borrow_mut();
         old.count_block(room as isize);
-        old.blocks.0.insert(owner, block);
+        old.blocks.held.entry(owner).or_default().block = Some(block);
         self.set_own(owner, ROOM, room as u64);
         self.set_own(owner, PLACE, place);
+    }
+
+    /// Makes the block of `owner` no longer than its first `room` bytes.
+    fn shrink_block(&self, owner: u64, room: u64) {
+        let Some(mut block) = self.take_block(owner) else { return };
+        if room > 0 {
+            block.shrink(room as usize);
+            self.give_block(owner, block);
+        } else {
+            self.set_own(owner, ROOM, 0);
+            self.set_own(owner, PLACE, 0);
+        }
+    }
+
+    /// Fails if the maximums cannot come to `more` than now. May collect.
+    fn room_for_maximum(&self, more: u64) -> Result<(), OutOfMemory> {
+        let most = self.config.max_all_maximums;
+        let over = || self.old.borrow().blocks.maximums.saturating_add(more) > most;
+        if more > 0 && over() {
+            // Were there no other, it would still be too much.
+            if more <= most {
+                self.collect();
+            }
+            if over() {
+                return Err(OutOfMemory);
+            }
+        }
+        Ok(())
+    }
+
+    /// Counts the maximum of `owner`, a new object of the old space. There was room for it.
+    fn count_maximum(&self, owner: u64, maximum: u64) {
+        let mut old = self.old.borrow_mut();
+        old.blocks.held.entry(owner).or_default().maximum = maximum;
+        old.blocks.maximums += maximum;
     }
 
     /// A block, once there is room for it under the heap's limit. May collect.
@@ -245,9 +316,25 @@ impl<W: Word> Heap<W> {
 
 impl<W: Word> Scope<'_, W> {
     /// Allocates a bytes object of `length` zero bytes. With a `maximum` its length can be changed up to that; the
-    /// maximum itself takes no memory. May collect. Fails at the heap's limit, when the system has no memory, and for a
+    /// maximum itself takes no memory. May collect. Fails at the heap's limits, when the system has no memory, and for a
     /// length above the maximum.
     pub fn alloc_bytes(&self, kind: u16, length: u64, maximum: Option<u64>) -> Result<Local<'_>, OutOfMemory> {
+        let heap = self.heap();
+        heap.room_for_maximum(maximum.unwrap_or(0))?;
+        let object = self.alloc_uncounted(kind, length, maximum)?;
+        self.count(object, maximum);
+        Ok(object)
+    }
+
+    fn count(&self, object: Local, maximum: Option<u64>) {
+        if let Some(maximum) = maximum {
+            let heap = self.heap();
+            heap.count_maximum(heap.bytes_at(self.get(object)).expect("a bytes object"), maximum);
+        }
+    }
+
+    /// As [`Scope::alloc_bytes`], but its maximum is not counted yet.
+    fn alloc_uncounted(&self, kind: u16, length: u64, maximum: Option<u64>) -> Result<Local<'_>, OutOfMemory> {
         let limit = maximum.unwrap_or(length);
         if length > limit || limit & FLAGS != 0 {
             return Err(OutOfMemory);
@@ -283,10 +370,19 @@ impl<W: Word> Scope<'_, W> {
         if length < was {
             heap.lend_bytes_mut(value, length, was - length, |bytes| bytes.fill(0))
                 .expect("the bytes up to the length");
+            // At least half of the block goes back. Small steps give nothing back before a quarter is left: at the half, a
+            // step down and one up again would copy it all each time.
+            if length <= was / 2 || length <= room / 4 {
+                heap.shrink_block(addr, length);
+            }
         } else if length > room {
-            // Twice the room, so that growing in small steps does not copy each time. It is old and does not move.
-            let ample = length.max(room.saturating_mul(2)).min(limit & !FLAGS);
-            let block = heap.new_block(ample).or_else(|_| heap.new_block(length))?;
+            heap.make_room(usize::try_from(length).map_err(|_| OutOfMemory)?)?;
+            // Twice the room, so that growing in small steps does not copy each time. But of what the heap's limit leaves
+            // no more than half: the rest of the program needs memory too, and as every step takes that much, there are
+            // few until one is refused. The object is old and does not move.
+            let left = heap.config.max_old_bytes.saturating_sub(heap.old.borrow().mapped_bytes()) as u64;
+            let ample = room.saturating_mul(2).min(length + left.saturating_sub(length) / 2);
+            let block = heap.new_block(ample.clamp(length, limit & !FLAGS)).or_else(|_| heap.new_block(length))?;
             if was > 0 {
                 let from = heap.span(value, 0, was).expect("the bytes up to the length");
                 // SAFETY: `was` initialised bytes of the object, into a block with room for more than that.
@@ -315,13 +411,15 @@ impl<W: Word> Scope<'_, W> {
         if maximum.is_some_and(|maximum| length > maximum) {
             return Err(OutOfMemory);
         }
+        // The old one's goes when this is done.
+        heap.room_for_maximum(maximum.unwrap_or(0).saturating_sub(info.maximum.unwrap_or(0)))?;
         let kind = self.kind(object);
         let from = heap.bytes_at(self.get(object)).expect("it was one just now");
         let room = heap.own(from, ROOM);
         // Not where a small rest would keep a large block.
         if heap.own(from, PLACE) != 0 && length <= room && length >= room / 2 {
             // Made without bytes, and old: it needs no more memory.
-            let to = self.alloc_bytes(kind, 0, Some(maximum.unwrap_or(length)))?;
+            let to = self.alloc_uncounted(kind, 0, Some(maximum.unwrap_or(length)))?;
             if length < info.length {
                 heap.lend_bytes_mut(self.get(object), length, info.length - length, |rest| rest.fill(0));
             }
@@ -334,14 +432,16 @@ impl<W: Word> Scope<'_, W> {
             if maximum.is_none() {
                 heap.set_own(to_at, MAXIMUM, length);
             }
+            self.count(to, maximum);
             return Ok(Some(to));
         }
-        let to = self.alloc_bytes(kind, length, maximum)?;
+        let to = self.alloc_uncounted(kind, length, maximum)?;
         assert!(
             heap.copy_bytes((self.get(object), 0), (self.get(to), 0), length.min(info.length)),
             "both are long enough"
         );
         heap.detach_bytes(self.get(object));
+        self.count(to, maximum);
         Ok(Some(to))
     }
 }

@@ -290,6 +290,17 @@ where
     })
 }
 
+/// The value of an escape's hexadecimal digits, or `None` when `text` is anything else.
+///
+/// HIWAVE PATCH (digits-without-sign): `from_str_radix` alone takes a leading `+` for part of the number, so
+/// `/\u+041/` matched an `A`.
+fn hex_value(text: &str) -> Option<u32> {
+    if !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(text, 16).ok()
+}
+
 fn make_cat(nodes: ir::NodeList) -> ir::Node {
     match nodes.len() {
         0 => ir::Node::Empty,
@@ -1535,9 +1546,12 @@ where
             }
             // CharacterEscape :: RegExpUnicodeEscapeSequence
             'u' => {
-                if let Some(c) = self.try_escape_unicode_sequence() {
+                // HIWAVE PATCH (code-units): without `u` and `v` a pattern is code units.
+                let unicode_mode = self.flags.unicode || self.flags.unicode_sets;
+                if let Some(c) = self.try_escape_unicode_sequence(unicode_mode) {
                     Ok(c)
-                } else if !self.flags.unicode {
+                } else if !unicode_mode {
+                    // HIWAVE PATCH (digits-without-sign): the letter only without `v` too.
                     // CharacterEscape :: IdentityEscape :: SourceCharacterIdentityEscape
                     Ok(c)
                 } else {
@@ -1746,12 +1760,14 @@ where
         }
     }
 
+    /// HIWAVE PATCH (code-units): `code_points` is true with `u` or `v` and in a group's name. Only then is
+    /// `\u{...}` an escape, and are two escapes of a surrogate pair one character.
     #[allow(clippy::branches_sharing_code)]
-    fn try_escape_unicode_sequence(&mut self) -> Option<u32> {
+    fn try_escape_unicode_sequence(&mut self, code_points: bool) -> Option<u32> {
         let mut orig_input = self.input.clone();
 
         // Support \u{X..X} (Unicode CodePoint)
-        if self.try_consume('{') {
+        if code_points && self.try_consume('{') {
             let mut s = String::new();
             loop {
                 match self.next().and_then(char::from_u32) {
@@ -1765,8 +1781,8 @@ where
                 }
             }
 
-            match u32::from_str_radix(&s, 16) {
-                Ok(u) => {
+            match hex_value(&s) {
+                Some(u) => {
                     if u > 0x10_FFFF {
                         self.input = orig_input;
                         None
@@ -1791,16 +1807,18 @@ where
                     return None;
                 }
             }
-            match u16::from_str_radix(&s, 16) {
-                Ok(u) => {
-                    if (0xD800..=0xDBFF).contains(&u) {
+            match hex_value(&s).and_then(|u| u16::try_from(u).ok()) {
+                Some(u) => {
+                    if code_points && (0xD800..=0xDBFF).contains(&u) {
                         // Found a high surrogate. Try to parse a low surrogate next
                         // to see if we can rebuild the original `char`
 
+                        // HIWAVE PATCH (digits-without-sign): what is given back when no low surrogate
+                        // follows starts at the `\u`, which is an escape of its own.
+                        orig_input = self.input.clone();
                         if !self.try_consume_str("\\u") {
                             return Some(u as u32);
                         }
-                        orig_input = self.input.clone();
 
                         // A poor man's try block to handle the backtracking
                         // in a single place instead of every time we want to return.
@@ -1813,7 +1831,7 @@ where
                                 s.push(c);
                             }
 
-                            let uu = u16::from_str_radix(&s, 16).ok()?;
+                            let uu = u16::try_from(hex_value(&s)?).ok()?;
                             let ch = char::decode_utf16([u, uu]).next()?.ok()?;
                             Some(u32::from(ch))
                         })();
@@ -1823,7 +1841,7 @@ where
                             Some(u as u32)
                         })
                     } else {
-                        // If `u` is not a surrogate or is a low surrogate we can directly return it,
+                        // Without `code_points`, or if `u` is not a surrogate or is a low surrogate, we can directly return it,
                         // since all paired low surrogates should have been handled above.
                         Some(u as u32)
                     }
@@ -1846,7 +1864,10 @@ where
 
         if let Some(mut c) = self.next().and_then(char::from_u32) {
             if c == '\\' && self.try_consume('u') {
-                if let Some(escaped) = self.try_escape_unicode_sequence().and_then(char::from_u32) {
+                if let Some(escaped) = self
+                    .try_escape_unicode_sequence(true)
+                    .and_then(char::from_u32)
+                {
                     c = escaped;
                 } else {
                     self.input = orig_input;
@@ -1868,8 +1889,9 @@ where
         loop {
             if let Some(mut c) = self.next().and_then(char::from_u32) {
                 if c == '\\' && self.try_consume('u') {
-                    if let Some(escaped) =
-                        self.try_escape_unicode_sequence().and_then(char::from_u32)
+                    if let Some(escaped) = self
+                        .try_escape_unicode_sequence(true)
+                        .and_then(char::from_u32)
                     {
                         c = escaped;
                     } else {

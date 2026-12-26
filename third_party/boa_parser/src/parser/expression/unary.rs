@@ -22,6 +22,7 @@ use crate::{
 use boa_ast::{
     Expression, Keyword, Punctuator, Span, Spanned,
     expression::{
+        OptionalOperation, OptionalOperationKind,
         access::PropertyAccess,
         operator::{Unary, unary::UnaryOp},
     },
@@ -90,6 +91,18 @@ impl UnaryExpression {
                         return Err(Error::lex(LexError::Syntax(
                             "cannot delete variables in strict mode".into(),
                             token_start,
+                        )));
+                    }
+                    // HIWAVE PATCH (early-errors): also at the end of an optional chain.
+                    Expression::Optional(chain)
+                        if matches!(
+                            chain.chain().last().map(OptionalOperation::kind),
+                            Some(OptionalOperationKind::PrivatePropertyAccess { .. })
+                        ) =>
+                    {
+                        return Err(Error::lex(LexError::Syntax(
+                            "cannot delete private fields".into(),
+                            position,
                         )));
                     }
                     Expression::PropertyAccess(PropertyAccess::Private(_)) => {
