@@ -2932,6 +2932,259 @@ mod tests {
         (port, release, seen)
     }
 
+    /// A checkbox in the corner, a link under it and a field, on a page that logs its input.
+    const INPUT_PAGE: &str = "<body style='margin:0'><input type=checkbox id=c style='position:absolute;margin:0;left:0;top:0;width:100px;height:100px'>\
+        <a href='/linked' style='position:absolute;left:0;top:100px;width:100px;height:100px'>link</a>\
+        <input id=i autofocus style='position:absolute;left:0;top:200px;width:100px'>\
+        <script>window.heard=[];['mousedown','mouseup','click','keydown','keyup','wheel','contextmenu']\
+        .forEach(function(t){addEventListener(t,function(){heard.push(t)},true)});i.focus()</script></body>";
+
+    /// The page shown at `/`, and `/next` (with a style sheet or without) asked for and held by the server until the flag is set.
+    fn awaiting_the_next_page(sheet: bool) -> (ContentThread, u64, Arc<AtomicBool>) {
+        let (port, release, seen) = serve(move |path, release| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while path == "/next" && !release.load(Ordering::Acquire) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            match path {
+                "/s.css" => (200, "text/css", b"body{color:blue}".to_vec()),
+                "/next" if sheet => (200, "text/html", format!("<link rel=stylesheet href=/s.css>{INPUT_PAGE}").into_bytes()),
+                _ => (200, "text/html", INPUT_PAGE.into()),
+            }
+        });
+        let page = page();
+        let first = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        wait_complete(&page, first);
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/next")).unwrap());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !seen.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == "/next") {
+            assert!(Instant::now() < end, "the next page was never asked for");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (page, nav_id, release)
+    }
+
+    fn click(page: &ContentThread, x: f32, y: f32) {
+        page.input(PageInput::MouseMove { x, y });
+        page.input(PageInput::MouseDown { x, y, clicks: 1, shift: false });
+        page.input(PageInput::Click { x, y, reply: oneshot::channel().0 });
+    }
+
+    fn type_a(page: &ContentThread) {
+        let key = || "a".to_string();
+        page.input(PageInput::TextKey { key_code: 0x41, key: key(), ctrl: false, shift: false, alt: false, meta: false, reply: oneshot::channel().0 });
+        page.input(PageInput::KeyUp { key_code: 0x41, key: key(), ctrl: false, shift: false, alt: false });
+    }
+
+    /// The page's path, what it heard, whether its box is checked, and its field's text.
+    fn heard(page: &ContentThread) -> String {
+        let mut read = page.eval("[location.pathname, heard.join(' '), c.checked, i.value].join('|')");
+        wait_recv(&mut read, Duration::from_secs(5)).expect("an answer").expect("eval")
+    }
+
+    fn a_new_page_hears_only_the_input_made_on_it(sheet: bool) {
+        let (page, nav_id, release) = awaiting_the_next_page(sheet);
+        type_a(&page);
+        click(&page, 10.0, 10.0);
+        page.input(PageInput::ScrollAt { window: None, x: 10.0, y: 10.0, dx: 0.0, dy: -20.0, gesture: false, began: false });
+        page.input(PageInput::SecondaryDown { x: 10.0, y: 10.0 });
+        page.input(PageInput::SecondaryUp { x: 10.0, y: 10.0 });
+        click(&page, 10.0, 110.0);
+        release.store(true, Ordering::Release);
+        let events = poll_until(&page, Duration::from_secs(10), |events| {
+            events.iter().any(|e| matches!(e, PageEvent::LoadState { state: LoadState::Complete, nav_id: n } if *n == nav_id))
+        });
+        let followed = events.iter().any(|e| matches!(e, PageEvent::NavigateRequested { .. }));
+        assert_eq!((heard(&page).as_str(), followed), ("String(\"/next||false|\")", false));
+
+        type_a(&page);
+        click(&page, 10.0, 10.0);
+        assert_eq!(heard(&page), "String(\"/next|keydown keyup mousedown mouseup click|true|a\")");
+    }
+
+    #[test]
+    fn a_new_page_hears_only_the_input_made_on_it_without_a_sheet() {
+        a_new_page_hears_only_the_input_made_on_it(false);
+    }
+
+    #[test]
+    fn a_new_page_hears_only_the_input_made_on_it_with_a_sheet() {
+        a_new_page_hears_only_the_input_made_on_it(true);
+    }
+
+    /// Chrome 148: the new page hears `mouseup` and no `click`.
+    #[test]
+    fn a_button_pressed_on_one_page_and_released_on_the_next_is_no_click() {
+        let (page, nav_id, release) = awaiting_the_next_page(false);
+        page.input(PageInput::MouseDown { x: 10.0, y: 10.0, clicks: 1, shift: false });
+        release.store(true, Ordering::Release);
+        wait_complete(&page, nav_id);
+        page.input(PageInput::Click { x: 10.0, y: 10.0, reply: oneshot::channel().0 });
+        assert_eq!(heard(&page), "String(\"/next|mouseup|false|\")");
+        click(&page, 10.0, 10.0);
+        assert_eq!(heard(&page), "String(\"/next|mouseup mousedown mouseup click|true|\")");
+    }
+
+    /// As above, with the press still queued when the window asks for the next page.
+    #[test]
+    fn a_button_pressed_just_before_a_navigation_and_released_on_the_next_page_is_no_click() {
+        let (port, _release, _seen) = serve(|_, _| (200, "text/html\r\nCache-Control: no-store", INPUT_PAGE.into()));
+        let url = |path: &str| Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
+        let page = page();
+        let first = page.navigate(url("/"));
+        wait_complete(&page, first);
+        page.enqueue(PageCmd::Block(300));
+        page.input(PageInput::MouseDown { x: 10.0, y: 10.0, clicks: 1, shift: false });
+        let nav_id = page.navigate(url("/next"));
+        wait_complete(&page, nav_id);
+        page.input(PageInput::Click { x: 10.0, y: 10.0, reply: oneshot::channel().0 });
+        assert_eq!(heard(&page), "String(\"/next|mouseup|false|\")");
+        click(&page, 10.0, 10.0);
+        assert_eq!(heard(&page), "String(\"/next|mouseup mousedown mouseup click|true|\")");
+    }
+
+    /// The app loads all five with `navigate_by`; a page's own request comes to the window first.
+    #[test]
+    fn a_page_hears_only_its_own_input_however_it_was_asked_for() {
+        for way in ["address", "reload", "back", "forward", "script"] {
+            let (port, release, seen) = serve(|_, release| {
+                let until = Instant::now() + Duration::from_secs(20);
+                while !release.load(Ordering::Acquire) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                (200, "text/html\r\nCache-Control: no-store", INPUT_PAGE.into())
+            });
+            let url = |path: &str| Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
+            let asked = || seen.lock().unwrap_or_else(|e| e.into_inner()).len();
+            release.store(true, Ordering::Release);
+            let page = page();
+            let one = page.navigate(url("/one"));
+            wait_complete(&page, one);
+            let two = page.navigate(url("/two"));
+            wait_complete(&page, two);
+            if way == "forward" {
+                let back = page.navigate_by(url("/one"), crate::LoadBy::Repeat(one));
+                wait_complete(&page, back);
+            }
+
+            release.store(false, Ordering::Release);
+            let before = asked();
+            let (nav_id, path) = match way {
+                "address" => (page.navigate(url("/three")), "/three"),
+                "reload" => (page.navigate_by(url("/two"), crate::LoadBy::Repeat(two)), "/two"),
+                "back" => (page.navigate_by(url("/one"), crate::LoadBy::Repeat(one)), "/one"),
+                "forward" => (page.navigate_by(url("/two"), crate::LoadBy::Repeat(two)), "/two"),
+                _ => {
+                    let _ = page.eval("location.href = '/three'; 0");
+                    let events = poll_until(&page, Duration::from_secs(5), |events| {
+                        events.iter().any(|e| matches!(e, PageEvent::NavigateRequested { .. }))
+                    });
+                    let to = events.iter().find_map(|e| match e {
+                        PageEvent::NavigateRequested { url, .. } => Url::parse(url).ok(),
+                        _ => None,
+                    });
+                    (page.navigate_by(to.expect("the page asked to leave"), crate::LoadBy::Page), "/three")
+                }
+            };
+            let end = Instant::now() + Duration::from_secs(5);
+            while asked() == before {
+                assert!(Instant::now() < end, "{way}: the page was never asked for");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            type_a(&page);
+            click(&page, 10.0, 10.0);
+            release.store(true, Ordering::Release);
+            wait_complete(&page, nav_id);
+            assert_eq!(heard(&page), format!("String(\"{path}||false|\")"), "{way}");
+        }
+    }
+
+    /// The click comes with the page's first frame, while a script of the page is still awaited.
+    #[test]
+    fn a_click_made_at_the_first_frame_of_a_page_counts() {
+        let (port, release, _seen) = serve(|path, release| {
+            let until = Instant::now() + Duration::from_secs(20);
+            while path == "/late.js" && !release.load(Ordering::Acquire) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            match path {
+                "/late.js" => (200, "text/javascript", b"window.late = true".to_vec()),
+                _ => (200, "text/html", format!("{INPUT_PAGE}<script src=/late.js></script>").into_bytes()),
+            }
+        });
+        let page = page();
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        let shown = poll_until(&page, Duration::from_secs(10), |events| {
+            events.iter().any(|e| matches!(e, PageEvent::Commit(commit) if commit.document == nav_id))
+        });
+        assert!(!shown.iter().any(|e| matches!(e, PageEvent::LoadState { state: LoadState::Complete, .. })), "still loading");
+        click(&page, 10.0, 10.0);
+        release.store(true, Ordering::Release);
+        wait_complete(&page, nav_id);
+        assert!(heard(&page).contains("|true|"), "{}", heard(&page));
+    }
+
+    /// A linked sheet holds the first layout. A script that then runs past a frame must not let the load answer before that frame is sent.
+    #[test]
+    fn a_command_during_a_stylesheet_load_is_answered_after_the_first_frame() {
+        let (port, _release, seen) = serve(|path, _| match path {
+            "/s.css" => (200, "text/css", b"body{color:blue}".to_vec()),
+            _ => (200, "text/html", format!("<link rel=stylesheet href=/s.css><script>var t=Date.now();while(Date.now()-t<80){{}}</script>{INPUT_PAGE}").into_bytes()),
+        });
+        let page = page();
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        let end = Instant::now() + Duration::from_secs(5);
+        while !seen.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == "/") {
+            assert!(Instant::now() < end, "the page was never asked for");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut read = page.eval("location.pathname");
+        let mut events = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let answer = loop {
+            events.extend(page.poll());
+            if let Ok(answer) = read.try_recv() {
+                events.extend(page.poll());
+                break answer;
+            }
+            assert!(Instant::now() < deadline, "the load did not answer");
+            std::thread::yield_now();
+        };
+        assert!(answer.is_ok(), "{answer:?}");
+        assert!(
+            events.iter().any(|e| matches!(e, PageEvent::Commit(commit) if commit.document == nav_id)),
+            "the load answered before the window was sent the first frame"
+        );
+        wait_complete(&page, nav_id);
+    }
+
+    /// A panel of the app hears what is typed as soon as it is asked for; a web page hears what is typed once it is there.
+    #[test]
+    fn a_view_of_the_app_hears_what_was_typed_while_it_opened() {
+        for (own, want) in [(true, "|keydown keyup|false|a\")"), (false, "||false|\")")] {
+            let page = page();
+            if own {
+                page.set_app_owned(true);
+            }
+            let _ = page.load_html(INPUT_PAGE);
+            type_a(&page);
+            assert!(heard(&page).ends_with(want), "{own}: {}", heard(&page));
+        }
+    }
+
+    /// A navigation that shows no new document leaves the page its input.
+    #[test]
+    fn input_made_during_a_navigation_without_a_document_stays_with_the_page() {
+        let port = serve_empty("HTTP/1.1 204 No Content");
+        let page = page();
+        let first = page.navigate(Url::parse(&format!("data:text/html,{}", INPUT_PAGE.replace('#', "%23"))).unwrap());
+        wait_complete(&page, first);
+        let nav_id = page.navigate(Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap());
+        click(&page, 10.0, 10.0);
+        wait_complete(&page, nav_id);
+        assert!(heard(&page).ends_with("|mousedown mouseup click|true|\")"), "{}", heard(&page));
+    }
+
     #[test]
     fn script_navigation_is_reported_with_the_documents_nav_id() {
         let page = page();
