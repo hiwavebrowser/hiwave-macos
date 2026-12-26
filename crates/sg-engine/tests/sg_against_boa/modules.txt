@@ -225,7 +225,7 @@ import {x} from './a.js'; print(x);
 export let x = 1; print('a'); throw 'text';
 ==== a throw in the root
 //// m.js
-import {x} from './a.js'; print(x); null.x;
+import {x} from './a.js'; print(x); delete null.x;
 //// a.js
 export let x = 1;
 ==== imports in classes and nested functions
