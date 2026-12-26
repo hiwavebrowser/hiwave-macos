@@ -1,0 +1,334 @@
+==== sg-case 94dd747c357714f9
+WeakMap WeakMap 0 fn WeakMap w-c --- length,name,prototype constructor,delete,get,set,has,getOrInsert,getOrInsertComputed,Symbol(Symbol.toStringTag)
+constructor w-c function WeakMap|0|true
+delete w-c function delete|1|false
+get w-c function get|1|false
+set w-c function set|2|false
+has w-c function has|1|false
+getOrInsert w-c function getOrInsert|2|false
+getOrInsertComputed w-c function getOrInsertComputed|2|false
+Symbol(Symbol.toStringTag) --c string WeakMap
+true true
+WeakSet WeakSet 0 fn WeakSet w-c --- length,name,prototype constructor,delete,has,add,Symbol(Symbol.toStringTag)
+constructor w-c function WeakSet|0|true
+delete w-c function delete|1|false
+has w-c function has|1|false
+add w-c function add|1|false
+Symbol(Symbol.toStringTag) --c string WeakSet
+true true
+WeakRef WeakRef 1 fn WeakRef w-c --- length,name,prototype constructor,deref,Symbol(Symbol.toStringTag)
+constructor w-c function WeakRef|1|true
+deref w-c function deref|0|false
+Symbol(Symbol.toStringTag) --c string WeakRef
+true true
+FinalizationRegistry FinalizationRegistry 1 fn FinalizationRegistry w-c --- length,name,prototype constructor,register,unregister,Symbol(Symbol.toStringTag)
+constructor w-c function FinalizationRegistry|1|true
+register w-c function register|2|false
+unregister w-c function unregister|1|false
+Symbol(Symbol.toStringTag) --c string FinalizationRegistry
+true true
+# ok
+==== sg-case 24988c924a313820
+[object WeakMap]0{},[object WeakSet]0{},[object WeakRef]0{},[object FinalizationRegistry]0{}
+TypeError: Constructor WeakMap requires 'new'
+{}
+'[object WeakMap]'
+TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: Iterator value a is not an entry object
+TypeError: Constructor WeakSet requires 'new'
+{}
+'[object WeakSet]'
+TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+TypeError: Invalid value used in weak set
+TypeError: Constructor WeakRef requires 'new'
+TypeError: WeakRef: invalid target
+TypeError: WeakRef: invalid target
+TypeError: WeakRef: invalid target
+'[object WeakRef]'
+TypeError: WeakRef: invalid target
+TypeError: Constructor FinalizationRegistry requires 'new'
+TypeError: FinalizationRegistry: cleanup must be callable
+TypeError: FinalizationRegistry: cleanup must be callable
+TypeError: FinalizationRegistry: cleanup must be callable
+TypeError: FinalizationRegistry: cleanup must be callable
+TypeError: FinalizationRegistry: cleanup must be callable
+# ok
+==== sg-case e3fdad9d8b4d2007
+WeakMap delete
+TypeError: Method WeakMap.prototype.delete called on incompatible receiver undefined
+WeakMap delete
+TypeError: Method WeakMap.prototype.delete called on incompatible receiver 5
+WeakMap delete
+TypeError: Method WeakMap.prototype.delete called on incompatible receiver #<Object>
+WeakMap delete
+TypeError: Method WeakMap.prototype.delete called on incompatible receiver [object Array]
+WeakMap delete
+TypeError: Method WeakMap.prototype.delete called on incompatible receiver #<Map>
+WeakMap delete
+TypeError: Method WeakMap.prototype.delete called on incompatible receiver #<Set>
+WeakMap delete
+TypeError: Method WeakMap.prototype.delete called on incompatible receiver #<WeakMap>
+WeakMap delete
+TypeError: Method WeakMap.prototype.delete called on incompatible receiver text
+WeakMap delete
+TypeError: Method WeakMap.prototype.delete called on incompatible receiver Symbol(s)
+WeakMap delete
+false
+WeakMap delete
+TypeError: Method WeakMap.prototype.delete called on incompatible receiver #<WeakSet>
+WeakMap get
+TypeError: Method WeakMap.prototype.get called on incompatible receiver undefined
+WeakMap get
+TypeError: Method WeakMap.prototype.get called on incompatible receiver 5
+WeakMap get
+TypeError: Method WeakMap.prototype.get called on incompatible receiver #<Object>
+WeakMap get
+TypeError: Method WeakMap.prototype.get called on incompatible receiver [object Array]
+WeakMap get
+TypeError: Method WeakMap.prototype.get called on incompatible receiver #<Map>
+WeakMap get
+TypeError: Method WeakMap.prototype.get called on incompatible receiver #<Set>
+WeakMap get
+TypeError: Method WeakMap.prototype.get called on incompatible receiver #<WeakMap>
+WeakMap get
+TypeError: Method WeakMap.prototype.get called on incompatible receiver text
+WeakMap get
+TypeError: Method WeakMap.prototype.get called on incompatible receiver Symbol(s)
+WeakMap get
+undefined
+WeakMap get
+TypeError: Method WeakMap.prototype.get called on incompatible receiver #<WeakSet>
+WeakMap set
+TypeError: Method WeakMap.prototype.set called on incompatible receiver undefined
+WeakMap set
+TypeError: Method WeakMap.prototype.set called on incompatible receiver 5
+WeakMap set
+TypeError: Method WeakMap.prototype.set called on incompatible receiver #<Object>
+WeakMap set
+TypeError: Method WeakMap.prototype.set called on incompatible receiver [object Array]
+WeakMap set
+TypeError: Method WeakMap.prototype.set called on incompatible receiver #<Map>
+WeakMap set
+TypeError: Method WeakMap.prototype.set called on incompatible receiver #<Set>
+WeakMap set
+TypeError: Method WeakMap.prototype.set called on incompatible receiver #<WeakMap>
+WeakMap set
+TypeError: Method WeakMap.prototype.set called on incompatible receiver text
+WeakMap set
+TypeError: Method WeakMap.prototype.set called on incompatible receiver Symbol(s)
+WeakMap set
+{}
+WeakMap set
+TypeError: Method WeakMap.prototype.set called on incompatible receiver #<WeakSet>
+WeakMap has
+TypeError: Method WeakMap.prototype.has called on incompatible receiver undefined
+WeakMap has
+TypeError: Method WeakMap.prototype.has called on incompatible receiver 5
+WeakMap has
+TypeError: Method WeakMap.prototype.has called on incompatible receiver #<Object>
+WeakMap has
+TypeError: Method WeakMap.prototype.has called on incompatible receiver [object Array]
+WeakMap has
+TypeError: Method WeakMap.prototype.has called on incompatible receiver #<Map>
+WeakMap has
+TypeError: Method WeakMap.prototype.has called on incompatible receiver #<Set>
+WeakMap has
+TypeError: Method WeakMap.prototype.has called on incompatible receiver #<WeakMap>
+WeakMap has
+TypeError: Method WeakMap.prototype.has called on incompatible receiver text
+WeakMap has
+TypeError: Method WeakMap.prototype.has called on incompatible receiver Symbol(s)
+WeakMap has
+false
+WeakMap has
+TypeError: Method WeakMap.prototype.has called on incompatible receiver #<WeakSet>
+WeakMap getOrInsert
+TypeError: Method WeakMap.prototype.getOrInsert called on incompatible receiver undefined
+WeakMap getOrInsert
+TypeError: Method WeakMap.prototype.getOrInsert called on incompatible receiver 5
+WeakMap getOrInsert
+TypeError: Method WeakMap.prototype.getOrInsert called on incompatible receiver #<Object>
+WeakMap getOrInsert
+TypeError: Method WeakMap.prototype.getOrInsert called on incompatible receiver [object Array]
+WeakMap getOrInsert
+TypeError: Method WeakMap.prototype.getOrInsert called on incompatible receiver #<Map>
+WeakMap getOrInsert
+TypeError: Method WeakMap.prototype.getOrInsert called on incompatible receiver #<Set>
+WeakMap getOrInsert
+TypeError: Method WeakMap.prototype.getOrInsert called on incompatible receiver #<WeakMap>
+WeakMap getOrInsert
+TypeError: Method WeakMap.prototype.getOrInsert called on incompatible receiver text
+WeakMap getOrInsert
+TypeError: Method WeakMap.prototype.getOrInsert called on incompatible receiver Symbol(s)
+WeakMap getOrInsert
+fn f
+WeakMap getOrInsert
+TypeError: Method WeakMap.prototype.getOrInsert called on incompatible receiver #<WeakSet>
+WeakMap getOrInsertComputed
+TypeError: Method WeakMap.prototype.getOrInsertComputed called on incompatible receiver undefined
+WeakMap getOrInsertComputed
+TypeError: Method WeakMap.prototype.getOrInsertComputed called on incompatible receiver 5
+WeakMap getOrInsertComputed
+TypeError: Method WeakMap.prototype.getOrInsertComputed called on incompatible receiver #<Object>
+WeakMap getOrInsertComputed
+TypeError: Method WeakMap.prototype.getOrInsertComputed called on incompatible receiver [object Array]
+WeakMap getOrInsertComputed
+TypeError: Method WeakMap.prototype.getOrInsertComputed called on incompatible receiver #<Map>
+WeakMap getOrInsertComputed
+TypeError: Method WeakMap.prototype.getOrInsertComputed called on incompatible receiver #<Set>
+WeakMap getOrInsertComputed
+TypeError: Method WeakMap.prototype.getOrInsertComputed called on incompatible receiver #<WeakMap>
+WeakMap getOrInsertComputed
+TypeError: Method WeakMap.prototype.getOrInsertComputed called on incompatible receiver text
+WeakMap getOrInsertComputed
+TypeError: Method WeakMap.prototype.getOrInsertComputed called on incompatible receiver Symbol(s)
+WeakMap getOrInsertComputed
+0
+WeakMap getOrInsertComputed
+TypeError: Method WeakMap.prototype.getOrInsertComputed called on incompatible receiver #<WeakSet>
+WeakSet delete
+TypeError: Method WeakSet.prototype.delete called on incompatible receiver undefined
+WeakSet delete
+TypeError: Method WeakSet.prototype.delete called on incompatible receiver 5
+WeakSet delete
+TypeError: Method WeakSet.prototype.delete called on incompatible receiver #<Object>
+WeakSet delete
+TypeError: Method WeakSet.prototype.delete called on incompatible receiver [object Array]
+WeakSet delete
+TypeError: Method WeakSet.prototype.delete called on incompatible receiver #<Map>
+WeakSet delete
+TypeError: Method WeakSet.prototype.delete called on incompatible receiver #<Set>
+WeakSet delete
+TypeError: Method WeakSet.prototype.delete called on incompatible receiver #<WeakSet>
+WeakSet delete
+TypeError: Method WeakSet.prototype.delete called on incompatible receiver text
+WeakSet delete
+TypeError: Method WeakSet.prototype.delete called on incompatible receiver Symbol(s)
+WeakSet delete
+TypeError: Method WeakSet.prototype.delete called on incompatible receiver #<WeakMap>
+WeakSet delete
+false
+WeakSet has
+TypeError: Method WeakSet.prototype.has called on incompatible receiver undefined
+WeakSet has
+TypeError: Method WeakSet.prototype.has called on incompatible receiver 5
+WeakSet has
+TypeError: Method WeakSet.prototype.has called on incompatible receiver #<Object>
+WeakSet has
+TypeError: Method WeakSet.prototype.has called on incompatible receiver [object Array]
+WeakSet has
+TypeError: Method WeakSet.prototype.has called on incompatible receiver #<Map>
+WeakSet has
+TypeError: Method WeakSet.prototype.has called on incompatible receiver #<Set>
+WeakSet has
+TypeError: Method WeakSet.prototype.has called on incompatible receiver #<WeakSet>
+WeakSet has
+TypeError: Method WeakSet.prototype.has called on incompatible receiver text
+WeakSet has
+TypeError: Method WeakSet.prototype.has called on incompatible receiver Symbol(s)
+WeakSet has
+TypeError: Method WeakSet.prototype.has called on incompatible receiver #<WeakMap>
+WeakSet has
+false
+WeakSet add
+TypeError: Method WeakSet.prototype.add called on incompatible receiver undefined
+WeakSet add
+TypeError: Method WeakSet.prototype.add called on incompatible receiver 5
+WeakSet add
+TypeError: Method WeakSet.prototype.add called on incompatible receiver #<Object>
+WeakSet add
+TypeError: Method WeakSet.prototype.add called on incompatible receiver [object Array]
+WeakSet add
+TypeError: Method WeakSet.prototype.add called on incompatible receiver #<Map>
+WeakSet add
+TypeError: Method WeakSet.prototype.add called on incompatible receiver #<Set>
+WeakSet add
+TypeError: Method WeakSet.prototype.add called on incompatible receiver #<WeakSet>
+WeakSet add
+TypeError: Method WeakSet.prototype.add called on incompatible receiver text
+WeakSet add
+TypeError: Method WeakSet.prototype.add called on incompatible receiver Symbol(s)
+WeakSet add
+TypeError: Method WeakSet.prototype.add called on incompatible receiver #<WeakMap>
+WeakSet add
+{}
+WeakRef deref
+TypeError: Method WeakRef.prototype.deref called on incompatible receiver undefined
+WeakRef deref
+TypeError: Method WeakRef.prototype.deref called on incompatible receiver 5
+WeakRef deref
+TypeError: Method WeakRef.prototype.deref called on incompatible receiver #<Object>
+WeakRef deref
+TypeError: Method WeakRef.prototype.deref called on incompatible receiver [object Array]
+WeakRef deref
+TypeError: Method WeakRef.prototype.deref called on incompatible receiver #<Map>
+WeakRef deref
+TypeError: Method WeakRef.prototype.deref called on incompatible receiver #<Set>
+WeakRef deref
+TypeError: Method WeakRef.prototype.deref called on incompatible receiver #<WeakRef>
+WeakRef deref
+TypeError: Method WeakRef.prototype.deref called on incompatible receiver text
+WeakRef deref
+TypeError: Method WeakRef.prototype.deref called on incompatible receiver Symbol(s)
+WeakRef deref
+TypeError: Method WeakRef.prototype.deref called on incompatible receiver #<WeakMap>
+WeakRef deref
+TypeError: Method WeakRef.prototype.deref called on incompatible receiver #<WeakSet>
+FinalizationRegistry register
+TypeError: Method FinalizationRegistry.prototype.register called on incompatible receiver undefined
+FinalizationRegistry register
+TypeError: Method FinalizationRegistry.prototype.register called on incompatible receiver 5
+FinalizationRegistry register
+TypeError: Method FinalizationRegistry.prototype.register called on incompatible receiver #<Object>
+FinalizationRegistry register
+TypeError: Method FinalizationRegistry.prototype.register called on incompatible receiver [object Array]
+FinalizationRegistry register
+TypeError: Method FinalizationRegistry.prototype.register called on incompatible receiver #<Map>
+FinalizationRegistry register
+TypeError: Method FinalizationRegistry.prototype.register called on incompatible receiver #<Set>
+FinalizationRegistry register
+TypeError: Method FinalizationRegistry.prototype.register called on incompatible receiver #<FinalizationRegistry>
+FinalizationRegistry register
+TypeError: Method FinalizationRegistry.prototype.register called on incompatible receiver text
+FinalizationRegistry register
+TypeError: Method FinalizationRegistry.prototype.register called on incompatible receiver Symbol(s)
+FinalizationRegistry register
+TypeError: Method FinalizationRegistry.prototype.register called on incompatible receiver #<WeakMap>
+FinalizationRegistry register
+TypeError: Method FinalizationRegistry.prototype.register called on incompatible receiver #<WeakSet>
+FinalizationRegistry unregister
+TypeError: Method FinalizationRegistry.prototype.unregister called on incompatible receiver undefined
+FinalizationRegistry unregister
+TypeError: Method FinalizationRegistry.prototype.unregister called on incompatible receiver 5
+FinalizationRegistry unregister
+TypeError: Method FinalizationRegistry.prototype.unregister called on incompatible receiver #<Object>
+FinalizationRegistry unregister
+TypeError: Method FinalizationRegistry.prototype.unregister called on incompatible receiver [object Array]
+FinalizationRegistry unregister
+TypeError: Method FinalizationRegistry.prototype.unregister called on incompatible receiver #<Map>
+FinalizationRegistry unregister
+TypeError: Method FinalizationRegistry.prototype.unregister called on incompatible receiver #<Set>
+FinalizationRegistry unregister
+TypeError: Method FinalizationRegistry.prototype.unregister called on incompatible receiver #<FinalizationRegistry>
+FinalizationRegistry unregister
+TypeError: Method FinalizationRegistry.prototype.unregister called on incompatible receiver text
+FinalizationRegistry unregister
+TypeError: Method FinalizationRegistry.prototype.unregister called on incompatible receiver Symbol(s)
+FinalizationRegistry unregister
+TypeError: Method FinalizationRegistry.prototype.unregister called on incompatible receiver #<WeakMap>
+FinalizationRegistry unregister
+TypeError: Method FinalizationRegistry.prototype.unregister called on incompatible receiver #<WeakSet>
+# ok
+==== sg-case b9b7e53f01be46ef
+set
+set
+2 true 1 true true
+add
+add
+true true false false
+true true
+true undefined
+true true
+# ok

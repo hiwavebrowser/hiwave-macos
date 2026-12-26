@@ -1,0 +1,368 @@
+==== sg-case e691bef54d0b7d77
+debug undefined | 
+debug undefined | a.tag
+debug undefined | a.tag b.tag c.tag
+debug undefined | a.s b.s c.s d.s e.tag f.tag g.tag h.tag
+debug undefined | a.tag
+debug undefined | a.tag
+debug undefined | a.tag
+debug undefined | a.tag
+debug undefined | a.tag
+debug undefined | a.tag
+debug undefined | a.tag
+debug undefined | a.tag
+debug undefined | a.tag
+error undefined | 
+error undefined | a.tag
+error undefined | a.tag b.tag c.tag
+error undefined | a.s b.s c.s d.s e.tag f.tag g.tag h.tag
+error undefined | a.tag
+error undefined | a.tag
+error undefined | a.tag
+error undefined | a.tag
+error undefined | a.tag
+error undefined | a.tag
+error undefined | a.tag
+error undefined | a.tag
+error undefined | a.tag
+info undefined | 
+info undefined | a.tag
+info undefined | a.tag b.tag c.tag
+info undefined | a.s b.s c.s d.s e.tag f.tag g.tag h.tag
+info undefined | a.tag
+info undefined | a.tag
+info undefined | a.tag
+info undefined | a.tag
+info undefined | a.tag
+info undefined | a.tag
+info undefined | a.tag
+info undefined | a.tag
+info undefined | a.tag
+log undefined | 
+log undefined | a.tag
+log undefined | a.tag b.tag c.tag
+log undefined | a.s b.s c.s d.s e.tag f.tag g.tag h.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+log undefined | a.tag
+warn undefined | 
+warn undefined | a.tag
+warn undefined | a.tag b.tag c.tag
+warn undefined | a.s b.s c.s d.s e.tag f.tag g.tag h.tag
+warn undefined | a.tag
+warn undefined | a.tag
+warn undefined | a.tag
+warn undefined | a.tag
+warn undefined | a.tag
+warn undefined | a.tag
+warn undefined | a.tag
+warn undefined | a.tag
+warn undefined | a.tag
+dir undefined | 
+dir undefined | a.tag
+dir undefined | a.tag b.tag c.tag
+dir undefined | a.tag b.tag c.tag d.tag e.tag f.tag g.tag h.tag
+dir undefined | a.tag
+dir undefined | a.tag
+dir undefined | a.tag
+dir undefined | a.tag
+dir undefined | a.tag
+dir undefined | a.tag
+dir undefined | a.tag
+dir undefined | a.tag
+dir undefined | a.tag
+dirxml undefined | 
+dirxml undefined | a.tag
+dirxml undefined | a.tag b.tag c.tag
+dirxml undefined | a.tag b.tag c.tag d.tag e.tag f.tag g.tag h.tag
+dirxml undefined | a.tag
+dirxml undefined | a.tag
+dirxml undefined | a.tag
+dirxml undefined | a.tag
+dirxml undefined | a.tag
+dirxml undefined | a.tag
+dirxml undefined | a.tag
+dirxml undefined | a.tag
+dirxml undefined | a.tag
+table undefined | 
+table undefined | a.tag
+table undefined | a.tag b.tag c.tag
+table undefined | a.tag b.tag c.tag d.tag e.tag f.tag g.tag h.tag
+table undefined | a.tag
+table undefined | a.tag
+table undefined | a.tag
+table undefined | a.tag
+table undefined | a.tag
+table undefined | a.tag
+table undefined | a.tag
+table undefined | a.tag
+table undefined | a.tag
+trace undefined | 
+trace undefined | a.tag
+trace undefined | a.tag b.tag c.tag
+trace undefined | a.s b.s c.s d.s e.tag f.tag g.tag h.tag
+trace undefined | a.tag
+trace undefined | a.tag
+trace undefined | a.tag
+trace undefined | a.tag
+trace undefined | a.tag
+trace undefined | a.tag
+trace undefined | a.tag
+trace undefined | a.tag
+trace undefined | a.tag
+group undefined | 
+group undefined | a.tag
+group undefined | a.tag b.tag c.tag
+group undefined | a.s b.s c.s d.s e.tag f.tag g.tag h.tag
+group undefined | a.tag
+group undefined | a.tag
+group undefined | a.tag
+group undefined | a.tag
+group undefined | a.tag
+group undefined | a.tag
+group undefined | a.tag
+group undefined | a.tag
+group undefined | a.tag
+groupCollapsed undefined | 
+groupCollapsed undefined | a.tag
+groupCollapsed undefined | a.tag b.tag c.tag
+groupCollapsed undefined | a.s b.s c.s d.s e.tag f.tag g.tag h.tag
+groupCollapsed undefined | a.tag
+groupCollapsed undefined | a.tag
+groupCollapsed undefined | a.tag
+groupCollapsed undefined | a.tag
+groupCollapsed undefined | a.tag
+groupCollapsed undefined | a.tag
+groupCollapsed undefined | a.tag
+groupCollapsed undefined | a.tag
+groupCollapsed undefined | a.tag
+groupEnd undefined | 
+groupEnd undefined | a.tag
+groupEnd undefined | a.tag b.tag c.tag
+groupEnd undefined | a.tag b.tag c.tag d.tag e.tag f.tag g.tag h.tag
+groupEnd undefined | a.tag
+groupEnd undefined | a.tag
+groupEnd undefined | a.tag
+groupEnd undefined | a.tag
+groupEnd undefined | a.tag
+groupEnd undefined | a.tag
+groupEnd undefined | a.tag
+groupEnd undefined | a.tag
+groupEnd undefined | a.tag
+clear undefined | 
+clear undefined | a.tag
+clear undefined | a.tag b.tag c.tag
+clear undefined | a.tag b.tag c.tag d.tag e.tag f.tag g.tag h.tag
+clear undefined | a.tag
+clear undefined | a.tag
+clear undefined | a.tag
+clear undefined | a.tag
+clear undefined | a.tag
+clear undefined | a.tag
+clear undefined | a.tag
+clear undefined | a.tag
+clear undefined | a.tag
+count undefined | 
+count undefined | a.s
+count undefined | a.s
+count undefined | 
+count undefined | 
+count undefined | 
+count undefined | 
+count undefined | 
+count TypeError: Cannot convert a Symbol value to a string | 
+count undefined | 
+count undefined | 
+count undefined | 
+count undefined | 
+countReset undefined | 
+countReset undefined | a.s
+countReset undefined | a.s
+countReset undefined | 
+countReset undefined | 
+countReset undefined | 
+countReset undefined | 
+countReset undefined | 
+countReset TypeError: Cannot convert a Symbol value to a string | 
+countReset undefined | 
+countReset undefined | 
+countReset undefined | 
+countReset undefined | 
+assert undefined | 
+assert undefined | 
+assert undefined | 
+assert undefined | 
+assert undefined | a.tag
+assert undefined | 
+assert undefined | a.tag
+assert undefined | a.tag
+assert undefined | 
+assert undefined | 
+assert undefined | a.tag
+assert undefined | a.tag
+assert undefined | a.tag
+profile undefined | 
+profile undefined | a.s
+profile undefined | a.s
+profile undefined | 
+profile undefined | 
+profile undefined | 
+profile undefined | 
+profile undefined | 
+profile TypeError: Cannot convert a Symbol value to a string | 
+profile undefined | 
+profile undefined | 
+profile undefined | 
+profile undefined | 
+profileEnd undefined | 
+profileEnd undefined | a.s
+profileEnd undefined | a.s
+profileEnd undefined | 
+profileEnd undefined | 
+profileEnd undefined | 
+profileEnd undefined | 
+profileEnd undefined | 
+profileEnd TypeError: Cannot convert a Symbol value to a string | 
+profileEnd undefined | 
+profileEnd undefined | 
+profileEnd undefined | 
+profileEnd undefined | 
+time undefined | 
+time undefined | a.s
+time undefined | a.s
+time undefined | 
+time undefined | 
+time undefined | 
+time undefined | 
+time undefined | 
+time TypeError: Cannot convert a Symbol value to a string | 
+time undefined | 
+time undefined | 
+time undefined | 
+time undefined | 
+timeLog undefined | 
+timeLog undefined | a.s
+timeLog undefined | a.s b.tag c.tag
+timeLog undefined | a.tag b.tag c.tag d.tag e.tag f.tag g.tag h.tag
+timeLog undefined | a.tag
+timeLog undefined | a.tag
+timeLog undefined | a.tag
+timeLog undefined | a.tag
+timeLog undefined | a.tag
+timeLog undefined | a.tag
+timeLog undefined | a.tag
+timeLog undefined | a.tag
+timeLog undefined | a.tag
+timeEnd undefined | 
+timeEnd undefined | a.s
+timeEnd undefined | a.s
+timeEnd undefined | 
+timeEnd undefined | 
+timeEnd undefined | 
+timeEnd undefined | 
+timeEnd undefined | 
+timeEnd TypeError: Cannot convert a Symbol value to a string | 
+timeEnd undefined | 
+timeEnd undefined | 
+timeEnd undefined | 
+timeEnd undefined | 
+timeStamp undefined | 
+timeStamp undefined | a.s
+timeStamp undefined | a.s
+timeStamp undefined | 
+timeStamp undefined | 
+timeStamp undefined | 
+timeStamp undefined | 
+timeStamp undefined | 
+timeStamp TypeError: Cannot convert a Symbol value to a string | 
+timeStamp undefined | 
+timeStamp undefined | 
+timeStamp undefined | 
+timeStamp undefined | 
+# ok
+==== sg-case 6527aac5a6606006
+debug undefined | 
+debug undefined | 
+dir undefined | 
+dir undefined | 
+table undefined | 
+table undefined | 
+trace undefined | 
+trace undefined | 
+group undefined | 
+group undefined | 
+groupEnd undefined | 
+groupEnd undefined | 
+clear undefined | 
+clear undefined | 
+count threw boom | 
+count undefined | 
+countReset threw boom | 
+countReset undefined | 
+assert undefined | 
+assert threw boom | 
+profile threw boom | 
+profile undefined | 
+profileEnd threw boom | 
+profileEnd undefined | 
+time threw boom | 
+time undefined | 
+timeLog threw boom | 
+timeLog undefined | 
+timeEnd threw boom | 
+timeEnd undefined | 
+timeStamp threw boom | 
+timeStamp undefined | 
+createTask Error: First argument must be a non-empty string. | 
+createTask Error: First argument must be a non-empty string. | 
+log threw boom | 
+log threw boom | 
+log threw boom | 
+log undefined | a.s
+log threw boom | a.s
+# ok
+==== sg-case cddd2e9703d4544f
+timeLog undefined | n.s
+time undefined | 
+timeLog undefined | a.tag b.tag
+timeLog undefined | a.tag
+time undefined | 
+timeEnd undefined | 
+timeLog undefined | 
+timeEnd undefined | 
+time undefined | k.s
+timeLog undefined | k.s a.tag
+time undefined | 
+timeLog undefined | a.tag
+timeLog undefined | b.tag
+timeEnd undefined | 
+timeLog undefined | 
+time undefined | 
+timeLog undefined | c.tag
+time undefined | 
+timeLog undefined | d.tag
+time undefined | 
+timeLog undefined | e.tag
+timeLog undefined | 
+count undefined | x.s
+count undefined | 
+countReset undefined | 
+# ok
+==== sg-case 9fdb89fafc85808d
+assert undefined | 
+assert undefined | 
+assert undefined | a.tag
+assert undefined | a.s b.s c.tag d.tag
+assert undefined | a.tag
+assert undefined | 
+assert undefined | a.s
+table undefined | a.tag b.tag
+table undefined | 
+table undefined | a.tag b.tag
+# ok

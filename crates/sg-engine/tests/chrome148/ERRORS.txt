@@ -89,6 +89,3 @@ stack,message
 ==== sg-case 131f8f6ef57fe515
 [object Object]
 # ok
-==== sg-case 49094546fc270729
-object
-# ok

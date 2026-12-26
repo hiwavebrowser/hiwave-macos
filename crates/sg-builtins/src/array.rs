@@ -115,6 +115,12 @@ fn set_length<S: Store>(cx: &Scope<'_, S>, object: Local, length: u64) -> Result
     set_key(&scope, object, names::LENGTH, scope.number(length as f64))
 }
 
+/// Whether the object is an array with this `length`, and one that can be written.
+fn has_length<S: Store>(cx: &Scope<'_, S>, object: Local, length: u64) -> bool {
+    let (store, o) = (cx.store(), cx.peek(object));
+    store.class(o) == Class::Array && u64::from(store.length(o)) == length && store.length_writable(o)
+}
+
 fn set_key<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, value: Local) -> Result<(), Halt> {
     if cx.set_as(object, key, value, object)? {
         return Ok(());
@@ -759,11 +765,23 @@ fn push<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
             "Pushing {count} elements on an array-like of length {length} is disallowed, as the total surpasses 2**53-1"
         )));
     }
+    // Whether the last element went in as one step, after which none of the program's code has run.
+    let mut direct = false;
     for item in args.iter() {
-        set_at(cx, o, length, item)?;
+        cx.charge(1)?;
+        direct = match u32::try_from(length) {
+            Ok(index) if index != u32::MAX => cx.put_element(o, index, item)?,
+            _ => false,
+        };
+        if !direct {
+            set_at(cx, o, length, item)?;
+        }
         length += 1;
     }
-    set_length(cx, o, length)?;
+    // An array whose `length` such a step has made what it is to be needs no assignment, if that would be allowed.
+    if !(direct && has_length(cx, o, length)) {
+        set_length(cx, o, length)?;
+    }
     Ok(cx.number(length as f64))
 }
 

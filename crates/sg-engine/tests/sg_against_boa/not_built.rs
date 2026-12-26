@@ -18,7 +18,7 @@ const NOT_BUILT: &[&str] = &[
     "var f = new Function('return 1'); print(f());",
     "print((function() { return 1; }).toString().length > 0);",
     "var e = new Error('m'); print(typeof e.stack);",
-    "print(typeof console);",
+    "print(typeof console.context);",
     // Found by review: each of these answered, and not as Chrome does.
     "var o = {a: 1}; print(delete o?.a, 'a' in o);",
     "var n = null; print(delete n?.a.b);",

@@ -34,6 +34,16 @@ fn eval(rt: &mut JsRuntime, src: &str) -> String {
     }
 }
 
+/// Chrome 148.0.7778.216 reads the exact input span without invoking script.
+#[test]
+fn module_input_handoff() {
+    let fixture = include_str!("../tests/fixtures/wasm_input.js");
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/wasm_input_cft148.json")).unwrap();
+    let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &format!("{fixture}()"))).unwrap();
+    assert_eq!(actual, expected);
+}
+
 /// Chrome: typeof "object", toString [object WebAssembly], every
 /// constructor's length 1, the three error classes subclass Error.
 #[test]
@@ -291,8 +301,7 @@ fn memory_descriptor_and_import_errors() {
 /// - grow(n > 0) fails: a RangeError from JS and -1 from wasm. Chrome 148
 ///   grows (grow(1) answers 1, the old buffer is detached, the new one is
 ///   131072 long) and fails only past the maximum (RangeError / -1);
-/// - a module-defined memory's exported buffer is a TypeError naming the
-///   limit; the module itself runs (memory.size 1). Chrome: 65536 bytes.
+/// Module-defined memory exposes its bytes even with growth disabled.
 #[test]
 fn w1_limits_grow_and_module_defined_memory() {
     let mut rt = rt();
@@ -303,8 +312,8 @@ fn w1_limits_grow_and_module_defined_memory() {
             r.push(ex.grow(1), m.buffer.byteLength); \
             var own = new WebAssembly.Instance(new WebAssembly.Module({OWNMEM})).exports; \
             r.push(Object.prototype.toString.call(own.mem), own.size()); \
-            try {{ own.mem.buffer; r.push('buffer'); }} catch (e) {{ r.push(e.constructor.name); }} r.join('|')")),
-        "RangeError|-1|65536|[object WebAssembly.Memory]|1|TypeError"
+            r.push(own.mem.buffer.byteLength); r.join('|')")),
+        "RangeError|-1|65536|[object WebAssembly.Memory]|1|65536"
     );
 }
 
@@ -480,4 +489,40 @@ fn an_exported_function_has_chromes_shape() {
             r.push(f.call(null, 5), f.apply(null, [6]), f(7, 8, 9), f()); r.join('|')"),
         "false|true|0|1|[\"length\",\"name\"]|TypeError|5|6|7|0"
     );
+}
+
+/// The fixture is a JS function of the same three modules in Chrome 148.0.7778.216
+/// and here. Keep the recording intact as individual differences are resolved.
+#[test]
+fn portable_memory_cases() {
+    let fixture = include_str!("../tests/fixtures/wasm_memory.js");
+    let program = format!("{fixture}({MEMMOD}, {OWNMEM}, {IMP})");
+    let mut disabled = JsRuntime::new().expect("runtime");
+    assert_eq!(eval(&mut disabled, &program), "disabled");
+
+    let chrome: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/wasm_memory_cft148.json")).unwrap();
+    let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &program)).unwrap();
+    let mut expected = chrome.clone();
+    // Fixed-size memories. Remove each override when its case matches Chrome.
+    for (key, baseline) in [
+        ("zero", serde_json::json!([1, true, 65536])),
+        ("callback", serde_json::json!(["RangeError", 65536, 65536, 42])),
+        ("empty", serde_json::json!(["RangeError", 0])),
+        ("instruction", serde_json::json!([-1, 65536, 65536])),
+    ] {
+        assert_ne!(chrome[key], baseline, "remove redundant override for {key}");
+        expected[key] = baseline;
+    }
+    assert_eq!(actual, expected, "Chrome 148: {chrome}");
+}
+
+/// Same JS fixture in pinned Chrome 148 and in a fresh RustKit realm.
+#[test]
+fn exported_memory_aliases() {
+    let fixture = include_str!("../tests/fixtures/wasm_exports.js");
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/wasm_exports_cft148.json")).unwrap();
+    let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &format!("{fixture}()"))).unwrap();
+    assert_eq!(actual, expected);
 }

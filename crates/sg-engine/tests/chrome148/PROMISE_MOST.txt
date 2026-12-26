@@ -1,0 +1,18 @@
+==== sg-case 901aafd6d7f6d578
+done
+closed at 1048575
+rejected RangeError(Too many elements passed to Promise.all)
+# ok
+==== sg-case a337f901ba5efb32
+done
+closed at 1048575
+rejected RangeError(Too many elements passed to Promise.any)
+# ok
+==== sg-case 0ac319ddc3dc848e
+closed at 1048575
+rejected RangeError(Too many elements passed to Promise.all)
+done
+# ok
+==== sg-case 9943cd8427f2733e
+200000 199999
+# ok

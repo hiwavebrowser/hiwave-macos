@@ -1,0 +1,60 @@
+==== sg-case 4113274e860ee6ac
+all of nothing []
+-- turn 1
+all [1, 2, 3]
+-- turn 2
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case e8969c07ebf9226a
+allSettled of nothing []
+-- turn 1
+allSettled [{status: 'fulfilled', value: 1}, {status: 'rejected', reason: 2}]
+-- turn 2
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case 3259e72b14a1869d
+any of nothing AggregateError(All promises were rejected) []
+-- turn 1
+any 2
+any failed AggregateError(All promises were rejected) [1, 2]
+-- turn 2
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case 315a087336658e22
+-- turn 1
+race 2
+-- turn 2
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok
+==== sg-case 1c0f1075803aa51c
+first 1
+-- turn 1
+all rejected 7
+-- turn 2
+-- turn 3
+-- turn 4
+-- turn 5
+-- turn 6
+-- turn 7
+-- turn 8
+# ok

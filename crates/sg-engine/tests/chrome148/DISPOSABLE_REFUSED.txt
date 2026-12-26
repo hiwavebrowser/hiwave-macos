@@ -1,0 +1,159 @@
+==== sg-case 5a878c99c6cc6478
+TypeError: Constructor DisposableStack requires 'new' | 
+TypeError: Constructor DisposableStack requires 'new' | 
+ok [object DisposableStack] | 
+TypeError: Method get DisposableStack.prototype.disposed called on incompatible receiver undefined | 
+TypeError: Method DisposableStack.prototype.dispose called on incompatible receiver undefined | 
+TypeError: Method DisposableStack.prototype.use called on incompatible receiver undefined | 
+TypeError: Method DisposableStack.prototype.adopt called on incompatible receiver undefined | 
+TypeError: Method DisposableStack.prototype.defer called on incompatible receiver undefined | 
+TypeError: Method DisposableStack.prototype.move called on incompatible receiver undefined | 
+TypeError: Method get DisposableStack.prototype.disposed called on incompatible receiver null | 
+TypeError: Method DisposableStack.prototype.dispose called on incompatible receiver null | 
+TypeError: Method DisposableStack.prototype.use called on incompatible receiver null | 
+TypeError: Method DisposableStack.prototype.adopt called on incompatible receiver null | 
+TypeError: Method DisposableStack.prototype.defer called on incompatible receiver null | 
+TypeError: Method DisposableStack.prototype.move called on incompatible receiver null | 
+TypeError: Method get DisposableStack.prototype.disposed called on incompatible receiver 1 | 
+TypeError: Method DisposableStack.prototype.dispose called on incompatible receiver 1 | 
+TypeError: Method DisposableStack.prototype.use called on incompatible receiver 1 | 
+TypeError: Method DisposableStack.prototype.adopt called on incompatible receiver 1 | 
+TypeError: Method DisposableStack.prototype.defer called on incompatible receiver 1 | 
+TypeError: Method DisposableStack.prototype.move called on incompatible receiver 1 | 
+TypeError: Method get DisposableStack.prototype.disposed called on incompatible receiver a | 
+TypeError: Method DisposableStack.prototype.dispose called on incompatible receiver a | 
+TypeError: Method DisposableStack.prototype.use called on incompatible receiver a | 
+TypeError: Method DisposableStack.prototype.adopt called on incompatible receiver a | 
+TypeError: Method DisposableStack.prototype.defer called on incompatible receiver a | 
+TypeError: Method DisposableStack.prototype.move called on incompatible receiver a | 
+TypeError: Method get DisposableStack.prototype.disposed called on incompatible receiver 2 | 
+TypeError: Method DisposableStack.prototype.dispose called on incompatible receiver 2 | 
+TypeError: Method DisposableStack.prototype.use called on incompatible receiver 2 | 
+TypeError: Method DisposableStack.prototype.adopt called on incompatible receiver 2 | 
+TypeError: Method DisposableStack.prototype.defer called on incompatible receiver 2 | 
+TypeError: Method DisposableStack.prototype.move called on incompatible receiver 2 | 
+TypeError: Method get DisposableStack.prototype.disposed called on incompatible receiver Symbol(q) | 
+TypeError: Method DisposableStack.prototype.dispose called on incompatible receiver Symbol(q) | 
+TypeError: Method DisposableStack.prototype.use called on incompatible receiver Symbol(q) | 
+TypeError: Method DisposableStack.prototype.adopt called on incompatible receiver Symbol(q) | 
+TypeError: Method DisposableStack.prototype.defer called on incompatible receiver Symbol(q) | 
+TypeError: Method DisposableStack.prototype.move called on incompatible receiver Symbol(q) | 
+TypeError: Method get DisposableStack.prototype.disposed called on incompatible receiver #<Object> | 
+TypeError: Method DisposableStack.prototype.dispose called on incompatible receiver #<Object> | 
+TypeError: Method DisposableStack.prototype.use called on incompatible receiver #<Object> | 
+TypeError: Method DisposableStack.prototype.adopt called on incompatible receiver #<Object> | 
+TypeError: Method DisposableStack.prototype.defer called on incompatible receiver #<Object> | 
+TypeError: Method DisposableStack.prototype.move called on incompatible receiver #<Object> | 
+TypeError: Method get DisposableStack.prototype.disposed called on incompatible receiver [object Array] | 
+TypeError: Method DisposableStack.prototype.dispose called on incompatible receiver [object Array] | 
+TypeError: Method DisposableStack.prototype.use called on incompatible receiver [object Array] | 
+TypeError: Method DisposableStack.prototype.adopt called on incompatible receiver [object Array] | 
+TypeError: Method DisposableStack.prototype.defer called on incompatible receiver [object Array] | 
+TypeError: Method DisposableStack.prototype.move called on incompatible receiver [object Array] | 
+TypeError: Method get DisposableStack.prototype.disposed called on incompatible receiver #<DisposableStack> | 
+TypeError: Method DisposableStack.prototype.dispose called on incompatible receiver #<DisposableStack> | 
+TypeError: Method DisposableStack.prototype.use called on incompatible receiver #<DisposableStack> | 
+TypeError: Method DisposableStack.prototype.adopt called on incompatible receiver #<DisposableStack> | 
+TypeError: Method DisposableStack.prototype.defer called on incompatible receiver #<DisposableStack> | 
+TypeError: Method DisposableStack.prototype.move called on incompatible receiver #<DisposableStack> | 
+TypeError: Method get DisposableStack.prototype.disposed called on incompatible receiver #<Map> | 
+TypeError: Method DisposableStack.prototype.dispose called on incompatible receiver #<Map> | 
+TypeError: Method DisposableStack.prototype.use called on incompatible receiver #<Map> | 
+TypeError: Method DisposableStack.prototype.adopt called on incompatible receiver #<Map> | 
+TypeError: Method DisposableStack.prototype.defer called on incompatible receiver #<Map> | 
+TypeError: Method DisposableStack.prototype.move called on incompatible receiver #<Map> | 
+TypeError: Method get DisposableStack.prototype.disposed called on incompatible receiver Error: e | 
+TypeError: Method DisposableStack.prototype.dispose called on incompatible receiver Error: e | 
+TypeError: Method DisposableStack.prototype.use called on incompatible receiver Error: e | 
+TypeError: Method DisposableStack.prototype.adopt called on incompatible receiver Error: e | 
+TypeError: Method DisposableStack.prototype.defer called on incompatible receiver Error: e | 
+TypeError: Method DisposableStack.prototype.move called on incompatible receiver Error: e | 
+ok false | 
+ok undefined | 
+ReferenceError: Cannot call DisposableStack.prototype.use on an already-disposed DisposableStack | 
+ReferenceError: Cannot call DisposableStack.prototype.adopt on an already-disposed DisposableStack | 
+ReferenceError: Cannot call DisposableStack.prototype.defer on an already-disposed DisposableStack | 
+ReferenceError: Cannot call DisposableStack.prototype.move on an already-disposed DisposableStack | 
+# ok
+==== sg-case eed4ba6c75cd1952
+ok true | 
+ok true | 
+TypeError: An object is expected with `using` declarations | 
+TypeError: An object is expected with `using` declarations | 
+TypeError: An object is expected with `using` declarations | 
+TypeError: An object is expected with `using` declarations | 
+TypeError: An object is expected with `using` declarations | 
+TypeError: An object is expected with `using` declarations | 
+TypeError: An object is expected with `using` declarations | 
+ok undefined | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+TypeError: Symbol(Symbol.dispose) is not a function | 
+ok undefined | 
+# ok
+==== sg-case a1e564df96e5b9e5
+TypeError: undefined is not a function | 
+TypeError: undefined is not a function | 
+TypeError: null is not a function | 
+TypeError: null is not a function | 
+TypeError: 1 is not a function | 
+TypeError: 1 is not a function | 
+TypeError: 0 is not a function | 
+TypeError: 0 is not a function | 
+TypeError: a is not a function | 
+TypeError: a is not a function | 
+TypeError:  is not a function | 
+TypeError:  is not a function | 
+TypeError: false is not a function | 
+TypeError: false is not a function | 
+TypeError: Symbol(q) is not a function | 
+TypeError: Symbol(q) is not a function | 
+TypeError: 1 is not a function | 
+TypeError: 1 is not a function | 
+TypeError: #<Object> is not a function | 
+TypeError: #<Object> is not a function | 
+TypeError: [object Array] is not a function | 
+TypeError: [object Array] is not a function | 
+TypeError: [object Array] is not a function | 
+TypeError: [object Array] is not a function | 
+TypeError: #<Map> is not a function | 
+TypeError: #<Map> is not a function | 
+TypeError: Error: m is not a function | 
+TypeError: Error: m is not a function | 
+TypeError: [object Object] is not a function | 
+TypeError: [object Object] is not a function | 
+TypeError: #<DisposableStack> is not a function | 
+TypeError: #<DisposableStack> is not a function | 
+TypeError: undefined is not a function | 
+TypeError: undefined is not a function | 
+ok undefined | 
+# ok
+==== sg-case 321942eca91e5ba8
+false
+ok undefined | 
+true
+ok undefined | 
+ReferenceError: Cannot call DisposableStack.prototype.use on an already-disposed DisposableStack | 
+ReferenceError: Cannot call DisposableStack.prototype.adopt on an already-disposed DisposableStack | 
+ReferenceError: Cannot call DisposableStack.prototype.defer on an already-disposed DisposableStack | 
+ReferenceError: Cannot call DisposableStack.prototype.use on an already-disposed DisposableStack | 
+ReferenceError: Cannot call DisposableStack.prototype.adopt on an already-disposed DisposableStack | 
+ReferenceError: Cannot call DisposableStack.prototype.defer on an already-disposed DisposableStack | 
+ReferenceError: Cannot call DisposableStack.prototype.use on an already-disposed DisposableStack | 
+ReferenceError: Cannot call DisposableStack.prototype.adopt on an already-disposed DisposableStack | 
+ReferenceError: Cannot call DisposableStack.prototype.defer on an already-disposed DisposableStack | 
+ReferenceError: Cannot call DisposableStack.prototype.move on an already-disposed DisposableStack | 
+ok undefined | 
+true
+ReferenceError: Cannot call DisposableStack.prototype.use on an already-disposed DisposableStack | 
+ReferenceError: Cannot call DisposableStack.prototype.move on an already-disposed DisposableStack | 
+# ok
