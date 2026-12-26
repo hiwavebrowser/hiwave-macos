@@ -13,6 +13,14 @@ pub enum Const {
     BigInt(Rc<[u64]>),
 }
 
+/// One string of a tagged template: the constants that hold it as the language reads it, `None` when it has an escape
+/// the language does not know, and as it was written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Part {
+    pub cooked: Option<u16>,
+    pub raw: u16,
+}
+
 /// The most limbs a [`Const::BigInt`] has: `sg_bigint::MAX_LIMBS`, which `sg-vm` checks it to be.
 pub const MAX_BIGINT_LIMBS: usize = (1 << 24) - 1;
 
@@ -63,6 +71,8 @@ pub struct Flags {
     /// The value of a key that is a number, and without a name. It may have been written `5: ..`, which names it, or
     /// `[5]: ..`, which does not.
     pub number_key: bool,
+    /// A generator function: a call makes a generator, and it cannot be constructed.
+    pub generator: bool,
 }
 
 /// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses
@@ -84,8 +94,13 @@ pub struct Function {
     pub code: Vec<Op>,
     pub consts: Vec<Const>,
     pub functions: Vec<Rc<Function>>,
+    /// The strings of each tagged template in the function ([`Op::LoadTemplate`]).
+    pub templates: Vec<Box<[Part]>>,
     pub handlers: Vec<Handler>,
     pub positions: Vec<Position>,
+    /// What the compiler does not have yet, for a function whose body it could not compile: its code is then one
+    /// [`Op::NotBuilt`], so the program stops when the function is called and not before.
+    pub not_built: Option<&'static str>,
 }
 
 impl Function {

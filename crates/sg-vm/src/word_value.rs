@@ -1,43 +1,42 @@
-//! The interpreter's word over `sg_value::Value`: neither is this crate's, so it wraps one.
+//! The object model's value as the interpreter's word, so that a store hands the heap's own slots to the interpreter as
+//! they are. The only use this crate makes of `sg_value`; the stand-in in `model` has a word of its own.
 
-use sg_vm::Kind;
+use crate::store::{Kind, Word};
+use sg_value::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Value(pub(crate) sg_value::Value);
-
-impl sg_vm::Word for Value {
+impl Word for Value {
     fn from_f64(d: f64) -> Self {
-        Value(sg_value::Value::from_f64(d))
+        Value::from_f64(d)
     }
 
     #[inline(always)]
     fn int32(i: i32) -> Self {
-        Value(sg_value::Value::int32(i))
+        Value::int32(i)
     }
 
     fn undefined() -> Self {
-        Value(sg_value::Value::undefined())
+        Value::undefined()
     }
 
     fn null() -> Self {
-        Value(sg_value::Value::null())
+        Value::null()
     }
 
     fn bool(b: bool) -> Self {
-        Value(sg_value::Value::bool(b))
+        Value::bool(b)
     }
 
     fn hole() -> Self {
-        Value(sg_value::Value::hole())
+        Value::hole()
     }
 
     fn bits(self) -> u64 {
-        self.0.bits()
+        Value::bits(self)
     }
 
     #[inline(always)]
     fn kind(self) -> Kind {
-        match self.0.kind() {
+        match Value::kind(self) {
             sg_value::Kind::Double => Kind::Double,
             sg_value::Kind::Int32 => Kind::Int32,
             sg_value::Kind::Undefined => Kind::Undefined,
@@ -53,15 +52,15 @@ impl sg_vm::Word for Value {
 
     #[inline(always)]
     fn as_int32(self) -> Option<i32> {
-        self.0.as_int32()
+        Value::as_int32(self)
     }
 
     #[inline(always)]
     fn as_f64(self) -> Option<f64> {
-        self.0.as_f64()
+        Value::as_f64(self)
     }
 
     fn as_bool(self) -> Option<bool> {
-        self.0.as_bool()
+        Value::as_bool(self)
     }
 }

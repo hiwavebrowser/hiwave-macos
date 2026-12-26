@@ -109,8 +109,12 @@ impl AssignmentExpression {
                     .parse(cursor, interner);
             }
             // ArrowFunction[?In, ?Yield, ?Await] -> ArrowParameters[?Yield, ?Await] -> BindingIdentifier[?Yield, ?Await]
+            // HIWAVE PATCH (early-errors): `of => 1`, `let => 1` and `using => 1` too.
             TokenKind::IdentifierName(_)
-            | TokenKind::Keyword((Keyword::Yield | Keyword::Await, _)) => {
+            | TokenKind::Keyword((
+                Keyword::Yield | Keyword::Await | Keyword::Of | Keyword::Let | Keyword::Using,
+                _,
+            )) => {
                 cursor.set_goal(InputElement::Div);
 
                 // Because we already peeked the identifier token, there may be a line terminator before the identifier token.
@@ -138,16 +142,28 @@ impl AssignmentExpression {
 
                 // HIWAVE PATCH (module-export-end): the source may end after a variable named `async`.
                 let peek_1 = cursor.peek(1, interner)?.map(|t| t.kind().clone());
-                if !cursor
+                let same_line = !cursor
                     .peek_is_line_terminator(skip_n, interner)?
-                    .unwrap_or(true)
+                    .unwrap_or(true);
+                // HIWAVE PATCH (early-errors): `async => 1` is an arrow function with a parameter `async`.
+                if same_line && peek_1 == Some(TokenKind::Punctuator(Punctuator::Arrow)) {
+                    return ArrowFunction::new(self.allow_in, self.allow_yield, self.allow_await)
+                        .parse(cursor, interner)
+                        .map(Expression::ArrowFunction);
+                }
+                if same_line
                     && (matches!(peek_1, Some(TokenKind::Punctuator(Punctuator::OpenParen)))
                         || (matches!(
                             peek_1,
                             Some(
                                 TokenKind::IdentifierName(_)
                                     | TokenKind::Keyword((
-                                        Keyword::Yield | Keyword::Await | Keyword::Of,
+                                        Keyword::Yield
+                                            | Keyword::Await
+                                            | Keyword::Of
+                                            | Keyword::Let
+                                            | Keyword::Using
+                                            | Keyword::Async,
                                         _
                                     ))
                             )
@@ -229,6 +245,7 @@ impl AssignmentExpression {
                 name_in_lexically_declared_names(
                     &bound_names(&parameters),
                     &lexically_declared_names(&body),
+                    body.strict(),
                     position,
                     interner,
                 )?;

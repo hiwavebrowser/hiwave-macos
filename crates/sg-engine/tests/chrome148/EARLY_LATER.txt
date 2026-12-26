@@ -1,0 +1,93 @@
+==== sg-case 7acd8ad115b34798
+ran
+# ok
+==== sg-case f8c58b24a8ad8f8c
+ran
+# ok
+==== sg-case 0772cc55466d0f7b
+ran
+# ok
+==== sg-case 3c1df82fbfbe9f39
+ran
+# ok
+==== sg-case eda0a4f89ab2786c
+ran
+# ok
+==== sg-case bff422047618bd58
+ran
+# ok
+==== sg-case 51bc7dbb5e16c703
+ran
+# ok
+==== sg-case 9725bed709e54be4
+ran
+# ok
+==== sg-case d1ca22d4c8e730ca
+ran
+# ok
+==== sg-case 8e5ee0ca722f177f
+ran
+# ok
+==== sg-case 519bde97bf708820
+ran
+# ok
+==== sg-case 1ce6bed31b728017
+ran
+# ok
+==== sg-case df2c1d5b90e27997
+ran
+# ok
+==== sg-case ad2005bec8b463b8
+ran
+# ok
+==== sg-case f1ca27972bd3c20c
+ran
+# ok
+==== sg-case 72da054b52ca642b
+ran
+# ok
+==== sg-case 11738ef554fb813f
+ran
+# ok
+==== sg-case bbda37a4e47e04fa
+ran
+# ok
+==== sg-case e06a1b47632f07ee
+ran
+# ok
+==== sg-case 2b6e8899b4805090
+ran
+# ok
+==== sg-case 90283496c28efbe3
+ran
+# ok
+==== sg-case f318df36cbedd68f
+ran
+# ok
+==== sg-case 4926b890b276ff95
+ran
+# ok
+==== sg-case 52818439b1725ee2
+ran
+# ok
+==== sg-case 53c88598be4e6eb4
+ran
+# ok
+==== sg-case ba7cff2b28b047f6
+ran
+# ok
+==== sg-case 1a12b15ece30ae14
+ran
+# ok
+==== sg-case 5f3022999a3b657d
+ran
+# ok
+==== sg-case a4b3987c865ca02d
+ran
+# ok
+==== sg-case cd5c6f78fbf39e34
+ran
+# ok
+==== sg-case e31a89c05030dbf2
+ran
+# ok
