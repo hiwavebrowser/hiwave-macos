@@ -332,7 +332,8 @@ impl<'a> JsStr<'a> {
             (Some(b'0'), Some(b'o' | b'O')) => Some(8),
             (Some(b'0'), Some(b'x' | b'X')) => Some(16),
             // Make sure that no further variants of "infinity" are parsed.
-            (Some(b'i' | b'I'), _) => {
+            // HIWAVE PATCH (digits-without-sign): nor after a sign (`Number("-inf")` is NaN).
+            (Some(b'i' | b'I'), _) | (Some(b'+' | b'-'), Some(b'i' | b'I')) => {
                 return f64::NAN;
             }
             _ => None,
@@ -341,7 +342,8 @@ impl<'a> JsStr<'a> {
         // Parse numbers that begin with `0b`, `0o` and `0x`.
         if let Some(base) = base {
             let string = &string[2..];
-            if string.is_empty() {
+            // HIWAVE PATCH (digits-without-sign): `from_str_radix` takes a `+` for part of the number.
+            if string.is_empty() || string.starts_with('+') {
                 return f64::NAN;
             }
 

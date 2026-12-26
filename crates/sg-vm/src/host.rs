@@ -1,7 +1,8 @@
-//! What the engine asks of the program around it: the clock and the local time zone. The engine has no tables of time
+//! What the engine asks of the program around it: the clock, the local time zone and the locale. The engine has no tables of time
 //! zones; the host answers from its system's.
 use crate::interp::Halt;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::rc::Rc;
 
 /// Which clock a time was read from.
@@ -34,12 +35,21 @@ pub trait Host {
     fn now(&self) -> f64;
     /// The local time zone at `at`; `None` from a host that has no time zone, which stops a program that asks.
     fn zone(&self, at: i64, side: Side) -> Option<Zone>;
+    /// The locale of a program that names none, as `en-US`. The engine never asks the system itself, so the host
+    /// decides what a program may learn. `None` stops a program whose answer depends on it.
+    fn locale(&self) -> Option<&str> {
+        None
+    }
 }
+
+/// The order of two texts in a locale, or `None` where it is not known.
+pub type Collate = fn(locale: &str, a: &[u16], b: &[u16]) -> Option<Ordering>;
 
 /// The host, and its last answer for each side: programs ask about one stretch of time again and again.
 #[derive(Default)]
 pub(crate) struct Around {
     pub(crate) host: Option<Box<dyn Host>>,
+    pub(crate) collate: Cell<Option<Collate>>,
     utc: RefCell<Option<Zone>>,
     local: RefCell<Option<Zone>>,
 }

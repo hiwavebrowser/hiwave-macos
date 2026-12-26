@@ -48,6 +48,8 @@ mod window_stall;
 #[cfg(target_os = "macos")]
 mod downloads;
 #[cfg(target_os = "macos")]
+mod page_close;
+#[cfg(target_os = "macos")]
 mod page_dialog;
 #[cfg(target_os = "macos")]
 mod webview_rustkit;
@@ -813,17 +815,27 @@ fn pump_background_tab(
     inline: bool,
     now: std::time::Instant,
     views: &std::cell::RefCell<tab_views::TabViews>,
+    state: &Arc<Mutex<AppState>>,
     proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
 ) {
-    if inline {
+    let turned = if inline {
         if view.step_load() {
             return;
         }
-        if views.borrow_mut().background_turn_due(tab, now) {
+        let due = views.borrow_mut().background_turn_due(tab, now);
+        if due {
             view.process_events();
         }
+        due
     } else {
         view.process_events();
+        true
+    };
+    // WINDOW-CLOSE: a background page may close its own tab too (an inline one only on its turn).
+    if turned {
+        if let Some(script) = page_close::turn(view, Some(tab.0), views, state) {
+            let _ = proxy.send_event(UserEvent::EvaluateScript(script));
+        }
     }
     if let Some((url, _)) = view.take_script_navigation() {
         if url.starts_with("http://") || url.starts_with("https://") {
@@ -2856,6 +2868,41 @@ fn mac_key_to_vk(key: &rustkit_viewhost::PendingKey) -> (u32, &str) {
     }
 }
 
+/// The same for a key that reaches the window's loop while something on the page is focused.
+#[cfg(target_os = "macos")]
+fn window_key_to_vk(key: &tao::keyboard::Key) -> (u32, String) {
+    use tao::keyboard::Key;
+    let vk = match key {
+        Key::ArrowLeft => 0x25,
+        Key::ArrowRight => 0x27,
+        // A focused `<select>` opens, moves and closes its drop-down with these (CH2.E6).
+        Key::ArrowUp => 0x26,
+        Key::ArrowDown => 0x28,
+        Key::PageUp => 0x21,
+        Key::PageDown => 0x22,
+        Key::Escape => 0x1B,
+        Key::Home => 0x24,
+        Key::End => 0x23,
+        Key::Backspace => 0x08,
+        Key::Delete => 0x2E,
+        Key::Enter => 0x0D,
+        Key::Character(c) => return (0, c.to_string()),
+        Key::Space => return (0, " ".to_string()),
+        _ => 0,
+    };
+    (vk, String::new())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn the_space_bar_is_text_for_a_focused_field() {
+    use tao::keyboard::Key;
+    assert_eq!(window_key_to_vk(&Key::Space), (0, " ".to_string()));
+    assert_eq!(window_key_to_vk(&Key::Character("a")), (0, "a".to_string()));
+    assert_eq!(window_key_to_vk(&Key::Enter), (0x0D, String::new()));
+    assert_eq!(window_key_to_vk(&Key::Shift), (0, String::new()), "no text and no key of the edit model");
+}
+
 /// How long a test waits for something that must happen, before it says that it never did. Generous: it
 /// ends a test that would hang, and a loaded machine must not. Not for a test whose claim is the time.
 #[cfg(all(test, target_os = "macos"))]
@@ -4449,38 +4496,18 @@ fn main() {
                         if view.has_focused_element() {
                             let mods = modifiers.get();
                             let held = (mods.control_key(), mods.shift_key(), mods.alt_key(), mods.super_key());
-                            let (vk, text) = match &key_event.logical_key {
-                                Key::ArrowLeft => (0x25u32, String::new()),
-                                Key::ArrowRight => (0x27, String::new()),
-                                // A focused `<select>` opens, moves and
-                                // closes its drop-down with these (CH2.E6);
-                                // the native key path already maps them.
-                                Key::ArrowUp => (0x26, String::new()),
-                                Key::ArrowDown => (0x28, String::new()),
-                                Key::PageUp => (0x21, String::new()),
-                                Key::PageDown => (0x22, String::new()),
-                                Key::Escape => (0x1B, String::new()),
-                                Key::Home => (0x24, String::new()),
-                                Key::End => (0x23, String::new()),
-                                Key::Backspace => (0x08, String::new()),
-                                Key::Delete => (0x2E, String::new()),
-                                Key::Enter => {
-                                    // Enter in a form field submits it. Done
-                                    // before the edit model sees the key: the
-                                    // model reports Submit but cannot
-                                    // navigate, and swallowing Enter into a
-                                    // single-line field would do nothing
-                                    // visible at all.
-                                    if let Some(url) = view.form_submit_url(held) {
-                                        info!(url = %crate::page_url_for_log(&url), "Form submitted");
-                                        let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
-                                        return;
-                                    }
-                                    (0x0D, String::new())
+                            // Enter in a form field submits it. Done before the
+                            // edit model sees the key: the model reports Submit
+                            // but cannot navigate, and swallowing Enter into a
+                            // single-line field would do nothing visible at all.
+                            if key_event.logical_key == Key::Enter {
+                                if let Some(url) = view.form_submit_url(held) {
+                                    info!(url = %crate::page_url_for_log(&url), "Form submitted");
+                                    let _ = click_proxy.send_event(UserEvent::Navigate(url, NavInitiator::Page));
+                                    return;
                                 }
-                                Key::Character(c) => (0, c.to_string()),
-                                _ => (0, String::new()),
-                            };
+                            }
+                            let (vk, text) = window_key_to_vk(&key_event.logical_key);
                             if vk != 0 || !text.is_empty() {
                                 if view.handle_text_key_with(vk, &text, held) {
                                     // The edit lives in engine state, so
@@ -4877,6 +4904,10 @@ fn main() {
                                 let _ = click_proxy.send_event(UserEvent::NavigateTab(tab.0, open.url, NavInitiator::Page));
                             }
                         }
+                        // WINDOW-CLOSE: the page's window.close().
+                        if let Some(script) = page_close::turn(view, view.page_tab(), &tab_views, &state_for_events) {
+                            let _ = click_proxy.send_event(UserEvent::EvaluateScript(script));
+                        }
                         if let Some((url, from_user)) = view.take_script_navigation() {
                             if from_user {
                                 info!(url = %crate::page_url_for_log(&url), "Link clicked");
@@ -4943,7 +4974,7 @@ fn main() {
                     let inline = !rustkit_engine::content_thread_enabled();
                     for (tab, content) in background {
                         let UnifiedContentWebView::RustKit(ref view) = *content;
-                        pump_background_tab(tab, view, inline, now, &tab_views, &click_proxy);
+                        pump_background_tab(tab, view, inline, now, &tab_views, &state_for_events, &click_proxy);
                     }
                     if inline {
                         // An inline background page gets its turn at least

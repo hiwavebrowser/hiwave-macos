@@ -1,5 +1,5 @@
 //! The text form, the assembler and the verifier. Run by `cargo test -p sg-bytecode`.
-use sg_bytecode::{assemble, verify, AsmError, Assembler, Const, Fault, Function, Imm, Op, Position};
+use sg_bytecode::{assemble, verify, AsmError, Assembler, Const, Fault, Function, Imm, Op, Part, Position};
 use std::rc::Rc;
 
 const SUM: &str = r#"function sum params 1 length 1 near 6 far 1 feedback 3 strict
@@ -43,7 +43,7 @@ fn every_instruction_reads_back_as_written() {
         for n in 0..=4 {
             let mut trials = vec![String::new()];
             for _ in 0..n {
-                let kinds = ["r3", "7", "k2", "f1", "@9", "fb4", "far2", "null"];
+                let kinds = ["r3", "7", "k2", "f1", "t2", "@9", "fb4", "far2", "null"];
                 trials = trials.iter().flat_map(|t| kinds.map(|k| if t.is_empty() { k.to_owned() } else { format!("{t}, {k}") })).collect();
             }
             for t in trials {
@@ -66,6 +66,27 @@ fn text_that_is_not_an_instruction_is_refused_with_its_line() {
     for bad in bad.into_iter().chain(["k0: \"\\u+fff\"", "k0: \"\\u12\"", "k0: n", "k0: +fn"]) {
         assert_eq!(assemble(&format!("function f\n{bad}\n")).map_err(|e| e.line), Err(2), "{bad}");
     }
+}
+
+/// A tagged template's strings are constants, and one of its strings may be missing but not how it was written.
+#[test]
+fn a_tagged_template_reads_back_as_written_and_is_checked() {
+    let text = |parts: &str| {
+        format!("function f params 0 length 0 near 3 far 0 feedback 0\n   0: LoadTemplate r2, t1\n   1: Return r2\nk0: \"a\"\nk1: 1.5\nt0: k0/k0\nt1:{parts}\n")
+    };
+    let f = assemble(&text(" k0/k0 -/k0")).expect("parses");
+    assert_eq!(f.to_string(), text(" k0/k0 -/k0"));
+    assert_eq!(verify(&f), Ok(()));
+    assert_eq!(f.templates[1][..], [Part { cooked: Some(0), raw: 0 }, Part { cooked: None, raw: 0 }]);
+    let fault = |parts: &str| verify(&assemble(&text(parts)).expect("parses")).map_err(|e| (e.at, e.fault));
+    for bad in ["", " k1/k0", " k0/k1", " k0/k2", " -/k1", " k0/k0 k9/k0"] {
+        assert_eq!(fault(bad), Err((1, Fault::Template)), "{bad}");
+    }
+    for bad in [" k0", " k0/-", " k0/", " 0/0", " k0/k0/k0"] {
+        assert_eq!(assemble(&text(bad)).map_err(|e| e.line), Err(7), "{bad}");
+    }
+    let none = text("").replace("\nt1:", "").replace("t1", "t7");
+    assert_eq!(verify(&assemble(&none).expect("parses")).map_err(|e| (e.at, e.fault)), Err((0, Fault::Template)));
 }
 
 /// `SUM` with one line replaced.

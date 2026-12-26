@@ -428,6 +428,40 @@ M1_TABS_JS = (
 M1_TABS_LINE = re.compile(r'RustKit chrome IPC body=(\{"cmd":"m1_tabs".*)$', re.M)
 
 
+# Run in the chrome likewise: posts the address bar's text, selection and box whenever they change.
+BAR_JS = (
+    "(function () { var last = null, u = document.getElementById('urlInput');"
+    " setInterval(function () { var b = u.getBoundingClientRect(); var s = JSON.stringify({ cmd: 'rw_bar',"
+    " focused: document.activeElement === u, value: u.value, at: [u.selectionStart, u.selectionEnd],"
+    " box: [b.left, b.top, b.width, b.height] }); if (s === last) return; last = s; window.ipc.postMessage(s); }, 50); })();")
+
+BAR_LINE = re.compile(r'RustKit chrome IPC body=(\{"cmd":"rw_bar".*)$', re.M)
+
+
+def bar_report(log):
+    """The address bar as last posted (see BAR_JS), or None."""
+    lines = BAR_LINE.findall(log)
+    return json.loads(lines[-1]) if lines else None
+
+
+def field_ink(img, box):
+    """Of the one-line text field in `box` (left, top, right, bottom; capture pixels): where the text and its caret end,
+    and the widest empty stretch before that. None when the field shows nothing."""
+    from PIL import Image, ImageChops
+    field = img.crop(tuple(int(v) for v in box))
+    ground = max(field.getcolors(maxcolors=field.width * field.height))[1]
+    ink = ImageChops.difference(field, Image.new("RGB", field.size, ground)).convert("L").point(lambda v: 255 if v > 40 else 0)
+    around = ink.getbbox()
+    if not around:
+        return None
+    ink = ink.crop(around)
+    px, widest, empty = ink.load(), 0, 0
+    for x in range(ink.width):
+        empty = 0 if any(px[x, y] for y in range(ink.height)) else empty + 1
+        widest = max(widest, empty)
+    return around[2], widest
+
+
 def _box(v):
     """A [x, y, w, h] box of numbers, or None."""
     if isinstance(v, list) and len(v) == 4 and all(
@@ -1622,6 +1656,58 @@ class Driver:
                     str(self.fixture.seen("/ws-closed", self.since)))
         self.expect(c, "the page heard no error", not self.fixture.seen("beacon?w1-error", self.since))
 
+    def w1_window_close(self):
+        """WINDOW-CLOSE: as Chrome 148 (tools/parity_oracle/window_close_cases.json), a pop-up a page opened goes on
+        to a second page and closes itself, and its opener is shown again; a typed tab with two entries asks to close
+        and stays. View per tab off (the default) and on."""
+        c = "w1_window_close"
+        for (mode, env) in (("shared view", None), ("view per tab", {"HIWAVE_VIEW_PER_TAB": "1"})):
+            if not self.open_page(c, "w1_close.html?role=opener", env=env):
+                self.close_page()
+                continue
+            if not self.can_input:
+                self.not_run(c, "%s: the pop-up closes" % mode, self.why_not("Accessibility"))
+                self.close_page()
+                continue
+            self.app.wait_log(r"Navigation finished", 20)
+            time.sleep(1.0)
+            pid = self.app.proc.pid
+            mark, log_from = self.fixture.mark(), len(self.app.log_text())
+            x, y = self.centre()
+            self.hw("move", pid, x, y)
+            self.hw("press", pid, x, y)
+            self.hw("release", pid, x, y)
+            self.expect(c, "%s: the pop-up reached its second page" % mode, self.fixture.wait("beacon?w1c-popup-2-load", 15, mark))
+            self.expect(c, "%s: the pop-up's window.closed was true at once" % mode,
+                        self.fixture.wait("beacon?w1c-popup-closed-true", 5, mark), str(self.fixture.seen("beacon?w1c-popup-", mark)))
+            closed = self.app.wait_log(r"Page closed its tab", 5, log_from)
+            self.expect(c, "%s: the app closed the pop-up's tab" % mode, bool(closed)
+                        and bool(self.app.wait_log(r"Closed tab", 5, log_from)))
+            time.sleep(1.0)
+            shown = self.frame(c, "%s.after_popup" % mode.replace(" ", "_"), [GREEN, BLUE])
+            if shown is not None:
+                w, h = shown["size"]
+                self.expect(c, "%s: the opener is shown again" % mode, shown[GREEN] / float(w * h) > 0.2 and shown[BLUE] == 0,
+                            "green %d, blue %d of %d" % (shown[GREEN], shown[BLUE], w * h))
+            # A tab the person opened, now on its second page: its page may not close it.
+            mark, log_from = self.fixture.mark(), len(self.app.log_text())
+            self.hw("key", pid, 17, "cmd")  # Cmd+T
+            self.app.wait_log(r"Created tab: TabId", 5, log_from)
+            time.sleep(0.8)
+            self.hw("key", pid, 37, "cmd")  # Cmd+L
+            time.sleep(0.4)
+            self.hw("type", pid, "%s/w1_close.html?role=typed" % self.fixture.base)
+            self.hw("key", pid, 36)
+            self.expect(c, "%s: the typed tab reached its second page" % mode, self.fixture.wait("beacon?w1c-typed-2-load", 15, mark))
+            self.expect(c, "%s: the typed tab's page stays open" % mode,
+                        self.fixture.wait("beacon?w1c-typed-closed-false", 5, mark) and self.fixture.wait("beacon?w1c-typed-later-false", 5, mark),
+                        str(self.fixture.seen("beacon?w1c-typed-", mark)))
+            log = self.app.log_text()[log_from:]
+            self.expect(c, "%s: the app closed no tab" % mode, "Closed tab" not in log and "Page closed its tab" not in log)
+            self.expect(c, "%s: the app is still running" % mode, self.app.alive())
+            (self.out / ("%s.%s.app.log" % (c, mode.replace(" ", "_")))).write_text(self.app.log_text())
+            self.close_page()
+
     A6_SECRET = "a6-secret-4Kp"
 
     def w1_post_new_tab(self):
@@ -2213,6 +2299,71 @@ class Driver:
         self.hw("menu", pid, "Edit", "Undo")
         value = self.e3_wait_value("a", mark, "")
         self.expect(c, "Edit > Undo undoes it", value == "", repr(value))
+
+    WORDS = ((15, 14, 2), (35, 0, 45, 2, 0))  # the keys of "red" and "panda"
+
+    def e3_space_bar(self):
+        """ADDRESS-BAR-SPACES: the space bar (key code 49, not a posted text) between and after two words, in a page's <input> and in the address bar: the field holds "red panda ", the caret is one space further each time, and the gap is on the screen."""
+        c = "e3_space_bar"
+        started = self.e3_start(c, env={"HIWAVE_RUSTKIT_CHROME_EVAL": BAR_JS})
+        if not started:
+            return
+        pid, w, h = started
+        if not self.e3_focus(c, pid, w, h):
+            return
+        mark = self.fixture.mark()
+
+        def page():
+            seen = [urllib.parse.unquote(p) for p in self.fixture.seen("beacon?e3-a-v=", mark)]
+            return (self.e3_value("a", mark), int(seen[-1].rsplit("-at=", 1)[1])) if seen else None
+
+        def bar():
+            b = bar_report(self.app.log_text())
+            return (b["value"], b["at"][1]) if b and b["focused"] else None
+
+        def page_box(img, scale):  # from the point the click hit to the field's edges, clear of its text
+            def edge(x, y, dx, dy):
+                start = img.getpixel((x, y))
+                while 0 <= x + dx < img.width and 0 <= y + dy < img.height and img.getpixel((x + dx, y + dy)) == start:
+                    x, y = x + dx, y + dy
+                return x, y
+            x, y = int(w * 0.7 * scale), int(h * 0.35 * scale)
+            top, bottom = edge(x, y, 0, -1)[1] + 4, edge(x, y, 0, 1)[1] - 4
+            return edge(x, top, -1, 0)[0] + 4, top, edge(x, top, 1, 0)[0] - 4, bottom
+
+        def bar_box(img, scale):
+            x, y, bw, bh = bar_report(self.app.log_text())["box"]
+            y += self.TITLE_BAR
+            return [v * scale for v in (x + 4, y + 4, x + bw - 4, y + bh - 4)]
+
+        self.space_bar_in(c, "a page's field", pid, page, page_box)
+        self.hw("key", pid, 37, "cmd")  # Cmd+L: the address bar, its text selected
+        end = time.time() + 5
+        while time.time() < end and bar() is None:
+            time.sleep(0.1)
+        if self.expect(c, "Cmd+L gave the address bar the keyboard", bar() is not None, str(bar())):
+            self.space_bar_in(c, "the address bar", pid, bar, bar_box)
+
+    def space_bar_in(self, c, where, pid, read, box):
+        ink = []
+        for keys, want in ((self.WORDS[0], "red"), ((49,), "red "), (self.WORDS[1], "red panda"), ((49,), "red panda ")):
+            for code in keys:
+                self.hw("key", pid, code)
+            end = time.time() + 3
+            while time.time() < end and read() != (want, len(want)):
+                time.sleep(0.05)
+            self.expect(c, "%s holds %r, the caret at %d" % (where, want, len(want)), read() == (want, len(want)), str(read()))
+            time.sleep(0.4)  # the frame that shows it
+            shot = self.capture(c, "%s-%d" % (where.split()[-1], len(want)))
+            ink.append(field_ink(shot[0], box(*shot[:2])) if shot else None)
+        what = "%s shows a space after each word" % where
+        if not self.can_capture:
+            return self.not_run(c, what, self.why_not("Screen Recording"))
+        if None in ink:
+            return self.expect(c, what, False, "nothing drawn in the field: %s" % ink)
+        first, second, gap = ink[1][0] - ink[0][0], ink[3][0] - ink[2][0], ink[2][1]
+        self.expect(c, what, first >= 3 and abs(first - second) <= 2 and gap >= first - 2,
+                    "the caret moved %d and %d px, %d px lie between the words" % (first, second, gap))
 
     def e3_cmd_key_to_page(self):
         """CH2.E3: a Cmd chord reaches the page's keydown before the menu; a cancelled one stays the page's. Cmd+T is Chromium-reserved: the page never hears it and the tab opens."""
@@ -4475,7 +4626,7 @@ class Driver:
             beside.stop()
 
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
-              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "w1_post_new_tab", "w1_websocket", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
+              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "w1_post_new_tab", "w1_window_close", "w1_websocket", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
               "a2_chrome_navigate", "a2_chrome_typed_url", "dt1_types", "dl1_links", "dl2_files", "dl2_ends", "dl3_direct", "a3_passthrough_click",
               "a3_dropdown_over_page",
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
@@ -4486,7 +4637,7 @@ class Driver:
               "e4_chrome_tab", "e19_icon_hover", "e22_focus_ring",
               "a4_shelf", "a4_inspector", "a4_settings", "a4_private",
               "b11_settings_save", "a8_settings_keyboard",
-              "e3_dead_key", "e3_dead_key_no_field", "e3_paste", "e3_cut_copy", "e3_undo", "e3_cmd_key_to_page", "e3_chrome_paste_url",
+              "e3_dead_key", "e3_dead_key_no_field", "e3_paste", "e3_cut_copy", "e3_undo", "e3_space_bar", "e3_cmd_key_to_page", "e3_chrome_paste_url",
               "m1_cmd_w_repeat", "m1_cmd_w_after_clicks", "m1d_tab_shortcuts",
               "m1d_page_keeps_cmd_digits", "m1d_cmd_l_while_loading", "m1e_page_keeps_cmd_l", "m1f_escape_stops_with_sidebar",
               "m1g_cmd_l_slow_listener", "vt_switch_keeps_page", "vt_many_tabs", "cookie_relaunch"]

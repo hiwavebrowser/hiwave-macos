@@ -1,0 +1,31 @@
+==== sg-case 7f69b4cf5236de92
+stack,message,error,suppressed 1 2 m SuppressedError: m [object Error] true true true
+error 1 true false true
+suppressed 2 true false true
+message m true false true
+S(S(1, 2, "", stack,error,suppressed), S(3, 4, "", stack,message,error,suppressed), "5", stack,message,error,suppressed)
+# ok
+==== sg-case d435df8bee1ca642
+S(undefined, undefined, "", stack,error,suppressed) S(1, 2, "called", stack,message,error,suppressed) S(1, 2, "", stack,error,suppressed) S(1, 2, "null", stack,message,error,suppressed) S(undefined, null, "text", stack,message,error,suppressed)
+stack,message,error,suppressed false
+# ok
+==== sg-case d837ea6a9f5c24cf
+ok stack,message,error,suppressed | prototype message
+TypeError: Cannot convert a Symbol value to a string | 
+RangeError: ts | 
+ok SuppressedError: 7 | 
+# ok
+==== sg-case 4ae6fe58e20c96d4
+Mine: sub S(5, 6, "sub", stack,message,error,suppressed,n) true 1 2 true
+# ok
+==== sg-case 4d50da38480c113d
+SuppressedError: z
+SuppressedError
+SuppressedError: An error was suppressed during disposal
+undefined
+mine stack,message,error,suppressed
+# ok
+==== sg-case d9f120a7662d5a97
+# throw SuppressedError
+==== sg-case 17781f94093630f5
+# throw SuppressedError

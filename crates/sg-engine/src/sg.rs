@@ -46,12 +46,19 @@ impl SgEngine {
         Self::on(Model::new(REGISTERS, stress).with_table_most(most))
     }
 
+    /// Lets the store write plain elements in one step, which it does not do unless it is told to.
+    pub fn putting_elements(self) -> Self {
+        self.vm.scope().store().put_elements(true);
+        self
+    }
+
     fn on(store: Model) -> Self {
         let mut vm = Vm::new(store).expect("an empty heap has room");
         // The rest is for the frames of whatever is running when the limit is met, and for the collector.
         vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
         vm.set_host(Box::new(SystemClock));
         assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
+        sg_intl::install(&vm);
         SgEngine { vm }
     }
 
@@ -94,6 +101,19 @@ impl SgEngine {
             Err(Halt::Interrupted) => return Err("interrupted".to_owned()),
             Err(Halt::Unsupported(what)) => return Err(what.to_owned()),
         };
+        // The jobs run also when the program threw. What a job throws is the host's to report, and here is nobody to
+        // report it to.
+        loop {
+            match self.vm.run_jobs() {
+                Ok(()) => break,
+                Err(Halt::Throw) => {
+                    let cx = self.vm.scope();
+                    let _ = cx.caught();
+                }
+                Err(Halt::Interrupted) => return Err("interrupted".to_owned()),
+                Err(Halt::Unsupported(what)) => return Err(what.to_owned()),
+            }
+        }
         Ok(Outcome { lines: self.vm.output(), end })
     }
 }
