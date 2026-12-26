@@ -217,3 +217,8 @@ fn style_parts_match_chrome() {
 fn supported_values_match_chrome() {
     as_chrome("SUPPORTED_VALUES", vec![include_str!("../chrome148/SUPPORTED_VALUES.js").to_owned()]);
 }
+
+#[test]
+fn list_format_matches_chrome() {
+    as_chrome("LIST_FORMAT", vec![include_str!("../chrome148/LIST_FORMAT.js").to_owned()]);
+}
