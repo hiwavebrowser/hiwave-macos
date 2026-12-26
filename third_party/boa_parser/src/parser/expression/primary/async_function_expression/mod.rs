@@ -8,7 +8,7 @@ use crate::{
         Cursor, OrAbrupt, ParseResult, TokenParser,
         expression::BindingIdentifier,
         function::{FormalParameters, FunctionBody},
-        name_in_lexically_declared_names,
+        name_in_lexically_declared_names, refused_in_strict,
     },
     source::ReadChar,
 };
@@ -17,7 +17,7 @@ use boa_ast::{
     function::AsyncFunctionExpression as AsyncFunctionExpressionNode,
     operations::{ContainsSymbol, bound_names, contains, lexically_declared_names},
 };
-use boa_interner::{Interner, Sym};
+use boa_interner::Interner;
 
 /// Async Function expression parsing.
 ///
@@ -112,7 +112,7 @@ where
         // it is a Syntax Error if the StringValue of BindingIdentifier is "eval" or "arguments".
         if let Some(name) = name
             && (cursor.strict() || body.strict())
-            && [Sym::EVAL, Sym::ARGUMENTS].contains(&name.sym())
+            && refused_in_strict(name.sym())
         {
             return Err(Error::lex(LexError::Syntax(
                 "unexpected identifier 'eval' or 'arguments' in strict mode".into(),
@@ -135,6 +135,7 @@ where
         name_in_lexically_declared_names(
             &bound_names(&params),
             &lexically_declared_names(&body),
+            body.strict(),
             params_start_position,
             interner,
         )?;

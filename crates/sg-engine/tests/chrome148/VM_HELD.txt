@@ -1,0 +1,21 @@
+==== sg-case 49094546fc270729
+object
+# ok
+==== sg-case 27a356b5e4830032
+true true TypeError true true string
+true true true
+true true
+true
+made
+# ok
+==== sg-case 524089457fb57e8b
+TypeError string object
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+key
+# throw TypeError

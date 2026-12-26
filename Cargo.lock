@@ -6456,6 +6456,7 @@ dependencies = [
  "ryu-js",
  "sg-bigint",
  "sg-bytecode",
+ "sg-value",
 ]
 
 [[package]]

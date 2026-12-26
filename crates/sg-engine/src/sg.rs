@@ -46,6 +46,12 @@ impl SgEngine {
         Self::on(Model::new(REGISTERS, stress).with_table_most(most))
     }
 
+    /// Lets the store write plain elements in one step, which it does not do unless it is told to.
+    pub fn putting_elements(self) -> Self {
+        self.vm.scope().store().put_elements(true);
+        self
+    }
+
     fn on(store: Model) -> Self {
         let mut vm = Vm::new(store).expect("an empty heap has room");
         // The rest is for the frames of whatever is running when the limit is met, and for the collector.

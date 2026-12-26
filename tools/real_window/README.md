@@ -260,7 +260,7 @@ Moved to nightly (53 checks):
 - `b11`: `b11_settings_save`
 - `e12`: `e12_input_select_all`
 - `e19`: `e19_icon_hover`
-- `e3`: `e3_dead_key`, `e3_dead_key_no_field`, `e3_paste`, `e3_cut_copy`, `e3_undo`, `e3_cmd_key_to_page`, `e3_chrome_paste_url`
+- `e3`: `e3_dead_key`, `e3_dead_key_no_field`, `e3_paste`, `e3_cut_copy`, `e3_undo`, `e3_space_bar`, `e3_cmd_key_to_page`, `e3_chrome_paste_url`
 - `e4`: `e4_contextmenu_prevented`, `e4_dblclick_selects_word`, `e4_drag`, `e4_cursor_hand`, `e4_tooltip`, `e4_chrome_tab`
 - `e6b`: `e6b_select_over_page`
 - `h1`: `h1`, `h1_slow`
