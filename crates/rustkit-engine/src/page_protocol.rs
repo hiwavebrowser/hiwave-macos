@@ -1383,6 +1383,9 @@ impl EndpointSide {
     /// asked to leave the page.
     fn serve_mid_load(&mut self, engine: &mut Engine) -> crate::Served {
         let mut served = crate::Served::default();
+        // A stylesheet page lays out inside this poll. Send that frame, and give the new page its input,
+        // before any command of this safe point runs.
+        self.forward_events(engine.nav_id(self.view).unwrap_or(0));
         self.leave_input_behind(engine, false);
         for _ in 0..64 {
             match self.rx.try_recv() {
