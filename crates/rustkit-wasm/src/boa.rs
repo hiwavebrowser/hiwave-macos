@@ -9,7 +9,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-use boa_engine::object::builtins::{JsArray, JsArrayBuffer};
+use boa_engine::builtins::typed_array::TypedArray;
+use boa_engine::object::builtins::{JsArray, JsArrayBuffer, JsTypedArray};
 use boa_engine::{
     js_string, Context, JsBigInt, JsError, JsNativeError, JsResult, JsValue, NativeFunction,
 };
@@ -220,12 +221,31 @@ fn realm_of(weak: &Weak<WasmRealm>) -> JsResult<Rc<WasmRealm>> {
     weak.upgrade().ok_or_else(|| JsNativeError::typ().with_message("WebAssembly: the realm has gone").into())
 }
 
-/// The bytes of an `ArrayBuffer` (the prelude hands every BufferSource over as one).
-fn bytes_of(value: &JsValue) -> JsResult<Vec<u8>> {
-    let object = value.as_object().ok_or_else(|| JsNativeError::typ().with_message("not an ArrayBuffer"))?;
-    let buffer = JsArrayBuffer::from_object(object)?;
-    let data = buffer.data().ok_or_else(|| JsNativeError::typ().with_message("detached ArrayBuffer"))?;
-    Ok(data.to_vec())
+/// Borrow exactly the input span for synchronous interpreter work. Resolve
+/// intrinsic getters before borrowing. The callback must not enter JS and
+/// cannot return a reference to the bytes. Detached inputs act like empty
+/// modules in Chrome 148. DataView is not a typed array.
+fn with_module_bytes<T>(
+    source: Option<&JsValue>,
+    who: &str,
+    context: &mut Context,
+    read: impl FnOnce(&[u8]) -> T,
+) -> JsResult<T> {
+    let invalid = || JsNativeError::typ().with_message(format!("{who}: Argument 0 must be a buffer source"));
+    let object = source.and_then(JsValue::as_object).ok_or_else(invalid)?;
+    let (buffer, start, len) = if object.is::<TypedArray>() {
+        let view = JsTypedArray::from_object(object)?;
+        let backing = view.buffer(context)?.as_object().ok_or_else(invalid)?;
+        let buffer = JsArrayBuffer::from_object(backing).map_err(|_| invalid())?;
+        (buffer, view.byte_offset(context)?, view.byte_length(context)?)
+    } else {
+        let buffer = JsArrayBuffer::from_object(object).map_err(|_| invalid())?;
+        let len = buffer.byte_length();
+        (buffer, 0, len)
+    };
+    let Some(data) = buffer.data() else { return Ok(read(&[])) };
+    let end = start.checked_add(len).ok_or_else(invalid)?;
+    Ok(read(data.get(start..end).ok_or_else(invalid)?))
 }
 
 /// A WebAssembly error for the prelude to turn into its class: a string
@@ -505,20 +525,24 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
     // Rust data the collector need not trace and that roots nothing.
     let w = weak.clone();
     let validate = unsafe {
-        NativeFunction::from_closure(move |_, args, _| {
+        NativeFunction::from_closure(move |_, args, context| {
             let realm = realm_of(&w)?;
-            let bytes = bytes_of(args.first().unwrap_or(&JsValue::undefined()))?;
-            Ok(JsValue::from(super::validate(&realm.engine, &bytes)))
+            let valid = with_module_bytes(args.first(), "WebAssembly.validate()", context, |bytes| {
+                super::validate(&realm.engine, bytes)
+            })?;
+            Ok(JsValue::from(valid))
         })
     };
     let w = weak.clone();
     let compile = unsafe {
-        NativeFunction::from_closure(move |_, args, _| {
+        NativeFunction::from_closure(move |_, args, context| {
             let realm = realm_of(&w)?;
-            let bytes = bytes_of(args.first().unwrap_or(&JsValue::undefined()))?;
-            let module = wasmi::Module::new(&realm.engine, &bytes).map_err(|e| wasm_error("CompileError", e))?;
+            let compiled = with_module_bytes(args.first(), "WebAssembly.Module()", context, |bytes| {
+                wasmi::Module::new(&realm.engine, bytes).map(|module| (module, export_func_indices(bytes)))
+            })?;
+            let module = compiled.map_err(|e| wasm_error("CompileError", e))?;
             let mut modules = realm.modules.borrow_mut();
-            modules.push((module, export_func_indices(&bytes)));
+            modules.push(module);
             Ok(JsValue::from((modules.len() - 1) as u32))
         })
     };
@@ -1001,6 +1025,20 @@ pub fn natives(context: &mut Context, realm: &Rc<WasmRealm>) -> JsResult<boa_eng
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn input_view_borrows_the_original_allocation() {
+        use boa_engine::{Context, Source};
+        let mut cx = Context::default();
+        let source = cx.eval(Source::from_bytes("new Uint16Array(new ArrayBuffer(1048580), 2, 524288)")).unwrap();
+        let view = super::JsTypedArray::from_object(source.as_object().unwrap()).unwrap();
+        let backing = super::JsArrayBuffer::from_object(view.buffer(&mut cx).unwrap().as_object().unwrap()).unwrap();
+        let start = backing.data().unwrap().as_ptr().wrapping_add(2);
+        super::with_module_bytes(Some(&source), "test", &mut cx, |bytes| {
+            assert_eq!(bytes.as_ptr(), start);
+            assert_eq!(bytes.len(), 1 << 20);
+        }).unwrap();
+    }
+
     /// The host function's own panic cannot be driven through wasmi here (its
     /// `call_imported` handler cannot unwind, so a panic aborts the process in this build); the
     /// push/pop pair is tested as the unit it is, and Miri's host_func probe covers the whole path.
