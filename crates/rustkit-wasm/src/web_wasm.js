@@ -140,11 +140,10 @@
         memoriesById[id] = object;
         Object.defineProperty(object, '__rkBuffer', { value: buffer });
     }
-    // A module-defined memory, exported: a Memory whose buffer is a stated W1 limit.
-    function exportedMemory(id) {
+    function exportedMemory(id, buffer) {
         if (memoriesById[id]) return memoriesById[id];
         var m = Object.create(Memory.prototype);
-        bindMemory(m, id, null);
+        bindMemory(m, id, buffer);
         return m;
     }
     function memId(m, who) {
@@ -155,7 +154,7 @@
         get: function () {
             memId(this, 'WebAssembly.Memory.buffer');
             if (this.__rkBuffer === null) {
-                throw new TypeError('WebAssembly.Memory.buffer: a module-defined memory has no JS buffer in WASM W1 (W2)');
+                throw new TypeError('WebAssembly.Memory.buffer: growable empty memory has no stable buffer');
             }
             return this.__rkBuffer;
         },
@@ -278,7 +277,7 @@
         var rows = guard(function () { return N.instantiate(id, given); });
         var exports = Object.create(null);
         rows.forEach(function (r) {
-            if (r[1] === 'memory') exports[r[0]] = exportedMemory(r[2]);
+            if (r[1] === 'memory') exports[r[0]] = exportedMemory(r[2], r[3]);
             else if (r[1] === 'table') exports[r[0]] = tableFor(r[2]);
             else if (r[1] === 'global') exports[r[0]] = globalFor(r[2]);
             else exports[r[0]] = exportFor(r[1], r[2], r[3]);
