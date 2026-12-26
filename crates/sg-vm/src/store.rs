@@ -290,6 +290,17 @@ classes! {
     ConsoleTask,
     /// As `DisposableStack`.
     AsyncDisposableStack,
+    /// The typed arrays: a class for each kind of element. Their slots are in [`crate::typed`].
+    Uint8Array,
+    Int8Array,
+    Uint16Array,
+    Int16Array,
+    Uint32Array,
+    Int32Array,
+    Uint8ClampedArray,
+    Float32Array,
+    Float64Array,
+    Float16Array,
 }
 
 impl Class {

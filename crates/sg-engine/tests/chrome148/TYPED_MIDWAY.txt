@@ -1,0 +1,347 @@
+==== sg-case 550fbfc8f20bcb4c
+[0,undefined] | v
+Uint8Array[0,0,0,0,0,0,0,0]@0/8 | v
+Uint8Array[0,0,0,5,0,0,0,0]@0/8 | v
+[0,Uint8Array[0,0,0,0]@0/4] | v
+0 | v
+true | v
+[true,5,undefined] | v
+true | v
+0 | v
+true | v
+# ok
+==== sg-case d383211fa63fca0d
+0 | v
+true | v
+false | get
+[true,5] | get
+# ok
+==== sg-case 90e97a133a48d984
+TypeError: Cannot perform Construct on a detached ArrayBuffer | len
+RangeError: Invalid typed array length: #<Object> | len
+Uint8Array[0,0,0,0]@0/4 | len
+RangeError: Start offset #<Object> is outside the bounds of the buffer | off
+Uint8Array[]@2/0 | off
+RangeError: start offset of Uint32Array should be a multiple of 4 | off
+# ok
+==== sg-case 122e42e2747bc8a4
+TypeError: Cannot perform Construct on a detached ArrayBuffer | proto
+RangeError: Invalid typed array length: 4 | proto
+Uint8Array[0,0]@0/2 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+8 | proto
+Uint8Array[1,0,0]@0/3 | proto
+Uint8Array[1,2]@0/2 | proto
+# ok
+==== sg-case 2fa61810e9f92af7
+[0,undefined] | 
+Uint8Array[0,0,0,0,0,0,0,0]@0/8 | k v
+[0,1,2,3,4] | 
+[0,0,0] | 
+TypeError: Cannot perform Array Iterator.prototype.next on a detached or out-of-bounds ArrayBuffer | 
+[0,] | 
+[1,2] | 
+{"0":0,"1":0} | 
+4 | 
+0 | 
+# ok
+==== sg-case 67a5576f91f8aef0
+Uint8Array[1,9,3]@0/3 | proto
+Uint8Array[1,2,3]@0/3 | proto
+Uint8Array[1,0,3]@0/3 | proto
+Uint8Array[1,5,3]@0/3 | proto
+Uint8Array[1,7,3]@0/3 | g1 proto
+Uint8Array[1,7,3]@0/3 | proto g1
+Uint8Array[1,2,3]@0/3 | proto a b
+Uint8Array[1,0,3]@0/3 | proto a
+Uint8Array[4,2]@0/2 | proto
+Uint8Array[1,8,3]@0/3 | proto
+Uint8Array[1,2]@0/2 | proto
+Uint8Array[5,2]@0/2 | proto
+Float64Array[4.5,2.5]@0/16 | proto
+Uint8Array[1,2]@0/2 | proto
+Uint8Array[6,2,3]@0/3 | proto
+Uint8Array[1,8,3]@0/3 | proto
+Uint8Array[1,5,3]@0/3 | proto
+TypeError: Cannot convert a Symbol value to a number | proto
+Uint8Array[1,2]@0/2 | 
+Uint8Array[9,2,0]@0/3 | 
+Uint8Array[1,9,3]@0/3 | 
+Uint8Array[1,2,3]@0/3 | 
+Uint8Array[1,2]@0/2 | proto
+Uint8Array[0,0,0]@0/3 | proto
+Uint8Array[1,2,3]@0/3 | proto
+# ok
+==== sg-case a036860cedcf02e2
+Uint8Array[0,0,0,0,0,0,0,0]@0/8 | Uint8Array 0 proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Uint8Array[0,0,0,0]@0/4 | proto
+Uint8Array[0,0,0,0,0,0,0,0]@0/8 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Uint8Array[1,2,3,0,0,0,0,0]@0/8 | Uint8Array 3 proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Uint8Array[1,0,0,0]@0/4 | proto
+Uint8Array[1,2,3,0,0,0,0,0]@0/8 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Uint8Array[1,2,3,4,5,6,7,8]@0/8 | Uint8Array 8 proto
+Uint8Array[3,4,5,6]@0/4 | proto
+Uint8Array[1,3,5,7]@0/4 | proto
+Uint8Array[1,2,3,4,5,6,7,8]@0/8 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Uint8Array[1,2,3,4,5,6,7,8]@0/8 | Uint8Array 12 proto
+Uint8Array[3,4,5,6]@0/4 | proto
+Uint8Array[1,3,5,7]@0/4 | proto
+Uint8Array[1,2,3,4,5,6,7,8]@0/8 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Int8Array[0,0,0,0,0,0,0,0]@0/8 | Int8Array 0 proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Int8Array[0,0,0,0]@0/4 | proto
+Int8Array[0,0,0,0,0,0,0,0]@0/8 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Int8Array[1,2,3,0,0,0,0,0]@0/8 | Int8Array 3 proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Int8Array[1,0,0,0]@0/4 | proto
+Int8Array[1,2,3,0,0,0,0,0]@0/8 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Int8Array[1,2,3,4,5,6,7,8]@0/8 | Int8Array 8 proto
+Int8Array[3,4,5,6]@0/4 | proto
+Int8Array[1,3,5,7]@0/4 | proto
+Int8Array[1,2,3,4,5,6,7,8]@0/8 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Int8Array[1,2,3,4,5,6,7,8]@0/8 | Int8Array 12 proto
+Int8Array[3,4,5,6]@0/4 | proto
+Int8Array[1,3,5,7]@0/4 | proto
+Int8Array[1,2,3,4,5,6,7,8]@0/8 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Uint8ClampedArray[0,0,0,0,0,0,0,0]@0/8 | Uint8ClampedArray 0 proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Uint8ClampedArray[0,0,0,0]@0/4 | proto
+Uint8ClampedArray[0,0,0,0,0,0,0,0]@0/8 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Uint8ClampedArray[1,2,3,0,0,0,0,0]@0/8 | Uint8ClampedArray 3 proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Uint8ClampedArray[255,0,0,0]@0/4 | proto
+Uint8ClampedArray[1,2,3,0,0,0,0,0]@0/8 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Uint8ClampedArray[1,2,3,4,5,6,7,8]@0/8 | Uint8ClampedArray 8 proto
+Uint8ClampedArray[3,4,5,6]@0/4 | proto
+Uint8ClampedArray[255,255,255,255]@0/4 | proto
+Uint8ClampedArray[1,2,3,4,5,6,7,8]@0/8 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Uint8ClampedArray[1,2,3,4,5,6,7,8]@0/8 | Uint8ClampedArray 12 proto
+Uint8ClampedArray[3,4,5,6]@0/4 | proto
+Uint8ClampedArray[255,255,255,255]@0/4 | proto
+Uint8ClampedArray[1,2,3,4,5,6,7,8]@0/8 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Int16Array[0,0,0,0,0,0,0,0]@0/16 | Int16Array 0 proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Int16Array[0,0,0,0]@0/8 | proto
+Int16Array[0,0,0,0,0,0,0,0]@0/16 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Int16Array[1,2,3,0,0,0,0,0]@0/16 | Int16Array 3 proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Int16Array[513,0,0,0]@0/8 | proto
+Int16Array[1,2,3,0,0,0,0,0]@0/16 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Int16Array[1,2,3,4,5,6,7,8]@0/16 | Int16Array 8 proto
+Int16Array[3,4,5,6]@0/8 | proto
+Int16Array[513,1027,1541,2055]@0/8 | proto
+Int16Array[1,2,3,4,5,6,7,8]@0/16 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Int16Array[1,2,3,4,5,6,7,8]@0/16 | Int16Array 12 proto
+Int16Array[3,4,5,6]@0/8 | proto
+Int16Array[513,1027,1541,2055]@0/8 | proto
+Int16Array[1,2,3,4,5,6,7,8]@0/16 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Float32Array[NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN]@0/32 | Float32Array 0 proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Float32Array[NaN,NaN,NaN,NaN]@0/16 | proto
+Float32Array[0,0,0,0,0,0,0,0]@0/32 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Float32Array[1,2,3,NaN,NaN,NaN,NaN,NaN]@0/32 | Float32Array 3 proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Float32Array[513,NaN,NaN,NaN]@0/16 | proto
+Float32Array[1,2,3,0,0,0,0,0]@0/32 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Float32Array[1,2,3,4,5,6,7,8]@0/32 | Float32Array 8 proto
+Float32Array[3,4,5,6]@0/16 | proto
+Float32Array[513,1027,1541,2055]@0/16 | proto
+Float32Array[1,2,3,4,5,6,7,8]@0/32 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Float32Array[1,2,3,4,5,6,7,8]@0/32 | Float32Array 12 proto
+Float32Array[3,4,5,6]@0/16 | proto
+Float32Array[513,1027,1541,2055]@0/16 | proto
+Float32Array[1,2,3,4,5,6,7,8]@0/32 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Float64Array[NaN,NaN,NaN,NaN,NaN,NaN,NaN,NaN]@0/64 | Float64Array 0 proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Float64Array[NaN,NaN,NaN,NaN]@0/32 | proto
+Float64Array[0,0,0,0,0,0,0,0]@0/64 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Float64Array[1,2,3,NaN,NaN,NaN,NaN,NaN]@0/64 | Float64Array 3 proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Float64Array[513,NaN,NaN,NaN]@0/32 | proto
+Float64Array[1,2,3,0,0,0,0,0]@0/64 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Float64Array[1,2,3,4,5,6,7,8]@0/64 | Float64Array 8 proto
+Float64Array[3,4,5,6]@0/32 | proto
+Float64Array[513,1027,1541,2055]@0/32 | proto
+Float64Array[1,2,3,4,5,6,7,8]@0/64 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Float64Array[1,2,3,4,5,6,7,8]@0/64 | Float64Array 12 proto
+Float64Array[3,4,5,6]@0/32 | proto
+Float64Array[513,1027,1541,2055]@0/32 | proto
+Float64Array[1,2,3,4,5,6,7,8]@0/64 | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+TypeError: Cannot perform Construct on a detached or out-of-bounds ArrayBuffer | proto
+Uint8Array[]@0/0 | proto
+# ok
+==== sg-case 781680c0ffabd3d6
+Float32Array[1.5,2.5,NaN,NaN]@0/16 | Float32Array Float32Array proto
+Float64Array[1.5,2.5,NaN,NaN]@0/32 | Float32Array Float64Array proto
+Float16Array[1.5,2.5,NaN,NaN]@0/8 | Float32Array Float16Array proto
+Uint8Array[1,2,0,0]@0/4 | Float32Array Uint8Array proto
+Float32Array[1.5,2.5,NaN,NaN]@0/16 | Float64Array Float32Array proto
+Float64Array[1.5,2.5,NaN,NaN]@0/32 | Float64Array Float64Array proto
+Float16Array[1.5,2.5,NaN,NaN]@0/8 | Float64Array Float16Array proto
+Uint8Array[1,2,0,0]@0/4 | Float64Array Uint8Array proto
+Float32Array[1.5,2.5,NaN,NaN]@0/16 | Float16Array Float32Array proto
+Float64Array[1.5,2.5,NaN,NaN]@0/32 | Float16Array Float64Array proto
+Float16Array[1.5,2.5,NaN,NaN]@0/8 | Float16Array Float16Array proto
+Uint8Array[1,2,0,0]@0/4 | Float16Array Uint8Array proto
+Float32Array[1,2,NaN,NaN]@0/16 | Uint8Array Float32Array proto
+Float64Array[1,2,NaN,NaN]@0/32 | Uint8Array Float64Array proto
+Float16Array[1,2,NaN,NaN]@0/8 | Uint8Array Float16Array proto
+Uint8Array[1,2,0,0]@0/4 | Uint8Array Uint8Array proto
+Float64Array[0,NaN,NaN,NaN]@0/32 | proto
+Float64Array[NaN,NaN,NaN,NaN]@0/32 | proto
+threw 1 | proto
+# ok
+==== sg-case 8ccac47c36036acf
+Uint8Array[1,2,3]@0/3 | n3
+Uint8Array[1,2,3]@0/3 | n3
+Uint8Array[1,2,3]@0/3 | proto
+Uint8Array[1,2,3]@0/3 | n3
+Uint8Array[7,2]@0/2 | n2
+Uint8Array[7,2]@0/2 | n2
+Uint8Array[7,2]@0/2 | proto
+Uint8Array[7,2]@0/2 | n2
+Uint8Array[5,0]@0/2 | n2
+Uint8Array[1,0]@0/2 | n2
+Uint8Array[6,0]@0/2 | proto
+Uint8Array[1,0]@0/2 | n2
+Uint8Array[5,2]@0/2 | n2
+Uint8Array[0,2]@0/2 | n2
+Uint8Array[6,2]@0/2 | proto
+Uint8Array[0,0]@0/2 | n2
+Uint8Array[5,0]@0/2 | n2
+Uint8Array[0,0]@0/2 | n2
+Uint8Array[6,0]@0/2 | proto
+Uint8Array[0,0]@0/2 | n2
+Uint8Array[1,0]@0/2 | n2
+Uint8Array[1,0]@0/2 | n2
+Uint8Array[1,0]@0/2 | proto
+Uint8Array[1,0]@0/2 | n2
+Uint8Array[1,1]@0/2 | n2
+Uint8Array[1,1]@0/2 | n2
+Uint8Array[1,1]@0/2 | proto
+Uint8Array[1,1]@0/2 | n2
+Uint8Array[5,0,0,0,1]@0/5 | n5
+Uint8Array[1,0,0,0,1]@0/5 | n5
+Uint8Array[6,0,0,0,1]@0/5 | proto
+Uint8Array[1,0,0,0,0]@0/5 | n5
+Uint8Array[]@0/0 | n0
+Uint8Array[]@0/0 | n0
+Uint8Array[]@0/0 | proto
+Uint8Array[]@0/0 | n0
+Uint8Array[5,0,1]@0/3 | n3
+Uint8Array[0,0,1]@0/3 | n3
+Uint8Array[6,0,1]@0/3 | proto
+Uint8Array[0,0,0]@0/3 | n3
+Uint8Array[5,1,1]@0/3 | n3
+Uint8Array[1,1,1]@0/3 | n3
+Uint8Array[6,1,1]@0/3 | proto
+Uint8Array[1,0,0]@0/3 | n3
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[1,2]@0/2 | proto
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[1,0]@0/2 | n2
+Uint8Array[1,0]@0/2 | n2
+Uint8Array[1,0]@0/2 | proto
+Uint8Array[1,0]@0/2 | n2
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[1,2]@0/2 | proto
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[1,2]@0/2 | proto
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[1,2]@0/2 | proto
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[5,2]@0/2 | n2
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[6,2]@0/2 | proto
+Uint8Array[1,0]@0/2 | n2
+Uint8Array[5,2,3]@0/3 | n3
+Uint8Array[1,2,3]@0/3 | n3
+Uint8Array[6,2,3]@0/3 | proto
+Uint8Array[1,0,0]@0/3 | n3
+Uint8Array[1,3,4]@0/3 | n3 v
+Uint8Array[1,3,4]@0/3 | n3 v
+Uint8Array[1,3,4]@0/3 | proto v
+Uint8Array[1,3,4]@0/3 | n3 v
+Uint8Array[1,7,3]@0/3 | g n3
+Uint8Array[1,7,3]@0/3 | g n3
+Uint8Array[1,7,3]@0/3 | g proto
+Uint8Array[1,7,3]@0/3 | g n3
+Uint8Array[4,2,3]@0/3 | n3
+Uint8Array[4,2,3]@0/3 | n3
+Uint8Array[4,2,3]@0/3 | proto
+Uint8Array[4,2,3]@0/3 | n3
+Uint8Array[5,8,3]@0/3 | n3
+Uint8Array[1,8,3]@0/3 | n3
+Uint8Array[6,8,3]@0/3 | proto
+Uint8Array[1,8,0]@0/3 | n3
+Uint8Array[5,7,3]@0/3 | n3 g
+Uint8Array[1,7,3]@0/3 | g n3
+Uint8Array[6,7,3]@0/3 | proto g
+Uint8Array[1,7,0]@0/3 | n3 g
+Uint8Array[5,2,3]@0/3 | n3
+Uint8Array[1,2,3]@0/3 | n3
+Uint8Array[6,2,3]@0/3 | proto
+Uint8Array[1,0,0]@0/3 | n3
+Uint8Array[5,2,3]@0/3 | n3
+Uint8Array[1,2,3]@0/3 | n3
+Uint8Array[6,2,3]@0/3 | proto
+Uint8Array[1,2,3]@0/3 | n3
+Uint8Array[5,2]@0/2 | n2
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[6,2]@0/2 | proto
+Uint8Array[1,2]@0/2 | n2
+Uint8Array[5,2,3]@0/3 | n3
+Uint8Array[5,2,3]@0/3 | n3
+Uint8Array[6,2,3]@0/3 | proto
+Uint8Array[1,2,3]@0/3 | n3
+Uint8Array[1,0,0,0]@0/4 | n4
+Uint8Array[1,0,0,4]@0/4 | n4
+Uint8Array[0,0,0,0,0,0,0,0]@0/8 | n8
+TypeError: Cannot perform %TypedArray%.prototype.values on a detached or out-of-bounds ArrayBuffer | 
+Float64Array[1,8,NaN]@0/24 | proto
+Uint8Array[5,8,3]@0/3 | n3
+Uint8Array[1,8,3]@0/3 | n3
+Uint8Array[6,8,3]@0/3 | proto
+Uint8Array[1,8,0]@0/3 | n3
+Uint8Array[5,0,3]@0/3 | n3
+Uint8Array[1,0,3]@0/3 | n3
+Uint8Array[6,0,3]@0/3 | proto
+Uint8Array[1,0,0]@0/3 | n3
+Uint8Array[7]@0/1 | own n1
+Uint8Array[7]@0/1 | own n1
+Uint8Array[6,2]@0/2 | proto
+Uint8Array[7]@0/1 | own n1
+# ok

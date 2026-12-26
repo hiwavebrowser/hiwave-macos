@@ -687,21 +687,16 @@ impl<S: Store> Vm<S> {
             }
             Op::GetElem { d, o, k, fb: _ } => {
                 let (object, key) = (&r[usize::from(o)], &r[usize::from(k)]);
-                // An array's own element.
-                let fast = match (object.get().is_object(), key.get().as_int32()) {
-                    // An arguments object's element may be a parameter, which the stored value does not follow.
-                    (true, Some(i)) if i >= 0 && store.class(object.get()) != Class::Arguments => {
-                        store.own(object.get(), Key::Index(i as u32)).filter(|p| !p.attrs.accessor()).map(|p| p.value)
-                    }
-                    _ => None,
-                };
-                set!(d, match fast {
+                set!(d, match self.own_element(object.get(), key.get()) {
                     Some(v) => v,
                     None => ok!(self.get_element(object, key)),
                 });
             }
             Op::SetElem { o, k, a, fb: _ } => {
-                ok!(self.write_element(&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)], at.f.flags.strict));
+                let (object, key, value) = (&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)]);
+                if !self.save_primitive(object.get(), key.get(), value.get()) {
+                    ok!(self.write_element(object, key, value, at.f.flags.strict));
+                }
             }
             Op::DefineProp { o, name, a, fb: _ } => {
                 let key = at.consts[usize::from(name)].key;

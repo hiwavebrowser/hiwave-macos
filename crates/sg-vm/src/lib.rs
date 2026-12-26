@@ -19,6 +19,7 @@ mod runtime;
 mod scope;
 mod store;
 mod text_add;
+pub mod typed;
 mod word_value;
 
 pub use generator::Sent;
@@ -29,3 +30,4 @@ pub use jobs::{Promises, Resume};
 pub use registers::{intrinsic, kept};
 pub use scope::{Args, Local, Property, Scope};
 pub use store::{index_of, names, Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word, MOST_BYTES};
+pub use typed::View;

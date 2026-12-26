@@ -36,6 +36,7 @@ mod set;
 mod sort;
 mod string;
 mod symbol;
+mod typed;
 mod weak;
 
 pub use promise::{announce, end_of_turn, late_handlers, queue_call, queue_microtask};
@@ -82,6 +83,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     // The rest have no order among themselves.
     bigint::install(&cx)?;
     buffer::install(&cx)?;
+    typed::install(&cx)?;
     date::install(&cx)?;
     disposable::install(&cx)?;
     generator::install(&cx)?;

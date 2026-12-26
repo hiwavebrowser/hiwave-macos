@@ -96,6 +96,11 @@ pub mod kept {
         REJECTED: 67, 1;
         /// The prototypes of `WeakMap`, `WeakSet`, `WeakRef` and `FinalizationRegistry`.
         WEAK: 68, 4;
+        /// `%TypedArray%.prototype.values`, which is its iterator too, and `%ArrayIteratorPrototype%.next`, as the realm made them.
+        TYPED_VALUES: 72, 1;
+        ARRAY_ITERATOR_NEXT: 73, 1;
+        /// The prototypes of the ten typed arrays, in the order of `typed::KINDS`.
+        TYPED: 74, 10;
         /// The prototype of every generator function, and the one their `prototype` objects have.
         GENERATOR_FUNCTION_PROTO: 84, 1;
         GENERATOR_PROTO: 85, 1;
