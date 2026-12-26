@@ -53,22 +53,13 @@
         try { return f(); } catch (e) { throw convert(e); }
     }
 
-    // A BufferSource as a copy of its bytes in a fresh ArrayBuffer.
-    function bytes(source, who) {
-        if (source instanceof ArrayBuffer) return source.slice(0);
-        if (ArrayBuffer.isView(source)) {
-            return source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength);
-        }
-        throw new TypeError(who + ': Argument 0 must be a buffer source');
-    }
-
     function requireNew(target, who) {
         if (!target) throw new TypeError('WebAssembly.' + who + '(): WebAssembly.' + who + " must be invoked with 'new'");
     }
 
     function Module(source) {
         requireNew(new.target, 'Module');
-        var id = guard(function () { return N.compile(bytes(source, 'WebAssembly.Module()')); });
+        var id = guard(function () { return N.compile(source); });
         moduleIds.set(this, id);
     }
     function idOf(module, who) {
@@ -140,11 +131,10 @@
         memoriesById[id] = object;
         Object.defineProperty(object, '__rkBuffer', { value: buffer });
     }
-    // A module-defined memory, exported: a Memory whose buffer is a stated W1 limit.
-    function exportedMemory(id) {
+    function exportedMemory(id, buffer) {
         if (memoriesById[id]) return memoriesById[id];
         var m = Object.create(Memory.prototype);
-        bindMemory(m, id, null);
+        bindMemory(m, id, buffer);
         return m;
     }
     function memId(m, who) {
@@ -155,7 +145,7 @@
         get: function () {
             memId(this, 'WebAssembly.Memory.buffer');
             if (this.__rkBuffer === null) {
-                throw new TypeError('WebAssembly.Memory.buffer: a module-defined memory has no JS buffer in WASM W1 (W2)');
+                throw new TypeError('WebAssembly.Memory.buffer: growable empty memory has no stable buffer');
             }
             return this.__rkBuffer;
         },
@@ -278,7 +268,7 @@
         var rows = guard(function () { return N.instantiate(id, given); });
         var exports = Object.create(null);
         rows.forEach(function (r) {
-            if (r[1] === 'memory') exports[r[0]] = exportedMemory(r[2]);
+            if (r[1] === 'memory') exports[r[0]] = exportedMemory(r[2], r[3]);
             else if (r[1] === 'table') exports[r[0]] = tableFor(r[2]);
             else if (r[1] === 'global') exports[r[0]] = globalFor(r[2]);
             else exports[r[0]] = exportFor(r[1], r[2], r[3]);
@@ -296,7 +286,7 @@
 
     var WebAssembly = {
         validate: function validate(source) {
-            return N.validate(bytes(source, 'WebAssembly.validate()'));
+            return N.validate(source);
         },
         compile: function compile(source) {
             return settle(function () { return new Module(source); });

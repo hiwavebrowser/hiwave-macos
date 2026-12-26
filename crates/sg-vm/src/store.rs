@@ -288,6 +288,8 @@ classes! {
     Generator,
     /// What `console.createTask` makes.
     ConsoleTask,
+    /// As `DisposableStack`.
+    AsyncDisposableStack,
 }
 
 impl Class {
