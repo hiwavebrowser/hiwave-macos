@@ -261,6 +261,7 @@ impl Engine {
     }
 
     /// The document's `<style>` sheets for `view` (see the ctx's).
+    #[cfg(test)]
     pub(crate) fn inline_sheets(&self, document: &Document, view: Option<EngineViewId>) -> Vec<Rc<Stylesheet>> {
         let lay = view.and_then(|id| self.views.get(&id)).map(|v| &*v.lay);
         self.lctx

@@ -18,6 +18,9 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
+// libc marks the Mach-O header deprecated in favour of the mach2 crate. This walk reads the
+// same header the process was loaded with; the dependency stays libc.
+#[allow(deprecated)]
 mod imp {
     use super::demangle;
     use std::ffi::CStr;
