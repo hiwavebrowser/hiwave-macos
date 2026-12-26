@@ -5,6 +5,7 @@
 //! attached and stays as its test double. Native code, the built-in library included, works through a [`Scope`].
 #![forbid(unsafe_code)]
 
+mod async_fn;
 mod attached;
 mod convert;
 mod elements;

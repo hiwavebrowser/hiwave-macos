@@ -73,6 +73,8 @@ pub struct Flags {
     pub number_key: bool,
     /// A generator function: a call makes a generator, and it cannot be constructed.
     pub generator: bool,
+    /// An async function: a call returns a promise, and it cannot be constructed.
+    pub async_fn: bool,
 }
 
 /// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses

@@ -33,6 +33,7 @@ use boa_parser::{Parser, Source};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod async_fn;
 mod generator;
 mod iteration;
 mod regexp;
@@ -119,10 +120,13 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
                             }
                         }
                     }
-                    VarScopedDeclaration::FunctionDeclaration(_) | VarScopedDeclaration::GeneratorDeclaration(_) => {
+                    VarScopedDeclaration::FunctionDeclaration(_)
+                    | VarScopedDeclaration::GeneratorDeclaration(_)
+                    | VarScopedDeclaration::AsyncFunctionDeclaration(_) => {
                         let d = match d {
                             VarScopedDeclaration::FunctionDeclaration(d) => Hoisted::Function(d),
                             VarScopedDeclaration::GeneratorDeclaration(d) => Hoisted::Generator(d),
+                            VarScopedDeclaration::AsyncFunctionDeclaration(d) => Hoisted::Async(d),
                             _ => unreachable!("matched above"),
                         };
                         declared.insert(d.name());
@@ -132,7 +136,7 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
                         f.asm.emit(Op::DeclareFunction { name, a: r });
                         f.free(r);
                     }
-                    _ => return unsupported("async function"),
+                    _ => return unsupported("async generator"),
                 }
             }
         }
@@ -149,7 +153,8 @@ fn last_functions(declarations: Vec<VarScopedDeclaration>) -> R<Vec<Hoisted>> {
             VarScopedDeclaration::VariableDeclaration(_) => continue,
             VarScopedDeclaration::FunctionDeclaration(f) => Hoisted::Function(f),
             VarScopedDeclaration::GeneratorDeclaration(g) => Hoisted::Generator(g),
-            _ => return unsupported("async function"),
+            VarScopedDeclaration::AsyncFunctionDeclaration(a) => Hoisted::Async(a),
+            _ => return unsupported("async generator"),
         };
         if seen.insert(f.name()) {
             out.push(f);
@@ -341,6 +346,8 @@ struct Body<'a, 'b> {
     fields_first: bool,
     /// The register a generator function keeps its generator in.
     generator: Option<u8>,
+    /// The register an async function keeps its promise and suspended state in.
+    async_ctx: Option<u8>,
     ctx: Context,
     /// The constructor of a class that extends, itself: what it returns is checked.
     derived: bool,
@@ -377,7 +384,7 @@ impl<'a> Unit<'a> {
             let mut f = Body {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
-                jumped_over: false, uses_this: false, fields_first: false, generator: None,
+                jumped_over: false, uses_this: false, fields_first: false, generator: None, async_ctx: None,
                 ctx: Context::default(), derived: false, number_key: false,
             };
             let done = body(&mut f);
@@ -431,7 +438,10 @@ impl<'a> Unit<'a> {
 fn may_assign(e: &Expression) -> bool {
     match e {
         Expression::Literal(_) | Expression::Identifier(_) | Expression::This(_) => false,
-        Expression::FunctionExpression(_) | Expression::ArrowFunction(_) => false,
+        Expression::FunctionExpression(_)
+        | Expression::ArrowFunction(_)
+        | Expression::AsyncFunctionExpression(_)
+        | Expression::AsyncArrowFunction(_) => false,
         Expression::Parenthesized(p) => may_assign(p.expression()),
         Expression::Unary(u) => may_assign(u.target()),
         Expression::Binary(b) => may_assign(b.lhs()) || may_assign(b.rhs()),
@@ -448,7 +458,12 @@ fn may_assign(e: &Expression) -> bool {
 fn writes_last(e: &Expression) -> bool {
     match e {
         Expression::Literal(_) | Expression::Identifier(_) | Expression::Call(_) | Expression::Unary(_) => true,
-        Expression::FunctionExpression(_) | Expression::ArrowFunction(_) | Expression::New(_) | Expression::This(_) => true,
+        Expression::FunctionExpression(_)
+        | Expression::ArrowFunction(_)
+        | Expression::AsyncFunctionExpression(_)
+        | Expression::AsyncArrowFunction(_)
+        | Expression::New(_)
+        | Expression::This(_) => true,
         Expression::PropertyAccess(PropertyAccess::Simple(_)) => true,
         Expression::Parenthesized(p) => writes_last(p.expression()),
         Expression::Binary(b) => !matches!(b.op(), BinaryOp::Logical(_) | BinaryOp::Comma),
@@ -461,7 +476,8 @@ fn writes_last(e: &Expression) -> bool {
 fn nameless_function(e: &Expression) -> bool {
     match e {
         Expression::FunctionExpression(f) => !f.has_binding_identifier(),
-        Expression::ArrowFunction(_) => true,
+        Expression::ArrowFunction(_) | Expression::AsyncArrowFunction(_) => true,
+        Expression::AsyncFunctionExpression(f) => !f.has_binding_identifier(),
         Expression::Parenthesized(p) => nameless_function(p.expression()),
         _ => false,
     }
@@ -477,7 +493,11 @@ fn is_number(key: &PropertyName) -> bool {
 fn same_when_strict(e: &Expression) -> bool {
     match e {
         Expression::Literal(_) | Expression::Identifier(_) | Expression::This(_) => true,
-        Expression::FunctionExpression(_) | Expression::ArrowFunction(_) | Expression::ClassExpression(_) => true,
+        Expression::FunctionExpression(_)
+        | Expression::ArrowFunction(_)
+        | Expression::AsyncFunctionExpression(_)
+        | Expression::AsyncArrowFunction(_)
+        | Expression::ClassExpression(_) => true,
         Expression::Parenthesized(p) => same_when_strict(p.expression()),
         Expression::Conditional(c) => same_when_strict(c.condition()) && same_when_strict(c.if_true()) && same_when_strict(c.if_false()),
         Expression::ObjectLiteral(o) => o.properties().iter().all(|p| match p {
@@ -875,9 +895,12 @@ impl<'a> Body<'a, '_> {
                         private_methods |= !m.is_static();
                     }
                     match m.kind() {
-                        MethodDefinitionKind::Ordinary | MethodDefinitionKind::Get | MethodDefinitionKind::Set => {}
+                        MethodDefinitionKind::Ordinary
+                        | MethodDefinitionKind::Get
+                        | MethodDefinitionKind::Set
+                        | MethodDefinitionKind::Async => {}
                         MethodDefinitionKind::Generator => return unsupported("generator"),
-                        MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator => return unsupported("async function"),
+                        MethodDefinitionKind::AsyncGenerator => return unsupported("async generator"),
                     }
                 }
                 ClassElement::FieldDefinition(f) | ClassElement::StaticFieldDefinition(f) => {
@@ -1023,10 +1046,10 @@ impl<'a> Body<'a, '_> {
                     let ClassElementName::PrivateName(name) = m.name() else { continue };
                     let name = name.description();
                     let ctx = Context { home: if m.is_static() { Home::Class } else { Home::Prototype }, ..Context::default() };
-                    let method = Flags { strict: true, method: true, ..Flags::default() };
+                    let method = Flags { strict: true, method: true, async_fn: matches!(m.kind(), MethodDefinitionKind::Async), ..Flags::default() };
                     let hash = if self.unit.text(name).starts_with('#') { "" } else { "#" };
                     let (k, g, s) = (self.temp()?, self.temp()?, self.temp()?);
-                    let accessor = !matches!(m.kind(), MethodDefinitionKind::Ordinary);
+                    let accessor = matches!(m.kind(), MethodDefinitionKind::Get | MethodDefinitionKind::Set);
                     if !accessor {
                         self.function_in(ctx, Some(name), hash, false, method, m.parameters(), m.body(), m.scopes(), None, g)?;
                     } else if paired.insert(name) {
@@ -1087,7 +1110,7 @@ impl<'a> Body<'a, '_> {
                         _ => ("", 0),
                     };
                     let ctx = Context { home: if m.is_static() { Home::Class } else { Home::Prototype }, ..Context::default() };
-                    let method = Flags { strict: true, method: true, ..Flags::default() };
+                    let method = Flags { strict: true, method: true, async_fn: matches!(m.kind(), MethodDefinitionKind::Async), ..Flags::default() };
                     self.number_key = is_number(key);
                     self.function_in(ctx, literal, prefix, false, method, m.parameters(), m.body(), m.scopes(), None, a)?;
                     if literal.is_none() {
@@ -1334,6 +1357,9 @@ impl<'a> Body<'a, '_> {
 
     /// `return a;`, or `return;`. A constructor that extends returns an object, or `this` once it has one.
     fn return_(&mut self, a: Option<u8>) -> R {
+        if self.async_ctx.is_some() {
+            return self.async_return(a);
+        }
         if !self.derived {
             self.asm.emit(a.map_or(Op::ReturnUndefined {}, |a| Op::Return { a }));
             return Ok(());
@@ -1463,6 +1489,8 @@ impl<'a> Body<'a, '_> {
             Expression::FunctionExpression(f) if !f.has_binding_identifier() => self.function_expression(f, Some(name), d),
             Expression::ArrowFunction(f) => self.arrow_function(f, Some(name), d),
             Expression::GeneratorExpression(g) if !g.has_binding_identifier() => self.generator_expression(g, Some(name), d),
+            Expression::AsyncFunctionExpression(f) if !f.has_binding_identifier() => self.async_expression(f, Some(name), d),
+            Expression::AsyncArrowFunction(f) => self.async_arrow(f, Some(name), d),
             _ => self.expr_to(e, d),
         }
     }
@@ -1520,6 +1548,7 @@ impl<'a> Body<'a, '_> {
             None
         };
         let (new_target, this_name, bound_this) = (self.unit.own.new_target, self.unit.own.this, self.derived);
+        let async_start = if self.flags.async_fn { Some(self.async_start()?) } else { None };
         if self.fields_first {
             self.uses_this = true;
             self.run_fields(1)?;
@@ -1625,7 +1654,11 @@ impl<'a> Body<'a, '_> {
         if self.flags.generator {
             self.generator_start()?;
         }
-        self.statements(body.statement_list())
+        self.statements(body.statement_list())?;
+        if let Some(start) = async_start {
+            self.async_finish(start)?;
+        }
+        Ok(())
     }
 
     // ---- statements ----
@@ -1644,9 +1677,9 @@ impl<'a> Body<'a, '_> {
                     self.free(t);
                     Ok(())
                 }
-                // Created on entry to the function; in a block it is refused before this.
-                Declaration::GeneratorDeclaration(_) => Ok(()),
-                _ => unsupported("async function"),
+                // Created on entry to the function or block.
+                Declaration::GeneratorDeclaration(_) | Declaration::AsyncFunctionDeclaration(_) => Ok(()),
+                _ => unsupported("async generator"),
             },
         })
     }
@@ -1706,35 +1739,7 @@ impl<'a> Body<'a, '_> {
 
     fn scoped(&mut self, list: &StatementList, scope: Option<&Scope>) -> R {
         let top = self.top;
-        let functions: Vec<&FunctionDeclaration> = list
-            .statements()
-            .iter()
-            .filter_map(|i| match i {
-                StatementListItem::Declaration(d) => match &**d {
-                    Declaration::FunctionDeclaration(f) => Some(f),
-                    _ => None,
-                },
-                StatementListItem::Statement(_) => None,
-            })
-            .collect();
-        if !functions.is_empty() && !self.flags.strict {
-            return unsupported("a function in a block of sloppy code");
-        }
-        if list.statements().iter().any(|i| matches!(i, StatementListItem::Declaration(d) if matches!(&**d, Declaration::GeneratorDeclaration(_)))) {
-            return unsupported("a generator declared in a block");
-        }
-        let analysed: Vec<&Scope> = scope.into_iter().collect();
-        self.enter(&analysed, |f, s| {
-            s.extend(functions.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
-            f.lexical_decls(list, s);
-        })?;
-        for d in functions {
-            let t = self.temp()?;
-            self.closure_of(d, t)?;
-            self.initialise(d.name().sym(), t)?;
-            self.free(t);
-        }
-        self.statements(list)?;
+        self.block_body(list, scope)?;
         self.leave();
         self.top = top;
         Ok(())
@@ -2114,6 +2119,9 @@ impl<'a> Body<'a, '_> {
             }
             Expression::GeneratorExpression(g) => return self.generator_expression(g, g.name().map(Identifier::sym), d),
             Expression::Yield(y) => return self.yield_(y, d),
+            Expression::AsyncFunctionExpression(f) => self.async_expression(f, f.name().map(Identifier::sym), d)?,
+            Expression::AsyncArrowFunction(f) => self.async_arrow(f, f.name().map(Identifier::sym), d)?,
+            Expression::Await(a) => self.await_(a, d)?,
             _ => return unsupported("expression"),
         }
         self.top = top;
@@ -2738,43 +2746,7 @@ impl<'a> Body<'a, '_> {
                     self.named_value(e, k, is_number(name), a)?;
                     self.asm.emit(Op::DefineElem { o: d, k, a });
                 }
-                PropertyDefinition::MethodDefinition(m) => {
-                    if m.contains_direct_eval() {
-                        return unsupported("direct eval");
-                    }
-                    match m.kind() {
-                        MethodDefinitionKind::Ordinary | MethodDefinitionKind::Get | MethodDefinitionKind::Set => {}
-                        MethodDefinitionKind::Generator => return unsupported("generator"),
-                        MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator => return unsupported("async function"),
-                    }
-                    let (k, a) = (self.temp()?, self.temp()?);
-                    match m.name() {
-                        PropertyName::Literal(id) => {
-                            let name = self.name(id.sym())?;
-                            self.asm.emit(Op::LoadConst { d: k, k: name });
-                        }
-                        PropertyName::Computed(key) => {
-                            self.expr_to(key, k)?;
-                            self.asm.emit(Op::ToKey { d: k, a: k });
-                        }
-                    }
-                    let (prefix, kind) = match m.kind() {
-                        MethodDefinitionKind::Get => ("get ", 1),
-                        MethodDefinitionKind::Set => ("set ", 2),
-                        _ => ("", 0),
-                    };
-                    let literal = m.name().literal().map(|id| id.sym());
-                    self.number_key = is_number(m.name());
-                    self.closure(literal, prefix, false, false, true, m.parameters(), m.body(), m.scopes(), None, a)?;
-                    if literal.is_none() {
-                        self.asm.emit(Op::NameFunction { f: a, k, kind });
-                    }
-                    self.asm.emit(match m.kind() {
-                        MethodDefinitionKind::Get => Op::DefineGetter { o: d, k, a },
-                        MethodDefinitionKind::Set => Op::DefineSetter { o: d, k, a },
-                        _ => Op::DefineElem { o: d, k, a },
-                    });
-                }
+                PropertyDefinition::MethodDefinition(m) => self.object_method(m, d)?,
                 PropertyDefinition::SpreadObject(e) => {
                     let top = self.top;
                     let a = self.expr(e)?;
