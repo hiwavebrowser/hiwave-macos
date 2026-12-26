@@ -226,3 +226,8 @@ fn list_format_matches_chrome() {
 fn plural_ranges_match_chrome() {
     as_chrome("PLURAL_RANGE", vec![include_str!("../chrome148/PLURAL_RANGE.js").to_owned()]);
 }
+
+#[test]
+fn number_ranges_match_chrome() {
+    as_chrome("NUMBER_RANGES", vec![include_str!("../chrome148/NUMBER_RANGES.js").to_owned()]);
+}
