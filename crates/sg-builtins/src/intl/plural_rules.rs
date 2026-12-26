@@ -3,7 +3,7 @@ use super::number_format::{read_digits, Digits, Number, Settings, Size, COMPACT,
 use super::style::Style;
 use super::{locale, supported_locales_of, Options, ENGLISH};
 use crate::iterator::wrong_receiver;
-use crate::{built, create_from, kept, lacking, link, members, Out};
+use crate::{built, create_from, kept, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, Scope, Store};
 
 const PROTO: usize = kept::NUMBER + 1;
@@ -24,7 +24,7 @@ pub(super) fn install<S: Store>(cx: &Scope<'_, S>, intl: Local) -> Result<(), Ha
     members(
         &cx,
         proto,
-        &[built("resolvedOptions", 0, resolved_options::<S>), built("select", 1, select::<S>), lacking("selectRange")],
+        &[built("resolvedOptions", 0, resolved_options::<S>), built("select", 1, select::<S>), built("selectRange", 2, select_range::<S>)],
     )?;
     cx.define(proto, Key::TO_STRING_TAG, cx.string("Intl.PluralRules")?, Attrs::CONFIGURABLE)
 }
@@ -92,6 +92,28 @@ fn form(settings: Settings, ordinal: bool, number: Number) -> &'static str {
 fn select<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let (settings, ordinal) = rules_of(cx, args.this(), "Intl.PluralRules.prototype.select")?;
     cx.string(form(settings, ordinal, Number::from_f64(cx.to_number(args.get(0))?)?))
+}
+
+/// English cardinal and ordinal ranges always use "other", even for identical endpoints.
+/// Check both arguments before coercing either, then convert both before rejecting NaN.
+fn select_range<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    rules_of(cx, args.this(), "Intl.PluralRules.prototype.selectRange")?;
+    let (start, end) = (args.get(0), args.get(1));
+    if cx.is_undefined(start) {
+        return Err(cx.type_error("Invalid startRange : undefined"));
+    }
+    if cx.is_undefined(end) {
+        return Err(cx.type_error("Invalid endRange : undefined"));
+    }
+    let start = cx.to_number(start)?;
+    let end = cx.to_number(end)?;
+    if start.is_nan() {
+        return Err(cx.range_error("Invalid startRange : NaN"));
+    }
+    if end.is_nan() {
+        return Err(cx.range_error("Invalid endRange : NaN"));
+    }
+    cx.string("other")
 }
 
 fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {

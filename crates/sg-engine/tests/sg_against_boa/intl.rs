@@ -109,7 +109,6 @@ const MUST_STOP: &[&str] = &[
     "print(new Intl.Locale('en', {hourCycle: 'h12'}).hourCycle);",
     "print(typeof Intl.Locale.prototype.getWeekInfo);",
     "print(typeof Intl.NumberFormat.prototype.formatRange);",
-    "print(typeof Intl.PluralRules.prototype.selectRange);",
     "new Intl.PluralRules('de');",
     "new Intl.PluralRules('en', {notation: 'scientific'});",
     "print(new Intl.NumberFormat().format(5));",
