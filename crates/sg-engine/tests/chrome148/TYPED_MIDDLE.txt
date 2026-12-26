@@ -1,0 +1,187 @@
+==== sg-case fdf1a60bcea9ba40
+to 2
+[true,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[Uint8Array[1,2,0,0]@0/4,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[undefined,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[-1,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[undefined,4:5 3:4 2:undefined 1:2 0:1] | 
+[-1,4:5 3:4 2:undefined 1:2 0:1] | 
+[undefined,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[Uint8Array[1,1,1,1,1]@0/5,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[false,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[1|2|3|undefined|undefined,1:2 2:3 3:undefined 4:undefined] | 
+[5|4|undefined|2|1,3:4 2:undefined 1:2 0:1] | 
+[Uint8Array[1,9]@0/2,Uint8Array[1,9]@0/2] | s
+[Uint8Array[2,3,4,5,5]@0/5,Uint8Array[2,3,4,5,5]@0/5] | 
+[Uint8Array[1]@0/1,Uint8Array[1,2]@0/2] | s
+[Uint8Array[1]@0/1,Uint8Array[1,2]@0/2] | s
+[Uint8Array[9,9]@0/2,Uint8Array[9,9]@0/2] | v
+[Uint8Array[1,9]@0/2,Uint8Array[1,9]@0/2] | e
+[Uint8Array[1,1]@0/2,Uint8Array[1,1]@0/2] | e
+[Uint8Array[1,1]@0/2,Uint8Array[1,1]@0/2] | t
+[Uint8Array[1,2]@0/2,Uint8Array[1,2]@0/2] | f
+true | f
+false | f
+-1 | f
+1 | f
+1 | f
+-1 | f
+1-2--- | 
+[Uint8Array[1,9,0,0,0]@0/5,Uint8Array[1,2]@0/2] | v
+RangeError: Invalid typed array index | v
+RangeError: Invalid typed array index | i
+RangeError: Invalid typed array index | v
+RangeError: Invalid typed array index | v
+[Uint8Array[5,4]@0/2,Uint8Array[5,4]@0/2] | 
+[Uint8Array[5,4,3,2,1]@0/5,Uint8Array[1,2]@0/2] | 
+Uint8Array[2,0,0,0]@0/4 | e
+RangeError: offset is out of bounds | o
+x1,x2,,, | object1 object2
+undefined | i
+to -1
+[true,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[Uint8Array[1,2,0,0]@0/4,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[undefined,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[-1,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[undefined,4:5 3:4 2:undefined 1:undefined 0:undefined] | 
+[-1,4:5 3:4 2:undefined 1:undefined 0:undefined] | 
+[undefined,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[Uint8Array[1,1,1,1,1]@0/5,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[false,0:1 1:2 2:undefined 3:undefined 4:undefined] | 
+[1|2|3|undefined|undefined,1:2 2:3 3:undefined 4:undefined] | 
+[5|4|undefined|undefined|undefined,3:4 2:undefined 1:undefined 0:undefined] | 
+TypeError: Cannot perform %TypedArray%.prototype.fill on a detached ArrayBuffer | s
+[Uint8Array[2,3,4,5,5]@0/5,Uint8Array[2,3,4,5,5]@0/5] | 
+TypeError: Cannot perform %TypedArray%.prototype.slice on a detached or out-of-bounds ArrayBuffer | s
+TypeError: Cannot perform Construct on a detached ArrayBuffer | s
+TypeError: Cannot perform %TypedArray%.prototype.fill on a detached ArrayBuffer | v
+TypeError: Cannot perform %TypedArray%.prototype.fill on a detached ArrayBuffer | e
+TypeError: Cannot perform %TypedArray%.prototype.copyWithin on a detached ArrayBuffer | e
+TypeError: Cannot perform %TypedArray%.prototype.copyWithin on a detached ArrayBuffer | t
+TypeError: Cannot perform %TypedArray%.prototype.copyWithin on a detached ArrayBuffer | f
+true | f
+false | f
+-1 | f
+-1 | f
+-1 | f
+-1 | f
+---- | 
+RangeError: Invalid typed array index | v
+RangeError: Invalid typed array index | v
+RangeError: Invalid typed array index | i
+RangeError: Invalid typed array index | v
+RangeError: Invalid typed array index | v
+[Uint8Array[]@0/0,Uint8Array[]@0/0] | 
+[Uint8Array[5,4,3,2,1]@0/5,Uint8Array[]@0/0] | 
+TypeError: Cannot perform %TypedArray%.prototype.slice on a detached or out-of-bounds ArrayBuffer | e
+TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer | o
+x1,x2,,, | object1 object2
+undefined | i
+to 8
+[true,0:1 1:2 2:3 3:4 4:5] | 
+[Uint8Array[1,2,3,4]@0/4,0:1 1:2 2:3 3:4 4:5] | 
+[undefined,0:1 1:2 2:3 3:4 4:5] | 
+[-1,0:1 1:2 2:3 3:4 4:5] | 
+[undefined,4:5 3:4 2:3 1:2 0:1] | 
+[-1,4:5 3:4 2:3 1:2 0:1] | 
+[undefined,0:1 1:2 2:3 3:4 4:5] | 
+[Uint8Array[1,1,1,1,1]@0/5,0:1 1:2 2:3 3:4 4:5] | 
+[false,0:1 1:2 2:3 3:4 4:5] | 
+[1|2|3|4|5,1:2 2:3 3:4 4:5] | 
+[5|4|3|2|1,3:4 2:3 1:2 0:1] | 
+[Uint8Array[1,9,9,9,9,0,0,0]@0/8,Uint8Array[1,9,9,9,9,0,0,0]@0/8] | s
+[Uint8Array[2,3,4,5,5]@0/5,Uint8Array[2,3,4,5,5]@0/5] | 
+[Uint8Array[1]@0/1,Uint8Array[1,2,3,4,5,0,0,0]@0/8] | s
+[Uint8Array[1]@0/1,Uint8Array[1,2,3,4,5,0,0,0]@0/8] | s
+[Uint8Array[9,9,9,9,9,0,0,0]@0/8,Uint8Array[9,9,9,9,9,0,0,0]@0/8] | v
+[Uint8Array[1,9,9,9,5,0,0,0]@0/8,Uint8Array[1,9,9,9,5,0,0,0]@0/8] | e
+[Uint8Array[1,1,2,3,4,0,0,0]@0/8,Uint8Array[1,1,2,3,4,0,0,0]@0/8] | e
+[Uint8Array[1,1,2,3,4,0,0,0]@0/8,Uint8Array[1,1,2,3,4,0,0,0]@0/8] | t
+[Uint8Array[4,5,3,4,5,0,0,0]@0/8,Uint8Array[4,5,3,4,5,0,0,0]@0/8] | f
+false | f
+true | f
+-1 | f
+1 | f
+1 | f
+-1 | f
+1-2-3-4-5 | 
+[Uint8Array[1,9,3,4,5]@0/5,Uint8Array[1,2,3,4,5,0,0,0]@0/8] | v
+[Uint8Array[1,2,3,4,9]@0/5,Uint8Array[1,2,3,4,5,0,0,0]@0/8] | v
+[Uint8Array[1,2,3,4,3]@0/5,Uint8Array[1,2,3,4,5,0,0,0]@0/8] | i
+[Uint8Array[1,2,3,4,5]@0/5,Uint8Array[1,2,3,4,5,0,0,0]@0/8] | v
+[Uint8Array[1,2,3,4,9]@0/5,Uint8Array[1,2,3,4,5,0,0,0]@0/8] | v
+[Uint8Array[5,4,3,2,1,0,0,0]@0/8,Uint8Array[5,4,3,2,1,0,0,0]@0/8] | 
+[Uint8Array[5,4,3,2,1]@0/5,Uint8Array[1,2,3,4,5,0,0,0]@0/8] | 
+Uint8Array[2,3,4,5]@0/4 | e
+undefined | o
+x1,x2,x3,x4,x5 | object1 object2 object3 object4 object5
+5 | i
+# ok
+==== sg-case 25514689a6fdd3d3
+oob 3
+TypeError: Cannot perform %TypedArray%.prototype.fill out-of-bounds of the ArrayBuffer | c
+TypeError: Cannot perform %TypedArray%.prototype.copyWithin out-of-bounds of the ArrayBuffer | c
+TypeError: Cannot perform %TypedArray%.prototype.slice on a detached or out-of-bounds ArrayBuffer | c
+RangeError: Invalid typed array length: 3 | c
+RangeError: Invalid typed array index | c
+TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer | c
+false | c
+-1 | c
+-1 | c
+--- | 
+undefined | c
+[Uint8Array[5,4,3,2]@0/4,4] | 
+[Uint8Array[]@0/0,4] | 
+TypeError: Cannot perform %TypedArray%.prototype.reverse on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform %TypedArray%.prototype.toReversed on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform %TypedArray%.prototype.map on a detached or out-of-bounds ArrayBuffer | 
+oob 5
+TypeError: Cannot perform %TypedArray%.prototype.fill out-of-bounds of the ArrayBuffer | c
+TypeError: Cannot perform %TypedArray%.prototype.copyWithin out-of-bounds of the ArrayBuffer | c
+TypeError: Cannot perform %TypedArray%.prototype.slice on a detached or out-of-bounds ArrayBuffer | c
+RangeError: Invalid typed array length: 3 | c
+RangeError: Invalid typed array index | c
+TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer | c
+false | c
+-1 | c
+-1 | c
+--- | 
+undefined | c
+[Uint8Array[5,4,3,2]@0/4,4] | 
+[Uint8Array[]@0/0,4] | 
+TypeError: Cannot perform %TypedArray%.prototype.reverse on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform %TypedArray%.prototype.toReversed on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform %TypedArray%.prototype.map on a detached or out-of-bounds ArrayBuffer | 
+oob 1
+TypeError: Cannot perform %TypedArray%.prototype.fill out-of-bounds of the ArrayBuffer | c
+TypeError: Cannot perform %TypedArray%.prototype.copyWithin out-of-bounds of the ArrayBuffer | c
+TypeError: Cannot perform %TypedArray%.prototype.slice on a detached or out-of-bounds ArrayBuffer | c
+RangeError: Invalid typed array length: 3 | c
+RangeError: Invalid typed array index | c
+TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer | c
+false | c
+-1 | c
+-1 | c
+--- | 
+undefined | c
+[Uint8Array[5,4,3,2]@0/4,4] | 
+[Uint8Array[]@0/0,4] | 
+TypeError: Cannot perform %TypedArray%.prototype.reverse on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform %TypedArray%.prototype.toReversed on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform %TypedArray%.prototype.map on a detached or out-of-bounds ArrayBuffer | 
+Uint8Array[]@0/0 | c
+Uint8Array[]@0/0 | c
+Uint8Array[]@0/0 | c
+TypeError: Cannot perform %TypedArray%.prototype.fill on a detached ArrayBuffer | c
+TypeError: Cannot perform %TypedArray%.prototype.fill on a detached ArrayBuffer | c
+Uint8Array[]@0/0 | c
+false | 
+-1 | 
+-1 | 
+Uint8Array[]@0/0 | c
+Uint8Array[]@0/0 | c
+RangeError: offset is out of bounds | c
+TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer | c
+TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer | c
+RangeError: offset is out of bounds | 
+# ok

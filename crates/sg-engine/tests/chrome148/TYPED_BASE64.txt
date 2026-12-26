@@ -1,0 +1,706 @@
+==== sg-case 8673e81906275caf
+fromBase64 1 fromBase64 undefined
+fromHex 1 fromHex undefined
+toBase64 0 toBase64
+setFromBase64 1 setFromBase64
+toHex 0 toHex
+setFromHex 1 setFromHex
+"" undefined
+Uint8Array[]@0/0 | 
+[0/0,read,written,Uint8Array[170,170,170,170,170]@0/5] | 
+Uint8Array[170,170,170,170,170]@0/5 | 
+"" {"lastChunkHandling":"strict"}
+Uint8Array[]@0/0 | 
+[0/0,read,written,Uint8Array[170,170,170,170,170]@0/5] | 
+Uint8Array[170,170,170,170,170]@0/5 | 
+"" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[]@0/0 | 
+[0/0,read,written,Uint8Array[170,170,170,170,170]@0/5] | 
+Uint8Array[170,170,170,170,170]@0/5 | 
+"" {"alphabet":"base64url"}
+Uint8Array[]@0/0 | 
+[0/0,read,written,Uint8Array[170,170,170,170,170]@0/5] | 
+Uint8Array[170,170,170,170,170]@0/5 | 
+"Zg==" undefined
+Uint8Array[102]@0/1 | 
+[4/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg==" {"lastChunkHandling":"strict"}
+Uint8Array[102]@0/1 | 
+[4/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg==" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102]@0/1 | 
+[4/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg==" {"alphabet":"base64url"}
+Uint8Array[102]@0/1 | 
+[4/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg=" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg=" {"lastChunkHandling":"strict"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg=" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[]@0/0 | 
+[0/0,read,written,Uint8Array[170,170,170,170,170]@0/5] | 
+Uint8Array[170,170,170,170,170]@0/5 | 
+"Zg=" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg" undefined
+Uint8Array[102]@0/1 | 
+[2/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg" {"lastChunkHandling":"strict"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[]@0/0 | 
+[0/0,read,written,Uint8Array[170,170,170,170,170]@0/5] | 
+Uint8Array[170,170,170,170,170]@0/5 | 
+"Zg" {"alphabet":"base64url"}
+Uint8Array[102]@0/1 | 
+[2/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Z" undefined
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Z" {"lastChunkHandling":"strict"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Z" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[]@0/0 | 
+[0/0,read,written,Uint8Array[170,170,170,170,170]@0/5] | 
+Uint8Array[170,170,170,170,170]@0/5 | 
+"Z" {"alphabet":"base64url"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zm8=" undefined
+Uint8Array[102,111]@0/2 | 
+[4/2,read,written,Uint8Array[102,111,170,170,170]@0/5] | 
+Uint8Array[102,111,170,170,170]@0/5 | 
+"Zm8=" {"lastChunkHandling":"strict"}
+Uint8Array[102,111]@0/2 | 
+[4/2,read,written,Uint8Array[102,111,170,170,170]@0/5] | 
+Uint8Array[102,111,170,170,170]@0/5 | 
+"Zm8=" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102,111]@0/2 | 
+[4/2,read,written,Uint8Array[102,111,170,170,170]@0/5] | 
+Uint8Array[102,111,170,170,170]@0/5 | 
+"Zm8=" {"alphabet":"base64url"}
+Uint8Array[102,111]@0/2 | 
+[4/2,read,written,Uint8Array[102,111,170,170,170]@0/5] | 
+Uint8Array[102,111,170,170,170]@0/5 | 
+"Zm8" undefined
+Uint8Array[102,111]@0/2 | 
+[3/2,read,written,Uint8Array[102,111,170,170,170]@0/5] | 
+Uint8Array[102,111,170,170,170]@0/5 | 
+"Zm8" {"lastChunkHandling":"strict"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zm8" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[]@0/0 | 
+[0/0,read,written,Uint8Array[170,170,170,170,170]@0/5] | 
+Uint8Array[170,170,170,170,170]@0/5 | 
+"Zm8" {"alphabet":"base64url"}
+Uint8Array[102,111]@0/2 | 
+[3/2,read,written,Uint8Array[102,111,170,170,170]@0/5] | 
+Uint8Array[102,111,170,170,170]@0/5 | 
+"Zm9v" undefined
+Uint8Array[102,111,111]@0/3 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9v" {"lastChunkHandling":"strict"}
+Uint8Array[102,111,111]@0/3 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9v" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102,111,111]@0/3 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9v" {"alphabet":"base64url"}
+Uint8Array[102,111,111]@0/3 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYg==" undefined
+Uint8Array[102,111,111,98]@0/4 | 
+[8/4,read,written,Uint8Array[102,111,111,98,170]@0/5] | 
+Uint8Array[102,111,111,98,170]@0/5 | 
+"Zm9vYg==" {"lastChunkHandling":"strict"}
+Uint8Array[102,111,111,98]@0/4 | 
+[8/4,read,written,Uint8Array[102,111,111,98,170]@0/5] | 
+Uint8Array[102,111,111,98,170]@0/5 | 
+"Zm9vYg==" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102,111,111,98]@0/4 | 
+[8/4,read,written,Uint8Array[102,111,111,98,170]@0/5] | 
+Uint8Array[102,111,111,98,170]@0/5 | 
+"Zm9vYg==" {"alphabet":"base64url"}
+Uint8Array[102,111,111,98]@0/4 | 
+[8/4,read,written,Uint8Array[102,111,111,98,170]@0/5] | 
+Uint8Array[102,111,111,98,170]@0/5 | 
+"Zm9vYmFy" undefined
+Uint8Array[102,111,111,98,97,114]@0/6 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFy" {"lastChunkHandling":"strict"}
+Uint8Array[102,111,111,98,97,114]@0/6 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFy" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102,111,111,98,97,114]@0/6 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFy" {"alphabet":"base64url"}
+Uint8Array[102,111,111,98,97,114]@0/6 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZm9v" undefined
+Uint8Array[102,111,111,98,97,114,102,111,111]@0/9 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZm9v" {"lastChunkHandling":"strict"}
+Uint8Array[102,111,111,98,97,114,102,111,111]@0/9 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZm9v" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102,111,111,98,97,114,102,111,111]@0/9 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZm9v" {"alphabet":"base64url"}
+Uint8Array[102,111,111,98,97,114,102,111,111]@0/9 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zh==" undefined
+Uint8Array[102]@0/1 | 
+[4/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zh==" {"lastChunkHandling":"strict"}
+SyntaxError: The base64 input terminates with non-zero padding bits. | 
+SyntaxError: The base64 input terminates with non-zero padding bits. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zh==" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102]@0/1 | 
+[4/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zh==" {"alphabet":"base64url"}
+Uint8Array[102]@0/1 | 
+[4/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zm9=" undefined
+Uint8Array[102,111]@0/2 | 
+[4/2,read,written,Uint8Array[102,111,170,170,170]@0/5] | 
+Uint8Array[102,111,170,170,170]@0/5 | 
+"Zm9=" {"lastChunkHandling":"strict"}
+SyntaxError: The base64 input terminates with non-zero padding bits. | 
+SyntaxError: The base64 input terminates with non-zero padding bits. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zm9=" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102,111]@0/2 | 
+[4/2,read,written,Uint8Array[102,111,170,170,170]@0/5] | 
+Uint8Array[102,111,170,170,170]@0/5 | 
+"Zm9=" {"alphabet":"base64url"}
+Uint8Array[102,111]@0/2 | 
+[4/2,read,written,Uint8Array[102,111,170,170,170]@0/5] | 
+Uint8Array[102,111,170,170,170]@0/5 | 
+"Zm9vZh" undefined
+Uint8Array[102,111,111,102]@0/4 | 
+[6/4,read,written,Uint8Array[102,111,111,102,170]@0/5] | 
+Uint8Array[102,111,111,102,170]@0/5 | 
+"Zm9vZh" {"lastChunkHandling":"strict"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9vZh" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102,111,111]@0/3 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vZh" {"alphabet":"base64url"}
+Uint8Array[102,111,111,102]@0/4 | 
+[6/4,read,written,Uint8Array[102,111,111,102,170]@0/5] | 
+Uint8Array[102,111,111,102,170]@0/5 | 
+"Z g = =" undefined
+Uint8Array[102]@0/1 | 
+[7/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Z g = =" {"lastChunkHandling":"strict"}
+Uint8Array[102]@0/1 | 
+[7/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Z g = =" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102]@0/1 | 
+[7/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Z g = =" {"alphabet":"base64url"}
+Uint8Array[102]@0/1 | 
+[7/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg= =" undefined
+Uint8Array[102]@0/1 | 
+[5/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg= =" {"lastChunkHandling":"strict"}
+Uint8Array[102]@0/1 | 
+[5/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg= =" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102]@0/1 | 
+[5/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg= =" {"alphabet":"base64url"}
+Uint8Array[102]@0/1 | 
+[5/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg==\n" undefined
+Uint8Array[102]@0/1 | 
+[5/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg==\n" {"lastChunkHandling":"strict"}
+Uint8Array[102]@0/1 | 
+[5/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg==\n" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102]@0/1 | 
+[5/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg==\n" {"alphabet":"base64url"}
+Uint8Array[102]@0/1 | 
+[5/1,read,written,Uint8Array[102,170,170,170,170]@0/5] | 
+Uint8Array[102,170,170,170,170]@0/5 | 
+"Zg== x" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg== x" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg== x" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg== x" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg==Zg==" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg==Zg==" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg==Zg==" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg==Zg==" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"=" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"=" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"=" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"=" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"==" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"==" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"==" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"==" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"====" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"====" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"====" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"====" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg===" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg===" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg===" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zg===" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zm9v=" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9v=" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9v=" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9v=" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9v====" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9v====" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9v====" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9v====" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9v!" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9v!" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9v!" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9v!" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"!" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"!" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"!" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"!" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"+/+/" undefined
+Uint8Array[251,255,191]@0/3 | 
+[4/3,read,written,Uint8Array[251,255,191,170,170]@0/5] | 
+Uint8Array[251,255,191,170,170]@0/5 | 
+"+/+/" {"lastChunkHandling":"strict"}
+Uint8Array[251,255,191]@0/3 | 
+[4/3,read,written,Uint8Array[251,255,191,170,170]@0/5] | 
+Uint8Array[251,255,191,170,170]@0/5 | 
+"+/+/" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[251,255,191]@0/3 | 
+[4/3,read,written,Uint8Array[251,255,191,170,170]@0/5] | 
+Uint8Array[251,255,191,170,170]@0/5 | 
+"+/+/" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"-_-_" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"-_-_" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"-_-_" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"-_-_" {"alphabet":"base64url"}
+Uint8Array[251,255,191]@0/3 | 
+[4/3,read,written,Uint8Array[251,255,191,170,170]@0/5] | 
+Uint8Array[251,255,191,170,170]@0/5 | 
+"\tZ\n\f\r m9v\u000b" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"\tZ\n\f\r m9v\u000b" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"\tZ\n\f\r m9v\u000b" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"\tZ\n\f\r m9v\u000b" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Z=" undefined
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Z=" {"lastChunkHandling":"strict"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Z=" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Z=" {"alphabet":"base64url"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Z==" undefined
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Z==" {"lastChunkHandling":"strict"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Z==" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Z==" {"alphabet":"base64url"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Z = = " undefined
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Z = = " {"lastChunkHandling":"strict"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Z = = " {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Z = = " {"alphabet":"base64url"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zm9vZ==" undefined
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9vZ==" {"lastChunkHandling":"strict"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9vZ==" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+"Zm9vZ==" {"alphabet":"base64url"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+Uint8Array[102,111,111,170,170]@0/5 | SyntaxError
+" Zg==" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+" Zg==" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+" Zg==" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+" Zg==" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Zm9vYmFyZ" undefined
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZ" {"lastChunkHandling":"strict"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZ" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102,111,111,98,97,114]@0/6 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZ" {"alphabet":"base64url"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZh" undefined
+Uint8Array[102,111,111,98,97,114,102]@0/7 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZh" {"lastChunkHandling":"strict"}
+SyntaxError: The base64 input terminates with a single character, excluding padding (=). | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZh" {"lastChunkHandling":"stop-before-partial"}
+Uint8Array[102,111,111,98,97,114]@0/6 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZh" {"alphabet":"base64url"}
+Uint8Array[102,111,111,98,97,114,102]@0/7 | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZm9vZ!" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZm9vZ!" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZm9vZ!" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFyZm9vZ!" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFy=" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFy=" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFy=" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFy=" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFy!" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFy!" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFy!" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Zm9vYmFy!" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+[4/3,read,written,Uint8Array[102,111,111,170,170]@0/5] | 
+Uint8Array[102,111,111,170,170]@0/5 | 
+"Łg==" undefined
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Łg==" {"lastChunkHandling":"strict"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Łg==" {"lastChunkHandling":"stop-before-partial"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+"Łg==" {"alphabet":"base64url"}
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+SyntaxError: Found a character that cannot be part of a valid base64 string. | 
+Uint8Array[170,170,170,170,170]@0/5 | SyntaxError
+# ok
+==== sg-case 220fa0d73e954e60
+0 -763475777 13,21,66
+1 797324032 12,15,73
+2 -1338054822 21,12,67
+3 480106939 17,16,67
+4 -1892503869 16,27,57
+5 1947291270 16,18,66
+6 1895471961 17,13,70
+7 -1700443195 15,18,67
+8 1213660860 21,21,58
+9 180352196 16,20,64
+10 1108928834 14,22,64
+11 -907076857 19,18,63
+12 1682711426 16,27,57
+13 1572957965 13,16,71
+14 1188537366 16,27,57
+15 -376817823 16,21,63
+16 716984971 13,21,66
+17 149682434 15,17,68
+18 -431999016 18,15,67
+19 -1333844393 16,19,65
+20 2008153788 18,20,62
+21 -1876729986 21,21,58
+22 -169445631 19,20,61
+23 -256402930 16,23,61
+24 77125166 20,18,62
+25 766491795 7,22,71
+26 950390987 14,19,67
+27 2117192118 13,21,66
+28 -143174525 25,16,59
+29 -1949140026 17,19,64
+30 270590369 23,11,66
+31 1147140439 7,16,77
+32 2078191365 11,14,75
+33 596071331 20,15,65
+34 121013768 17,22,61
+35 723594738 10,15,75
+36 1532921691 17,23,60
+37 -334416531 18,20,62
+38 -824993164 16,24,60
+39 -1858838462 16,14,70
+# ok

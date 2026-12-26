@@ -13,6 +13,7 @@ use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Lo
 mod elements;
 mod sorting;
 use elements::{find_at, get_at, seek, Answer};
+pub(crate) use sorting::comparison;
 use sorting::{sort, to_sorted};
 
 /// `2^53 - 1`: the longest an array-like may be.
@@ -213,7 +214,8 @@ fn this_object<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>) -> Out<'s> {
     cx.to_object(args.this())
 }
 
-fn callback<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>) -> Result<Local<'s>, Halt> {
+/// The function to call for each element.
+pub(crate) fn callback<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>) -> Result<Local<'s>, Halt> {
     let f = args.get(0);
     if cx.is_callable(f) {
         Ok(f)
@@ -465,10 +467,21 @@ fn fill<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Ok(o)
 }
 
-/// `FindViaPredicate`: the index and the value, or neither.
 fn find_via<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, backwards: bool, index: bool) -> Out<'s> {
     let o = this_object(cx, args)?;
-    let length = length_of(cx, o)?;
+    find_in(cx, args, o, length_of(cx, o)?, backwards, index)
+}
+
+/// `FindViaPredicate`: the index or the value, or neither. This and the others with a name in `_in` are the rest of a
+/// method of that name, once it is known what it goes through and how far: a typed array's method goes on here too.
+pub(crate) fn find_in<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    args: &Args<'s>,
+    o: Local,
+    length: u64,
+    backwards: bool,
+    index: bool,
+) -> Out<'s> {
     let f = callback(cx, args)?;
     let found = cx.string("")?;
     for i in 0..length {
@@ -573,7 +586,10 @@ fn flatten<S: Store>(
 
 fn includes<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let o = cx.to_object(args.this())?;
-    let length = length_of(cx, o)?;
+    includes_in(cx, &args, o, length_of(cx, o)?)
+}
+
+pub(crate) fn includes_in<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, o: Local, length: u64) -> Out<'s> {
     if length == 0 {
         return Ok(cx.boolean(false));
     }
@@ -591,7 +607,10 @@ fn includes<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let o = this_object(cx, &args)?;
-    let length = length_of(cx, o)?;
+    index_of_in(cx, &args, o, length_of(cx, o)?)
+}
+
+pub(crate) fn index_of_in<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, o: Local, length: u64) -> Out<'s> {
     if length == 0 {
         return Ok(cx.int(-1));
     }
@@ -612,7 +631,10 @@ fn index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn last_index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let o = cx.to_object(args.this())?;
-    let length = length_of(cx, o)?;
+    last_index_of_in(cx, &args, o, length_of(cx, o)?)
+}
+
+pub(crate) fn last_index_of_in<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, o: Local, length: u64) -> Out<'s> {
     if length == 0 {
         return Ok(cx.int(-1));
     }
@@ -639,14 +661,25 @@ fn last_index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
 
 fn join<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let o = cx.to_object(args.this())?;
-    let length = length_of(cx, o)?;
+    join_in(cx, &args, o, length_of(cx, o)?)
+}
+
+pub(crate) fn join_in<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, o: Local, length: u64) -> Out<'s> {
     let separator = if cx.is_undefined(args.get(0)) { vec![u16::from(b',')] } else { cx.to_units(args.get(0))? };
     joined(cx, o, length, &separator, &|scope, value| scope.to_units(value))
 }
 
 fn to_locale_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let o = cx.to_object(args.this())?;
-    let length = length_of(cx, o)?;
+    to_locale_string_in(cx, &args, o, length_of(cx, o)?)
+}
+
+pub(crate) fn to_locale_string_in<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    args: &Args<'s>,
+    o: Local,
+    length: u64,
+) -> Out<'s> {
     let name = cx.key("toLocaleString")?;
     joined(cx, o, length, &[u16::from(b',')], &|scope, value| {
         let method = scope.get(value, name)?;

@@ -7,9 +7,13 @@ use crate::iterator::{iterate, not_iterable, wrong_receiver, Iteration, ENTRIES,
 use crate::map::species;
 use crate::message::{complain, tell, wrong_value, Part};
 use crate::string::text::work;
-use crate::{built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
+use crate::{built, constructor, create_from, element, kept, length_of, link, members, Out};
 use sg_vm::typed::slots::{BUFFER, BYTES, LENGTH, OFFSET};
-use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, NativeFn, Scope, Store};
+use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, NativeFn, Scope, Store, View};
+
+mod methods;
+mod sorting;
+mod text;
 
 /// The kinds, each at the number its constructor and the register of its prototype go by.
 const KINDS: [(&str, Class); 10] = [
@@ -42,38 +46,39 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     getter(&cx, proto, "byteLength", byte_length::<S>)?;
     getter(&cx, proto, "byteOffset", byte_offset::<S>)?;
     getter(&cx, proto, "length", length::<S>)?;
-    let on_prototype = [built("entries", 0, entries::<S>), built("keys", 0, keys::<S>), built("values", 0, values::<S>), built("at", 1, at::<S>)];
+    let on_prototype = [
+        built("entries", 0, entries::<S>),
+        built("keys", 0, keys::<S>),
+        built("values", 0, values::<S>),
+        built("at", 1, at::<S>),
+        built("copyWithin", 2, methods::copy_within::<S>),
+        built("every", 1, methods::every::<S>),
+        built("fill", 1, methods::fill::<S>),
+        built("filter", 1, methods::filter::<S>),
+        built("find", 1, methods::find::<S>),
+        built("findIndex", 1, methods::find_index::<S>),
+        built("findLast", 1, methods::find_last::<S>),
+        built("findLastIndex", 1, methods::find_last_index::<S>),
+        built("forEach", 1, methods::for_each::<S>),
+        built("includes", 1, methods::includes::<S>),
+        built("indexOf", 1, methods::index_of::<S>),
+        built("join", 1, methods::join::<S>),
+        built("lastIndexOf", 1, methods::last_index_of::<S>),
+        built("map", 1, methods::map::<S>),
+        built("reverse", 0, methods::reverse::<S>),
+        built("reduce", 1, methods::reduce::<S>),
+        built("reduceRight", 1, methods::reduce_right::<S>),
+        built("set", 1, methods::set::<S>),
+        built("slice", 2, methods::slice::<S>),
+        built("some", 1, methods::some::<S>),
+        built("sort", 1, sorting::sort::<S>),
+        built("subarray", 2, methods::subarray::<S>),
+        built("toReversed", 0, methods::to_reversed::<S>),
+        built("toSorted", 1, sorting::to_sorted::<S>),
+        built("with", 2, methods::with::<S>),
+        built("toLocaleString", 0, methods::to_locale_string::<S>),
+    ];
     members(&cx, proto, &on_prototype)?;
-    for name in [
-        "copyWithin",
-        "every",
-        "fill",
-        "filter",
-        "find",
-        "findIndex",
-        "findLast",
-        "findLastIndex",
-        "forEach",
-        "includes",
-        "indexOf",
-        "join",
-        "lastIndexOf",
-        "map",
-        "reverse",
-        "reduce",
-        "reduceRight",
-        "set",
-        "slice",
-        "some",
-        "sort",
-        "subarray",
-        "toReversed",
-        "toSorted",
-        "with",
-        "toLocaleString",
-    ] {
-        members(&cx, proto, &[lacking(name)])?;
-    }
     // One function, `Array.prototype`'s.
     let to_string = cx.get_named(cx.at(intrinsic::ARRAY_PROTO), "toString")?;
     cx.define(proto, cx.key("toString")?, to_string, Attrs::HIDDEN)?;
@@ -113,8 +118,14 @@ fn kind<const KIND: usize, S: Store>(outer: &Scope<'_, S>, typed: Local, typed_p
         cx.define(object, size, cx.int(size_of(class) as i32), Attrs::NONE)?;
     }
     if class == Class::Uint8Array {
-        members(&cx, made, &[lacking("fromBase64"), lacking("fromHex")])?;
-        members(&cx, proto, &[lacking("toBase64"), lacking("setFromBase64"), lacking("toHex"), lacking("setFromHex")])?;
+        members(&cx, made, &[built("fromBase64", 1, text::from_base64::<S>), built("fromHex", 1, text::from_hex::<S>)])?;
+        let on_prototype = [
+            built("toBase64", 0, text::to_base64::<S>),
+            built("setFromBase64", 1, text::set_from_base64::<S>),
+            built("toHex", 0, text::to_hex::<S>),
+            built("setFromHex", 1, text::set_from_hex::<S>),
+        ];
+        members(&cx, proto, &on_prototype)?;
     }
     Ok(())
 }
@@ -163,7 +174,7 @@ fn construct<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
     }
     if cx.class(first) == Class::ArrayBuffer {
         let array = create()?;
-        on_buffer(cx, array, name, &args)?;
+        on_buffer(cx, array, name, first, args.get(1), args.get(2))?;
         return Ok(array);
     }
     if cx.class(first).element_size().is_some() {
@@ -281,11 +292,10 @@ fn place<S: Store>(cx: &Scope<'_, S>, array: Local, bytes: Local, buffer: Local,
     cx.set_slot(array, LENGTH, length);
 }
 
-/// `InitializeTypedArrayFromArrayBuffer`, on the first three arguments.
-fn on_buffer<S: Store>(cx: &Scope<'_, S>, array: Local, name: &str, args: &Args) -> Result<(), Halt> {
-    let (buffer, length) = (args.get(0), args.get(2));
+/// `InitializeTypedArrayFromArrayBuffer`. `name` is the constructor's.
+fn on_buffer<S: Store>(cx: &Scope<'_, S>, array: Local, name: &str, buffer: Local, first: Local, length: Local) -> Result<(), Halt> {
     let size = u64::from(size_of(cx.class(array)));
-    let offset = to_index(cx, args.get(1))?.ok_or_else(|| wrong_offset(cx, args.get(1)))?;
+    let offset = to_index(cx, first)?.ok_or_else(|| wrong_offset(cx, first))?;
     if offset % size != 0 {
         return Err(cx.range_error(&format!("start offset of {name} should be a multiple of {size}")));
     }
@@ -302,7 +312,7 @@ fn on_buffer<S: Store>(cx: &Scope<'_, S>, array: Local, name: &str, args: &Args)
         None if info.maximum.is_none() && info.length % size != 0 => {
             return Err(cx.range_error(&format!("byte length of {name} should be a multiple of {size}")));
         }
-        None if offset > info.length => return Err(wrong_offset(cx, args.get(1))),
+        None if offset > info.length => return Err(wrong_offset(cx, first)),
         None if info.maximum.is_some() => cx.undefined(),
         None => cx.number(((info.length - offset) / size) as f64),
     };
@@ -337,14 +347,35 @@ fn copy_of<S: Store>(cx: &Scope<'_, S>, array: Local, source: Local, length: u64
     Ok(())
 }
 
-/// `TypedArrayCreateFromCtor` with a length. `method` is the name an error gives the method.
-fn create_with<'s, S: Store>(cx: &'s Scope<'_, S>, constructor: Local, length: u64, method: &str) -> Out<'s> {
-    let new = cx.construct(constructor, &[cx.number(length as f64)])?;
+/// The prototype the realm made for the typed arrays of `class`.
+fn proto_of<'s, S: Store>(cx: &'s Scope<'_, S>, class: Class) -> Local<'s> {
+    cx.at(kept::TYPED + KINDS.iter().position(|(_, of)| *of == class).unwrap_or(0))
+}
+
+fn name_of(class: Class) -> &'static str {
+    KINDS.iter().find(|(_, of)| *of == class).map_or("", |(name, _)| name)
+}
+
+/// A new typed array of `class` with so many zeros. The same as calling the realm's own constructor with the length, which
+/// runs nothing of the program.
+fn make<'s, S: Store>(cx: &'s Scope<'_, S>, class: Class, length: u64) -> Out<'s> {
+    let array = cx.object_with(proto_of(cx, class), class, 4)?;
+    allocate(cx, array, length, cx.number(length as f64))?;
+    Ok(array)
+}
+
+/// `ValidateTypedArray` for what a constructor made.
+fn checked<S: Store>(cx: &Scope<'_, S>, new: Local, method: &str) -> Result<View, Halt> {
     if !cx.is_object(new) || cx.class(new).element_size().is_none() {
         return Err(wrong_receiver(cx, new, method));
     }
-    let Some(view) = cx.view(new) else { return Err(detached_error(cx, method)) };
-    if view.length < length {
+    cx.view(new).ok_or_else(|| detached_error(cx, method))
+}
+
+/// `TypedArrayCreateFromCtor` with a length. `method` is the name an error gives the method.
+fn create_with<'s, S: Store>(cx: &'s Scope<'_, S>, constructor: Local, length: u64, method: &str) -> Out<'s> {
+    let new = cx.construct(constructor, &[cx.number(length as f64)])?;
+    if checked(cx, new, method)?.length < length {
         return Err(cx.type_error("Derived TypedArray constructor created an array which was too small"));
     }
     Ok(new)
@@ -415,7 +446,10 @@ fn this_array<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>, method: &str) ->
 }
 
 fn buffer<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let this = this_array(cx, &args, "get %TypedArray%.prototype.buffer")?;
+    buffer_of(cx, this_array(cx, &args, "get %TypedArray%.prototype.buffer")?)
+}
+
+fn buffer_of<'s, S: Store>(cx: &'s Scope<'_, S>, this: Local) -> Out<'s> {
     let buffer = cx.slot(this, BUFFER)?;
     if !cx.is_undefined(buffer) {
         return Ok(buffer);
