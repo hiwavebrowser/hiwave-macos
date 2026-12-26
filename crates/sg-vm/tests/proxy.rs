@@ -85,12 +85,12 @@ fn install_harness<S: Store>(vm: &Vm<S>) {
 fn run(source: &str) -> Vec<String> {
     let source = source.to_owned();
     std::thread::Builder::new()
-        .stack_size(8 << 20)
+        .stack_size(32 << 20)
         .spawn(move || {
             for stress in [0, 1] {
                 let vm = Vm::new(Model::new(1 << 20, stress)).unwrap();
                 install_harness(&vm);
-                let f = compile(&source, 1 << 20).expect("compile");
+                let f = compile(&source, 16 << 20).expect("compile");
                 let id = vm.load(&f).expect("load");
                 vm.run(id).unwrap_or_else(|e| panic!("stress {stress} failed: {e:?} (output: {:?})", vm.output()));
                 if stress == 1 {
