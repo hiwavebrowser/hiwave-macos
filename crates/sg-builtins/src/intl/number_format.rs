@@ -1,8 +1,9 @@
 //! `Intl.NumberFormat` in English, and what `toLocaleString` of numbers does with it.
 //!
-//! Built: the styles `decimal` and `percent`, the notations `standard` and `compact`, digits, grouping and signs. Other
-//! styles, notations and ways of rounding stop the program, once their options were read.
+//! Built: every style and notation, digits, grouping and signs. The names of currencies, a unit per another and other
+//! ways of rounding stop the program, once their options were read.
 use super::decimal::{exponent, Decimal};
+use super::style::{digits_of, symbol, unit_name, unit_text, Style, CURRENCY_DISPLAYS, CURRENCY_SIGNS, UNIT_DISPLAYS};
 use super::{invalid, locale, supported_locales_of, within, Options, ENGLISH};
 use crate::iterator::wrong_receiver;
 use crate::string::text::{length, work};
@@ -12,10 +13,12 @@ use sg_vm::{
 };
 
 const PROTO: usize = kept::NUMBER;
-/// The slots of an object of the class: its [`Settings`], and the function `format` gave, once it did.
+/// The slots of an object of the class: its [`Settings`] with the [`Style`] by itself, and the function `format` gave,
+/// once it did.
 const SETTINGS: u8 = 0;
-const BOUND: u8 = 1;
-const SLOTS: u8 = 2;
+const STYLE: u8 = 1;
+const BOUND: u8 = 2;
+const SLOTS: u8 = 3;
 
 pub(super) fn install<S: Store>(cx: &Scope<'_, S>, intl: Local) -> Result<(), Halt> {
     let cx = cx.child();
@@ -57,7 +60,7 @@ pub(super) enum Digits {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Settings {
     pub(super) locale: usize,
-    percent: bool,
+    style: Style,
     pub(super) notation: usize,
     grouping: usize,
     sign: usize,
@@ -68,8 +71,10 @@ pub(super) struct Settings {
 
 pub(super) const NOTATIONS: [&str; 4] = ["standard", "compact", "scientific", "engineering"];
 pub(super) const COMPACT: usize = 1;
+const SCIENTIFIC: usize = 2;
+const ENGINEERING: usize = 3;
 /// The compact notation in words.
-pub(super) const COMPACT_LONG: usize = 2;
+pub(super) const COMPACT_LONG: usize = 4;
 const GROUPINGS: [&str; 3] = ["auto", "always", "min2"];
 const ALWAYS_GROUPED: usize = 1;
 const TWO_BEFORE_A_GROUP: usize = 2;
@@ -80,13 +85,13 @@ const ROUNDINGS: [&str; 9] =
 const INCREMENTS: [u32; 15] = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
 
 /// The bits [`Settings::packed`] gives each of its numbers.
-const WIDTHS: [u32; 9] = [1, 1, 2, 2, 3, 5, 2, 7, 7];
+const WIDTHS: [u32; 8] = [1, 3, 2, 3, 5, 2, 7, 7];
 
 impl Settings {
     pub(super) const fn plain(locale: usize) -> Settings {
         Settings {
             locale,
-            percent: false,
+            style: Style::Decimal,
             notation: 0,
             grouping: 0,
             sign: 0,
@@ -99,39 +104,20 @@ impl Settings {
     fn read<S: Store>(cx: &Scope<'_, S>, locale: usize, options: &Options<'_, '_, S>) -> Result<Settings, Halt> {
         options.one_of("localeMatcher", &["best fit", "lookup"])?;
         numbering_system(cx, options.get("numberingSystem")?)?;
-        let style = options.one_of("style", &["decimal", "percent", "currency", "unit"])?;
-        let currency = options.get("currency")?;
-        if !cx.is_undefined(currency) {
-            currency_code(cx, currency)?;
-        } else if style == 2 {
-            return Err(cx.type_error("Currency code is required with currency style."));
-        }
-        options.one_of("currencyDisplay", &["symbol", "code", "narrowSymbol", "name"])?;
-        options.one_of("currencySign", &["standard", "accounting"])?;
-        if !cx.is_undefined(options.get("unit")?) {
-            return Err(Halt::Unsupported("a number with a unit"));
-        }
-        options.one_of("unitDisplay", &["short", "narrow", "long"])?;
-        if style > 1 {
-            return Err(Halt::Unsupported("a number with a currency or a unit"));
-        }
-        let percent = style == 1;
+        let style = Style::read(cx, options)?;
         let mut notation = options.one_of("notation", &NOTATIONS)?;
-        if notation > COMPACT {
-            return Err(Halt::Unsupported("a number in scientific notation"));
-        }
         let whole = options.number("minimumIntegerDigits", 1, 21)?.unwrap_or(1);
-        let digits = read_digits(cx, options, percent, notation == COMPACT)?;
+        let digits = read_digits(cx, options, style, notation)?;
         let long = options.one_of("compactDisplay", &["short", "long"])? == 1;
         let grouping = grouping(cx, options)?.unwrap_or(if notation == COMPACT { TWO_BEFORE_A_GROUP } else { 0 });
         let sign = options.one_of("signDisplay", &SIGNS)?;
         if notation == COMPACT && long {
             notation = COMPACT_LONG;
         }
-        Ok(Settings { locale, percent, notation, grouping, sign, whole, digits })
+        Ok(Settings { locale, style, notation, grouping, sign, whole, digits })
     }
 
-    /// All of it in one number that is not negative.
+    /// All of it but the style in one number that is not negative.
     pub(super) fn packed(&self) -> i32 {
         let (kind, least, most) = match self.digits {
             Digits::Fraction { least, most } => (0, least, most),
@@ -140,7 +126,6 @@ impl Settings {
         };
         let parts = [
             self.locale as u32,
-            u32::from(self.percent),
             self.notation as u32,
             self.grouping as u32,
             self.sign as u32,
@@ -159,7 +144,7 @@ impl Settings {
             *part = rest & ((1 << width) - 1);
             rest >>= width;
         }
-        let [locale, percent, notation, grouping, sign, whole, kind, least, most] = parts;
+        let [locale, notation, grouping, sign, whole, kind, least, most] = parts;
         let digits = match kind {
             0 => Digits::Fraction { least, most },
             1 => Digits::Significant { least, most },
@@ -167,7 +152,7 @@ impl Settings {
         };
         Settings {
             locale: locale as usize,
-            percent: percent == 1,
+            style: Style::Decimal,
             notation: notation as usize,
             grouping: grouping as usize,
             sign: sign as usize,
@@ -197,22 +182,12 @@ fn numbering_system<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<(), Hal
     }
 }
 
-/// Checked whatever the style is.
-fn currency_code<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<(), Halt> {
-    let units = cx.to_units(value)?;
-    if units.len() == 3 && units.iter().all(|unit| u8::try_from(*unit).is_ok_and(|c| c.is_ascii_alphabetic())) {
-        Ok(())
-    } else {
-        Err(invalid(cx, "Invalid currency code : ", &units))
-    }
-}
-
 /// `SetNumberFormatDigitOptions`. The numbers of digits are read before the ways of rounding and converted after them.
 pub(super) fn read_digits<S: Store>(
     cx: &Scope<'_, S>,
     options: &Options<'_, '_, S>,
-    percent: bool,
-    compact: bool,
+    style: Style,
+    notation: usize,
 ) -> Result<Digits, Halt> {
     const FRACTION: [&str; 2] = ["minimumFractionDigits", "maximumFractionDigits"];
     const SIGNIFICANT: [&str; 2] = ["minimumSignificantDigits", "maximumSignificantDigits"];
@@ -234,10 +209,14 @@ pub(super) fn read_digits<S: Store>(
         let most = within(cx, SIGNIFICANT[1], significant[1], least, 21)?.unwrap_or(21);
         return Ok(Digits::Significant { least, most });
     }
-    if compact && !given(fraction) {
+    if notation == COMPACT && !given(fraction) {
         return Ok(Digits::Short);
     }
-    let usual = if percent { 0 } else { 3 };
+    let (usual_least, usual) = match style {
+        Style::Percent => (0, 0),
+        Style::Currency { code, .. } if notation == 0 => (digits_of(&code), digits_of(&code)),
+        _ => (0, 3),
+    };
     let least = within(cx, FRACTION[0], fraction[0], 0, 100)?;
     let most = within(cx, FRACTION[1], fraction[1], 0, 100)?;
     match (least, most) {
@@ -245,7 +224,10 @@ pub(super) fn read_digits<S: Store>(
             Err(cx.range_error("maximumFractionDigits value is out of range."))
         }
         (Some(least), most) => Ok(Digits::Fraction { least, most: most.unwrap_or(usual.max(least)) }),
-        (None, most) => Ok(Digits::Fraction { least: 0, most: most.unwrap_or(usual) }),
+        (None, most) => {
+            let most = most.unwrap_or(usual);
+            Ok(Digits::Fraction { least: usual_least.min(most), most })
+        }
     }
 }
 

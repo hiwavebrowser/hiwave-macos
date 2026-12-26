@@ -8,6 +8,7 @@ mod decimal;
 mod locale;
 pub(crate) mod number_format;
 mod plural_rules;
+mod style;
 
 use crate::message::{tell, Part};
 use crate::string::text::{length, work};

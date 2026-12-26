@@ -19,6 +19,21 @@ const NUMBER_FORMAT: &[&str] = &[
     "[{}, {notation: 'compact'}, {notation: 'compact', compactDisplay: 'long'}, {style: 'percent', notation: 'compact'}, {style: 'percent', notation: 'compact', compactDisplay: 'long'}, {style: 'percent', signDisplay: 'always', minimumFractionDigits: 1}, {minimumIntegerDigits: 5}, {signDisplay: 'exceptZero', maximumFractionDigits: 0}].forEach((o) => { var n = new Intl.NumberFormat('en', o); [-1234567.891, 0.5, -0.4, NaN, -Infinity, 12345n, '1e3'].forEach((x) => print(q(n.formatToParts(x)))); });",
 ];
 
+/// Numbers of a currency or a unit, and in scientific notation.
+const NUMBER_FORMAT_STYLES: &[&str] = &[
+    "['USD', 'CHF', 'jpy', 'KWD', 'xof', 'CLF', 'xxx', 'QQQ'].forEach((c) => ['symbol', 'code', 'narrowSymbol'].forEach((d) => s({style: 'currency', currency: c, currencyDisplay: d})));",
+    "var u = (o) => s(Object.assign({style: 'currency', currency: 'USD'}, o)); u({currencySign: 'accounting'}); u({currencySign: 'accounting', currency: 'CHF'}); ['always', 'exceptZero', 'never', 'negative'].forEach((d) => { u({signDisplay: d}); u({signDisplay: d, currencySign: 'accounting'}); }); u({maximumFractionDigits: 0}); u({minimumFractionDigits: 0}); u({minimumFractionDigits: 3}); u({maximumFractionDigits: 1}); u({minimumFractionDigits: 1, currency: 'JPY'}); u({maximumSignificantDigits: 3}); u({minimumIntegerDigits: 5}); u({useGrouping: false}); u({currencyDisplay: 'symbol', unitDisplay: 'long'});",
+    "var u = (o) => s(Object.assign({style: 'currency', currency: 'USD', notation: 'compact'}, o)); u({}); u({currency: 'CHF'}); u({currency: 'JPY'}); u({compactDisplay: 'long'}); u({compactDisplay: 'long', currency: 'EUR', currencyDisplay: 'code'}); u({currencySign: 'accounting'}); u({currencySign: 'accounting', compactDisplay: 'long', signDisplay: 'always'}); u({minimumFractionDigits: 2}); u({maximumFractionDigits: 1}); u({maximumFractionDigits: 0}); u({maximumSignificantDigits: 1});",
+    "['scientific', 'engineering'].forEach((n) => { var u = (o) => s(Object.assign({notation: n}, o)); u({}); u({maximumFractionDigits: 0}); u({maximumFractionDigits: 1}); u({minimumFractionDigits: 5}); u({maximumSignificantDigits: 1}); u({maximumSignificantDigits: 2}); u({minimumSignificantDigits: 5}); u({minimumIntegerDigits: 2}); u({minimumIntegerDigits: 3}); u({minimumIntegerDigits: 5}); u({style: 'percent'}); u({style: 'percent', maximumFractionDigits: 2}); u({style: 'currency', currency: 'USD'}); u({style: 'currency', currency: 'CHF', currencySign: 'accounting'}); u({signDisplay: 'always'}); u({signDisplay: 'exceptZero'}); u({useGrouping: true}); u({useGrouping: false}); u({compactDisplay: 'long'}); u({style: 'unit', unit: 'bit'}); u({style: 'unit', unit: 'day', unitDisplay: 'long'}); });",
+    "['short', 'narrow', 'long'].forEach((d) => { var u = (o) => s(Object.assign({style: 'unit', unitDisplay: d}, o)); ['day', 'celsius', 'percent', 'mile-scandinavian'].forEach((x) => u({unit: x})); u({unit: 'week', notation: 'compact'}); u({unit: 'week', notation: 'compact', compactDisplay: 'long'}); u({unit: 'month', maximumFractionDigits: 0, signDisplay: 'always'}); u({unit: 'year', minimumFractionDigits: 1}); u({unit: 'foot', maximumSignificantDigits: 1, currency: 'USD'}); });",
+    "var F = (o) => [1, 2].map((x) => new Intl.NumberFormat('en', o).format(x)).join(); ['acre', 'bit', 'byte', 'celsius', 'centimeter', 'day', 'degree', 'fahrenheit', 'fluid-ounce', 'foot', 'gallon', 'gigabit', 'gigabyte', 'gram', 'hectare', 'hour', 'inch', 'kilobit', 'kilobyte', 'kilogram', 'kilometer', 'liter', 'megabit', 'megabyte', 'meter', 'microsecond', 'mile', 'mile-scandinavian', 'milliliter', 'millimeter', 'millisecond', 'minute', 'month', 'nanosecond', 'ounce', 'percent', 'petabyte', 'pound', 'second', 'stone', 'terabit', 'terabyte', 'week', 'yard', 'year'].forEach((u) => print(u, ['short', 'narrow', 'long'].map((d) => F({style: 'unit', unit: u, unitDisplay: d})).join('; ')));",
+    "[{style: 'currency', currency: 'USD'}, {style: 'currency', currency: 'CHF', currencySign: 'accounting'}, {style: 'currency', currency: 'USD', currencySign: 'accounting', signDisplay: 'always', notation: 'compact'}, {notation: 'scientific'}, {notation: 'engineering', style: 'percent'}, {notation: 'scientific', style: 'currency', currency: 'SEK'}, {notation: 'scientific', style: 'unit', unit: 'bit'}, {style: 'unit', unit: 'day', unitDisplay: 'long'}, {style: 'unit', unit: 'celsius'}, {style: 'unit', unit: 'kilobyte', notation: 'compact'}, {style: 'unit', unit: 'kilobyte', notation: 'compact', compactDisplay: 'long', unitDisplay: 'long'}, {style: 'unit', unit: 'percent', unitDisplay: 'long'}].forEach((o) => { var n = new Intl.NumberFormat('en', o); [-1234567.891, 1, -0.004, NaN, -Infinity, 12345n].forEach((x) => print(q(n.formatToParts(x)))); });",
+    "var N = (o) => { t(() => new Intl.NumberFormat('en', o).format(5)); t(() => (5).toLocaleString('en', o)); t(() => (5n).toLocaleString('en', o)); }; [{style: 'unit'}, {style: 'unit', unit: 'x'}, {unit: 'x'}, {unit: 'day'}, {unit: ''}, {unit: null}, {unit: 'BIT'}, {unit: 'bit-per'}, {unit: 'per-bit'}, {unit: 'bit-per-x'}, {unit: 'bit-per-bit'}, {unit: 'mile-scandinavian-per-hour'}, {unit: 'bit-per-bit-per-bit'}, {unit: 'bit per bit'}, {unit: '-per-'}, {style: 'unit', unit: 'dag'}, {style: 'currency', unit: 'x'}, {style: 'unit', currency: 'x'}, {style: 'unit', unitDisplay: 'x'}, {style: 'unit', unit: 'day', unitDisplay: 'x'}, {style: 'currency', currency: 'USD', currencyDisplay: 'x'}].forEach(N);",
+];
+
+/// Every code of three letters as a currency: its symbols and its digits.
+const CURRENCIES: &str = "var AZ = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'; for (var a of AZ) { var h = 2166136261, add = (s) => { for (var i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0; }; for (var b of AZ) for (var c of AZ) for (var d of ['symbol', 'narrowSymbol']) add(new Intl.NumberFormat('en', {style: 'currency', currency: a + b + c, currencyDisplay: d}).format(-1.23456) + ';'); print(a, h.toString(16)); }";
+
 /// Random numbers, written in many ways.
 const NUMBER_FORMAT_MANY: &str = "var seed = SEED; function rnd(n) { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; }
 function number() { var d = '', n = 1 + rnd(18); while (n--) d += rnd(3) ? rnd(10) : rnd(2) ? 9 : 0; if (rnd(3)) d += '.' + (rnd(2) ? '9'.repeat(rnd(5)) : '') + rnd(100000); if (!rnd(4)) d += 'e' + (rnd(50) - 25); d = (rnd(3) ? '' : '-') + d; return rnd(2) ? +d : d; }
@@ -123,6 +138,16 @@ fn many_numbers_are_written_as_in_chrome() {
         "NUMBER_FORMAT_MANY",
         (1..=4).map(|seed| NUMBER_FORMAT_MANY.replace("SEED", &seed.to_string())).collect(),
     );
+}
+
+#[test]
+fn currencies_and_units_are_written_as_in_chrome() {
+    as_chrome("NUMBER_FORMAT_STYLES", formats(NUMBER_FORMAT_STYLES));
+}
+
+#[test]
+fn every_currency_has_chromes_symbols() {
+    as_chrome_unmoved("CURRENCIES", vec![CURRENCIES.to_owned()]);
 }
 
 #[test]
