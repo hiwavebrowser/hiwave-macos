@@ -371,24 +371,21 @@ pub(crate) struct PaintKey {
 }
 
 impl PaintKey {
-    fn clone_but_state(&self) -> PaintKey {
-        PaintKey {
-            gen: self.gen,
-            external: self.external.clone(),
-            viewport: self.viewport,
-            javascript_enabled: self.javascript_enabled,
-            state: None,
-        }
+    fn same(&self, other: &PaintKey) -> bool {
+        self.same_but_state(other) && self.state == other.state
     }
 
-    fn same(&self, other: &PaintKey) -> bool {
+    fn same_but_state(&self, other: &PaintKey) -> bool {
         self.gen == other.gen
             && std::ptr::eq(self.external.as_ptr(), other.external.as_ptr())
             && self.viewport == other.viewport
             && self.javascript_enabled == other.javascript_enabled
-            && self.state == other.state
     }
 }
+
+/// SVG-PAINT-TWO-STATES: how many paint maps a document keeps. A pointer restyle reads the state
+/// it goes to, the one it comes from and the one it goes to again (`repaint_restyled`).
+const PAINT_KEPT: usize = 2;
 
 #[derive(Default)]
 pub(crate) struct SvgPrepass {
@@ -398,8 +395,9 @@ pub(crate) struct SvgPrepass {
     indexes: HashMap<usize, (Weak<Node>, HashMap<String, Weak<Node>>)>,
     /// Per inline `<svg>` element (by pointer).
     entries: HashMap<usize, (Weak<Node>, Entry)>,
-    /// Per document root (by pointer): the paint map and what it was for.
-    paint: HashMap<usize, (Weak<Node>, PaintKey, Rc<PaintMap>)>,
+    /// Per document root (by pointer): its last paint maps, `PAINT_KEPT` at most and the last used
+    /// at the end, each with what it was for.
+    paint: HashMap<usize, (Weak<Node>, Vec<(PaintKey, Rc<PaintMap>)>)>,
     /// The last whole pre-pass: document root, generation, paint map.
     last_pass: Option<(Weak<Node>, u64, Weak<PaintMap>)>,
     /// Keys whose markup failed to parse: not parsed again.
@@ -534,27 +532,39 @@ impl SvgPrepass {
     /// The paint map kept for `document_root` under `key`, if any.
     pub(crate) fn paint_for(&mut self, document_root: &Rc<Node>, key: &PaintKey) -> Option<Rc<PaintMap>> {
         self.at_generation(key.gen);
-        let (_, kept, map) = self.paint.get(&(Rc::as_ptr(document_root) as usize))?;
-        kept.same(key).then(|| map.clone())
+        let (_, kept) = self.paint.get_mut(&(Rc::as_ptr(document_root) as usize))?;
+        let at = kept.iter().position(|(was, _)| was.same(key))?;
+        let used = kept.remove(at);
+        let map = used.1.clone();
+        kept.push(used);
+        Some(map)
     }
 
-    /// HOVER-FULL-REBUILD: the map kept for `document_root` under a key
-    /// that is `key` but for the element state, with that state.
+    /// HOVER-FULL-REBUILD: the map last used for `document_root` under a
+    /// key that is `key` but for the element state, with that state.
     pub(crate) fn paint_under_other_state(
         &self,
         document_root: &Rc<Node>,
         key: &PaintKey,
     ) -> Option<(crate::SvgElementState, Rc<PaintMap>)> {
-        let (root, kept, map) = self.paint.get(&(Rc::as_ptr(document_root) as usize))?;
-        let same_but_state = std::ptr::eq(root.as_ptr(), Rc::as_ptr(document_root))
-            && key.state.is_some()
-            && PaintKey { state: key.state.clone(), ..kept.clone_but_state() }.same(key);
-        Some((kept.state.clone()?, map.clone())).filter(|_| same_but_state)
+        key.state.as_ref()?;
+        let (_, kept) = self.paint.get(&(Rc::as_ptr(document_root) as usize))?;
+        let (was, map) = kept.iter().rev().find(|(was, _)| was.same_but_state(key))?;
+        Some((was.state.clone()?, map.clone()))
     }
 
+    /// Keep `map` under `key`. Maps of another DOM generation, sheets or
+    /// viewport go: no key can ask for them again, or only a resize back.
     pub(crate) fn keep_paint(&mut self, document_root: &Rc<Node>, key: PaintKey, map: Rc<PaintMap>) {
-        self.paint
-            .insert(Rc::as_ptr(document_root) as usize, (Rc::downgrade(document_root), key, map));
+        let (_, kept) = self
+            .paint
+            .entry(Rc::as_ptr(document_root) as usize)
+            .or_insert_with(|| (Rc::downgrade(document_root), Vec::with_capacity(PAINT_KEPT)));
+        kept.retain(|(was, _)| was.same_but_state(&key) && !was.same(&key));
+        if kept.len() >= PAINT_KEPT {
+            kept.remove(0);
+        }
+        kept.push((key, map));
     }
 
     /// Whether the whole pre-pass already ran for this document, DOM
