@@ -15,6 +15,7 @@ mod builtins;
 mod classes;
 mod date;
 mod destructuring;
+mod early;
 mod errors;
 mod escapes;
 mod for_in;
