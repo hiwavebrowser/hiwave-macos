@@ -574,10 +574,10 @@ impl Store for HeapStore {
         Ok(scope.get(function))
     }
 
-    fn new_native(&self, native: u32, proto: &Cell<Value>, slots: u8) -> Result<Value, OutOfMemory> {
+    fn new_native_as(&self, native: u32, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
         let scope = self.heap.scope();
         let proto = handle(&scope, proto.get());
-        let function = self.object(&scope, proto, Class::Function, slots)?;
+        let function = self.object(&scope, proto, class, slots)?;
         let shapes = self.shapes.borrow();
         object::set_extra(&scope, &shapes, function, TAG, handle(&scope, Value::int32(NATIVE)));
         object::set_extra(&scope, &shapes, function, A, handle(&scope, Value::int32(native as i32)));

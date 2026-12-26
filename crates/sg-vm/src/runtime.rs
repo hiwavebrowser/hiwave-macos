@@ -26,7 +26,7 @@ impl<V> Descriptor<'_, V> {
         self.getter.is_some() || self.setter.is_some()
     }
 
-    fn is_data(&self) -> bool {
+    pub(crate) fn is_data(&self) -> bool {
         self.value.is_some() || self.writable.is_some()
     }
 }
@@ -132,14 +132,18 @@ impl<S: Store> Vm<S> {
     /// `[[GetOwnProperty]]`. May allocate (a string wrapper's character), so the object is a register.
     pub(crate) fn own_property(&self, object: &Cell<S::V>, key: Key) -> R<Option<Own<S::V>>> {
         let o = object.get();
-        if self.store.class(o) == Class::String {
-            if let Some(unit) = self.string_unit(o, key) {
-                let value = self.store.new_string(&[unit]).map_err(OutOfMemory::halt)?;
-                return Ok(Some(Own { attrs: Attrs::ENUMERABLE, value, setter: S::V::undefined() }));
+        match self.store.class(o) {
+            Class::Proxy => return self.proxy_own_property(object, key),
+            Class::String => {
+                if let Some(unit) = self.string_unit(o, key) {
+                    let value = self.store.new_string(&[unit]).map_err(OutOfMemory::halt)?;
+                    return Ok(Some(Own { attrs: Attrs::ENUMERABLE, value, setter: S::V::undefined() }));
+                }
             }
-        }
-        if self.is_element_key(self.store.class(o), key) {
-            return Ok(self.element_at(o, key).map(|value| Own { attrs: Attrs::DATA, value, setter: S::V::undefined() }));
+            class if self.is_element_key(class, key) => {
+                return Ok(self.element_at(o, key).map(|value| Own { attrs: Attrs::DATA, value, setter: S::V::undefined() }));
+            }
+            _ => {}
         }
         Ok(self.own_stored(o, key))
     }
@@ -148,19 +152,20 @@ impl<S: Store> Vm<S> {
     pub(crate) fn own_keys(&self, object: &Cell<S::V>) -> R<Vec<Key>> {
         let o = object.get();
         let mut keys = Vec::new();
-        if self.store.class(o) == Class::String {
-            let length = self.store.with_string(self.store.slot(o, 0), <[u16]>::len);
-            keys.extend((0..length as u32).map(Key::Index));
-            let mut stored = Vec::new();
-            self.store.own_keys(o, &mut stored);
-            let indices = stored.iter().take_while(|k| matches!(k, Key::Index(_))).count();
-            keys.extend(&stored[..indices]);
-            keys.push(names::LENGTH);
-            keys.extend(&stored[indices..]);
-        } else if let Some(size) = self.store.class(o).element_size() {
-            self.typed_keys(o, size, &mut keys)?;
-        } else {
-            self.store.own_keys(o, &mut keys);
+        match self.store.class(o) {
+            Class::Proxy => return self.proxy_own_keys(object),
+            Class::String => {
+                let length = self.store.with_string(self.store.slot(o, 0), <[u16]>::len);
+                keys.extend((0..length as u32).map(Key::Index));
+                let mut stored = Vec::new();
+                self.store.own_keys(o, &mut stored);
+                let indices = stored.iter().take_while(|k| matches!(k, Key::Index(_))).count();
+                keys.extend(&stored[..indices]);
+                keys.push(names::LENGTH);
+                keys.extend(&stored[indices..]);
+            }
+            class if class.element_size().is_some() => self.typed_keys(o, class.element_size().unwrap(), &mut keys)?,
+            _ => self.store.own_keys(o, &mut keys),
         }
         Ok(keys)
     }
@@ -171,14 +176,17 @@ impl<S: Store> Vm<S> {
     pub(crate) fn get_from(&self, object: S::V, key: Key, receiver: &Cell<S::V>) -> R<S::V> {
         let mut o = object;
         loop {
-            let class = self.store.class(o);
-            if class == Class::String {
-                if let Some(unit) = self.string_unit(o, key) {
-                    return self.store.new_string(&[unit]).map_err(OutOfMemory::halt);
+            match self.store.class(o) {
+                Class::Proxy => return self.proxy_get(o, key, receiver),
+                Class::String => {
+                    if let Some(unit) = self.string_unit(o, key) {
+                        return self.store.new_string(&[unit]).map_err(OutOfMemory::halt);
+                    }
                 }
-            }
-            if self.is_element_key(class, key) {
-                return Ok(self.element_at(o, key).unwrap_or(S::V::undefined()));
+                class if self.is_element_key(class, key) => {
+                    return Ok(self.element_at(o, key).unwrap_or(S::V::undefined()));
+                }
+                _ => {}
             }
             match self.own_stored(o, key) {
                 Some(p) if !p.attrs.accessor() => return Ok(p.value),
@@ -239,86 +247,6 @@ impl<S: Store> Vm<S> {
         self.get(base, key)
     }
 
-    // ---- for-in ----
-
-    /// The state of a `for-in` loop over `value`, or `undefined` when there is nothing to go through. The keys are
-    /// listed once, before the first turn, as V8 lists them: the object's own and then each prototype's, without the
-    /// ones that are not enumerable and without a name that something nearer has, enumerable or not.
-    #[inline(never)]
-    pub(crate) fn for_in_start(&self, value: &Cell<S::V>) -> R<S::V> {
-        if value.get().is_nullish() {
-            return Ok(S::V::undefined());
-        }
-        let cx = Scope::open(self);
-        let object = self.to_object(value)?;
-        let object = cx.root(object)?;
-        let holder = cx.root(cx.peek(object))?;
-        let list = cx.array()?;
-        let met = cx.object_with(cx.null(), Class::Ordinary, 0)?;
-        let (mut n, mut first) = (0, true);
-        loop {
-            let last = !self.store.proto(cx.peek(holder)).is_object();
-            for key in self.own_keys(cx.cell(holder)?)? {
-                if matches!(key, Key::Symbol(_)) {
-                    continue;
-                }
-                let each = cx.child();
-                each.charge(1)?;
-                // One object's keys are all different, and the last object's hide nothing.
-                if !first && self.store.own(cx.peek(met), key).is_some() {
-                    continue;
-                }
-                let Some(own) = self.own_property(cx.cell(holder)?, key)? else { continue };
-                if !last {
-                    each.define(met, key, each.boolean(true), Attrs::DATA)?;
-                }
-                if own.attrs.enumerable() {
-                    each.define(list, Key::Index(n), each.key_value(key)?, Attrs::DATA)?;
-                    n += 1;
-                }
-            }
-            if last {
-                break;
-            }
-            let each = cx.child();
-            let proto = each.root(self.store.proto(cx.peek(holder)))?;
-            cx.assign(holder, proto);
-            first = false;
-        }
-        // Slot 0 is the object, 1 the list of keys, and 2 how many of the list are done.
-        let state = cx.object_with(cx.null(), Class::Ordinary, 3)?;
-        self.store.set_slot(cx.peek(state), 0, cx.peek(object));
-        self.store.set_slot(cx.peek(state), 1, cx.peek(list));
-        self.store.set_slot(cx.peek(state), 2, S::V::int32(0));
-        Ok(cx.peek(state))
-    }
-
-    /// The next key of a `for-in` loop, or `None` at the end. A listed key is given when its turn comes if the
-    /// object still has a property of that name, its own or inherited, enumerable or not; a name that appeared
-    /// after the loop began is not given. The language leaves this open, and this is what V8 does.
-    #[inline(never)]
-    pub(crate) fn for_in_next(&self, state: &Cell<S::V>) -> R<Option<S::V>> {
-        if !state.get().is_object() {
-            return Ok(None);
-        }
-        loop {
-            let list = self.store.slot(state.get(), 1);
-            let done = self.store.slot(state.get(), 2).as_int32().unwrap_or(0) as u32;
-            if done >= self.store.length(list) {
-                return Ok(None);
-            }
-            self.store.set_slot(state.get(), 2, S::V::int32(done as i32 + 1));
-            let cx = Scope::open(self);
-            cx.charge(1)?;
-            let Some(name) = self.store.own(list, Key::Index(done)).map(|p| p.value) else { continue };
-            let name = cx.root(name)?;
-            let key = cx.to_key(name)?;
-            if self.has(self.store.slot(state.get(), 0), key)? {
-                return Ok(Some(cx.peek(name)));
-            }
-        }
-    }
-
     // ---- has ----
 
     /// `[[HasProperty]]`.
@@ -326,10 +254,13 @@ impl<S: Store> Vm<S> {
     pub(crate) fn has(&self, object: S::V, key: Key) -> R<bool> {
         let mut o = object;
         loop {
-            if self.is_element_key(self.store.class(o), key) {
-                return Ok(self.element_at(o, key).is_some());
+            match self.store.class(o) {
+                Class::Proxy => return self.proxy_has(o, key),
+                class if self.is_element_key(class, key) => return Ok(self.element_at(o, key).is_some()),
+                Class::String if self.string_unit(o, key).is_some() => return Ok(true),
+                _ => {}
             }
-            if self.is_string_index(o, key) || self.own_stored(o, key).is_some() {
+            if self.own_stored(o, key).is_some() {
                 return Ok(true);
             }
             o = self.store.proto(o);
@@ -352,14 +283,20 @@ impl<S: Store> Vm<S> {
         let mut o = object.get();
         let mut first = true;
         loop {
-            if self.is_string_index(o, key) {
-                return Ok(false);
-            }
-            if self.is_element_key(self.store.class(o), key) {
-                if self.set_element_on_way(o, receiver, key, value)? {
-                    return Ok(true);
+            match self.store.class(o) {
+                Class::Proxy => {
+                    let cx = Scope::open(self);
+                    let p = cx.root(o)?;
+                    return self.proxy_set(cx.cell(p)?, key, value, receiver);
                 }
-                break;
+                Class::String if self.string_unit(o, key).is_some() => return Ok(false),
+                class if self.is_element_key(class, key) => {
+                    if self.set_element_on_way(o, receiver, key, value)? {
+                        return Ok(true);
+                    }
+                    break;
+                }
+                _ => {}
             }
             match self.own_stored(o, key) {
                 Some(p) if p.attrs.accessor() => {
@@ -385,6 +322,14 @@ impl<S: Store> Vm<S> {
         let r = receiver.get();
         if !r.is_object() {
             return Ok(false);
+        }
+        if self.store.class(r) == Class::Proxy {
+            let desc = match self.own_property(receiver, key)? {
+                Some(p) if p.attrs.accessor() || !p.attrs.writable() => return Ok(false),
+                Some(_) => Descriptor { value: Some(value), getter: None, setter: None, writable: None, enumerable: None, configurable: None },
+                None => Descriptor { value: Some(value), getter: None, setter: None, writable: Some(true), enumerable: Some(true), configurable: Some(true) },
+            };
+            return self.define_own(receiver, key, &desc);
         }
         if self.is_string_index(r, key) || self.is_element_key(self.store.class(r), key) {
             return self.create_data(receiver, key, value);
@@ -412,6 +357,10 @@ impl<S: Store> Vm<S> {
     /// `CreateDataProperty`: a new own property as an assignment makes it.
     pub(crate) fn create_data(&self, object: &Cell<S::V>, key: Key, value: &Cell<S::V>) -> R<bool> {
         let o = object.get();
+        if self.store.class(o) == Class::Proxy {
+            let desc = Descriptor { value: Some(value), getter: None, setter: None, writable: Some(true), enumerable: Some(true), configurable: Some(true) };
+            return self.define_own(object, key, &desc);
+        }
         if self.is_string_index(o, key) {
             return Ok(false);
         }
@@ -512,6 +461,9 @@ impl<S: Store> Vm<S> {
     /// `[[Delete]]`.
     pub(crate) fn delete(&self, object: &Cell<S::V>, key: Key) -> R<bool> {
         let o = object.get();
+        if self.store.class(o) == Class::Proxy {
+            return self.proxy_delete(object, key);
+        }
         if self.is_string_index(o, key) {
             return Ok(false);
         }
@@ -710,6 +662,9 @@ impl<S: Store> Vm<S> {
     /// `[[DefineOwnProperty]]`, with what an arguments object adds: a value given to an element that is a parameter
     /// is the parameter's too, and an accessor or a read-only element is a parameter no longer.
     pub(crate) fn define_own(&self, object: &Cell<S::V>, key: Key, desc: &Descriptor<'_, S::V>) -> R<bool> {
+        if self.store.class(object.get()) == Class::Proxy {
+            return self.proxy_define_own(object, key, desc);
+        }
         if self.shared(object.get(), key).is_none() {
             return self.define_ordinary(object, key, desc);
         }
@@ -776,28 +731,8 @@ impl<S: Store> Vm<S> {
             return Ok(true);
         };
         let was = current.attrs;
-        if !was.configurable() {
-            if desc.configurable == Some(true) || desc.enumerable.is_some_and(|e| e != was.enumerable()) {
-                return Ok(false);
-            }
-            if desc.is_accessor() != was.accessor() && (desc.is_accessor() || desc.is_data()) {
-                return Ok(false);
-            }
-            if was.accessor() {
-                let differs = |given: Option<&Cell<S::V>>, has: S::V| given.is_some_and(|g| g.get().bits() != has.bits());
-                if differs(desc.getter, current.value) || differs(desc.setter, current.setter) {
-                    return Ok(false);
-                }
-            } else if !was.writable() {
-                if desc.writable == Some(true) {
-                    return Ok(false);
-                }
-                if let Some(v) = desc.value {
-                    if !self.same_value(v.get(), current.value)? {
-                        return Ok(false);
-                    }
-                }
-            }
+        if !self.is_compatible_descriptor(true, Some(current), desc)? {
+            return Ok(false);
         }
         let mut attrs = was;
         for (on, bit) in [(desc.enumerable, Attrs::ENUMERABLE), (desc.configurable, Attrs::CONFIGURABLE)] {
@@ -1174,16 +1109,22 @@ impl<S: Store> Vm<S> {
         if !value.get().is_object() {
             return Ok(false);
         }
-        let proto = self.get(constructor, names::PROTOTYPE)?;
-        if !proto.is_object() {
+        let cx = Scope::open(self);
+        let proto = cx.root(self.get(constructor, names::PROTOTYPE)?)?;
+        if !cx.is_object(proto) {
             return Err(self.unworded(ErrorKind::Type, "Function has non-object prototype in instanceof check"));
         }
-        let mut o = self.store.proto(value.get());
+        let mut o = self.proto_of(value.get())?;
+        let mut steps = 0usize;
         while o.is_object() {
-            if o.bits() == proto.bits() {
+            if o.bits() == cx.peek(proto).bits() {
                 return Ok(true);
             }
-            o = self.store.proto(o);
+            steps += 1;
+            if steps > 10_000 {
+                return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
+            }
+            o = self.proto_of(o)?;
         }
         Ok(false)
     }
