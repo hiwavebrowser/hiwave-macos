@@ -6,7 +6,7 @@
 //! A call from JavaScript to JavaScript pushes a frame record and stays in the loop. Native code that calls back in
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
 use crate::convert::{string_to_number, to_int32, with_number_text};
-use crate::host::{Around, Host};
+use crate::host::{Around, Collate, Host};
 use crate::jobs::{no_resume, Promises, Resume};
 use crate::numeric::{Operands, Operator};
 pub(crate) use crate::registers::intrinsic;
@@ -280,6 +280,11 @@ impl<S: Store> Vm<S> {
     pub fn set_host(&mut self, host: Box<dyn Host>) {
         self.around.host = Some(host);
         self.zone_changed();
+    }
+
+    /// Says who knows the order of texts in a language. Without it a program that needs that stops.
+    pub fn set_collate(&self, collate: Collate) {
+        self.around.collate.set(Some(collate));
     }
 
     /// The host calls this when the system's time zone has changed.

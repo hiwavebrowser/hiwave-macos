@@ -813,6 +813,11 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.around.host.as_ref()?.locale()
     }
 
+    /// The order of two texts in `locale`, where something was given that knows it ([`crate::Vm::set_collate`]).
+    pub fn collate(&self, locale: &str, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
+        self.vm.around.collate.get()?(locale, a, b)
+    }
+
     /// Hands `read` the local time zone at `at`, a time on `side`'s clock.
     pub fn zone<T>(&self, at: i64, side: Side, read: impl FnOnce(&Zone) -> T) -> R<T> {
         self.vm.around.zone(at, side, read)
