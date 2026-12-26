@@ -48,6 +48,15 @@ fn languages_have_chromes_forms() {
 #[test]
 fn regions_have_chromes_forms() {
     let languages = ["und", "en", "sr", "zh", "ar", "hy", "uk", "es", "nl", "uz", "pa", "xx"];
+    regions(&languages, include_str!("chrome148/regions.txt"));
+}
+
+#[test]
+fn region_fallbacks_match_chrome() {
+    regions(&["und-Latn", "und-Zzzz", "xx-Zzzz", "abcde", "jaw"], include_str!("chrome148/fallback.txt"));
+}
+
+fn regions(languages: &[&str], recorded: &str) {
     let with = |language: &str, region: String| format!("{language}-{region}");
     let lines = languages.iter().flat_map(|l| {
         [
@@ -55,7 +64,7 @@ fn regions_have_chromes_forms() {
             (format!("{l} digits"), digits().map(|region| with(l, region)).collect()),
         ]
     });
-    against(include_str!("chrome148/regions.txt"), lines);
+    against(recorded, lines);
 }
 
 #[test]
