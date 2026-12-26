@@ -67,14 +67,11 @@ impl Engine {
         } else if self.presenter.is_none() {
             publish(self);
         }
-        if let Some(doc) = self.views.get_mut(&id).map(|v| &mut v.doc) {
-            if let Some(bindings) = doc.bindings.as_ref().filter(|_| !doc.script_retired) {
-                let _loan = forced_reuse::LayoutLoan::new(&mut doc.layout, &doc.lay);
-                bindings.set_scroll_state(offset, max);
-                // The page hears the scroll, and its observers report.
-                bindings.notify_scrolled();
-            }
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
+            bindings.set_scroll_state(offset, max);
         }
+        // The page hears the scroll, and its observers report.
+        self.listeners_turn(id, 0, "scroll", (), true, DomBindings::notify_scrolled);
         self.flush_script_dom_writes(id, Some(RelayoutCause::Scroll))?;
 
         Ok(true)
@@ -381,9 +378,7 @@ impl Engine {
         if let Err(e) = self.render(id) {
             debug!(?id, ?e, "Render at the new element scroll failed; the next wake draws it");
         }
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
-            bindings.notify_element_scrolled(node);
-        }
+        self.run_listeners(id, node, "scroll", (), |bindings| bindings.notify_element_scrolled(node));
         self.flush_script_dom_writes(id, Some(RelayoutCause::Scroll))?;
         Ok(())
     }
@@ -1772,6 +1767,20 @@ impl Engine {
         fallback: T,
         fire: impl FnOnce(&DomBindings) -> Result<T, rustkit_bindings::BindingError>,
     ) -> T {
+        self.listeners_turn(id, target, event_type, fallback, false, fire)
+    }
+
+    /// [`Self::run_listeners`]; `lend_layout`: a geometry read in a listener may take the published tree
+    /// (`LayoutLoan`), as in a live turn.
+    fn listeners_turn<T>(
+        &mut self,
+        id: EngineViewId,
+        target: usize,
+        event_type: &str,
+        fallback: T,
+        lend_layout: bool,
+        fire: impl FnOnce(&DomBindings) -> Result<T, rustkit_bindings::BindingError>,
+    ) -> T {
         let Some(view) = self.views.get_mut(&id) else {
             return fallback;
         };
@@ -1793,9 +1802,14 @@ impl Engine {
         }
         let source = format!("event:{event_type}");
         let _turn = rustkit_js::DiagTurn::enter("live");
+        let script = wgate::script_turn();
         let armed = arm_live_turn(&self.config, bindings);
-        let fired = fire(bindings);
+        let fired = {
+            let _loan = if lend_layout { Some(forced_reuse::LayoutLoan::new(&mut view.doc.layout, &view.doc.lay)) } else { None };
+            fire(bindings)
+        };
         let stopped = end_live_turn(&self.config, armed, bindings, &source);
+        drop(script);
         let answer = match fired {
             Ok(answer) => answer,
             Err(e) => {
