@@ -90,7 +90,6 @@ const MUST_STOP: &[&str] = &[
     "'use strict'; { function* g() { yield 1; } print(g().next().value); }",
     "var o = { *m() { yield 1; } }; print(o.m().next().value);",
     "class C { *m() { yield 1; } } print(new C().m().next().value);",
-    "async function* g() { yield 1; } print(typeof g);",
     // The words of the error name the function as the program wrote it.
     "function* g() {} try { new g(); } catch (e) { print(e.message); }",
     // A function from text.

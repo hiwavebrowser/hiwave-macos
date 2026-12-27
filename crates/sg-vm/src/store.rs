@@ -330,6 +330,8 @@ classes! {
     /// 64-bit signed/unsigned BigInt typed arrays.
     BigInt64Array,
     BigUint64Array,
+    /// What a call of an `async function*` makes: seven slots, see `async_gen.rs`.
+    AsyncGenerator,
 }
 
 impl Class {

@@ -1399,6 +1399,9 @@ impl<S: Store> Vm<S> {
         cx.define(f, names::LENGTH, cx.int(loaded.f.length.into()), Attrs::CONFIGURABLE)?;
         cx.define(f, names::NAME, cx.key_value(Key::Name(loaded.name))?, Attrs::CONFIGURABLE)?;
         if loaded.f.flags.generator {
+            if loaded.f.flags.async_fn {
+                return self.furnish_async_generator(&cx, f);
+            }
             return self.furnish_generator(&cx, f);
         }
         if loaded.f.flags.async_fn {

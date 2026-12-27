@@ -212,6 +212,7 @@ fn class_name(class: Class) -> &'static str {
         Class::BigInt64Array => "BigInt64Array",
         Class::BigUint64Array => "BigUint64Array",
         Class::ArrayIterator => "Array Iterator",
+        Class::AsyncGenerator => "AsyncGenerator",
         _ => "Object",
     }
 }

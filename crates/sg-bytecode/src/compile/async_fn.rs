@@ -87,7 +87,7 @@ impl<'a> Body<'a, '_> {
         Ok(())
     }
 
-    /// `return a;` inside an async function.
+    /// `return a;` inside an async function or async generator.
     pub(super) fn async_return(&mut self, a: Option<u8>) -> R {
         let Some(g) = self.async_ctx else { return Ok(()) };
         let v = self.temp()?;
@@ -95,8 +95,13 @@ impl<'a> Body<'a, '_> {
             Some(a) => self.asm.emit(Op::Move { d: v, a }),
             None => self.undefined(v),
         }
-        self.asm.emit(Op::AsyncSettle { d: v, g, a: v, reject: 0 });
-        self.asm.emit(Op::Return { a: v });
+        if self.flags.generator {
+            self.emit_await(v, v)?;
+            self.asm.emit(Op::Return { a: v });
+        } else {
+            self.asm.emit(Op::AsyncSettle { d: v, g, a: v, reject: 0 });
+            self.asm.emit(Op::Return { a: v });
+        }
         self.free(v);
         Ok(())
     }
@@ -107,9 +112,12 @@ impl<'a> Body<'a, '_> {
             return unsupported("direct eval");
         }
         match m.kind() {
-            MethodDefinitionKind::Ordinary | MethodDefinitionKind::Get | MethodDefinitionKind::Set | MethodDefinitionKind::Async => {}
+            MethodDefinitionKind::Ordinary
+            | MethodDefinitionKind::Get
+            | MethodDefinitionKind::Set
+            | MethodDefinitionKind::Async
+            | MethodDefinitionKind::AsyncGenerator => {}
             MethodDefinitionKind::Generator => return unsupported("generator"),
-            MethodDefinitionKind::AsyncGenerator => return unsupported("async generator"),
         }
         let (k, a) = (self.temp()?, self.temp()?);
         match m.name() {
@@ -132,7 +140,8 @@ impl<'a> Body<'a, '_> {
         let flags = Flags {
             strict: self.flags.strict || m.body().strict(),
             method: true,
-            async_fn: matches!(m.kind(), MethodDefinitionKind::Async),
+            generator: matches!(m.kind(), MethodDefinitionKind::AsyncGenerator),
+            async_fn: matches!(m.kind(), MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator),
             ..Flags::default()
         };
         self.function_in(Context::default(), literal, prefix, false, flags, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), a)?;
@@ -151,13 +160,14 @@ impl<'a> Body<'a, '_> {
     pub(super) fn block_body(&mut self, list: &StatementList, scope: Option<&Scope>) -> R {
         let mut functions = Vec::new();
         let mut async_fns = Vec::new();
+        let mut async_gens = Vec::new();
         for item in list.statements() {
             let StatementListItem::Declaration(d) = item else { continue };
             match &**d {
                 Declaration::FunctionDeclaration(f) => functions.push(f),
                 Declaration::AsyncFunctionDeclaration(a) => async_fns.push(a),
+                Declaration::AsyncGeneratorDeclaration(g) => async_gens.push(g),
                 Declaration::GeneratorDeclaration(_) => return unsupported("a generator declared in a block"),
-                Declaration::AsyncGeneratorDeclaration(_) => return unsupported("async generator"),
                 _ => {}
             }
         }
@@ -168,6 +178,7 @@ impl<'a> Body<'a, '_> {
         self.enter(&analysed, |f, s| {
             s.extend(functions.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
             s.extend(async_fns.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
+            s.extend(async_gens.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
             f.lexical_decls(list, s);
         })?;
         for d in functions {
@@ -179,6 +190,12 @@ impl<'a> Body<'a, '_> {
         for d in async_fns {
             let t = self.temp()?;
             self.async_declaration(d, t)?;
+            self.initialise(d.name().sym(), t)?;
+            self.free(t);
+        }
+        for d in async_gens {
+            let t = self.temp()?;
+            self.async_generator_declaration(d, t)?;
             self.initialise(d.name().sym(), t)?;
             self.free(t);
         }
