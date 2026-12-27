@@ -107,7 +107,7 @@ const MUST_STOP: &[&str] = &[
     "print(Intl.getCanonicalLocales('en-u-nu-latn'));",
     "print(new Intl.Locale('en-u-ca-buddhist').calendar);",
     "print(new Intl.Locale('en', {hourCycle: 'h12'}).hourCycle);",
-    "print(typeof Intl.Locale.prototype.getWeekInfo);",
+    "new Intl.Locale('en-GB').getWeekInfo?.();",
     "new Intl.PluralRules('de');",
     "new Intl.PluralRules('en', {notation: 'scientific'});",
     "print(new Intl.NumberFormat().format(5));",
@@ -239,4 +239,9 @@ fn collator_matches_chrome() {
 #[test]
 fn relative_time_matches_chrome() {
     as_chrome("RELATIVE_TIME", vec![include_str!("../chrome148/RELATIVE_TIME.js").to_owned()]);
+}
+
+#[test]
+fn locale_info_matches_chrome() {
+    as_chrome("LOCALE_INFO", vec![include_str!("../chrome148/LOCALE_INFO.js").to_owned()]);
 }

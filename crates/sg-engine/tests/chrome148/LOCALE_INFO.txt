@@ -1,0 +1,44 @@
+==== sg-case b39a2412167f5da6
+getCalendars 0 true false true true
+TypeError: Method Intl.Locale.prototype.getCalendars called on incompatible receiver #<Object>
+en ["gregory"]
+en-US ["gregory"]
+en-Latn ["gregory"]
+en-Latn-US ["gregory"]
+getCollations 0 true false true true
+TypeError: Method Intl.Locale.prototype.getCollations called on incompatible receiver #<Object>
+en ["emoji","eor"]
+en-US ["emoji","eor"]
+en-Latn ["emoji","eor"]
+en-Latn-US ["emoji","eor"]
+getHourCycles 0 true false true true
+TypeError: Method Intl.Locale.prototype.getHourCycles called on incompatible receiver #<Object>
+en ["h12"]
+en-US ["h12"]
+en-Latn ["h12"]
+en-Latn-US ["h12"]
+getNumberingSystems 0 true false true true
+TypeError: Method Intl.Locale.prototype.getNumberingSystems called on incompatible receiver #<Object>
+en ["latn"]
+en-US ["latn"]
+en-Latn ["latn"]
+en-Latn-US ["latn"]
+getTimeZones 0 true false true true
+TypeError: Method Intl.Locale.prototype.getTimeZones called on incompatible receiver #<Object>
+en undefined
+en-US ["America/Adak","America/Anchorage","America/Boise","America/Chicago","America/Denver","America/Detroit","America/Indiana/Knox","America/Indiana/Marengo","America/Indiana/Petersburg","America/Indiana/Tell_City","America/Indiana/Vevay","America/Indiana/Vincennes","America/Indiana/Winamac","America/Indianapolis","America/Juneau","America/Kentucky/Monticello","America/Los_Angeles","America/Louisville","America/Menominee","America/Metlakatla","America/New_York","America/Nome","America/North_Dakota/Beulah","America/North_Dakota/Center","America/North_Dakota/New_Salem","America/Phoenix","America/Sitka","America/Yakutat","Pacific/Honolulu"]
+en-Latn undefined
+en-Latn-US ["America/Adak","America/Anchorage","America/Boise","America/Chicago","America/Denver","America/Detroit","America/Indiana/Knox","America/Indiana/Marengo","America/Indiana/Petersburg","America/Indiana/Tell_City","America/Indiana/Vevay","America/Indiana/Vincennes","America/Indiana/Winamac","America/Indianapolis","America/Juneau","America/Kentucky/Monticello","America/Los_Angeles","America/Louisville","America/Menominee","America/Metlakatla","America/New_York","America/Nome","America/North_Dakota/Beulah","America/North_Dakota/Center","America/North_Dakota/New_Salem","America/Phoenix","America/Sitka","America/Yakutat","Pacific/Honolulu"]
+getTextInfo 0 true false true true
+TypeError: Method Intl.Locale.prototype.getTextInfo called on incompatible receiver #<Object>
+en {"direction":"ltr"}
+en-US {"direction":"ltr"}
+en-Latn {"direction":"ltr"}
+en-Latn-US {"direction":"ltr"}
+getWeekInfo 0 true false true true
+TypeError: Method Intl.Locale.prototype.getWeekInfo called on incompatible receiver #<Object>
+en {"firstDay":7,"weekend":[6,7]}
+en-US {"firstDay":7,"weekend":[6,7]}
+en-Latn {"firstDay":7,"weekend":[6,7]}
+en-Latn-US {"firstDay":7,"weekend":[6,7]}
+# ok
