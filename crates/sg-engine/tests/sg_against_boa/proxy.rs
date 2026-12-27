@@ -146,7 +146,6 @@ fn proxy_rule2_markers_and_global_still_stop() {
         "new Proxy(Date.prototype, {}).toLocaleString;",
         "Object.getOwnPropertyDescriptor(new Proxy(Date.prototype, {}), 'toLocaleString');",
         "new Proxy(Date.prototype, {}).toTemporalInstant;",
-        "new Proxy(DataView.prototype, {}).getBigInt64;",
         "new Proxy(console, {}).memory;",
         "new Proxy(Intl, {}).DateTimeFormat;",
     ];

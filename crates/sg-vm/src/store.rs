@@ -327,6 +327,9 @@ classes! {
     RelativeTimeFormat,
     /// One packed slot for English display name options.
     DisplayNames,
+    /// 64-bit signed/unsigned BigInt typed arrays.
+    BigInt64Array,
+    BigUint64Array,
 }
 
 impl Class {

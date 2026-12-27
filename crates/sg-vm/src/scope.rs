@@ -646,10 +646,10 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.typed_view(array, self.store().class(array).element_size()?)
     }
 
-    /// Element `i` of a typed array as a number, if there is one: nothing of the program runs.
+    /// Element `i` of a numeric typed array as a number, if there is one: nothing of the program runs.
     pub fn number_at(&self, array: Local, i: u32) -> Option<f64> {
         let array = self.peek(array);
-        let element = self.vm.load_element(array, self.store().class(array), i)?;
+        let element = self.vm.load_element(array, self.store().class(array), i).ok().flatten()?;
         element.as_int32().map(f64::from).or_else(|| element.as_f64())
     }
 
@@ -667,7 +667,7 @@ impl<'v, S: Store> Scope<'v, S> {
     /// The number that the bytes from `at` on are, as an element of a typed array of `class`; `little` says that the
     /// lowest byte is first. `None` if they are not all there.
     pub fn read_as(&self, class: Class, bytes: Local, at: u64, little: bool) -> R<Option<Local<'_>>> {
-        self.vm.read_as(class, self.peek(bytes), at, little).map(|value| self.root(value)).transpose()
+        self.vm.read_as(class, self.peek(bytes), at, little)?.map(|value| self.root(value)).transpose()
     }
 
     /// Stores `d` as [`Scope::read_as`] reads it. `false`, and nothing is stored, if not all of its bytes are there.

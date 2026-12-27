@@ -5,10 +5,10 @@
 //! So nothing here takes a length from its caller: each access asks the bytes anew, and the store checks the place once
 //! more.
 use crate::convert::{number_to_string, string_to_number, to_int32};
-use crate::interp::{primitive_number, Halt, Vm};
+use crate::interp::{primitive_number, Halt, Hint, Vm};
 use crate::runtime::Descriptor;
-use crate::scope::Scope;
-use crate::store::{Class, Key, Store, Word};
+use crate::scope::{Local, Scope};
+use crate::store::{Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
 use std::cell::Cell;
 
 /// A typed array's slots.
@@ -33,6 +33,12 @@ pub struct View {
 }
 
 impl Class {
+    /// Whether this class is a BigInt typed array (`BigInt64Array` or `BigUint64Array`).
+    #[inline]
+    pub const fn is_bigint_typed(self) -> bool {
+        matches!(self, Class::BigInt64Array | Class::BigUint64Array)
+    }
+
     /// How many bytes an element of a typed array of this class has. `None` for a class that is no typed array.
     #[inline]
     pub fn element_size(self) -> Option<u32> {
@@ -40,7 +46,7 @@ impl Class {
             Class::Uint8Array | Class::Int8Array | Class::Uint8ClampedArray => Some(1),
             Class::Uint16Array | Class::Int16Array | Class::Float16Array => Some(2),
             Class::Uint32Array | Class::Int32Array | Class::Float32Array => Some(4),
-            Class::Float64Array => Some(8),
+            Class::Float64Array | Class::BigInt64Array | Class::BigUint64Array => Some(8),
             _ => None,
         }
     }
@@ -108,11 +114,75 @@ impl<S: Store> Vm<S> {
         Some(View { offset, length: count(length) }).filter(|view| view.length <= most)
     }
 
-    /// Element `i` of a typed array of this class, if there is one.
+    /// Converts `value` via `ToBigInt`.
+    pub(crate) fn to_bigint(&self, value: &Cell<S::V>) -> Result<S::V, Halt> {
+        let p = self.to_primitive(value, Hint::Number)?;
+        match p.kind() {
+            Kind::BigInt => Ok(p),
+            Kind::Bool => self
+                .store
+                .new_bigint(false, if p.as_bool() == Some(true) { &[1] } else { &[] })
+                .map_err(OutOfMemory::halt),
+            Kind::String => match self.parse_bigint(p)? {
+                Some(bi) => self.new_bigint(Ok(bi)),
+                None => Err(self.error(ErrorKind::Syntax, "Cannot convert string to a BigInt")),
+            },
+            _ => Err(self.error(ErrorKind::Type, "Cannot convert value to a BigInt")),
+        }
+    }
+
+    /// Extracts the low 64 bits (two's complement, modulo 2^64) of a BigInt value.
     #[inline]
-    pub(crate) fn load_element(&self, array: S::V, class: Class, i: u32) -> Option<S::V> {
+    pub(crate) fn bigint_to_bits(&self, bigint: S::V) -> u64 {
+        self.store.with_bigint(bigint, |neg, limbs| {
+            let low = limbs.first().copied().unwrap_or(0);
+            if neg { low.wrapping_neg() } else { low }
+        })
+    }
+
+    /// Converts `value` via `ToBigInt` and truncates modulo 2^64 (`ToBigInt64` / `ToBigUint64`).
+    pub(crate) fn to_bigint_bits(&self, value: &Cell<S::V>) -> Result<u64, Halt> {
+        let bi = self.to_bigint(value)?;
+        Ok(self.bigint_to_bits(bi))
+    }
+
+    /// Constructs a signed (`BigInt64Array`) or unsigned (`BigUint64Array`) BigInt from 64 raw bits.
+    pub(crate) fn bits_to_bigint(&self, class: Class, bits: u64) -> Result<S::V, Halt> {
+        let (neg, mag) = match class {
+            Class::BigInt64Array => {
+                let signed = bits as i64;
+                (signed < 0, signed.unsigned_abs())
+            }
+            _ => (false, bits),
+        };
+        let limbs = if mag == 0 { &[][..] } else { &[mag][..] };
+        self.store.new_bigint(neg, limbs).map_err(OutOfMemory::halt)
+    }
+
+    /// Reads 64 raw bits for element `i` of a BigInt typed array without allocating.
+    #[inline]
+    pub(crate) fn load_bigint_bits(&self, array: S::V, class: Class, i: u32) -> Option<u64> {
         let size = class.element_size()?;
         let view = self.typed_view(array, size).filter(|view| u64::from(i) < view.length)?;
+        let bytes = self.store.slot(array, slots::BYTES);
+        Some(u64::from_le_bytes(self.read_ordered::<8>(bytes, view.offset + u64::from(i) * 8, true)?))
+    }
+
+    /// Writes 64 raw bits for element `i` of a BigInt typed array.
+    #[inline]
+    pub(crate) fn save_bigint_bits(&self, array: S::V, class: Class, i: u32, bits: u64) {
+        let Some(size) = class.element_size() else { return };
+        let Some(view) = self.typed_view(array, size).filter(|view| u64::from(i) < view.length) else { return };
+        let bytes = self.store.slot(array, slots::BYTES);
+        let done = self.write_ordered(bytes, view.offset + u64::from(i) * 8, bits.to_le_bytes(), true);
+        debug_assert!(done, "an element inside the view is inside the bytes");
+    }
+
+    /// Element `i` of a typed array of this class, if there is one.
+    #[inline]
+    pub(crate) fn load_element(&self, array: S::V, class: Class, i: u32) -> Result<Option<S::V>, Halt> {
+        let Some(size) = class.element_size() else { return Ok(None) };
+        let Some(view) = self.typed_view(array, size).filter(|view| u64::from(i) < view.length) else { return Ok(None) };
         self.read_as(class, self.store.slot(array, slots::BYTES), view.offset + u64::from(i) * u64::from(size), true)
     }
 
@@ -126,23 +196,36 @@ impl<S: Store> Vm<S> {
     }
 
     /// The bytes from `at` on as an element of a typed array of this class; `little` says that the lowest is first.
-    /// `None` if they are not all there.
+    /// `Ok(None)` if they are not all there.
     #[inline(always)]
-    pub(crate) fn read_as(&self, class: Class, bytes: S::V, at: u64, little: bool) -> Option<S::V> {
+    pub(crate) fn read_as(&self, class: Class, bytes: S::V, at: u64, little: bool) -> Result<Option<S::V>, Halt> {
+        if class.is_bigint_typed() {
+            let Some(raw) = self.read_ordered::<8>(bytes, at, little) else { return Ok(None) };
+            return self.bits_to_bigint(class, u64::from_le_bytes(raw)).map(Some);
+        }
         // Any bits can be in a buffer, and a NaN's are the program's to choose: only the one NaN becomes a value.
         let float = |d: f64| S::V::number(if d.is_nan() { f64::NAN } else { d });
-        Some(match class {
-            Class::Uint8Array | Class::Uint8ClampedArray => S::V::int32(self.store.read_bytes::<1>(bytes, at)?[0].into()),
-            Class::Int8Array => S::V::int32(i8::from_le_bytes(self.store.read_bytes(bytes, at)?).into()),
-            Class::Uint16Array => S::V::int32(u16::from_le_bytes(self.read_ordered(bytes, at, little)?).into()),
-            Class::Int16Array => S::V::int32(i16::from_le_bytes(self.read_ordered(bytes, at, little)?).into()),
-            Class::Uint32Array => S::V::number(u32::from_le_bytes(self.read_ordered(bytes, at, little)?).into()),
-            Class::Int32Array => S::V::int32(i32::from_le_bytes(self.read_ordered(bytes, at, little)?)),
-            Class::Float16Array => float(from_half(u16::from_le_bytes(self.read_ordered(bytes, at, little)?))),
-            Class::Float32Array => float(f32::from_le_bytes(self.read_ordered(bytes, at, little)?).into()),
-            Class::Float64Array => float(f64::from_le_bytes(self.read_ordered(bytes, at, little)?)),
-            _ => return None,
-        })
+        let Some(val) = (match class {
+            Class::Uint8Array | Class::Uint8ClampedArray => self.store.read_bytes::<1>(bytes, at).map(|b| S::V::int32(b[0].into())),
+            Class::Int8Array => self.store.read_bytes(bytes, at).map(|b| S::V::int32(i8::from_le_bytes(b).into())),
+            Class::Uint16Array => self.read_ordered(bytes, at, little).map(|b| S::V::int32(u16::from_le_bytes(b).into())),
+            Class::Int16Array => self.read_ordered(bytes, at, little).map(|b| S::V::int32(i16::from_le_bytes(b).into())),
+            Class::Uint32Array => self.read_ordered(bytes, at, little).map(|b| S::V::number(u32::from_le_bytes(b).into())),
+            Class::Int32Array => self.read_ordered(bytes, at, little).map(|b| S::V::int32(i32::from_le_bytes(b))),
+            Class::Float16Array => self.read_ordered(bytes, at, little).map(|b| float(from_half(u16::from_le_bytes(b)))),
+            Class::Float32Array => self.read_ordered(bytes, at, little).map(|b| float(f32::from_le_bytes(b).into())),
+            Class::Float64Array => self.read_ordered(bytes, at, little).map(|b| float(f64::from_le_bytes(b))),
+            _ => None,
+        }) else {
+            return Ok(None);
+        };
+        Ok(Some(val))
+    }
+
+    /// Stores `bits` as a 64-bit integer at `at`. `false` if not all bytes are there.
+    #[inline(always)]
+    pub(crate) fn write_bigint_as(&self, bytes: S::V, at: u64, bits: u64, little: bool) -> bool {
+        self.write_ordered(bytes, at, bits.to_le_bytes(), little)
     }
 
     /// Stores `d` as [`Vm::read_as`] reads it. `false`, and nothing is stored, if not all of its bytes are there.
@@ -192,20 +275,36 @@ impl<S: Store> Vm<S> {
             }
     }
 
+    /// Whether `key` names an in-bounds element of `array` (no allocation).
+    #[inline]
+    pub(crate) fn has_element_at(&self, array: S::V, key: Key) -> bool {
+        let Key::Index(i) = key else { return false };
+        let Some(size) = self.store.class(array).element_size() else { return false };
+        self.typed_view(array, size).is_some_and(|view| u64::from(i) < view.length)
+    }
+
     /// For a key that [`Vm::is_element_key`]: the element, if it is there. One that is no index never is: `-0`, `1.5`,
     /// and whole numbers from 2^32 - 1 on, which is longer than a store lets bytes be.
     #[inline]
-    pub(crate) fn element_at(&self, array: S::V, key: Key) -> Option<S::V> {
-        let Key::Index(i) = key else { return None };
+    pub(crate) fn element_at(&self, array: S::V, key: Key) -> Result<Option<S::V>, Halt> {
+        let Key::Index(i) = key else { return Ok(None) };
         self.load_element(array, self.store.class(array), i)
     }
 
     /// For a key that [`Vm::is_element_key`]: `TypedArraySetElement`. The value is converted whether or not there is
     /// such an element, and only then is it looked for.
     pub(crate) fn put_element_at(&self, array: &Cell<S::V>, key: Key, value: &Cell<S::V>) -> Result<(), Halt> {
+        let class = self.store.class(array.get());
+        if class.is_bigint_typed() {
+            let bits = self.to_bigint_bits(value)?;
+            if let Key::Index(i) = key {
+                self.save_bigint_bits(array.get(), class, i, bits);
+            }
+            return Ok(());
+        }
         let d = self.to_number(value)?;
         if let Key::Index(i) = key {
-            self.save_element(array.get(), self.store.class(array.get()), i, d);
+            self.save_element(array.get(), class, i, d);
         }
         Ok(())
     }
@@ -220,8 +319,10 @@ impl<S: Store> Vm<S> {
         match self.store.class(object) {
             // Its element may be a parameter, which the stored value does not follow.
             Class::Arguments => None,
+            // BigInt typed arrays allocate on read, so fall back to the rooted get path.
+            class if class.is_bigint_typed() => None,
             // What is not there is `undefined`, whatever the prototype has.
-            class if class.element_size().is_some() => Some(self.load_element(object, class, i).unwrap_or(S::V::undefined())),
+            class if class.element_size().is_some() => Some(self.load_element(object, class, i).ok().flatten().unwrap_or(S::V::undefined())),
             _ => self.store.own(object, Key::Index(i)).filter(|p| !p.attrs.accessor()).map(|p| p.value),
         }
     }
@@ -232,7 +333,7 @@ impl<S: Store> Vm<S> {
     pub(crate) fn save_primitive(&self, object: S::V, key: S::V, value: S::V) -> bool {
         let Some(i) = key.as_int32().filter(|&i| i >= 0 && object.is_object()) else { return false };
         let class = self.store.class(object);
-        if class.element_size().is_none() {
+        if class.element_size().is_none() || class.is_bigint_typed() {
             return false;
         }
         let Some(d) = primitive_number(&self.store, value) else { return false };
@@ -248,12 +349,12 @@ impl<S: Store> Vm<S> {
             self.put_element_at(receiver, key, value)?;
             return Ok(true);
         }
-        Ok(self.element_at(o, key).is_none())
+        Ok(!self.has_element_at(o, key))
     }
 
     /// `CreateDataProperty`.
     pub(crate) fn create_element(&self, array: &Cell<S::V>, key: Key, value: &Cell<S::V>) -> Result<bool, Halt> {
-        if self.element_at(array.get(), key).is_none() {
+        if !self.has_element_at(array.get(), key) {
             return Ok(false);
         }
         self.put_element_at(array, key, value)?;
@@ -263,7 +364,7 @@ impl<S: Store> Vm<S> {
     /// `[[DefineOwnProperty]]`.
     pub(crate) fn define_element(&self, array: &Cell<S::V>, key: Key, desc: &Descriptor<'_, S::V>) -> Result<bool, Halt> {
         let refused = [desc.configurable, desc.enumerable, desc.writable].contains(&Some(false));
-        if self.element_at(array.get(), key).is_none() || refused || desc.is_accessor() {
+        if !self.has_element_at(array.get(), key) || refused || desc.is_accessor() {
             return Ok(false);
         }
         if let Some(value) = desc.value {
@@ -284,6 +385,53 @@ impl<S: Store> Vm<S> {
         let mut stored = Vec::new();
         self.store.own_keys(array, &mut stored);
         keys.extend(stored);
+        Ok(())
+    }
+}
+
+impl<S: Store> Scope<'_, S> {
+    /// Element `i` of a BigInt typed array as raw 64 bits (no allocation).
+    pub fn bigint_bits_at(&self, array: Local, i: u32) -> Option<u64> {
+        let array = self.peek(array);
+        self.vm().load_bigint_bits(array, self.store().class(array), i)
+    }
+
+    /// Stores raw 64 bits as element `i` of a BigInt typed array.
+    pub fn put_bigint_bits(&self, array: Local, i: u32, bits: u64) {
+        let array = self.peek(array);
+        self.vm().save_bigint_bits(array, self.store().class(array), i, bits);
+    }
+
+    /// Converts `value` via `ToBigInt` and returns its low 64 bits modulo 2^64.
+    pub fn to_bigint_bits(&self, value: Local) -> Result<u64, Halt> {
+        self.vm().to_bigint_bits(self.cell(value)?)
+    }
+
+    /// Extracts low 64 bits of an existing BigInt value.
+    pub fn bigint_to_bits(&self, value: Local) -> u64 {
+        self.vm().bigint_to_bits(self.peek(value))
+    }
+
+    /// Converts raw 64 bits into a signed (`BigInt64Array`) or unsigned (`BigUint64Array`) BigInt.
+    pub fn bits_to_bigint(&self, class: Class, bits: u64) -> Result<Local<'_>, Halt> {
+        let v = self.vm().bits_to_bigint(class, bits)?;
+        self.root(v)
+    }
+
+    /// Stores 64 raw bits at `at` in `bytes`.
+    pub fn write_bigint_as(&self, bytes: Local, at: u64, bits: u64, little: bool) -> bool {
+        self.vm().write_bigint_as(self.peek(bytes), at, bits, little)
+    }
+
+    /// Converts and stores `value` as element `i` of `array` (both numeric and BigInt typed arrays).
+    pub fn put_typed_element(&self, array: Local, i: u32, value: Local) -> Result<(), Halt> {
+        if self.class(array).is_bigint_typed() {
+            let bits = self.to_bigint_bits(value)?;
+            self.put_bigint_bits(array, i, bits);
+        } else {
+            let d = self.to_number(value)?;
+            self.put_number(array, i, d);
+        }
         Ok(())
     }
 }
