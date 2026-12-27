@@ -4,7 +4,8 @@
 use super::convert::{from_sg_value, to_sg_value, Blobs, PixelSlot, Stash};
 use crate::limits::ExecutionDeadline;
 use crate::types::{
-    ConsoleHandler, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack, JsValue, LogLevel,
+    ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack,
+    JsValue, LogLevel,
 };
 use crate::{Modal, SyncNet};
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
@@ -32,7 +33,7 @@ pub(crate) enum Callback {
 
 /// Shared embedder state stored on `Vm::set_host_state` so native callbacks reach Rust closures without thread-locals.
 pub(crate) struct SgHostState {
-    pub(crate) callbacks: RefCell<HashMap<String, Callback>>,
+    pub(crate) callbacks: RefCell<HashMap<String, Rc<Callback>>>,
     pub(crate) console_handler: RefCell<Option<Arc<ConsoleHandler>>>,
     pub(crate) console_buffer: RefCell<Vec<(LogLevel, String)>>,
     pub(crate) byte_stash: Stash,
@@ -61,28 +62,25 @@ pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'
     };
     check_deadline(state)?;
     let name = cx.native_name(args.callee()).unwrap_or_default();
-    let cb = state.callbacks.borrow();
-    let Some(entry) = cb.get(&name) else {
-        return Ok(cx.undefined());
+    let entry = {
+        let cb = state.callbacks.borrow();
+        let Some(entry) = cb.get(&name).cloned() else {
+            return Ok(cx.undefined());
+        };
+        entry
     };
-    match entry {
+    match &*entry {
         Callback::Plain { func } => {
-            let func = func.clone();
-            drop(cb);
             let given: Vec<JsValue> = args.iter().map(|a| from_sg_value(cx, a)).collect();
             let out = func(&given, None);
             to_sg_value(cx, out)
         }
         Callback::Stack { func } => {
-            let func = func.clone();
-            drop(cb);
             let given: Vec<JsValue> = args.iter().map(|a| from_sg_value(cx, a)).collect();
             let out = func(&given, Vec::new());
             to_sg_value(cx, out)
         }
         Callback::Handle { func } => {
-            let func = func.clone();
-            drop(cb);
             let proto = if args.is_empty() {
                 cx.null()
             } else {
@@ -96,8 +94,6 @@ pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'
             }
         }
         Callback::Group { func } => {
-            let func = func.clone();
-            drop(cb);
             let n = args.len();
             if n < 4 {
                 return Ok(cx.null());
@@ -216,7 +212,7 @@ fn console_call<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>, level: LogLeve
     let msg = parts.join(" ");
     if let Some(state) = cx.host_state::<SgHostState>() {
         if let Some(handler) = state.console_handler.borrow().as_ref() {
-            handler(level, &msg);
+            handler(level, &msg, None, &ConsoleStacks::default());
         } else {
             state.console_buffer.borrow_mut().push((level, msg));
         }

@@ -12,8 +12,8 @@ use self::host::{
 };
 use crate::limits::ExecutionDeadline;
 use crate::types::{
-    ConsoleHandler, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack, JsError, JsValue,
-    KeptFunction, RealmId, SCRIPT_THREAD_STACK_SIZE,
+    ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack,
+    JsError, JsValue, KeptFunction, RealmId, SCRIPT_THREAD_STACK_SIZE,
 };
 use crate::{Modal, SyncNet};
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
@@ -74,7 +74,7 @@ impl Drop for SgRuntime {
 
 fn map_compile_err(err: CompileError) -> JsError {
     match err {
-        CompileError::Syntax(msg) => JsError::SyntaxError(msg),
+        CompileError::Syntax(msg) => JsError::ParseError(msg),
         CompileError::TooDeep => JsError::ExecutionError("Maximum call stack size exceeded".into()),
         CompileError::Unsupported(what) => JsError::ExecutionError(format!("Unsupported: {what}")),
         CompileError::TooLarge => JsError::ExecutionError("Script too large".into()),
@@ -88,7 +88,7 @@ impl SgRuntime {
         modal: Modal,
         kept_owner: u64,
     ) -> Result<Self, JsError> {
-        let store = HeapStore::new(intrinsic::COUNT, 0);
+        let store = HeapStore::new(1 << 20, 0);
         let mut vm = Vm::new(store).map_err(|_| JsError::ExecutionError("out of memory".into()))?;
         vm.set_host(Box::new(SystemClock));
         sg_intl::install(&vm);
@@ -271,7 +271,7 @@ impl SgRuntime {
             if let Some(handler) = handler {
                 let queued: Vec<_> = state.console_buffer.borrow_mut().drain(..).collect();
                 for (level, msg) in queued {
-                    handler(level, &msg);
+                    handler(level, &msg, None, &ConsoleStacks::default());
                 }
             }
         }
@@ -544,7 +544,7 @@ impl SgRuntime {
             state
                 .callbacks
                 .borrow_mut()
-                .insert(name.to_owned(), Callback::Plain { func });
+                .insert(name.to_owned(), Rc::new(Callback::Plain { func }));
         }
         self.define_global_native(name, length, dispatch_registered)
     }
@@ -559,7 +559,7 @@ impl SgRuntime {
             state
                 .callbacks
                 .borrow_mut()
-                .insert(name.to_owned(), Callback::Stack { func });
+                .insert(name.to_owned(), Rc::new(Callback::Stack { func }));
         }
         self.define_global_native(name, length, dispatch_registered)
     }
@@ -574,7 +574,7 @@ impl SgRuntime {
             state
                 .callbacks
                 .borrow_mut()
-                .insert(name.to_owned(), Callback::Handle { func });
+                .insert(name.to_owned(), Rc::new(Callback::Handle { func }));
         }
         self.define_global_native(name, length, dispatch_registered)
     }
@@ -589,7 +589,7 @@ impl SgRuntime {
             state
                 .callbacks
                 .borrow_mut()
-                .insert(name.to_owned(), Callback::Group { func });
+                .insert(name.to_owned(), Rc::new(Callback::Group { func }));
         }
         self.define_global_native(name, length, dispatch_registered)
     }

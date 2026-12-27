@@ -135,7 +135,7 @@ fn kept_function_console_promises_and_bytes() {
     let mut rt = JsRuntime::new().unwrap();
     let logs = Arc::new(Mutex::new(Vec::<(LogLevel, String)>::new()));
     let logs_cb = logs.clone();
-    rt.set_console_handler(Box::new(move |level, msg| {
+    rt.set_console_handler(Box::new(move |level, msg, _, _| {
         logs_cb.lock().unwrap().push((level, msg.to_owned()));
     }));
 

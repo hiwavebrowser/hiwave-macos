@@ -556,7 +556,8 @@ impl JsRuntime {
             return dropped.is_some();
         }
         #[cfg(feature = "sg")]
-        { return self.sg.drop_realm(realm); }
+        { self.sg.drop_realm(realm) }
+        #[cfg(not(feature = "sg"))]
         false
     }
 
@@ -782,6 +783,7 @@ impl JsRuntime {
     /// With no answer at all (no page script threw it, and it is no page
     /// script's own failure) the error is the host's: reported, with no
     /// event at the page.
+    #[cfg(feature = "boa")]
     pub(crate) fn uncaught_error_or(&mut self, error: &boa_engine::JsError, announce: bool, unraised: Option<bool>) {
         let events = announce && self.diag.error_events.get() && !self.deadline.hit.get();
         if !events && !self.diag.on.get() {
@@ -1526,7 +1528,7 @@ impl JsRuntime {
         }
 
         #[cfg(feature = "sg")]
-        return self.sg.evaluate_script(source, true);
+        { let _ = (path, install); self.sg.evaluate_script(source, true) }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = (path, install); Err(JsError::NotInitialized) }
     }
