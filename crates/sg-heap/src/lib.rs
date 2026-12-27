@@ -536,7 +536,7 @@ impl<W: Word> Heap<W> {
                     None => false,
                     Some(addr) if !pass.from.contains(addr) => true,
                     // SAFETY: `addr` was a live nursery object when this scavenge began.
-                    Some(addr) => unsafe { space::read(addr) } & FORWARDED != 0,
+                    Some(addr) => (unsafe { space::read(addr) } & FORWARDED) != 0,
                 };
                 if !key_live {
                     still_pending.push(eph);
