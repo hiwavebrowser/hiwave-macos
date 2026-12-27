@@ -4,6 +4,7 @@
 //! **English only, by a list.** The answers for `en` and `en-US` were compared with Chrome's. Any other language stops
 //! the program, because English in its place would be a wrong answer. Without a language a program gets the host's
 //! ([`sg_vm::Host::locale`]); it is never read from the system.
+pub(crate) mod collator;
 mod currency_names;
 mod decimal;
 mod list_format;
@@ -42,6 +43,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         match name {
             "getCanonicalLocales" => members(&cx, intl, &[built(name, 1, get_canonical_locales::<S>)])?,
             "supportedValuesOf" => members(&cx, intl, &[built(name, 1, values::supported_values_of::<S>)])?,
+            "Collator" => collator::install(&cx, intl)?,
             "ListFormat" => list_format::install(&cx, intl)?,
             "Locale" => locale::install(&cx, intl)?,
             "NumberFormat" => number_format::install(&cx, intl)?,

@@ -47,6 +47,17 @@ pub trait Host {
 /// The order of two texts in a locale, or `None` where it is not known.
 pub type Collate = fn(locale: &str, a: &[u16], b: &[u16]) -> Option<Ordering>;
 
+/// English sort options, supplied by the builtins to the installed collation provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Collation {
+    pub sensitivity: &'static str,
+    pub case_first: &'static str,
+    pub numeric: bool,
+    pub ignore_punctuation: bool,
+}
+
+pub type SortCompare = fn(Collation, &[u16], &[u16]) -> Option<Ordering>;
+
 /// The forms of a language tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TagForm {
@@ -66,6 +77,7 @@ pub type Retag = fn(form: TagForm, tag: &str) -> Option<String>;
 pub(crate) struct Around {
     pub(crate) host: Option<Box<dyn Host>>,
     pub(crate) collate: Cell<Option<Collate>>,
+    pub(crate) sort_compare: Cell<Option<SortCompare>>,
     pub(crate) retag: Cell<Option<Retag>>,
     utc: RefCell<Option<Zone>>,
     local: RefCell<Option<Zone>>,
