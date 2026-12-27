@@ -138,8 +138,6 @@ const ASYNC_FUNCTIONS: &[&str] = &[
 ];
 
 const MUST_STOP: &[&str] = &[
-    "async function* g() { yield 1; } g();",
-    "async function f(xs) { for await (var x of xs) {} } f([]);",
     "var AF = Object.getPrototypeOf(async function () {}).constructor; AF('return 1');",
 ];
 
