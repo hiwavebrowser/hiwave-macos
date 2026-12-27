@@ -131,7 +131,7 @@ impl<R> Default for RealmModuleRules<R> {
     }
 }
 
-#[cfg(feature = "boa")]
+#[cfg(any(feature = "boa", feature = "sg"))]
 impl<R: PartialEq + Clone> RealmModuleRules<R> {
     pub(crate) fn set_base(&self, url: &str) {
         *self.base.borrow_mut() = Url::parse(url).ok();

@@ -278,7 +278,7 @@ fn read_bytes_from<'s>(cx: &'s Scope<'_, HeapStore>, value: Local<'s>) -> Result
     } else if let Some(view) = cx.view(value) {
         let ab = cx.slot(value, 0)?;
         let b = cx.slot(ab, 0)?;
-        let elem = cx.class(value).element_bytes().unwrap_or(1) as u64;
+        let elem = cx.class(value).element_size().unwrap_or(1) as u64;
         (b, view.offset, view.length.saturating_mul(elem))
     } else if let Some(view) = cx.data_view(value) {
         let ab = cx.slot(value, 0)?;

@@ -3,7 +3,6 @@
 
 use super::convert::format_halt;
 use super::COMPILE_STACK;
-use crate::import_map::ImportMap;
 use crate::module_rules::{
     of_realm, DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, RealmModuleRules, WantedModule,
 };
@@ -12,7 +11,6 @@ use sg_bytecode::compile_module;
 use sg_store::HeapStore;
 use sg_vm::{ModuleId, Vm};
 use std::collections::{HashMap, HashSet};
-use url::Url;
 
 #[derive(Default)]
 pub(crate) struct SgModuleHost {
@@ -49,53 +47,16 @@ impl SgModuleHost {
     }
 
     pub(crate) fn set_base(&mut self, url: &str) {
-        *self.rules.base.borrow_mut() = Url::parse(url).ok();
+        self.rules.set_base(url);
     }
 
     pub(crate) fn add_import_map(&mut self, realm: usize, text: &str) -> Result<Vec<String>, String> {
-        let base = self
-            .rules
-            .base
-            .borrow()
-            .clone()
-            .ok_or_else(|| "cannot parse an import map without a document base URL".to_owned())?;
-        let (parsed, warnings) = ImportMap::parse(text, &base)?;
-        let mut maps = self.rules.import_maps.borrow_mut();
-        if let Some((_, existing)) = maps.iter_mut().find(|(r, _)| *r == realm) {
-            existing.merge(parsed);
-        } else {
-            maps.push((realm, parsed));
-        }
-        Ok(warnings)
+        self.rules.add_import_map(realm, text)
     }
 
     fn resolve(&self, realm: usize, referrer: &str, specifier: &str) -> Result<String, String> {
-        let base = Url::parse(referrer)
-            .ok()
-            .or_else(|| self.rules.base.borrow().clone());
-        let maps = self.rules.import_maps.borrow();
-        let map = of_realm(&maps, &realm);
-        if let Some(map) = map {
-            if let Some(base) = &base {
-                match map.resolve(specifier, base) {
-                    Ok(Some(url)) => return Ok(url.into()),
-                    Ok(None) => {}
-                    Err(e) => return Err(e),
-                }
-            }
-        }
-        if let Ok(abs) = Url::parse(specifier) {
-            return Ok(abs.into());
-        }
-        if specifier.starts_with('/') || specifier.starts_with("./") || specifier.starts_with("../") {
-            if let Some(base) = &base {
-                return base
-                    .join(specifier)
-                    .map(String::from)
-                    .map_err(|e| format!("invalid module specifier `{specifier}`: {e}"));
-            }
-        }
-        Err(format!("bare module specifier `{specifier}` could not be resolved"))
+        let (_, res) = self.rules.resolve_specifier(&realm, specifier, Some(referrer));
+        res
     }
 
     fn integrity_for(&self, realm: usize, url: &str) -> Option<String> {
