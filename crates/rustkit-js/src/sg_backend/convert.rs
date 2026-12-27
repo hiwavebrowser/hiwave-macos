@@ -243,7 +243,7 @@ pub(crate) fn describe_sg_value(cx: &Scope<'_, HeapStore>, value: Local, keep_te
             .and_then(|(_, v, _)| cx.is_string(v).then(|| String::from_utf16_lossy(&cx.units(v))))
             .unwrap_or_default();
         let text = if raw_msg.is_empty() { raw_name.clone() } else { format!("{raw_name}: {raw_msg}") };
-        let std_name = standard_name(&raw_name).unwrap_or("Error");
+        let std_name = standard_name(Some(&raw_name));
         let report = ErrorReport {
             value: "error",
             name: Some(std_name),
