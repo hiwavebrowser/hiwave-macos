@@ -24,6 +24,7 @@ use std::sync::Arc;
 mod module;
 mod realm;
 mod template;
+mod with;
 use realm::sync_realm;
 pub use module::ModuleId;
 
@@ -316,7 +317,8 @@ impl<S: Store> Vm<S> {
             | Op::CheckGlobalLex { name }
             | Op::CheckGlobalVar { name, .. }
             | Op::DeclareGlobalLex { name, .. }
-            | Op::InitGlobalLex { name, .. } = *op
+            | Op::InitGlobalLex { name, .. }
+            | Op::DeleteGlobal { name, .. } = *op
             {
                 let k = &mut consts[usize::from(name)];
                 k.global = self.store.global(k.atom);
@@ -675,7 +677,8 @@ impl<S: Store> Vm<S> {
             | Op::CheckGlobalLex { .. }
             | Op::CheckGlobalVar { .. }
             | Op::DeclareGlobalLex { .. }
-            | Op::InitGlobalLex { .. } => ok!(self.global_op(op, r, at)),
+            | Op::InitGlobalLex { .. }
+            | Op::DeleteGlobal { .. } => ok!(self.global_op(op, r, at)),
 
             Op::NewObject { d } => set!(d, ok!(store.new_object(&registers[intrinsic::OBJECT_PROTO], Class::Ordinary, 0))),
             Op::LoadTemplate { d, t } => set!(d, ok!(self.template(at, usize::from(t)))),
@@ -827,6 +830,11 @@ impl<S: Store> Vm<S> {
                     let message = if v.kind() == Kind::Null { "Cannot read properties of null" } else { "Cannot read properties of undefined" };
                     return Err(self.unworded(ErrorKind::Type, message));
                 }
+            }
+            Op::ToObject { d, a } => set!(d, ok!(self.to_object(&r[usize::from(a)]))),
+            Op::WithHas { d, o, name } => {
+                let key = at.consts[usize::from(name)].key;
+                set!(d, S::V::bool(ok!(self.with_has(&r[usize::from(o)], key))));
             }
             _ => return self.iteration_op(op, r),
         }
@@ -1261,7 +1269,7 @@ impl<S: Store> Vm<S> {
                     }
                     // Everything about objects is out of the loop: see `object_op`.
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. }
-                    | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. }
+                    | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. } | Op::DeleteGlobal { .. }
                     | Op::NewObject { .. }
                     | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
@@ -1270,7 +1278,7 @@ impl<S: Store> Vm<S> {
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
-                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
                     Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),
                     Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),
