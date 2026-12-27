@@ -58,7 +58,7 @@ impl OriginState {
         let mut depth = 0;
         while let Some((at, pc)) = trace.origin_frame(depth) {
             if at.origin.withheld.is_some() {
-                let pos = at.f.position(pc);
+                let pos = at.f.position(pc as usize);
                 page_site = Some(ThrowSite {
                     origin: at.origin.clone(),
                     line: pos.map_or(0, |p| p.line),
@@ -89,7 +89,7 @@ impl OriginState {
     pub(crate) fn record_throw(&self, at: &Loaded, pc: u32) {
         let mut slot = self.last_throw.borrow_mut();
         if slot.is_none() {
-            let pos = at.f.position(pc);
+            let pos = at.f.position(pc as usize);
             *slot = Some(ThrowSite {
                 origin: at.origin.clone(),
                 line: pos.map_or(0, |p| p.line),
