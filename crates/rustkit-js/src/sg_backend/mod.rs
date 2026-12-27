@@ -93,6 +93,7 @@ impl SgRuntime {
         let store = HeapStore::new(1 << 20, 0);
         let mut vm = Vm::new(store).map_err(|_| JsError::ExecutionError("out of memory".into()))?;
         vm.set_host(Box::new(SystemClock));
+        vm.set_allow_global_names(true);
         sg_intl::install(&vm);
         sg_builtins::install(&vm).map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
 

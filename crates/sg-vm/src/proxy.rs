@@ -526,7 +526,7 @@ impl<S: Store> Vm<S> {
         let cx = Scope::open(self);
         let (target, handler) = (cx.root(raw_target)?, cx.root(raw_handler)?);
         let Some(trap) = self.proxy_trap(&cx, handler, "ownKeys")? else {
-            if self.store.class(cx.peek(target)) == Class::Global {
+            if self.store.class(cx.peek(target)) == Class::Global && !self.allow_global_names() {
                 return Err(Halt::Unsupported("the names of the global object"));
             }
             return self.own_keys(cx.cell(target)?);
@@ -559,7 +559,7 @@ impl<S: Store> Vm<S> {
             }
             keys.push(key);
         }
-        if self.store.class(cx.peek(target)) == Class::Global {
+        if self.store.class(cx.peek(target)) == Class::Global && !self.allow_global_names() {
             return Err(Halt::Unsupported("the names of the global object"));
         }
         let target_ext = self.is_extensible_obj(cx.cell(target)?)?;

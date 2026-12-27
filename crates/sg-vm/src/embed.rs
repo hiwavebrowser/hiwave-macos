@@ -62,6 +62,16 @@ impl<S: Store> Vm<S> {
         self.around.state.as_deref().and_then(<dyn Any>::downcast_ref::<T>)
     }
 
+    /// Allows enumerating own property names of the global object (disabled by default for bare-VM parity tests).
+    pub fn set_allow_global_names(&self, allow: bool) {
+        self.around.allow_global_names.set(allow);
+    }
+
+    /// Whether enumerating own property names of the global object is enabled.
+    pub fn allow_global_names(&self) -> bool {
+        self.around.allow_global_names.get()
+    }
+
     /// Releases a [`Persistent`] handle so the collector no longer roots its value.
     pub fn unpin(&self, handle: Persistent) {
         self.store.unpin(handle.0);
