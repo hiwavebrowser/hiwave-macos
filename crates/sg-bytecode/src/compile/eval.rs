@@ -10,7 +10,7 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
     parser.set_stack_budget(stack);
     parser.set_regexp_by_caller();
     let (mut script, _) = parser
-        .parse_script_unanalyzed(&mut interner)
+        .parse_eval(site.in_function, &mut interner)
         .map_err(|e| if e.is_stack_overflow() { CompileError::TooDeep } else { syntax(e.to_string()) })?;
     regexp::check_all(&interner, &script)?;
 
