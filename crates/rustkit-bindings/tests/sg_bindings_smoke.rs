@@ -46,7 +46,7 @@ fn real_dom_bindings_runs_end_to_end_on_striped_gorilla() {
         child.set_document(child_doc).expect("child set_document");
         assert_str(child.evaluate("document.getElementById('c').textContent").unwrap(), "frame");
         assert_str(bindings.evaluate("document.getElementById('app').id").unwrap(), "app");
-        child.drop_child();
+        assert!(bindings.drop_child(child));
     })
     .unwrap()
     .join()
