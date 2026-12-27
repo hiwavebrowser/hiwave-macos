@@ -101,4 +101,48 @@ fn with_statement_nested_scopes_closures_unscopables_and_this() {
 
     // Classic script completion value of `with`.
     assert_eq!(text(&mut rt, "with ({ k: 'done' }) { k; }"), "done");
+
+    // `delete` inside `with`: own configurable/non-configurable, outer local, global let,
+    // configurable global, non-configurable var global, and missing (unresolvable) name.
+    assert_eq!(
+        text(
+            &mut rt,
+            "let globalLet = 'gl'; \
+             var globalVar = 'gv'; \
+             globalThis.globalConf = 'gc'; \
+             (function (param) { \
+               var localVar = 'lv'; \
+               let localLet = 'll'; \
+               var obj = { delMe: 1 }; \
+               Object.defineProperty(obj, 'keepMe', { value: 2, configurable: false }); \
+               with (obj) { \
+                 var r1 = delete delMe; \
+                 var r2 = delete keepMe; \
+                 var r3 = delete param; \
+                 var r4 = delete localVar; \
+                 var r5 = delete localLet; \
+                 var r6 = delete globalLet; \
+                 var r7 = delete globalVar; \
+                 var r8 = delete globalConf; \
+                 var r9 = delete neverExistedAnywhere; \
+               } \
+               return [ \
+                 r1, 'delMe' in obj, \
+                 r2, obj.keepMe, \
+                 r3, param, \
+                 r4, localVar, \
+                 r5, localLet, \
+                 r6, globalLet, \
+                 r7, globalVar, \
+                 r8, 'globalConf' in globalThis, \
+                 r9 \
+               ].join(','); \
+             })('p');"
+        ),
+        "true,false,false,2,false,p,false,lv,false,ll,false,gl,false,gv,true,false,true"
+    );
+
+    // Strict mode rejects `with` with a SyntaxError.
+    let err = rt.evaluate_script("'use strict'; with ({}) {}").unwrap_err().to_string();
+    assert!(err.contains("SyntaxError") || err.to_lowercase().contains("strict") || err.to_lowercase().contains("with"), "{err}");
 }

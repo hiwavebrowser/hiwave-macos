@@ -284,6 +284,8 @@ ops! {
     DeclareGlobalLex { name: Name, immutable: Int8 }
     /// Initializes an existing global lexical binding (including `const`) with `a`.
     InitGlobalLex { name: Name, a: R }
+    /// `delete name` on the global environment: `false` for global lexical bindings, else `[[Delete]]` on `globalThis`.
+    DeleteGlobal { d: W, name: Name }
 
     // Objects. A `Name` is a property's name; a key in a register is any value and is converted when it is used.
     /// A new object whose prototype is `Object.prototype`.

@@ -223,7 +223,11 @@ impl Body<'_, '_> {
         self.asm.emit(Op::DeleteProp { d, o: obj, name: key });
         self.asm.jump(Op::Jump { to: 0 }, done);
         self.asm.bind(fallback);
-        self.asm.emit(Op::LoadImm { d, v: Imm::False });
+        if self.find(name).is_some() {
+            self.asm.emit(Op::LoadImm { d, v: Imm::False });
+        } else {
+            self.asm.emit(Op::DeleteGlobal { d, name: key });
+        }
         self.asm.bind(done);
         self.top = top;
         Ok(())

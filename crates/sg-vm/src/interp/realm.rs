@@ -154,6 +154,15 @@ impl<S: Store> Vm<S> {
                 let k = at.consts[usize::from(name)];
                 store.global_init_lex(k.global, r[usize::from(a)].get());
             }
+            Op::DeleteGlobal { d, name } => {
+                let k = at.consts[usize::from(name)];
+                let deleted = if store.global_has_lex(k.global) {
+                    false
+                } else {
+                    self.delete_from(global, k.key, at.f.flags.strict)?
+                };
+                r[usize::from(d)].set(S::V::bool(deleted));
+            }
             _ => unreachable!("not a global op"),
         }
         Ok(())
