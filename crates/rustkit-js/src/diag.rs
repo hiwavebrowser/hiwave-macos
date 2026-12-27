@@ -3,7 +3,7 @@
 //!
 //! Default deny: a report carries no text the page chose. What was thrown is
 //! its type (`error`, `string`, `object`, ...), an error's name only when it
-//! is one of the names the engine itself gives ([`STANDARD_ERROR_NAMES`],
+//! is one of the names the engine itself gives ([`crate::STANDARD_ERROR_NAMES`],
 //! else `Error`), a message only as its length, and the page's frames only as
 //! `path:line:column` of scripts the engine evaluated. A message is kept only
 //! when the embedder asked for error text ([`Diagnostics::keep_text`], unsafe
@@ -108,7 +108,7 @@ const MAX_CONSOLE_LABELS: usize = 1024;
 /// Distinct unsupported members held.
 const MAX_UNSUPPORTED: usize = 64;
 
-pub use crate::error_names::{standard_name, STANDARD_ERROR_NAMES};
+use crate::error_names::standard_name;
 
 /// One page script in one realm.
 struct ScriptEntry {
