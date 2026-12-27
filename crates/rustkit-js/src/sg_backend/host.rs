@@ -55,6 +55,7 @@ fn check_deadline(state: &SgHostState) -> Result<(), Halt> {
     if let Some(at) = state.deadline.at.get() {
         if std::time::Instant::now() >= at {
             state.deadline.hit.set(true);
+            crate::limits::note_deadline_trip();
             return Err(Halt::Interrupted);
         }
     }

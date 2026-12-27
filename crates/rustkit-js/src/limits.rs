@@ -56,7 +56,6 @@ pub fn outside_script_us() -> u64 {
     OUTSIDE_SCRIPT_US.with(Cell::get)
 }
 
-#[cfg(feature = "boa")]
 pub(crate) fn note_deadline_trip() {
     DEADLINE_TRIP_US.with(|at| at.set(control::mono_us()));
 }
