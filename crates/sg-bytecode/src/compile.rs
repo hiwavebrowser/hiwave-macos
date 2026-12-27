@@ -346,6 +346,8 @@ struct Body<'a, 'b> {
     near: usize,
     far: u16,
     targets: Vec<Target>,
+    /// Result register of a classic script. Nested functions have their own Body.
+    completion: Option<u8>,
     /// Labels waiting for the statement they are on.
     labels: Vec<Sym>,
     /// Inside a `switch`, where compiling past a declaration does not mean running it.
@@ -412,7 +414,7 @@ impl<'a> Unit<'a> {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
                 jumped_over: false, uses_this: false, fields_first: false, generator: None, async_ctx: None,
-                ctx: Context::default(), derived: false, number_key: false, module: false,
+                ctx: Context::default(), derived: false, number_key: false, module: false, completion: None,
             };
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
@@ -1815,13 +1817,14 @@ impl<'a> Body<'a, '_> {
     fn statement(&mut self, s: &Statement) -> R {
         let labels = std::mem::take(&mut self.labels);
         let top = self.top;
+        self.begin_completion(s);
         let done = match s {
             Statement::Empty => Ok(()),
             Statement::Debugger => {
                 self.asm.emit(Op::Debugger {});
                 Ok(())
             }
-            Statement::Expression(e) => self.effect(e),
+            Statement::Expression(e) => self.expression_statement(e),
             Statement::Var(v) => self.variables(v.0.as_ref(), false),
             Statement::Block(b) => self.labelled(labels, |f| f.block(b)),
             Statement::If(s) => self.labelled(labels, |f| {
@@ -1999,7 +2002,18 @@ impl<'a> Body<'a, '_> {
         self.asm.handler(start, stop, handler, value);
         self.asm.emit(Op::LoadInt { d: why, i: 1 });
         self.asm.bind(run);
-        self.block(finally.block())?;
+        // A normal finally preserves the pending completion. An abrupt exit
+        // jumps past the restore and carries its own completion instead.
+        if let Some(result) = self.completion {
+            let saved = self.temp()?;
+            self.asm.emit(Op::Move { d: saved, a: result });
+            self.undefined(result);
+            self.block(finally.block())?;
+            self.asm.emit(Op::Move { d: result, a: saved });
+            self.free(saved);
+        } else {
+            self.block(finally.block())?;
+        }
         // Go on with whatever the block interrupted.
         let n = self.temp()?;
         for (i, exit) in std::iter::once(None).chain(exits.into_iter().map(Some)).enumerate() {
@@ -2046,6 +2060,10 @@ impl<'a> Body<'a, '_> {
                 };
                 self.enter(&[catch.scope()], |_, s| s.extend(name.map(|name| Decl { name, kind: Kind::Var, value: Some(value) })))?;
             }
+        }
+        // A caught throw discards any earlier expression in the try block.
+        if let Some(result) = self.completion {
+            self.undefined(result);
         }
         self.block(catch.block())?;
         self.leave();
