@@ -38,7 +38,47 @@ const B64_LOOSE: GeneralPurpose = GeneralPurpose::new(
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
 
+pub(super) struct JobBudget {
+    pub(super) limit: u64,
+    pub(super) timeout: Option<std::time::Duration>,
+}
+
+impl JobBudget {
+    fn drain(&self, vm: &Vm<HeapStore>, deadline: &ExecutionDeadline, explicit: bool) -> Result<(), String> {
+        let timer = self.timeout.map(|limit| (std::time::Instant::now(), limit));
+        let mut left = self.limit;
+        let mut stopped = None;
+        let result = vm.run_jobs_while(|| {
+            if left == 0 {
+                stopped = Some("Job queue iteration limit exceeded");
+                return false;
+            }
+            if timer.is_some_and(|(start, limit)| start.elapsed() >= limit) {
+                stopped = Some("Job queue execution timeout exceeded");
+                return false;
+            }
+            left -= 1;
+            true
+        });
+        let _ = vm.end_of_turn();
+        vm.release_finalized();
+        match result {
+            Err(Halt::Interrupted) => {
+                if let Some(reason) = stopped {
+                    return Err(reason.into());
+                }
+                deadline.hit.set(true);
+                Err("Script execution interrupted".into())
+            }
+            // Only explicit drains report an ordinary job exception to their caller.
+            Err(h) if explicit => Err(format_halt(vm, h)),
+            _ => Ok(()),
+        }
+    }
+}
+
 pub(crate) struct SgRuntime {
+    pub(super) jobs: JobBudget,
     vm: Vm<HeapStore>,
     realms: Vec<Option<sg_vm::RealmId>>,
     current_realm: RealmId,
@@ -89,6 +129,7 @@ impl SgRuntime {
         modal: Modal,
         script_filter: ScriptFilter,
         kept_owner: u64,
+        config: &crate::JsRuntimeConfig,
     ) -> Result<Self, JsError> {
         let store = HeapStore::new(1 << 20, 0);
         let mut vm = Vm::new(store).map_err(|_| JsError::ExecutionError("out of memory".into()))?;
@@ -136,6 +177,7 @@ impl SgRuntime {
             host_compiles: 0,
             kept: Vec::new(),
             kept_owner,
+            jobs: JobBudget { limit: config.max_job_iterations, timeout: config.timeout },
             byte_stash,
             pixel_slot,
             blobs,
@@ -260,10 +302,14 @@ impl SgRuntime {
 
     pub(crate) fn run_jobs(&mut self) -> Result<(), JsError> {
         self.vm.release_finalized();
-        let res = self.vm.run_jobs();
-        let _ = self.vm.end_of_turn();
-        self.vm.release_finalized();
-        res.map_err(|h| JsError::ExecutionError(format_halt(&self.vm, h)))
+        self.jobs.drain(&self.vm, &self.deadline, true).map_err(JsError::ExecutionError)
+    }
+
+    fn finish_turn<T>(&self, value: Result<T, JsError>) -> Result<T, JsError> {
+        let drained = self.jobs.drain(&self.vm, &self.deadline, false);
+        let value = value?;
+        drained.map_err(JsError::ExecutionError)?;
+        Ok(value)
     }
 
     pub(crate) fn set_console_handler(&mut self, handler: Arc<ConsoleHandler>) {
@@ -318,18 +364,8 @@ impl SgRuntime {
                 Err(h) => Err(format_halt(&self.vm, h)),
             }
         });
-        if drain_jobs {
-            let job_res = self.vm.run_jobs();
-            let _ = self.vm.end_of_turn();
-            self.vm.release_finalized();
-            if let Err(Halt::Interrupted) = job_res {
-                self.deadline.hit.set(true);
-                if val.is_ok() {
-                    return Err(JsError::ExecutionError("Script execution interrupted".into()));
-                }
-            }
-        }
-        val.map_err(JsError::ExecutionError)
+        let val = val.map_err(JsError::ExecutionError);
+        if drain_jobs { self.finish_turn(val) } else { val }
     }
 
     fn host_function(&mut self, wrapped: String) -> Result<Persistent, JsError> {
@@ -407,12 +443,7 @@ impl SgRuntime {
                 .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
             Ok(from_sg_value(&cx, out))
         });
-        if drain_jobs {
-            let _ = self.vm.run_jobs();
-            let _ = self.vm.end_of_turn();
-            self.vm.release_finalized();
-        }
-        val
+        if drain_jobs { self.finish_turn(val) } else { val }
     }
 
     pub(crate) fn reserve_slots(&mut self, shared: bool, names: &[&str]) -> Result<(), JsError> {
@@ -515,10 +546,7 @@ impl SgRuntime {
                 .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
             Ok(from_sg_value(&cx, out))
         });
-        let _ = self.vm.run_jobs();
-        let _ = self.vm.end_of_turn();
-        self.vm.release_finalized();
-        res
+        self.finish_turn(res)
     }
 
     fn define_global_native(
@@ -636,7 +664,7 @@ impl SgRuntime {
         };
         let vm = &self.vm;
         let modules = &mut self.modules;
-        vm.with_realm(sg_realm, || modules.poll_module(vm, handle))
+        vm.with_realm(sg_realm, || modules.poll_module(vm, handle, &self.jobs, &self.deadline))
     }
 
     pub(crate) fn stash_base64(&mut self, key: u64, base64: &str) -> bool {
