@@ -2,13 +2,13 @@
 //! external bytes on [`HeapStore`], backed by `sg-heap`'s ephemerons, weak cells, and queued host finalizers.
 
 use crate::{
-    handle, oom, Global, HeapStore, A, BYTES_KIND, EPHEMERON_KIND, FINALIZER_KIND, FIXED, INLINE, NUMBER, PROTO,
-    WEAK_CELL_KIND, WEAK_TABLE_KIND,
+    handle, oom, Global, HeapStore, A, BYTES_KIND, DESCRIPTION, EPHEMERON_KIND, FINALIZER_KIND, FIXED, INLINE, NUMBER,
+    PROTO, SYMBOL_KIND, WEAK_CELL_KIND, WEAK_TABLE_KIND,
 };
 use sg_heap::{Local, Scope};
 use sg_object::{object, Root};
 use sg_value::Value;
-use sg_vm::{Attrs, Class, OutOfMemory, Word};
+use sg_vm::{Attrs, Class, Key, OutOfMemory, Word};
 use std::any::Any;
 use std::cell::Cell;
 
