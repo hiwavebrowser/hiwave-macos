@@ -117,7 +117,7 @@ const MUST_STOP: &[&str] = &[
     "print((5).toLocaleString('en-GB'));",
     "print((5).toLocaleString(['de', 'en']));",
     "print((5).toLocaleString('en-u-nu-latn'));",
-    "print((5).toLocaleString('en', {roundingMode: 'floor'}));",
+    "print((5).toLocaleString('en', {roundingPriority: 'lessPrecision'}));",
     "try { (5).toLocaleString('\\ud800'); } catch (e) { print(e.message); }",
 ];
 
