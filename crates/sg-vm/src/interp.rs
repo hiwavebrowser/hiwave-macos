@@ -1383,18 +1383,19 @@ impl<S: Store> Vm<S> {
     /// The change that lets a second program run in a realm (an indirect `eval` is one) must add the check, for
     /// every name before any is made, with cases recorded in Chrome.
     #[inline(never)]
-    fn declare(&self, global: &Cell<S::V>, key: Key, value: Option<&Cell<S::V>>) -> Result<(), Halt> {
+    fn declare(&self, global: &Cell<S::V>, key: Key, value: Option<&Cell<S::V>>, configurable: bool) -> Result<(), Halt> {
+        let fresh = if configurable { Attrs::DATA } else { Attrs::WRITABLE.with(Attrs::ENUMERABLE) };
         let attrs = match self.store.own(global.get(), key) {
             Some(p) if !p.attrs.configurable() => p.attrs,
             // A built-in that is not there yet is a data property in V8, and the function takes its place.
-            Some(p) if p.attrs.accessor() && p.value.bits() == self.store.registers()[intrinsic::NOT_BUILT].get().bits() => Attrs::DATA,
+            Some(p) if p.attrs.accessor() && p.value.bits() == self.store.registers()[intrinsic::NOT_BUILT].get().bits() => fresh,
             Some(p) if p.attrs.accessor() => {
                 // V8 takes a getter or setter away before it puts the function there, so the name moves behind
                 // the others, where a program that lists them finds it.
                 self.store.remove(global.get(), key);
-                Attrs::DATA
+                fresh
             }
-            _ => Attrs::DATA,
+            _ => fresh,
         };
         let cx = Scope::open(self);
         let undefined = cx.cell(cx.undefined())?;

@@ -43,7 +43,7 @@ pub fn compile_script(source: &str, stack: usize) -> R<Rc<Function>> {
     }
 
     let mut chain = Vec::new();
-    unit.function(&mut chain, String::new(), Flags { strict, ..Flags::default() }, 0, 0, |f| {
+    unit.function(&mut chain, String::new(), Flags { strict, script: true, ..Flags::default() }, 0, 0, |f| {
         let var_decls = var_scoped_declarations(&script);
         // 1. Atomic pre-checks (ECMAScript §16.1.7 steps 5-8): throw before creating any binding.
         for &(name, _) in &lex_decls {

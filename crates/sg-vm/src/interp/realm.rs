@@ -109,7 +109,7 @@ impl<S: Store> Vm<S> {
             Op::DeclareVar { name } => {
                 let k = at.consts[usize::from(name)];
                 if store.own(global.get(), k.key).is_none() {
-                    self.declare(global, k.key, None)?;
+                    self.declare(global, k.key, None, !at.f.flags.script)?;
                 }
             }
             Op::DeclareFunction { name, a } => {
@@ -121,7 +121,7 @@ impl<S: Store> Vm<S> {
                 if !fits {
                     return Err(self.unworded(ErrorKind::Type, "cannot be redefined"));
                 }
-                self.declare(global, k.key, Some(&r[usize::from(a)]))?;
+                self.declare(global, k.key, Some(&r[usize::from(a)]), !at.f.flags.script)?;
             }
             Op::CheckGlobalLex { name } => {
                 let k = at.consts[usize::from(name)];
