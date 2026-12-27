@@ -535,7 +535,7 @@ impl<W: Word> Heap<W> {
             });
         }
         let mut remembered = self.remembered.take();
-        remembered.retain(|&object| pass.scan_old(object));
+        remembered.retain(|&object| pass.scan_remembered(object));
         let mut card_bits = self.old.borrow_mut().cards.take_all();
         let mut remembered_cards = self.remembered_cards.take();
         remembered_cards.retain(|&object| cards::scan_dirty_cards(&mut pass, &mut card_bits, object));
@@ -742,12 +742,17 @@ impl<W: Word> Scavenge<'_, W> {
         (end, young)
     }
 
-    /// Scans an old object and sets its `REMEMBERED` bit to whether it still points into the nursery.
-    pub(crate) fn scan_old(&mut self, object: u64) -> bool {
+    /// Scans an already-remembered old object (counting its slots toward `remembered_slots_scanned`).
+    fn scan_remembered(&mut self, object: u64) -> bool {
         // SAFETY: `object` is a live old-space object in `remembered`.
         let header = unsafe { space::read(object) };
         let first = if header & WEAK != 0 { 1 } else { 0 };
         self.remembered_slots_scanned += value_slots(header).saturating_sub(first) as u64;
+        self.scan_old(object)
+    }
+
+    /// Scans an old object and sets its `REMEMBERED` bit to whether it still points into the nursery.
+    pub(crate) fn scan_old(&mut self, object: u64) -> bool {
         let young = self.scan(object).1;
         // SAFETY: as in `scan`.
         unsafe {
