@@ -108,7 +108,7 @@ const MUST_STOP: &[&str] = &[
     "print(new Intl.Locale('en-u-ca-buddhist').calendar);",
     "print(new Intl.Locale('en', {hourCycle: 'h12'}).hourCycle);",
     "new Intl.Locale('en-GB').getWeekInfo?.();",
-    "new Intl.PluralRules('de');",
+    "new Intl.PluralRules('ko');",
     "new Intl.PluralRules('en', {notation: 'scientific'});",
     "print(new Intl.NumberFormat().format(5));",
     "print(new Intl.NumberFormat('en').format('0e99999999999999999999'));",
@@ -264,4 +264,9 @@ fn trailing_zeros_match_chrome() {
 #[test]
 fn rounding_increments_match_chrome() {
     as_chrome("ROUNDING_INCREMENT", vec![include_str!("../chrome148/ROUNDING_INCREMENT.js").to_owned()]);
+}
+
+#[test]
+fn locale_services_match_chrome() {
+    as_chrome("LOCALE_SERVICES", vec![include_str!("../chrome148/LOCALE_SERVICES.js").to_owned()]);
 }

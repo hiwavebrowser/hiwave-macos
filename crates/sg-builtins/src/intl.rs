@@ -1,7 +1,7 @@
 //! `Intl`, as far as it is built, and what its parts have in common: which locale a program asks for, and how it says
 //! what else it wants.
 //!
-//! **English only, by a list.** The answers for `en` and `en-US` were compared with Chrome's. Any other language stops
+//! **Per-service locale lists.** The answers for `en` and `en-US` were compared with Chrome's. An unlisted language stops
 //! the program, because English in its place would be a wrong answer. Without a language a program gets the host's
 //! ([`sg_vm::Host::locale`]); it is never read from the system.
 pub(crate) mod collator;
@@ -59,23 +59,36 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     global(&cx, "Intl", intl)
 }
 
-/// The locales there are answers for.
+// These services use base language data for German and Japanese regions.
+fn resolved_lang(names: &[&'static str], index: usize) -> &'static str {
+    match names[index] {
+        "de-DE" => "de",
+        "ja-JP" => "ja",
+        name => name,
+    }
+}
+
+/// Default locale list for services with English data.
 const ENGLISH: [&str; 2] = ["en", "en-US"];
 const OTHER_LANGUAGE: Halt = Halt::Unsupported("a language other than English");
 
 /// The locale for the `locales` a program gave, as its place in [`ENGLISH`]. Every tag is looked at, as a wrong one is an
 /// error wherever it stands; the first decides.
 fn locale<S: Store>(cx: &Scope<'_, S>, locales: Local) -> Result<usize, Halt> {
+    service_locale(cx, locales, &ENGLISH)
+}
+
+fn service_locale<S: Store>(cx: &Scope<'_, S>, locales: Local, names: &[&str]) -> Result<usize, Halt> {
     let mut first = None;
     each_tag(cx, locales, |cx, tag| {
-        let found = language(cx, tag)?;
+        let found = language(cx, tag, names)?;
         first.get_or_insert(found);
         Ok(())
     })?;
     if let Some(first) = first {
         return first.ok_or(OTHER_LANGUAGE);
     }
-    let hosts = cx.locale().and_then(|locale| ENGLISH.iter().position(|name| *name == locale));
+    let hosts = cx.locale().and_then(|locale| names.iter().position(|name| name.eq_ignore_ascii_case(locale)));
     hosts.ok_or(Halt::Unsupported("the locale of a host that gives none, or another than English"))
 }
 
@@ -161,13 +174,13 @@ fn is_region(text: &str) -> bool {
 
 const OTHER_TAG: Halt = Halt::Unsupported("a language tag with more than a language, a script and a region");
 
-/// The place in [`ENGLISH`] of the locale `tag` names, or `None` for another language. Throws for what is no language at
+/// The place in the service list of the locale `tag` names, or `None` for another language. Throws for what is no language at
 /// all.
-fn language<S: Store>(cx: &Scope<'_, S>, tag: Local) -> Result<Option<usize>, Halt> {
+fn language<S: Store>(cx: &Scope<'_, S>, tag: Local, names: &[&str]) -> Result<Option<usize>, Halt> {
     cx.charge(work(length(cx, tag)))?;
     let units = cx.units(tag);
     match Tag::read(&units) {
-        Tag::Simple(text) => Ok(ENGLISH.iter().position(|name| name.eq_ignore_ascii_case(&text))),
+        Tag::Simple(text) => Ok(names.iter().position(|name| name.eq_ignore_ascii_case(&text))),
         Tag::Wrong => Err(invalid(cx, "Invalid language tag: ", &units)),
         Tag::Other => Err(OTHER_TAG),
     }
@@ -214,9 +227,13 @@ fn get_canonical_locales<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> 
 /// `supportedLocalesOf` of the constructor whose function `asker` names. Chrome has many languages, so one that is not
 /// English is not left out: it stops the program.
 fn supported_locales_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, asker: &'static str) -> Out<'s> {
+    supported_for(cx, args, asker, &ENGLISH)
+}
+
+fn supported_for<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, asker: &'static str, names: &[&str]) -> Out<'s> {
     let list = canonical_list(cx, args.get(0))?;
     Options::new(cx, args.get(1), asker)?.one_of("localeMatcher", &["best fit", "lookup"])?;
-    if list.iter().any(|tag| !ENGLISH.contains(&tag.as_str())) {
+    if list.iter().any(|tag| !names.contains(&tag.as_str())) {
         return Err(OTHER_LANGUAGE);
     }
     array_of(cx, &list)

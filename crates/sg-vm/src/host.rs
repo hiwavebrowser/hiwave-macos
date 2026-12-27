@@ -56,6 +56,7 @@ pub type Collate = fn(locale: &str, a: &[u16], b: &[u16]) -> Option<Ordering>;
 /// English sort options, supplied by the builtins to the installed collation provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Collation {
+    pub locale: &'static str,
     pub sensitivity: &'static str,
     pub case_first: &'static str,
     pub numeric: bool,

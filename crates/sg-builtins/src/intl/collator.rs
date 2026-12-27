@@ -1,10 +1,11 @@
-//! English sort collation. Use the installed ICU provider without copying either input.
-use super::{invalid, locale, supported_locales_of, Options, ENGLISH};
+//! Locale-aware sort collation. Use the installed ICU provider without copying either input.
+use super::{invalid, service_locale, supported_for, Options};
 use crate::iterator::wrong_receiver;
 use crate::string::text::{length, work};
 use crate::{built, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Collation, Halt, Key, Local, Scope, Store};
 
+const LANGS: &[&str] = &["en", "en-US", "de", "de-DE", "ja", "ja-JP", "sv"];
 const CASE: [&str; 3] = ["false", "upper", "lower"];
 const SENSITIVITY: [&str; 4] = ["variant", "base", "accent", "case"];
 const SETTINGS: u8 = 0;
@@ -24,11 +25,11 @@ pub(super) fn install<S: Store>(outer: &Scope<'_, S>, intl: Local) -> Result<(),
 }
 
 fn supported<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    supported_locales_of(cx, &args, "Intl.Collator.supportedLocalesOf")
+    supported_for(cx, &args, "Intl.Collator.supportedLocalesOf", LANGS)
 }
 
 fn read<S: Store>(cx: &Scope<'_, S>, locales: Local, options: Local) -> Result<i32, Halt> {
-    let lang = locale(cx, locales)?;
+    let lang = service_locale(cx, locales, LANGS)?;
     let opts = Options::new(cx, options, "Intl.Collator")?;
     let usage = opts.one_of("usage", &["sort", "search"])?;
     opts.one_of("localeMatcher", &["best fit", "lookup"])?;
@@ -55,6 +56,7 @@ fn read<S: Store>(cx: &Scope<'_, S>, locales: Local, options: Local) -> Result<i
 
 fn unpack(bits: i32) -> Collation {
     Collation {
+        locale: super::resolved_lang(LANGS, bits as usize >> 6),
         numeric: bits & 2 != 0,
         ignore_punctuation: bits & 1 != 0,
         case_first: CASE[(bits as usize >> 4) & 3],
@@ -91,7 +93,7 @@ fn resolved<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let options = unpack(bits);
     let result = cx.object()?;
     let put = |key: &str, value: Local| cx.create(result, cx.key(key)?, value);
-    put("locale", cx.string(ENGLISH[bits as usize >> 6])?)?;
+    put("locale", cx.string(super::resolved_lang(LANGS, bits as usize >> 6))?)?;
     put("usage", cx.string("sort")?)?;
     put("sensitivity", cx.string(options.sensitivity)?)?;
     put("ignorePunctuation", cx.boolean(options.ignore_punctuation))?;
@@ -132,7 +134,7 @@ fn order<'s, S: Store>(cx: &'s Scope<'_, S>, a: Local, b: Local, bits: i32) -> O
     cx.charge(work(m).saturating_add(work(n)))?;
     let result = cx.store().with_string(cx.peek(a), |left| {
         cx.store().with_string(cx.peek(b), |right| {
-            if bits & 63 == 0 {
+            if bits & 63 == 0 && bits >> 6 < 2 {
                 cx.collate("en", left, right)
             } else {
                 cx.sort_compare(unpack(bits), left, right)

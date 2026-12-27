@@ -1,7 +1,7 @@
 //! What the library needs to know of languages. The library itself has no dependencies; this crate holds ICU4X and the
 //! locale data, and [`install`] gives a realm what it can answer.
 //!
-//! **English only, by a list.** A text in another language gets no answer, which stops the program: English in its place
+//! **Service-specific locale lists.** A text in another language gets no answer, which stops the program: English in its place
 //! would be a wrong answer. What languages are called is known for all of them. Neither the locale nor the time zone is ever read from the system here. They are the host's to give.
 #![forbid(unsafe_code)]
 mod tags;
@@ -121,7 +121,8 @@ fn configured(settings: sg_vm::Collation) -> Option<Collator> {
     use icu_collator::options::{AlternateHandling, CaseLevel, MaxVariable, Strength};
     use icu_collator::preferences::{CollationCaseFirst, CollationNumericOrdering};
 
-    let mut prefs = CollatorPreferences::default();
+    let locale = settings.locale.parse::<icu_locale::Locale>().ok()?;
+    let mut prefs = CollatorPreferences::from(&locale);
     prefs.numeric_ordering = Some(if settings.numeric { CollationNumericOrdering::True } else { CollationNumericOrdering::False });
     prefs.case_first = Some(match settings.case_first {
         "upper" => CollationCaseFirst::Upper,
