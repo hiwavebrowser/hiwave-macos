@@ -1,12 +1,13 @@
 //! Persistent handles, host state for native functions, and re-entrant `Scope::run` on `Model` (moving GC).
 
-use sg_bytecode::compile;
+use sg_bytecode::{assemble, compile};
 use sg_vm::model::Model;
 use sg_vm::{intrinsic, Args, Attrs, Halt, Local, Persistent, Scope, Store, Vm, Word};
 use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::rc::Rc;
 
-fn compile_ok(source: &str) -> std::rc::Rc<sg_bytecode::Function> {
+fn compile_ok(source: &str) -> Rc<sg_bytecode::Function> {
     compile(source, 1 << 20).expect("compile")
 }
 
@@ -23,14 +24,20 @@ fn persistent_handles_survive_moving_gc_and_reuse_slots() {
         cx.define(obj, key, val, Attrs::DATA).unwrap();
         p_obj = cx.pin(obj);
 
-        let f = vm.load(&compile_ok("(function (x) { return x + 10; })")).unwrap();
-        let func = cx.run(f).unwrap();
+        let f = vm.load(&compile_ok("globalThis.__cb = function (x) { return x + 10; };")).unwrap();
+        let _ = cx.run(f).unwrap();
+        let func = cx.get_named(cx.at(intrinsic::GLOBAL), "__cb").unwrap();
         p_fn = cx.pin(func);
     }
 
     // Churn allocations to force many moving collections with no Scope locals alive.
-    let churn = vm.load(&compile_ok("var a = []; for (var i = 0; i < 40; i++) a[i] = { n: i, s: 'v' + i }; a.length")).unwrap();
-    assert_eq!(vm.run(churn).unwrap().as_int32(), Some(40));
+    let churn = vm.load(&compile_ok("var a = []; for (var i = 0; i < 40; i++) a[i] = { n: i, s: 'v' + i }; globalThis.__len = a.length;")).unwrap();
+    vm.run(churn).unwrap();
+    {
+        let cx = vm.scope();
+        let len = cx.get_named(cx.at(intrinsic::GLOBAL), "__len").unwrap();
+        assert_eq!(cx.peek(len).as_int32(), Some(40));
+    }
 
     {
         let cx = vm.scope();
@@ -48,7 +55,7 @@ fn persistent_handles_survive_moving_gc_and_reuse_slots() {
         cx.set_pinned(p_obj, replacement);
     }
 
-    assert_eq!(vm.run(churn).unwrap().as_int32(), Some(40));
+    vm.run(churn).unwrap();
 
     {
         let cx = vm.scope();
@@ -74,6 +81,7 @@ fn persistent_handles_survive_moving_gc_and_reuse_slots() {
 struct HostState {
     log: RefCell<Vec<String>>,
     reentrant_script: u32,
+    returning_script: u32,
     throw_script: u32,
     recurse_script: u32,
 }
@@ -85,11 +93,13 @@ fn dispatch_native<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result
         1 => {
             let msg = cx.to_string(args.get(0))?;
             state.log.borrow_mut().push(String::from_utf16_lossy(&cx.units(msg)));
-            // Keep a local across re-entrant script execution + GC.
+            // Keep a local across re-entrant script execution + moving GC.
             let marker = cx.string("outer-ok")?;
-            let nested = cx.run(state.reentrant_script)?;
+            let _ = cx.run(state.reentrant_script)?;
+            // Also verify Scope::run roots a non-undefined heap value returned directly by a program.
+            let direct = cx.run(state.returning_script)?;
             let a = String::from_utf16_lossy(&cx.units(marker));
-            let b = String::from_utf16_lossy(&cx.units(cx.to_string(nested)?));
+            let b = String::from_utf16_lossy(&cx.units(cx.to_string(direct)?));
             cx.string(&format!("{a}:{b}"))
         }
         2 => cx.run(state.throw_script),
@@ -102,12 +112,15 @@ fn dispatch_native<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result
 fn host_state_and_reentrant_scope_run_work_and_guard_stack_depth() {
     let mut vm = Vm::new(Model::new(4096, 1)).unwrap();
     vm.set_native_stack(128 << 10);
-    let reentrant_script = vm.load(&compile_ok("var inner = 'nested-' + (20 + 22); inner")).unwrap();
-    let throw_script = vm.load(&compile_ok("null.foo")).unwrap();
-    let recurse_script = vm.load(&compile_ok("recurse()")).unwrap();
+    let reentrant_script = vm.load(&compile_ok("var inner = 'nested-' + (20 + 22);")).unwrap();
+    let returning_fn = Rc::new(assemble("function ret near 4\n0: LoadConst r2, k0\n1: Return r2\nk0: \"direct-val\"").unwrap());
+    let returning_script = vm.load(&returning_fn).unwrap();
+    let throw_script = vm.load(&compile_ok("null.foo;")).unwrap();
+    let recurse_script = vm.load(&compile_ok("recurse();")).unwrap();
     vm.set_host_state(HostState {
         log: RefCell::new(Vec::new()),
         reentrant_script,
+        returning_script,
         throw_script,
         recurse_script,
     });
@@ -122,19 +135,30 @@ fn host_state_and_reentrant_scope_run_work_and_guard_stack_depth() {
         }
     }
 
-    let main = vm.load(&compile_ok("writeRun('hello') + '|' + inner")).unwrap();
-    let out = vm.run(main).unwrap();
-    let out_str = vm.store.with_string(out, String::from_utf16_lossy);
-    assert_eq!(out_str, "outer-ok:nested-42|nested-42");
+    let main = vm.load(&compile_ok("globalThis.__out = writeRun('hello') + '|' + inner;")).unwrap();
+    vm.run(main).unwrap();
+    {
+        let cx = vm.scope();
+        let out = cx.get_named(cx.at(intrinsic::GLOBAL), "__out").unwrap();
+        assert_eq!(String::from_utf16_lossy(&cx.units(out)), "outer-ok:direct-val|nested-42");
+    }
     assert_eq!(vm.host_state::<HostState>().unwrap().log.borrow().as_slice(), &["hello"]);
 
     // Exceptions from re-entrant Scope::run propagate into outer try/catch.
-    let caught = vm.load(&compile_ok("var got = ''; try { throwRun(); } catch (e) { got = e.name; } got")).unwrap();
-    let caught_out = vm.run(caught).unwrap();
-    assert_eq!(vm.store.with_string(caught_out, String::from_utf16_lossy), "TypeError");
+    let caught = vm.load(&compile_ok("globalThis.__got = ''; try { throwRun(); } catch (e) { globalThis.__got = e.name; }")).unwrap();
+    vm.run(caught).unwrap();
+    {
+        let cx = vm.scope();
+        let got = cx.get_named(cx.at(intrinsic::GLOBAL), "__got").unwrap();
+        assert_eq!(String::from_utf16_lossy(&cx.units(got)), "TypeError");
+    }
 
     // Infinite re-entrant Scope::run hits RangeError cleanly instead of overflowing the native stack.
-    let overflow = vm.load(&compile_ok("var err = ''; try { recurse(); } catch (e) { err = e.name; } err")).unwrap();
-    let overflow_out = vm.run(overflow).unwrap();
-    assert_eq!(vm.store.with_string(overflow_out, String::from_utf16_lossy), "RangeError");
+    let overflow = vm.load(&compile_ok("globalThis.__err = ''; try { recurse(); } catch (e) { globalThis.__err = e.name; }")).unwrap();
+    vm.run(overflow).unwrap();
+    {
+        let cx = vm.scope();
+        let err = cx.get_named(cx.at(intrinsic::GLOBAL), "__err").unwrap();
+        assert_eq!(String::from_utf16_lossy(&cx.units(err)), "RangeError");
+    }
 }

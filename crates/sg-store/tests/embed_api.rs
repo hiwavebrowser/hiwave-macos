@@ -18,15 +18,16 @@ fn host_call<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local
     let state = cx.host_state::<Counter>().expect("counter state");
     state.calls.set(state.calls.get() + 1);
     let prefix = cx.to_string(args.get(0))?;
-    let nested = cx.run(state.script)?;
-    let out = format!("{}:{}", String::from_utf16_lossy(&cx.units(prefix)), cx.peek(nested).as_int32().unwrap_or(-1));
+    let _ = cx.run(state.script)?;
+    let sum = cx.get_named(cx.at(intrinsic::GLOBAL), "__sum")?;
+    let out = format!("{}:{}", String::from_utf16_lossy(&cx.units(prefix)), cx.peek(sum).as_int32().unwrap_or(-1));
     cx.string(&out)
 }
 
 #[test]
 fn heap_store_persistent_handles_and_reentrant_run_under_stress() {
     let mut vm = Vm::new(HeapStore::new(4096, 1)).unwrap();
-    let nested = vm.load(&compile_ok("var z = 0; for (var i = 0; i < 10; i++) z += i; z")).unwrap();
+    let nested = vm.load(&compile_ok("var z = 0; for (var i = 0; i < 10; i++) z += i; globalThis.__sum = z;")).unwrap();
     vm.set_host_state(Counter { calls: Cell::new(0), script: nested });
 
     let pinned_fn: Persistent;
@@ -37,8 +38,9 @@ fn heap_store_persistent_handles_and_reentrant_run_under_stress() {
         let f = cx.function("hostCall", 1, host_call::<HeapStore>).unwrap();
         cx.define(global, cx.key("hostCall").unwrap(), f, Attrs::DATA).unwrap();
 
-        let cb = vm.load(&compile_ok("(function (a) { return hostCall(a); })")).unwrap();
-        pinned_fn = cx.pin(cx.run(cb).unwrap());
+        let cb = vm.load(&compile_ok("globalThis.__fn = function (a) { return hostCall(a); };")).unwrap();
+        let _ = cx.run(cb).unwrap();
+        pinned_fn = cx.pin(cx.get_named(global, "__fn").unwrap());
 
         let o = cx.object().unwrap();
         cx.define(o, cx.key("k").unwrap(), cx.string("promoted").unwrap(), Attrs::DATA).unwrap();
@@ -46,8 +48,8 @@ fn heap_store_persistent_handles_and_reentrant_run_under_stress() {
     }
 
     // Force multiple scavenges + old collections.
-    let churn = vm.load(&compile_ok("var s = ''; for (var i = 0; i < 30; i++) s = 'x' + i; s")).unwrap();
-    let _ = vm.run(churn).unwrap();
+    let churn = vm.load(&compile_ok("var s = ''; for (var i = 0; i < 30; i++) s = 'x' + i;")).unwrap();
+    vm.run(churn).unwrap();
 
     {
         let cx = vm.scope();
