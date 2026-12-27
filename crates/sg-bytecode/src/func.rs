@@ -86,6 +86,7 @@ pub enum EvalBindingKind {
     Let,
     Const,
     SelfName,
+    Import,
 }
 
 /// One statically known binding in an enclosing heap environment visible to direct `eval`.
@@ -99,6 +100,8 @@ pub struct EvalBinding {
 /// One enclosing heap environment along the chain from a direct `eval` call site outward.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EvalScope {
+    /// True if slot 0 of this environment holds a `with` object.
+    pub with_obj: bool,
     /// True if slot 0 of this environment holds a sloppy function's dynamic `eval` var object.
     pub eval_vars: bool,
     /// True if this scope is the enclosing function's `VariableEnvironment`.

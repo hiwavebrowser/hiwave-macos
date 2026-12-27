@@ -180,3 +180,120 @@ fn direct_eval_this_arguments_new_target_nested_non_string_and_completion() {
         "TL:TC:TV"
     );
 }
+
+#[test]
+fn direct_eval_inside_with_sees_object_env_nested_handlers_this_and_delete() {
+    let mut rt = JsRuntime::new().unwrap();
+
+    // Basic `with (o) { eval(...) }`: read, write, compound assign, update, typeof, method `this`, and unscopables.
+    assert_eq!(
+        text(
+            &mut rt,
+            "var hidden = 'outer'; \
+             var o = { x: 10, tag: 'OBJ', hidden: 'inner', m() { return this.tag + ':' + this.x; } }; \
+             o[Symbol.unscopables] = { hidden: true }; \
+             with (o) { \
+               var r1 = eval('x'); \
+               eval('x = 12; x += 3; x++;'); \
+               var r2 = eval('m()'); \
+               var r3 = eval('hidden + \":\" + typeof x + \":\" + typeof noSuchName'); \
+             } \
+             [r1, o.x, r2, r3].join('|');"
+        ),
+        "10|16|OBJ:16|outer:number:undefined"
+    );
+
+    // Nested HTML-handler style `with (doc) { with (el) { eval(...) } }` + `delete` + nested `eval` inside `with`.
+    assert_eq!(
+        text(
+            &mut rt,
+            "globalThis.delGlobal = 99; \
+             var doc = { title: 'DOC', shared: 'fromDoc', keep: 1 }; \
+             var el = { id: 'EL', shared: 'fromEl', dropMe: 7 }; \
+             with (doc) { \
+               with (el) { \
+                 var seen = eval('title + \":\" + id + \":\" + shared'); \
+                 var d1 = eval('delete dropMe'); \
+                 var d2 = eval('delete delGlobal'); \
+                 var d3 = eval('delete neverExisted'); \
+                 var deep = eval('with ({ z: 5 }) { eval(\"title + id + z\") }'); \
+               } \
+             } \
+             [seen, d1, 'dropMe' in el, d2, 'delGlobal' in globalThis, d3, deep].join('|');"
+        ),
+        "DOC:EL:fromEl|true|false|true|false|true|DOCEL5"
+    );
+
+    // Interleaved `eval('var ...')` and `with (o)`: inner `with` shadows outer `eval_vars`,
+    // inner `eval_vars` shadows outer `with`, and `var` inside `with` updates `o.p` if present
+    // while creating the binding in the enclosing function's var environment.
+    assert_eq!(
+        text(
+            &mut rt,
+            "(function () { \
+               eval('var ev = \"fromEval\";'); \
+               var o = { ev: 'fromWith', p: 1 }; \
+               var a, b; \
+               with (o) { \
+                 a = eval('ev'); \
+                 eval('var p = 2; var fresh = 3;'); \
+                 b = (function () { eval('var ev = \"innerEval\";'); return eval('ev'); })(); \
+               } \
+               return [a, b, o.p, p === undefined, fresh, 'fresh' in o].join('|'); \
+             })();"
+        ),
+        "fromWith|innerEval|2|true|3|false"
+    );
+}
+
+#[test]
+fn direct_eval_in_es_modules_and_async_generators() {
+    use rustkit_js::{FetchedModule, ModuleState};
+
+    let mut rt = JsRuntime::new().unwrap();
+
+    // Direct `eval` inside `async function*` reads params/locals and supports async-generator declarations.
+    rt.evaluate_script(
+        "globalThis.__agOut = []; \
+         async function* gen(seed) { \
+           let step = seed + 1; \
+           yield eval('seed * 10 + step'); \
+           eval('async function* inner() { yield 77; } globalThis.__innerGen = inner;'); \
+           for await (const v of globalThis.__innerGen()) { yield v; } \
+         } \
+         (async () => { \
+           for await (const x of gen(4)) globalThis.__agOut.push(x); \
+         })();",
+    )
+    .unwrap();
+    rt.run_jobs().unwrap();
+    assert_eq!(text(&mut rt, "globalThis.__agOut.join(',')"), "45,77");
+
+    // Direct `eval` inside ES module reads local/const/import bindings and mutates exported `let` live.
+    rt.set_module_base("https://example.test/index.html");
+    let handle = rt
+        .begin_module(
+            "https://example.test/main.js",
+            "import { base, live, bump } from './dep.js'; \
+             const local = 10; \
+             const r1 = eval('base + local + live'); \
+             bump(); \
+             const r2 = eval('live'); \
+             let tdz = ''; \
+             try { eval('later'); } catch (e) { tdz = e.name; } \
+             let later = 1; \
+             globalThis.__modEval = [r1, r2, tdz, eval('later')].join('|');",
+        )
+        .unwrap();
+    let reqs = rt.take_module_requests();
+    assert_eq!(reqs.len(), 1);
+    rt.supply_module(
+        &reqs[0],
+        Ok(FetchedModule {
+            final_url: "https://example.test/dep.js".into(),
+            source: "export const base = 5; export let live = 2; export function bump() { eval('live = 42'); }".into(),
+        }),
+    );
+    assert_eq!(rt.poll_module(&handle), ModuleState::Done);
+    assert_eq!(text(&mut rt, "globalThis.__modEval"), "17|42|ReferenceError|1");
+}

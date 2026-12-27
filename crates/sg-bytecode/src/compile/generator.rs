@@ -33,16 +33,10 @@ impl<'a> Body<'a, '_> {
     }
 
     pub(super) fn async_generator_declaration(&mut self, g: &AsyncGeneratorDeclaration, d: u8) -> R {
-        if g.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
         self.async_generator(Some(g.name().sym()), false, g.parameters(), g.body(), g.scopes(), None, g.linear_span(), d)
     }
 
     pub(super) fn async_generator_expression(&mut self, g: &AsyncGeneratorExpression, name: Option<Sym>, d: u8) -> R {
-        if g.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
         self.async_generator(name, g.has_binding_identifier(), g.parameters(), g.body(), g.scopes(), g.name_scope(), g.linear_span(), d)
     }
 
