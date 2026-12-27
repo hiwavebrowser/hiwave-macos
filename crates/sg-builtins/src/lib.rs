@@ -33,6 +33,7 @@ mod message;
 mod number;
 mod object;
 mod promise;
+mod proxy;
 mod reflect;
 mod regexp;
 mod set;
@@ -100,6 +101,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     map::install(&cx)?;
     number::install(&cx)?;
     promise::install(&cx)?;
+    proxy::install(&cx)?;
     reflect::install(&cx)?;
     regexp::install(&cx)?;
     set::install(&cx)?;

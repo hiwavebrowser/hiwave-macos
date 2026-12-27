@@ -177,8 +177,9 @@ impl<S: Store> Pass<'_, '_, '_, S> {
         let mut proto = self.read.proto(object);
         while proto.is_object() {
             self.read.charge(1)?;
-            // The store does not know a typed array's elements.
-            if self.read.class(proto).element_size().is_some() || self.read.own(proto, key).is_some() {
+            // The store does not know a typed array's elements or a proxy's properties.
+            let class = self.read.class(proto);
+            if class == Class::Proxy || class.element_size().is_some() || self.read.own(proto, key).is_some() {
                 return Err(Left::NotPlain);
             }
             proto = self.read.proto(proto);
@@ -240,12 +241,15 @@ impl<S: Store> Pass<'_, '_, '_, S> {
     }
 
     fn object(&mut self, key: Option<Key>, object: S::V) -> Result<bool, Left> {
+        let class = self.read.class(object);
+        if class == Class::Proxy {
+            return Err(Left::NotPlain);
+        }
         let proto = self.no_to_json(object)?;
         if self.read.callable(object) {
             self.limited = true;
             return Ok(false);
         }
-        let class = self.read.class(object);
         let usual = match class {
             Class::Boolean => {
                 self.begin(key)?;

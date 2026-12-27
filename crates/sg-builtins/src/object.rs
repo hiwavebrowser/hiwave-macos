@@ -665,7 +665,12 @@ fn is_prototype_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s
     let object = cx.to_object(args.this())?;
     let walk = cx.child();
     let at = walk.proto(value)?;
+    let mut steps = 0usize;
     loop {
+        steps += 1;
+        if steps > 10_000 {
+            return Err(cx.range_error("Maximum call stack size exceeded"));
+        }
         walk.charge(1)?;
         if !walk.is_object(at) {
             return Ok(cx.boolean(false));
@@ -766,6 +771,7 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         Kind::Null => "Null",
         _ => {
             let object = cx.to_object(this)?;
+            let is_array = cx.is_array_for(object, "Object.prototype.toString")?;
             let own = cx.get(object, Key::TO_STRING_TAG)?;
             if cx.is_string(own) {
                 // Whatever the string holds, unpaired surrogates too.
@@ -773,6 +779,8 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
                 text.extend(cx.units(own));
                 text.push(u16::from(b']'));
                 return cx.string_units(&text);
+            } else if is_array {
+                "Array"
             } else if cx.is_callable(object) {
                 "Function"
             } else {
