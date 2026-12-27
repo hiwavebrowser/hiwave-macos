@@ -6,6 +6,7 @@
 use crate::bytes::Blocks;
 use crate::host::HostPayloads;
 use crate::space::{self, Space};
+use crate::weak::WeakState;
 use crate::{header_slots, OutOfMemory, HEADER_WORDS, LARGE_BYTES, MARKED, PAGE_BYTES, POISON};
 use std::collections::BTreeMap;
 
@@ -33,6 +34,7 @@ pub(crate) struct OldSpace {
     free: [Vec<(u64, usize)>; class(PAGE_WORDS) + 1],
     pub(crate) blocks: Blocks,
     pub(crate) host: HostPayloads,
+    pub(crate) weak: WeakState,
     /// Bytes of objects and their blocks, dead ones included until they are swept.
     used: usize,
     mapped: usize,
@@ -120,6 +122,7 @@ impl OldSpace {
         let blocks = self.blocks.sweep();
         self.count_block(-(blocks as isize));
         self.host.sweep();
+        self.weak.sweep();
         self.free.iter_mut().for_each(Vec::clear);
         let mut large = std::mem::take(&mut self.large);
         large.retain(|_, space| {
