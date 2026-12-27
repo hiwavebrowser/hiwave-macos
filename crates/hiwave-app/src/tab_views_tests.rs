@@ -331,6 +331,7 @@ fn switch_releases_held_input() {
         views.mark_loaded(a);
         let page_a = views.active_content();
         let view_a = rk(&page_a);
+        assert_eq!(read(&page_a, "log.length"), "0", "{mode:?}: the page is there");
         view_a.handle_text_key(0x4A, "j", false, false, false);
         view_a.mouse_down_at_point(100.0, 100.0);
         assert_eq!(read_until(&page_a, "log.join(' ')", |l| l.contains("pointerdown")), "keydown:j pointerdown", "{mode:?}");
@@ -369,6 +370,7 @@ fn a_dead_key_reaches_the_page() {
         load(&views.active_content(), PAGE);
         views.mark_loaded(TabId(9171));
         let content = views.active_content();
+        assert_eq!(read(&content, "log.length"), "0", "{mode:?}: the page is there");
         for up in [false, true] {
             rk(&content).handle_dead_key("KeyE", up, (false, false, true));
         }
