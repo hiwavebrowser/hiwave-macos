@@ -8,8 +8,12 @@ use std::cell::OnceCell;
 pub(crate) struct Attached([OnceCell<Box<dyn Any>>; 4]);
 
 impl<'v, S: Store> Scope<'v, S> {
-    /// Keeps `value`, to be found again by its type.
+    /// Keeps `value`, to be found again by its type. Calling again with an already-attached type is a no-op so
+    /// multiple realms in one VM share caches such as compiled regular expressions.
     pub fn attach<T: Any>(&self, value: T) -> Result<(), Halt> {
+        if self.attached::<T>().is_some() {
+            return Ok(());
+        }
         let mut value: Box<dyn Any> = Box::new(value);
         for place in &self.vm().attached.0 {
             match place.set(value) {

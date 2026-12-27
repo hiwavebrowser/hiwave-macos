@@ -8,6 +8,7 @@
 use crate::async_fn::async_resume;
 use crate::attached::Attached;
 use crate::convert::{string_to_number, to_int32, with_number_text};
+use crate::embed::RealmGuard;
 use crate::host::{Around, Collate, Host, Retag};
 use crate::jobs::{Promises, Resume};
 use crate::numeric::Operator;
@@ -21,7 +22,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 mod module;
+mod realm;
 mod template;
+use realm::sync_realm;
 pub use module::ModuleId;
 
 /// Back-edges and calls between two looks at the interrupt word.
@@ -134,6 +137,7 @@ struct Frame<'a> {
     top: u32,
     d: u8,
     construct: bool,
+    realm: u16,
 }
 
 /// Borrow the active run only for the duration of a direct native call.
@@ -229,68 +233,8 @@ impl<S: Store> Vm<S> {
             running_jobs: Cell::new(false),
             attached: Attached::default(),
         };
-        vm.realm().map_err(|_| OutOfMemory)?;
+        vm.init_realm(0, true).map_err(|_| OutOfMemory)?;
         Ok(vm)
-    }
-
-    fn realm(&self) -> Result<(), Halt> {
-        use intrinsic::*;
-        let registers = self.store.registers();
-        assert!(registers.len() >= FLOOR + NEAR + RESERVE, "a register stack this small");
-        registers[..FLOOR].iter().for_each(|r| r.set(S::V::undefined()));
-        self.store.set_top(FLOOR);
-        let oom = |e: OutOfMemory| e.halt();
-        registers[OBJECT_PROTO].set(S::V::null());
-        registers[OBJECT_PROTO].set(self.store.new_object(&registers[OBJECT_PROTO], Class::Ordinary, 0).map_err(oom)?);
-        let cx = Scope::open(self);
-        // The well-known symbols before any other, so that each has the number its key is written with.
-        for (i, name) in Key::WELL_KNOWN.iter().enumerate() {
-            let each = cx.child();
-            let symbol = each.symbol(each.string(&format!("Symbol.{name}"))?)?;
-            assert_eq!(each.to_key(symbol)?, Key::Symbol(i as u32), "a store numbers its symbols from 0");
-        }
-        let nothing = cx.function_with("", 0, nothing::<S>, false, cx.at(OBJECT_PROTO))?;
-        registers[FUNCTION_PROTO].set(cx.peek(nothing));
-        // Nothing can change it: one per realm, and a program may hold it.
-        let thrower = cx.function_with("", 0, throw_type_error::<S>, false, cx.at(FUNCTION_PROTO))?;
-        cx.define(thrower, names::LENGTH, cx.int(0), Attrs::NONE)?;
-        cx.define(thrower, names::NAME, cx.key_value(names::EMPTY)?, Attrs::NONE)?;
-        cx.prevent_extensions(thrower)?;
-        registers[THROW_TYPE_ERROR].set(cx.peek(thrower));
-        let getter = cx.function_with("", 0, stack_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
-        registers[STACK_GETTER].set(cx.peek(getter));
-        let setter = cx.function_with("", 1, stack_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
-        registers[STACK_SETTER].set(cx.peek(setter));
-        let absent = cx.function_with("", 0, not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
-        registers[NOT_BUILT].set(cx.peek(absent));
-        let values = cx.function_with("values", 0, values_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
-        registers[ARRAY_VALUES].set(cx.peek(values));
-        for (at, class) in [(GLOBAL, Class::Global), (ARRAY_PROTO, Class::Array), (SYMBOL_PROTO, Class::Ordinary), (BIGINT_PROTO, Class::Ordinary)] {
-            registers[at].set(self.store.new_object(&registers[OBJECT_PROTO], class, 0).map_err(oom)?);
-        }
-        for (at, class, value) in [
-            (STRING_PROTO, Class::String, cx.key_value(names::EMPTY)?),
-            (NUMBER_PROTO, Class::Number, cx.int(0)),
-            (BOOLEAN_PROTO, Class::Boolean, cx.boolean(false)),
-        ] {
-            registers[at].set(self.store.new_object(&registers[OBJECT_PROTO], class, 1).map_err(oom)?);
-            self.store.set_slot(registers[at].get(), 0, cx.peek(value));
-        }
-        for (i, kind) in ErrorKind::ALL.into_iter().enumerate() {
-            let parent = if i == 0 { OBJECT_PROTO } else { ERROR_PROTO };
-            registers[ERROR_PROTO + i].set(self.store.new_object(&registers[parent], Class::Ordinary, 0).map_err(oom)?);
-            let proto = cx.at(ERROR_PROTO + i);
-            cx.define(proto, names::NAME, cx.string(kind.name())?, Attrs::HIDDEN)?;
-            cx.define(proto, names::MESSAGE, cx.key_value(names::EMPTY)?, Attrs::HIDDEN)?;
-        }
-        let global = cx.at(GLOBAL);
-        cx.define(global, names::GLOBAL_THIS, global, Attrs::HIDDEN)?;
-        cx.define(global, names::INFINITY, cx.number(f64::INFINITY), Attrs::NONE)?;
-        cx.define(global, names::NAN, cx.number(f64::NAN), Attrs::NONE)?;
-        cx.define(global, names::UNDEFINED, cx.undefined(), Attrs::NONE)?;
-        // A shell assigns `print`, so it is enumerable.
-        cx.define(global, names::PRINT, cx.function("print", 0, print::<S>)?, Attrs::DATA)?;
-        Ok(())
     }
 
     /// Stops the program soon after `word` holds `turn` or `u64::MAX`. The same protocol as the Boa fork's.
@@ -432,8 +376,12 @@ impl<S: Store> Vm<S> {
         // A call no instruction made: by native code, a conversion or an accessor. The loop it starts has a budget
         // of its own, so work made only of such calls would never come to the interrupt word.
         self.charge(1)?;
-        match self.store.callable(self.store.registers()[base].get()) {
-            Some(Callable::Script { code, this }) => self.execute(self.loaded(code), this, base, argc, construct),
+        let callee = self.store.registers()[base].get();
+        match self.store.callable(callee) {
+            Some(Callable::Script { code, this, realm }) => {
+                let _guard = RealmGuard::enter(&self.store, u32::from(realm));
+                self.execute(self.loaded(code), this, base, argc, construct)
+            }
             Some(Callable::Native(n)) => self.call_native(n, base, argc, construct),
             None => Err(self.unworded(ErrorKind::Type, "not a function")),
         }
@@ -445,6 +393,7 @@ impl<S: Store> Vm<S> {
     }
 
     pub(crate) fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+        let _realm_guard = RealmGuard::enter(&self.store, self.store.active_realm());
         if self.counting.get() {
             self.interpret::<true>(entry, this, base, argc, construct)
         } else {
@@ -466,6 +415,8 @@ impl<S: Store> Vm<S> {
         if construct && !constructor {
             return Err(self.unworded(ErrorKind::Type, "not a constructor"));
         }
+        let callee_realm = self.store.function_realm(self.store.registers()[window].get());
+        let _guard = RealmGuard::enter(&self.store, callee_realm);
         let scope = Scope::open(self);
         let result = function(&scope, Args::new(window, argc, construct, trace))?;
         Ok(scope.peek(result))
@@ -595,6 +546,31 @@ impl<S: Store> Vm<S> {
             registers[intrinsic::SCRATCH].set(S::V::undefined());
         }
         Ok(end)
+    }
+
+    /// Prepares a call frame, switching to `callee_realm` when crossing realms and restoring `caller_realm` on error.
+    #[inline(always)]
+    fn prepare_in_realm(
+        &self,
+        callee_realm: u16,
+        next: &Loaded,
+        this: Option<S::V>,
+        from: usize,
+        argc: usize,
+        construct: bool,
+        depth: usize,
+    ) -> Result<(usize, u16), Halt> {
+        let caller_realm = self.store.active_realm() as u16;
+        if callee_realm != caller_realm {
+            realm::switch_realm_cold(&self.store, u32::from(callee_realm));
+        }
+        match self.prepare(next, this, from, argc, construct, depth) {
+            Ok(end) => Ok((end, caller_realm)),
+            Err(e) => {
+                sync_realm(&self.store, caller_realm);
+                Err(e)
+            }
+        }
     }
 
     /// The rest parameter of the call in the window at `from`: an array of the arguments from `first` on.
@@ -1203,13 +1179,11 @@ impl<S: Store> Vm<S> {
                             registers[from + 1].set(registers[from].get());
                         }
                         match store.callable(registers[from].get()) {
-                            Some(Callable::Script { code: number, this }) => {
+                            Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
-                                // The caller's registers above the window stay below `top`: they are scanned again
-                                // when the callee returns, so they must not go stale meanwhile.
-                                let end = ok!(self.prepare(&next, this, from, usize::from(argc), construct, frames.len()));
+                                let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
                                 let caller = std::mem::replace(&mut at, next);
-                                frames.push(Frame { at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing });
+                                frames.push(Frame { at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
                                 (pc, base, constructing) = (0, from, construct);
                                 code = &at.f.code;
                                 feedback = &at.feedback;
@@ -1218,7 +1192,7 @@ impl<S: Store> Vm<S> {
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => {
-                                let current = Frame { at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing };
+                                let current = Frame { at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
                                 let trace = Trace { current, callers: &frames };
                                 set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
                             }
@@ -1258,8 +1232,11 @@ impl<S: Store> Vm<S> {
                         feedback = &at.feedback;
                         r = window(registers, base);
                         if let Some((kind, message)) = refused {
-                            break 'op self.error(kind, message);
+                            let err = self.error(kind, message);
+                            sync_realm(store, caller.realm);
+                            break 'op err;
                         }
+                        sync_realm(store, caller.realm);
                         set!(caller.d, v);
                     }
                     Op::Throw { a } => {
@@ -1332,6 +1309,7 @@ impl<S: Store> Vm<S> {
                     leave!();
                     return Err(halt);
                 };
+                sync_realm(store, caller.realm);
                 (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
                 store.set_top(top);
                 at = caller.at;
