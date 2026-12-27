@@ -9,8 +9,8 @@
 //! A map or set has its table (`sg_object::table`) beside its other slots. The low half of a string's or
 //! BigInt's first word tells its length, and the high half is its hash, 0 until it is asked for.
 //!
-//! Not built yet: the prototype is a slot and not part of the shape, the shape table is never swept, and atoms and
-//! symbols are kept for good.
+//! Not built yet: the prototype is a slot and not part of the shape. Dead shapes, unreferenced dynamic atoms, and
+//! collected dynamic symbols are reclaimed at safe points (`collect` and `end_of_turn`).
 #![forbid(unsafe_code)]
 
 use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, BIGINT, STRING, SYMBOL};
@@ -21,12 +21,15 @@ use sg_vm::{
     Room, Store, Word, MOST_BYTES,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::rc::Rc;
 
 mod buffer_source;
+mod metadata;
 mod weak;
+
+pub(crate) const WELL_KNOWN_SYMBOLS: usize = Key::WELL_KNOWN.len();
 
 const ENV_KIND: u16 = object::FIRST_FREE_KIND;
 const BYTES_KIND: u16 = object::FIRST_FREE_KIND + 1;
@@ -97,18 +100,23 @@ pub(crate) struct Global {
 }
 
 /// What the store keeps outside the heap that a collection must see.
-struct Roots {
+pub(crate) struct Roots {
     registers: Box<[Cell<Value>]>,
     top: Cell<usize>,
     pending: Cell<Value>,
-    atoms: RefCell<Vec<Value>>,
-    /// Every symbol ever made, by its number. A key may be held where no store sees it, so none is let go.
-    symbols: RefCell<Vec<Value>>,
+    pub(crate) atoms: RefCell<Vec<Value>>,
+    /// Well-known symbols (`0..WELL_KNOWN_SYMBOLS`) as direct values, and dynamic symbols (`>= WELL_KNOWN_SYMBOLS`)
+    /// as weak cells (`WEAK_CELL_KIND`) or `Value::undefined()` when freed for reuse.
+    pub(crate) symbols: RefCell<Vec<Value>>,
+    /// Strong roots for dynamic symbols referenced as property keys in live shapes.
+    pub(crate) shape_symbols: RefCell<Vec<Value>>,
+    /// Strong roots for dynamic symbols handed out as `Key::Symbol` during the current turn.
+    pub(crate) turn_symbols: RefCell<Vec<Value>>,
     /// The active realm's globals, swapped in O(1) on realm switch so `global_get`/`global_put` stay a single index.
     globals: RefCell<Vec<Global>>,
     realms: RefCell<Vec<Option<RealmData>>>,
     active_realm: Cell<u32>,
-    global_atoms: RefCell<Vec<u32>>,
+    pub(crate) global_atoms: RefCell<Vec<u32>>,
     pins: RefCell<Vec<Option<Value>>>,
     free_pins: RefCell<Vec<u32>>,
     kept_objects: RefCell<Vec<Value>>,
@@ -122,6 +130,9 @@ impl RootSource<Value> for Roots {
         }
         for atom in self.atoms.borrow_mut().iter_mut().chain(self.symbols.borrow_mut().iter_mut()) {
             *atom = visit(*atom);
+        }
+        for sym in self.shape_symbols.borrow_mut().iter_mut().chain(self.turn_symbols.borrow_mut().iter_mut()) {
+            *sym = visit(*sym);
         }
         for global in self.globals.borrow_mut().iter_mut() {
             global.value = visit(global.value);
@@ -162,6 +173,15 @@ pub struct HeapStore {
     shapes: RefCell<ShapeTable>,
     roots: Rc<Roots>,
     atom_numbers: RefCell<HashMap<Box<[u16]>, u32>>,
+    pinned_atoms: RefCell<HashSet<u32>>,
+    free_atoms: RefCell<Vec<u32>>,
+    free_symbols: RefCell<Vec<u32>>,
+    rooted_shape_symbols: RefCell<HashSet<u32>>,
+    turn_symbol_ids: RefCell<HashSet<u32>>,
+    last_swept_major: Cell<u64>,
+    last_swept_shapes: Cell<usize>,
+    last_swept_atoms: Cell<usize>,
+    last_swept_symbols: Cell<usize>,
     global_numbers: RefCell<HashMap<u32, u32>>,
     stamp: Cell<u64>,
     walked: Rc<Cell<u64>>,
@@ -230,6 +250,8 @@ impl HeapStore {
             pending: Cell::new(Value::undefined()),
             atoms: RefCell::default(),
             symbols: RefCell::default(),
+            shape_symbols: RefCell::default(),
+            turn_symbols: RefCell::default(),
             globals: RefCell::default(),
             realms: RefCell::new(vec![Some(RealmData::default())]),
             active_realm: Cell::new(0),
@@ -246,6 +268,15 @@ impl HeapStore {
             shapes: RefCell::new(ShapeTable::new()),
             roots,
             atom_numbers: RefCell::default(),
+            pinned_atoms: RefCell::default(),
+            free_atoms: RefCell::default(),
+            free_symbols: RefCell::default(),
+            rooted_shape_symbols: RefCell::default(),
+            turn_symbol_ids: RefCell::default(),
+            last_swept_major: Cell::new(0),
+            last_swept_shapes: Cell::new(0),
+            last_swept_atoms: Cell::new(0),
+            last_swept_symbols: Cell::new(0),
             global_numbers: RefCell::default(),
             stamp: Cell::new(0),
             walked: Rc::default(),
@@ -595,31 +626,60 @@ impl Store for HeapStore {
     fn keep_bigint(&self, negative: bool, limbs: &[u64]) -> Result<u32, OutOfMemory> {
         let bigint = self.new_bigint(negative, limbs)?;
         let mut atoms = self.roots.atoms.borrow_mut();
-        let atom = u32::try_from(atoms.len()).map_err(|_| OutOfMemory)?;
-        atoms.push(bigint);
+        let atom = if let Some(slot) = self.free_atoms.borrow_mut().pop() {
+            debug_assert!(atoms[slot as usize].is_undefined());
+            atoms[slot as usize] = bigint;
+            slot
+        } else {
+            let slot = u32::try_from(atoms.len()).map_err(|_| OutOfMemory)?;
+            atoms.push(bigint);
+            slot
+        };
+        self.pinned_atoms.borrow_mut().insert(atom);
         Ok(atom)
     }
 
     fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
-        let number = u32::try_from(self.roots.symbols.borrow().len()).map_err(|_| OutOfMemory)?;
+        let recycled = self.free_symbols.borrow().last().copied();
+        let number = match recycled {
+            Some(n) => n,
+            None => u32::try_from(self.roots.symbols.borrow().len()).map_err(|_| OutOfMemory)?,
+        };
         let scope = self.heap.scope();
         let description = handle(&scope, description.get());
         let symbol = scope.alloc(SYMBOL_KIND, 2).map_err(oom)?;
         scope.store(symbol, DESCRIPTION, description);
         scope.store(symbol, NUMBER, handle(&scope, Value::int32(number as i32)));
-        self.roots.symbols.borrow_mut().push(scope.get(symbol));
+        let entry = if (number as usize) < WELL_KNOWN_SYMBOLS {
+            scope.get(symbol)
+        } else {
+            let cell = scope.alloc_weak(WEAK_CELL_KIND, 0, false).map_err(oom)?;
+            scope.store(cell, 0, symbol);
+            scope.get(cell)
+        };
+        let mut symbols = self.roots.symbols.borrow_mut();
+        if recycled.is_some() {
+            let popped = self.free_symbols.borrow_mut().pop().expect("recycled slot still present");
+            debug_assert_eq!(popped, number);
+            debug_assert!(symbols[number as usize].is_undefined());
+            symbols[number as usize] = entry;
+        } else {
+            debug_assert_eq!(symbols.len(), number as usize);
+            symbols.push(entry);
+        }
         Ok(scope.get(symbol))
     }
 
     fn symbol_key(&self, symbol: Value) -> Key {
         assert_eq!(self.heap.kind_of(symbol), Some(SYMBOL_KIND), "not a symbol");
-        let number = self.heap.read_slot(symbol, NUMBER).and_then(|n| n.as_int32());
-        Key::Symbol(number.expect("a symbol's number") as u32)
+        let number = self.heap.read_slot(symbol, NUMBER).and_then(|n| n.as_int32()).expect("a symbol's number") as u32;
+        self.record_turn_symbol(number, symbol);
+        Key::Symbol(number)
     }
 
     fn key_symbol(&self, key: Key) -> Value {
         let Key::Symbol(number) = key else { panic!("not a symbol's key") };
-        self.roots.symbols.borrow()[number as usize]
+        self.symbol_value(number)
     }
 
     fn symbol_description(&self, symbol: Value) -> Value {
@@ -633,14 +693,31 @@ impl Store for HeapStore {
         }
         let string = self.new_string(units)?;
         let mut atoms = self.roots.atoms.borrow_mut();
-        atoms.push(string);
-        let atom = u32::try_from(atoms.len() - 1).map_err(|_| OutOfMemory)?;
+        let atom = if let Some(slot) = self.free_atoms.borrow_mut().pop() {
+            debug_assert!(atoms[slot as usize].is_undefined());
+            atoms[slot as usize] = string;
+            slot
+        } else {
+            let slot = u32::try_from(atoms.len()).map_err(|_| OutOfMemory)?;
+            atoms.push(string);
+            slot
+        };
         self.atom_numbers.borrow_mut().insert(units.into(), atom);
         Ok(atom)
     }
 
+    fn pin_atom(&self, atom: u32) {
+        self.pin_atom_impl(atom);
+    }
+
+    fn sweep_metadata(&self) {
+        self.sweep_metadata_at_turn_end();
+    }
+
     fn atom(&self, atom: u32) -> Value {
-        self.roots.atoms.borrow()[atom as usize]
+        let value = self.roots.atoms.borrow()[atom as usize];
+        debug_assert!(!value.is_undefined(), "reading swept atom {atom}");
+        value
     }
 
     fn new_env(&self, outer: &Cell<Value>, slots: u16) -> Result<Value, OutOfMemory> {
@@ -799,6 +876,9 @@ impl Store for HeapStore {
             self.define_global(realm, atom, attrs, value.get(), Value::undefined());
             return Ok(());
         }
+        if let Key::Symbol(number) = key {
+            self.root_shape_symbol(number);
+        }
         {
             let scope = self.heap.scope();
             let target = handle(&scope, object.get());
@@ -823,6 +903,9 @@ impl Store for HeapStore {
         if let Some((realm, atom)) = self.global_atom(object.get(), key) {
             self.define_global(realm, atom, attrs, getter.get(), setter.get());
             return Ok(());
+        }
+        if let Key::Symbol(number) = key {
+            self.root_shape_symbol(number);
         }
         {
             let scope = self.heap.scope();

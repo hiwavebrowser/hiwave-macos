@@ -67,7 +67,7 @@ impl HeapStore {
     }
 
     pub(crate) fn collect_impl(&self) {
-        self.heap.collect();
+        self.collect_and_sweep_metadata();
     }
 
     fn weak_key_hash(&self, scope: &Scope<Value>, key: Local) -> u32 {
