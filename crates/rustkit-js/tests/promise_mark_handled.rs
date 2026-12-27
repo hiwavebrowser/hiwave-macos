@@ -4,6 +4,7 @@
 //! already-handled one. The rejection tracker depends on that `Handle` to take a promise that
 //! rejected before the engine marked it off its pending list. Runs in `cargo test -p rustkit-js`.
 
+#![cfg(feature = "boa")]
 use boa_engine::builtins::promise::{OperationType, Promise};
 use boa_engine::context::HostHooks;
 use boa_engine::object::builtins::JsPromise;

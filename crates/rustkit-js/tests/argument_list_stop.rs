@@ -4,6 +4,7 @@
 //! No clock: element 0's getter sets the interrupt word; the other elements are missing, so nothing after
 //! the getter calls into script (where the existing checks run): only a check in the loop can stop it.
 
+#![cfg(feature = "boa")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 

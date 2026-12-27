@@ -3,6 +3,7 @@
 //! bundles name variables `of`; github's `react-core.js` and
 //! `landing-pages.js` died on it (Z2-C3 ledger).
 
+#![cfg(feature = "boa")]
 use boa_engine::{Context, Module, Source};
 use std::path::Path;
 

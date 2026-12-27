@@ -12,6 +12,7 @@
 //! same context then runs a new script, promise jobs and a dynamic import
 //! correctly in the next turn, with the old turn's id still in the word.
 
+#![cfg(feature = "boa")]
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};

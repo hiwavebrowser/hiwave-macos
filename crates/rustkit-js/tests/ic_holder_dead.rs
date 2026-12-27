@@ -14,6 +14,7 @@
 //! Boa's Context directly, so the collection runs between the reads. Runs in
 //! `cargo test -p rustkit-js` (CI and the batch).
 
+#![cfg(feature = "boa")]
 use boa_engine::{Context, JsValue, Source, js_string};
 
 fn eval(context: &mut Context, src: &str) -> JsValue {

@@ -15,6 +15,7 @@
 //! (`clear_kept_objects`, the spec's ClearKeptObjects). The control (no read site) shows the
 //! prototype is freed in this harness. Runs in rustkit-js's integration tests.
 
+#![cfg(feature = "boa")]
 use boa_engine::{Context, Source};
 
 fn prototype_survives(read_through_a_site: bool) -> bool {

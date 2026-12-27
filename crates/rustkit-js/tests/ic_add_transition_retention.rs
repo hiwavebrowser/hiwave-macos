@@ -8,6 +8,7 @@
 //! object; the entry's new shape at the receiver's prototype). Boa's Context directly, so the test
 //! can ClearKeptObjects. Runs in `cargo test -p rustkit-js`.
 
+#![cfg(feature = "boa")]
 use boa_engine::{Context, JsValue, Source, js_string, property::PropertyKey};
 
 #[test]

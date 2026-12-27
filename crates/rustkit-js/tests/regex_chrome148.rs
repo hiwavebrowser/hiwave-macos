@@ -1,6 +1,7 @@
 //! Regular expressions against the answers of Chrome 148.0.7778.216 (`regex_chrome148.txt`: an expression on one
 //! line, `= ` and what Chrome made of it on the next). Characters that differ only in case, classes with `v`, escapes
 //! that are a character only with `u`, surrogates, two groups with one name, names, and loops.
+#![cfg(feature = "boa")]
 use boa_engine::{Context, Source};
 
 const HELPERS: &str = r"

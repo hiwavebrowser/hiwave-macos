@@ -11,6 +11,7 @@
 //! Cases: `docs/diagnostics/2026-11-20/import_source_phase_cases.json`; Chrome's answers from
 //! `import_source_phase_chrome.mjs` beside it.
 
+#![cfg(feature = "boa")]
 use boa_engine::builtins::promise::PromiseState;
 use boa_engine::module::MapModuleLoader;
 use boa_engine::{Context, JsError, JsValue, Module, Source, js_string};

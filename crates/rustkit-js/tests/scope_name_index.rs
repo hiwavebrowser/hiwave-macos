@@ -6,6 +6,7 @@
 //! YouTube's 10.9 MB `kevlar_base` bundle (one function, about 9,000
 //! variables) took 5.6 s to parse and 6.4 s to compile.
 
+#![cfg(feature = "boa")]
 use std::time::{Duration, Instant};
 
 use boa_engine::{Context, Script, Source};
