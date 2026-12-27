@@ -129,3 +129,39 @@ fn classic_scripts_share_top_level_let_const_class_and_enforce_spec_rules() {
         .join()
         .expect("global_lexical panicked");
 }
+
+/// Completion values observed from classic scripts in Chrome 148, including empty
+/// branches and normal finally clauses, under ordinary and moving collections.
+#[test]
+fn script_completion_matches_chrome() {
+    let cases = [
+        ("try { 17 } catch (e) { 99 }", "17"),
+        ("try { throw {name:'RangeError'} } catch(e) { e.name + ': caught' }", "RangeError: caught"),
+        ("3; try { 4; throw 2 } catch {}", "undefined"),
+        ("5; try {} finally { 99 }", "undefined"),
+        ("try { 42 } finally { 99 }", "42"),
+        ("try { throw 1 } catch(e) { let msg = e + 3; msg } finally { 99 }", "4"),
+        ("try { try { throw 7 } finally { 4 } } catch (e) { e + 1 }", "8"),
+        ("{ let i = 2; if (i) { const v = i + 1; v } }", "3"),
+        ("9; if (false) 3", "undefined"),
+        ("7; { let k = 1; }", "7"),
+        ("var c = 0; while (c < 3) { c++; c * 2 }", "6"),
+        ("var n = 0; try { 1 } finally { n++; }", "1"),
+        ("try { throw {k:12} } catch({k}) { if (k>0) k; else 0 }", "12"),
+        ("try { 21; (function(){ 55; })(); 7 } finally { try { 123 } catch {} }", "7"),
+        ("try { 1; throw 3 } catch(e) { if (false) 12 }", "undefined"),
+    ];
+    std::thread::Builder::new().stack_size(16 << 20).spawn(move || {
+        for stress in [0, 1] {
+            let vm = Vm::new(HeapStore::new(1 << 16, stress)).unwrap();
+            sg_builtins::install(&vm).unwrap();
+            for (source, expected) in cases {
+                let prog = vm.load(&compile_ok(source)).unwrap();
+                let cx = vm.scope();
+                let result = cx.run(prog).unwrap();
+                let actual = String::from_utf16_lossy(&cx.to_units(result).unwrap());
+                assert_eq!(actual, expected, "{source} under stress {stress}");
+            }
+        }
+    }).unwrap().join().unwrap();
+}
