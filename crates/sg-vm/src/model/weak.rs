@@ -52,6 +52,101 @@ mod tests {
 }
 
 impl Model {
+    pub(super) fn collect(&self) {
+        let mut heap = self.heap.borrow_mut();
+        let heap = &mut *heap;
+        let mut old = std::mem::take(&mut heap.objects);
+        let old_base = heap.base;
+        heap.base += old.len() as u64;
+        heap.collections += 1;
+        let mut moved: Vec<Option<u64>> = vec![None; old.len()];
+        let mut new: Vec<Object> = Vec::new();
+        let base = heap.base;
+        let mut forward = |v: Value, new: &mut Vec<Object>| {
+            if !matches!(v.kind(), Kind::String | Kind::Symbol | Kind::BigInt | Kind::Object) {
+                return v;
+            }
+            let i = index(v, old_base, old.len());
+            let to = *moved[i].get_or_insert_with(|| {
+                new.push(std::mem::replace(&mut old[i], Object::Moved));
+                base + new.len() as u64 - 1
+            });
+            Value(v.0 & !PAYLOAD | to)
+        };
+        for cell in self.registers[..self.top.get()].iter().chain([&self.pending]) {
+            cell.set(forward(cell.get(), &mut new));
+        }
+        for v in heap.atoms.iter_mut().chain(&mut heap.symbols) {
+            *v = forward(*v, &mut new);
+        }
+        let active = heap.active_realm as usize;
+        for (idx, realm) in heap.realms.iter_mut().enumerate() {
+            let Some(realm) = realm else { continue };
+            if idx != active {
+                for r in &mut realm.regs {
+                    *r = forward(*r, &mut new);
+                }
+            }
+            for g in &mut realm.globals {
+                g.value = forward(g.value, &mut new);
+                g.setter = forward(g.setter, &mut new);
+            }
+        }
+        for pin in &mut heap.pins {
+            if let Some(v) = pin {
+                *v = forward(*v, &mut new);
+            }
+        }
+        for kept in &mut heap.kept_objects {
+            *kept = forward(*kept, &mut new);
+        }
+        for (reg, held) in &mut heap.pending_cleanups {
+            *reg = forward(*reg, &mut new);
+            *held = forward(*held, &mut new);
+        }
+        let mut scanned = 0;
+        while scanned < new.len() {
+            let mut object = std::mem::replace(&mut new[scanned], Object::Moved);
+            match &mut object {
+                Object::Env { outer, slots } => {
+                    *outer = forward(*outer, &mut new);
+                    slots.iter_mut().for_each(|v| *v = forward(*v, &mut new));
+                }
+                Object::Obj(o) => {
+                    o.proto = forward(o.proto, &mut new);
+                    o.elements.iter_mut().chain(&mut o.slots).for_each(|v| *v = forward(*v, &mut new));
+                    for p in &mut o.props {
+                        p.value = forward(p.value, &mut new);
+                        p.setter = forward(p.setter, &mut new);
+                    }
+                    if let Some(table) = &mut o.table {
+                        for (key, value) in table.entries.values_mut() {
+                            (*key, *value) = (forward(*key, &mut new), forward(*value, &mut new));
+                        }
+                    }
+                    if let Code::Script { env, this, .. } = &mut o.code {
+                        *env = forward(*env, &mut new);
+                        *this = this.map(|v| forward(v, &mut new));
+                    }
+                }
+                Object::Symbol { description, .. } => *description = forward(*description, &mut new),
+                Object::WeakCell(c) => {
+                    c.registry = forward(c.registry, &mut new);
+                    c.held = forward(c.held, &mut new);
+                }
+                Object::String(_) | Object::BigInt { .. } | Object::Bytes(_) | Object::Moved => {}
+            }
+            new[scanned] = object;
+            scanned += 1;
+        }
+        finish_weak_collect(heap, &mut old, old_base, &mut moved, &mut new, &mut scanned);
+        heap.limit = (new.len() * 2).max(1 << 16);
+        let pieces = || new.iter().filter_map(|object| if let Object::Bytes(bytes) = object { Some(bytes) } else { None });
+        heap.bytes = pieces().map(|bytes| bytes.data.len() as u64).sum();
+        heap.maximums = pieces().filter_map(|bytes| bytes.maximum).fold(0, u64::saturating_add);
+        heap.objects = new;
+    }
+
     pub(super) fn alloc_host_impl(
         &self,
         proto: &Cell<Value>,
