@@ -86,7 +86,7 @@ impl OriginState {
         *self.last_throw.borrow_mut() = None;
     }
 
-    pub(crate) fn record_throw_in(&self, at: &Loaded, pc: u32, frames: &[super::Frame<'_>]) {
+    pub(super) fn record_throw_in(&self, at: &Loaded, pc: u32, frames: &[super::Frame<'_>]) {
         let mut slot = self.last_throw.borrow_mut();
         if slot.is_some() {
             return;

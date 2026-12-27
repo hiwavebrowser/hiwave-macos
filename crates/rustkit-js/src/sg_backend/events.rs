@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 const MAX_SCRIPTS: usize = 4096;
 const MAX_REPORTS: usize = 256;
+const MAX_REJECTION_REPORTS: usize = 10_000;
 const MAX_REPORTED_TEXTS: usize = 1024;
 const MAX_UNSUPPORTED: usize = 64;
 const MAX_REJECTION_ROUNDS: usize = 16;
@@ -37,6 +38,7 @@ pub(crate) struct SgDiag {
     script_count: Cell<usize>,
     documents: RefCell<HashMap<usize, String>>,
     reports: RefCell<VecDeque<ErrorReport>>,
+    rejection_reports: RefCell<VecDeque<ErrorReport>>,
     reported_texts: RefCell<VecDeque<String>>,
     unsupported: RefCell<Vec<(String, String, u64, Option<ScriptPosition>)>>,
     /// Maps `sg_vm::RealmId.0` -> `rustkit_js::RealmId.0`.
@@ -60,6 +62,7 @@ impl SgDiag {
             script_count: Cell::new(0),
             documents: RefCell::default(),
             reports: RefCell::default(),
+            rejection_reports: RefCell::default(),
             reported_texts: RefCell::default(),
             unsupported: RefCell::default(),
             realm_map: RefCell::default(),
@@ -139,6 +142,14 @@ impl SgDiag {
     }
 
     pub(crate) fn push_report(&self, report: ErrorReport) {
+        if report.rejection {
+            let mut reports = self.rejection_reports.borrow_mut();
+            if reports.len() >= MAX_REJECTION_REPORTS {
+                reports.pop_front();
+            }
+            reports.push_back(report);
+            return;
+        }
         let mut reports = self.reports.borrow_mut();
         if reports.len() >= MAX_REPORTS {
             reports.pop_front();
@@ -169,7 +180,9 @@ impl SgDiag {
         if !self.error_reports_on.get() {
             return Vec::new();
         }
-        self.reports.borrow_mut().drain(..).collect()
+        let mut out: Vec<ErrorReport> = self.reports.borrow_mut().drain(..).collect();
+        out.extend(self.rejection_reports.borrow_mut().drain(..));
+        out
     }
 
     pub(crate) fn take_reported_texts(&self) -> Vec<String> {
