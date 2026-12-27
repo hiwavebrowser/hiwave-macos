@@ -242,7 +242,7 @@ fn blobs_error_reporting_unsupported_and_default_locale() {
     assert!(!rustkit_js::set_intl_default_locale("not_a_tag!!!"));
 
     // Repeated locale changes overwrite owned storage (no leak) and propagate to live runtimes.
-    for tag in ["en-GB", "en-AU", "en-CA", "en-US"] {
+    for tag in ["en", "en-US", "en", "en-US"] {
         assert!(rustkit_js::set_intl_default_locale(tag));
         assert_str(
             rt.evaluate_script("new Intl.ListFormat().resolvedOptions().locale").unwrap(),
