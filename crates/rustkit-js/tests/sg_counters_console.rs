@@ -38,7 +38,7 @@ fn console_assert_count_time_table_group_and_trace() {
     let mut rt = JsRuntime::new().unwrap();
     let logs: Arc<Mutex<Vec<(LogLevel, String)>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = logs.clone();
-    rt.set_console_handler(Arc::new(move |level, msg: &str, _, _| {
+    rt.set_console_handler(Box::new(move |level, msg: &str, _, _| {
         sink.lock().unwrap().push((level, msg.to_owned()));
     }));
 
