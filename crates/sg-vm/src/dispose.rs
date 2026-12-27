@@ -83,7 +83,7 @@ impl<S: Store> Vm<S> {
             }
         }
         if has_err {
-            return Err(self.raise(cx.peek(cur_err)));
+            return Err(cx.throw(cur_err));
         }
         Ok(())
     }
