@@ -285,6 +285,31 @@ fn allocate<S: Store>(cx: &Scope<'_, S>, array: Local, length: u64, given: Local
     Ok(())
 }
 
+/// Transfer host bytes to the current realm without looking up replaceable globals.
+pub fn host_buffer<'s, S: Store>(cx: &'s Scope<'_, S>, data: Vec<u8>) -> Out<'s> {
+    let buffer = cx.object_with(cx.at(kept::BUFFER), Class::ArrayBuffer, 1)?;
+    cx.set_slot(buffer, 0, cx.take_bytes(data)?);
+    Ok(buffer)
+}
+
+/// A byte view with its original intrinsic prototype and a lazily materialized buffer.
+pub fn host_byte_array<'s, S: Store>(cx: &'s Scope<'_, S>, data: Vec<u8>, clamped: bool) -> Out<'s> {
+    let class = if clamped { Class::Uint8ClampedArray } else { Class::Uint8Array };
+    let array = cx.object_with(proto_of(cx, class), class, 4)?;
+    let length = data.len();
+    let bytes = cx.take_bytes(data)?;
+    place(cx, array, bytes, cx.undefined(), 0, cx.number(length as f64));
+    Ok(array)
+}
+
+/// Allocate zeroed canvas storage through the same limits as a script-created array.
+pub fn blank_pixels<'s, S: Store>(cx: &'s Scope<'_, S>, length: u64) -> Out<'s> {
+    let class = Class::Uint8ClampedArray;
+    let array = cx.object_with(proto_of(cx, class), class, 4)?;
+    allocate(cx, array, length, cx.number(length as f64))?;
+    Ok(array)
+}
+
 fn place<S: Store>(cx: &Scope<'_, S>, array: Local, bytes: Local, buffer: Local, offset: u64, length: Local) {
     cx.set_slot(array, BYTES, bytes);
     cx.set_slot(array, BUFFER, buffer);

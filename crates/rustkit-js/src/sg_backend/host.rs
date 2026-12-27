@@ -373,52 +373,15 @@ fn rk_take_bytes<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Loc
     let Some(vec) = state.byte_stash.borrow_mut().remove(&key) else {
         return Ok(cx.undefined());
     };
-    let bytes = cx.take_bytes(vec)?;
-    let ab_ctor = cx.get_named(cx.at(intrinsic::GLOBAL), "ArrayBuffer")?;
-    let ab_proto = cx.get_named(ab_ctor, "prototype")?;
-    let ab = cx.object_with(ab_proto, Class::ArrayBuffer, 1)?;
-    cx.set_slot(ab, 0, bytes);
-    Ok(ab)
+    sg_builtins::host_buffer(cx, vec)
 }
 
 fn read_bytes_from<'s>(cx: &'s Scope<'_, HeapStore>, value: Local<'s>) -> Result<Option<Vec<u8>>, Halt> {
-    if !cx.is_object(value) {
-        return Ok(None);
-    }
-    let (bytes_obj, offset, len) = if cx.class(value) == Class::ArrayBuffer {
-        let b = cx.slot(value, 0)?;
-        let len = cx.bytes_info(b).length;
-        (b, 0u64, len)
-    } else if let Some(view) = cx.view(value) {
-        let b = cx.slot(value, 0)?;
-        let elem = cx.class(value).element_size().unwrap_or(1) as u64;
-        (b, view.offset, view.length.saturating_mul(elem))
-    } else if let Some(view) = cx.data_view(value) {
-        let b = cx.slot(value, 0)?;
-        (b, view.offset, view.length)
-    } else {
-        return Ok(None);
-    };
-    let mut out = Vec::with_capacity(len as usize);
-    for i in 0..len {
-        let byte = cx
-            .read_as(Class::Uint8Array, bytes_obj, offset + i, true)?
-            .and_then(|v| cx.to_number(v).ok())
-            .unwrap_or(0.0) as u8;
-        out.push(byte);
-    }
-    Ok(Some(out))
+    HeapStore::with_buffer_source(cx, value, <[u8]>::to_vec)
 }
 
 fn make_u8_array<'s>(cx: &'s Scope<'_, HeapStore>, vec: Vec<u8>) -> Result<Local<'s>, Halt> {
-    let len = vec.len();
-    let bytes = cx.take_bytes(vec)?;
-    let ab_ctor = cx.get_named(cx.at(intrinsic::GLOBAL), "ArrayBuffer")?;
-    let ab_proto = cx.get_named(ab_ctor, "prototype")?;
-    let ab = cx.object_with(ab_proto, Class::ArrayBuffer, 1)?;
-    cx.set_slot(ab, 0, bytes);
-    let u8_ctor = cx.get_named(cx.at(intrinsic::GLOBAL), "Uint8Array")?;
-    cx.construct(u8_ctor, &[ab, cx.int(0), cx.number(len as f64)])
+    sg_builtins::host_byte_array(cx, vec, false)
 }
 
 fn rk_utf8_encode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
@@ -472,11 +435,10 @@ fn rk_utf8_decode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Lo
 }
 
 fn rk_binary_decode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(bytes) = read_bytes_from(cx, args.get(0))? else {
-        return cx.string("");
-    };
-    let units: Vec<u16> = bytes.into_iter().map(u16::from).collect();
-    cx.string_units(&units)
+    let units = HeapStore::with_buffer_source(cx, args.get(0), |bytes| {
+        bytes.iter().copied().map(u16::from).collect::<Vec<_>>()
+    })?;
+    cx.string_units(units.as_deref().unwrap_or_default())
 }
 
 fn rk_binary_encode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
@@ -502,10 +464,8 @@ fn rk_base64_decode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<
 }
 
 fn rk_base64_encode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(bytes) = read_bytes_from(cx, args.get(0))? else {
-        return cx.string("");
-    };
-    cx.string(&STANDARD.encode(bytes))
+    let encoded = HeapStore::with_buffer_source(cx, args.get(0), |bytes| STANDARD.encode(bytes))?;
+    cx.string(encoded.as_deref().unwrap_or_default())
 }
 
 fn rk_blob_url<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
@@ -543,20 +503,37 @@ fn rk_blob_revoke<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Lo
 }
 
 fn rk_pixels_out<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    if let Some(state) = cx.host_state::<SgHostState>() {
-        if let Some(bytes) = read_bytes_from(cx, args.get(0))? {
+    let held = cx.host_state::<SgHostState>().and_then(|state| state.pixel_slot.take());
+    let length = match cx.kind(args.get(0)) {
+        sg_vm::Kind::Int32 | sg_vm::Kind::Double => cx.to_number(args.get(0))?,
+        _ => -1.0,
+    };
+    const MAX_PIXEL_BYTES: f64 = (16384 * 16384 * 4) as f64;
+    if !(0.0..=MAX_PIXEL_BYTES).contains(&length) || length.fract() != 0.0 {
+        return Err(cx.range_error("not a pixel length"));
+    }
+    let len = length as usize;
+    let fresh = cx.to_boolean(args.get(1));
+    if let Some(data) = held.filter(|bytes| !fresh && bytes.len() == len) {
+        sg_builtins::host_byte_array(cx, data, true)
+    } else {
+        sg_builtins::blank_pixels(cx, len as u64)
+    }
+}
+
+fn rk_pixels_in<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let value = args.get(0);
+    if !cx.is_object(value) || cx.class(value) != Class::Uint8ClampedArray {
+        return Ok(cx.int(-2));
+    }
+    let Some(view) = cx.view(value) else { return Ok(cx.int(-1)) };
+    if cx.to_boolean(args.get(1)) {
+        if let Some(state) = cx.host_state::<SgHostState>() {
+            let Some(bytes) = read_bytes_from(cx, value)? else { return Ok(cx.int(-1)) };
             state.pixel_slot.put(bytes);
         }
     }
-    Ok(cx.undefined())
-}
-
-fn rk_pixels_in<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
-    match state.pixel_slot.take() {
-        Some(bytes) => make_u8_array(cx, bytes),
-        None => Ok(cx.null()),
-    }
+    Ok(cx.number(view.length as f64))
 }
 
 fn rk_run_document_script<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
