@@ -5,7 +5,7 @@ use crate::{
     handle, oom, Global, HeapStore, A, BYTES_KIND, DESCRIPTION, EPHEMERON_KIND, FINALIZER_KIND, FIXED, INLINE, NUMBER,
     PROTO, SYMBOL_KIND, WEAK_CELL_KIND, WEAK_TABLE_KIND,
 };
-use sg_heap::{Local, Scope};
+use sg_heap::{Heap, Local, Scope};
 use sg_object::{object, Root};
 use sg_value::Value;
 use sg_vm::{Attrs, Class, Key, OutOfMemory, Word};
@@ -67,7 +67,7 @@ impl HeapStore {
     }
 
     pub(crate) fn collect_impl(&self) {
-        self.heap.collect();
+        self.collect_and_sweep_metadata();
     }
 
     fn weak_key_hash(&self, scope: &Scope<Value>, key: Local) -> u32 {
@@ -513,27 +513,28 @@ impl HeapStore {
         self.roots.free_pins.borrow_mut().push(handle);
     }
 
-    pub(crate) fn new_symbol_impl(&self, description: &Cell<Value>, private: bool) -> Result<Value, OutOfMemory> {
-        const PRIVATE_BIT: u32 = 1 << 31;
-        let len = self.roots.symbols.borrow().len();
-        let limit = if private { (PRIVATE_BIT - 1) as usize } else { PRIVATE_BIT as usize };
-        if len >= limit {
-            return Err(OutOfMemory);
-        }
-        let number = if private { PRIVATE_BIT | len as u32 } else { len as u32 };
-        let scope = self.heap.scope();
-        let description = handle(&scope, description.get());
-        let symbol = scope.alloc(SYMBOL_KIND, 2).map_err(oom)?;
-        scope.store(symbol, DESCRIPTION, description);
-        scope.store(symbol, NUMBER, handle(&scope, Value::int32(number as i32)));
-        self.roots.symbols.borrow_mut().push(scope.get(symbol));
-        Ok(scope.get(symbol))
+    /// Returns a weak handle to this store's heap for thread-level collection.
+    pub fn collect_handle(&self) -> CollectHandle {
+        CollectHandle(std::rc::Rc::downgrade(&self.heap))
+    }
+}
+
+/// Weak handle to a [`HeapStore`]'s heap for thread-level collection without extending its lifetime.
+#[derive(Clone)]
+pub struct CollectHandle(std::rc::Weak<Heap<Value>>);
+
+impl CollectHandle {
+    /// Whether the underlying store is still alive.
+    pub fn is_alive(&self) -> bool {
+        self.0.strong_count() > 0
     }
 
-    pub(crate) fn symbol_key_impl(&self, symbol: Value) -> Key {
-        const PRIVATE_BIT: u32 = 1 << 31;
-        assert_eq!(self.heap.kind_of(symbol), Some(SYMBOL_KIND), "not a symbol");
-        let number = self.heap.read_slot(symbol, NUMBER).and_then(|n| n.as_int32()).expect("a symbol's number") as u32;
-        if number & PRIVATE_BIT != 0 { Key::Private(number) } else { Key::Symbol(number) }
+    /// Runs a full collection and releases finalized host payloads if the store is still alive.
+    /// Returns live heap bytes after collection, or `None` once the store has been dropped.
+    pub fn collect(&self) -> Option<u64> {
+        let heap = self.0.upgrade()?;
+        heap.collect();
+        heap.release_finalized();
+        Some(heap.used_bytes() as u64)
     }
 }

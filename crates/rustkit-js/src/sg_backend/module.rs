@@ -1,26 +1,44 @@
 //! ES module host for the Striped Gorilla (`sg`) backend, implementing the HTML module loading, import-map,
-//! integrity, and evaluation surface on `sg_bytecode::compile_module` and `sg_vm::Vm::{add_module, link, evaluate}`.
+//! integrity, dynamic `import()`, and evaluation surface on `sg_bytecode::compile_module` and
+//! `sg_vm::Vm::{add_module, link, evaluate}`.
 
 use super::convert::format_halt;
+use super::host::SgHostState;
 use super::COMPILE_STACK;
 use crate::module_rules::{
     of_realm, DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, RealmModuleRules, WantedModule,
+    ELEMENT_SRC,
 };
 use crate::{JsError, JsRuntime};
 use sg_bytecode::compile_module;
 use sg_store::HeapStore;
-use sg_vm::{ModuleId, Vm};
+use sg_vm::{Args, ErrorKind, Halt, Local, ModuleId, Persistent, Scope, Vm};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 #[derive(Default)]
 pub(crate) struct SgModuleHost {
     pub(crate) rules: RealmModuleRules<usize>,
-    /// Loaded modules by `(realm_idx, canonical_url)`.
+    /// Loaded modules by `(sg_realm_idx, canonical_url)`.
     modules: HashMap<(usize, String), LoadedModule>,
-    /// Root handles started by `begin_module_served`, keyed by `(realm_idx, url)`.
+    /// Modules already linked and evaluated.
+    evaluated: HashSet<ModuleId>,
+    /// Root handles started by `begin_module_served`, keyed by `(sg_realm_idx, url)`.
     roots: HashMap<(usize, String), RootEntry>,
     /// Modules currently waiting on missing dependencies.
     pending: Vec<(usize, String)>,
+    /// Pending dynamic `import()` promises waiting for their module graph to finish loading.
+    dynamic_waiters: Vec<PendingImport>,
+    /// Failures recorded for dynamic imports.
+    dynamic_failures: Vec<DynamicImportFailure>,
+}
+
+struct PendingImport {
+    realm: usize,
+    specifier: String,
+    url: String,
+    promise: Persistent,
 }
 
 struct LoadedModule {
@@ -39,11 +57,26 @@ enum RootEntry {
 }
 
 impl SgModuleHost {
-    pub(crate) fn drop_realm(&mut self, realm: usize) {
+    pub(crate) fn drop_realm(&mut self, vm: &Vm<HeapStore>, realm: usize) {
         self.rules.forget_realm(&realm);
         self.modules.retain(|(r, _), _| *r != realm);
         self.roots.retain(|(r, _), _| *r != realm);
         self.pending.retain(|(r, _)| *r != realm);
+        let mut keep = Vec::new();
+        for w in self.dynamic_waiters.drain(..) {
+            if w.realm == realm {
+                vm.unpin(w.promise);
+            } else {
+                keep.push(w);
+            }
+        }
+        self.dynamic_waiters = keep;
+    }
+
+    pub(crate) fn unpin_all(&mut self, vm: &Vm<HeapStore>) {
+        for w in self.dynamic_waiters.drain(..) {
+            vm.unpin(w.promise);
+        }
     }
 
     pub(crate) fn set_base(&mut self, url: &str) {
@@ -54,8 +87,8 @@ impl SgModuleHost {
         self.rules.add_import_map(realm, text)
     }
 
-    fn resolve(&self, realm: usize, referrer: &str, specifier: &str) -> Result<String, String> {
-        let (_, res) = self.rules.resolve_specifier(&realm, specifier, Some(referrer));
+    fn resolve(&self, realm: usize, referrer: Option<&str>, specifier: &str) -> Result<String, String> {
+        let (_, res) = self.rules.resolve_specifier(&realm, specifier, referrer);
         res
     }
 
@@ -89,7 +122,7 @@ impl SgModuleHost {
         let mut missing = Vec::new();
         for (idx, req) in requests.into_iter().enumerate() {
             let spec = String::from_utf16_lossy(&req);
-            let resolved = self.resolve(realm, served, &spec)?;
+            let resolved = self.resolve(realm, Some(served), &spec)?;
             if let Some(dep) = self.modules.get(&(realm, resolved.clone())) {
                 vm.set_module(id, idx, dep.id);
             } else {
@@ -180,7 +213,7 @@ impl SgModuleHost {
         Ok(ModuleHandle(url.to_owned(), realm))
     }
 
-    pub(crate) fn supply_module(
+    fn record_supply(
         &mut self,
         vm: &Vm<HeapStore>,
         realm: usize,
@@ -209,13 +242,258 @@ impl SgModuleHost {
             }
         }
     }
+}
 
-    pub(super) fn poll_module(
-        &mut self, vm: &Vm<HeapStore>, handle: &ModuleHandle,
-        jobs: &super::JobBudget, deadline: &super::ExecutionDeadline,
-    ) -> ModuleState {
-        let key = (handle.1, handle.0.clone());
-        let id = match self.roots.get(&key) {
+fn make_type_error<'s>(cx: &'s Scope<'_, HeapStore>, msg: &str) -> Result<Local<'s>, Halt> {
+    let _ = cx.error(ErrorKind::Type, msg);
+    cx.caught()
+}
+
+fn ensure_evaluated(
+    modules: &Rc<RefCell<SgModuleHost>>,
+    vm: &Vm<HeapStore>,
+    id: ModuleId,
+) -> Result<(), Halt> {
+    if modules.borrow().evaluated.contains(&id) {
+        return Ok(());
+    }
+    vm.link(id)?;
+    vm.evaluate(id)?;
+    modules.borrow_mut().evaluated.insert(id);
+    Ok(())
+}
+
+/// Host handler for dynamic `import(specifier)` installed on `Vm::set_dynamic_import`.
+pub(crate) fn sg_dynamic_import<'s>(
+    cx: &'s Scope<'_, HeapStore>,
+    specifier: Local<'s>,
+) -> Result<Local<'s>, Halt> {
+    let promise = sg_builtins::new_promise(cx)?;
+    let spec_str = match cx.to_units(specifier) {
+        Ok(u) => String::from_utf16_lossy(&u),
+        Err(Halt::Throw) => {
+            let reason = cx.caught()?;
+            sg_builtins::reject_promise(cx, promise, reason)?;
+            return Ok(promise);
+        }
+        Err(halt) => return Err(halt),
+    };
+    let Some(state) = cx.host_state::<SgHostState>() else {
+        let reason = make_type_error(cx, "dynamic import unavailable")?;
+        sg_builtins::reject_promise(cx, promise, reason)?;
+        return Ok(promise);
+    };
+    let modules = state.modules.clone();
+    let realm = cx.vm().active_realm().index() as usize;
+
+    enum Action {
+        Ready(ModuleId, String),
+        Failed(String, String),
+        Wait,
+    }
+
+    let action = {
+        let mut host = modules.borrow_mut();
+        match host.resolve(realm, None, &spec_str) {
+            Err(msg) => Action::Failed(String::new(), msg),
+            Ok(url) => {
+                let mut seen = HashSet::new();
+                match host.graph_ready(realm, &url, &mut seen) {
+                    Err(msg) => Action::Failed(url, msg),
+                    Ok(true) => match host.modules.get(&(realm, url.clone())).map(|m| m.id) {
+                        Some(id) => Action::Ready(id, url),
+                        None => Action::Failed(url, "module not loaded".into()),
+                    },
+                    Ok(false) => {
+                        host.request_if_new(realm, &url);
+                        let pinned = cx.pin(promise);
+                        host.dynamic_waiters.push(PendingImport {
+                            realm,
+                            specifier: spec_str.clone(),
+                            url,
+                            promise: pinned,
+                        });
+                        Action::Wait
+                    }
+                }
+            }
+        }
+    };
+
+    match action {
+        Action::Wait => {}
+        Action::Failed(url, msg) => {
+            modules.borrow_mut().dynamic_failures.push(DynamicImportFailure {
+                specifier: spec_str,
+                url,
+                reason: msg.clone(),
+            });
+            let reason = make_type_error(cx, &msg)?;
+            sg_builtins::reject_promise(cx, promise, reason)?;
+        }
+        Action::Ready(id, url) => match ensure_evaluated(&modules, cx.vm(), id) {
+            Ok(()) => {
+                let ns = cx.module_namespace(id)?;
+                sg_builtins::resolve_promise(cx, promise, ns)?;
+            }
+            Err(Halt::Throw) => {
+                let reason = cx.caught()?;
+                modules.borrow_mut().dynamic_failures.push(DynamicImportFailure {
+                    specifier: spec_str,
+                    url,
+                    reason: "module evaluation threw".into(),
+                });
+                sg_builtins::reject_promise(cx, promise, reason)?;
+            }
+            Err(halt) => {
+                let msg = format_halt(cx.vm(), halt);
+                modules.borrow_mut().dynamic_failures.push(DynamicImportFailure {
+                    specifier: spec_str,
+                    url,
+                    reason: msg.clone(),
+                });
+                let reason = make_type_error(cx, &msg)?;
+                sg_builtins::reject_promise(cx, promise, reason)?;
+            }
+        },
+    }
+    Ok(promise)
+}
+
+/// Native helper for `JsRuntime::register_module_script_function(name)`.
+pub(crate) fn sg_module_script<'s>(
+    cx: &'s Scope<'_, HeapStore>,
+    args: Args<'s>,
+) -> Result<Local<'s>, Halt> {
+    let Some(state) = cx.host_state::<SgHostState>() else {
+        return Ok(cx.undefined());
+    };
+    if !cx.is_string(args.get(0)) {
+        return Ok(cx.undefined());
+    }
+    let url = String::from_utf16_lossy(&cx.units(args.get(0)));
+    let integrity = cx
+        .is_string(args.get(1))
+        .then(|| String::from_utf16_lossy(&cx.units(args.get(1))));
+    let realm = cx.vm().active_realm().index() as usize;
+    {
+        let host = state.modules.borrow();
+        let mut elems = host.rules.elements.borrow_mut();
+        let list = elems.entry(url.clone()).or_default();
+        if of_realm(list, &realm).is_none() {
+            list.push((realm, integrity));
+        }
+        host.rules.record_source(&realm, &url);
+    }
+    cx.string(&format!("{ELEMENT_SRC}{url}"))
+}
+
+pub(crate) fn supply_and_settle(
+    modules: &Rc<RefCell<SgModuleHost>>,
+    vm: &Vm<HeapStore>,
+    realm: usize,
+    url: &str,
+    outcome: Result<FetchedModule, String>,
+) {
+    modules.borrow_mut().record_supply(vm, realm, url, outcome);
+    loop {
+        enum Ready {
+            Ok(PendingImport, ModuleId),
+            Err(PendingImport, String),
+        }
+        let next = {
+            let mut host = modules.borrow_mut();
+            let mut found = None;
+            for i in 0..host.dynamic_waiters.len() {
+                if host.dynamic_waiters[i].realm != realm {
+                    continue;
+                }
+                let mut seen = HashSet::new();
+                let w_url = host.dynamic_waiters[i].url.clone();
+                match host.graph_ready(realm, &w_url, &mut seen) {
+                    Ok(false) => {}
+                    Err(msg) => {
+                        let w = host.dynamic_waiters.remove(i);
+                        found = Some(Ready::Err(w, msg));
+                        break;
+                    }
+                    Ok(true) => {
+                        let w = host.dynamic_waiters.remove(i);
+                        if let Some(id) = host.modules.get(&(realm, w.url.clone())).map(|m| m.id) {
+                            found = Some(Ready::Ok(w, id));
+                        } else {
+                            found = Some(Ready::Err(w, "module not loaded".into()));
+                        }
+                        break;
+                    }
+                }
+            }
+            found
+        };
+        let Some(ready) = next else { break };
+        match ready {
+            Ready::Err(w, msg) => {
+                modules.borrow_mut().dynamic_failures.push(DynamicImportFailure {
+                    specifier: w.specifier,
+                    url: w.url,
+                    reason: msg.clone(),
+                });
+                let cx = vm.scope();
+                if let (Ok(p), Ok(reason)) = (cx.pinned(w.promise), make_type_error(&cx, &msg)) {
+                    let _ = sg_builtins::reject_promise(&cx, p, reason);
+                }
+                vm.unpin(w.promise);
+            }
+            Ready::Ok(w, id) => {
+                let eval = ensure_evaluated(modules, vm, id);
+                let cx = vm.scope();
+                if let Ok(p) = cx.pinned(w.promise) {
+                    match eval {
+                        Ok(()) => {
+                            if let Ok(ns) = cx.module_namespace(id) {
+                                let _ = sg_builtins::resolve_promise(&cx, p, ns);
+                            }
+                        }
+                        Err(Halt::Throw) => {
+                            if let Ok(reason) = cx.caught() {
+                                modules.borrow_mut().dynamic_failures.push(DynamicImportFailure {
+                                    specifier: w.specifier,
+                                    url: w.url,
+                                    reason: "module evaluation threw".into(),
+                                });
+                                let _ = sg_builtins::reject_promise(&cx, p, reason);
+                            }
+                        }
+                        Err(halt) => {
+                            let msg = format_halt(vm, halt);
+                            modules.borrow_mut().dynamic_failures.push(DynamicImportFailure {
+                                specifier: w.specifier,
+                                url: w.url,
+                                reason: msg.clone(),
+                            });
+                            if let Ok(reason) = make_type_error(&cx, &msg) {
+                                let _ = sg_builtins::reject_promise(&cx, p, reason);
+                            }
+                        }
+                    }
+                }
+                vm.unpin(w.promise);
+            }
+        }
+    }
+}
+
+pub(crate) fn poll_module_entry(
+    modules: &Rc<RefCell<SgModuleHost>>,
+    vm: &Vm<HeapStore>,
+    handle: &ModuleHandle,
+    jobs: &super::JobBudget,
+    deadline: &super::ExecutionDeadline,
+) -> ModuleState {
+    let key = (handle.1, handle.0.clone());
+    let id = {
+        let mut host = modules.borrow_mut();
+        let id = match host.roots.get(&key) {
             Some(RootEntry::Done) => return ModuleState::Done,
             Some(RootEntry::Failed(e)) => return ModuleState::Failed(e.clone()),
             Some(RootEntry::Threw(e)) => return ModuleState::Threw(e.clone()),
@@ -223,44 +501,46 @@ impl SgModuleHost {
             None => return ModuleState::Failed("unknown module handle".into()),
         };
         let mut seen = HashSet::new();
-        match self.graph_ready(handle.1, &handle.0, &mut seen) {
+        match host.graph_ready(handle.1, &handle.0, &mut seen) {
             Ok(false) => return ModuleState::Loading,
             Err(e) => {
-                self.roots.insert(key, RootEntry::Failed(e.clone()));
+                host.roots.insert(key, RootEntry::Failed(e.clone()));
                 return ModuleState::Failed(e);
             }
-            Ok(true) => {}
+            Ok(true) => id,
         }
-        if let Err(halt) = vm.link(id) {
+    };
+    if let Err(halt) = vm.link(id) {
+        let msg = format_halt(vm, halt);
+        modules.borrow_mut().roots.insert(key, RootEntry::Failed(msg.clone()));
+        return ModuleState::Failed(msg);
+    }
+    match vm.evaluate(id) {
+        Ok(()) => {
+            modules.borrow_mut().evaluated.insert(id);
+            if let Err(msg) = jobs.drain(vm, deadline, false) {
+                modules.borrow_mut().roots.insert(key, RootEntry::Threw(msg.clone()));
+                return ModuleState::Threw(msg);
+            }
+            modules.borrow_mut().roots.insert(key, RootEntry::Done);
+            ModuleState::Done
+        }
+        Err(halt) => {
             let msg = format_halt(vm, halt);
-            self.roots.insert(key, RootEntry::Failed(msg.clone()));
-            return ModuleState::Failed(msg);
-        }
-        match vm.evaluate(id) {
-            Ok(()) => {
-                if let Err(msg) = jobs.drain(vm, deadline, false) {
-                    self.roots.insert(key, RootEntry::Threw(msg.clone()));
-                    return ModuleState::Threw(msg);
-                }
-                self.roots.insert(key, RootEntry::Done);
-                ModuleState::Done
-            }
-            Err(halt) => {
-                let msg = format_halt(vm, halt);
-                self.roots.insert(key, RootEntry::Threw(msg.clone()));
-                ModuleState::Threw(msg)
-            }
+            modules.borrow_mut().roots.insert(key, RootEntry::Threw(msg.clone()));
+            ModuleState::Threw(msg)
         }
     }
 }
 
 impl JsRuntime {
     pub fn set_module_base(&mut self, url: &str) {
-        self.sg.modules.set_base(url);
+        self.sg.modules.borrow_mut().set_base(url);
     }
 
     pub fn add_import_map(&mut self, text: &str) -> Result<Vec<String>, String> {
-        self.sg.modules.add_import_map(self.current_realm.0, text)
+        let realm = self.sg.current_module_realm();
+        self.sg.modules.borrow_mut().add_import_map(realm, text)
     }
 
     pub fn begin_module(&mut self, url: &str, source: &str) -> Result<ModuleHandle, String> {
@@ -272,30 +552,33 @@ impl JsRuntime {
     }
 
     pub fn take_dynamic_import_failures(&mut self) -> Vec<DynamicImportFailure> {
-        Vec::new()
+        self.sg.modules.borrow_mut().dynamic_failures.drain(..).collect()
     }
 
     pub fn name_module(&mut self, url: &str, integrity: Option<&str>) {
+        let realm = self.sg.current_module_realm();
         self.sg
             .modules
+            .borrow()
             .rules
             .elements
             .borrow_mut()
             .entry(url.to_owned())
             .or_default()
-            .push((self.current_realm.0, integrity.map(str::to_owned)));
+            .push((realm, integrity.map(str::to_owned)));
     }
 
     pub fn module_integrity(&self, url: &str) -> Option<String> {
-        self.sg.modules.integrity_for(self.current_realm.0, url)
+        let realm = self.sg.current_module_realm();
+        self.sg.modules.borrow().integrity_for(realm, url)
     }
 
     pub fn register_module_script_function(&mut self, name: &str) -> Result<(), JsError> {
-        self.sg.register_html_dda(name)
+        self.sg.register_module_script(name)
     }
 
     pub fn take_module_requests(&mut self) -> Vec<WantedModule> {
-        self.sg.modules.rules.requested.borrow_mut().drain(..).collect()
+        self.sg.modules.borrow().rules.requested.borrow_mut().drain(..).collect()
     }
 
     pub fn supply_module(&mut self, requested: impl Into<WantedModule>, outcome: Result<FetchedModule, String>) {

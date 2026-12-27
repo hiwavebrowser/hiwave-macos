@@ -13,8 +13,8 @@ use self::host::{
 };
 use crate::limits::ExecutionDeadline;
 use crate::types::{
-    ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack,
-    JsError, JsValue, KeptFunction, RealmId, SCRIPT_THREAD_STACK_SIZE,
+    ConsoleHandler, ConsoleStacks, ErrorReport, GroupFunction, HandleFunction, HostFunctionWithCaller,
+    HostFunctionWithStack, JsError, JsValue, KeptFunction, RealmId, ScriptPosition, SCRIPT_THREAD_STACK_SIZE,
 };
 use crate::module_rules::{FetchedModule, ModuleHandle, ModuleState};
 use crate::{Modal, ScriptFilter, SyncNet};
@@ -24,7 +24,7 @@ use base64::Engine as _;
 use sg_bytecode::{compile_script, CompileError};
 use sg_store::HeapStore;
 use sg_vm::{intrinsic, Attrs, Halt, Persistent, Vm};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::AtomicU64;
@@ -32,6 +32,25 @@ use std::sync::Arc;
 
 const HOST_FN_CAP: usize = 256;
 pub(crate) const COMPILE_STACK: usize = SCRIPT_THREAD_STACK_SIZE / 2;
+
+thread_local! {
+    static SG_COLLECTORS: RefCell<Vec<sg_store::CollectHandle>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn collect_thread_heaps() -> u64 {
+    let live: Vec<sg_store::CollectHandle> = SG_COLLECTORS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(sg_store::CollectHandle::is_alive);
+        list.clone()
+    });
+    let mut total = 0u64;
+    for handle in live {
+        if let Some(bytes) = handle.collect() {
+            total = total.saturating_add(bytes);
+        }
+    }
+    total
+}
 
 const B64_LOOSE: GeneralPurpose = GeneralPurpose::new(
     &base64::alphabet::STANDARD,
@@ -92,9 +111,10 @@ pub(crate) struct SgRuntime {
     pub(crate) byte_stash: Stash,
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
-    pub(crate) modules: module::SgModuleHost,
+    pub(crate) modules: Rc<RefCell<module::SgModuleHost>>,
     wasm: HashMap<usize, Rc<rustkit_wasm::SgWasmRealm>>,
     deadline: Rc<ExecutionDeadline>,
+    locale_gen: u64,
 }
 
 impl Drop for SgRuntime {
@@ -102,6 +122,7 @@ impl Drop for SgRuntime {
         for (_, wasm) in self.wasm.drain() {
             wasm.release(&self.vm);
         }
+        self.modules.borrow_mut().unpin_all(&self.vm);
         for handle in self.kept.drain(..) {
             self.vm.unpin(handle);
         }
@@ -136,8 +157,15 @@ impl SgRuntime {
         config: &crate::JsRuntimeConfig,
     ) -> Result<Self, JsError> {
         let store = HeapStore::new(1 << 20, 0);
+        let collect_handle = store.collect_handle();
+        SG_COLLECTORS.with(|cell| {
+            let mut list = cell.borrow_mut();
+            list.retain(sg_store::CollectHandle::is_alive);
+            list.push(collect_handle);
+        });
         let mut vm = Vm::new(store).map_err(|_| JsError::ExecutionError("out of memory".into()))?;
-        vm.set_host(Box::new(SystemClock));
+        let (locale_gen, clock) = SystemClock::current();
+        vm.set_host(Box::new(clock));
         vm.set_allow_global_names(true);
         sg_intl::install(&vm);
         sg_builtins::install(&vm).map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
@@ -145,13 +173,21 @@ impl SgRuntime {
         let byte_stash = Stash::default();
         let pixel_slot = PixelSlot::default();
         let blobs = Blobs::default();
+        let modules = Rc::new(RefCell::new(module::SgModuleHost::default()));
+        vm.set_dynamic_import(module::sg_dynamic_import);
         vm.set_host_state(SgHostState {
             callbacks: RefCell::new(HashMap::new()),
             console_handler: RefCell::new(None),
             console_buffer: RefCell::new(Vec::new()),
+            reported_errors: RefCell::new(Vec::new()),
+            error_reports: RefCell::new(Vec::new()),
+            error_reports_on: Cell::new(false),
+            error_keep_text: Cell::new(false),
+            unsupported: RefCell::new(Vec::new()),
             byte_stash: byte_stash.clone(),
             pixel_slot: pixel_slot.clone(),
             blobs: blobs.clone(),
+            modules: modules.clone(),
             sync_net,
             modal,
             script_filter,
@@ -185,10 +221,19 @@ impl SgRuntime {
             byte_stash,
             pixel_slot,
             blobs,
-            modules: module::SgModuleHost::default(),
+            modules,
             wasm: HashMap::new(),
             deadline,
+            locale_gen,
         })
+    }
+
+    fn sync_locale(&mut self) {
+        if convert::locale_generation() != self.locale_gen {
+            let (generation, clock) = SystemClock::current();
+            self.vm.set_host(Box::new(clock));
+            self.locale_gen = generation;
+        }
     }
 
     fn current_sg_realm(&self) -> Result<sg_vm::RealmId, JsError> {
@@ -289,7 +334,7 @@ impl SgRuntime {
             wasm.release(&self.vm);
         }
         self.blobs.borrow_mut().drop_realm(realm.0);
-        self.modules.drop_realm(realm.0);
+        self.modules.borrow_mut().drop_realm(&self.vm, sg_id.index() as usize);
         if let Some(state) = self.vm.host_state::<SgHostState>() {
             state.callbacks.borrow_mut().retain(|(r, _), _| *r != sg_id);
         }
@@ -318,6 +363,34 @@ impl SgRuntime {
         let value = value?;
         drained.map_err(JsError::ExecutionError)?;
         Ok(value)
+    }
+
+    pub(crate) fn set_error_reports(&mut self, on: bool, keep_text: bool) {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state.error_reports_on.set(on);
+            state.error_keep_text.set(keep_text);
+        }
+    }
+
+    pub(crate) fn take_error_reports(&mut self) -> Vec<ErrorReport> {
+        self.vm
+            .host_state::<SgHostState>()
+            .map(|s| if s.error_reports_on.get() { s.error_reports.borrow_mut().drain(..).collect() } else { Vec::new() })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn take_reported_errors(&mut self) -> Vec<String> {
+        self.vm
+            .host_state::<SgHostState>()
+            .map(|s| s.reported_errors.borrow_mut().drain(..).collect())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn take_unsupported(&mut self) -> Vec<(String, String, u64, Option<ScriptPosition>)> {
+        self.vm
+            .host_state::<SgHostState>()
+            .map(|s| s.unsupported.borrow_mut().drain(..).collect())
+            .unwrap_or_default()
     }
 
     pub(crate) fn set_console_handler(&mut self, handler: Arc<ConsoleHandler>) {
@@ -402,6 +475,7 @@ impl SgRuntime {
     }
 
     pub(crate) fn evaluate_script(&mut self, source: &str, drain_jobs: bool) -> Result<JsValue, JsError> {
+        self.sync_locale();
         self.vm.release_finalized();
         let main = compile_script(source, COMPILE_STACK).map_err(map_compile_err)?;
         let prog = self
@@ -694,30 +768,42 @@ impl SgRuntime {
         self.define_global_native(name, 1, script_runner_native)
     }
 
+    pub(crate) fn register_module_script(&mut self, name: &str) -> Result<(), JsError> {
+        self.define_global_native(name, 2, module::sg_module_script)
+    }
+
+    pub(crate) fn current_module_realm(&self) -> usize {
+        self.current_sg_realm()
+            .map(|r| r.index() as usize)
+            .unwrap_or(self.current_realm.0)
+    }
+
     pub(crate) fn begin_module_served(&mut self, url: &str, served: &str, source: &str) -> Result<ModuleHandle, String> {
         let sg_realm = self.current_sg_realm().map_err(|e| e.to_string())?;
-        let realm_idx = self.current_realm.0;
+        let realm_idx = sg_realm.index() as usize;
         let vm = &self.vm;
-        let modules = &mut self.modules;
-        vm.with_realm(sg_realm, || modules.begin_module_served(vm, realm_idx, url, served, source))
+        let modules = self.modules.clone();
+        vm.with_realm(sg_realm, || modules.borrow_mut().begin_module_served(vm, realm_idx, url, served, source))
     }
 
     pub(crate) fn supply_module(&mut self, url: &str, outcome: Result<FetchedModule, String>) {
         if let Ok(sg_realm) = self.current_sg_realm() {
-            let realm_idx = self.current_realm.0;
+            let realm_idx = sg_realm.index() as usize;
             let vm = &self.vm;
-            let modules = &mut self.modules;
-            vm.with_realm(sg_realm, || modules.supply_module(vm, realm_idx, url, outcome));
+            let modules = self.modules.clone();
+            vm.with_realm(sg_realm, || {
+                module::supply_and_settle(&modules, vm, realm_idx, url, outcome);
+            });
         }
     }
 
     pub(crate) fn poll_module(&mut self, handle: &ModuleHandle) -> ModuleState {
-        let Some(sg_realm) = self.realms.get(handle.1).copied().flatten() else {
+        let Some(sg_realm) = self.realms.iter().flatten().find(|r| r.index() as usize == handle.1).copied() else {
             return ModuleState::Failed("the realm was dropped".into());
         };
         let vm = &self.vm;
-        let modules = &mut self.modules;
-        vm.with_realm(sg_realm, || modules.poll_module(vm, handle, &self.jobs, &self.deadline))
+        let modules = self.modules.clone();
+        vm.with_realm(sg_realm, || module::poll_module_entry(&modules, vm, handle, &self.jobs, &self.deadline))
     }
 
     pub(crate) fn stash_base64(&mut self, key: u64, base64: &str) -> bool {

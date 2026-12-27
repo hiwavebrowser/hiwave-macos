@@ -21,6 +21,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod eval;
 mod module;
 mod realm;
 mod template;
@@ -208,6 +209,7 @@ pub struct Vm<S: Store> {
     /// The instruction the next run of the loop starts at, when it is a generator going on: its frame is in place.
     pub(crate) resuming: Cell<Option<u32>>,
     pub(crate) resume: Cell<Resume<S>>,
+    pub(crate) dynamic_import: Cell<Option<crate::embed::DynamicImport<S>>>,
     pub(crate) running_jobs: Cell<bool>,
     pub(crate) attached: Attached,
     /// Pinned `typeof` result strings (indexed by `type_of_index`), lazily populated on first use.
@@ -244,6 +246,7 @@ impl<S: Store> Vm<S> {
             promises: Cell::new(Promises::missing()),
             resuming: Cell::new(None),
             resume: Cell::new(async_resume::<S>),
+            dynamic_import: Cell::new(None),
             running_jobs: Cell::new(false),
             attached: Attached::default(),
             typeof_strings: std::array::from_fn(|_| Cell::new(u32::MAX)),
@@ -313,6 +316,7 @@ impl<S: Store> Vm<S> {
             consts.push(match k {
                 Const::Str(s) => {
                     let atom = self.store.intern(s)?;
+                    self.store.pin_atom(atom);
                     Loadable { atom, key: Key::of_units(s, |_| Ok(atom))?, global: u32::MAX }
                 }
                 Const::BigInt(limbs) => Loadable { atom: self.store.keep_bigint(false, limbs)?, key: Key::Index(0), global: u32::MAX },
@@ -337,6 +341,7 @@ impl<S: Store> Vm<S> {
             }
         }
         let name = self.store.intern(&utf16(&f.name))?;
+        self.store.pin_atom(name);
         let feedback = (0..f.feedback).map(|_| Cell::new(0)).collect();
         let templates = f.templates.iter().map(|_| Cell::new(None)).collect();
         let nested = f.functions.iter().map(|g| self.add(g)).collect::<Result<Vec<_>, _>>()?;
@@ -843,7 +848,19 @@ impl<S: Store> Vm<S> {
                 }
             }
             Op::ImportMeta { d, env, depth, slot } => set!(d, ok!(self.import_meta(&r[usize::from(env)], depth, slot))),
+            Op::ImportCall { d, a } => set!(d, ok!(self.import_call(get!(a)))),
             Op::NotBuilt {} => return Err(Halt::Unsupported(at.f.not_built.unwrap_or("a function that is not built"))),
+            Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } => self.eval_op(op, r, at)?,
+            Op::AddDisposable { stack, a, async_mode } => ok!(self.add_disposable(&r[usize::from(stack)], &r[usize::from(a)], async_mode != 0)),
+            Op::DisposeSync { stack, err, why } => ok!(self.dispose_sync(&r[usize::from(stack)], &r[usize::from(err)], &r[usize::from(why)])),
+            Op::DisposePop { d, o, mode, stack } => {
+                if !ok!(self.dispose_pop(&r[usize::from(stack)], &r[usize::from(d)], &r[usize::from(o)], &r[usize::from(mode)])) {
+                    set!(mode, S::V::int32(-1));
+                }
+            }
+            Op::SuppressError { d, prev, new_err, has_err } => {
+                set!(d, ok!(self.suppress_error(&r[usize::from(prev)], &r[usize::from(new_err)], &r[usize::from(has_err)])));
+            }
             Op::CheckObject { a } => {
                 let v = get!(a);
                 if v.is_nullish() {
@@ -1185,26 +1202,17 @@ impl<S: Store> Vm<S> {
                     Op::JumpNotGe { a, b, to, fb } => if !compare!(a, b, fb, >=, Relation::GreaterEqual) { jump!(to) },
 
                     Op::Call { d, w, argc, fb: _ } | Op::Construct { d, w, argc, fb: _ } | Op::ConstructAs { d, w, argc, fb: _ } => {
-                        charge!();
-                        calls += 1;
-                        let construct = !matches!(*op, Op::Call { .. });
-                        let from = base + usize::from(w);
-                        if matches!(*op, Op::Construct { .. }) {
-                            // `new f()`: `new.target` is the function.
-                            registers[from + 1].set(registers[from].get());
-                        }
+                        charge!(); calls += 1;
+                        let (construct, from) = (!matches!(*op, Op::Call { .. }), base + usize::from(w));
+                        if matches!(*op, Op::Construct { .. }) { registers[from + 1].set(registers[from].get()); }
                         match store.callable(registers[from].get()) {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
                                 let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
-                                let caller = std::mem::replace(&mut at, next);
-                                frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
+                                frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
                                 if BOUNDED { remaining = self.loop_limit; }
                                 (pc, base, constructing) = (0, from, construct);
-                                code = &at.f.code;
-                                feedback = &at.feedback;
-                                r = window(registers, base);
-                                top = top.max(end);
+                                (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => {
@@ -1300,7 +1308,21 @@ impl<S: Store> Vm<S> {
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
-                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    | Op::GetAsyncIterator { .. } | Op::CheckIterResult { .. }
+                    | Op::IteratorClose { .. } | Op::AddDisposable { .. } | Op::DisposeSync { .. } | Op::DisposePop { .. } | Op::SuppressError { .. }
+                    | Op::ImportMeta { .. } | Op::ImportCall { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    Op::DirectEval { d, .. } | Op::DirectEvalList { d, .. } => {
+                        charge!(); calls += 1;
+                        if let Some((number, eval_base)) = ok!(self.prepare_direct_eval(op, base, top, &at)) {
+                            let next = self.loaded(number);
+                            let end = ok!(self.prepare(next, None, eval_base, 0, false, frames.len()));
+                            frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 });
+                            if BOUNDED { remaining = self.loop_limit; }
+                            (pc, base, constructing) = (0, eval_base, false);
+                            (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
+                            store.set_top(top);
+                        }
+                    }
                     Op::Debugger {} => {}
                     Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),
                     Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),
@@ -1412,6 +1434,9 @@ impl<S: Store> Vm<S> {
         cx.define(f, names::LENGTH, cx.int(loaded.f.length.into()), Attrs::CONFIGURABLE)?;
         cx.define(f, names::NAME, cx.key_value(Key::Name(loaded.name))?, Attrs::CONFIGURABLE)?;
         if loaded.f.flags.generator {
+            if loaded.f.flags.async_fn {
+                return self.furnish_async_generator(&cx, f);
+            }
             return self.furnish_generator(&cx, f);
         }
         if loaded.f.flags.async_fn {
