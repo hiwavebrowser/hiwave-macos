@@ -453,7 +453,7 @@ impl JsRuntime {
             Ok(id)
         }
         #[cfg(feature = "sg")]
-        { self.sg.create_realm() }
+        return self.sg.create_realm();
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         Err(JsError::NotInitialized)
     }
@@ -524,7 +524,7 @@ impl JsRuntime {
             set.map(|_| ()).map_err(|e| JsError::ExecutionError(e.to_string()))
         }
         #[cfg(feature = "sg")]
-        { self.sg.expose_realm_global(holder, name, target) }
+        return self.sg.expose_realm_global(holder, name, target);
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = (holder, name, target); Err(JsError::NotInitialized) }
     }
@@ -661,7 +661,7 @@ impl JsRuntime {
             *self.diag.console_held.borrow_mut() = counter;
         }
         #[cfg(not(feature = "boa"))]
-        let _ = counter;
+        { let _ = counter; }
     }
 
     /// Hand the handler each console argument's type, and a string's length,
@@ -974,9 +974,7 @@ impl JsRuntime {
             reports
         }
         #[cfg(not(feature = "boa"))]
-        {
-            Vec::new()
-        }
+        { Vec::new() }
     }
 
     /// What listeners and timers threw since the last call (reported by
@@ -989,9 +987,7 @@ impl JsRuntime {
             self.diag.take_reported_texts()
         }
         #[cfg(not(feature = "boa"))]
-        {
-            Vec::new()
-        }
+        { Vec::new() }
     }
 
     /// Unimplemented members the embedder's scripts reported page script
@@ -1004,9 +1000,7 @@ impl JsRuntime {
             self.diag.take_unsupported()
         }
         #[cfg(not(feature = "boa"))]
-        {
-            Vec::new()
-        }
+        { Vec::new() }
     }
 
     /// Evaluate one of the embedder's own scripts (never page script) as
@@ -1532,13 +1526,7 @@ impl JsRuntime {
         }
 
         #[cfg(feature = "sg")]
-        {
-            let _ = (path, install);
-            if let Some(path) = path {
-                self.sources.remember(path, source);
-            }
-            self.sg.evaluate_script(source, true)
-        }
+        return self.sg.evaluate_script(source, true);
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = (path, install); Err(JsError::NotInitialized) }
     }
@@ -1693,9 +1681,7 @@ impl JsRuntime {
         self.context
             .set_interrupt_word(control.as_ref().map(|c| c.word().clone()));
         #[cfg(feature = "sg")]
-        if let Some(c) = &control {
-            self.sg.set_interrupt(c.word().clone(), self.deadline.turn.get());
-        }
+        if let Some(c) = &control { self.sg.set_interrupt(c.word().clone(), self.deadline.turn.get()); }
         DIAG_CONTROL.with(|slot| *slot.borrow_mut() = control.clone());
         *self.deadline.control.borrow_mut() = control;
     }
@@ -1774,9 +1760,7 @@ impl JsRuntime {
         self.context
             .set_interrupt_turn(if armed { self.deadline.turn.get() } else { 0 });
         #[cfg(feature = "sg")]
-        if let Some(c) = self.deadline.control.borrow().as_ref() {
-            self.sg.set_interrupt(c.word().clone(), if armed { self.deadline.turn.get() } else { 0 });
-        }
+        if let Some(c) = self.deadline.control.borrow().as_ref() { self.sg.set_interrupt(c.word().clone(), if armed { self.deadline.turn.get() } else { 0 }); }
     }
 
     /// Called each time script returns to Rust. The first time a turn's
@@ -1928,10 +1912,7 @@ impl JsRuntime {
         }
 
         #[cfg(feature = "sg")]
-        {
-            let _ = handler;
-            self.sg.flush_console();
-        }
+        { let _ = handler; self.sg.flush_console(); }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = handler; }
     }
@@ -2054,10 +2035,7 @@ impl JsRuntime {
             self.blobs.borrow().get(realm.0, name).map(|record| record.bytes.clone())
         }
         #[cfg(feature = "sg")]
-        {
-            let name = url.split('#').next().unwrap_or(url);
-            self.sg.blobs.borrow().get(realm.0, name).map(|record| record.bytes.clone())
-        }
+        return self.sg.blobs.borrow().get(realm.0, url.split('#').next().unwrap_or(url)).map(|r| r.bytes.clone());
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = (realm, url); None }
     }
