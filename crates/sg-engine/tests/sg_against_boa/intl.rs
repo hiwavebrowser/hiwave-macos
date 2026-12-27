@@ -126,6 +126,11 @@ fn formats(programs: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn segmenter_matches_chrome() {
+    as_chrome("SEGMENTER", vec![include_str!("../chrome148/SEGMENTER.js").to_owned()]);
+}
+
+#[test]
 fn numbers_are_written_as_in_chrome() {
     as_chrome("NUMBER_FORMAT", formats(NUMBER_FORMAT));
 }

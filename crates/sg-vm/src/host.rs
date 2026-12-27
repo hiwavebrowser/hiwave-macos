@@ -63,6 +63,10 @@ pub struct Collation {
     pub ignore_punctuation: bool,
 }
 
+/// Locale, granularity and UTF-16 input to increasing segment ends, finishing at input length.
+/// Each pair holds the low 16 and high 15 bits of the end, with bit 15 of the second unit for isWordLike.
+pub type Segment = fn(&str, &str, &[u16]) -> Option<Vec<u16>>;
+
 pub type SortCompare = fn(Collation, &[u16], &[u16]) -> Option<Ordering>;
 
 /// The forms of a language tag.
@@ -85,6 +89,7 @@ pub(crate) struct Around {
     pub(crate) host: Option<Box<dyn Host>>,
     pub(crate) state: Option<Box<dyn Any>>,
     pub(crate) collate: Cell<Option<Collate>>,
+    pub(crate) segment: Cell<Option<Segment>>,
     pub(crate) sort_compare: Cell<Option<SortCompare>>,
     pub(crate) retag: Cell<Option<Retag>>,
     pub(crate) refusal: Cell<Option<crate::proxy::Refusal>>,

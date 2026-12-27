@@ -935,6 +935,11 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.around.collate.get()?(locale, a, b)
     }
 
+    /// End offsets as pairs of UTF-16 units, with word status in the high bit.
+    pub fn segment(&self, locale: &str, kind: &str, text: &[u16]) -> Option<Vec<u16>> {
+        self.vm.around.segment.get()?(locale, kind, text)
+    }
+
     pub fn sort_compare(&self, options: crate::Collation, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
         self.vm.around.sort_compare.get()?(options, a, b)
     }
