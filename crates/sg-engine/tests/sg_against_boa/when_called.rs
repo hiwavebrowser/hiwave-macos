@@ -32,7 +32,7 @@ fn with_runs_in_called_functions_and_while_naming_a_throw() {
         "var o = { get p() { with (o) { return 1; } } }; print(o.p);",
         "var a = (x) => { with (x) { return 1; } }; print([1].map(a)[0]);",
         "var o = { toString() { with (o) {} return 'x'; } }; print('' + o);",
-        "throw { get name() { class C { *g() {} } return 'n'; } };",
+        "throw { get name() { with (this) { return 'n'; } } };",
     ];
     super::same(programs.into_iter().map(str::to_owned).collect());
 }
