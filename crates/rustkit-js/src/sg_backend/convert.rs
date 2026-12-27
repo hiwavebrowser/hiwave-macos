@@ -7,6 +7,7 @@ use sg_vm::{Class, Halt, Local, Scope, Side, TagForm, Vm, Zone};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -134,37 +135,39 @@ fn uuid_v4(random: &[u8]) -> String {
     format!("{}-{}-{}-{}-{}", hex(0..4), hex(4..6), hex(6..8), hex(8..10), hex(10..16))
 }
 
-struct LocaleRegistry {
-    current: &'static str,
-    interned: Vec<&'static str>,
-}
+static LOCALE_GEN: AtomicU64 = AtomicU64::new(0);
 
-fn locale_registry() -> &'static RwLock<LocaleRegistry> {
-    static REG: OnceLock<RwLock<LocaleRegistry>> = OnceLock::new();
-    REG.get_or_init(|| RwLock::new(LocaleRegistry { current: "en-US", interned: vec!["en-US"] }))
+fn locale_cell() -> &'static RwLock<String> {
+    static LOCALE: OnceLock<RwLock<String>> = OnceLock::new();
+    LOCALE.get_or_init(|| RwLock::new(String::from("en-US")))
 }
 
 pub(crate) fn set_default_locale(tag: &str) -> bool {
     let Some(canon) = sg_intl::retag(TagForm::Canonical, tag) else {
         return false;
     };
-    let mut reg = locale_registry().write().unwrap();
-    if let Some(&existing) = reg.interned.iter().find(|&&s| s == canon) {
-        reg.current = existing;
-    } else {
-        let leaked: &'static str = Box::leak(canon.into_boxed_str());
-        reg.interned.push(leaked);
-        reg.current = leaked;
-    }
+    let mut guard = locale_cell().write().unwrap_or_else(|e| e.into_inner());
+    *guard = canon;
+    LOCALE_GEN.fetch_add(1, Ordering::Release);
     true
 }
 
-pub(crate) fn default_locale() -> &'static str {
-    locale_registry().read().unwrap().current
+pub(crate) fn locale_generation() -> u64 {
+    LOCALE_GEN.load(Ordering::Acquire)
 }
 
 /// System wall clock and host locale for `Date.now()` / `Intl`.
-pub(crate) struct SystemClock;
+pub(crate) struct SystemClock {
+    locale: String,
+}
+
+impl SystemClock {
+    pub(crate) fn current() -> (u64, Self) {
+        let generation = locale_generation();
+        let locale = locale_cell().read().unwrap_or_else(|e| e.into_inner()).clone();
+        (generation, Self { locale })
+    }
+}
 
 impl sg_vm::Host for SystemClock {
     fn now(&self) -> f64 {
@@ -176,7 +179,7 @@ impl sg_vm::Host for SystemClock {
     }
 
     fn locale(&self) -> Option<&str> {
-        Some(default_locale())
+        Some(&self.locale)
     }
 }
 

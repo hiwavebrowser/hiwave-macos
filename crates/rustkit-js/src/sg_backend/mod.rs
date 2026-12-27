@@ -54,6 +54,7 @@ pub(crate) struct SgRuntime {
     pub(crate) blobs: Blobs,
     pub(crate) modules: module::SgModuleHost,
     deadline: Rc<ExecutionDeadline>,
+    locale_gen: u64,
 }
 
 impl Drop for SgRuntime {
@@ -92,7 +93,8 @@ impl SgRuntime {
     ) -> Result<Self, JsError> {
         let store = HeapStore::new(1 << 20, 0);
         let mut vm = Vm::new(store).map_err(|_| JsError::ExecutionError("out of memory".into()))?;
-        vm.set_host(Box::new(SystemClock));
+        let (locale_gen, clock) = SystemClock::current();
+        vm.set_host(Box::new(clock));
         vm.set_allow_global_names(true);
         sg_intl::install(&vm);
         sg_builtins::install(&vm).map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
@@ -146,7 +148,16 @@ impl SgRuntime {
             blobs,
             modules: module::SgModuleHost::default(),
             deadline,
+            locale_gen,
         })
+    }
+
+    fn sync_locale(&mut self) {
+        if convert::locale_generation() != self.locale_gen {
+            let (generation, clock) = SystemClock::current();
+            self.vm.set_host(Box::new(clock));
+            self.locale_gen = generation;
+        }
     }
 
     fn current_sg_realm(&self) -> Result<sg_vm::RealmId, JsError> {
@@ -336,6 +347,7 @@ impl SgRuntime {
     }
 
     pub(crate) fn evaluate_script(&mut self, source: &str, drain_jobs: bool) -> Result<JsValue, JsError> {
+        self.sync_locale();
         self.vm.release_finalized();
         let main = compile_script(source, COMPILE_STACK).map_err(map_compile_err)?;
         let prog = self
