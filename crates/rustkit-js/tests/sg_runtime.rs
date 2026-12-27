@@ -272,3 +272,13 @@ fn blobs_error_reporting_unsupported_and_default_locale() {
         );
     }
 }
+
+#[test]
+fn wrapped_host_compile_errors_are_parse_errors_and_leave_the_runtime_usable() {
+    let mut rt = JsRuntime::new().unwrap();
+    for result in [rt.install_with_host("let = ;"), rt.evaluate_with_host("let = ;")] {
+        assert!(matches!(result, Err(rustkit_js::JsError::ParseError(_))));
+    }
+    assert_num(rt.install_with_host("return 42;").unwrap(), 42.0);
+    assert_num(rt.evaluate_with_host("return 43;").unwrap(), 43.0);
+}

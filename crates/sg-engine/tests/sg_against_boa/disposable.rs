@@ -103,10 +103,10 @@ const ASYNC_ERRORS: &[&str] = &[
     r#"run({nilafter: function (s) { s.defer(fails(1)); s.use(null); }, nilbefore: function (s) { s.use(null); s.defer(fails(1)); }, nilaround: function (s) { s.use(null); s.defer(fails(1)); s.use(undefined); }, three: function (s) { s.defer(F('d')); s.use(null); s.defer(fails(1)); }, constructor: function (s) { s.defer(F('d')); s.defer(function () { return Object.defineProperty(Promise.resolve(1), 'constructor', {get: function () { throw 7; }}); }); }, then: function (s) { s.defer(F('d')); s.defer(function () { return {get then() { throw 8; }}; }); }, thenable: function (s) { s.defer(F('d')); s.defer(function () { return {then: function () { throw 9; }}; }); }});"#,
 ];
 
-/// What needs a promise, and the declaration.
-const MUST_STOP: &[&str] = &[
-    "async function f() { await using x = null; } f(); print(1);",
-    "{ using x = null; } print(1);",
+/// Null bindings exercise both declaration forms without a disposer.
+const NULL_BINDINGS: &[&str] = &[
+    "async function f() { await using x = null; return x; } f().then(x => print(x)); print(1);",
+    "{ using x = null; print(x); } print(1);",
 ];
 
 fn check(list: &str, programs: &[&str]) {
@@ -139,8 +139,8 @@ fn errors_while_letting_go_are_chromes() {
 }
 
 #[test]
-fn what_is_not_built_stops() {
-    must_stop(MUST_STOP);
+fn null_bindings_complete_in_both_declaration_forms() {
+    same(NULL_BINDINGS.iter().map(|source| (*source).to_owned()).collect());
 }
 
 fn check_later(list: &str, programs: &[&str]) {

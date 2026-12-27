@@ -4,6 +4,7 @@
 //! **Service-specific locale lists.** A text in another language gets no answer, which stops the program: English in its place
 //! would be a wrong answer. What languages are called is known for all of them. Neither the locale nor the time zone is ever read from the system here. They are the host's to give.
 #![forbid(unsafe_code)]
+mod segment;
 mod tags;
 
 pub use tags::retag;
@@ -18,6 +19,7 @@ pub fn install<S: Store>(vm: &Vm<S>) {
     vm.set_collate(compare);
     vm.set_sort_compare(sort_compare);
     vm.set_retag(retag);
+    vm.set_segment(segment::boundaries);
 }
 
 /// The locales whose answers were compared with Chrome's.

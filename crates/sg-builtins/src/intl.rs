@@ -13,6 +13,7 @@ mod locale;
 pub(crate) mod number_format;
 mod plural_rules;
 mod relative_time;
+mod segmenter;
 mod style;
 mod values;
 
@@ -50,6 +51,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
             "ListFormat" => list_format::install(&cx, intl)?,
             "Locale" => locale::install(&cx, intl)?,
             "NumberFormat" => number_format::install(&cx, intl)?,
+            "Segmenter" => segmenter::install(&cx, intl)?,
             "RelativeTimeFormat" => relative_time::install(&cx, intl)?,
             "PluralRules" => plural_rules::install(&cx, intl)?,
             _ => absent(&cx, intl, &[name])?,

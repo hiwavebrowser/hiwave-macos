@@ -332,6 +332,12 @@ classes! {
     BigUint64Array,
     /// What a call of an `async function*` makes: seven slots, see `async_gen.rs`.
     AsyncGenerator,
+    /// Locale and granularity.
+    Segmenter,
+    /// Original string, packed boundaries and granularity.
+    Segments,
+    /// Segments and next boundary index.
+    SegmentIterator,
 }
 
 impl Class {

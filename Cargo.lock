@@ -6426,6 +6426,7 @@ dependencies = [
  "icu_collator",
  "icu_locale",
  "icu_normalizer",
+ "icu_segmenter",
  "sg-vm",
 ]
 
