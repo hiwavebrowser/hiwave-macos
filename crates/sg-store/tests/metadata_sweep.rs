@@ -1,13 +1,13 @@
 //! Regression and plateau tests for safe-point metadata sweeping (`ShapeTable`, dynamic atoms, and dynamic symbols)
 //! in `HeapStore` (P1-5).
 
-use sg_bytecode::compile;
+use sg_bytecode::compile_script;
 use sg_store::HeapStore;
 use sg_vm::{Store, Vm, Word};
 use std::rc::Rc;
 
 fn compile_ok(source: &str) -> Rc<sg_bytecode::Function> {
-    compile(source, 4 << 20).expect("compile")
+    compile_script(source, 4 << 20).expect("compile")
 }
 
 fn on_big_stack(f: impl FnOnce() + Send + 'static) {
