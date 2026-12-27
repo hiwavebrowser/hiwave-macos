@@ -174,10 +174,13 @@ fn ephemeron_chains_nested_ephemerons_and_cycle_breaking_work_in_both_spaces() {
         assert_eq!(scope.peek(e_cycle, 0), NONE);
         assert_eq!(scope.peek(e_cycle, 1), NONE);
 
-        let pair = scope.load(e1, 1);
-        let nested_eph = scope.load(pair, 1);
-        let host_val = scope.load(nested_eph, 1);
-        assert_eq!(scope.peek(host_val, 0), int(555), "ephemeron chain + nested value must survive");
+        {
+            let check = scope.child();
+            let pair = check.load(e1, 1);
+            let nested_eph = check.load(pair, 1);
+            let host_val = check.load(nested_eph, 1);
+            assert_eq!(check.peek(host_val, 0), int(555), "ephemeron chain + nested value must survive");
+        }
 
         // Now drop k1: the entire chain (k1, pair, k2, nested_eph, k3, host_val) must be collected!
         scope.store_immediate(holder, 0, NONE);
