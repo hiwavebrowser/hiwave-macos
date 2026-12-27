@@ -62,3 +62,7 @@ regress = { version = "0.12.0", features = ["utf16"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1.42", features = ["rt-multi-thread", "macros"] }
 
+[[example]]
+name = "test262"
+required-features = ["boa"]
+
