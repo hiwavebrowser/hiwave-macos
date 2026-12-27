@@ -273,6 +273,11 @@ impl<S: Store> Vm<S> {
         self.around.collate.set(Some(collate));
     }
 
+    /// Supply UTF-16 segmentation from the host's locale data.
+    pub fn set_segment(&self, segment: crate::Segment) {
+        self.around.segment.set(Some(segment));
+    }
+
     /// Installs the English sort provider for comparisons with options.
     pub fn set_sort_compare(&self, compare: crate::SortCompare) {
         self.around.sort_compare.set(Some(compare));

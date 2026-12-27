@@ -327,6 +327,12 @@ classes! {
     RelativeTimeFormat,
     /// One packed slot for English display name options.
     DisplayNames,
+    /// Locale and granularity.
+    Segmenter,
+    /// Original string, packed boundaries and granularity.
+    Segments,
+    /// Segments and next boundary index.
+    SegmentIterator,
 }
 
 impl Class {

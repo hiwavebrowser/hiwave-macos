@@ -30,7 +30,7 @@ mod word_value;
 pub use generator::Sent;
 pub use convert::{is_space, number_to_string, string_fits, string_to_number, to_int32, with_number_text, MAX_STRING_LENGTH};
 pub use embed::{Persistent, RealmId};
-pub use host::{Collate, Collation, Host, Retag, Side, SortCompare, TagForm, Zone};
+pub use host::{Collate, Collation, Host, Retag, Segment, Side, SortCompare, TagForm, Zone};
 pub use interp::{Counts, Halt, Hint, ModuleId, NativeFn, Seen, Vm, FUEL};
 pub use jobs::{Promises, Resume};
 pub use proxy::Refusal;
