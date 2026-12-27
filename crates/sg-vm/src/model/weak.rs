@@ -375,7 +375,8 @@ pub(super) fn finish_weak_collect(
                 if let Some(wm) = &mut o.weak_map {
                     for (k, v) in wm.entries.values_mut() {
                         if is_live(*k, moved).is_some() && is_live(*v, moved).is_none() {
-                            *v = forward(*v, old, moved, new);
+                            // Record forwarding in `moved` without overwriting `*v` yet; the final sweep rewrites both.
+                            let _ = forward(*v, old, moved, new);
                             progress = true;
                         }
                     }

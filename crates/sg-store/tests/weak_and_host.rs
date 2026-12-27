@@ -10,7 +10,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 fn compile_ok(source: &str) -> Rc<sg_bytecode::Function> {
-    compile(source, 1 << 20).expect("compile")
+    compile(source, 4 << 20).expect("compile")
+}
+
+fn on_big_stack(f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .name("weak-and-host".into())
+        .stack_size(16 << 20)
+        .spawn(f)
+        .expect("spawn")
+        .join()
+        .expect("test panicked");
 }
 
 struct DropCounter {
@@ -26,6 +36,7 @@ impl Drop for DropCounter {
 
 #[test]
 fn weak_map_weak_set_weak_ref_and_finalization_registry_reclaim_on_gc() {
+    on_big_stack(|| {
     let vm = Vm::new(HeapStore::new(1 << 16, 0)).unwrap();
     sg_builtins::install(&vm).unwrap();
 
@@ -109,6 +120,7 @@ fn weak_map_weak_set_weak_ref_and_finalization_registry_reclaim_on_gc() {
         String::from_utf16_lossy(&cx.units(summary)),
         "true|true|true|chain-value|true|true|false|cycle-dead|0"
     );
+    });
 }
 
 #[test]
