@@ -29,9 +29,11 @@ fn document_all_answers_as_chrome_does() {
         if LEFT_OUT.contains(&name) {
             continue;
         }
-        let literal = serde_json::to_string(case["src"].as_str().unwrap()).unwrap();
+        // Every pinned case is a self-contained expression. Compile it as part
+        // of the probe so the comparison does not depend on direct eval.
+        let expression = case["src"].as_str().unwrap();
         let script = format!(
-            "(function () {{ try {{ return String((function (s) {{ return eval(s); }})({literal})); }} \
+            "(function () {{ try {{ return String(({expression})); }} \
              catch (e) {{ return 'THREW ' + e.name; }} }})()"
         );
         let ours = match b.evaluate(&script).unwrap() {
