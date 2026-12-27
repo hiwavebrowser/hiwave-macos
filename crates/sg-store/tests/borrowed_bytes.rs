@@ -47,7 +47,7 @@ fn js_array_buffer_shares_borrowed_memory_blocks_transfer_and_detaches_on_guard_
             let bytes = HeapStore::borrow_bytes(&cx, span).unwrap();
             cx.set_slot(ab_local, 0, bytes);
             assert_eq!(cx.class(ab_local), Class::ArrayBuffer);
-            let global = cx.global();
+            let global = cx.at(sg_vm::intrinsic::GLOBAL);
             cx.define(global, cx.key("buf").unwrap(), ab_local, Attrs::DATA).unwrap();
         }
 
