@@ -86,13 +86,13 @@ impl OriginState {
         *self.last_throw.borrow_mut() = None;
     }
 
-    pub(crate) fn record_throw_in(&self, at: &Loaded, pc: u32, frames: &[super::Frame<'_>], outer: Option<&Trace<'_>>) {
+    pub(crate) fn record_throw_in(&self, at: &Loaded, pc: u32, frames: &[super::Frame<'_>]) {
         let mut slot = self.last_throw.borrow_mut();
         if slot.is_some() {
             return;
         }
         // If an embedder frame (`withheld: None`) threw on behalf of a page caller (e.g. DOMException),
-        // attribute the throw to the innermost page frame on the call stack.
+        // attribute the throw to the innermost page frame on the call stack (or enclosing re-entrant native call).
         if at.origin.withheld.is_none() {
             for caller in frames.iter().rev() {
                 if caller.at.origin.withheld.is_some() {
@@ -105,20 +105,9 @@ impl OriginState {
                     return;
                 }
             }
-            if let Some(trace) = outer {
-                let mut depth = 0;
-                while let Some((caller_at, caller_pc)) = trace.origin_frame(depth) {
-                    if caller_at.origin.withheld.is_some() {
-                        let pos = caller_at.f.position(caller_pc as usize);
-                        *slot = Some(ThrowSite {
-                            origin: caller_at.origin.clone(),
-                            line: pos.map_or(0, |p| p.line),
-                            column: pos.map_or(0, |p| p.column),
-                        });
-                        return;
-                    }
-                    depth += 1;
-                }
+            if let Some(site) = self.active_page_site.borrow().clone() {
+                *slot = Some(site);
+                return;
             }
         }
         let pos = at.f.position(pc as usize);
