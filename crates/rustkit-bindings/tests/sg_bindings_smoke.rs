@@ -20,30 +20,17 @@ fn real_dom_bindings_runs_end_to_end_on_striped_gorilla() {
         let bindings = DomBindings::new(rt).expect("DomBindings::new on Striped Gorilla must succeed");
         let doc = Rc::new(Document::parse_html("<html><body></body></html>").expect("parse html"));
         bindings.set_document(doc).expect("set_document on SG");
+        bindings.evaluate("var root = document.createElement('div'); root.id = 'app';").expect("createElement");
+        bindings.evaluate("document.body.appendChild(root);").expect("appendChild(root)");
+        bindings.evaluate("var btn = document.createElement('button'); btn.setAttribute('data-role', 'go'); btn.textContent = 'Click'; root.appendChild(btn);").expect("createElement(btn)");
+        bindings.evaluate("var clicks = 0; btn.addEventListener('click', function(ev) { clicks += ev.type === 'click' ? 1 : 0; }); btn.dispatchEvent(new Event('click'));").expect("dispatchEvent");
         assert_str(
             bindings
                 .evaluate(
-                    r#"
-                    var root = document.createElement('div');
-                    root.id = 'app';
-                    document.body.appendChild(root);
-
-                    var btn = document.createElement('button');
-                    btn.setAttribute('data-role', 'go');
-                    btn.textContent = 'Click';
-                    root.appendChild(btn);
-
-                    var clicks = 0;
-                    btn.addEventListener('click', function(ev) {
-                        clicks += ev.type === 'click' ? 1 : 0;
-                    });
-                    btn.dispatchEvent(new Event('click'));
-
-                    var found = document.querySelector('#app > button[data-role="go"]');
-                    [found === btn, found.textContent, clicks, new URL('https://example.test/a/b?x=1').pathname].join('|')
-                    "#,
+                    "var found = document.querySelector('#app > button[data-role=\"go\"]'); \
+                     [found === btn, found.textContent, clicks, new URL('https://example.test/a/b?x=1').pathname].join('|')",
                 )
-                .expect("DOM workload on SG must succeed"),
+                .expect("querySelector + URL"),
             "true|Click|1|/a/b",
         );
     })
