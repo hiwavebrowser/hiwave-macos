@@ -153,22 +153,6 @@ struct Bytes {
     detached: bool,
 }
 
-impl Bytes {
-    /// Where `count` bytes from `at` are.
-    fn span(&self, at: u64, count: u64) -> Option<std::ops::Range<usize>> {
-        let end = at.checked_add(count).filter(|&end| end <= self.data.len() as u64)?;
-        Some(at as usize..end as usize)
-    }
-
-    /// Makes them this long, with no more memory than that takes.
-    fn set_length(&mut self, length: u64) {
-        let length = length as usize;
-        self.data.reserve_exact(length.saturating_sub(self.data.len()));
-        self.data.resize(length, 0);
-        self.data.shrink_to_fit();
-    }
-}
-
 /// The most bytes in all. And how much all maximums may come to: they take no memory here, but where
 /// each has its addresses set aside these run out, and a program can see it.
 const ALL_BYTES: u64 = 4 << 30;
@@ -1190,18 +1174,4 @@ impl Store for Model {
     fn is_finalizer_live(&self, cell: Value) -> bool { self.is_finalizer_live_impl(cell) }
     fn drain_cleared_finalizers(&self) {}
     fn pop_pending_cleanup(&self) -> Option<(Value, Value)> { self.pop_pending_cleanup_impl() }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Bytes;
-
-    #[test]
-    fn a_shorter_buffer_counts_what_it_holds() {
-        let mut bytes = Bytes::default();
-        for length in [1000, 10, 5000, 5001, 0, 3] {
-            bytes.set_length(length);
-            assert_eq!((bytes.data.len() as u64, bytes.data.capacity() as u64), (length, length));
-        }
-    }
 }
