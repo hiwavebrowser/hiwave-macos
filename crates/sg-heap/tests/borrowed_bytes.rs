@@ -1,9 +1,9 @@
 //! Miri-covered tests for externally borrowed, non-transferable bytes objects (`BorrowedSpan` / `BorrowedGuard`).
 
-use sg_heap::{BorrowedSpan, BytesInfo, Config, Heap, BYTES};
+use sg_heap::{BorrowedSpan, BytesInfo, Config, Heap};
 use sg_value::Value;
 
-const BYTES_KIND: u16 = BYTES | 1;
+const BYTES_KIND: u16 = 9;
 
 #[test]
 fn borrowed_bytes_shares_writes_and_detaches_on_guard_drop() {
@@ -31,7 +31,7 @@ fn borrowed_bytes_shares_writes_and_detaches_on_guard_drop() {
 
     // Resizing and transferring are refused without detaching.
     assert_eq!(scope.set_bytes_length(bytes, 4), Ok(false));
-    assert_eq!(scope.transfer_bytes(bytes, 8, None), Ok(None));
+    assert!(scope.transfer_bytes(bytes, 8, None).unwrap().is_none());
     assert_eq!(heap.bytes_info(scope.get(bytes)), Some(BytesInfo { length: 8, maximum: None, detached: false }));
 
     // Dropping the guard and then the backing Vec immediately turns the bytes object detached; no UAF on access.

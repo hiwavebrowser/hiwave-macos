@@ -625,6 +625,11 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().is_bytes_transferable(self.peek(bytes))
     }
 
+    /// Roots a live `S::V` produced by a store helper or `Vm::run` into this scope.
+    pub fn root_value(&self, value: S::V) -> R<Local<'_>> {
+        self.root(value)
+    }
+
     /// Whether they have this length now: not when there is no memory, nor when they cannot be that long.
     pub fn set_bytes_length(&self, bytes: Local, length: u64) -> R<bool> {
         self.charge(FUEL)?;

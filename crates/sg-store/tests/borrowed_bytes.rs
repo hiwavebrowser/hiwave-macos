@@ -43,7 +43,7 @@ fn js_array_buffer_shares_borrowed_memory_blocks_transfer_and_detaches_on_guard_
         let ab = vm.run(vm.load(&compile_ok("new ArrayBuffer(0)")).unwrap()).unwrap();
         {
             let cx = vm.scope();
-            let ab_local = cx.root(ab).unwrap();
+            let ab_local = cx.root_value(ab).unwrap();
             let bytes = HeapStore::borrow_bytes(&cx, span).unwrap();
             cx.set_slot(ab_local, 0, bytes);
             assert_eq!(cx.class(ab_local), Class::ArrayBuffer);

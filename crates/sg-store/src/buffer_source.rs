@@ -14,7 +14,7 @@ impl HeapStore {
             let bytes = scope.borrow_bytes(BYTES_KIND, span).map_err(|_| Halt::Unsupported("out of memory"))?;
             scope.get(bytes)
         };
-        cx.root(value)
+        cx.root_value(value)
     }
 
     /// No SG allocation, mutation, collection or JS re-entry inside the callback.
