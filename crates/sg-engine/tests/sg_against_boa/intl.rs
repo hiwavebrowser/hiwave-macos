@@ -108,7 +108,6 @@ const MUST_STOP: &[&str] = &[
     "print(new Intl.Locale('en-u-ca-buddhist').calendar);",
     "print(new Intl.Locale('en', {hourCycle: 'h12'}).hourCycle);",
     "print(typeof Intl.Locale.prototype.getWeekInfo);",
-    "print(typeof Intl.NumberFormat.prototype.formatRange);",
     "new Intl.PluralRules('de');",
     "new Intl.PluralRules('en', {notation: 'scientific'});",
     "print(new Intl.NumberFormat().format(5));",
@@ -225,4 +224,9 @@ fn list_format_matches_chrome() {
 #[test]
 fn plural_ranges_match_chrome() {
     as_chrome("PLURAL_RANGE", vec![include_str!("../chrome148/PLURAL_RANGE.js").to_owned()]);
+}
+
+#[test]
+fn number_ranges_match_chrome() {
+    as_chrome("NUMBER_RANGES", vec![include_str!("../chrome148/NUMBER_RANGES.js").to_owned()]);
 }
