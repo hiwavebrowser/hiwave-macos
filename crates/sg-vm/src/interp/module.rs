@@ -241,10 +241,11 @@ impl<S: Store> Vm<S> {
 
     /// Dynamic `import(specifier)`: delegates to the host handler installed via [`Vm::set_dynamic_import`].
     #[cold]
-    pub(super) fn import_call(&self, specifier: S::V) -> Result<S::V, Halt> {
+    pub(super) fn import_call(&self, specifier: S::V, origin: super::ScriptOrigin) -> Result<S::V, Halt> {
         let Some(handler) = self.dynamic_import.get() else {
             return Err(Halt::Unsupported("dynamic import"));
         };
+        let _origin = self.origin.enter_origin(origin);
         let cx = Scope::open(self);
         let spec = cx.root(specifier)?;
         let promise = handler(&cx, spec)?;

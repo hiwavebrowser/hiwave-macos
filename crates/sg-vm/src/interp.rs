@@ -23,11 +23,13 @@ use std::sync::Arc;
 
 mod eval;
 mod module;
+mod origin;
 mod realm;
 mod template;
 mod with;
 use realm::sync_realm;
 pub use module::ModuleId;
+pub use origin::{ScriptOrigin, ThrowSite};
 
 /// Back-edges and calls between two looks at the interrupt word.
 pub const FUEL: u32 = 4096;
@@ -77,6 +79,7 @@ pub(crate) struct Loaded {
     templates: Vec<Cell<Option<u32>>>,
     /// The function's name, interned.
     pub(crate) name: u32,
+    pub(crate) origin: ScriptOrigin,
 }
 
 #[derive(Clone, Copy)]
@@ -154,6 +157,11 @@ impl Trace<'_> {
         let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
         Some((frame.base, &frame.at.f, frame.pc.checked_sub(1)?, frame.construct))
     }
+
+    pub(crate) fn origin_frame(&self, depth: usize) -> Option<(&Loaded, u32)> {
+        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
+        Some((frame.at, frame.pc.saturating_sub(1)))
+    }
 }
 
 /// A function in native code. The arguments are the registers of the call window, so they are rooted; everything it
@@ -206,6 +214,7 @@ pub struct Vm<S: Store> {
     pub(crate) dynamic_import: Cell<Option<crate::embed::DynamicImport<S>>>,
     pub(crate) running_jobs: Cell<bool>,
     pub(crate) attached: Attached,
+    pub(crate) origin: origin::OriginState,
     /// Pinned `typeof` result strings (indexed by `type_of_index`), lazily populated on first use.
     typeof_strings: [Cell<u32>; 8],
     /// Pinned 1-unit ASCII strings (`0..128`), lazily populated on first `s[i]` read.
@@ -243,6 +252,7 @@ impl<S: Store> Vm<S> {
             dynamic_import: Cell::new(None),
             running_jobs: Cell::new(false),
             attached: Attached::default(),
+            origin: origin::OriginState::default(),
             typeof_strings: std::array::from_fn(|_| Cell::new(u32::MAX)),
             ascii_strings: std::array::from_fn(|_| Cell::new(u32::MAX)),
         };
@@ -300,11 +310,16 @@ impl<S: Store> Vm<S> {
 
     /// Verifies `main` and everything in it, makes its constants and returns its number. `Err(None)` is out of memory.
     pub fn load(&self, main: &Rc<Function>) -> Result<u32, Option<VerifyError>> {
-        verify(main).map_err(Some)?;
-        self.add(main).map_err(|_| None)
+        self.load_with_origin(main, ScriptOrigin::default())
     }
 
-    fn add(&self, f: &Rc<Function>) -> Result<u32, OutOfMemory> {
+    /// As [`Vm::load`], attaching `origin` to `main` and every nested function compiled within it.
+    pub fn load_with_origin(&self, main: &Rc<Function>, origin: ScriptOrigin) -> Result<u32, Option<VerifyError>> {
+        verify(main).map_err(Some)?;
+        self.add(main, &origin).map_err(|_| None)
+    }
+
+    fn add(&self, f: &Rc<Function>, origin: &ScriptOrigin) -> Result<u32, OutOfMemory> {
         let mut consts = Vec::new();
         for k in &f.consts {
             consts.push(match k {
@@ -338,8 +353,8 @@ impl<S: Store> Vm<S> {
         self.store.pin_atom(name);
         let feedback = (0..f.feedback).map(|_| Cell::new(0)).collect();
         let templates = f.templates.iter().map(|_| Cell::new(None)).collect();
-        let nested = f.functions.iter().map(|g| self.add(g)).collect::<Result<Vec<_>, _>>()?;
-        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, templates, name })
+        let nested = f.functions.iter().map(|g| self.add(g, origin)).collect::<Result<Vec<_>, _>>()?;
+        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, templates, name, origin: origin.clone() })
     }
 
     #[inline(always)]
@@ -454,6 +469,7 @@ impl<S: Store> Vm<S> {
         }
         let callee_realm = self.store.function_realm(self.store.registers()[window].get());
         let _guard = RealmGuard::enter(&self.store, callee_realm);
+        let _origin_guard = self.origin.enter_trace(trace);
         let scope = Scope::open(self);
         let result = function(&scope, Args::new(window, argc, construct, trace))?;
         Ok(scope.peek(result))
@@ -840,7 +856,7 @@ impl<S: Store> Vm<S> {
                 }
             }
             Op::ImportMeta { d, env, depth, slot } => set!(d, ok!(self.import_meta(&r[usize::from(env)], depth, slot))),
-            Op::ImportCall { d, a } => set!(d, ok!(self.import_call(get!(a)))),
+            Op::ImportCall { d, a } => set!(d, ok!(self.import_call(get!(a), at.origin.clone()))),
             Op::NotBuilt {} => return Err(Halt::Unsupported(at.f.not_built.unwrap_or("a function that is not built"))),
             Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } => self.eval_op(op, r, at)?,
             Op::AddDisposable { stack, a, async_mode } => ok!(self.add_disposable(&r[usize::from(stack)], &r[usize::from(a)], async_mode != 0)),
@@ -1256,6 +1272,7 @@ impl<S: Store> Vm<S> {
                         set!(caller.d, v);
                     }
                     Op::Throw { a } => {
+                        self.origin.clear_throw();
                         store.set_pending(get!(a));
                         break 'op Halt::Throw;
                     }
@@ -1320,7 +1337,7 @@ impl<S: Store> Vm<S> {
                     Op::Resumed { d, m, g } => ok!(self.generator_told(base, d, m, g)),
                     Op::Async { d } => ok!(self.async_made(base, d)),
                     Op::Await { d, a, g, to } => ok!(self.async_await(&at.f, base, d, a, g, to)),
-                    Op::AsyncSettle { d, g, a, reject } => ok!(self.async_settle(base, d, g, a, reject)),
+                    Op::AsyncSettle { d, g, a, reject } => ok!(self.async_settle(&at.origin, base, d, g, a, reject)),
                 }
                 continue 'run;
             };
@@ -1330,6 +1347,7 @@ impl<S: Store> Vm<S> {
                 leave!();
                 return Err(halt);
             }
+            self.origin.record_throw_in(at, pc.saturating_sub(1) as u32, &frames);
             loop {
                 if let Some(h) = at.f.handler(pc - 1) {
                     pc = h.target as usize;
@@ -1373,6 +1391,7 @@ impl<S: Store> Vm<S> {
     /// A new error object of `kind`, as the pending exception, with `message` or with the marker of what is not built.
     #[cold]
     fn raise(&self, kind: ErrorKind, message: Option<&str>) -> Halt {
+        self.origin.clear_throw();
         let cx = Scope::open(self);
         let made = (|| {
             let proto = cx.at(intrinsic::ERROR_PROTO + ErrorKind::ALL.iter().position(|k| *k == kind).unwrap_or(0));

@@ -1,7 +1,8 @@
 //! Host object (`__rk`), registered native callbacks, DOM wrapper handles (`Scope::alloc_host`), console, and
 //! synchronous script runner for the Striped Gorilla backend.
 
-use super::convert::{describe_sg_value, from_sg_value, to_sg_value, Blobs, PixelSlot, Stash};
+use super::convert::{from_sg_value, to_sg_value, Blobs, PixelSlot, Stash};
+use super::events::{dynamic_eval_origin, SgDiag};
 use super::module::SgModuleHost;
 use crate::limits::ExecutionDeadline;
 use crate::types::{
@@ -14,7 +15,7 @@ use base64::engine::DecodePaddingMode;
 use base64::Engine as _;
 use sg_bytecode::compile_script;
 use sg_store::HeapStore;
-use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope};
+use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope, ScriptOrigin, ThrowSite};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -52,6 +53,7 @@ pub(crate) struct SgHostState {
     pub(crate) modal: Modal,
     pub(crate) script_filter: ScriptFilter,
     pub(crate) deadline: Rc<ExecutionDeadline>,
+    pub(crate) diag: Rc<SgDiag>,
 }
 
 fn check_deadline(state: &SgHostState) -> Result<(), Halt> {
@@ -276,13 +278,17 @@ fn global_function_ctor<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Res
     };
     let wrapped = format!("(function anonymous({params}\n) {{\n{body}\n}})");
     note_parse(cx);
+    let origin = dynamic_eval_origin(cx);
     let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
         sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
         sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
     })?;
-    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    let prog = cx
+        .vm()
+        .load_with_origin(&main, origin)
+        .map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
     cx.run(prog)
 }
 
@@ -296,13 +302,17 @@ fn global_eval<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local
     }
     let source = String::from_utf16_lossy(&cx.units(first));
     note_parse(cx);
+    let origin = dynamic_eval_origin(cx);
     let main = compile_script(&source, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
         sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
         sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
     })?;
-    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    let prog = cx
+        .vm()
+        .load_with_origin(&main, origin)
+        .map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
     cx.run(prog)
 }
 
@@ -600,13 +610,21 @@ fn rk_run_document_script<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> R
             return Ok(cx.undefined());
         }
     }
-    let main = compile_script(&text, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
-        sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
-        sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
-        sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
-        sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+    let doc_origin = ScriptOrigin { name: Rc::from(""), withheld: Some(false) };
+    let main = compile_script(&text, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| {
+        let halt = match e {
+            sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
+            sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
+            sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
+            sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+        };
+        cx.set_throw_site(Some(ThrowSite { origin: doc_origin.clone(), line: 0, column: 0 }));
+        halt
     })?;
-    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    let prog = cx
+        .vm()
+        .load_with_origin(&main, doc_origin)
+        .map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
     cx.run(prog)
 }
 
@@ -617,13 +635,21 @@ fn rk_compile_document_function<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>
     let params = String::from_utf16_lossy(&cx.units(args.get(0)));
     let body = String::from_utf16_lossy(&cx.units(args.get(1)));
     let wrapped = format!("(function({params}) {{\n{body}\n}})");
-    let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
-        sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
-        sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
-        sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
-        sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+    let doc_origin = ScriptOrigin { name: Rc::from(""), withheld: Some(false) };
+    let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| {
+        let halt = match e {
+            sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
+            sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
+            sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
+            sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+        };
+        cx.set_throw_site(Some(ThrowSite { origin: doc_origin.clone(), line: 0, column: 0 }));
+        halt
     })?;
-    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    let prog = cx
+        .vm()
+        .load_with_origin(&main, doc_origin)
+        .map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
     cx.run(prog)
 }
 
@@ -657,20 +683,21 @@ fn rk_modal<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s
 fn rk_report_error<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.undefined()) };
     let value = args.get(0);
-    let keep = state.error_keep_text.get();
-    let (text, report) = describe_sg_value(cx, value, keep);
-    {
-        let mut texts = state.reported_errors.borrow_mut();
-        if texts.len() < 1024 {
-            texts.push(text);
-        }
-    }
-    if state.error_reports_on.get() {
-        let mut reports = state.error_reports.borrow_mut();
-        if reports.len() < 1024 {
-            reports.push(report);
-        }
-    }
+    let for_the_page = cx.kind(args.get(1)) == sg_vm::Kind::Bool && cx.to_boolean(args.get(1));
+    let site = if for_the_page { cx.current_page_site() } else { cx.take_throw_site() };
+    let host = if cx.is_object(args.this()) {
+        args.this()
+    } else {
+        let realm = state
+            .diag
+            .realm_index_for_sg(cx.active_realm_id())
+            .unwrap_or(state.diag.current_realm.get());
+        let Some(handle) = state.diag.realm_hosts.borrow().get(&realm).copied() else {
+            return Ok(cx.undefined());
+        };
+        cx.pinned(handle)?
+    };
+    state.diag.handle_reported_error(cx, host, value, site.as_ref(), &state.deadline);
     Ok(cx.undefined())
 }
 
@@ -679,12 +706,12 @@ fn rk_unsupported<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Lo
     if cx.is_string(args.get(0)) && cx.is_string(args.get(1)) {
         let iface = String::from_utf16_lossy(&cx.units(args.get(0)));
         let member = String::from_utf16_lossy(&cx.units(args.get(1)));
-        let mut list = state.unsupported.borrow_mut();
-        if let Some(entry) = list.iter_mut().find(|(i, m, _, _)| *i == iface && *m == member) {
-            entry.2 += 1;
-        } else if list.len() < 64 {
-            list.push((iface, member, 1, None));
-        }
+        let pos = cx.current_page_site().filter(|s| !s.origin.name.is_empty()).map(|s| ScriptPosition {
+            path: s.origin.name.to_string(),
+            line: s.line,
+            column: s.column,
+        });
+        state.diag.record_unsupported(&iface, &member, pos);
     }
     Ok(cx.undefined())
 }

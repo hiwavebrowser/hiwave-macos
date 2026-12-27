@@ -15,6 +15,14 @@ sg = ["dep:sg-bigint", "dep:sg-store", "dep:sg-vm"]
 name = "memory_sync"
 required-features = ["boa"]
 
+[[test]]
+name = "memory_sync_sg"
+required-features = ["sg"]
+
+[dev-dependencies]
+sg-builtins = { path = "../sg-builtins" }
+sg-bytecode = { path = "../sg-bytecode" }
+
 [dependencies]
 boa_engine = { version = "0.22", optional = true }
 sg-bigint = { path = "../sg-bigint", optional = true }
