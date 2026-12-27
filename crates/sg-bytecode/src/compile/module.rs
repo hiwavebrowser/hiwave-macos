@@ -23,6 +23,9 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
             CompileError::Syntax(e.to_string())
         }
     })?;
+    if contains(&module, ContainsSymbol::DirectEval) {
+        return unsupported("direct eval");
+    }
     let unit = Unit::new(&mut interner, source);
     let mut parts = Parts {
         unit: &unit,

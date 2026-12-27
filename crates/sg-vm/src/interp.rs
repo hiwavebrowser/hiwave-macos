@@ -21,6 +21,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod eval;
 mod module;
 mod realm;
 mod template;
@@ -666,16 +667,9 @@ impl<S: Store> Vm<S> {
                 set!(d, ok!(store.new_function(number, &r[usize::from(env)], this, &registers[intrinsic::FUNCTION_PROTO])));
                 ok!(self.furnish(&r[usize::from(d)], &next));
             }
-            Op::LoadGlobal { .. }
-            | Op::LoadGlobalOrUndefined { .. }
-            | Op::StoreGlobal { .. }
-            | Op::StoreGlobalStrict { .. }
-            | Op::DeclareVar { .. }
-            | Op::DeclareFunction { .. }
-            | Op::CheckGlobalLex { .. }
-            | Op::CheckGlobalVar { .. }
-            | Op::DeclareGlobalLex { .. }
-            | Op::InitGlobalLex { .. } => ok!(self.global_op(op, r, at)),
+            Op::LoadGlobal { .. } | Op::LoadGlobalOrUndefined { .. } | Op::StoreGlobal { .. } | Op::StoreGlobalStrict { .. }
+            | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. }
+            | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. } => ok!(self.global_op(op, r, at)),
 
             Op::NewObject { d } => set!(d, ok!(store.new_object(&registers[intrinsic::OBJECT_PROTO], Class::Ordinary, 0))),
             Op::LoadTemplate { d, t } => set!(d, ok!(self.template(at, usize::from(t)))),
@@ -821,6 +815,7 @@ impl<S: Store> Vm<S> {
             }
             Op::ImportMeta { d, env, depth, slot } => set!(d, ok!(self.import_meta(&r[usize::from(env)], depth, slot))),
             Op::NotBuilt {} => return Err(Halt::Unsupported(at.f.not_built.unwrap_or("a function that is not built"))),
+            Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } => self.eval_op(op, r, at)?,
             Op::CheckObject { a } => {
                 let v = get!(a);
                 if v.is_nullish() {
@@ -1270,7 +1265,8 @@ impl<S: Store> Vm<S> {
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
-                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    Op::DirectEval { .. } | Op::DirectEvalList { .. } => ok!(self.direct_eval_op(op, base, &at)),
                     Op::Debugger {} => {}
                     Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),
                     Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),

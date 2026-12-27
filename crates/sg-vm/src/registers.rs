@@ -96,6 +96,8 @@ pub mod kept {
         ERROR_TO_STRING: 60, 1;
         AGGREGATE_ERROR_PROTO: 61, 1;
         BUFFER: 62, 1;
+        /// The realm's intrinsic `eval` function, used to distinguish direct `eval(...)` from shadowed calls.
+        EVAL: 63, 1;
         DATA_VIEW: 64, 1;
         /// The lists of rejected promises, see `promise/rejected.rs`.
         REJECTED: 67, 1;
