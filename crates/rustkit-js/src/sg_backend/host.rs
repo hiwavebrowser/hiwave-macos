@@ -187,7 +187,12 @@ pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'
 }
 
 pub(crate) fn html_dda_native<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
-    cx.object()
+    cx.html_dda(html_all_call)
+}
+
+// As in the existing binding, indexed and named lookups use item and namedItem.
+fn html_all_call<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
+    Ok(cx.null())
 }
 
 /// Synchronous classic script runner for `document.write` (runs in the current realm).

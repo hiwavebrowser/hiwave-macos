@@ -117,56 +117,35 @@ pub fn compile_script(source: &str, stack: usize) -> R<Rc<Function>> {
 
         let result = f.temp()?;
         f.undefined(result);
-        emit_script_list(f, script.statements(), result)?;
+        f.completion = Some(result);
+        f.statements(script.statements())?;
         f.asm.emit(Op::Return { a: result });
         f.free(result);
         Ok(())
     })
 }
 
-fn emit_expr_result(f: &mut Body<'_, '_>, e: &boa_ast::Expression, result: u8) -> R {
-    let v = f.expr(e)?;
-    if v != result {
-        f.asm.emit(Op::Move { d: result, a: v });
-    }
-    f.free(v);
-    Ok(())
-}
-
-fn emit_script_list(f: &mut Body<'_, '_>, list: &StatementList, result: u8) -> R {
-    for item in list.statements() {
-        match item {
-            StatementListItem::Statement(s) => match &**s {
-                Statement::Expression(e) => emit_expr_result(f, e, result)?,
-                Statement::Block(b) => emit_script_list(f, b.statement_list(), result)?,
-                Statement::If(i) => {
-                    let cond = f.expr(i.cond())?;
-                    let else_label = f.asm.label();
-                    let end_label = f.asm.label();
-                    f.asm.jump(Op::JumpFalse { a: cond, to: 0 }, else_label);
-                    f.free(cond);
-                    match i.body() {
-                        Statement::Expression(e) => emit_expr_result(f, e, result)?,
-                        Statement::Block(b) => emit_script_list(f, b.statement_list(), result)?,
-                        other => f.statement(other)?,
-                    }
-                    if let Some(alt) = i.else_node() {
-                        f.asm.jump(Op::Jump { to: 0 }, end_label);
-                        f.asm.bind(else_label);
-                        match alt {
-                            Statement::Expression(e) => emit_expr_result(f, e, result)?,
-                            Statement::Block(b) => emit_script_list(f, b.statement_list(), result)?,
-                            other => f.statement(other)?,
-                        }
-                        f.asm.bind(end_label);
-                    } else {
-                        f.asm.bind(else_label);
-                    }
-                }
-                _ => f.statement(s)?,
-            },
-            StatementListItem::Declaration(d) => f.declaration(d)?,
+impl Body<'_, '_> {
+    /// These statements supply undefined when their selected body has no value.
+    /// Empty blocks and declarations instead preserve the preceding value.
+    pub(super) fn begin_completion(&mut self, statement: &Statement) {
+        let Some(result) = self.completion else { return };
+        if matches!(statement,
+            Statement::If(_) | Statement::Try(_) | Statement::Switch(_) |
+            Statement::WhileLoop(_) | Statement::DoWhileLoop(_) | Statement::ForLoop(_) |
+            Statement::ForInLoop(_) | Statement::ForOfLoop(_) | Statement::With(_)
+        ) {
+            self.undefined(result);
         }
     }
-    Ok(())
+
+    pub(super) fn expression_statement(&mut self, e: &Expression) -> R {
+        let Some(result) = self.completion else { return self.effect(e) };
+        let value = self.expr(e)?;
+        if value != result {
+            self.asm.emit(Op::Move { d: result, a: value });
+        }
+        self.free(value);
+        Ok(())
+    }
 }

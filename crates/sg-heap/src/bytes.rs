@@ -13,10 +13,13 @@
 //! the room, and the bytes between the two are zero.
 
 use crate::raw::Lent;
-use crate::{space, Heap, Local, OutOfMemory, Scope, Word, BYTES, HEADER_WORDS, LARGE_BYTES, MARKED};
+use crate::{space, Heap, Local, OutOfMemory, Scope, Word, BORROWED, BYTES, HEADER_WORDS, LARGE_BYTES, MARKED};
 use std::alloc::{alloc_zeroed, dealloc, realloc, Layout};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::mem::ManuallyDrop;
+use std::ptr::NonNull;
+use std::rc::Rc;
 
 const LENGTH: u64 = 0;
 const MAXIMUM: u64 = 1;
@@ -43,14 +46,67 @@ pub struct BytesInfo {
     pub detached: bool,
 }
 
-/// Backing memory for an external [`Block`]: either allocated by the heap or taken over from a Rust `Vec<u8>`.
+/// A proven-valid borrowed external byte span and its liveness gate.
+///
+/// Constructed via [`BorrowedSpan::new`] (`unsafe fn`) where the caller proves the backing memory remains valid,
+/// initialized, and unaliased during transient reads/writes while the returned [`BorrowedGuard`] is live.
+pub struct BorrowedSpan {
+    ptr: *mut u8,
+    len: usize,
+    live: Rc<Cell<bool>>,
+}
+
+/// RAII liveness guard for a [`BorrowedSpan`]. Dropping it or calling [`BorrowedGuard::detach`] immediately marks
+/// any JS `ArrayBuffer` viewing this span detached so no future access can read or write the backing memory.
+pub struct BorrowedGuard {
+    live: Rc<Cell<bool>>,
+}
+
+impl BorrowedGuard {
+    /// Immediately marks the borrowed span detached.
+    pub fn detach(&self) {
+        self.live.set(false);
+    }
+
+    /// Whether the borrowed span is still live.
+    pub fn is_live(&self) -> bool {
+        self.live.get()
+    }
+}
+
+impl Drop for BorrowedGuard {
+    fn drop(&mut self) {
+        self.live.set(false);
+    }
+}
+
+impl BorrowedSpan {
+    /// Creates a borrowed external byte span and its RAII [`BorrowedGuard`].
+    ///
+    /// # Safety
+    /// While the returned [`BorrowedGuard`] has not been dropped or detached:
+    /// - If `len > 0`, `ptr` must point to `len` valid, initialized, writable bytes belonging to a single allocation
+    ///   that outlives the guard and is never reallocated or freed while the guard is live.
+    /// - No Rust `&[u8]` or `&mut [u8]` reference to that memory may coexist with any heap read or write on the
+    ///   bytes object viewing this span.
+    pub unsafe fn new(ptr: *mut u8, len: usize) -> (Self, BorrowedGuard) {
+        let ptr = if len == 0 { NonNull::<u8>::dangling().as_ptr() } else { ptr };
+        let live = Rc::new(Cell::new(true));
+        (BorrowedSpan { ptr, len, live: Rc::clone(&live) }, BorrowedGuard { live })
+    }
+}
+
+/// Backing memory for an external [`Block`]: allocated by the heap, taken over from a Rust `Vec<u8>`, or borrowed
+/// from an external owner gated by a [`BorrowedGuard`].
 /// Kept as raw pointer parts so moving the `Block` inside `BTreeMap` never retags a unique `Box` under Miri.
 enum Backing {
     Raw { bytes: *mut u8, layout: Layout },
     Vec { ptr: *mut u8, len: usize, cap: usize },
+    Borrowed { ptr: *mut u8, len: usize, live: Rc<Cell<bool>> },
 }
 
-/// Bytes outside the spaces, zeroed when allocated by the heap or preserving caller contents when taken over.
+/// Bytes outside the spaces, zeroed when allocated by the heap, preserving caller contents when taken over, or
+/// viewing externally owned storage while its guard is live.
 struct Block {
     backing: Backing,
 }
@@ -75,11 +131,23 @@ impl Block {
         Block { backing: Backing::Vec { ptr, len, cap } }
     }
 
+    /// Wraps a borrowed external span without owning or deallocating its storage.
+    fn borrowed(span: BorrowedSpan) -> Self {
+        Block { backing: Backing::Borrowed { ptr: span.ptr, len: span.len, live: span.live } }
+    }
+
+    fn is_live(&self) -> bool {
+        match &self.backing {
+            Backing::Borrowed { live, .. } => live.get(),
+            Backing::Raw { .. } | Backing::Vec { .. } => true,
+        }
+    }
+
     /// Initialised byte capacity exposed to JS (`len` for a taken-over `Vec`, so uninit slack is never exposed).
     fn room(&self) -> usize {
         match self.backing {
             Backing::Raw { layout, .. } => layout.size(),
-            Backing::Vec { len, .. } => len,
+            Backing::Vec { len, .. } | Backing::Borrowed { len, .. } => len,
         }
     }
 
@@ -88,13 +156,14 @@ impl Block {
         match self.backing {
             Backing::Raw { layout, .. } => layout.size(),
             Backing::Vec { cap, .. } => cap,
+            Backing::Borrowed { .. } => 0,
         }
     }
 
     fn as_mut_ptr(&self) -> *mut u8 {
         match self.backing {
             Backing::Raw { bytes, .. } => bytes,
-            Backing::Vec { ptr, .. } => ptr,
+            Backing::Vec { ptr, .. } | Backing::Borrowed { ptr, .. } => ptr,
         }
     }
 
@@ -122,6 +191,7 @@ impl Block {
                 *len = vec.len();
                 *cap = vec.capacity();
             }
+            Backing::Borrowed { .. } => unreachable!("borrowed blocks are not resizable"),
         }
     }
 
@@ -141,6 +211,7 @@ impl Drop for Block {
                 // SAFETY: `(ptr, len, cap)` came from a Rust `Vec<u8>` and is reconstructed only here.
                 drop(unsafe { Vec::from_raw_parts(ptr, len, cap) });
             }
+            Backing::Borrowed { .. } => {}
         }
     }
 }
@@ -203,9 +274,25 @@ impl<W: Word> Heap<W> {
         unsafe { space::write(addr + (HEADER_WORDS as u64 + word) * 8, value) };
     }
 
+    fn borrowed_is_live(&self, addr: u64) -> bool {
+        self.old
+            .borrow()
+            .blocks
+            .held
+            .get(&addr)
+            .and_then(|held| held.block.as_ref())
+            .is_some_and(Block::is_live)
+    }
+
     /// Where `count` bytes from `at` are, if the object is long enough for all of them.
     fn span(&self, object: W, at: u64, count: u64) -> Option<usize> {
-        let addr = self.bytes_at(object)?;
+        let (addr, header) = self.object_at(object)?;
+        if header & BYTES == 0 {
+            return None;
+        }
+        if header & BORROWED != 0 && !self.borrowed_is_live(addr) {
+            return None;
+        }
         if at.checked_add(count)? > self.own(addr, LENGTH) {
             return None;
         }
@@ -217,13 +304,25 @@ impl<W: Word> Heap<W> {
     }
 
     pub fn bytes_info(&self, object: W) -> Option<BytesInfo> {
-        let addr = self.bytes_at(object)?;
+        let (addr, header) = self.object_at(object)?;
+        if header & BYTES == 0 {
+            return None;
+        }
+        if header & BORROWED != 0 && !self.borrowed_is_live(addr) {
+            return Some(BytesInfo { length: 0, maximum: None, detached: true });
+        }
         let maximum = self.own(addr, MAXIMUM);
         Some(BytesInfo {
             length: self.own(addr, LENGTH),
             maximum: (maximum & RESIZABLE != 0).then_some(maximum & !FLAGS),
             detached: maximum & DETACHED != 0,
         })
+    }
+
+    /// Whether JS may detach or transfer this bytes object (`false` for externally borrowed spans such as
+    /// `WebAssembly.Memory.buffer`).
+    pub fn is_bytes_transferable(&self, object: W) -> bool {
+        self.object_at(object).is_some_and(|(_, header)| header & BYTES != 0 && header & BORROWED == 0)
     }
 
     /// The `N` bytes from `at`. `None`, as from every method here, if `object` is not a bytes object or ends before
@@ -290,13 +389,14 @@ impl<W: Word> Heap<W> {
     /// were taken before, or this is no bytes object.
     pub fn detach_bytes(&self, object: W) -> bool {
         self.lent.assert_none("detaching");
-        let Some(addr) = self.bytes_at(object) else { return false };
+        let Some((addr, header)) = self.object_at(object).filter(|(_, h)| h & BYTES != 0) else { return false };
         if self.own(addr, MAXIMUM) & DETACHED != 0 {
             return false;
         }
+        let was_live = header & BORROWED == 0 || self.borrowed_is_live(addr);
         drop(self.take_block(addr));
         self.strip(addr);
-        true
+        was_live
     }
 
     /// Leaves the object without bytes and its maximum no longer counted. A block is no longer in the table.
@@ -488,6 +588,23 @@ impl<W: Word> Scope<'_, W> {
         Ok(object)
     }
 
+    /// Allocates an old-space non-transferable bytes object viewing externally owned memory in `span`.
+    /// The backing memory is never freed by the heap and automatically appears detached once the span's
+    /// [`BorrowedGuard`] is dropped or detached.
+    pub fn borrow_bytes(&self, kind: u16, span: BorrowedSpan) -> Result<Local<'_>, OutOfMemory> {
+        let heap = self.heap();
+        let len = span.len as u64;
+        if len & FLAGS != 0 {
+            return Err(OutOfMemory);
+        }
+        let object = self.alloc_with(kind, OWN_WORDS as u32, BYTES | BORROWED, true)?;
+        let addr = heap.bytes_at(self.get(object)).expect("a new borrowed bytes object");
+        heap.set_own(addr, MAXIMUM, len);
+        heap.give_block(addr, Block::borrowed(span));
+        heap.set_own(addr, LENGTH, len);
+        Ok(object)
+    }
+
     /// Changes the length. New bytes are zero, also where there were others before. `Ok(false)`, and nothing changes,
     /// for an object that was not made to change, one that is detached, and a length above the maximum. May collect.
     pub fn set_bytes_length(&self, object: Local, length: u64) -> Result<bool, OutOfMemory> {
@@ -544,6 +661,9 @@ impl<W: Word> Scope<'_, W> {
     ) -> Result<Option<Local<'_>>, OutOfMemory> {
         let heap = self.heap();
         heap.lent.assert_none("detaching");
+        if !heap.is_bytes_transferable(self.get(object)) {
+            return Ok(None);
+        }
         let Some(info) = heap.bytes_info(self.get(object)).filter(|info| !info.detached) else { return Ok(None) };
         if maximum.is_some_and(|maximum| length > maximum) {
             return Err(OutOfMemory);

@@ -170,6 +170,11 @@ impl SystemClock {
 }
 
 impl sg_vm::Host for SystemClock {
+    fn tracks_rejections(&self) -> bool {
+        // Enable when this backend has a consumer for the rejection lists.
+        false
+    }
+
     fn now(&self) -> f64 {
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_millis() as f64)
     }

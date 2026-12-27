@@ -346,7 +346,7 @@ impl JsRuntime {
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
         let kept_owner = next_runtime_id();
         #[cfg(feature = "sg")]
-        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), kept_owner)?;
+        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), kept_owner, &config)?;
         #[cfg(feature = "boa")]
         let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &script_filter, &deadline, &mut context);
         // One object every realm's host object holds as `shared`:
@@ -573,6 +573,8 @@ impl JsRuntime {
         self.config.max_job_iterations = limit;
         #[cfg(feature = "boa")]
         self.executor.set_max_job_iterations(limit);
+        #[cfg(feature = "sg")]
+        self.apply_job_cap(self.deadline.armed.get());
     }
 
     /// Set the timeout for job execution.
@@ -580,6 +582,8 @@ impl JsRuntime {
         self.config.timeout = timeout;
         #[cfg(feature = "boa")]
         self.executor.set_timeout(timeout);
+        #[cfg(feature = "sg")]
+        { self.sg.jobs.timeout = timeout; }
     }
 
     /// Run all currently pending jobs (microtasks and async completions).
@@ -1417,7 +1421,7 @@ impl JsRuntime {
             Ok(())
         }
         #[cfg(not(feature = "boa"))]
-        Err(JsError::NotInitialized)
+        self.sg.enable_webassembly()
     }
 
     /// Evaluate JavaScript code as one of the embedder's own scripts: its
@@ -1646,16 +1650,16 @@ impl JsRuntime {
         { let _ = (function, args); Err(JsError::NotInitialized) }
     }
 
-    /// Bound how long any one loop may run: past `max_iterations` it throws
-    /// an error the script cannot catch. Page scripts are untrusted, and
-    /// Boa has no wall-clock interrupt, so this is what stops a
-    /// `while (true) {}` from hanging the engine.
+    /// Bound loop iterations within a script frame. A limit stop bypasses
+    /// JavaScript catch handlers. SG counts completed loop back-edges.
     pub fn set_loop_iteration_limit(&mut self, max_iterations: u64) {
         #[cfg(feature = "boa")]
         self.context
             .runtime_limits_mut()
             .set_loop_iteration_limit(max_iterations);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.set_loop_iteration_limit(max_iterations);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = max_iterations;
     }
 
@@ -1689,7 +1693,10 @@ impl JsRuntime {
         self.context
             .set_interrupt_word(control.as_ref().map(|c| c.word().clone()));
         #[cfg(feature = "sg")]
-        if let Some(c) = &control { self.sg.set_interrupt(c.word().clone(), self.deadline.turn.get()); }
+        match &control {
+            Some(c) => self.sg.set_interrupt(c.word().clone(), if self.deadline.armed.get() { self.deadline.turn.get() } else { 0 }),
+            None => self.sg.clear_interrupt(),
+        }
         DIAG_CONTROL.with(|slot| *slot.borrow_mut() = control.clone());
         *self.deadline.control.borrow_mut() = control;
     }
@@ -1747,17 +1754,15 @@ impl JsRuntime {
     }
 
     fn apply_job_cap(&mut self, armed: bool) {
+        let cap = if armed {
+            self.config.max_job_iterations.max(self.armed_job_cap)
+        } else {
+            self.config.max_job_iterations
+        };
         #[cfg(feature = "boa")]
-        {
-            let cap = if armed {
-                self.config.max_job_iterations.max(self.armed_job_cap)
-            } else {
-                self.config.max_job_iterations
-            };
-            self.executor.set_max_job_iterations(cap);
-        }
-        #[cfg(not(feature = "boa"))]
-        let _ = armed;
+        self.executor.set_max_job_iterations(cap);
+        #[cfg(feature = "sg")]
+        { self.sg.jobs.limit = cap; }
     }
 
     /// Whether Boa stops the running turn by the word (`ALL` it always does).
