@@ -238,6 +238,29 @@ fn delete_not_built(cx: &Scope<'_, HeapStore>, obj: Local, not_built: Local) -> 
     Ok(())
 }
 
+fn global_function_ctor<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let n = args.len();
+    let (params, body) = if n == 0 {
+        (String::new(), String::new())
+    } else {
+        let mut ps = Vec::with_capacity(n - 1);
+        for i in 0..n - 1 {
+            ps.push(String::from_utf16_lossy(&cx.to_units(args.get(i))?));
+        }
+        let body = String::from_utf16_lossy(&cx.to_units(args.get(n - 1))?);
+        (ps.join(","), body)
+    };
+    let wrapped = format!("(function anonymous({params}\n) {{\n{body}\n}})");
+    let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
+        sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
+        sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
+        sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
+        sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+    })?;
+    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    cx.run(prog)
+}
+
 fn global_eval<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     if args.is_empty() {
         return Ok(cx.undefined());
@@ -324,6 +347,13 @@ pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
     }
     let eval_fn = cx.function("eval", 1, global_eval)?;
     cx.define(global, cx.key("eval")?, eval_fn, Attrs::HIDDEN)?;
+    let fn_proto = cx.at(intrinsic::FUNCTION_PROTO);
+    if cx.is_object(fn_proto) {
+        let fn_ctor = cx.constructor("Function", 1, global_function_ctor)?;
+        cx.define(fn_ctor, cx.key("prototype")?, fn_proto, Attrs::empty())?;
+        cx.define(fn_proto, cx.key("constructor")?, fn_ctor, Attrs::HIDDEN)?;
+        cx.define(global, cx.key("Function")?, fn_ctor, Attrs::HIDDEN)?;
+    }
     let str_ctor = cx.get_named(global, "String")?;
     if cx.is_object(str_ctor) {
         let str_proto = cx.get_named(str_ctor, "prototype")?;

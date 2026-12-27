@@ -9,7 +9,9 @@ license = "AGPL-3.0-or-later"
 [features]
 # FLIGHT-RECORDER: compile the event recorder in (rustkit-flight).
 flight-recorder = ["rustkit-bindings/flight-recorder", "rustkit-flight/enabled"]
-default = []
+default = ["boa"]
+boa = ["rustkit-js/boa", "rustkit-bindings/boa"]
+sg = ["rustkit-js/sg", "rustkit-bindings/sg"]
 # Headless mode: Enables offscreen rendering without window surfaces
 # Useful for testing, CI/CD, and server-side rendering
 headless = []
@@ -28,8 +30,8 @@ rustkit-core = { path = "../rustkit-core" }
 rustkit-dom = { path = "../rustkit-dom" }
 rustkit-css = { path = "../rustkit-css" }
 rustkit-layout = { path = "../rustkit-layout" }
-rustkit-js = { path = "../rustkit-js" }
-rustkit-bindings = { path = "../rustkit-bindings" }
+rustkit-js = { path = "../rustkit-js", default-features = false }
+rustkit-bindings = { path = "../rustkit-bindings", default-features = false }
 rustkit-net = { path = "../rustkit-net" }
 rustkit-http = { path = "../rustkit-http" }
 rustkit-image = { path = "../rustkit-image" }
