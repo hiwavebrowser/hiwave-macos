@@ -125,7 +125,7 @@ impl<S: Store> Vm<S> {
         }
     }
 
-    fn is_string_index(&self, object: S::V, key: Key) -> bool {
+    pub(crate) fn is_string_index(&self, object: S::V, key: Key) -> bool {
         self.store.class(object) == Class::String && self.string_unit(object, key).is_some()
     }
 
@@ -428,13 +428,12 @@ impl<S: Store> Vm<S> {
     #[inline(never)]
     pub(crate) fn assign(&self, base: &Cell<S::V>, key: Key, value: &Cell<S::V>, strict: bool) -> R<()> {
         let v = base.get();
+        self.around.refusal.set(None);
         let done = if v.is_object() {
             self.set(base, key, value, base)?
         } else {
             match self.primitive_proto(v.kind()) {
-                None => {
-                    return Err(self.unworded(ErrorKind::Type, &format!("Cannot set properties of {}", if v.kind() == Kind::Null { "null" } else { "undefined" })));
-                }
+                None => return Err(self.unworded(ErrorKind::Type, &format!("Cannot set properties of {}", if v.kind() == Kind::Null { "null" } else { "undefined" }))),
                 Some(proto) => {
                     let own = v.kind() == Kind::String && (key == names::LENGTH || matches!(key, Key::Index(i) if self.store.with_string(v, |s| (i as usize) < s.len())));
                     !own && self.set(&self.registers()[proto], key, value, base)?
@@ -442,7 +441,7 @@ impl<S: Store> Vm<S> {
             }
         };
         if !done && strict {
-            return Err(self.unworded(ErrorKind::Type, "Cannot assign to a read-only property"));
+            return Err(self.strict_refusal("Cannot assign to a read-only property"));
         }
         Ok(())
     }
@@ -485,16 +484,16 @@ impl<S: Store> Vm<S> {
     #[inline(never)]
     pub(crate) fn delete_from(&self, base: &Cell<S::V>, key: Key, strict: bool) -> R<bool> {
         let v = base.get();
+        self.around.refusal.set(None);
         let done = if v.is_object() {
             self.delete(base, key)?
         } else if v.is_nullish() {
             return Err(self.error(ErrorKind::Type, "Cannot convert undefined or null to object"));
         } else {
-            // A primitive's own properties are a string's length and characters.
             !(v.kind() == Kind::String && (key == names::LENGTH || matches!(key, Key::Index(i) if self.store.with_string(v, |s| (i as usize) < s.len()))))
         };
         if !done && strict {
-            return Err(self.unworded(ErrorKind::Type, "Cannot delete a property that is not configurable"));
+            return Err(self.strict_refusal("Cannot delete a property that is not configurable"));
         }
         Ok(done)
     }
@@ -662,21 +661,21 @@ impl<S: Store> Vm<S> {
     /// `[[DefineOwnProperty]]`, with what an arguments object adds: a value given to an element that is a parameter
     /// is the parameter's too, and an accessor or a read-only element is a parameter no longer.
     pub(crate) fn define_own(&self, object: &Cell<S::V>, key: Key, desc: &Descriptor<'_, S::V>) -> R<bool> {
-        if self.store.class(object.get()) == Class::Proxy {
+        let o = object.get();
+        if self.store.class(o) == Class::Proxy {
             return self.proxy_define_own(object, key, desc);
         }
-        if self.shared(object.get(), key).is_none() {
-            return self.define_ordinary(object, key, desc);
-        }
+        self.check_not_absent(o, key)?;
         if !self.define_ordinary(object, key, desc)? {
-            return Ok(false);
+            return Ok(self.record_define_refusal(object.get(), key));
         }
-        // Read again: the definition may have moved the heap.
-        if let (Some(value), false, Some((env, slot))) = (desc.value, desc.is_accessor(), self.shared(object.get(), key)) {
-            self.store.env_set(env, 0, slot, value.get());
-        }
-        if desc.is_accessor() || desc.writable == Some(false) {
-            self.unshare(object.get(), key);
+        if let Some((env, slot)) = self.shared(object.get(), key) {
+            if let (Some(value), false) = (desc.value, desc.is_accessor()) {
+                self.store.env_set(env, 0, slot, value.get());
+            }
+            if desc.is_accessor() || desc.writable == Some(false) {
+                self.unshare(object.get(), key);
+            }
         }
         Ok(true)
     }

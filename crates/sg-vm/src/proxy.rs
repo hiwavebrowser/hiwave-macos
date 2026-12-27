@@ -1,5 +1,9 @@
 //! Proxy exotic objects: all thirteen internal methods, trap invariant checks, and revocation.
+mod error;
+
+pub use error::Refusal;
 use crate::interp::{truthy, Failure, Halt, Vm};
+use crate::registers::intrinsic;
 use crate::runtime::Descriptor;
 use crate::scope::{Args, Local, Scope};
 use crate::store::{names, Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Own, Store, Word};
@@ -44,6 +48,24 @@ impl<S: Store> Vm<S> {
         self.store.set_slot(proxy, HANDLER, S::V::null());
     }
 
+    /// `GetPrototypeFromConstructor` for a script constructor's `new.target`, firing proxy `get` traps when needed.
+    pub(crate) fn construct_proto(&self, target: S::V) -> R<S::V> {
+        if self.store.class(target) == Class::Proxy {
+            let registers = self.store.registers();
+            let cx = Scope::open(self);
+            let saved = cx.root(registers[intrinsic::SCRATCH].get())?;
+            let rooted = cx.root(target)?;
+            let res = self.get(cx.cell(rooted)?, names::PROTOTYPE);
+            registers[intrinsic::SCRATCH].set(cx.peek(saved));
+            return res;
+        }
+        let own = self.store.own(target, names::PROTOTYPE);
+        if own.as_ref().is_some_and(|p| p.attrs.accessor()) {
+            return Err(Halt::Unsupported("a getter for prototype"));
+        }
+        Ok(own.map(|p| p.value).unwrap_or(S::V::undefined()))
+    }
+
     fn proxy_parts(&self, proxy: S::V, trap: &str) -> R<(S::V, S::V)> {
         let handler = self.store.slot(proxy, HANDLER);
         if handler.is_nullish() {
@@ -59,7 +81,7 @@ impl<S: Store> Vm<S> {
             return Ok(None);
         }
         if !cx.is_callable(f) {
-            return Err(self.error(ErrorKind::Type, &format!("'{trap}' on proxy: trap is not a function")));
+            return Err(self.proxy_trap_not_callable(trap, cx.peek(f), cx.peek(handler)));
         }
         Ok(Some(f))
     }
@@ -109,12 +131,18 @@ impl<S: Store> Vm<S> {
         if self.store.proto(o).bits() == p_val.bits() {
             return Ok(true);
         }
+        if o.bits() == self.store.registers()[intrinsic::OBJECT_PROTO].get().bits() {
+            self.around.refusal.set(Some(Refusal::ImmutablePrototype));
+            return Ok(false);
+        }
         if !self.store.extensible(o) {
+            self.around.refusal.set(Some(Refusal::NotExtensible));
             return Ok(false);
         }
         let mut cur = p_val;
         while cur.is_object() {
             if cur.bits() == o.bits() {
+                self.around.refusal.set(Some(Refusal::CyclicPrototype));
                 return Ok(false);
             }
             if self.store.class(cur) == Class::Proxy {
@@ -139,6 +167,7 @@ impl<S: Store> Vm<S> {
         };
         let res = cx.call(trap, handler, &[target, p])?;
         if !truthy(&self.store, cx.peek(res)) {
+            self.around.refusal.set(Some(Refusal::TrapFalsish { trap: "setPrototypeOf", key: None }));
             return Ok(false);
         }
         if self.is_extensible_obj(cx.cell(target)?)? {
@@ -200,7 +229,9 @@ impl<S: Store> Vm<S> {
             return self.prevent_extensions_obj(cx.cell(target)?);
         };
         let res = truthy(&self.store, cx.peek(cx.call(trap, handler, &[target])?));
-        if res && self.is_extensible_obj(cx.cell(target)?)? {
+        if !res {
+            self.around.refusal.set(Some(Refusal::TrapFalsish { trap: "preventExtensions", key: None }));
+        } else if self.is_extensible_obj(cx.cell(target)?)? {
             return Err(self.error(ErrorKind::Type, "'preventExtensions' on proxy: trap returned truish but the proxy target is extensible"));
         }
         Ok(res)
@@ -252,10 +283,13 @@ impl<S: Store> Vm<S> {
             if let Some(own) = self.own_property(cx.cell(target)?, key)? {
                 if !own.attrs.configurable() {
                     if !own.attrs.accessor() && !own.attrs.writable() && !self.same_value(cx.peek(res), own.value)? {
-                        return Err(self.error(ErrorKind::Type, "'get' on proxy: property is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value"));
+                        let k = self.proxy_key_text(key);
+                        let (exp, got) = (self.proxy_val_text(own.value), self.proxy_val_text(cx.peek(res)));
+                        return Err(self.error(ErrorKind::Type, &format!("'get' on proxy: property '{k}' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '{exp}' but got '{got}')")));
                     }
                     if own.attrs.accessor() && own.value.is_undefined() && !cx.is_undefined(res) {
-                        return Err(self.error(ErrorKind::Type, "'get' on proxy: property is a non-configurable accessor property without a getter on the proxy target but the proxy did not return undefined"));
+                        let (k, got) = (self.proxy_key_text(key), self.proxy_val_text(cx.peek(res)));
+                        return Err(self.error(ErrorKind::Type, &format!("'get' on proxy: property '{k}' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '{got}')")));
                     }
                 }
             }
@@ -278,15 +312,17 @@ impl<S: Store> Vm<S> {
         let (val, recv) = (cx.root(value.get())?, cx.root(receiver.get())?);
         let res = truthy(&self.store, cx.peek(cx.call(trap, handler, &[target, key_val, val, recv])?));
         if !res {
+            self.around.refusal.set(Some(Refusal::TrapFalsish { trap: "set", key: Some(key) }));
             return Ok(false);
         }
         if let Some(own) = self.own_property(cx.cell(target)?, key)? {
             if !own.attrs.configurable() {
+                let k = self.proxy_key_text(key);
                 if !own.attrs.accessor() && !own.attrs.writable() && !self.same_value(cx.peek(val), own.value)? {
-                    return Err(self.error(ErrorKind::Type, "'set' on proxy: trap returned truish for property which exists in the proxy target as a non-configurable and non-writable data property with a different value"));
+                    return Err(self.error(ErrorKind::Type, &format!("'set' on proxy: trap returned truish for property '{k}' which exists in the proxy target as a non-configurable and non-writable data property with a different value")));
                 }
                 if own.attrs.accessor() && own.setter.is_undefined() {
-                    return Err(self.error(ErrorKind::Type, "'set' on proxy: trap returned truish for property which exists in the proxy target as a non-configurable and non-writable accessor property without a setter"));
+                    return Err(self.error(ErrorKind::Type, &format!("'set' on proxy: trap returned truish for property '{k}' which exists in the proxy target as a non-configurable and non-writable accessor property without a setter")));
                 }
             }
         }
@@ -318,11 +354,12 @@ impl<S: Store> Vm<S> {
             let res = truthy(&self.store, cx.peek(cx.call(trap, handler, &[target, key_val])?));
             if !res {
                 if let Some(own) = self.own_property(cx.cell(target)?, key)? {
+                    let k = self.proxy_key_text(key);
                     if !own.attrs.configurable() {
-                        return Err(self.error(ErrorKind::Type, "'has' on proxy: trap returned falsish for property which exists in the proxy target as non-configurable"));
+                        return Err(self.error(ErrorKind::Type, &format!("'has' on proxy: trap returned falsish for property '{k}' which exists in the proxy target as non-configurable")));
                     }
                     if !self.is_extensible_obj(cx.cell(target)?)? {
-                        return Err(self.error(ErrorKind::Type, "'has' on proxy: trap returned falsish for property but the proxy target is not extensible"));
+                        return Err(self.error(ErrorKind::Type, &format!("'has' on proxy: trap returned falsish for property '{k}' but the proxy target is not extensible")));
                     }
                 }
             }
@@ -344,14 +381,16 @@ impl<S: Store> Vm<S> {
         let key_val = cx.key_value(key)?;
         let res = truthy(&self.store, cx.peek(cx.call(trap, handler, &[target, key_val])?));
         if !res {
+            self.around.refusal.set(Some(Refusal::TrapFalsish { trap: "deleteProperty", key: Some(key) }));
             return Ok(false);
         }
         if let Some(own) = self.own_property(cx.cell(target)?, key)? {
+            let k = self.proxy_key_text(key);
             if !own.attrs.configurable() {
-                return Err(self.error(ErrorKind::Type, "'deleteProperty' on proxy: trap returned truish for property which is non-configurable in the proxy target"));
+                return Err(self.error(ErrorKind::Type, &format!("'deleteProperty' on proxy: trap returned truish for property '{k}' which is non-configurable in the proxy target")));
             }
             if !self.is_extensible_obj(cx.cell(target)?)? {
-                return Err(self.error(ErrorKind::Type, "'deleteProperty' on proxy: trap returned truish for property but the proxy target is non-extensible"));
+                return Err(self.error(ErrorKind::Type, &format!("'deleteProperty' on proxy: trap returned truish for property '{k}' but the proxy target is non-extensible")));
             }
         }
         Ok(true)
@@ -370,8 +409,12 @@ impl<S: Store> Vm<S> {
         };
         let key_val = cx.key_value(key)?;
         let res = cx.call(trap, handler, &[target, key_val])?;
+        let k = self.proxy_key_text(key);
         if !cx.is_object(res) && !cx.is_undefined(res) {
-            return Err(self.error(ErrorKind::Type, "'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined"));
+            return Err(self.error(ErrorKind::Type, &format!("'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property '{k}'")));
+        }
+        if self.is_absent_stored(cx.peek(target), key) {
+            return Err(Halt::Unsupported("the descriptor of a built-in that is not there yet"));
         }
         let target_desc = self.own_property(cx.cell(target)?, key)?;
         let target_val = target_desc.map(|t| cx.root(t.value)).transpose()?;
@@ -379,10 +422,10 @@ impl<S: Store> Vm<S> {
         if cx.is_undefined(res) {
             if let Some(t) = target_desc {
                 if !t.attrs.configurable() {
-                    return Err(self.error(ErrorKind::Type, "'getOwnPropertyDescriptor' on proxy: trap returned undefined for property which is non-configurable in the proxy target"));
+                    return Err(self.error(ErrorKind::Type, &format!("'getOwnPropertyDescriptor' on proxy: trap returned undefined for property '{k}' which is non-configurable in the proxy target")));
                 }
                 if !self.is_extensible_obj(cx.cell(target)?)? {
-                    return Err(self.error(ErrorKind::Type, "'getOwnPropertyDescriptor' on proxy: trap returned undefined for property which exists in the non-extensible target"));
+                    return Err(self.error(ErrorKind::Type, &format!("'getOwnPropertyDescriptor' on proxy: trap returned undefined for property '{k}' which exists in the non-extensible proxy target")));
                 }
             }
             return Ok(None);
@@ -397,18 +440,18 @@ impl<S: Store> Vm<S> {
             setter: cx.peek(target_set.unwrap()),
         });
         if !self.is_compatible_descriptor(target_ext, re_target, &desc)? {
-            return Err(self.error(ErrorKind::Type, "'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property that is incompatible with the existing property in the proxy target"));
+            return Err(self.error(ErrorKind::Type, &format!("'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property '{k}' that is incompatible with the existing property in the proxy target")));
         }
         if !own.attrs.configurable() {
             match re_target {
                 None => {
-                    return Err(self.error(ErrorKind::Type, "'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property which is either non-existent or configurable in the proxy target"));
+                    return Err(self.error(ErrorKind::Type, &format!("'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property '{k}' which is either non-existent or configurable in the proxy target")));
                 }
                 Some(t) if t.attrs.configurable() => {
-                    return Err(self.error(ErrorKind::Type, "'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property which is either non-existent or configurable in the proxy target"));
+                    return Err(self.error(ErrorKind::Type, &format!("'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property '{k}' which is either non-existent or configurable in the proxy target")));
                 }
                 Some(t) if !own.attrs.accessor() && !own.attrs.writable() && t.attrs.writable() => {
-                    return Err(self.error(ErrorKind::Type, "'getOwnPropertyDescriptor' on proxy: trap reported non-configurable and non-writable for property which is non-configurable, writable in the proxy target"));
+                    return Err(self.error(ErrorKind::Type, &format!("'getOwnPropertyDescriptor' on proxy: trap reported non-configurable and non-writable for property '{k}' which is non-configurable, writable in the proxy target")));
                 }
                 _ => {}
             }
@@ -431,8 +474,11 @@ impl<S: Store> Vm<S> {
         let desc_obj = to_descriptor_object(&cx, desc)?;
         let res = truthy(&self.store, cx.peek(cx.call(trap, handler, &[target, key_val, desc_obj])?));
         if !res {
+            self.around.refusal.set(Some(Refusal::TrapFalsish { trap: "defineProperty", key: Some(key) }));
             return Ok(false);
         }
+        self.check_not_absent(cx.peek(target), key)?;
+        let k = self.proxy_key_text(key);
         let target_desc = self.own_property(cx.cell(target)?, key)?;
         let target_val = target_desc.map(|t| cx.root(t.value)).transpose()?;
         let target_set = target_desc.map(|t| cx.root(t.setter)).transpose()?;
@@ -446,21 +492,21 @@ impl<S: Store> Vm<S> {
         match re_target {
             None => {
                 if !target_ext {
-                    return Err(self.error(ErrorKind::Type, "'defineProperty' on proxy: trap returned truish for defining non-existent property on non-extensible proxy target"));
+                    return Err(self.error(ErrorKind::Type, &format!("'defineProperty' on proxy: trap returned truish for adding property '{k}'  to the non-extensible proxy target")));
                 }
                 if setting_non_config {
-                    return Err(self.error(ErrorKind::Type, "'defineProperty' on proxy: trap returned truish for defining non-configurable property which is either non-existent or configurable in the proxy target"));
+                    return Err(self.error(ErrorKind::Type, &format!("'defineProperty' on proxy: trap returned truish for defining non-configurable property '{k}' which is either non-existent or configurable in the proxy target")));
                 }
             }
             Some(t) => {
                 if !self.is_compatible_descriptor(target_ext, Some(t), desc)? {
-                    return Err(self.error(ErrorKind::Type, "'defineProperty' on proxy: trap returned truish for defining incompatible property"));
+                    return Err(self.error(ErrorKind::Type, &format!("'defineProperty' on proxy: trap returned truish for adding property '{k}'  that is incompatible with the existing property in the proxy target")));
                 }
                 if setting_non_config && t.attrs.configurable() {
-                    return Err(self.error(ErrorKind::Type, "'defineProperty' on proxy: trap returned truish for defining non-configurable property which is either non-existent or configurable in the proxy target"));
+                    return Err(self.error(ErrorKind::Type, &format!("'defineProperty' on proxy: trap returned truish for defining non-configurable property '{k}' which is either non-existent or configurable in the proxy target")));
                 }
                 if !t.attrs.accessor() && !t.attrs.configurable() && t.attrs.writable() && desc.writable == Some(false) {
-                    return Err(self.error(ErrorKind::Type, "'defineProperty' on proxy: trap returned truish for defining non-writable property which is writable in the proxy target"));
+                    return Err(self.error(ErrorKind::Type, &format!("'defineProperty' on proxy: trap returned truish for defining non-configurable property '{k}' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.")));
                 }
             }
         }
@@ -476,6 +522,9 @@ impl<S: Store> Vm<S> {
         let cx = Scope::open(self);
         let (target, handler) = (cx.root(raw_target)?, cx.root(raw_handler)?);
         let Some(trap) = self.proxy_trap(&cx, handler, "ownKeys")? else {
+            if self.store.class(cx.peek(target)) == Class::Global {
+                return Err(Halt::Unsupported("the names of the global object"));
+            }
             return self.own_keys(cx.cell(target)?);
         };
         let list = cx.call(trap, handler, &[target])?;
@@ -497,13 +546,17 @@ impl<S: Store> Vm<S> {
             let entry = each.get(list, idx)?;
             let kind = each.kind(entry);
             if kind != Kind::String && kind != Kind::Symbol {
-                return Err(self.error(ErrorKind::Type, "Trap 'ownKeys' returned a non-string, non-symbol property key"));
+                let text = self.proxy_val_text(each.peek(entry));
+                return Err(self.error(ErrorKind::Type, &format!("{text} is not a valid property name")));
             }
             let key = each.to_key(entry)?;
             if !seen.insert(key) {
                 return Err(self.error(ErrorKind::Type, "'ownKeys' on proxy: trap returned duplicate entries"));
             }
             keys.push(key);
+        }
+        if self.store.class(cx.peek(target)) == Class::Global {
+            return Err(Halt::Unsupported("the names of the global object"));
         }
         let target_ext = self.is_extensible_obj(cx.cell(target)?)?;
         let target_keys = self.own_keys(cx.cell(target)?)?;
@@ -523,7 +576,8 @@ impl<S: Store> Vm<S> {
         let mut unchecked = seen;
         for k in non_config {
             if !unchecked.remove(&k) {
-                return Err(self.error(ErrorKind::Type, "'ownKeys' on proxy: trap result did not include non-configurable property"));
+                let name = self.proxy_key_text(k);
+                return Err(self.error(ErrorKind::Type, &format!("'ownKeys' on proxy: trap result did not include '{name}'")));
             }
         }
         if target_ext {
@@ -531,7 +585,8 @@ impl<S: Store> Vm<S> {
         }
         for k in config {
             if !unchecked.remove(&k) {
-                return Err(self.error(ErrorKind::Type, "'ownKeys' on proxy: trap result did not include property of non-extensible target"));
+                let name = self.proxy_key_text(k);
+                return Err(self.error(ErrorKind::Type, &format!("'ownKeys' on proxy: trap result did not include '{name}'")));
             }
         }
         if !unchecked.is_empty() {
@@ -804,7 +859,8 @@ fn proxy_call<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> R<Local<'s>
         }
         let res = cx.call(trap, handler, &[target, list, new_target])?;
         if !cx.is_object(res) {
-            return Err(vm.error(ErrorKind::Type, "'construct' on proxy: trap returned non-object"));
+            let val = vm.proxy_val_text(cx.peek(res));
+            return Err(vm.error(ErrorKind::Type, &format!("'construct' on proxy: trap returned non-object ('{val}')")));
         }
         Ok(res)
     } else {
