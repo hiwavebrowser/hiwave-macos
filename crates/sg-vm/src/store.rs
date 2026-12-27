@@ -327,6 +327,8 @@ classes! {
     RelativeTimeFormat,
     /// One packed slot for English display name options.
     DisplayNames,
+    /// What a call of an `async function*` makes: seven slots, see `async_gen.rs`.
+    AsyncGenerator,
 }
 
 impl Class {

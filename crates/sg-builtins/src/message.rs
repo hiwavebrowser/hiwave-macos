@@ -210,6 +210,7 @@ fn class_name(class: Class) -> &'static str {
         Class::Float64Array => "Float64Array",
         Class::Float16Array => "Float16Array",
         Class::ArrayIterator => "Array Iterator",
+        Class::AsyncGenerator => "AsyncGenerator",
         _ => "Object",
     }
 }
