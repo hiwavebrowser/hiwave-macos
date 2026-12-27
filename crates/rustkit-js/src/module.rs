@@ -1,26 +1,5 @@
 //! The module host (Z phase, package C0): Boa's `ModuleLoader` wired to a
-//! document.
-//!
-//! Boa asks its loader for each import and expects the answer through a
-//! callback it may be handed later. This host uses that to stay out of the
-//! network entirely: an import the graph asks for is **recorded**, not
-//! fetched. The embedder (the engine) takes the recorded URLs, fetches them
-//! under its own policy, and supplies each source back; Boa then carries on
-//! loading the graph. Nothing here blocks, nothing here opens a connection.
-//!
-//! Identity is the URL, within a realm. A module map is a document's (HTML
-//! §8.1.5.5: one per environment settings object), and a same-origin frame is
-//! a realm of this runtime with its own document: each realm has its own map
-//! (FRAME-MODULE-MAP). Within one realm the map is keyed by the URL a module
-//! was *finally* served from, so two roots (or a redirect) that reach the same
-//! file share one module and it is evaluated once; another realm that loads
-//! the same URL parses and runs its own copy, as Chrome does. A specifier is
-//! resolved against the importing module's URL; a bare specifier (`react`) is
-//! refused as in a browser with no import map.
-//!
-//! A realm's document also has its own import maps and its own integrity rule for each URL
-//! ([`WantedModule::integrity`]); an answer fetched under one rule goes only to imports under the same one.
-
+//! document, delegating engine-agnostic HTML module rules to [`crate::module_rules`].
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
@@ -31,46 +10,12 @@ use boa_engine::module::{ModuleLoader, ModuleRequest, Referrer};
 use boa_engine::object::builtins::JsPromise;
 use boa_engine::realm::Realm;
 use boa_engine::{js_string, Context, JsNativeError, JsObject, JsResult, JsValue, Module, Source};
-use url::Url;
 
+use crate::module_rules::{
+    of_realm, path_string, DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, RealmModuleRules,
+    WantedModule, ELEMENT_SRC,
+};
 use crate::JsRuntime;
-
-/// What starts the specifier of the `import()` that stands for a module script element's `src`: a URL, which no
-/// import map changes ([`JsRuntime::register_module_script_function`]).
-const ELEMENT_SRC: &str = "rk-module-src:";
-
-/// A module the host must fetch.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct WantedModule {
-    pub url: String,
-    /// The integrity metadata its body must match, if any.
-    pub integrity: Option<String>,
-}
-
-impl From<&str> for WantedModule {
-    fn from(url: &str) -> Self {
-        Self { url: url.to_string(), integrity: None }
-    }
-}
-
-impl From<&WantedModule> for WantedModule {
-    fn from(wanted: &WantedModule) -> Self {
-        wanted.clone()
-    }
-}
-
-/// A URL with no integrity rule.
-impl PartialEq<&str> for WantedModule {
-    fn eq(&self, url: &&str) -> bool {
-        self.integrity.is_none() && self.url == *url
-    }
-}
-
-impl PartialEq<String> for WantedModule {
-    fn eq(&self, url: &String) -> bool {
-        *self == url.as_str()
-    }
-}
 
 struct Waiter {
     url: String,
@@ -88,80 +33,18 @@ struct Waiter {
 /// the context owns one reference, the runtime the other.
 #[derive(Default)]
 pub(crate) struct HostModuleLoader {
-    /// The document's URL, the base for a root module's own imports when it
-    /// has no path of its own.
-    base: RefCell<Option<Url>>,
+    /// Engine-agnostic per-realm resolution, import-map, integrity, failure, and request rules.
+    rules: RealmModuleRules<Realm>,
     /// Every module parsed so far, by the URL it was served from, one per
     /// realm (each realm's document has its own module map).
     pub(crate) modules: RefCell<HashMap<String, Vec<(Realm, Module)>>>,
     /// Imports waiting for their source.
     waiting: RefCell<Vec<Waiter>>,
-    /// URLs the graph asked for that the host has not been told about yet,
-    /// each once while it waits there. The host fetches a URL once for every
-    /// realm that is waiting for it: [`JsRuntime::supply_module`] gives each
-    /// of them its own module.
-    requested: RefCell<Vec<WantedModule>>,
-    /// The realms that have handed each URL to the host (a URL is asked for
-    /// once per realm).
-    asked: RefCell<HashMap<String, Vec<Realm>>>,
-    /// Each realm's import maps, merged.
-    import_maps: RefCell<Vec<(Realm, crate::import_map::ImportMap)>>,
-    /// The `integrity` attribute of the first element that named each URL, per realm (`None`: it had none).
-    elements: RefCell<HashMap<String, Vec<(Realm, Option<String>)>>>,
-    /// The `src` URLs of inserted module scripts ([`ELEMENT_SRC`]).
-    sources: RefCell<HashMap<String, Vec<(Realm, ())>>>,
-    /// Why a URL has no module in a realm. It stays so, as in Chrome 148: the URL is not fetched again.
-    failed: RefCell<HashMap<String, Vec<(Realm, String)>>>,
-}
-
-/// `realm`'s entry in a list kept per realm.
-fn of_realm<'a, T>(list: &'a [(Realm, T)], realm: &Realm) -> Option<&'a T> {
-    list.iter().find(|(r, _)| r == realm).map(|(_, value)| value)
 }
 
 impl HostModuleLoader {
-    /// An element of `realm`'s document names the module `url` with this `integrity` attribute. The first to name
-    /// a URL, element or import, decides for the document.
     fn named_by_element(&self, realm: &Realm, url: &str, integrity: Option<String>) {
-        let asked = self.asked.borrow().get(url).is_some_and(|realms| realms.contains(realm));
-        if asked || self.known(realm, url).is_some() {
-            return;
-        }
-        let mut elements = self.elements.borrow_mut();
-        let list = elements.entry(url.to_string()).or_default();
-        if of_realm(list, realm).is_none() {
-            list.push((realm.clone(), integrity));
-        }
-    }
-
-    /// The integrity metadata `realm`'s document holds the module `url` to: the attribute of the element that
-    /// named it, else its import map's.
-    fn integrity_of(&self, realm: &Realm, url: &str) -> Option<String> {
-        let elements = self.elements.borrow();
-        let attribute = elements.get(url).and_then(|list| of_realm(list, realm)).cloned().flatten();
-        attribute.or_else(|| of_realm(&self.import_maps.borrow(), realm)?.integrity(url).map(str::to_string))
-    }
-
-    /// Whether an inserted element of `realm`'s document has the `src` `url`.
-    fn is_source(&self, realm: &Realm, url: &str) -> bool {
-        self.sources.borrow().get(url).is_some_and(|list| of_realm(list, realm).is_some())
-    }
-
-    fn resolve(&self, realm: &Realm, specifier: &str, referrer: Option<&str>) -> Result<Url, String> {
-        let document = self.base.borrow().clone();
-        let referrer_url = referrer.and_then(|r| Url::parse(r).ok()).or_else(|| document.clone());
-        let Some(referrer_url) = referrer_url else {
-            // No base at all: only an absolute URL can be resolved.
-            return Url::parse(specifier)
-                .map_err(|_| format!("Failed to resolve module specifier '{specifier}': no base URL"));
-        };
-        // A relative specifier resolves against the importing module; the
-        // import map (if any) decides everything else.
-        let maps = self.import_maps.borrow();
-        match of_realm(&maps, realm) {
-            Some(map) => map.resolve(specifier, &referrer_url, &referrer_url),
-            None => crate::import_map::ImportMap::default().resolve(specifier, &referrer_url, &referrer_url),
-        }
+        self.rules.named_by_element(realm, url, integrity, self.known(realm, url).is_some());
     }
 
     /// `realm`'s module for `url`, if it has parsed one.
@@ -182,21 +65,11 @@ impl HostModuleLoader {
     /// Forget everything of a realm that was dropped: its modules (they are
     /// its document's), what it asked for, its rules and its waits.
     fn forget_realm(&self, realm: &Realm) {
-        fn forget<T>(lists: &RefCell<HashMap<String, Vec<(Realm, T)>>>, realm: &Realm) {
-            lists.borrow_mut().retain(|_, list| {
-                list.retain(|(r, _)| r != realm);
-                !list.is_empty()
-            });
-        }
-        forget(&self.modules, realm);
-        forget(&self.elements, realm);
-        forget(&self.failed, realm);
-        forget(&self.sources, realm);
-        self.import_maps.borrow_mut().retain(|(r, _)| r != realm);
-        self.asked.borrow_mut().retain(|_, list| {
-            list.retain(|r| r != realm);
+        self.modules.borrow_mut().retain(|_, list| {
+            list.retain(|(r, _)| r != realm);
             !list.is_empty()
         });
+        self.rules.forget_realm(realm);
         self.waiting.borrow_mut().retain(|w| &w.realm != realm);
     }
 }
@@ -215,10 +88,6 @@ fn fetch_failed(message: &str) -> JsNativeError {
     JsNativeError::typ().with_message(format!("Failed to fetch dynamically imported module: {message}"))
 }
 
-fn path_string(path: Option<&Path>) -> Option<String> {
-    path.map(|p| p.to_string_lossy().into_owned())
-}
-
 impl ModuleLoader for HostModuleLoader {
     async fn load_imported_module(
         self: Rc<Self>,
@@ -226,18 +95,11 @@ impl ModuleLoader for HostModuleLoader {
         request: ModuleRequest,
         _context: &RefCell<&mut Context>,
     ) -> JsResult<Module> {
-        let mut specifier = request.specifier().to_std_string_escaped();
+        let raw_specifier = request.specifier().to_std_string_escaped();
         let referrer_url = path_string(referrer.path());
         let dynamic = boa_engine::module::in_dynamic_import();
         let realm = realm_of(&referrer);
-        let source = specifier.strip_prefix(ELEMENT_SRC).filter(|url| self.is_source(&realm, url)).map(str::to_string);
-        let resolved = match source {
-            Some(url) => {
-                specifier = url.clone();
-                Ok(url)
-            }
-            None => self.resolve(&realm, &specifier, referrer_url.as_deref()).map(|url| url.to_string()),
-        };
+        let (specifier, resolved) = self.rules.resolve_specifier(&realm, &raw_specifier, referrer_url.as_deref());
         let url = match resolved {
             Ok(url) => url,
             Err(message) => {
@@ -251,14 +113,13 @@ impl ModuleLoader for HostModuleLoader {
         if let Some(module) = self.known(&realm, &url) {
             return Ok(module);
         }
-        let failed = self.failed.borrow().get(&url).and_then(|list| of_realm(list, &realm).cloned());
-        if let Some(message) = failed {
+        if let Some(message) = self.rules.failure_for(&realm, &url) {
             if dynamic {
                 boa_engine::module::record_dynamic_import_failure(&specifier, &url, &message);
             }
             return Err(fetch_failed(&message).into());
         }
-        let integrity = self.integrity_of(&realm, &url);
+        let integrity = self.rules.integrity_of(&realm, &url);
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.waiting.borrow_mut().push(Waiter {
             url: url.clone(),
@@ -268,19 +129,7 @@ impl ModuleLoader for HostModuleLoader {
             realm: realm.clone(),
             sender: tx,
         });
-        let first_for_realm = {
-            let mut asked = self.asked.borrow_mut();
-            let list = asked.entry(url.clone()).or_default();
-            let first = !list.contains(&realm);
-            if first {
-                list.push(realm);
-            }
-            first
-        };
-        let wanted = WantedModule { url: url.clone(), integrity };
-        if first_for_realm && !self.requested.borrow().contains(&wanted) {
-            self.requested.borrow_mut().push(wanted);
-        }
+        self.rules.note_request(realm, url.clone(), integrity);
         match rx.await {
             Ok(res) => res,
             Err(_) => {
@@ -299,43 +148,6 @@ impl ModuleLoader for HostModuleLoader {
             let _ = import_meta.set(js_string!("url"), js_string!(url.as_str()), false, context);
         }
     }
-}
-
-/// A dynamic `import()` that rejected.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DynamicImportFailure {
-    pub specifier: String,
-    /// Resolved URL. Empty when the specifier itself could not be resolved.
-    pub url: String,
-    pub reason: String,
-}
-
-/// A module the embedder started (`JsRuntime::begin_module`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ModuleHandle(String, usize);
-
-/// Where a started module is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ModuleState {
-    /// Waiting for imports the host has not supplied yet.
-    Loading,
-    /// Loaded and linked, evaluation not finished (a top-level `await`).
-    Evaluating,
-    /// Evaluated.
-    Done,
-    /// The graph could not be loaded or linked: a missing or malformed
-    /// dependency, a bare specifier, a link error. No module code ran.
-    Failed(String),
-    /// The graph loaded and ran, and evaluation threw.
-    Threw(String),
-}
-
-/// A module's source as the host fetched it.
-#[derive(Debug, Clone)]
-pub struct FetchedModule {
-    /// Where it was finally served from, after redirects: what its imports resolve against.
-    pub final_url: String,
-    pub source: String,
 }
 
 pub(crate) struct ModuleEntry {
@@ -369,12 +181,6 @@ impl ModuleHost {
     }
 }
 
-impl ModuleHandle {
-    fn key(&self) -> (usize, String) {
-        (self.1, self.0.clone())
-    }
-}
-
 /// The engine's own promise (a module root's load or evaluation): mark it handled
 /// (`[[PromiseIsHandled]]`, HTML's "mark as handled"), so a rejection of it is never an unhandled
 /// one; its failure is reported as the module's error. No reaction, no derived promise, no page
@@ -400,7 +206,7 @@ fn describe_value(value: &JsValue, context: &mut Context) -> String {
 impl JsRuntime {
     /// The document's URL: the base for resolving a root module's imports.
     pub fn set_module_base(&mut self, url: &str) {
-        *self.modules.loader.base.borrow_mut() = Url::parse(url).ok();
+        self.modules.loader.rules.set_base(url);
     }
 
     /// Register an import map (`<script type=importmap>`'s text) of the current realm's document. Returns the
@@ -408,21 +214,7 @@ impl JsRuntime {
     /// nothing. Must come before the modules that need it are started: what is
     /// already resolved stays resolved.
     pub fn add_import_map(&mut self, text: &str) -> Result<Vec<String>, String> {
-        let base = self
-            .modules
-            .loader
-            .base
-            .borrow()
-            .clone()
-            .ok_or_else(|| "no document URL to resolve the import map against".to_string())?;
-        let (map, warnings) = crate::import_map::ImportMap::parse(text, &base)?;
-        let realm = self.context.realm().clone();
-        let mut maps = self.modules.loader.import_maps.borrow_mut();
-        match maps.iter_mut().find(|(r, _)| *r == realm) {
-            Some((_, earlier)) => earlier.merge(map),
-            None => maps.push((realm, map)),
-        }
-        Ok(warnings)
+        self.modules.loader.rules.add_import_map(self.context.realm().clone(), text)
     }
 
     /// Parse `source` as the module served from `url` and start loading its
@@ -504,7 +296,7 @@ impl JsRuntime {
 
     /// The integrity metadata the current realm's document holds the module at `url` to.
     pub fn module_integrity(&self, url: &str) -> Option<String> {
-        self.modules.loader.integrity_of(self.context.realm(), url)
+        self.modules.loader.rules.integrity_of(self.context.realm(), url)
     }
 
     /// Register `name` in the current realm: called with an inserted module script's `src` (a URL) and its
@@ -519,11 +311,7 @@ impl JsRuntime {
                 let (Some(url), Some(loader)) = (text(0), loader.upgrade()) else { return Ok(JsValue::undefined()) };
                 let realm = context.realm();
                 loader.named_by_element(realm, &url, text(1));
-                let mut sources = loader.sources.borrow_mut();
-                let list = sources.entry(url.clone()).or_default();
-                if of_realm(list, realm).is_none() {
-                    list.push((realm.clone(), ()));
-                }
+                loader.rules.record_source(realm, &url);
                 Ok(boa_engine::JsString::from(format!("{ELEMENT_SRC}{url}")).into())
             })
         };
@@ -535,7 +323,7 @@ impl JsRuntime {
     /// What the graph has asked for since the last call, each at most
     /// once, in the order Boa asked.
     pub fn take_module_requests(&mut self) -> Vec<WantedModule> {
-        std::mem::take(&mut *self.modules.loader.requested.borrow_mut())
+        self.modules.loader.rules.take_requests()
     }
 
     /// Give the host's answer for `requested`: its source, or why there is
@@ -585,11 +373,7 @@ impl JsRuntime {
                         if waiter.dynamic {
                             boa_engine::module::record_dynamic_import_failure(&waiter.specifier, &waiter.url, message);
                         }
-                        let mut failed = loader.failed.borrow_mut();
-                        let list = failed.entry(waiter.url.clone()).or_default();
-                        if of_realm(list, &realm).is_none() {
-                            list.push((realm.clone(), message.clone()));
-                        }
+                        loader.rules.record_failure(&realm, &waiter.url, message);
                         let _ = waiter.sender.send(Err(fetch_failed(message).into()));
                     }
                 }

@@ -39,7 +39,7 @@ fn replaced_document_is_released(first_page: &str) {
     for _ in 0..3 {
         engine.load_html(view, NEXT).expect("next load");
     }
-    boa_gc::force_collect();
+    rustkit_js::collect();
     assert_eq!(first.strong_count(), 0, "the replaced document is still held after a collection");
     // The view's own document is untouched.
     assert!(current_document(&engine, view).upgrade().is_some());
@@ -74,7 +74,7 @@ fn navigation_releases_every_replaced_document() {
         replaced.push(current_document(&engine, view));
     }
     engine.load_html(view, NEXT).expect("last load");
-    boa_gc::force_collect();
+    rustkit_js::collect();
     let live = replaced.iter().filter(|d| d.strong_count() > 0).count();
     assert_eq!(live, 0, "{live} of 10 replaced documents are still held");
 }
@@ -115,6 +115,6 @@ fn navigation_releases_a_document_whose_frame_wrote_scripts() {
             rt.block_on(engine.pump_live(view, 20));
         }
     }
-    boa_gc::force_collect();
+    rustkit_js::collect();
     assert_eq!(first.strong_count(), 0, "the replaced document is still held after a collection");
 }

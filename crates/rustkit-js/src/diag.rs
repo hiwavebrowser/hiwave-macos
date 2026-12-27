@@ -108,44 +108,7 @@ const MAX_CONSOLE_LABELS: usize = 1024;
 /// Distinct unsupported members held.
 const MAX_UNSUPPORTED: usize = 64;
 
-/// The error names the engine itself gives: ECMAScript's and the
-/// `DOMException` names the bindings throw. Any other `name` is page text.
-pub const STANDARD_ERROR_NAMES: [&str; 28] = [
-    "Error",
-    "TypeError",
-    "RangeError",
-    "SyntaxError",
-    "ReferenceError",
-    "EvalError",
-    "URIError",
-    "AggregateError",
-    "DOMException",
-    "AbortError",
-    "DataCloneError",
-    "HierarchyRequestError",
-    "IndexSizeError",
-    "InvalidCharacterError",
-    "InvalidStateError",
-    "NamespaceError",
-    "NoModificationAllowedError",
-    "NotAllowedError",
-    "NotFoundError",
-    "NotSupportedError",
-    "OperationError",
-    "QuotaExceededError",
-    "SecurityError",
-    "TimeoutError",
-    "TypeMismatchError",
-    "NetworkError",
-    "EncodingError",
-    "InvalidAccessError",
-];
-
-/// A thrown value's `name` as a report keeps it.
-pub fn standard_name(name: Option<&str>) -> &'static str {
-    name.and_then(|n| STANDARD_ERROR_NAMES.iter().find(|s| **s == n).copied())
-        .unwrap_or("Error")
-}
+pub use crate::error_names::{standard_name, STANDARD_ERROR_NAMES};
 
 /// One page script in one realm.
 struct ScriptEntry {
