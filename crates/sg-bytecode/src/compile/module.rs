@@ -23,9 +23,7 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
             CompileError::Syntax(e.to_string())
         }
     })?;
-    if contains(&module, ContainsSymbol::DirectEval) {
-        return unsupported("direct eval");
-    }
+    let has_eval = contains(&module, ContainsSymbol::DirectEval);
     let unit = Unit::new(&mut interner, source);
     let mut parts = Parts {
         unit: &unit,
@@ -36,6 +34,7 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
         outside: HashSet::new(),
         names: Vec::new(),
         functions: Vec::new(),
+        has_eval,
     };
     parts.names.extend(var_declared_names(&module).into_iter().map(|name| (name, Kind::Var)));
     for item in module.items().items() {
@@ -43,8 +42,12 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
     }
     parts.export_imports();
     parts.members(module.items());
-    let mut inside = Inside { depth: 0, names: &mut parts.outside };
-    let _ = module.items().visit_with(&mut inside);
+    if has_eval {
+        parts.outside.extend(parts.names.iter().map(|(name, _)| *name));
+    } else {
+        let mut inside = Inside { depth: 0, names: &mut parts.outside };
+        let _ = module.items().visit_with(&mut inside);
+    }
     parts.compile(module.items().items())
 }
 
@@ -61,6 +64,7 @@ struct Parts<'a, 't> {
     outside: HashSet<Sym>,
     names: Vec<(Sym, Kind)>,
     functions: Vec<(Sym, &'t FunctionDeclaration)>,
+    has_eval: bool,
 }
 
 impl<'a, 't> Parts<'a, 't> {
@@ -249,6 +253,7 @@ impl<'a, 't> Parts<'a, 't> {
             }
             Ok(())
         };
+        let has_eval = self.has_eval;
         let slots: RefCell<HashMap<Sym, u16>> = RefCell::new(HashMap::new());
         self.module.setup = unit.function(&mut chain, String::new(), strict, 0, 0, |f| {
             f.enter_with(&|_| true, |_, s| declare(true, s))?;
@@ -260,6 +265,7 @@ impl<'a, 't> Parts<'a, 't> {
                     // An attempt before this one may have passed the declarations.
                     f.chain.last_mut().into_iter().flat_map(|s| s.names.values_mut()).for_each(|b| b.ready = false);
                     f.module = true;
+                    f.has_direct_eval = has_eval;
                     f.enter_with(&|_| false, |_, s| declare(false, s))?;
                     hoist(f, false)?;
                     items.iter().try_for_each(|item| f.module_item(item))
@@ -274,7 +280,7 @@ impl<'a, 't> Parts<'a, 't> {
         for (name, export) in &self.exports {
             let Some(slot) = slots.get(name) else { return unsupported("an export without a binding") };
             let export = self.name(*export);
-            self.module.locals.push(Local { export, slot: *slot, fixed: !assigned.contains(name) });
+            self.module.locals.push(Local { export, slot: *slot, fixed: !has_eval && !assigned.contains(name) });
         }
         Ok(Rc::new(self.module))
     }

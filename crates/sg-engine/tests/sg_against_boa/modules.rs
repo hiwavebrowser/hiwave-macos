@@ -70,12 +70,26 @@ fn a_module_with_many_names() {
     assert_eq!(got.as_deref(), Ok("1 700 699 601\n# ok\n"));
 }
 
+/// Direct `eval` in a module mutates exported live bindings visible to importers.
+#[test]
+fn direct_eval_in_modules_updates_live_exports() {
+    let cases = [
+        "//// m.js\nimport {a, run} from './a.js'; run(); print(a);\n//// a.js\nexport let a = 1; export function run() { eval('a = 2'); }",
+        "//// m.js\nimport {a} from './a.js'; print(a);\n//// a.js\nexport let a = 1; eval('a = 2');",
+    ];
+    on_script_thread(move || {
+        for program in cases {
+            for stress in [0, 1] {
+                assert_eq!(SgEngine::with_stress(stress).try_run_modules(&files(program)).as_deref(), Ok("2\n# ok\n"), "{program}");
+            }
+        }
+    });
+}
+
 /// What must stop, for what it lacks, instead of answering.
 #[test]
 fn what_modules_lack_stops_the_program() {
     let cases = [
-        ("//// m.js\nimport {a, run} from './a.js'; run(); print(a);\n//// a.js\nexport let a = 1; export function run() { eval('a = 2'); }", "direct eval"),
-        ("//// m.js\nimport {a} from './a.js'; print(a);\n//// a.js\nexport let a = 1; eval('a = 2');", "direct eval"),
         ("//// m.js\nimport a from './a.js' with {type: 'json'}; print(a);\n//// a.js\n1", "import attributes"),
         ("//// m.js\nexport default async function () {}", "async function"),
         ("//// m.js\nexport default function* () {}", "generator"),

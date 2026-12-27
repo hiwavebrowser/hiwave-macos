@@ -2374,7 +2374,7 @@ impl<'a> Body<'a, '_> {
             UpdateTarget::PropertyAccess(_) => return unsupported("super"),
         };
         let name = id.sym();
-        if self.try_with_update(name, u, d)? || self.try_eval_update(name, u, d)? { return Ok(()); }
+        if self.try_with_update(name, u, d)? { return Ok(()); }
         let mut a = self.read(name, None)?;
         let fb = self.asm.feedback()?;
         if let (true, Some(d)) = (post, d) {
@@ -2505,7 +2505,7 @@ impl<'a> Body<'a, '_> {
                 return Ok(());
             }
         };
-        if self.try_with_assign(name, a, d)? || self.try_eval_assign(name, a, d)? { return Ok(()); }
+        if self.try_with_assign(name, a, d)? { return Ok(()); }
         let op = match a.op() {
             AssignOp::Assign => {
                 // Straight into the variable when nothing can stop or see the write.

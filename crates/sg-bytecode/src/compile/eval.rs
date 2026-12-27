@@ -30,13 +30,13 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
     let mut chain: Vec<ScopeRec> = pre_scopes
         .into_iter()
         .enumerate()
-        .map(|(idx, (eval_vars, var_scope, names))| ScopeRec {
+        .map(|(idx, (with_obj, eval_vars, var_scope, names))| ScopeRec {
             function: 0,
             env: Some(0),
             names,
             private: HashMap::new(),
             id: idx,
-            with_obj: false,
+            with_obj,
             eval_vars,
             var_scope,
         })
@@ -76,7 +76,7 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
     })
 }
 
-fn intern_eval_scopes(interner: &mut Interner, scopes: &[EvalScope]) -> Vec<(bool, bool, HashMap<Sym, Bound>)> {
+fn intern_eval_scopes(interner: &mut Interner, scopes: &[EvalScope]) -> Vec<(bool, bool, bool, HashMap<Sym, Bound>)> {
     scopes
         .iter()
         .map(|scope| {
@@ -88,10 +88,11 @@ fn intern_eval_scopes(interner: &mut Interner, scopes: &[EvalScope]) -> Vec<(boo
                     EvalBindingKind::Let => Kind::Let,
                     EvalBindingKind::Const => Kind::Const,
                     EvalBindingKind::SelfName => Kind::SelfName,
+                    EvalBindingKind::Import => Kind::Import,
                 };
                 names.insert(sym, Bound { kind, place: Place::Slot(b.slot), ready: false });
             }
-            (scope.eval_vars, scope.var_scope, names)
+            (scope.with_obj, scope.eval_vars, scope.var_scope, names)
         })
         .collect()
 }
@@ -99,14 +100,14 @@ fn intern_eval_scopes(interner: &mut Interner, scopes: &[EvalScope]) -> Vec<(boo
 /// Sloppy direct `eval` var/lexical conflict check (ECMA-262 §19.2.1.3 step 6).
 fn check_sloppy_eval_conflicts(
     site: &EvalSite,
-    pre_scopes: &[(bool, bool, HashMap<Sym, Bound>)],
+    pre_scopes: &[(bool, bool, bool, HashMap<Sym, Bound>)],
     var_decls: &[VarScopedDeclaration],
     interner: &Interner,
 ) -> R {
     let var_scope_idx = site.scopes.iter().rposition(|s| s.var_scope);
     let check_from = if site.in_function { var_scope_idx.unwrap_or(site.scopes.len()) } else { 0 };
     let mut lex_blocked: HashSet<Sym> = HashSet::new();
-    for (_, _, names) in pre_scopes.iter().skip(check_from) {
+    for (_, _, _, names) in pre_scopes.iter().skip(check_from) {
         for (&sym, b) in names {
             if matches!(b.kind, Kind::Let | Kind::Const) {
                 lex_blocked.insert(sym);
@@ -132,7 +133,7 @@ fn check_sloppy_eval_conflicts(
             VarScopedDeclaration::FunctionDeclaration(f) => check_sym(f.name().sym())?,
             VarScopedDeclaration::GeneratorDeclaration(g) => check_sym(g.name().sym())?,
             VarScopedDeclaration::AsyncFunctionDeclaration(a) => check_sym(a.name().sym())?,
-            _ => return unsupported("async generator"),
+            VarScopedDeclaration::AsyncGeneratorDeclaration(ag) => check_sym(ag.name().sym())?,
         }
     }
     Ok(())
@@ -163,7 +164,10 @@ fn emit_global_eval_decls(f: &mut Body<'_, '_>, var_decls: &[VarScopedDeclaratio
                 let name = f.name(ad.name().sym())?;
                 f.asm.emit(Op::CheckGlobalVar { name, func: 1 });
             }
-            _ => return unsupported("async generator"),
+            VarScopedDeclaration::AsyncGeneratorDeclaration(ag) => {
+                let name = f.name(ag.name().sym())?;
+                f.asm.emit(Op::CheckGlobalVar { name, func: 1 });
+            }
         }
     }
     let mut declared = HashSet::new();
@@ -179,7 +183,8 @@ fn emit_global_eval_decls(f: &mut Body<'_, '_>, var_decls: &[VarScopedDeclaratio
             }
             VarScopedDeclaration::FunctionDeclaration(_)
             | VarScopedDeclaration::GeneratorDeclaration(_)
-            | VarScopedDeclaration::AsyncFunctionDeclaration(_) => {
+            | VarScopedDeclaration::AsyncFunctionDeclaration(_)
+            | VarScopedDeclaration::AsyncGeneratorDeclaration(_) => {
                 let h = hoisted_from(d)?;
                 declared.insert(h.name());
                 let r = f.temp()?;
@@ -188,7 +193,6 @@ fn emit_global_eval_decls(f: &mut Body<'_, '_>, var_decls: &[VarScopedDeclaratio
                 f.asm.emit(Op::DeclareFunction { name, a: r });
                 f.free(r);
             }
-            _ => return unsupported("async generator"),
         }
     }
     Ok(())
@@ -221,7 +225,8 @@ fn emit_fn_eval_decls(f: &mut Body<'_, '_>, var_decls: &[VarScopedDeclaration]) 
             }
             VarScopedDeclaration::FunctionDeclaration(_)
             | VarScopedDeclaration::GeneratorDeclaration(_)
-            | VarScopedDeclaration::AsyncFunctionDeclaration(_) => {
+            | VarScopedDeclaration::AsyncFunctionDeclaration(_)
+            | VarScopedDeclaration::AsyncGeneratorDeclaration(_) => {
                 let h = hoisted_from(d)?;
                 let sym = h.name();
                 declared.insert(sym);
@@ -246,7 +251,6 @@ fn emit_fn_eval_decls(f: &mut Body<'_, '_>, var_decls: &[VarScopedDeclaration]) 
                 }
                 f.free(r);
             }
-            _ => return unsupported("async generator"),
         }
     }
     Ok(())
@@ -257,7 +261,8 @@ fn hoisted_from(d: &VarScopedDeclaration) -> R<Hoisted> {
         VarScopedDeclaration::FunctionDeclaration(fd) => Ok(Hoisted::Function(fd.clone())),
         VarScopedDeclaration::GeneratorDeclaration(gd) => Ok(Hoisted::Generator(gd.clone())),
         VarScopedDeclaration::AsyncFunctionDeclaration(ad) => Ok(Hoisted::Async(ad.clone())),
-        _ => unsupported("async generator"),
+        VarScopedDeclaration::AsyncGeneratorDeclaration(ag) => Ok(Hoisted::AsyncGenerator(ag.clone())),
+        VarScopedDeclaration::VariableDeclaration(_) => unsupported("var hoisting"),
     }
 }
 
@@ -302,19 +307,6 @@ impl Body<'_, '_> {
         Ok(())
     }
 
-    /// Enclosing sloppy-eval `DynamicVars` scopes (innermost first) that lie above any static binding of `name`.
-    pub(super) fn eval_vars_above(&self, name: Sym) -> Vec<usize> {
-        let mut out = Vec::new();
-        for (i, s) in self.chain.iter().enumerate().rev() {
-            if s.eval_vars {
-                out.push(i);
-            } else if s.names.contains_key(&name) {
-                break;
-            }
-        }
-        out
-    }
-
     /// Snapshots all enclosing heap-backed scopes for a direct `eval(...)` call at this point.
     pub(super) fn snapshot_eval_site(&self) -> EvalSite {
         let mut scopes = Vec::new();
@@ -330,7 +322,8 @@ impl Body<'_, '_> {
                     Kind::Let => EvalBindingKind::Let,
                     Kind::Const => EvalBindingKind::Const,
                     Kind::SelfName => EvalBindingKind::SelfName,
-                    Kind::Private | Kind::Import => continue,
+                    Kind::Import => EvalBindingKind::Import,
+                    Kind::Private => continue,
                 };
                 bindings.push(EvalBinding {
                     name: self.unit.text(sym).to_owned(),
@@ -340,6 +333,7 @@ impl Body<'_, '_> {
             }
             bindings.sort_by_key(|b| b.slot);
             scopes.push(EvalScope {
+                with_obj: s.with_obj,
                 eval_vars: s.eval_vars,
                 var_scope: s.var_scope,
                 bindings,
@@ -373,189 +367,5 @@ impl Body<'_, '_> {
         self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
         self.asm.emit(Op::DirectEval { d, w, argc, env, site });
         Ok(())
-    }
-
-    fn eval_resolve(&mut self, scopes: &[usize], name: Sym) -> R<(u8, u8)> {
-        let obj = self.temp()?;
-        let found = self.temp()?;
-        self.asm.emit(Op::LoadImm { d: found, v: Imm::False });
-        let done = self.asm.label();
-        let key = self.name(name)?;
-        for &i in scopes {
-            let (env, depth) = self.reach(i)?;
-            self.asm.emit(Op::LoadEnv { d: obj, env, depth, slot: 0 });
-            self.asm.emit(Op::HasOwnProp { d: found, o: obj, name: key });
-            self.asm.jump(Op::JumpTrue { a: found, to: 0 }, done);
-        }
-        self.asm.bind(done);
-        Ok((obj, found))
-    }
-
-    fn eval_load(&mut self, obj: u8, found: u8, name: Sym, d: u8) -> R {
-        let fallback = self.asm.label();
-        let done = self.asm.label();
-        let key = self.name(name)?;
-        let fb = self.asm.feedback()?;
-        self.asm.jump(Op::JumpFalse { a: found, to: 0 }, fallback);
-        self.asm.emit(Op::GetProp { d, o: obj, name: key, fb });
-        self.asm.jump(Op::Jump { to: 0 }, done);
-        self.asm.bind(fallback);
-        self.read_static(name, Some(d))?;
-        self.asm.bind(done);
-        Ok(())
-    }
-
-    fn eval_store(&mut self, obj: u8, found: u8, name: Sym, val: u8) -> R {
-        let fallback = self.asm.label();
-        let done = self.asm.label();
-        let key = self.name(name)?;
-        let fb = self.asm.feedback()?;
-        self.asm.jump(Op::JumpFalse { a: found, to: 0 }, fallback);
-        self.asm.emit(Op::SetProp { o: obj, name: key, a: val, fb });
-        self.asm.jump(Op::Jump { to: 0 }, done);
-        self.asm.bind(fallback);
-        self.write_static(name, val)?;
-        self.asm.bind(done);
-        Ok(())
-    }
-
-    pub(super) fn eval_read(&mut self, name: Sym, d: Option<u8>) -> R<u8> {
-        let scopes = self.eval_vars_above(name);
-        if scopes.is_empty() {
-            return self.read_static(name, d);
-        }
-        let d = self.or_temp(d)?;
-        let top = self.top;
-        let (obj, found) = self.eval_resolve(&scopes, name)?;
-        self.eval_load(obj, found, name, d)?;
-        self.top = top;
-        Ok(d)
-    }
-
-    pub(super) fn eval_write(&mut self, name: Sym, a: u8) -> R {
-        let scopes = self.eval_vars_above(name);
-        if scopes.is_empty() {
-            return self.write_static(name, a);
-        }
-        let top = self.top;
-        let (obj, found) = self.eval_resolve(&scopes, name)?;
-        self.eval_store(obj, found, name, a)?;
-        self.top = top;
-        Ok(())
-    }
-
-    pub(super) fn eval_typeof_ident(&mut self, name: Sym, d: u8) -> R<bool> {
-        let scopes = self.eval_vars_above(name);
-        if !scopes.is_empty() {
-            let top = self.top;
-            let (obj, found) = self.eval_resolve(&scopes, name)?;
-            let val = self.temp()?;
-            let fallback = self.asm.label();
-            let done = self.asm.label();
-            let key = self.name(name)?;
-            let fb = self.asm.feedback()?;
-            self.asm.jump(Op::JumpFalse { a: found, to: 0 }, fallback);
-            self.asm.emit(Op::GetProp { d: val, o: obj, name: key, fb });
-            self.asm.jump(Op::Jump { to: 0 }, done);
-            self.asm.bind(fallback);
-            if self.find(name).is_none() {
-                let fb2 = self.asm.feedback()?;
-                self.asm.emit(Op::LoadGlobalOrUndefined { d: val, name: key, fb: fb2 });
-            } else {
-                self.read_static(name, Some(val))?;
-            }
-            self.asm.bind(done);
-            self.asm.emit(Op::TypeOf { d, a: val });
-            self.top = top;
-            return Ok(true);
-        }
-        if self.find(name).is_none() {
-            let (t, key, fb) = (self.temp()?, self.name(name)?, self.asm.feedback()?);
-            self.asm.emit(Op::LoadGlobalOrUndefined { d: t, name: key, fb });
-            self.asm.emit(Op::TypeOf { d, a: t });
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    pub(super) fn eval_delete(&mut self, name: Sym, d: u8) -> R {
-        let scopes = self.eval_vars_above(name);
-        if scopes.is_empty() {
-            return unsupported("delete of a name");
-        }
-        let top = self.top;
-        let (obj, found) = self.eval_resolve(&scopes, name)?;
-        let fallback = self.asm.label();
-        let done = self.asm.label();
-        let key = self.name(name)?;
-        self.asm.jump(Op::JumpFalse { a: found, to: 0 }, fallback);
-        self.asm.emit(Op::DeleteProp { d, o: obj, name: key });
-        self.asm.jump(Op::Jump { to: 0 }, done);
-        self.asm.bind(fallback);
-        self.asm.emit(Op::LoadImm { d, v: if self.find(name).is_some() { Imm::False } else { Imm::True } });
-        self.asm.bind(done);
-        self.top = top;
-        Ok(())
-    }
-
-    pub(super) fn try_eval_assign(&mut self, name: Sym, a: &Assign, d: Option<u8>) -> R<bool> {
-        let scopes = self.eval_vars_above(name);
-        if scopes.is_empty() {
-            return Ok(false);
-        }
-        let top = self.top;
-        let (obj, found) = self.eval_resolve(&scopes, name)?;
-        let t = self.or_temp(d)?;
-        match a.op() {
-            AssignOp::Assign => {
-                self.expr_to(a.rhs(), t)?;
-                self.eval_store(obj, found, name, t)?;
-            }
-            AssignOp::BoolAnd | AssignOp::BoolOr | AssignOp::Coalesce => {
-                let end = self.asm.label();
-                self.eval_load(obj, found, name, t)?;
-                let op = match a.op() {
-                    AssignOp::BoolAnd => LogicalOp::And,
-                    AssignOp::BoolOr => LogicalOp::Or,
-                    _ => LogicalOp::Coalesce,
-                };
-                self.short_circuit(op, t, end);
-                self.expr_to(a.rhs(), t)?;
-                self.eval_store(obj, found, name, t)?;
-                self.asm.bind(end);
-            }
-            op => {
-                let old = self.temp()?;
-                self.eval_load(obj, found, name, old)?;
-                self.arithmetic_with(compound(op), t, old, a.rhs())?;
-                self.eval_store(obj, found, name, t)?;
-            }
-        }
-        self.top = top;
-        Ok(true)
-    }
-
-    pub(super) fn try_eval_update(&mut self, name: Sym, u: &Update, d: Option<u8>) -> R<bool> {
-        let scopes = self.eval_vars_above(name);
-        if scopes.is_empty() {
-            return Ok(false);
-        }
-        let up = matches!(u.op(), UpdateOp::IncrementPost | UpdateOp::IncrementPre);
-        let post = matches!(u.op(), UpdateOp::IncrementPost | UpdateOp::DecrementPost);
-        let step = |d, a, fb| if up { Op::Inc { d, a, fb } } else { Op::Dec { d, a, fb } };
-        let top = self.top;
-        let (obj, found) = self.eval_resolve(&scopes, name)?;
-        let mut a = self.temp()?;
-        self.eval_load(obj, found, name, a)?;
-        let fb = self.asm.feedback()?;
-        if let (true, Some(d)) = (post, d) {
-            self.asm.emit(Op::ToNumeric { d, a });
-            a = d;
-        }
-        let t = if let (false, Some(d)) = (post, d) { d } else { self.temp()? };
-        self.asm.emit(step(t, a, fb));
-        self.eval_store(obj, found, name, t)?;
-        self.top = top;
-        Ok(true)
     }
 }
