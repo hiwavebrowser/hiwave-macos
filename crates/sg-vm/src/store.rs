@@ -533,6 +533,9 @@ pub trait Store {
     /// it (a list of an object's keys while a getter runs, the key of a symbol that only a `@@toPrimitive`
     /// returned), so a key in a caller's hands counts as a use of its number like any value or property does.
     fn new_symbol(&self, description: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
+    /// A host-private symbol whose key is [`Key::Private`]: never listed in `own_keys` and never forwarded to
+    /// Proxy traps. `description` holds a string or `undefined`.
+    fn new_private_symbol(&self, description: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
     /// The key a symbol is as a property's name: the same for the life of the symbol.
     fn symbol_key(&self, symbol: Self::V) -> Key;
     /// The symbol a [`Key::Symbol`] names: for every number `new_symbol` has given, the well-known ones included,

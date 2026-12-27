@@ -262,6 +262,9 @@ impl<S: Store> Vm<S> {
 
     #[inline(never)]
     pub(crate) fn proxy_get(&self, proxy: S::V, key: Key, receiver: &Cell<S::V>) -> R<S::V> {
+        if matches!(key, Key::Private(_)) {
+            return Ok(S::V::undefined());
+        }
         let mut o = proxy;
         let mut steps = 0;
         loop {
@@ -303,6 +306,9 @@ impl<S: Store> Vm<S> {
 
     #[inline(never)]
     pub(crate) fn proxy_set(&self, proxy: &Cell<S::V>, key: Key, value: &Cell<S::V>, receiver: &Cell<S::V>) -> R<bool> {
+        if matches!(key, Key::Private(_)) {
+            return Ok(false);
+        }
         if self.too_deep() {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
@@ -335,6 +341,9 @@ impl<S: Store> Vm<S> {
 
     #[inline(never)]
     pub(crate) fn proxy_has(&self, proxy: S::V, key: Key) -> R<bool> {
+        if matches!(key, Key::Private(_)) {
+            return Ok(false);
+        }
         let mut o = proxy;
         let mut steps = 0;
         loop {
@@ -373,6 +382,9 @@ impl<S: Store> Vm<S> {
 
     #[inline(never)]
     pub(crate) fn proxy_delete(&self, proxy: &Cell<S::V>, key: Key) -> R<bool> {
+        if matches!(key, Key::Private(_)) {
+            return Ok(true);
+        }
         if self.too_deep() {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
@@ -402,6 +414,9 @@ impl<S: Store> Vm<S> {
 
     #[inline(never)]
     pub(crate) fn proxy_own_property(&self, proxy: &Cell<S::V>, key: Key) -> R<Option<Own<S::V>>> {
+        if matches!(key, Key::Private(_)) {
+            return Ok(None);
+        }
         if self.too_deep() {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
@@ -465,6 +480,9 @@ impl<S: Store> Vm<S> {
 
     #[inline(never)]
     pub(crate) fn proxy_define_own(&self, proxy: &Cell<S::V>, key: Key, desc: &Descriptor<'_, S::V>) -> R<bool> {
+        if matches!(key, Key::Private(_)) {
+            return Ok(false);
+        }
         if self.too_deep() {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }

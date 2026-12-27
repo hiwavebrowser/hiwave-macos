@@ -289,6 +289,7 @@ impl<S: Store> Vm<S> {
         let mut first = true;
         loop {
             match self.store.class(o) {
+                Class::Proxy if matches!(key, Key::Private(_)) => break,
                 Class::Proxy => {
                     let cx = Scope::open(self);
                     let p = cx.root(o)?;
