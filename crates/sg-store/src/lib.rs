@@ -1029,14 +1029,10 @@ impl Store for HeapStore {
     }
 
     #[inline]
-    fn read_bytes<const N: usize>(&self, bytes: Value, at: u64) -> Option<[u8; N]> {
-        self.heap.read_bytes(bytes, at)
-    }
+    fn read_bytes<const N: usize>(&self, bytes: Value, at: u64) -> Option<[u8; N]> { self.heap.read_bytes(bytes, at) }
 
     #[inline]
-    fn write_bytes<const N: usize>(&self, bytes: Value, at: u64, value: [u8; N]) -> bool {
-        self.heap.write_bytes(bytes, at, value)
-    }
+    fn write_bytes<const N: usize>(&self, bytes: Value, at: u64, value: [u8; N]) -> bool { self.heap.write_bytes(bytes, at, value) }
 
     fn global(&self, atom: u32) -> u32 {
         *self.global_numbers.borrow_mut().entry(atom).or_insert_with(|| {
