@@ -4030,4 +4030,3 @@ mod tests {
         assert!(recursion_depth_log().contains("recursion_limit=3000"), "{}", recursion_depth_log());
     }
 }
-

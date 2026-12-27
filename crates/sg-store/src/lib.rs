@@ -25,6 +25,7 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::rc::Rc;
 
+mod buffer_source;
 mod weak;
 
 const ENV_KIND: u16 = object::FIRST_FREE_KIND;

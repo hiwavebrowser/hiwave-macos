@@ -41,6 +41,7 @@ mod sort;
 mod string;
 mod symbol;
 mod typed;
+pub use typed::{blank_pixels, host_buffer, host_byte_array};
 mod weak;
 
 pub use promise::{announce, end_of_turn, late_handlers, queue_call, queue_microtask};
