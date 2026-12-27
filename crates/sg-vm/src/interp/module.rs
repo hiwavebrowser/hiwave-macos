@@ -1,11 +1,12 @@
 //! Modules. The host finds them, gives them here and says which one each request is; it calls [`Vm::link`] when it has
 //! all a module needs, and then [`Vm::evaluate`].
 mod graph;
+mod namespace;
 
 use super::*;
 pub use graph::ModuleId;
 use graph::{Binding, Fault, Graph, Step};
-use sg_bytecode::{Module, Name};
+use sg_bytecode::{Module, Name, Wanted};
 
 /// How the evaluation of a module ended that did not finish.
 #[derive(Clone, Copy)]
@@ -35,19 +36,20 @@ impl Modules {
 }
 
 /// What [`intrinsic::MODULES`] keeps of each module: its `setup`, which stands for the environment of its imports, its
-/// code, which stands for that of its own bindings, and the exception its evaluation ended with.
+/// code, which stands for that of its own bindings, the exception its evaluation ended with, and its namespace object.
 #[derive(Clone, Copy)]
 enum Kept {
     Setup,
     Code,
     Error,
+    Namespace,
 }
 
 impl Kept {
-    const ALL: [Kept; 3] = [Kept::Setup, Kept::Code, Kept::Error];
+    const ALL: [Kept; 4] = [Kept::Setup, Kept::Code, Kept::Error, Kept::Namespace];
 
     fn of(self, module: ModuleId) -> Key {
-        Key::Index(module.0 * 3 + self as u32)
+        Key::Index(module.0 * Kept::ALL.len() as u32 + self as u32)
     }
 }
 
@@ -56,7 +58,7 @@ impl<S: Store> Vm<S> {
     /// memory.
     pub fn add_module(&self, code: Rc<Module>, url: &str) -> Result<ModuleId, Option<VerifyError>> {
         let setup = self.load(&code.setup)?;
-        let id = self.modules.borrow_mut().graph.add(code).filter(|id| id.0 < u32::MAX / 4).ok_or(None)?;
+        let id = self.modules.borrow_mut().graph.add(code).filter(|id| id.0 < u32::MAX / 8).ok_or(None)?;
         self.modules.borrow_mut().made.push(Made { setup, url: url.into() });
         let cx = Scope::open(self);
         let room = || {
@@ -96,9 +98,6 @@ impl<S: Store> Vm<S> {
                 return Err(text.map_or(Halt::Unsupported("a message with half a character"), |text| self.error(ErrorKind::Syntax, &text)));
             }
         };
-        if linked.iter().any(|l| l.imports.iter().any(|b| matches!(b, Binding::Namespace(_)))) {
-            return Err(Halt::Unsupported("a module namespace object"));
-        }
         self.mark_stack();
         let cx = Scope::open(self);
         for l in &linked {
@@ -107,11 +106,22 @@ impl<S: Store> Vm<S> {
         // Every environment is there now, so in a cycle too each import finds the one it is in.
         for l in &linked {
             let imports = self.kept(l.module, Kept::Setup)?;
-            for (i, binding) in l.imports.iter().enumerate() {
-                let Binding::Slot { module, slot, fixed } = *binding else { continue };
+            let code = self.modules.borrow().graph.code(l.module).clone();
+            for (i, (import, binding)) in code.imports.iter().zip(&l.imports).enumerate() {
                 let at = i as u16 * Module::IMPORT_SLOTS;
-                self.store.env_set(imports, 0, at + 1, self.kept(module, Kept::Code)?);
-                self.store.env_set(imports, 0, at + 2, S::V::int32(i32::from(slot) * 2 + i32::from(fixed)));
+                let place = match *binding {
+                    Binding::Slot { module, slot, fixed } => {
+                        self.store.env_set(imports, 0, at + 1, self.kept(module, Kept::Code)?);
+                        i32::from(slot) * 4 + i32::from(matches!(import.wanted, Wanted::Member(_))) * 2 + i32::from(fixed)
+                    }
+                    // The object is made when the import is first read.
+                    Binding::Namespace(module) => -1 - module.0 as i32,
+                    Binding::Missing => {
+                        self.store.env_set(imports, 0, at, S::V::undefined());
+                        continue;
+                    }
+                };
+                self.store.env_set(imports, 0, at + 2, S::V::int32(place));
             }
         }
         self.modules.borrow_mut().graph.linked(&linked);
@@ -189,15 +199,22 @@ impl<S: Store> Vm<S> {
     }
 
     /// An import whose own slot is still the hole, read where the exporting module has it: see [`Module::IMPORT_SLOTS`].
-    pub(super) fn read_import(&self, env: S::V, depth: u8, slot: u16, at: &Loaded, name: u16) -> Result<S::V, Halt> {
-        let place = self.store.env_get(env, depth, slot + 2).as_int32().unwrap_or(0);
-        let value = self.store.env_get(self.store.env_get(env, depth, slot + 1), 0, (place >> 1) as u16);
+    /// The place is negative for a namespace object, and otherwise four times the slot there, plus two for a member of a
+    /// namespace and one for a variable that keeps its value.
+    pub(super) fn read_import(&self, env: &Cell<S::V>, depth: u8, slot: u16, at: &Loaded, name: u16) -> Result<S::V, Halt> {
+        let place = self.store.env_get(env.get(), depth, slot + 2).as_int32().ok_or(Halt::Unsupported("an import that is not linked"))?;
+        if place < 0 {
+            let object = self.namespace(ModuleId((-1 - place) as u32))?;
+            self.store.env_set(env.get(), depth, slot, object);
+            return Ok(object);
+        }
+        let value = self.store.env_get(self.store.env_get(env.get(), depth, slot + 1), 0, (place >> 2) as u16);
         if value.kind() == Kind::Hole {
-            return Err(self.not_initialised(at, name));
+            return Err(if place & 2 == 0 { self.not_initialised(at, name) } else { self.unset_member(&Self::name_at(at, name)) });
         }
         // Nothing assigns this binding after its declaration, which has run: it keeps the value.
         if place & 1 == 1 {
-            self.store.env_set(env, depth, slot, value);
+            self.store.env_set(env.get(), depth, slot, value);
         }
         Ok(value)
     }
