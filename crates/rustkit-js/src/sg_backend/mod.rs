@@ -409,37 +409,7 @@ impl SgRuntime {
     }
 
     fn sync_work_counters(&self) {
-        if counters::work_counters_enabled() {
-            let gc = self.vm.scope().store().counters();
-            let colls = gc.collections_young.wrapping_add(gc.collections_old);
-            let (pa, pb, pc, ps) = self.prev_gc.replace((gc.allocations, gc.allocated_bytes, colls, gc.bytes_traced));
-            counters::record_gc_delta(
-                gc.allocations.wrapping_sub(pa),
-                gc.allocated_bytes.wrapping_sub(pb),
-                colls.wrapping_sub(pc),
-                gc.bytes_traced.wrapping_sub(ps),
-                gc.peak_survivor_bytes,
-            );
-        }
-        let counts = self.vm.counts();
-        let prev_u = self.prev_units.replace(counts.units);
-        let u_delta = counts.units.wrapping_sub(prev_u);
-        if counts.ops.is_empty() {
-            if u_delta != 0 {
-                counters::record_delta(u_delta, &[]);
-            }
-            return;
-        }
-        let mut prev_ops = self.prev_ops.borrow_mut();
-        if prev_ops.len() < counts.ops.len() {
-            prev_ops.resize(counts.ops.len(), 0);
-        }
-        let mut deltas = vec![0u64; counts.ops.len()];
-        for (i, &cur) in counts.ops.iter().enumerate() {
-            deltas[i] = cur.wrapping_sub(prev_ops[i]);
-            prev_ops[i] = cur;
-        }
-        counters::record_delta(u_delta, &deltas);
+        counters::sync_vm(&self.vm, &self.prev_units, &self.prev_ops, &self.prev_gc);
     }
 
     pub(crate) fn embedder_parses(&self) -> u64 {

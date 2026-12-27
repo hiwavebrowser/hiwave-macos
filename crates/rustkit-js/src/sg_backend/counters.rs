@@ -123,3 +123,42 @@ pub(crate) fn vm_stats_report() -> String {
     }
     out
 }
+
+pub(crate) fn sync_vm(
+    vm: &sg_vm::Vm<sg_store::HeapStore>,
+    prev_units: &std::cell::Cell<u64>,
+    prev_ops: &std::cell::RefCell<Vec<u64>>,
+    prev_gc: &std::cell::Cell<(u64, u64, u64, u64)>,
+) {
+    if work_counters_enabled() {
+        let gc = vm.scope().store().counters();
+        let colls = gc.collections_young.wrapping_add(gc.collections_old);
+        let (pa, pb, pc, ps) = prev_gc.replace((gc.allocations, gc.allocated_bytes, colls, gc.bytes_traced));
+        record_gc_delta(
+            gc.allocations.wrapping_sub(pa),
+            gc.allocated_bytes.wrapping_sub(pb),
+            colls.wrapping_sub(pc),
+            gc.bytes_traced.wrapping_sub(ps),
+            gc.peak_survivor_bytes,
+        );
+    }
+    let counts = vm.counts();
+    let prev_u = prev_units.replace(counts.units);
+    let u_delta = counts.units.wrapping_sub(prev_u);
+    if counts.ops.is_empty() {
+        if u_delta != 0 {
+            record_delta(u_delta, &[]);
+        }
+        return;
+    }
+    let mut prev = prev_ops.borrow_mut();
+    if prev.len() < counts.ops.len() {
+        prev.resize(counts.ops.len(), 0);
+    }
+    let mut deltas = vec![0u64; counts.ops.len()];
+    for (i, &cur) in counts.ops.iter().enumerate() {
+        deltas[i] = cur.wrapping_sub(prev[i]);
+        prev[i] = cur;
+    }
+    record_delta(u_delta, &deltas);
+}
