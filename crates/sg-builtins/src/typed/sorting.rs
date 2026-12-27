@@ -9,7 +9,7 @@ use crate::array::comparison;
 use crate::string::text::work;
 use crate::Out;
 use sg_vm::typed::slots::BYTES;
-use sg_vm::{Args, Halt, Local, Scope, Store, View};
+use sg_vm::{Args, Class, Halt, Kind, Local, Scope, Store, View};
 
 /// A copy of the elements of `array`, as an array of the same kind. Its bytes count against the store's limits.
 fn copy_of<'s, S: Store>(cx: &'s Scope<'_, S>, array: Local, view: View) -> Out<'s> {
@@ -37,9 +37,37 @@ fn sort_part<S: Store>(cx: &Scope<'_, S>, compare: Local, spare: Local, into: Lo
     let middle = from + (to - from) / 2;
     sort_part(cx, compare, into, spare, (from, middle))?;
     sort_part(cx, compare, into, spare, (middle, to))?;
+    let class = cx.class(into);
+    let (mut left, mut right) = (from, middle);
+    if class.is_bigint_typed() {
+        let signed = class == Class::BigInt64Array;
+        let at = |i: u32| cx.bigint_bits_at(spare, i).unwrap_or(0);
+        for i in from..to {
+            cx.charge(1)?;
+            let take_right = if left == middle || right == to {
+                left == middle
+            } else if cx.is_undefined(compare) {
+                let (x, y) = (at(left), at(right));
+                if signed { (y as i64) < (x as i64) } else { y < x }
+            } else {
+                let scope = cx.child();
+                let a = scope.bits_to_bigint(class, at(left))?;
+                let b = scope.bits_to_bigint(class, at(right))?;
+                let answer = scope.call(compare, scope.undefined(), &[a, b])?;
+                if scope.kind(answer) == Kind::BigInt {
+                    scope.with_bigint(answer, |x, _| !x.is_negative() && !x.limbs().is_empty())
+                } else {
+                    scope.to_number(answer)? > 0.0
+                }
+            };
+            let next = if take_right { &mut right } else { &mut left };
+            cx.put_bigint_bits(into, i, at(*next));
+            *next += 1;
+        }
+        return Ok(());
+    }
     // Nothing else has these two arrays: every element is there.
     let at = |i: u32| cx.number_at(spare, i).unwrap_or(f64::NAN);
-    let (mut left, mut right) = (from, middle);
     for i in from..to {
         cx.charge(1)?;
         let take_right = if left == middle || right == to {

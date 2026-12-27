@@ -32,6 +32,11 @@ pub struct Zone {
 }
 
 pub trait Host {
+    /// Whether the embedder consumes the promise rejection tracker. Hosts that
+    /// never drain it can opt out of retaining promises for notification.
+    fn tracks_rejections(&self) -> bool {
+        true
+    }
     /// Whole milliseconds since 1970 began in UTC.
     fn now(&self) -> f64;
     /// The local time zone at `at`; `None` from a host that has no time zone, which stops a program that asks.

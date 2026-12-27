@@ -13,8 +13,8 @@ use self::host::{
 };
 use crate::limits::ExecutionDeadline;
 use crate::types::{
-    ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack,
-    JsError, JsValue, KeptFunction, RealmId, SCRIPT_THREAD_STACK_SIZE,
+    ConsoleHandler, ConsoleStacks, ErrorReport, GroupFunction, HandleFunction, HostFunctionWithCaller,
+    HostFunctionWithStack, JsError, JsValue, KeptFunction, RealmId, ScriptPosition, SCRIPT_THREAD_STACK_SIZE,
 };
 use crate::module_rules::{FetchedModule, ModuleHandle, ModuleState};
 use crate::{Modal, ScriptFilter, SyncNet};
@@ -24,7 +24,7 @@ use base64::Engine as _;
 use sg_bytecode::{compile_script, CompileError};
 use sg_store::HeapStore;
 use sg_vm::{intrinsic, Attrs, Halt, Persistent, Vm};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::AtomicU64;
@@ -38,7 +38,47 @@ const B64_LOOSE: GeneralPurpose = GeneralPurpose::new(
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
 
+pub(super) struct JobBudget {
+    pub(super) limit: u64,
+    pub(super) timeout: Option<std::time::Duration>,
+}
+
+impl JobBudget {
+    fn drain(&self, vm: &Vm<HeapStore>, deadline: &ExecutionDeadline, explicit: bool) -> Result<(), String> {
+        let timer = self.timeout.map(|limit| (std::time::Instant::now(), limit));
+        let mut left = self.limit;
+        let mut stopped = None;
+        let result = vm.run_jobs_while(|| {
+            if left == 0 {
+                stopped = Some("Job queue iteration limit exceeded");
+                return false;
+            }
+            if timer.is_some_and(|(start, limit)| start.elapsed() >= limit) {
+                stopped = Some("Job queue execution timeout exceeded");
+                return false;
+            }
+            left -= 1;
+            true
+        });
+        let _ = vm.end_of_turn();
+        vm.release_finalized();
+        match result {
+            Err(Halt::Interrupted) => {
+                if let Some(reason) = stopped {
+                    return Err(reason.into());
+                }
+                deadline.hit.set(true);
+                Err("Script execution interrupted".into())
+            }
+            // Only explicit drains report an ordinary job exception to their caller.
+            Err(h) if explicit => Err(format_halt(vm, h)),
+            _ => Ok(()),
+        }
+    }
+}
+
 pub(crate) struct SgRuntime {
+    pub(super) jobs: JobBudget,
     vm: Vm<HeapStore>,
     realms: Vec<Option<sg_vm::RealmId>>,
     current_realm: RealmId,
@@ -53,11 +93,16 @@ pub(crate) struct SgRuntime {
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
     pub(crate) modules: Rc<RefCell<module::SgModuleHost>>,
+    wasm: HashMap<usize, Rc<rustkit_wasm::SgWasmRealm>>,
     deadline: Rc<ExecutionDeadline>,
+    locale_gen: u64,
 }
 
 impl Drop for SgRuntime {
     fn drop(&mut self) {
+        for (_, wasm) in self.wasm.drain() {
+            wasm.release(&self.vm);
+        }
         self.modules.borrow_mut().unpin_all(&self.vm);
         for handle in self.kept.drain(..) {
             self.vm.unpin(handle);
@@ -90,10 +135,12 @@ impl SgRuntime {
         modal: Modal,
         script_filter: ScriptFilter,
         kept_owner: u64,
+        config: &crate::JsRuntimeConfig,
     ) -> Result<Self, JsError> {
         let store = HeapStore::new(1 << 20, 0);
         let mut vm = Vm::new(store).map_err(|_| JsError::ExecutionError("out of memory".into()))?;
-        vm.set_host(Box::new(SystemClock));
+        let (locale_gen, clock) = SystemClock::current();
+        vm.set_host(Box::new(clock));
         vm.set_allow_global_names(true);
         sg_intl::install(&vm);
         sg_builtins::install(&vm).map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
@@ -107,6 +154,11 @@ impl SgRuntime {
             callbacks: RefCell::new(HashMap::new()),
             console_handler: RefCell::new(None),
             console_buffer: RefCell::new(Vec::new()),
+            reported_errors: RefCell::new(Vec::new()),
+            error_reports: RefCell::new(Vec::new()),
+            error_reports_on: Cell::new(false),
+            error_keep_text: Cell::new(false),
+            unsupported: RefCell::new(Vec::new()),
             byte_stash: byte_stash.clone(),
             pixel_slot: pixel_slot.clone(),
             blobs: blobs.clone(),
@@ -140,12 +192,23 @@ impl SgRuntime {
             host_compiles: 0,
             kept: Vec::new(),
             kept_owner,
+            jobs: JobBudget { limit: config.max_job_iterations, timeout: config.timeout },
             byte_stash,
             pixel_slot,
             blobs,
             modules,
+            wasm: HashMap::new(),
             deadline,
+            locale_gen,
         })
+    }
+
+    fn sync_locale(&mut self) {
+        if convert::locale_generation() != self.locale_gen {
+            let (generation, clock) = SystemClock::current();
+            self.vm.set_host(Box::new(clock));
+            self.locale_gen = generation;
+        }
     }
 
     fn current_sg_realm(&self) -> Result<sg_vm::RealmId, JsError> {
@@ -242,6 +305,9 @@ impl SgRuntime {
         let Some(sg_id) = slot.take() else {
             return false;
         };
+        if let Some(wasm) = self.wasm.remove(&realm.0) {
+            wasm.release(&self.vm);
+        }
         self.blobs.borrow_mut().drop_realm(realm.0);
         self.modules.borrow_mut().drop_realm(&self.vm, sg_id.index() as usize);
         if let Some(state) = self.vm.host_state::<SgHostState>() {
@@ -264,10 +330,42 @@ impl SgRuntime {
 
     pub(crate) fn run_jobs(&mut self) -> Result<(), JsError> {
         self.vm.release_finalized();
-        let res = self.vm.run_jobs();
-        let _ = self.vm.end_of_turn();
-        self.vm.release_finalized();
-        res.map_err(|h| JsError::ExecutionError(format_halt(&self.vm, h)))
+        self.jobs.drain(&self.vm, &self.deadline, true).map_err(JsError::ExecutionError)
+    }
+
+    fn finish_turn<T>(&self, value: Result<T, JsError>) -> Result<T, JsError> {
+        let drained = self.jobs.drain(&self.vm, &self.deadline, false);
+        let value = value?;
+        drained.map_err(JsError::ExecutionError)?;
+        Ok(value)
+    }
+
+    pub(crate) fn set_error_reports(&mut self, on: bool, keep_text: bool) {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state.error_reports_on.set(on);
+            state.error_keep_text.set(keep_text);
+        }
+    }
+
+    pub(crate) fn take_error_reports(&mut self) -> Vec<ErrorReport> {
+        self.vm
+            .host_state::<SgHostState>()
+            .map(|s| if s.error_reports_on.get() { s.error_reports.borrow_mut().drain(..).collect() } else { Vec::new() })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn take_reported_errors(&mut self) -> Vec<String> {
+        self.vm
+            .host_state::<SgHostState>()
+            .map(|s| s.reported_errors.borrow_mut().drain(..).collect())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn take_unsupported(&mut self) -> Vec<(String, String, u64, Option<ScriptPosition>)> {
+        self.vm
+            .host_state::<SgHostState>()
+            .map(|s| s.unsupported.borrow_mut().drain(..).collect())
+            .unwrap_or_default()
     }
 
     pub(crate) fn set_console_handler(&mut self, handler: Arc<ConsoleHandler>) {
@@ -314,7 +412,45 @@ impl SgRuntime {
         self.host_compiles
     }
 
+    pub(crate) fn enable_webassembly(&mut self) -> Result<(), JsError> {
+        self.realm_gone()?;
+        let realm_idx = self.current_realm.0;
+        let realm = rustkit_wasm::SgWasmRealm::new();
+        self.in_current_realm(|vm| {
+            let cx = vm.scope();
+            let natives = rustkit_wasm::sg_natives(&cx, &realm)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            let global = cx.at(intrinsic::GLOBAL);
+            let key = cx.key("__rustkit_wasm_natives")
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            cx.define(global, key, natives, Attrs::DATA)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            Ok(())
+        })?;
+        let installed = self.evaluate_script(
+            &format!(
+                "(function () {{ var n = globalThis.__rustkit_wasm_natives; delete globalThis.__rustkit_wasm_natives; ({})(n); }})()",
+                rustkit_wasm::PRELUDE
+            ),
+            true,
+        );
+        let _ = self.in_current_realm(|vm| {
+            let cx = vm.scope();
+            let global = cx.at(intrinsic::GLOBAL);
+            if let Ok(key) = cx.key("__rustkit_wasm_natives") {
+                let _ = cx.delete(global, key);
+            }
+            Ok(())
+        });
+        installed?;
+        if let Some(old) = self.wasm.insert(realm_idx, realm) {
+            old.release(&self.vm);
+        }
+        Ok(())
+    }
+
     pub(crate) fn evaluate_script(&mut self, source: &str, drain_jobs: bool) -> Result<JsValue, JsError> {
+        self.sync_locale();
         self.vm.release_finalized();
         let main = compile_script(source, COMPILE_STACK).map_err(map_compile_err)?;
         let prog = self
@@ -330,18 +466,8 @@ impl SgRuntime {
                 Err(h) => Err(format_halt(&self.vm, h)),
             }
         });
-        if drain_jobs {
-            let job_res = self.vm.run_jobs();
-            let _ = self.vm.end_of_turn();
-            self.vm.release_finalized();
-            if let Err(Halt::Interrupted) = job_res {
-                self.deadline.hit.set(true);
-                if val.is_ok() {
-                    return Err(JsError::ExecutionError("Script execution interrupted".into()));
-                }
-            }
-        }
-        val.map_err(JsError::ExecutionError)
+        let val = val.map_err(JsError::ExecutionError);
+        if drain_jobs { self.finish_turn(val) } else { val }
     }
 
     fn host_function(&mut self, wrapped: String) -> Result<Persistent, JsError> {
@@ -419,12 +545,7 @@ impl SgRuntime {
                 .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
             Ok(from_sg_value(&cx, out))
         });
-        if drain_jobs {
-            let _ = self.vm.run_jobs();
-            let _ = self.vm.end_of_turn();
-            self.vm.release_finalized();
-        }
-        val
+        if drain_jobs { self.finish_turn(val) } else { val }
     }
 
     pub(crate) fn reserve_slots(&mut self, shared: bool, names: &[&str]) -> Result<(), JsError> {
@@ -468,7 +589,7 @@ impl SgRuntime {
                     .string(name)
                     .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
                 let sym = s
-                    .symbol(desc)
+                    .private_symbol(desc)
                     .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
                 let key = s
                     .key(name)
@@ -527,10 +648,7 @@ impl SgRuntime {
                 .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
             Ok(from_sg_value(&cx, out))
         });
-        let _ = self.vm.run_jobs();
-        let _ = self.vm.end_of_turn();
-        self.vm.release_finalized();
-        res
+        self.finish_turn(res)
     }
 
     fn define_global_native(
@@ -660,7 +778,7 @@ impl SgRuntime {
         };
         let vm = &self.vm;
         let modules = self.modules.clone();
-        vm.with_realm(sg_realm, || module::poll_module_entry(&modules, vm, handle))
+        vm.with_realm(sg_realm, || module::poll_module_entry(&modules, vm, handle, &self.jobs, &self.deadline))
     }
 
     pub(crate) fn stash_base64(&mut self, key: u64, base64: &str) -> bool {

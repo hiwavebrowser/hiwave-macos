@@ -42,15 +42,15 @@ pub mod intrinsic {
         /// and length that stops the program when it is called.
         ARRAY_VALUES: 21, 1;
         /// An array with what the modules keep, once there is one: see `interp/module.rs`.
-        MODULES: 92, 1;
+        MODULES: 94, 1;
         /// An array of the arrays that tagged templates give their functions, once there is one.
-        TEMPLATES: 93, 1;
+        TEMPLATES: 95, 1;
         /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
-        FIRST_JOB: 94, 1;
-        LAST_JOB: 95, 1;
+        FIRST_JOB: 96, 1;
+        LAST_JOB: 97, 1;
     }
     /// Where the first frame starts.
-    pub const FLOOR: usize = 96;
+    pub const FLOOR: usize = 98;
 }
 
 /// The built-in library's: its own objects that are not reachable from a global. They are between
@@ -104,20 +104,20 @@ pub mod kept {
         /// `%TypedArray%.prototype.values`, which is its iterator too, and `%ArrayIteratorPrototype%.next`, as the realm made them.
         TYPED_VALUES: 72, 1;
         ARRAY_ITERATOR_NEXT: 73, 1;
-        /// The prototypes of the ten typed arrays, in the order of `typed::KINDS`.
-        TYPED: 74, 10;
+        /// The prototypes of the twelve typed arrays, in the order of `typed::KINDS`.
+        TYPED: 74, 12;
         /// The prototype of every generator function, and the one their `prototype` objects have.
-        GENERATOR_FUNCTION_PROTO: 84, 1;
-        GENERATOR_PROTO: 85, 1;
+        GENERATOR_FUNCTION_PROTO: 86, 1;
+        GENERATOR_PROTO: 87, 1;
         /// The text of the last RegExp match, and what `RegExp.input` gives.
-        REGEXP_SUBJECT: 86, 1;
-        REGEXP_INPUT: 87, 1;
+        REGEXP_SUBJECT: 88, 1;
+        REGEXP_INPUT: 89, 1;
         /// The prototype of every async function (`%AsyncFunction.prototype%`).
-        ASYNC_FUNCTION_PROTO: 88, 1;
+        ASYNC_FUNCTION_PROTO: 90, 1;
         /// The `RegExp` constructor and `%RegExpStringIteratorPrototype%`.
-        REGEXP_CONSTRUCTOR: 89, 1;
-        REGEXP_ITERATOR_PROTO: 90, 1;
-        LIST_FORMAT_PROTO: 91, 1;
+        REGEXP_CONSTRUCTOR: 91, 1;
+        REGEXP_ITERATOR_PROTO: 92, 1;
+        LIST_FORMAT_PROTO: 93, 1;
     }
 }
 

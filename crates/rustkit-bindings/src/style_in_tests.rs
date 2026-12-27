@@ -35,7 +35,9 @@ fn style_declarations_answer_in_as_chrome_does() {
         let chrome = case["chrome"].as_str().expect("run style_in_log.mjs --write");
         // A gap (a CSS property the engine does not parse, or one of the R1/R2 sequences where Chrome's
         // named-property model throws or hides a name): `engine` is the answer pinned for it.
+        // `inline for-in has transform, cssText, 0` is a Boa-only Proxy `for...in` gap; SG matches Chrome.
         let expected = match case.get("gap") {
+            Some(_) if cfg!(all(not(feature = "boa"), feature = "sg")) && name == "inline for-in has transform, cssText, 0" => chrome,
             Some(_) => {
                 gaps += 1;
                 case["engine"].as_str().expect("a gap names the engine's answer")

@@ -71,7 +71,9 @@ mod module_tests;
 mod wasm_tests;
 
 #[cfg(feature = "boa")]
-use limits::{note_deadline_trip, reentry_note, reentry_reset, NATIVE_STACK_BUDGET, OUTSIDE_SCRIPT_US};
+use limits::{note_deadline_trip, reentry_note, reentry_reset, NATIVE_STACK_BUDGET};
+#[cfg(any(feature = "boa", feature = "sg"))]
+use limits::OUTSIDE_SCRIPT_US;
 use limits::{clear_deadline_trip, ExecutionDeadline, DIAG_CONTROL, DIAG_STAMP};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -344,7 +346,7 @@ impl JsRuntime {
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
         let kept_owner = next_runtime_id();
         #[cfg(feature = "sg")]
-        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), kept_owner)?;
+        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), kept_owner, &config)?;
         #[cfg(feature = "boa")]
         let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &script_filter, &deadline, &mut context);
         // One object every realm's host object holds as `shared`:
@@ -571,6 +573,8 @@ impl JsRuntime {
         self.config.max_job_iterations = limit;
         #[cfg(feature = "boa")]
         self.executor.set_max_job_iterations(limit);
+        #[cfg(feature = "sg")]
+        self.apply_job_cap(self.deadline.armed.get());
     }
 
     /// Set the timeout for job execution.
@@ -578,6 +582,8 @@ impl JsRuntime {
         self.config.timeout = timeout;
         #[cfg(feature = "boa")]
         self.executor.set_timeout(timeout);
+        #[cfg(feature = "sg")]
+        { self.sg.jobs.timeout = timeout; }
     }
 
     /// Run all currently pending jobs (microtasks and async completions).
@@ -688,7 +694,9 @@ impl JsRuntime {
             self.diag.keep_text.set(keep_text);
             self.rejections.tracking.set(on);
         }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.set_error_reports(on, keep_text);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = (on, keep_text);
     }
 
@@ -975,7 +983,9 @@ impl JsRuntime {
             }
             reports
         }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        { self.sg.take_error_reports() }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         { Vec::new() }
     }
 
@@ -985,10 +995,10 @@ impl JsRuntime {
     /// `[object Object]` (see `describe::text`). Held for at most 1024.
     pub fn take_reported_errors(&mut self) -> Vec<String> {
         #[cfg(feature = "boa")]
-        {
-            self.diag.take_reported_texts()
-        }
-        #[cfg(not(feature = "boa"))]
+        { self.diag.take_reported_texts() }
+        #[cfg(feature = "sg")]
+        { self.sg.take_reported_errors() }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         { Vec::new() }
     }
 
@@ -998,10 +1008,10 @@ impl JsRuntime {
     /// members are held.
     pub fn take_unsupported(&mut self) -> Vec<(String, String, u64, Option<ScriptPosition>)> {
         #[cfg(feature = "boa")]
-        {
-            self.diag.take_unsupported()
-        }
-        #[cfg(not(feature = "boa"))]
+        { self.diag.take_unsupported() }
+        #[cfg(feature = "sg")]
+        { self.sg.take_unsupported() }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         { Vec::new() }
     }
 
@@ -1411,7 +1421,7 @@ impl JsRuntime {
             Ok(())
         }
         #[cfg(not(feature = "boa"))]
-        Err(JsError::NotInitialized)
+        self.sg.enable_webassembly()
     }
 
     /// Evaluate JavaScript code as one of the embedder's own scripts: its
@@ -1744,17 +1754,15 @@ impl JsRuntime {
     }
 
     fn apply_job_cap(&mut self, armed: bool) {
+        let cap = if armed {
+            self.config.max_job_iterations.max(self.armed_job_cap)
+        } else {
+            self.config.max_job_iterations
+        };
         #[cfg(feature = "boa")]
-        {
-            let cap = if armed {
-                self.config.max_job_iterations.max(self.armed_job_cap)
-            } else {
-                self.config.max_job_iterations
-            };
-            self.executor.set_max_job_iterations(cap);
-        }
-        #[cfg(not(feature = "boa"))]
-        let _ = armed;
+        self.executor.set_max_job_iterations(cap);
+        #[cfg(feature = "sg")]
+        { self.sg.jobs.limit = cap; }
     }
 
     /// Whether Boa stops the running turn by the word (`ALL` it always does).
@@ -2091,7 +2099,7 @@ impl JsRuntime {
         #[cfg(feature = "boa")]
         { self.blobs.borrow_mut().limit = Some(bytes); }
         #[cfg(feature = "sg")]
-        { self.sg.blobs.borrow_mut().limit = bytes; }
+        { self.sg.blobs.borrow_mut().limit = Some(bytes); }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = bytes;
     }
@@ -2657,7 +2665,7 @@ type SyncNet = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) ->
 /// Run `wait` (a wait for the embedder, not script): the open turn's watchdog stamp is paused
 /// through it, and the execution's deadline and the engine's charge (`outside_script_us`) are
 /// moved by it.
-#[cfg(feature = "boa")]
+#[cfg(any(feature = "boa", feature = "sg"))]
 fn outside_script<T>(open: &ExecutionDeadline, wait: impl FnOnce() -> T) -> T {
     let stamp = open.stamp.borrow().clone();
     let paused = stamp.as_ref().map_or(0, |stamp| stamp.pause_turn());

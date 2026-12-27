@@ -313,6 +313,8 @@ classes! {
     RegExp,
     /// Slot 0 is the target, 1 the handler; both `null` once revoked. Left out of `stores_its_indices`.
     Proxy,
+    /// Callable HTML collection with the web legacy [[IsHTMLDDA]] internal slot.
+    HtmlDda,
     /// Slot 0 is the matcher, `undefined` once finished; 1 the string; 2 flags (bit 0 global, bit 1 unicode).
     RegExpStringIterator,
     /// One slot for the locale, type and style of Intl.ListFormat.
@@ -325,6 +327,9 @@ classes! {
     RelativeTimeFormat,
     /// One packed slot for English display name options.
     DisplayNames,
+    /// 64-bit signed/unsigned BigInt typed arrays.
+    BigInt64Array,
+    BigUint64Array,
 }
 
 impl Class {
@@ -531,6 +536,9 @@ pub trait Store {
     /// it (a list of an object's keys while a getter runs, the key of a symbol that only a `@@toPrimitive`
     /// returned), so a key in a caller's hands counts as a use of its number like any value or property does.
     fn new_symbol(&self, description: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
+    /// A host-private symbol whose key is [`Key::Private`]: never listed in `own_keys` and never forwarded to
+    /// Proxy traps. `description` holds a string or `undefined`.
+    fn new_private_symbol(&self, description: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
     /// The key a symbol is as a property's name: the same for the life of the symbol.
     fn symbol_key(&self, symbol: Self::V) -> Key;
     /// The symbol a [`Key::Symbol`] names: for every number `new_symbol` has given, the well-known ones included,
@@ -667,6 +675,8 @@ pub trait Store {
     /// program: the store refuses what is too long for it.
     fn new_bytes(&self, length: u64, maximum: Option<u64>) -> Result<Self::V, OutOfMemory>;
     fn bytes_info(&self, bytes: Self::V) -> BytesInfo;
+    /// Whether JS may detach/transfer these bytes (`false` for externally borrowed memory such as WebAssembly).
+    fn is_bytes_transferable(&self, _bytes: Self::V) -> bool { true }
     /// Changes the length; new bytes are zero, also where there were others before. `Ok(false)`, and nothing changes,
     /// without a maximum, above it, and when they are detached.
     fn set_bytes_length(&self, bytes: &Cell<Self::V>, length: u64) -> Result<bool, OutOfMemory>;

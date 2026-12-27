@@ -487,6 +487,8 @@ pub(crate) fn poll_module_entry(
     modules: &Rc<RefCell<SgModuleHost>>,
     vm: &Vm<HeapStore>,
     handle: &ModuleHandle,
+    jobs: &super::JobBudget,
+    deadline: &super::ExecutionDeadline,
 ) -> ModuleState {
     let key = (handle.1, handle.0.clone());
     let id = {
@@ -516,9 +518,10 @@ pub(crate) fn poll_module_entry(
     match vm.evaluate(id) {
         Ok(()) => {
             modules.borrow_mut().evaluated.insert(id);
-            let _ = vm.run_jobs();
-            let _ = vm.end_of_turn();
-            vm.release_finalized();
+            if let Err(msg) = jobs.drain(vm, deadline, false) {
+                modules.borrow_mut().roots.insert(key, RootEntry::Threw(msg.clone()));
+                return ModuleState::Threw(msg);
+            }
             modules.borrow_mut().roots.insert(key, RootEntry::Done);
             ModuleState::Done
         }

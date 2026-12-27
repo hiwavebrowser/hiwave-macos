@@ -29,7 +29,11 @@ pub fn set_intl_default_locale(tag: &str) -> bool {
     {
         boa_engine::builtins::intl::set_default_locale(tag)
     }
-    #[cfg(not(feature = "boa"))]
+    #[cfg(feature = "sg")]
+    {
+        crate::sg_backend::convert::set_default_locale(tag)
+    }
+    #[cfg(not(any(feature = "boa", feature = "sg")))]
     {
         let _ = tag;
         false

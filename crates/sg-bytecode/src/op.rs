@@ -247,6 +247,11 @@ ops! {
     /// What a `for (x of a)` loop reads from: `a[Symbol.iterator]()` in `d` and that object's `next` in `n`. A
     /// `TypeError` if `a` has no such method or it does not give an object.
     GetIterator { d: W, n: W, a: R }
+    /// What a `for await (x of a)` loop reads from: `a[Symbol.asyncIterator]()` if present (with `sync = false`),
+    /// falling back to `a[Symbol.iterator]()` (with `sync = true`).
+    GetAsyncIterator { d: W, n: W, a: R, sync: W }
+    /// Throws a `TypeError` if `a` is not an object (used by async iterator steps and closes).
+    CheckIterResult { a: R }
     /// Calls `n` on iterator `i`: the next value, or a jump when the iterator says it is done. A `TypeError` if the
     /// call does not give an object.
     IteratorStep { d: W, i: R, n: R, to: To }
@@ -286,6 +291,8 @@ ops! {
     DeclareGlobalLex { name: Name, immutable: Int8 }
     /// Initializes an existing global lexical binding (including `const`) with `a`.
     InitGlobalLex { name: Name, a: R }
+    /// `delete name` on the global environment: `false` for global lexical bindings, else `[[Delete]]` on `globalThis`.
+    DeleteGlobal { d: W, name: Name }
 
     // Objects. A `Name` is a property's name; a key in a register is any value and is converted when it is used.
     /// A new object whose prototype is `Object.prototype`.
@@ -369,6 +376,10 @@ ops! {
     ToKey { d: W, a: R }
     /// Throws the `TypeError` of a property read from `undefined` or `null`, before such a key is converted.
     CheckObject { a: R }
+    /// `ToObject(a)`: throws a `TypeError` for `null` or `undefined`, boxes primitives, returns objects as-is.
+    ToObject { d: W, a: R }
+    /// `ObjectEnvironmentRecord.HasBinding(o, name)`: true iff `name in o` and not blocked by `o[Symbol.unscopables]`.
+    WithHas { d: W, o: R, name: Name }
 
     /// The first instruction of a generator function's body, after its parameters and declarations: makes the
     /// generator object into `d` and keeps this frame's registers in it, to go on at `to`. The next instruction
