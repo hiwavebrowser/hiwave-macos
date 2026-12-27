@@ -1,12 +1,14 @@
 //! Striped Gorilla (`sg-*`) backend for [`crate::JsRuntime`], enabled via Cargo feature `sg`.
 
 pub mod convert;
+mod events;
 mod host;
 mod module;
 
 pub use convert::PixelSlot;
 
 use self::convert::{format_halt, from_sg_value, to_sg_value, Blobs, Stash, SystemClock};
+use self::events::{build_report, describe_value, notify_rejections, SgDiag};
 use self::host::{
     create_host_object, dispatch_registered, html_dda_native, install_console, script_runner_native, Callback,
     SgHostState,
@@ -23,7 +25,7 @@ use base64::engine::DecodePaddingMode;
 use base64::Engine as _;
 use sg_bytecode::{compile_script, CompileError};
 use sg_store::HeapStore;
-use sg_vm::{intrinsic, Attrs, Halt, Persistent, Vm};
+use sg_vm::{intrinsic, Attrs, ErrorKind, Halt, Persistent, ScriptOrigin, ThrowSite, Vm};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -113,6 +115,7 @@ pub(crate) struct SgRuntime {
     pub(crate) blobs: Blobs,
     pub(crate) modules: Rc<RefCell<module::SgModuleHost>>,
     wasm: HashMap<usize, Rc<rustkit_wasm::SgWasmRealm>>,
+    pub(crate) diag: Rc<SgDiag>,
     deadline: Rc<ExecutionDeadline>,
     locale_gen: u64,
 }
@@ -164,7 +167,9 @@ impl SgRuntime {
             list.push(collect_handle);
         });
         let mut vm = Vm::new(store).map_err(|_| JsError::ExecutionError("out of memory".into()))?;
-        let (locale_gen, clock) = SystemClock::current();
+        let tracks_rejections = Rc::new(Cell::new(false));
+        let diag = Rc::new(SgDiag::new(tracks_rejections.clone()));
+        let (locale_gen, clock) = SystemClock::current(tracks_rejections);
         vm.set_host(Box::new(clock));
         vm.set_allow_global_names(true);
         sg_intl::install(&vm);
@@ -192,6 +197,7 @@ impl SgRuntime {
             modal,
             script_filter,
             deadline: deadline.clone(),
+            diag: diag.clone(),
         });
 
         let (shared, main_host) = {
@@ -206,6 +212,8 @@ impl SgRuntime {
         };
 
         let main_realm = vm.main_realm();
+        diag.realm_map.borrow_mut().insert(main_realm.index() as u16, 0);
+        diag.realm_hosts.borrow_mut().insert(0, main_host);
         Ok(Self {
             vm,
             realms: vec![Some(main_realm)],
@@ -223,6 +231,7 @@ impl SgRuntime {
             blobs,
             modules,
             wasm: HashMap::new(),
+            diag,
             deadline,
             locale_gen,
         })
@@ -230,7 +239,7 @@ impl SgRuntime {
 
     fn sync_locale(&mut self) {
         if convert::locale_generation() != self.locale_gen {
-            let (generation, clock) = SystemClock::current();
+            let (generation, clock) = SystemClock::current(self.diag.tracks_rejections.clone());
             self.vm.set_host(Box::new(clock));
             self.locale_gen = generation;
         }
@@ -287,13 +296,17 @@ impl SgRuntime {
         };
         self.realms.push(Some(sg_id));
         self.realm_hosts.push(Some(host));
-        Ok(RealmId(self.realms.len() - 1))
+        let idx = self.realms.len() - 1;
+        self.diag.realm_map.borrow_mut().insert(sg_id.index() as u16, idx);
+        self.diag.realm_hosts.borrow_mut().insert(idx, host);
+        Ok(RealmId(idx))
     }
 
     pub(crate) fn enter_realm(&mut self, realm: RealmId) -> RealmId {
         let outer = self.current_realm;
         if realm.0 < self.realms.len() {
             self.current_realm = realm;
+            self.diag.current_realm.set(realm.0);
         }
         outer
     }
@@ -335,6 +348,7 @@ impl SgRuntime {
         }
         self.blobs.borrow_mut().drop_realm(realm.0);
         self.modules.borrow_mut().drop_realm(&self.vm, sg_id.index() as usize);
+        self.diag.drop_realm(realm.0, sg_id);
         if let Some(state) = self.vm.host_state::<SgHostState>() {
             state.callbacks.borrow_mut().retain(|(r, _), _| *r != sg_id);
         }
@@ -355,42 +369,64 @@ impl SgRuntime {
 
     pub(crate) fn run_jobs(&mut self) -> Result<(), JsError> {
         self.vm.release_finalized();
-        self.jobs.drain(&self.vm, &self.deadline, true).map_err(JsError::ExecutionError)
+        let res = self.jobs.drain(&self.vm, &self.deadline, true).map_err(JsError::ExecutionError);
+        self.notify_rejections();
+        res
     }
 
     fn finish_turn<T>(&self, value: Result<T, JsError>) -> Result<T, JsError> {
         let drained = self.jobs.drain(&self.vm, &self.deadline, false);
+        self.notify_rejections();
         let value = value?;
         drained.map_err(JsError::ExecutionError)?;
         Ok(value)
     }
 
+    fn notify_rejections(&self) {
+        notify_rejections(
+            &self.vm,
+            &self.diag,
+            &self.realms,
+            self.current_realm.0,
+            &self.jobs,
+            &self.deadline,
+        );
+    }
+
     pub(crate) fn set_error_reports(&mut self, on: bool, keep_text: bool) {
-        if let Some(state) = self.vm.host_state::<SgHostState>() {
-            state.error_reports_on.set(on);
-            state.error_keep_text.set(keep_text);
-        }
+        self.diag.set_error_reports(&self.vm, on, keep_text);
+    }
+
+    pub(crate) fn set_rejection_events(&mut self, on: bool) {
+        self.diag.set_rejection_events(&self.vm, on);
+    }
+
+    pub(crate) fn set_error_events(&mut self, on: bool) {
+        self.diag.set_error_events(on);
+    }
+
+    pub(crate) fn register_script(&mut self, name: &str, url: &str, muted: bool) {
+        self.diag.register_script(self.current_realm.0, name, url, muted);
+    }
+
+    pub(crate) fn set_document_url(&mut self, url: &str) {
+        self.diag.set_document_url(self.current_realm.0, url);
     }
 
     pub(crate) fn take_error_reports(&mut self) -> Vec<ErrorReport> {
-        self.vm
-            .host_state::<SgHostState>()
-            .map(|s| if s.error_reports_on.get() { s.error_reports.borrow_mut().drain(..).collect() } else { Vec::new() })
-            .unwrap_or_default()
+        if !self.diag.error_reports_on.get() {
+            return Vec::new();
+        }
+        events::drain_unannounced_rejection_reports(&self.vm, &self.diag, self.current_realm.0);
+        self.diag.take_reports()
     }
 
     pub(crate) fn take_reported_errors(&mut self) -> Vec<String> {
-        self.vm
-            .host_state::<SgHostState>()
-            .map(|s| s.reported_errors.borrow_mut().drain(..).collect())
-            .unwrap_or_default()
+        self.diag.take_reported_texts()
     }
 
     pub(crate) fn take_unsupported(&mut self) -> Vec<(String, String, u64, Option<ScriptPosition>)> {
-        self.vm
-            .host_state::<SgHostState>()
-            .map(|s| s.unsupported.borrow_mut().drain(..).collect())
-            .unwrap_or_default()
+        self.diag.take_unsupported()
     }
 
     pub(crate) fn set_console_handler(&mut self, handler: Arc<ConsoleHandler>) {
@@ -457,6 +493,8 @@ impl SgRuntime {
                 "(function () {{ var n = globalThis.__rustkit_wasm_natives; delete globalThis.__rustkit_wasm_natives; ({})(n); }})()",
                 rustkit_wasm::PRELUDE
             ),
+            None,
+            false,
             true,
         );
         let _ = self.in_current_realm(|vm| {
@@ -474,20 +512,117 @@ impl SgRuntime {
         Ok(())
     }
 
-    pub(crate) fn evaluate_script(&mut self, source: &str, drain_jobs: bool) -> Result<JsValue, JsError> {
+    pub(crate) fn evaluate_script(
+        &mut self,
+        source: &str,
+        path: Option<&str>,
+        documents: bool,
+        drain_jobs: bool,
+    ) -> Result<JsValue, JsError> {
         self.sync_locale();
         self.vm.release_finalized();
-        let main = compile_script(source, COMPILE_STACK).map_err(map_compile_err)?;
+        let realm_idx = self.current_realm.0;
+        let announce = path.is_some();
+        let origin = match path {
+            Some(p) => ScriptOrigin {
+                name: Rc::from(p),
+                withheld: Some(self.diag.compiles_withheld(p, realm_idx)),
+            },
+            None if documents => ScriptOrigin { name: Rc::from(""), withheld: Some(false) },
+            None => ScriptOrigin::default(),
+        };
+        let main = match compile_script(source, COMPILE_STACK) {
+            Ok(f) => f,
+            Err(CompileError::Syntax(msg)) => {
+                if (announce || self.diag.error_reports_on.get()) && !self.deadline.hit.get() {
+                    if let (Ok(sg_realm), Ok(host_handle)) = (self.current_sg_realm(), self.current_host_handle()) {
+                        let site = ThrowSite { origin: origin.clone(), line: 0, column: 0 };
+                        let withheld = origin.withheld.unwrap_or(true);
+                        self.vm.with_realm(sg_realm, || {
+                            let cx = self.vm.scope();
+                            let _ = cx.error(ErrorKind::Syntax, &msg);
+                            if let Ok(err_val) = cx.caught() {
+                                if let Ok(host) = cx.pinned(host_handle) {
+                                    let report = build_report(&cx, err_val, Some(&site), realm_idx, &self.diag, false, false);
+                                    let canceled = if announce {
+                                        self.diag.announce_error(
+                                            &cx,
+                                            host,
+                                            err_val,
+                                            realm_idx,
+                                            Some(&site),
+                                            withheld,
+                                            &self.deadline,
+                                        )
+                                    } else {
+                                        false
+                                    };
+                                    if self.diag.error_reports_on.get() {
+                                        self.diag.push_report(ErrorReport { canceled, ..report });
+                                    }
+                                }
+                            }
+                        });
+                        if drain_jobs {
+                            let _ = self.jobs.drain(&self.vm, &self.deadline, false);
+                            self.notify_rejections();
+                        }
+                    }
+                }
+                return Err(JsError::ParseError(msg));
+            }
+            Err(err) => return Err(map_compile_err(err)),
+        };
         let prog = self
             .vm
-            .load(&main)
+            .load_with_origin(&main, origin.clone())
             .map_err(|_| JsError::ExecutionError("Script verification failed".into()))?;
         let realm = self.current_sg_realm()?;
+        let host_handle = self.current_host_handle()?;
+        self.vm.clear_throw_site();
         let val = self.vm.with_realm(realm, || {
             let cx = self.vm.scope();
-            let result = cx.run(prog);
-            match result {
+            match cx.run(prog) {
                 Ok(v) => Ok(from_sg_value(&cx, v)),
+                Err(Halt::Throw) => {
+                    let site = self.vm.take_throw_site().unwrap_or_else(|| ThrowSite {
+                        origin: origin.clone(),
+                        line: 0,
+                        column: 0,
+                    });
+                    if let Ok(err_val) = cx.caught() {
+                        let text = describe_value(&cx, err_val);
+                        if announce || self.diag.error_reports_on.get() {
+                            let withheld = site.origin.withheld.or(origin.withheld);
+                            let report = build_report(&cx, err_val, Some(&site), realm_idx, &self.diag, false, false);
+                            let canceled = if announce {
+                                match withheld {
+                                    Some(w) => match cx.pinned(host_handle) {
+                                        Ok(host) => self.diag.announce_error(
+                                            &cx,
+                                            host,
+                                            err_val,
+                                            realm_idx,
+                                            Some(&site),
+                                            w,
+                                            &self.deadline,
+                                        ),
+                                        Err(_) => false,
+                                    },
+                                    None => false,
+                                }
+                            } else {
+                                false
+                            };
+                            if self.diag.error_reports_on.get() {
+                                self.diag.push_report(ErrorReport { canceled, ..report });
+                            }
+                        }
+                        Err(text)
+                    } else {
+                        Err("Uncaught exception".to_owned())
+                    }
+                }
                 Err(h) => Err(format_halt(&self.vm, h)),
             }
         });

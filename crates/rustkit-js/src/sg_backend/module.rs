@@ -39,6 +39,7 @@ struct PendingImport {
     specifier: String,
     url: String,
     promise: Persistent,
+    origin: Option<sg_vm::ScriptOrigin>,
 }
 
 struct LoadedModule {
@@ -285,6 +286,7 @@ pub(crate) fn sg_dynamic_import<'s>(
     };
     let modules = state.modules.clone();
     let realm = cx.vm().active_realm().index() as usize;
+    let caller_origin = cx.vm().current_origin();
 
     enum Action {
         Ready(ModuleId, String),
@@ -312,6 +314,7 @@ pub(crate) fn sg_dynamic_import<'s>(
                             specifier: spec_str.clone(),
                             url,
                             promise: pinned,
+                            origin: caller_origin,
                         });
                         Action::Wait
                     }
@@ -440,7 +443,13 @@ pub(crate) fn supply_and_settle(
                 });
                 let cx = vm.scope();
                 if let (Ok(p), Ok(reason)) = (cx.pinned(w.promise), make_type_error(&cx, &msg)) {
-                    let _ = sg_builtins::reject_promise(&cx, p, reason);
+                    let reject = || {
+                        let _ = sg_builtins::reject_promise(&cx, p, reason);
+                    };
+                    match w.origin {
+                        Some(origin) => vm.with_origin(origin, reject),
+                        None => reject(),
+                    }
                 }
                 vm.unpin(w.promise);
             }
