@@ -6,12 +6,15 @@
 //! Properties are kept in a list per object, with no shapes: this is the object model's stand-in as well as the
 //! heap's, and it is here to be right, not fast.
 mod realm;
+mod weak;
 
 use crate::store::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word, MOST_BYTES};
 use realm::{Global, RealmData};
+use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
+use weak::{WeakCellData, WeakMapData, WeakSetData};
 
 /// The NaN-boxing of SG1 section 3.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +130,9 @@ struct Obj {
     props: Vec<Prop>,
     slots: Vec<Value>,
     table: Option<Box<Table>>,
+    weak_map: Option<Box<WeakMapData>>,
+    weak_set: Option<Box<WeakSetData>>,
+    host_data: Option<Box<dyn Any>>,
     code: Code,
     /// An array's `length` and whether it can be written.
     length: u32,
@@ -176,6 +182,7 @@ enum Object {
     Env { outer: Value, slots: Box<[Value]> },
     Obj(Box<Obj>),
     Bytes(Bytes),
+    WeakCell(WeakCellData),
     /// Taken by the collector.
     Moved,
 }
@@ -207,6 +214,9 @@ struct Heap {
     /// Persistent host handles kept rooted across collections until unpinned.
     pins: Vec<Option<Value>>,
     free_pins: Vec<u32>,
+    kept_objects: Vec<Value>,
+    pending_cleanups: VecDeque<(Value, Value)>,
+    dead_host: Vec<Box<dyn Any>>,
 }
 
 pub struct Model {
@@ -332,6 +342,13 @@ impl Model {
                 *v = forward(*v, &mut new);
             }
         }
+        for kept in &mut heap.kept_objects {
+            *kept = forward(*kept, &mut new);
+        }
+        for (reg, held) in &mut heap.pending_cleanups {
+            *reg = forward(*reg, &mut new);
+            *held = forward(*held, &mut new);
+        }
         let mut scanned = 0;
         while scanned < new.len() {
             let mut object = std::mem::replace(&mut new[scanned], Object::Moved);
@@ -358,11 +375,16 @@ impl Model {
                     }
                 }
                 Object::Symbol { description, .. } => *description = forward(*description, &mut new),
+                Object::WeakCell(c) => {
+                    c.registry = forward(c.registry, &mut new);
+                    c.held = forward(c.held, &mut new);
+                }
                 Object::String(_) | Object::BigInt { .. } | Object::Bytes(_) | Object::Moved => {}
             }
             new[scanned] = object;
             scanned += 1;
         }
+        weak::finish_weak_collect(heap, &mut old, old_base, &mut moved, &mut new, &mut scanned);
         heap.limit = (new.len() * 2).max(1 << 16);
         let pieces = || new.iter().filter_map(|object| if let Object::Bytes(bytes) = object { Some(bytes) } else { None });
         heap.bytes = pieces().map(|bytes| bytes.data.len() as u64).sum();
@@ -433,6 +455,9 @@ impl Model {
             props: Vec::new(),
             slots: vec![Value::undefined(); slots.into()],
             table: matches!(class, Class::Map | Class::Set).then(table),
+            weak_map: None,
+            weak_set: None,
+            host_data: None,
             code,
             length: 0,
             length_writable: true,
@@ -1142,6 +1167,29 @@ impl Store for Model {
     fn realm_global(&self, realm: u32) -> Value {
         self.realm_global_impl(realm)
     }
+
+    fn alloc_host(&self, proto: &Cell<Value>, class: Class, slots: u8, payload: Box<dyn Any>) -> Result<Value, OutOfMemory> { self.alloc_host_impl(proto, class, slots, payload) }
+    fn with_host_data<R>(&self, object: Value, f: impl FnOnce(&dyn Any) -> R) -> Option<R> { self.with_host_data_impl(object, f) }
+    fn take_host_data(&self, object: Value) -> Option<Box<dyn Any>> { self.take_host_data_impl(object) }
+    fn pending_finalizers(&self) -> usize { self.pending_finalizers_impl() }
+    fn release_finalized(&self) -> usize { self.release_finalized_impl() }
+    fn take_bytes(&self, bytes: Vec<u8>) -> Result<Value, OutOfMemory> { self.take_bytes_impl(bytes) }
+    fn external_bytes(&self) -> usize { self.external_bytes_impl() }
+    fn collect(&self) { self.collect(); }
+    fn weak_map_get(&self, map: Value, key: Value) -> Option<Value> { self.weak_map_get_impl(map, key) }
+    fn weak_map_set(&self, map: &Cell<Value>, key: &Cell<Value>, value: &Cell<Value>) -> Result<(), OutOfMemory> { self.weak_map_set_impl(map, key, value) }
+    fn weak_map_delete(&self, map: Value, key: Value) -> bool { self.weak_map_delete_impl(map, key) }
+    fn weak_set_has(&self, set: Value, key: Value) -> bool { self.weak_set_has_impl(set, key) }
+    fn weak_set_add(&self, set: &Cell<Value>, key: &Cell<Value>) -> Result<(), OutOfMemory> { self.weak_set_add_impl(set, key) }
+    fn weak_set_delete(&self, set: Value, key: Value) -> bool { self.weak_set_delete_impl(set, key) }
+    fn new_weak_ref(&self, target: &Cell<Value>) -> Result<Value, OutOfMemory> { self.new_weak_ref_impl(target) }
+    fn weak_ref_deref(&self, cell: Value) -> Option<Value> { self.weak_ref_deref_impl(cell) }
+    fn clear_kept_objects(&self) { self.clear_kept_objects_impl(); }
+    fn new_finalizer_cell(&self, target: &Cell<Value>, registry: &Cell<Value>, held: &Cell<Value>) -> Result<Value, OutOfMemory> { self.new_finalizer_cell_impl(target, registry, held) }
+    fn cancel_finalizer_cell(&self, cell: Value) -> bool { self.cancel_finalizer_cell_impl(cell) }
+    fn is_finalizer_live(&self, cell: Value) -> bool { self.is_finalizer_live_impl(cell) }
+    fn drain_cleared_finalizers(&self) {}
+    fn pop_pending_cleanup(&self) -> Option<(Value, Value)> { self.pop_pending_cleanup_impl() }
 }
 
 #[cfg(test)]

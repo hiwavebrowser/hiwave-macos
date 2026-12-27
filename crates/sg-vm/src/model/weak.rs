@@ -1,0 +1,344 @@
+//! Weak collections, ephemeron tracing, host-data objects, and zero-copy external bytes for [`Model`].
+
+use super::{index, Bytes, Code, Heap, Model, Obj, Object, SameKey, Value, BYTES, OBJECT, PAYLOAD};
+use crate::store::{Class, Kind, OutOfMemory, Word};
+use std::any::Any;
+use std::cell::Cell;
+use std::collections::HashMap;
+
+pub(super) struct WeakMapData {
+    pub(super) entries: HashMap<SameKey, (Value, Value)>,
+}
+
+pub(super) struct WeakSetData {
+    pub(super) entries: HashMap<SameKey, Value>,
+}
+
+pub(super) struct WeakCellData {
+    pub(super) target: Value,
+    pub(super) registry: Value,
+    pub(super) held: Value,
+    pub(super) notify: bool,
+}
+
+impl Model {
+    pub(super) fn alloc_host_impl(
+        &self,
+        proto: &Cell<Value>,
+        class: Class,
+        slots: u8,
+        payload: Box<dyn Any>,
+    ) -> Result<Value, OutOfMemory> {
+        let mut payload = Some(payload);
+        self.alloc(OBJECT, |_| {
+            let mut obj = self.object(proto.get(), class, slots, Code::None);
+            if let Object::Obj(o) = &mut obj {
+                o.host_data = payload.take();
+            }
+            obj
+        })
+    }
+
+    pub(super) fn with_host_data_impl<R>(&self, object: Value, f: impl FnOnce(&dyn Any) -> R) -> Option<R> {
+        if object.kind() != Kind::Object {
+            return None;
+        }
+        let heap = self.heap.borrow();
+        let Object::Obj(o) = heap.object(object) else { return None };
+        let payload = o.host_data.as_deref()?;
+        Some(f(payload))
+    }
+
+    pub(super) fn take_host_data_impl(&self, object: Value) -> Option<Box<dyn Any>> {
+        if object.kind() != Kind::Object {
+            return None;
+        }
+        let mut heap = self.heap.borrow_mut();
+        let Object::Obj(o) = heap.object_mut(object) else { return None };
+        o.host_data.take()
+    }
+
+    pub(super) fn pending_finalizers_impl(&self) -> usize {
+        self.heap.borrow().dead_host.len()
+    }
+
+    pub(super) fn release_finalized_impl(&self) -> usize {
+        let dead = std::mem::take(&mut self.heap.borrow_mut().dead_host);
+        let count = dead.len();
+        drop(dead);
+        count
+    }
+
+    pub(super) fn take_bytes_impl(&self, data: Vec<u8>) -> Result<Value, OutOfMemory> {
+        let len = data.len() as u64;
+        if self.heap.borrow().bytes.saturating_add(len) > super::ALL_BYTES {
+            return Err(OutOfMemory);
+        }
+        let mut data = Some(data);
+        let value = self.alloc(BYTES, |_| Object::Bytes(Bytes { data: data.take().unwrap_or_default(), maximum: None, detached: false }))?;
+        self.heap.borrow_mut().bytes += len;
+        Ok(value)
+    }
+
+    pub(super) fn external_bytes_impl(&self) -> usize {
+        self.heap.borrow().bytes as usize
+    }
+
+    pub(super) fn weak_map_get_impl(&self, map: Value, key: Value) -> Option<Value> {
+        let heap = self.heap.borrow();
+        let same = heap.same_key(key);
+        heap.obj(map).weak_map.as_ref()?.entries.get(&same).map(|&(_, v)| v)
+    }
+
+    pub(super) fn weak_map_set_impl(
+        &self,
+        map: &Cell<Value>,
+        key: &Cell<Value>,
+        value: &Cell<Value>,
+    ) -> Result<(), OutOfMemory> {
+        let mut heap = self.heap.borrow_mut();
+        let same = heap.same_key(key.get());
+        let (k, v) = (key.get(), value.get());
+        heap.obj_mut(map.get())
+            .weak_map
+            .get_or_insert_with(|| Box::new(WeakMapData { entries: HashMap::new() }))
+            .entries
+            .insert(same, (k, v));
+        Ok(())
+    }
+
+    pub(super) fn weak_map_delete_impl(&self, map: Value, key: Value) -> bool {
+        let mut heap = self.heap.borrow_mut();
+        let same = heap.same_key(key);
+        heap.obj_mut(map).weak_map.as_mut().is_some_and(|w| w.entries.remove(&same).is_some())
+    }
+
+    pub(super) fn weak_set_has_impl(&self, set: Value, key: Value) -> bool {
+        let heap = self.heap.borrow();
+        let same = heap.same_key(key);
+        heap.obj(set).weak_set.as_ref().is_some_and(|w| w.entries.contains_key(&same))
+    }
+
+    pub(super) fn weak_set_add_impl(&self, set: &Cell<Value>, key: &Cell<Value>) -> Result<(), OutOfMemory> {
+        let mut heap = self.heap.borrow_mut();
+        let same = heap.same_key(key.get());
+        let k = key.get();
+        heap.obj_mut(set.get())
+            .weak_set
+            .get_or_insert_with(|| Box::new(WeakSetData { entries: HashMap::new() }))
+            .entries
+            .insert(same, k);
+        Ok(())
+    }
+
+    pub(super) fn weak_set_delete_impl(&self, set: Value, key: Value) -> bool {
+        let mut heap = self.heap.borrow_mut();
+        let same = heap.same_key(key);
+        heap.obj_mut(set).weak_set.as_mut().is_some_and(|w| w.entries.remove(&same).is_some())
+    }
+
+    pub(super) fn new_weak_ref_impl(&self, target: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        let cell = self.alloc(OBJECT, |_| {
+            Object::WeakCell(WeakCellData {
+                target: target.get(),
+                registry: Value::undefined(),
+                held: Value::undefined(),
+                notify: false,
+            })
+        })?;
+        self.heap.borrow_mut().kept_objects.push(target.get());
+        Ok(cell)
+    }
+
+    pub(super) fn weak_ref_deref_impl(&self, cell: Value) -> Option<Value> {
+        let mut heap = self.heap.borrow_mut();
+        let Object::WeakCell(c) = heap.object(cell) else { return None };
+        let target = c.target;
+        if target.kind() == Kind::Hole {
+            None
+        } else {
+            heap.kept_objects.push(target);
+            Some(target)
+        }
+    }
+
+    pub(super) fn clear_kept_objects_impl(&self) {
+        self.heap.borrow_mut().kept_objects.clear();
+    }
+
+    pub(super) fn new_finalizer_cell_impl(
+        &self,
+        target: &Cell<Value>,
+        registry: &Cell<Value>,
+        held: &Cell<Value>,
+    ) -> Result<Value, OutOfMemory> {
+        self.alloc(OBJECT, |_| {
+            Object::WeakCell(WeakCellData {
+                target: target.get(),
+                registry: registry.get(),
+                held: held.get(),
+                notify: true,
+            })
+        })
+    }
+
+    pub(super) fn cancel_finalizer_cell_impl(&self, cell: Value) -> bool {
+        let mut heap = self.heap.borrow_mut();
+        let Object::WeakCell(c) = heap.object_mut(cell) else { return false };
+        if c.registry.is_undefined() {
+            return false;
+        }
+        c.target = Value::hole();
+        c.registry = Value::undefined();
+        c.held = Value::undefined();
+        true
+    }
+
+    pub(super) fn is_finalizer_live_impl(&self, cell: Value) -> bool {
+        let heap = self.heap.borrow();
+        matches!(heap.object(cell), Object::WeakCell(c) if !c.registry.is_undefined())
+    }
+
+    pub(super) fn pop_pending_cleanup_impl(&self) -> Option<(Value, Value)> {
+        self.heap.borrow_mut().pending_cleanups.pop_front()
+    }
+}
+
+/// Completes ephemeron fixpoint tracing, clears dead weak entries/cells, and queues finalized host payloads.
+pub(super) fn finish_weak_collect(
+    heap: &mut Heap,
+    old: &mut [Object],
+    old_base: u64,
+    moved: &mut [Option<u64>],
+    new: &mut Vec<Object>,
+    scanned: &mut usize,
+) {
+    let base = heap.base;
+    let is_live = |v: Value, moved: &[Option<u64>]| -> Option<Value> {
+        if !matches!(v.kind(), Kind::String | Kind::Symbol | Kind::BigInt | Kind::Object) {
+            return Some(v);
+        }
+        let i = index(v, old_base, old.len());
+        moved[i].map(|to| Value(v.0 & !PAYLOAD | to))
+    };
+
+    let forward = |v: Value, old: &mut [Object], moved: &mut [Option<u64>], new: &mut Vec<Object>| {
+        if !matches!(v.kind(), Kind::String | Kind::Symbol | Kind::BigInt | Kind::Object) {
+            return v;
+        }
+        let i = index(v, old_base, old.len());
+        let to = *moved[i].get_or_insert_with(|| {
+            new.push(std::mem::replace(&mut old[i], Object::Moved));
+            base + new.len() as u64 - 1
+        });
+        Value(v.0 & !PAYLOAD | to)
+    };
+
+    // Ephemeron fixpoint: forward values of live WeakMap entries whose keys are live, then drain new objects.
+    loop {
+        let mut progress = false;
+        for idx in 0..new.len() {
+            let has_weak_map = matches!(&new[idx], Object::Obj(o) if o.weak_map.is_some());
+            if !has_weak_map {
+                continue;
+            }
+            let mut obj = std::mem::replace(&mut new[idx], Object::Moved);
+            if let Object::Obj(o) = &mut obj {
+                if let Some(wm) = &mut o.weak_map {
+                    for (k, v) in wm.entries.values_mut() {
+                        if is_live(*k, moved).is_some() && is_live(*v, moved).is_none() {
+                            *v = forward(*v, old, moved, new);
+                            progress = true;
+                        }
+                    }
+                }
+            }
+            new[idx] = obj;
+        }
+        if !progress {
+            break;
+        }
+        while *scanned < new.len() {
+            let mut object = std::mem::replace(&mut new[*scanned], Object::Moved);
+            match &mut object {
+                Object::Env { outer, slots } => {
+                    *outer = forward(*outer, old, moved, new);
+                    slots.iter_mut().for_each(|v| *v = forward(*v, old, moved, new));
+                }
+                Object::Obj(o) => {
+                    o.proto = forward(o.proto, old, moved, new);
+                    o.elements.iter_mut().chain(&mut o.slots).for_each(|v| *v = forward(*v, old, moved, new));
+                    for p in &mut o.props {
+                        p.value = forward(p.value, old, moved, new);
+                        p.setter = forward(p.setter, old, moved, new);
+                    }
+                    if let Some(table) = &mut o.table {
+                        for (key, value) in table.entries.values_mut() {
+                            (*key, *value) = (forward(*key, old, moved, new), forward(*value, old, moved, new));
+                        }
+                    }
+                    if let Code::Script { env, this, .. } = &mut o.code {
+                        *env = forward(*env, old, moved, new);
+                        *this = this.map(|v| forward(v, old, moved, new));
+                    }
+                }
+                Object::Symbol { description, .. } => *description = forward(*description, old, moved, new),
+                Object::WeakCell(c) => {
+                    c.registry = forward(c.registry, old, moved, new);
+                    c.held = forward(c.held, old, moved, new);
+                }
+                Object::String(_) | Object::BigInt { .. } | Object::Bytes(_) | Object::Moved => {}
+            }
+            new[*scanned] = object;
+            *scanned += 1;
+        }
+    }
+
+    // Clear dead entries from WeakMap, WeakSet, and WeakCell.
+    for obj in new.iter_mut() {
+        match obj {
+            Object::Obj(o) => {
+                if let Some(wm) = &mut o.weak_map {
+                    wm.entries.retain(|_, (k, v)| {
+                        let Some(nk) = is_live(*k, moved) else { return false };
+                        let nv = is_live(*v, moved).expect("ephemeron value forwarded");
+                        *k = nk;
+                        *v = nv;
+                        true
+                    });
+                }
+                if let Some(ws) = &mut o.weak_set {
+                    ws.entries.retain(|_, k| {
+                        let Some(nk) = is_live(*k, moved) else { return false };
+                        *k = nk;
+                        true
+                    });
+                }
+            }
+            Object::WeakCell(c) => {
+                if c.target.kind() != Kind::Hole {
+                    if let Some(nt) = is_live(c.target, moved) {
+                        c.target = nt;
+                    } else {
+                        c.target = Value::hole();
+                        if c.notify && !c.registry.is_undefined() {
+                            heap.pending_cleanups.push_back((c.registry, c.held));
+                            c.registry = Value::undefined();
+                            c.held = Value::undefined();
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // Move dead host payloads to `dead_host` without dropping inside `collect`.
+    for dead in old.iter_mut() {
+        if let Object::Obj(o) = dead {
+            if let Some(payload) = o.host_data.take() {
+                heap.dead_host.push(payload);
+            }
+        }
+    }
+}
