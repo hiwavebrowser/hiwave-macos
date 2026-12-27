@@ -298,7 +298,11 @@ impl<S: Store> Vm<S> {
             | Op::StoreGlobal { name, .. }
             | Op::StoreGlobalStrict { name, .. }
             | Op::DeclareVar { name }
-            | Op::DeclareFunction { name, .. } = *op
+            | Op::DeclareFunction { name, .. }
+            | Op::CheckGlobalLex { name }
+            | Op::CheckGlobalVar { name, .. }
+            | Op::DeclareGlobalLex { name, .. }
+            | Op::InitGlobalLex { name, .. } = *op
             {
                 let k = &mut consts[usize::from(name)];
                 k.global = self.store.global(k.atom);
@@ -652,6 +656,9 @@ impl<S: Store> Vm<S> {
                 let k = at.consts[usize::from(name)];
                 let mut v = store.global_get(k.global);
                 if v.kind() == Kind::Hole {
+                    if store.global_lex_status(k.global) == 1 {
+                        return Err(self.not_initialised(&at, name));
+                    }
                     // Missing, an accessor, or inherited by the global object.
                     let global = &registers[intrinsic::GLOBAL];
                     if ok!(self.has(global.get(), k.key)) {
@@ -667,6 +674,11 @@ impl<S: Store> Vm<S> {
             Op::StoreGlobal { name, a, fb: _ } | Op::StoreGlobalStrict { name, a, fb: _ } => {
                 let k = at.consts[usize::from(name)];
                 if !store.global_put(k.global, get!(a)) {
+                    match store.global_lex_status(k.global) {
+                        1 => return Err(self.not_initialised(&at, name)),
+                        2 => return Err(self.error(ErrorKind::Type, "Assignment to constant variable.")),
+                        _ => {}
+                    }
                     let strict = matches!(*op, Op::StoreGlobalStrict { .. });
                     let global = &registers[intrinsic::GLOBAL];
                     if strict && !ok!(self.has(global.get(), k.key)) {
@@ -675,6 +687,10 @@ impl<S: Store> Vm<S> {
                     ok!(self.assign(global, k.key, &r[usize::from(a)], strict));
                 }
             }
+            Op::CheckGlobalLex { .. }
+            | Op::CheckGlobalVar { .. }
+            | Op::DeclareGlobalLex { .. }
+            | Op::InitGlobalLex { .. } => ok!(self.global_lex_op(op, r, at)),
             Op::DeclareVar { name } => {
                 let k = at.consts[usize::from(name)];
                 let global = &registers[intrinsic::GLOBAL];
@@ -1273,7 +1289,9 @@ impl<S: Store> Vm<S> {
                         }
                     }
                     // Everything about objects is out of the loop: see `object_op`.
-                    Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::NewObject { .. }
+                    Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. }
+                    | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. }
+                    | Op::NewObject { .. }
                     | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }

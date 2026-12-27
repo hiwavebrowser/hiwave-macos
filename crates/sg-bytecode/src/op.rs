@@ -274,6 +274,16 @@ ops! {
     /// A `var`: creates the global as `undefined` if there is none.
     DeclareVar { name: Name }
     DeclareFunction { name: Name, a: R }
+    /// Classic script prologue: rejects a top-level lexical binding that clashes with an existing lexical binding or
+    /// non-configurable own global property.
+    CheckGlobalLex { name: Name }
+    /// Classic script prologue: rejects a top-level `var` (`func = 0`) or function (`func = 1`) that clashes with an
+    /// existing global lexical binding (or non-redefinable global property for functions).
+    CheckGlobalVar { name: Name, func: Int8 }
+    /// Creates a global lexical binding in TDZ (`immutable = 1` for `const`, `0` for `let`/`class`).
+    DeclareGlobalLex { name: Name, immutable: Int8 }
+    /// Initializes an existing global lexical binding (including `const`) with `a`.
+    InitGlobalLex { name: Name, a: R }
 
     // Objects. A `Name` is a property's name; a key in a register is any value and is converted when it is used.
     /// A new object whose prototype is `Object.prototype`.

@@ -67,6 +67,55 @@ impl<S: Store> Vm<S> {
         cx.define(global, names::PRINT, cx.function("print", 0, print::<S>)?, Attrs::DATA)?;
         Ok(())
     }
+
+    /// Executes classic-script global lexical declaration checks and initialization.
+    pub(super) fn global_lex_op(&self, op: &Op, r: &[Cell<S::V>; NEAR], at: &Loaded) -> Result<(), Halt> {
+        let store = &self.store;
+        let global = store.registers()[intrinsic::GLOBAL].get();
+        match *op {
+            Op::CheckGlobalLex { name } => {
+                let k = at.consts[usize::from(name)];
+                if store.global_has_lex(k.global)
+                    || store.own(global, k.key).is_some_and(|p| !p.attrs.configurable())
+                {
+                    return Err(self.already_declared(at, name));
+                }
+            }
+            Op::CheckGlobalVar { name, func } => {
+                let k = at.consts[usize::from(name)];
+                if store.global_has_lex(k.global) {
+                    return Err(self.already_declared(at, name));
+                }
+                if func != 0 {
+                    let fits = match store.own(global, k.key) {
+                        None => true,
+                        Some(p) => p.attrs.configurable() || p.attrs == Attrs::WRITABLE.with(Attrs::ENUMERABLE),
+                    };
+                    if !fits {
+                        return Err(self.unworded(ErrorKind::Type, "cannot be redefined"));
+                    }
+                }
+            }
+            Op::DeclareGlobalLex { name, immutable } => {
+                let k = at.consts[usize::from(name)];
+                store.global_declare_lex(k.global, immutable != 0);
+            }
+            Op::InitGlobalLex { name, a } => {
+                let k = at.consts[usize::from(name)];
+                store.global_init_lex(k.global, r[usize::from(a)].get());
+            }
+            _ => unreachable!("not a global lexical op"),
+        }
+        Ok(())
+    }
+
+    fn already_declared(&self, at: &Loaded, name: u16) -> Halt {
+        let label = match &at.f.consts[usize::from(name)] {
+            Const::String(s) => s.as_str(),
+            _ => "",
+        };
+        self.error(ErrorKind::Syntax, &format!("Identifier '{label}' has already been declared"))
+    }
 }
 
 #[inline(always)]
