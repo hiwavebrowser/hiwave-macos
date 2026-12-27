@@ -265,3 +265,8 @@ fn trailing_zeros_match_chrome() {
 fn rounding_increments_match_chrome() {
     as_chrome("ROUNDING_INCREMENT", vec![include_str!("../chrome148/ROUNDING_INCREMENT.js").to_owned()]);
 }
+
+#[test]
+fn locale_services_match_chrome() {
+    as_chrome("LOCALE_SERVICES", vec![include_str!("../chrome148/LOCALE_SERVICES.js").to_owned()]);
+}
