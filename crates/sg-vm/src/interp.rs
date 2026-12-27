@@ -1296,6 +1296,7 @@ impl<S: Store> Vm<S> {
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
+                    | Op::GetAsyncIterator { .. } | Op::CheckIterResult { .. }
                     | Op::IteratorClose { .. } | Op::AddDisposable { .. } | Op::DisposeSync { .. } | Op::DisposePop { .. } | Op::SuppressError { .. }
                     | Op::ImportMeta { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}

@@ -119,7 +119,7 @@ impl<'a> Body<'a, '_> {
     pub(super) fn for_of(&mut self, labels: Vec<Sym>, s: &ForOfLoop) -> R {
         use IterableLoopInitializer as Head;
         if s.r#await() {
-            return unsupported("async function");
+            return self.for_await_of(labels, s);
         }
         let (lexical, using_kind) = match s.initializer() {
             Head::Let(b) => (Some((bound_names(b), Kind::Let)), None),
@@ -221,6 +221,168 @@ impl<'a> Body<'a, '_> {
             self.asm.bind(other);
         }
         self.asm.bind(end);
+        Ok(())
+    }
+
+    /// `for await (head of iterable) body` inside an async function.
+    fn for_await_of(&mut self, labels: Vec<Sym>, s: &ForOfLoop) -> R {
+        use IterableLoopInitializer as Head;
+        if self.async_ctx.is_none() {
+            return unsupported("for await outside async function");
+        }
+        let lexical = match s.initializer() {
+            Head::Let(b) => Some((bound_names(b), Kind::Let)),
+            Head::Const(b) => Some((bound_names(b), Kind::Const)),
+            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_) | PropertyAccess::Private(_)) | Head::Var(_) | Head::Pattern(_) => None,
+            Head::Access(PropertyAccess::Super(_)) => return unsupported("super"),
+            Head::Using(_) | Head::AwaitUsing(_) => return unsupported("using"),
+        };
+        let (iterator, method, sync, why, value) = (self.temp()?, self.temp()?, self.temp()?, self.temp()?, self.temp()?);
+        let before: Vec<&Scope> = s.iterable_scope().into_iter().collect();
+        if let Some((names, _)) = &lexical {
+            self.enter(&before, |_, d| d.extend(names.iter().map(|&name| Decl { name, kind: Kind::Let, value: None })))?;
+        }
+        let iterable = self.temp()?;
+        self.expr_to(s.iterable(), iterable)?;
+        self.asm.emit(Op::GetAsyncIterator { d: iterator, n: method, a: iterable, sync });
+        self.free(iterable);
+        if lexical.is_some() {
+            self.leave();
+        }
+        let k_done = self.asm.string(&['d' as u16, 'o' as u16, 'n' as u16, 'e' as u16])?;
+        let k_value = self.asm.string(&['v' as u16, 'a' as u16, 'l' as u16, 'u' as u16, 'e' as u16])?;
+        let (top, end, next) = (self.asm.label(), self.asm.label(), self.asm.label());
+        let (start, stop, handler, run) = (self.asm.label(), self.asm.label(), self.asm.label(), self.asm.label());
+        let own = self.targets.len();
+        self.targets.push(Target { labels, plain: true, on_break: end, on_continue: Some(next), finally: None });
+        self.targets.push(Target {
+            labels: Vec::new(), plain: false, on_break: run, on_continue: None,
+            finally: Some(Finally { why, value, start: run, exits: Vec::new() }),
+        });
+        self.asm.bind(top);
+        let top_of_temps = self.top;
+        let item = self.temp()?;
+        let raw = self.temp()?;
+        // Step outside the guarded body: a throw from `next()` or awaiting its promise does not close the iterator.
+        let (w, this) = (self.temp()?, self.temp()?);
+        self.asm.emit(Op::Move { d: w, a: method });
+        self.asm.emit(Op::Move { d: this, a: iterator });
+        let fb = self.asm.feedback()?;
+        self.asm.emit(Op::Call { d: raw, w, argc: 0, fb });
+        self.free(w);
+        let got_res = self.asm.label();
+        self.asm.jump(Op::JumpTrue { a: sync, to: 0 }, got_res);
+        self.emit_await(raw, raw)?;
+        self.asm.bind(got_res);
+        self.asm.emit(Op::CheckIterResult { a: raw });
+        let done_flag = self.temp()?;
+        let fb = self.asm.feedback()?;
+        self.asm.emit(Op::GetProp { d: done_flag, o: raw, name: k_done, fb });
+        self.asm.jump(Op::JumpTrue { a: done_flag, to: 0 }, end);
+        self.free(done_flag);
+        let fb = self.asm.feedback()?;
+        self.asm.emit(Op::GetProp { d: item, o: raw, name: k_value, fb });
+        self.free(raw);
+        self.asm.bind(start);
+        let got_item = self.asm.label();
+        self.asm.jump(Op::JumpFalse { a: sync, to: 0 }, got_item);
+        self.emit_await(item, item)?;
+        self.asm.bind(got_item);
+        let turn: Vec<&Scope> = s.scope().into_iter().collect();
+        match s.initializer() {
+            Head::Access(p) => {
+                let r = self.reference_of(p, false, false)?;
+                self.store(r, item)?;
+            }
+            head => self.head(head, item, false)?,
+        }
+        if let Some((names, kind)) = &lexical {
+            self.enter(&turn, |_, d| d.extend(names.iter().map(|&name| Decl { name, kind: *kind, value: None })))?;
+            self.head(s.initializer(), item, true)?;
+        }
+        self.statement(s.body())?;
+        if lexical.is_some() {
+            self.leave();
+        }
+        self.top = top_of_temps;
+        self.asm.bind(stop);
+        self.asm.bind(next);
+        self.asm.jump(Op::Loop { to: 0 }, top);
+        self.asm.bind(handler);
+        self.asm.handler(start, stop, handler, value);
+        self.asm.emit(Op::LoadInt { d: why, i: 1 });
+        self.asm.bind(run);
+        let exits = self.targets.pop().and_then(|t| t.finally).map(|f| f.exits).unwrap_or_default();
+        self.targets.pop();
+        let n = self.temp()?;
+        for (i, exit) in std::iter::once(None).chain(exits.into_iter().map(Some)).enumerate() {
+            let other = self.asm.label();
+            self.asm.emit(Op::LoadInt { d: n, i: i as i32 + 1 });
+            self.compare_branch(RelationalOp::StrictEqual, why, n, other, false)?;
+            match exit {
+                None => {
+                    self.emit_async_iterator_close(iterator, sync, true)?;
+                    self.asm.emit(Op::Throw { a: value });
+                }
+                Some(Exit::To(label, target)) if target == own && label == next => self.asm.jump(Op::Loop { to: 0 }, top),
+                Some(to @ Exit::To(..)) => {
+                    self.emit_async_iterator_close(iterator, sync, false)?;
+                    self.exit(to);
+                }
+                Some(Exit::Return) => {
+                    self.emit_async_iterator_close(iterator, sync, false)?;
+                    match self.targets.iter().rev().find_map(|t| t.finally.as_ref()).map(|f| f.value) {
+                        Some(outer) => {
+                            self.asm.emit(Op::Move { d: outer, a: value });
+                            self.exit(Exit::Return);
+                        }
+                        None => self.return_(Some(value))?,
+                    }
+                }
+            }
+            self.asm.bind(other);
+        }
+        self.asm.bind(end);
+        Ok(())
+    }
+
+    /// Emits `AsyncIteratorClose(iterator)` (or sync `IteratorClose` when `sync` is true).
+    fn emit_async_iterator_close(&mut self, iterator: u8, sync: u8, quiet: bool) -> R {
+        let top = self.top;
+        let async_close = self.asm.label();
+        let done_close = self.asm.label();
+        self.asm.jump(Op::JumpFalse { a: sync, to: 0 }, async_close);
+        self.asm.emit(Op::IteratorClose { i: iterator, quiet: i8::from(quiet) });
+        self.asm.jump(Op::Jump { to: 0 }, done_close);
+        self.asm.bind(async_close);
+        let k_return = self.asm.string(&['r' as u16, 'e' as u16, 't' as u16, 'u' as u16, 'r' as u16, 'n' as u16])?;
+        let ret = self.temp()?;
+        let (c_start, c_stop, c_catch) = (self.asm.label(), self.asm.label(), self.asm.label());
+        if quiet {
+            self.asm.bind(c_start);
+        }
+        let fb = self.asm.feedback()?;
+        self.asm.emit(Op::GetProp { d: ret, o: iterator, name: k_return, fb });
+        self.asm.jump(Op::JumpNullish { a: ret, to: 0 }, done_close);
+        let raw = self.temp()?;
+        let (w, this) = (self.temp()?, self.temp()?);
+        self.asm.emit(Op::Move { d: w, a: ret });
+        self.asm.emit(Op::Move { d: this, a: iterator });
+        let fb = self.asm.feedback()?;
+        self.asm.emit(Op::Call { d: raw, w, argc: 0, fb });
+        self.free(w);
+        self.emit_await(raw, raw)?;
+        if !quiet {
+            self.asm.emit(Op::CheckIterResult { a: raw });
+        }
+        if quiet {
+            self.asm.bind(c_stop);
+            self.asm.jump(Op::Jump { to: 0 }, done_close);
+            self.asm.bind(c_catch);
+            self.asm.handler(c_start, c_stop, c_catch, ret);
+        }
+        self.asm.bind(done_close);
+        self.top = top;
         Ok(())
     }
 
