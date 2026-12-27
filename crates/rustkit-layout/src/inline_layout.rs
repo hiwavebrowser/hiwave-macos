@@ -159,7 +159,11 @@ impl LayoutBox {
         // and a run after a wrapped child started every line at the cursor.
         let mut flow = self.inline_flow.take();
         self.inline_flow_end = None;
-        let start_pen = flow.as_ref().map_or(0.0, |f| self.dimensions.content.x - f.left);
+        // `pen` is how far along the line the inline starts. The content box may sit
+        // further in by this inline's own margin, border and padding.
+        let start_pen = flow.as_ref().map_or(0.0, |f| {
+            f.pen + (self.dimensions.content.x - f.left - f.pen)
+        });
         let mut pen = start_pen;
         let mut spanned = 1usize;
         let mut last_lh = 0.0f32;

@@ -1,23 +1,7 @@
-//! Proxy Step 3: `Object` and `Reflect` trap orders, Rules 1–3, Chrome 148 error texts,
+//! `Proxy` and `Proxy.revocable`: `Object` / `Reflect` trap orders, Rules 1–3, Chrome 148 error texts,
+//! `Array` / `JSON` / `toString` / `Error` / `Iterator.from` / `isPrototypeOf` integration,
 //! and verification that every kept built-in marker still stops through a trap-free proxy.
-//! Global `Proxy` stays unbuilt until Step 4; tests install `makeProxy`/`makeRevocable`/`revokeProxy`.
 use super::*;
-use sg_vm::{Args, Halt, Local, Scope, Store};
-
-fn with_proxy_helpers(stress: u32) -> SgEngine {
-    let mut engine = SgEngine::with_stress(stress);
-    fn make_proxy<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-        cx.new_proxy(args.get(0), args.get(1))
-    }
-    fn revoke_proxy<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-        cx.revoke_proxy(args.get(0));
-        Ok(cx.undefined())
-    }
-    engine.add_function("makeProxy", 2, make_proxy);
-    engine.add_function("makeRevocable", 2, make_proxy);
-    engine.add_function("revokeProxy", 1, revoke_proxy);
-    engine
-}
 
 const HELP: &str = "if (typeof makeProxy === 'undefined') { var _rev = new WeakMap(); globalThis.makeProxy = function (t, h) { return new Proxy(t, h); }; globalThis.makeRevocable = function (t, h) { var r = Proxy.revocable(t, h); _rev.set(r.proxy, r.revoke); return r.proxy; }; globalThis.revokeProxy = function (p) { _rev.get(p)(); }; }
 function T(f) { try { var v = f(); return typeof v === 'string' ? JSON.stringify(v) : String(v); } catch (e) { return e.name + ': ' + e.message; } }
@@ -38,49 +22,139 @@ const OBJECT_REFLECT: &[&str] = &[
     r"var fired = []; var spy = makeProxy({}, {get: function (o, k) { fired.push(k); return o[k]; }}); var pObj = makeProxy({}, spy), pArr = makeProxy([], spy), pNull = makeProxy(Object.create(null), spy), pRev = makeRevocable({}, spy); revokeProxy(pRev); print(T(function () { return Object.defineProperty({}, 'a', {get: pObj}); })); print(T(function () { return Object.defineProperty({}, 'a', {get: pArr}); })); print(T(function () { return Object.defineProperty({}, 'a', {get: pNull}); })); print(T(function () { return Object.defineProperty({}, 'a', {get: pRev}); })); print('fired:', fired.length); var P = {__proto__: makeProxy({}, {get: function (o, k) { return 'got ' + String(k); }, set: function (o, k, v) { print('set', String(k), v); return true; }, has: function (o, k) { print('has', String(k)); return true; }})}; print(Reflect.get(P, 'x'), Reflect.set(P, 'x', 1), Reflect.has(P, 'x'), JSON.stringify(Object.keys(P))); var e = new Error('m', makeProxy({cause: 1}, {has: function (o, k) { print('has', k); return k in o; }, get: function (o, k) { print('get', k); return o[k]; }})); print(e.cause);",
 ];
 
+const GLOBAL_HELP: &str = "function T(f) { try { var v = f(); return typeof v === 'string' ? JSON.stringify(v) : String(v); } catch (e) { return e.name + ': ' + e.message; } }
+function N(f) { try { f(); return 'ok'; } catch (e) { return e.name; } }
+function D(o, k) { var d = Object.getOwnPropertyDescriptor(o, k); return d ? [d.writable, d.enumerable, d.configurable].map(Number).join('') : 'none'; }
+";
+
+const PROXY_GLOBAL: &[&str] = &[
+    // 1. Proxy & Proxy.revocable shape, descriptors, constructor/non-constructor rules, and all 13 revoked traps.
+    r#"print(typeof Proxy, 'prototype' in Proxy, Reflect.ownKeys(Proxy).join(), Object.getPrototypeOf(Proxy) === Function.prototype);
+print(Proxy.length, D(Proxy, 'length'), JSON.stringify(Proxy.name), D(Proxy, 'name'), Proxy.revocable.length, JSON.stringify(Proxy.revocable.name), D(Proxy, 'revocable'), D(globalThis, 'Proxy'));
+print(T(function () { return Proxy({}, {}); }));
+print(T(function () { return new Proxy(1, {}); }), T(function () { return new Proxy({}, null); }), T(function () { return Proxy.revocable(null, {}); }));
+print(N(function () { new Proxy.revocable({}, {}); }));
+var r = Proxy.revocable({a: 1}, {});
+print(Reflect.ownKeys(r).join(), D(r, 'proxy'), D(r, 'revoke'), r.revoke.length, JSON.stringify(r.revoke.name), N(function () { new r.revoke(); }));
+print(r.proxy.a, r.revoke(), r.revoke());
+print(T(function () { return r.proxy.a; }));
+print(T(function () { r.proxy.a = 2; }));
+print(T(function () { return 'a' in r.proxy; }));
+print(T(function () { return delete r.proxy.a; }));
+print(T(function () { return Object.keys(r.proxy); }));
+print(T(function () { return Object.getPrototypeOf(r.proxy); }));
+print(T(function () { return Object.setPrototypeOf(r.proxy, null); }));
+print(T(function () { return Object.isExtensible(r.proxy); }));
+print(T(function () { return Object.preventExtensions(r.proxy); }));
+print(T(function () { return Object.defineProperty(r.proxy, 'a', {value: 1}); }));
+print(T(function () { return Object.getOwnPropertyDescriptor(r.proxy, 'a'); }));
+var rf = Proxy.revocable(function f(x) { return x; }, {});
+print(rf.proxy(7), typeof new rf.proxy());
+rf.revoke();
+print(T(function () { return rf.proxy(7); }), T(function () { return new rf.proxy(); }), Function.prototype.toString.call(rf.proxy));"#,
+    // 2. Array + Proxy: Array.isArray, concat, flat, species, Array.from, mutators.
+    r#"var rev = Proxy.revocable([], {}); rev.revoke();
+print(Array.isArray(new Proxy([], {})), Array.isArray(new Proxy(new Proxy([], {}), {})), Array.isArray(new Proxy({}, {})));
+print(T(function () { return Array.isArray(rev.proxy); }));
+print(JSON.stringify([1].concat(new Proxy([2, 3], {}))));
+print(JSON.stringify([1].concat(new Proxy([2, 3], {get: function (t, k, r) { return k === Symbol.isConcatSpreadable ? false : Reflect.get(t, k, r); }}))).length > 0);
+print(T(function () { return [].concat(rev.proxy); }));
+print(T(function () { return Array.prototype.concat.call(rev.proxy, 1); }));
+print(JSON.stringify([1, new Proxy([2, new Proxy([3], {})], {})].flat(2)));
+print(T(function () { return [rev.proxy].flat(); }));
+var a = [10, 20];
+var C = new Proxy(function () { return []; }, {construct: function (t, args) { var out = []; out.tag = args[0]; return out; }});
+a.constructor = new Proxy({}, {get: function (t, k) { if (k === Symbol.species) return C; }});
+var sl = a.slice(0);
+print(sl.join(), sl.tag);
+var ops = [];
+var pa = new Proxy([3, 1, 2], {get: function (t, k, r) { ops.push('g:' + String(k)); return Reflect.get(t, k, r); }, set: function (t, k, v, r) { ops.push('s:' + String(k)); return Reflect.set(t, k, v, r); }});
+pa.push(4);
+print(pa.pop(), pa.join('-'), ops.join(','));
+print(JSON.stringify(Array.from(new Proxy({length: 2, 0: 'a', 1: 'b'}, {}))));"#,
+    // 3. JSON + Proxy: plain-path bailout (getter, callable with toJSON, proxy prototype with toJSON and array hole), circular proxies, revoked proxies.
+    r#"print(JSON.stringify(new Proxy({a: 1}, {get: function (t, k) { return k === 'a' ? 99 : t[k]; }})));
+print(JSON.stringify(new Proxy(function () {}, {get: function (t, k) { if (k === 'toJSON') return function () { return 42; }; }})));
+var o = Object.create(new Proxy({}, {get: function (t, k) { if (k === 'toJSON') return function () { return 'proto'; }; }}));
+print(JSON.stringify(o));
+var a = [, 2];
+Object.setPrototypeOf(a, new Proxy(Array.prototype, {get: function (t, k, r) { return k === '0' ? 10 : Reflect.get(t, k, r); }}));
+print(JSON.stringify(a));
+var q = new Proxy({}, {}); q.a = q;
+print(T(function () { return JSON.stringify(q); }));
+var l = new Proxy([], {}); l[0] = l;
+print(T(function () { return JSON.stringify(l); }));
+var rev = Proxy.revocable([], {}); rev.revoke();
+print(T(function () { return JSON.stringify(rev.proxy); }));
+print(T(function () { return JSON.stringify({}, rev.proxy); }));"#,
+    // 4. Object.prototype.toString, Function.prototype.toString, Error.captureStackTrace/stack, Iterator.from, isPrototypeOf.
+    r#"var rev = Proxy.revocable([], {}); rev.revoke();
+print(Object.prototype.toString.call(new Proxy([], {})), Object.prototype.toString.call(new Proxy({}, {})), Object.prototype.toString.call(new Proxy(function () {}, {})));
+print(Object.prototype.toString.call(new Proxy([], {get: function (t, k) { return k === Symbol.toStringTag ? 'MyTag' : t[k]; }})));
+print(T(function () { return Object.prototype.toString.call(rev.proxy); }));
+print(Function.prototype.toString.call(new Proxy(function f() {}, {})), T(function () { return Function.prototype.toString.call(new Proxy({}, {})); }));
+var fired = [];
+var spy = new Proxy({}, {get: function (t, k) { fired.push('g:' + String(k)); }, defineProperty: function () { fired.push('d'); return true; }, isExtensible: function () { fired.push('e'); return true; }});
+print(T(function () { Error.captureStackTrace(spy); }), 'fired:' + fired.join());
+var err = new Error('boom');
+var efired = [];
+var perr = new Proxy(err, {get: function (t, k, r) { efired.push('g:' + String(k)); return Reflect.get(t, k, r); }, getPrototypeOf: function (t) { efired.push('p'); return Reflect.getPrototypeOf(t); }});
+print(typeof perr.stack, 'efired:' + efired.join());
+efired = [];
+var perr2 = Object.create(new Proxy(err, {getPrototypeOf: function () { efired.push('p'); return err; }}));
+print(typeof Object.getOwnPropertyDescriptor(err, 'stack').get.call(perr2), 'efired2:' + efired.join());
+var selfP = new Proxy({next: function () { return {done: true}; }}, {getPrototypeOf: function () { return selfP; }});
+print(T(function () { return Object.prototype.isPrototypeOf.call({}, selfP); }));
+print(T(function () { return Iterator.from(selfP); }));
+var iterP = new Proxy({next: function () { return {done: true}; }}, {getPrototypeOf: function () { return Iterator.prototype; }});
+print(Iterator.from(iterP) === iterP);"#,
+];
+
 #[test]
 fn proxy_object_and_reflect_answer_as_chrome() {
     let programs = OBJECT_REFLECT.iter().map(|p| format!("{HELP}{p}")).collect();
-    as_chrome_in("PROXY_OBJECT_REFLECT", programs, with_proxy_helpers);
+    as_chrome("PROXY_OBJECT_REFLECT", programs);
 }
 
-/// Rule 2: every kept built-in marker and the global object's names still stop through a trap-free proxy,
-/// and global `Proxy` stays unbuilt until Step 4.
+#[test]
+fn proxy_global_array_json_and_misc_answer_as_chrome() {
+    let programs = PROXY_GLOBAL.iter().map(|p| format!("{GLOBAL_HELP}{p}")).collect();
+    as_chrome("PROXY_GLOBAL", programs);
+}
+
+/// Rule 2: every kept built-in marker and the global object's names still stop through a trap-free proxy.
 #[test]
 fn proxy_rule2_markers_and_global_still_stop() {
     let must_halt = [
-        // Global Proxy itself is still unbuilt until Step 4.
-        "typeof Proxy;",
         // Global absent built-ins through a trap-free proxy: read, descriptor, define, assign.
-        "makeProxy(globalThis, {}).Temporal;",
-        "makeProxy(globalThis, {}).WebAssembly;",
-        "makeProxy(globalThis, {}).Proxy;",
-        "Object.getOwnPropertyDescriptor(makeProxy(globalThis, {}), 'Temporal');",
-        "Object.defineProperty(makeProxy(globalThis, {}), 'Temporal', {value: 1});",
-        "Reflect.defineProperty(makeProxy(globalThis, {}), 'Temporal', {value: 1});",
-        "makeProxy(globalThis, {}).Temporal = 1;",
+        "new Proxy(globalThis, {}).Temporal;",
+        "new Proxy(globalThis, {}).WebAssembly;",
+        "Object.getOwnPropertyDescriptor(new Proxy(globalThis, {}), 'Temporal');",
+        "Object.defineProperty(new Proxy(globalThis, {}), 'Temporal', {value: 1});",
+        "Reflect.defineProperty(new Proxy(globalThis, {}), 'Temporal', {value: 1});",
+        "new Proxy(globalThis, {}).Temporal = 1;",
         // Nested trap-free proxy around globalThis.
-        "Object.defineProperty(makeProxy(makeProxy(globalThis, {}), {}), 'Temporal', {value: 1});",
+        "Object.defineProperty(new Proxy(new Proxy(globalThis, {}), {}), 'Temporal', {value: 1});",
         // Global object ownKeys: without trap and with ownKeys trap.
-        "Object.keys(makeProxy(globalThis, {}));",
-        "Object.getOwnPropertyNames(makeProxy(globalThis, {}));",
-        "Reflect.ownKeys(makeProxy(globalThis, {}));",
-        "Reflect.ownKeys(makeProxy(globalThis, {ownKeys: function () { return ['a']; }}));",
+        "Object.keys(new Proxy(globalThis, {}));",
+        "Object.getOwnPropertyNames(new Proxy(globalThis, {}));",
+        "Reflect.ownKeys(new Proxy(globalThis, {}));",
+        "Reflect.ownKeys(new Proxy(globalThis, {ownKeys: function () { return ['a']; }}));",
         // Kept built-in absent markers through trap-free proxies.
-        "makeProxy(Array, {}).fromAsync;",
-        "Object.defineProperty(makeProxy(Array, {}), 'fromAsync', {value: 1});",
-        "makeProxy(Date.prototype, {}).toLocaleString;",
-        "Object.getOwnPropertyDescriptor(makeProxy(Date.prototype, {}), 'toLocaleString');",
-        "makeProxy(Date.prototype, {}).toTemporalInstant;",
-        "makeProxy(DataView.prototype, {}).getBigInt64;",
-        "makeProxy(console, {}).memory;",
-        "makeProxy(Intl, {}).DateTimeFormat;",
-        "makeProxy(Intl.Locale.prototype, {}).getCalendars;",
+        "new Proxy(Array, {}).fromAsync;",
+        "Object.defineProperty(new Proxy(Array, {}), 'fromAsync', {value: 1});",
+        "new Proxy(Date.prototype, {}).toLocaleString;",
+        "Object.getOwnPropertyDescriptor(new Proxy(Date.prototype, {}), 'toLocaleString');",
+        "new Proxy(Date.prototype, {}).toTemporalInstant;",
+        "new Proxy(DataView.prototype, {}).getBigInt64;",
+        "new Proxy(console, {}).memory;",
+        "new Proxy(Intl, {}).DateTimeFormat;",
+        "new Proxy(Intl.Locale.prototype, {}).getCalendars;",
     ];
     on_script_thread(move || {
         for source in must_halt {
             for stress in [0, 1] {
-                let res = with_proxy_helpers(stress).try_run(source);
+                let res = SgEngine::with_stress(stress).try_run(source);
                 assert!(res.is_err(), "expected unsupported stop (stress {stress}) for: {source}, got: {res:?}");
             }
         }
@@ -89,6 +163,5 @@ fn proxy_rule2_markers_and_global_still_stop() {
 
 #[test]
 fn relative_time_constructor_through_proxy() {
-    let source = include_str!("../chrome148/PROXY_RELATIVE_TIME.js").to_owned();
-    as_chrome_in("PROXY_RELATIVE_TIME", vec![source], with_proxy_helpers);
+    as_chrome("PROXY_RELATIVE_TIME", vec![include_str!("../chrome148/PROXY_RELATIVE_TIME.js").to_owned()]);
 }

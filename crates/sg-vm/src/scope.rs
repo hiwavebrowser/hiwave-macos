@@ -414,21 +414,6 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.prevent_extensions_obj(self.cell(object)?)
     }
 
-    /// `IsArray`.
-    pub fn is_array(&self, value: Local) -> R<bool> {
-        self.vm.is_array_val(self.peek(value))
-    }
-
-    /// Creates a `Proxy` exotic object wrapping `target` with `handler`.
-    pub fn new_proxy(&self, target: Local, handler: Local) -> R<Local<'_>> {
-        self.vm.new_proxy(self, target, handler)
-    }
-
-    /// Revokes a `Class::Proxy` object.
-    pub fn revoke_proxy(&self, proxy: Local) {
-        self.vm.revoke_proxy(self.peek(proxy));
-    }
-
     /// An array's `length`. Panics if it is not an array.
     pub fn array_length(&self, array: Local) -> u32 {
         self.store().length(self.peek(array))

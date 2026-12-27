@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use rustkit_bindings::{DomBindings, SocketCommand, SocketItem};
+use rustkit_bindings::{SocketCommand, SocketItem};
 use rustkit_net::policy::FetchPolicy;
 use rustkit_net::web_socket::{Command, Handle, Incoming, WebSocketRequest};
 use rustkit_net::ResourceLoader;
