@@ -696,7 +696,7 @@ impl SgRuntime {
 
     fn host_function(&mut self, wrapped: String, install: bool) -> Result<Persistent, JsError> {
         if install {
-            let main = self.compile_cached(&wrapped, true)?;
+            let main = self.compile_cached(&wrapped, true).map_err(map_compile_err)?;
             let prog = self
                 .vm
                 .load(&main)
@@ -724,7 +724,7 @@ impl SgRuntime {
             return Ok(*handle);
         }
         self.host_compiles += 1;
-        let main = self.compile_cached(&wrapped, false)?;
+        let main = self.compile_cached(&wrapped, false).map_err(map_compile_err)?;
         let prog = self
             .vm
             .load(&main)
