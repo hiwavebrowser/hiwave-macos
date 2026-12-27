@@ -237,8 +237,8 @@ impl<S: Store> Vm<S> {
         Ok(res)
     }
 
-    /// `IsArray`: iteratively unwraps proxies, throwing on a revoked proxy.
-    pub(crate) fn is_array_val(&self, value: S::V) -> R<bool> {
+    /// `IsArray`: iteratively unwraps proxies, throwing on a revoked proxy with `op` as the operation name.
+    pub(crate) fn is_array_for(&self, value: S::V, op: &str) -> R<bool> {
         let mut v = value;
         loop {
             if !v.is_object() {
@@ -248,12 +248,16 @@ impl<S: Store> Vm<S> {
                 Class::Array => return Ok(true),
                 Class::Proxy => {
                     self.charge(1)?;
-                    let (target, _) = self.proxy_parts(v, "isArray")?;
+                    let (target, _) = self.proxy_parts(v, op)?;
                     v = target;
                 }
                 _ => return Ok(false),
             }
         }
+    }
+
+    pub(crate) fn is_array_val(&self, value: S::V) -> R<bool> {
+        self.is_array_for(value, "IsArray")
     }
 
     #[inline(never)]
@@ -872,5 +876,27 @@ fn proxy_call<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> R<Local<'s>
             cx.define(list, Key::Index(i as u32), arg, Attrs::DATA)?;
         }
         cx.call(trap, handler, &[target, args.this(), list])
+    }
+}
+
+impl<S: Store> Scope<'_, S> {
+    /// `IsArray`.
+    pub fn is_array(&self, value: Local) -> R<bool> {
+        self.vm().is_array_val(self.peek(value))
+    }
+
+    /// `IsArray` naming `op` if a revoked proxy is encountered (e.g. `"Object.prototype.toString"`).
+    pub fn is_array_for(&self, value: Local, op: &str) -> R<bool> {
+        self.vm().is_array_for(self.peek(value), op)
+    }
+
+    /// Creates a `Proxy` exotic object wrapping `target` with `handler`.
+    pub fn new_proxy(&self, target: Local, handler: Local) -> R<Local<'_>> {
+        self.vm().new_proxy(self, target, handler)
+    }
+
+    /// Revokes a `Class::Proxy` object.
+    pub fn revoke_proxy(&self, proxy: Local) {
+        self.vm().revoke_proxy(self.peek(proxy));
     }
 }

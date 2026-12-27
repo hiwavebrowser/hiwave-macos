@@ -43,7 +43,7 @@ mod number;
 mod objects;
 mod programs;
 mod promise;
-mod proxy_step3;
+mod proxy;
 mod reflect;
 mod regexp;
 mod reviewed;
