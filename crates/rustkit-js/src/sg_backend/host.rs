@@ -237,6 +237,25 @@ fn delete_not_built(cx: &Scope<'_, HeapStore>, obj: Local, not_built: Local) -> 
     Ok(())
 }
 
+fn global_eval<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    if args.is_empty() {
+        return Ok(cx.undefined());
+    }
+    let first = args.get(0);
+    if !cx.is_string(first) {
+        return Ok(first);
+    }
+    let source = String::from_utf16_lossy(&cx.units(first));
+    let main = compile_script(&source, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
+        sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
+        sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
+        sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
+        sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+    })?;
+    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    cx.run(prog)
+}
+
 fn string_normalize<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     let this = args.this();
     if cx.is_nullish(this) {
@@ -302,6 +321,8 @@ pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
         let f = e.function(name, 0, rk_noop)?;
         e.define(console, e.key(name)?, f, Attrs::HIDDEN)?;
     }
+    let eval_fn = cx.function("eval", 1, global_eval)?;
+    cx.define(global, cx.key("eval")?, eval_fn, Attrs::HIDDEN)?;
     let str_ctor = cx.get_named(global, "String")?;
     if cx.is_object(str_ctor) {
         let str_proto = cx.get_named(str_ctor, "prototype")?;
