@@ -137,7 +137,7 @@ impl HeapStore {
         } else {
             self.heap
                 .read_slot(entry, 0)
-                .filter(|v| v.kind() != sg_value::Kind::Hole)
+                .filter(|v| v.kind() == sg_value::Kind::Symbol)
                 .expect("live symbol for key")
         }
     }
@@ -280,7 +280,7 @@ impl HeapStore {
             if slot.is_undefined() {
                 continue;
             }
-            let cleared = self.heap.read_slot(*slot, 0).is_none_or(|v| v.kind() == sg_value::Kind::Hole);
+            let cleared = self.heap.read_slot(*slot, 0).is_none_or(|v| v.kind() != sg_value::Kind::Symbol);
             if cleared {
                 *slot = Value::undefined();
                 free.push(idx as u32);
