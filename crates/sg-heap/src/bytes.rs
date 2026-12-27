@@ -16,6 +16,7 @@ use crate::raw::Lent;
 use crate::{space, Heap, Local, OutOfMemory, Scope, Word, BYTES, HEADER_WORDS, LARGE_BYTES, MARKED};
 use std::alloc::{alloc_zeroed, dealloc, realloc, Layout};
 use std::collections::BTreeMap;
+use std::mem::ManuallyDrop;
 
 const LENGTH: u64 = 0;
 const MAXIMUM: u64 = 1;
@@ -42,10 +43,16 @@ pub struct BytesInfo {
     pub detached: bool,
 }
 
-/// Bytes outside the spaces, zero to start with.
+/// Backing memory for an external [`Block`]: either allocated by the heap or taken over from a Rust `Vec<u8>`.
+/// Kept as raw pointer parts so moving the `Block` inside `BTreeMap` never retags a unique `Box` under Miri.
+enum Backing {
+    Raw { bytes: *mut u8, layout: Layout },
+    Vec { ptr: *mut u8, len: usize, cap: usize },
+}
+
+/// Bytes outside the spaces, zeroed when allocated by the heap or preserving caller contents when taken over.
 struct Block {
-    bytes: *mut u8,
-    layout: Layout,
+    backing: Backing,
 }
 
 impl Block {
@@ -57,32 +64,84 @@ impl Block {
         if bytes.is_null() {
             return Err(OutOfMemory);
         }
-        Ok(Block { bytes, layout })
+        Ok(Block { backing: Backing::Raw { bytes, layout } })
+    }
+
+    /// Takes ownership of a non-empty `Vec<u8>` without copying its buffer.
+    fn from_vec(vec: Vec<u8>) -> Self {
+        debug_assert!(!vec.is_empty() && vec.capacity() > 0);
+        let mut vec = ManuallyDrop::new(vec);
+        let (ptr, len, cap) = (vec.as_mut_ptr(), vec.len(), vec.capacity());
+        Block { backing: Backing::Vec { ptr, len, cap } }
+    }
+
+    /// Initialised byte capacity exposed to JS (`len` for a taken-over `Vec`, so uninit slack is never exposed).
+    fn room(&self) -> usize {
+        match self.backing {
+            Backing::Raw { layout, .. } => layout.size(),
+            Backing::Vec { len, .. } => len,
+        }
+    }
+
+    /// Total external bytes accounted against the heap and external buffer limit.
+    fn allocated_bytes(&self) -> usize {
+        match self.backing {
+            Backing::Raw { layout, .. } => layout.size(),
+            Backing::Vec { cap, .. } => cap,
+        }
+    }
+
+    fn as_mut_ptr(&self) -> *mut u8 {
+        match self.backing {
+            Backing::Raw { bytes, .. } => bytes,
+            Backing::Vec { ptr, .. } => ptr,
+        }
     }
 
     /// Gives back what is past the first `room` bytes, which may move. Keeps it all if the system will not have it.
     fn shrink(&mut self, room: usize) {
-        assert!(0 < room && room <= self.layout.size());
-        let layout = Layout::from_size_align(room, self.layout.align()).expect("less than a size that was good");
-        // SAFETY: `bytes` was allocated with the layout beside it, and `room` is neither 0 nor more than its size. If
-        // this returns null, nothing has changed. If not, the old block is gone and `bytes` is not used again.
-        let bytes = unsafe { realloc(self.bytes, self.layout, room) };
-        if !bytes.is_null() {
-            // Field by field: a new `Block` in place of this one would free the old bytes again.
-            self.bytes = bytes;
-            self.layout = layout;
+        assert!(0 < room && room <= self.room());
+        match &mut self.backing {
+            Backing::Raw { bytes, layout } => {
+                let next = Layout::from_size_align(room, layout.align()).expect("less than a size that was good");
+                // SAFETY: `bytes` was allocated with `layout`, and `room` is neither 0 nor more than its size. If
+                // this returns null, nothing has changed. If not, the old block is gone and `bytes` is not used again.
+                let moved = unsafe { realloc(*bytes, *layout, room) };
+                if !moved.is_null() {
+                    *bytes = moved;
+                    *layout = next;
+                }
+            }
+            Backing::Vec { ptr, len, cap } => {
+                // SAFETY: `(*ptr, *len, *cap)` came from `ManuallyDrop::new(vec)` and no live slice exists.
+                let mut vec = unsafe { Vec::from_raw_parts(*ptr, *len, *cap) };
+                vec.truncate(room);
+                vec.shrink_to_fit();
+                let mut vec = ManuallyDrop::new(vec);
+                *ptr = vec.as_mut_ptr();
+                *len = vec.len();
+                *cap = vec.capacity();
+            }
         }
     }
 
     fn address(&self) -> u64 {
-        self.bytes.expose_provenance() as u64
+        self.as_mut_ptr().expose_provenance() as u64
     }
 }
 
 impl Drop for Block {
     fn drop(&mut self) {
-        // SAFETY: `bytes` was allocated with `layout`, in `new` or in `shrink`, and is freed only here.
-        unsafe { dealloc(self.bytes, self.layout) };
+        match self.backing {
+            Backing::Raw { bytes, layout } => {
+                // SAFETY: `bytes` was allocated with `layout`, in `new` or in `shrink`, and is freed only here.
+                unsafe { dealloc(bytes, layout) };
+            }
+            Backing::Vec { ptr, len, cap } => {
+                // SAFETY: `(ptr, len, cap)` came from a Rust `Vec<u8>` and is reconstructed only here.
+                drop(unsafe { Vec::from_raw_parts(ptr, len, cap) });
+            }
+        }
     }
 }
 
@@ -100,6 +159,8 @@ pub(crate) struct Blocks {
     held: BTreeMap<u64, Held>,
     /// The sum of the maximums in `held`.
     maximums: u64,
+    /// Total bytes held in external blocks (counted separately against `Config::max_external_bytes`).
+    pub(crate) external_bytes: usize,
 }
 
 impl Blocks {
@@ -107,12 +168,15 @@ impl Blocks {
     pub(crate) fn sweep(&mut self) -> usize {
         let mut freed = 0;
         let maximums = &mut self.maximums;
+        let external = &mut self.external_bytes;
         self.held.retain(|&owner, held| {
             // SAFETY: an owner is an object of the old space. It loses its entry in the sweep that finds it dead, so its
             // header is still there.
             let live = unsafe { space::read(owner) } & MARKED != 0;
             if !live {
-                freed += held.block.as_ref().map_or(0, |block| block.layout.size());
+                let bytes = held.block.as_ref().map_or(0, Block::allocated_bytes);
+                freed += bytes;
+                *external -= bytes;
                 *maximums -= held.maximum;
             }
             live
@@ -252,19 +316,42 @@ impl<W: Word> Heap<W> {
     fn take_block(&self, owner: u64) -> Option<Block> {
         let mut old = self.old.borrow_mut();
         let block = old.blocks.held.get_mut(&owner)?.block.take()?;
-        old.count_block(-(block.layout.size() as isize));
+        let bytes = block.allocated_bytes();
+        old.blocks.external_bytes -= bytes;
+        old.count_block(-(bytes as isize));
         Some(block)
     }
 
     /// Gives `owner`, an object of the old space, a block in place of any it has.
     fn give_block(&self, owner: u64, block: Block) {
         drop(self.take_block(owner));
-        let (room, place) = (block.layout.size(), block.address());
+        let (room, allocated, place) = (block.room(), block.allocated_bytes(), block.address());
         let mut old = self.old.borrow_mut();
-        old.count_block(room as isize);
+        old.blocks.external_bytes += allocated;
+        old.count_block(allocated as isize);
         old.blocks.held.entry(owner).or_default().block = Some(block);
         self.set_own(owner, ROOM, room as u64);
         self.set_own(owner, PLACE, place);
+    }
+
+    /// Bytes currently held in external buffer blocks (counted against `Config::max_external_bytes`).
+    pub fn external_bytes(&self) -> usize {
+        self.old.borrow().blocks.external_bytes
+    }
+
+    /// Fails if external buffer bytes cannot grow by `more` within `Config::max_external_bytes`. May collect.
+    fn room_for_external(&self, more: usize) -> Result<(), OutOfMemory> {
+        let limit = self.config.max_external_bytes;
+        let over = || self.old.borrow().blocks.external_bytes.saturating_add(more) > limit;
+        if more > 0 && over() {
+            if more <= limit {
+                self.collect();
+            }
+            if over() {
+                return Err(OutOfMemory);
+            }
+        }
+        Ok(())
     }
 
     /// Makes the block of `owner` no longer than its first `room` bytes.
@@ -302,9 +389,10 @@ impl<W: Word> Heap<W> {
         old.blocks.maximums += maximum;
     }
 
-    /// A block, once there is room for it under the heap's limit. May collect.
+    /// A block, once there is room for it under the heap's limits. May collect.
     fn new_block(&self, room: u64) -> Result<Block, OutOfMemory> {
         let room = usize::try_from(room).map_err(|_| OutOfMemory)?;
+        self.room_for_external(room)?;
         self.make_room(room)?;
         let block = Block::new(room)?;
         let mut counters = self.counters.get();
@@ -355,6 +443,51 @@ impl<W: Word> Scope<'_, W> {
         Ok(object)
     }
 
+    /// Takes ownership of a Rust `Vec<u8>` as a bytes object without copying its contents. On `Err`, the caller's
+    /// `Vec<u8>` is returned untouched. Respects both `Config::max_external_bytes` and `Config::max_old_bytes`.
+    pub fn take_bytes(
+        &self,
+        kind: u16,
+        bytes: Vec<u8>,
+        maximum: Option<u64>,
+    ) -> Result<Local<'_>, (OutOfMemory, Vec<u8>)> {
+        let length = bytes.len() as u64;
+        let limit = maximum.unwrap_or(length);
+        if length > limit || limit & FLAGS != 0 {
+            return Err((OutOfMemory, bytes));
+        }
+        let heap = self.heap();
+        if let Err(err) = heap.room_for_maximum(maximum.unwrap_or(0)) {
+            return Err((err, bytes));
+        }
+        if bytes.is_empty() {
+            return match self.alloc_uncounted(kind, 0, maximum) {
+                Ok(object) => {
+                    self.count(object, maximum);
+                    Ok(object)
+                }
+                Err(err) => Err((err, bytes)),
+            };
+        }
+        let cap = bytes.capacity();
+        if let Err(err) = heap.room_for_external(cap).and_then(|()| heap.make_room(cap)) {
+            return Err((err, bytes));
+        }
+        let object = match self.alloc_with(kind, OWN_WORDS as u32, BYTES, true) {
+            Ok(object) => object,
+            Err(err) => return Err((err, bytes)),
+        };
+        let addr = heap.bytes_at(self.get(object)).expect("a new bytes object");
+        heap.set_own(addr, MAXIMUM, limit | if maximum.is_some() { RESIZABLE } else { 0 });
+        heap.give_block(addr, Block::from_vec(bytes));
+        heap.set_own(addr, LENGTH, length);
+        let mut counters = heap.counters.get();
+        counters.allocated_bytes += cap as u64;
+        heap.counters.set(counters);
+        self.count(object, maximum);
+        Ok(object)
+    }
+
     /// Changes the length. New bytes are zero, also where there were others before. `Ok(false)`, and nothing changes,
     /// for an object that was not made to change, one that is detached, and a length above the maximum. May collect.
     pub fn set_bytes_length(&self, object: Local, length: u64) -> Result<bool, OutOfMemory> {
@@ -387,7 +520,11 @@ impl<W: Word> Scope<'_, W> {
                 let from = heap.span(value, 0, was).expect("the bytes up to the length");
                 // SAFETY: `was` initialised bytes of the object, into a block with room for more than that.
                 unsafe {
-                    std::ptr::copy_nonoverlapping(std::ptr::with_exposed_provenance(from), block.bytes, was as usize)
+                    std::ptr::copy_nonoverlapping(
+                        std::ptr::with_exposed_provenance(from),
+                        block.as_mut_ptr(),
+                        was as usize,
+                    )
                 };
             }
             heap.give_block(addr, block);

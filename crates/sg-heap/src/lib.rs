@@ -11,6 +11,7 @@
 
 mod bytes;
 mod handles;
+mod host;
 mod old;
 mod raw;
 mod space;
@@ -67,6 +68,8 @@ pub struct Config {
     /// The most that the maximums of all bytes objects may come to, those of dead ones included until they are swept. A
     /// maximum takes no memory. At most 2^62.
     pub max_all_maximums: u64,
+    /// The most bytes held in external buffer blocks at once (counted apart from the JS heap's own objects).
+    pub max_external_bytes: usize,
     /// The old space is first collected when it holds this much. After that, at twice what the last collection
     /// kept, and never below this.
     pub first_old_collection_bytes: usize,
@@ -80,6 +83,7 @@ impl Default for Config {
             nursery_bytes: 1 << 20,
             max_old_bytes: 4 << 30,
             max_all_maximums: 1 << 40,
+            max_external_bytes: 1 << 30,
             first_old_collection_bytes: 16 << 20,
             stress: 0,
         }
@@ -123,6 +127,7 @@ const REMEMBERED: u64 = 1 << 2;
 const MARKED: u64 = 1 << 3;
 const DATA: u64 = 1 << 5;
 const BYTES: u64 = 1 << 6;
+const HOST: u64 = 1 << 7;
 
 const fn header(kind: u16, slots: u32) -> u64 {
     (slots as u64) << 32 | (kind as u64) << 16
@@ -227,7 +232,7 @@ impl<W: Word> Heap<W> {
         unsafe {
             space::write(addr, header(kind, slots) | sort);
             space::write(addr + 8, 0);
-            let empty = if sort == 0 { W::EMPTY.bits() } else { 0 };
+            let empty = if sort & (DATA | BYTES) == 0 { W::EMPTY.bits() } else { 0 };
             for i in HEADER_WORDS..words {
                 space::write(addr + i as u64 * 8, empty);
             }
