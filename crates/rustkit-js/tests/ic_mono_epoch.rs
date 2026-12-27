@@ -8,6 +8,7 @@
 //! weak checks and break the `<= 3` bounds (Prometheus, #1559 nit 3). Runs in rustkit-js's
 //! integration tests.
 
+#![cfg(feature = "boa")]
 use rustkit_js::{JsRuntime, JsValue};
 
 #[test]

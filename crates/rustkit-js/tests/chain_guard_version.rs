@@ -5,6 +5,7 @@
 //! reads the value from the slot every time), and a shared shape has none (its address names its
 //! layout). Runs in `cargo test -p rustkit-js` (CI and the batch).
 
+#![cfg(feature = "boa")]
 use boa_engine::{Context, JsValue, Source};
 
 fn eval(context: &mut Context, src: &str) -> JsValue {

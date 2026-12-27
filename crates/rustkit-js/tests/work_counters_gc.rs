@@ -8,6 +8,7 @@
 //!
 //! Runs in: `cargo test -p rustkit-js --test work_counters_gc` (the rustkit-js suite, gate stage 1).
 
+#![cfg(feature = "boa")]
 use rustkit_js::{gc_final_live_bytes, gc_work, vm_stats_report, GcWork, JsRuntime};
 
 fn work_for(rt: &mut JsRuntime, n: u32) -> GcWork {

@@ -9,6 +9,8 @@
 //!   the search value's `toString` sets the interrupt word just before the loop starts, and the rest of
 //!   the loop calls nothing.
 
+#![cfg(feature = "boa")]
+#![cfg(feature = "boa")]
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};

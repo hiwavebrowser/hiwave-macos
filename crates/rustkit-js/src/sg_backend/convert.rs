@@ -1,7 +1,6 @@
 //! Value conversions, error formatting, host clock, and pure-Rust byte/blob storage for the Striped Gorilla backend.
 
-use crate::error_names::standard_name;
-use crate::types::{ErrorReport, JsValue};
+use crate::types::JsValue;
 use sg_store::HeapStore;
 use sg_vm::{Class, Halt, Local, Scope, Side, TagForm, Vm, Zone};
 use std::cell::{Cell, RefCell};
@@ -186,108 +185,6 @@ impl sg_vm::Host for SystemClock {
     fn locale(&self) -> Option<&str> {
         Some(&self.locale)
     }
-}
-
-/// Formats a thrown value as text (never invoking page getters) and builds an [`ErrorReport`].
-pub(crate) fn describe_sg_value(cx: &Scope<'_, HeapStore>, value: Local, keep_text: bool) -> (String, ErrorReport) {
-    let ty = cx.type_of(value);
-    if !cx.is_object(value) {
-        let text = match ty {
-            "undefined" => "undefined".to_owned(),
-            "boolean" => if cx.to_boolean(value) { "true" } else { "false" }.to_owned(),
-            "number" => cx.to_units(value).map(|u| String::from_utf16_lossy(&u)).unwrap_or_else(|_| "NaN".into()),
-            "string" => String::from_utf16_lossy(&cx.units(value)),
-            "object" => "null".to_owned(),
-            _ => ty.to_owned(),
-        };
-        let (value_kind, message, message_len) = if ty == "string" {
-            let len = text.chars().count();
-            ("string", keep_text.then(|| text.clone()), Some(len))
-        } else if ty == "object" {
-            ("null", None, None)
-        } else {
-            (ty, None, None)
-        };
-        return (
-            text,
-            ErrorReport {
-                value: value_kind,
-                name: None,
-                message,
-                message_len,
-                frames: Vec::new(),
-                functions: Vec::new(),
-                located: false,
-                rejection: false,
-                module: None,
-                canceled: false,
-            },
-        );
-    }
-    let is_error = cx.class(value) == Class::Error;
-    let is_array = cx.class(value) == Class::Array;
-    if is_error {
-        let raw_name = cx
-            .key("name")
-            .ok()
-            .and_then(|k| cx.own(value, k).ok().flatten())
-            .filter(|(a, _, _)| !a.accessor())
-            .and_then(|(_, v, _)| cx.is_string(v).then(|| String::from_utf16_lossy(&cx.units(v))))
-            .or_else(|| {
-                cx.proto(value).ok().and_then(|p| {
-                    cx.is_object(p)
-                        .then(|| cx.key("name").ok().and_then(|k| cx.own(p, k).ok().flatten()))
-                        .flatten()
-                        .filter(|(a, _, _)| !a.accessor())
-                        .and_then(|(_, v, _)| cx.is_string(v).then(|| String::from_utf16_lossy(&cx.units(v))))
-                })
-            })
-            .unwrap_or_else(|| "Error".to_owned());
-        let raw_msg = cx
-            .key("message")
-            .ok()
-            .and_then(|k| cx.own(value, k).ok().flatten())
-            .filter(|(a, _, _)| !a.accessor())
-            .and_then(|(_, v, _)| cx.is_string(v).then(|| String::from_utf16_lossy(&cx.units(v))))
-            .unwrap_or_default();
-        let text = if raw_msg.is_empty() { raw_name.clone() } else { format!("{raw_name}: {raw_msg}") };
-        let std_name = standard_name(Some(&raw_name));
-        let report = ErrorReport {
-            value: "error",
-            name: Some(std_name),
-            message: keep_text.then(|| raw_msg.clone()),
-            message_len: Some(raw_msg.chars().count()),
-            frames: Vec::new(),
-            functions: Vec::new(),
-            located: false,
-            rejection: false,
-            module: None,
-            canceled: false,
-        };
-        return (text, report);
-    }
-    let (value_kind, text) = if ty == "function" {
-        ("function", "[object Function]".to_owned())
-    } else if is_array {
-        ("array", "[object Array]".to_owned())
-    } else {
-        ("object", "[object Object]".to_owned())
-    };
-    (
-        text,
-        ErrorReport {
-            value: value_kind,
-            name: None,
-            message: None,
-            message_len: None,
-            frames: Vec::new(),
-            functions: Vec::new(),
-            located: false,
-            rejection: false,
-            module: None,
-            canceled: false,
-        },
-    )
 }
 
 pub(crate) fn from_sg_value(cx: &Scope<'_, HeapStore>, value: Local) -> JsValue {

@@ -6,7 +6,7 @@ use super::events::{dynamic_eval_origin, SgDiag};
 use super::module::SgModuleHost;
 use crate::limits::ExecutionDeadline;
 use crate::types::{
-    ConsoleHandler, ConsoleStacks, ErrorReport, GroupFunction, HandleFunction, HostFunctionWithCaller,
+    ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller,
     HostFunctionWithStack, JsValue, LogLevel, ScriptPosition,
 };
 use crate::{filtered, outside_script, Modal, ScriptFilter, SyncNet};
@@ -40,11 +40,6 @@ pub(crate) struct SgHostState {
     pub(crate) console_buffer: RefCell<Vec<(LogLevel, String)>>,
     pub(crate) console_state: super::console::SgConsoleState,
     pub(crate) total_parses: Rc<Cell<u64>>,
-    pub(crate) reported_errors: RefCell<Vec<String>>,
-    pub(crate) error_reports: RefCell<Vec<ErrorReport>>,
-    pub(crate) error_reports_on: Cell<bool>,
-    pub(crate) error_keep_text: Cell<bool>,
-    pub(crate) unsupported: RefCell<Vec<(String, String, u64, Option<ScriptPosition>)>>,
     pub(crate) byte_stash: Stash,
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
@@ -58,8 +53,13 @@ pub(crate) struct SgHostState {
 
 fn check_deadline(state: &SgHostState) -> Result<(), Halt> {
     if let Some(at) = state.deadline.at.get() {
-        if std::time::Instant::now() >= at {
+        let now = std::time::Instant::now();
+        if now >= at {
             state.deadline.hit.set(true);
+            if state.deadline.late.get().is_none() {
+                state.deadline.late.set(Some(now.saturating_duration_since(at)));
+            }
+            crate::limits::note_deadline_trip();
             return Err(Halt::Interrupted);
         }
     }
@@ -713,10 +713,6 @@ fn rk_unsupported<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Lo
         });
         state.diag.record_unsupported(&iface, &member, pos);
     }
-    Ok(cx.undefined())
-}
-
-fn rk_noop<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
     Ok(cx.undefined())
 }
 

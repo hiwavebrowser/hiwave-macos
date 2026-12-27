@@ -7,6 +7,7 @@
 //! `tools/parity_oracle/js_cases_log.mjs --write`. The cases use null and undefined
 //! resources, which need no `Symbol.dispose`.
 
+#![cfg(feature = "boa")]
 use boa_engine::{Context, Module, Source, js_string};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

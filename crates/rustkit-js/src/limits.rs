@@ -159,6 +159,7 @@ pub fn set_thread_native_stack_budget(bytes: Option<usize>) {
     NATIVE_STACK_BUDGET.with(|budget| budget.set(bytes));
 }
 
+#[cfg(feature = "boa")]
 fn stack_addr() -> usize {
     let slot = 0u8;
     &slot as *const u8 as usize

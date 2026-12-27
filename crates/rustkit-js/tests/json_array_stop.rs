@@ -5,6 +5,7 @@
 //! elements are plain numbers, so nothing after the getter calls into script (where the existing checks
 //! run): only a check in the loop itself can stop the serialization.
 
+#![cfg(feature = "boa")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 

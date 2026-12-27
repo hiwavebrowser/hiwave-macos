@@ -91,6 +91,7 @@ impl JobBudget {
                     return Err(reason.into());
                 }
                 deadline.hit.set(true);
+                crate::limits::note_deadline_trip();
                 Err("Script execution interrupted".into())
             }
             // Only explicit drains report an ordinary job exception to their caller.
@@ -126,6 +127,7 @@ pub(crate) struct SgRuntime {
     pub(crate) diag: Rc<SgDiag>,
     deadline: Rc<ExecutionDeadline>,
     locale_gen: u64,
+    strict_mode: bool,
 }
 
 impl Drop for SgRuntime {
@@ -198,11 +200,6 @@ impl SgRuntime {
             console_buffer: RefCell::new(Vec::new()),
             console_state: console::SgConsoleState::default(),
             total_parses: total_parses.clone(),
-            reported_errors: RefCell::new(Vec::new()),
-            error_reports: RefCell::new(Vec::new()),
-            error_reports_on: Cell::new(false),
-            error_keep_text: Cell::new(false),
-            unsupported: RefCell::new(Vec::new()),
             byte_stash: byte_stash.clone(),
             pixel_slot: pixel_slot.clone(),
             blobs: blobs.clone(),
@@ -258,6 +255,7 @@ impl SgRuntime {
             diag,
             deadline,
             locale_gen,
+            strict_mode: config.strict_mode,
         })
     }
 
@@ -590,7 +588,14 @@ impl SgRuntime {
             None if documents => ScriptOrigin { name: Rc::from(""), withheld: Some(false) },
             None => ScriptOrigin::default(),
         };
-        let main = match self.compile_cached(source, install) {
+        let strict_src;
+        let compile_src = if self.strict_mode && !install {
+            strict_src = format!("\"use strict\";\n{source}");
+            strict_src.as_str()
+        } else {
+            source
+        };
+        let main = match self.compile_cached(compile_src, install) {
             Ok(f) => f,
             Err(CompileError::Syntax(msg)) => {
                 if (announce || self.diag.error_reports_on.get()) && !self.deadline.hit.get() {

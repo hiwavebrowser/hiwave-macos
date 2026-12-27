@@ -10,6 +10,7 @@
 //! and the gate use), so a `--release` example such as jsbench pays nothing for it.
 //! Compiled only with debug assertions, where the counter exists: `cargo test --release` or
 //! `--profile parity` skips this file instead of failing to build it.
+#![cfg(feature = "boa")]
 #![cfg(debug_assertions)]
 
 use boa_gc::Gc;
