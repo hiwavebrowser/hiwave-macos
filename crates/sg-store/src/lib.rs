@@ -75,6 +75,8 @@ struct Roots {
     /// Every symbol ever made, by its number. A key may be held where no store sees it, so none is let go.
     symbols: RefCell<Vec<Value>>,
     globals: RefCell<Vec<Global>>,
+    pins: RefCell<Vec<Option<Value>>>,
+    free_pins: RefCell<Vec<u32>>,
 }
 
 impl RootSource<Value> for Roots {
@@ -88,6 +90,11 @@ impl RootSource<Value> for Roots {
         for global in self.globals.borrow_mut().iter_mut() {
             global.value = visit(global.value);
             global.setter = visit(global.setter);
+        }
+        for pin in self.pins.borrow_mut().iter_mut() {
+            if let Some(value) = pin {
+                *value = visit(*value);
+            }
         }
     }
 }
@@ -166,6 +173,8 @@ impl HeapStore {
             atoms: RefCell::default(),
             symbols: RefCell::default(),
             globals: RefCell::default(),
+            pins: RefCell::default(),
+            free_pins: RefCell::default(),
         });
         let heap = Heap::new(Config { stress, max_old_bytes: 1 << 30, ..Config::default() });
         heap.set_root_source(roots.clone());
@@ -927,5 +936,42 @@ impl Store for HeapStore {
 
     fn take_pending(&self) -> Value {
         self.roots.pending.replace(Value::undefined())
+    }
+
+    fn pin(&self, value: Value) -> u32 {
+        let mut pins = self.roots.pins.borrow_mut();
+        if let Some(slot) = self.roots.free_pins.borrow_mut().pop() {
+            let entry = &mut pins[slot as usize];
+            debug_assert!(entry.is_none());
+            *entry = Some(value);
+            return slot;
+        }
+        let slot = u32::try_from(pins.len()).expect("fewer than 2^32 pinned handles");
+        pins.push(Some(value));
+        slot
+    }
+
+    fn pinned(&self, handle: u32) -> Value {
+        self.roots
+            .pins
+            .borrow()
+            .get(handle as usize)
+            .copied()
+            .flatten()
+            .expect("a live pinned handle")
+    }
+
+    fn set_pinned(&self, handle: u32, value: Value) {
+        let mut pins = self.roots.pins.borrow_mut();
+        let entry = pins.get_mut(handle as usize).expect("a live pinned handle");
+        assert!(entry.is_some(), "a live pinned handle");
+        *entry = Some(value);
+    }
+
+    fn unpin(&self, handle: u32) {
+        let mut pins = self.roots.pins.borrow_mut();
+        let entry = pins.get_mut(handle as usize).expect("a live pinned handle");
+        assert!(entry.take().is_some(), "a live pinned handle");
+        self.roots.free_pins.borrow_mut().push(handle);
     }
 }

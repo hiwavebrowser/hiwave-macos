@@ -1,6 +1,7 @@
 //! What the engine asks of the program around it: the clock, the local time zone and the locale. The engine has no tables of time
 //! zones; the host answers from its system's.
 use crate::interp::Halt;
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -76,6 +77,7 @@ pub type Retag = fn(form: TagForm, tag: &str) -> Option<String>;
 #[derive(Default)]
 pub(crate) struct Around {
     pub(crate) host: Option<Box<dyn Host>>,
+    pub(crate) state: Option<Box<dyn Any>>,
     pub(crate) collate: Cell<Option<Collate>>,
     pub(crate) sort_compare: Cell<Option<SortCompare>>,
     pub(crate) retag: Cell<Option<Retag>>,

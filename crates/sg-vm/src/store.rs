@@ -686,4 +686,13 @@ pub trait Store {
     /// The exception on its way to a handler.
     fn set_pending(&self, value: Self::V);
     fn take_pending(&self) -> Self::V;
+
+    /// Keeps `value` rooted until [`Store::unpin`], returning its handle number.
+    fn pin(&self, value: Self::V) -> u32;
+    /// The value kept under `handle`, updated across collections.
+    fn pinned(&self, handle: u32) -> Self::V;
+    /// Replaces the value kept under `handle`.
+    fn set_pinned(&self, handle: u32, value: Self::V);
+    /// Releases `handle` so the collector no longer roots its value.
+    fn unpin(&self, handle: u32);
 }

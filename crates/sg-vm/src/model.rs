@@ -210,6 +210,9 @@ struct Heap {
     bytes_limit: u64,
     /// The maximums of all [`Bytes`], counted in the same way.
     maximums: u64,
+    /// Persistent host handles kept rooted across collections until unpinned.
+    pins: Vec<Option<Value>>,
+    free_pins: Vec<u32>,
 }
 
 pub struct Model {
@@ -315,6 +318,11 @@ impl Model {
         for g in &mut heap.globals {
             g.value = forward(g.value, &mut new);
             g.setter = forward(g.setter, &mut new);
+        }
+        for pin in &mut heap.pins {
+            if let Some(v) = pin {
+                *v = forward(*v, &mut new);
+            }
         }
         let mut scanned = 0;
         while scanned < new.len() {
@@ -1109,6 +1117,43 @@ impl Store for Model {
 
     fn take_pending(&self) -> Value {
         self.pending.replace(Value::undefined())
+    }
+
+    fn pin(&self, value: Value) -> u32 {
+        let mut heap = self.heap.borrow_mut();
+        if let Some(slot) = heap.free_pins.pop() {
+            let entry = &mut heap.pins[slot as usize];
+            debug_assert!(entry.is_none());
+            *entry = Some(value);
+            return slot;
+        }
+        let slot = u32::try_from(heap.pins.len()).expect("fewer than 2^32 pinned handles");
+        heap.pins.push(Some(value));
+        slot
+    }
+
+    fn pinned(&self, handle: u32) -> Value {
+        self.heap
+            .borrow()
+            .pins
+            .get(handle as usize)
+            .copied()
+            .flatten()
+            .expect("a live pinned handle")
+    }
+
+    fn set_pinned(&self, handle: u32, value: Value) {
+        let mut heap = self.heap.borrow_mut();
+        let entry = heap.pins.get_mut(handle as usize).expect("a live pinned handle");
+        assert!(entry.is_some(), "a live pinned handle");
+        *entry = Some(value);
+    }
+
+    fn unpin(&self, handle: u32) {
+        let mut heap = self.heap.borrow_mut();
+        let entry = heap.pins.get_mut(handle as usize).expect("a live pinned handle");
+        assert!(entry.take().is_some(), "a live pinned handle");
+        heap.free_pins.push(handle);
     }
 }
 
