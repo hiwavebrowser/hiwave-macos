@@ -46,6 +46,7 @@ mod with;
 use source::SourceMap;
 use boa_ast::LinearSpan;
 mod tagged;
+mod using;
 use generator::Hoisted;
 use iteration::Bind;
 pub use eval::compile_direct_eval;
@@ -368,6 +369,8 @@ struct Body<'a, 'b> {
     generator: Option<u8>,
     /// The register an async function keeps its promise and suspended state in.
     async_ctx: Option<u8>,
+    /// Active disposal stack registers for `using` / `await using` scopes, innermost last.
+    using_stacks: Vec<u8>,
     ctx: Context,
     /// The constructor of a class that extends, itself: what it returns is checked.
     derived: bool,
@@ -423,6 +426,7 @@ impl<'a> Unit<'a> {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
                 jumped_over: false, uses_this: false, fields_first: false, generator: None, async_ctx: None,
+                using_stacks: Vec::new(),
                 ctx: Context::default(), derived: false, number_key: false, module: false, completion: None, has_direct_eval: false,
             };
             let done = body(&mut f);
@@ -484,6 +488,7 @@ fn may_assign(e: &Expression) -> bool {
         Expression::Unary(u) => may_assign(u.target()),
         Expression::Binary(b) => may_assign(b.lhs()) || may_assign(b.rhs()),
         Expression::Call(c) => may_assign(c.function()) || c.args().iter().any(may_assign),
+        Expression::ImportCall(i) => may_assign(i.specifier()) || i.options().is_some_and(may_assign),
         Expression::New(n) => may_assign(n.constructor()) || n.arguments().iter().any(may_assign),
         Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
             may_assign(p.target()) || matches!(p.field(), PropertyAccessField::Expr(e) if may_assign(e))
@@ -495,7 +500,7 @@ fn may_assign(e: &Expression) -> bool {
 /// Whether [`Body::expr_to`] writes the destination only once, last: then it may be a variable the expression reads.
 fn writes_last(e: &Expression) -> bool {
     match e {
-        Expression::Literal(_) | Expression::Identifier(_) | Expression::Call(_) | Expression::Unary(_) => true,
+        Expression::Literal(_) | Expression::Identifier(_) | Expression::Call(_) | Expression::ImportCall(_) | Expression::Unary(_) => true,
         Expression::FunctionExpression(_)
         | Expression::ArrowFunction(_)
         | Expression::AsyncFunctionExpression(_)
@@ -547,6 +552,7 @@ fn same_when_strict(e: &Expression) -> bool {
         Expression::Unary(u) => u.op() != UnaryOp::Delete && same_when_strict(u.target()),
         Expression::Binary(b) => same_when_strict(b.lhs()) && same_when_strict(b.rhs()),
         Expression::Call(c) => same_when_strict(c.function()) && c.args().iter().all(same_when_strict),
+        Expression::ImportCall(i) => same_when_strict(i.specifier()) && i.options().is_none_or(same_when_strict),
         Expression::TaggedTemplate(t) => same_when_strict(t.tag()) && t.exprs().iter().all(same_when_strict),
         Expression::New(n) => same_when_strict(n.constructor()) && n.arguments().iter().all(same_when_strict),
         Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
@@ -879,7 +885,11 @@ impl<'a> Body<'a, '_> {
             let StatementListItem::Declaration(d) = item else { continue };
             match &**d {
                 Declaration::Lexical(d) => {
-                    let kind = if d.is_const() { Kind::Const } else { Kind::Let };
+                    let kind = if matches!(d, LexicalDeclaration::Const(_) | LexicalDeclaration::Using(_) | LexicalDeclaration::AwaitUsing(_)) {
+                        Kind::Const
+                    } else {
+                        Kind::Let
+                    };
                     out.extend(bound_names(d).into_iter().map(|name| Decl { name, kind, value: None }));
                 }
                 Declaration::ClassDeclaration(c) => out.push(Decl { name: c.name().sym(), kind: Kind::Let, value: None }),
@@ -1713,7 +1723,11 @@ impl<'a> Body<'a, '_> {
                 self.async_ctx = self.generator;
             }
         }
-        self.statements(body.statement_list())?;
+        if let Some(has_await) = using::using_mode(body.statement_list()) {
+            self.with_using_scope(has_await, |f| f.statements(body.statement_list()))?;
+        } else {
+            self.statements(body.statement_list())?;
+        }
         if let Some(start) = async_start {
             self.async_finish(start)?;
         }
@@ -1755,10 +1769,11 @@ impl<'a> Body<'a, '_> {
     }
 
     fn lexical(&mut self, d: &LexicalDeclaration) -> R {
-        if matches!(d, LexicalDeclaration::Using(_) | LexicalDeclaration::AwaitUsing(_)) {
-            return unsupported("using");
+        match d {
+            LexicalDeclaration::Using(v) => self.using_lexical(v.as_ref(), false),
+            LexicalDeclaration::AwaitUsing(v) => self.using_lexical(v.as_ref(), true),
+            _ => self.variables(d.variable_list().as_ref(), true),
         }
-        self.variables(d.variable_list().as_ref(), true)
     }
 
     fn variables(&mut self, list: &[Variable], lexical: bool) -> R {
@@ -2206,6 +2221,7 @@ impl<'a> Body<'a, '_> {
                 self.get(i, b.place, d)?;
             }
             Expression::ImportMeta(_) => self.import_meta(d)?,
+            Expression::ImportCall(i) => self.import_call(i, d)?,
             Expression::GeneratorExpression(g) => return self.generator_expression(g, g.name().map(Identifier::sym), d),
             Expression::Yield(y) => return self.yield_(y, d),
             Expression::AsyncFunctionExpression(f) => self.async_expression(f, f.name().map(Identifier::sym), d)?,

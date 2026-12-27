@@ -5,35 +5,49 @@ impl<'a> Body<'a, '_> {
     pub(super) fn for_loop(&mut self, labels: Vec<Sym>, s: &ForLoop) -> R {
         let mut fresh = None;
         let mut scoped = false;
+        let mut init_using = None;
         match s.init() {
             None => {}
             Some(ForLoopInitializer::Expression(e)) => self.effect(e)?,
             Some(ForLoopInitializer::Var(v)) => self.variables(v.0.as_ref(), false)?,
             Some(ForLoopInitializer::Lexical(l)) => {
                 let d = l.declaration();
-                let kind = if d.is_const() { Kind::Const } else { Kind::Let };
+                init_using = using::decl_using_mode(d);
+                let kind = if d.is_const() || init_using.is_some() { Kind::Const } else { Kind::Let };
                 self.enter(&[l.scope()], |_, s| s.extend(bound_names(d).into_iter().map(|name| Decl { name, kind, value: None })))?;
                 scoped = true;
-                self.lexical(d)?;
+                if init_using.is_none() {
+                    self.lexical(d)?;
+                }
                 // Each turn has its own bindings, which matters only when something captured them.
                 fresh = self.chain.last().and_then(|s| s.env).filter(|_| kind == Kind::Let);
             }
         }
-        if let Some(env) = fresh {
-            self.asm.emit(Op::CopyEnv { d: env, a: env });
-        }
-        self.looped(labels, |f, top, end, next| {
-            f.asm.bind(top);
-            if let Some(e) = s.condition() {
-                f.branch(e, end, false)?;
+        let run_loop = |f: &mut Self| -> R {
+            if let Some(ForLoopInitializer::Lexical(l)) = s.init().filter(|_| init_using.is_some()) {
+                f.lexical(l.declaration())?;
             }
-            f.statement(s.body())?;
-            f.asm.bind(next);
             if let Some(env) = fresh {
                 f.asm.emit(Op::CopyEnv { d: env, a: env });
             }
-            s.final_expr().map_or(Ok(()), |e| f.effect(e))
-        })?;
+            f.looped(labels, |f, top, end, next| {
+                f.asm.bind(top);
+                if let Some(e) = s.condition() {
+                    f.branch(e, end, false)?;
+                }
+                f.statement(s.body())?;
+                f.asm.bind(next);
+                if let Some(env) = fresh {
+                    f.asm.emit(Op::CopyEnv { d: env, a: env });
+                }
+                s.final_expr().map_or(Ok(()), |e| f.effect(e))
+            })
+        };
+        if let Some(has_await) = init_using {
+            self.with_using_scope(has_await, run_loop)?;
+        } else {
+            run_loop(self)?;
+        }
         if scoped {
             self.leave();
         }
@@ -107,12 +121,13 @@ impl<'a> Body<'a, '_> {
         if s.r#await() {
             return self.for_await_of(labels, s);
         }
-        let lexical = match s.initializer() {
-            Head::Let(b) => Some((bound_names(b), Kind::Let)),
-            Head::Const(b) => Some((bound_names(b), Kind::Const)),
-            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_) | PropertyAccess::Private(_)) | Head::Var(_) | Head::Pattern(_) => None,
+        let (lexical, using_kind) = match s.initializer() {
+            Head::Let(b) => (Some((bound_names(b), Kind::Let)), None),
+            Head::Const(b) => (Some((bound_names(b), Kind::Const)), None),
+            Head::Using(b) => (Some((bound_names(b), Kind::Const)), Some(false)),
+            Head::AwaitUsing(b) => (Some((bound_names(b), Kind::Const)), Some(true)),
+            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_) | PropertyAccess::Private(_)) | Head::Var(_) | Head::Pattern(_) => (None, None),
             Head::Access(PropertyAccess::Super(_)) => return unsupported("super"),
-            Head::Using(_) | Head::AwaitUsing(_) => return unsupported("using"),
         };
         let (iterator, method, why, value) = (self.temp()?, self.temp()?, self.temp()?, self.temp()?);
         // The iterable is read where the head's name exists and holds nothing yet.
@@ -151,11 +166,20 @@ impl<'a> Body<'a, '_> {
         }
         if let Some((names, kind)) = &lexical {
             self.enter(&turn, |_, d| d.extend(names.iter().map(|&name| Decl { name, kind: *kind, value: None })))?;
-            self.head(s.initializer(), item, true)?;
-        }
-        self.statement(s.body())?;
-        if lexical.is_some() {
+            if let Some(is_await) = using_kind {
+                self.with_using_scope(is_await, |f| {
+                    let Some(&stack) = f.using_stacks.last() else { return unsupported("using") };
+                    f.asm.emit(Op::AddDisposable { stack, a: item, async_mode: i8::from(is_await) });
+                    f.head(s.initializer(), item, true)?;
+                    f.statement(s.body())
+                })?;
+            } else {
+                self.head(s.initializer(), item, true)?;
+                self.statement(s.body())?;
+            }
             self.leave();
+        } else {
+            self.statement(s.body())?;
         }
         self.top = top_of_temps;
         self.asm.bind(stop);
@@ -405,7 +429,7 @@ impl<'a> Body<'a, '_> {
                 Binding::Pattern(p) => self.pattern(p, item, Bind::Assign),
             },
             (Head::Pattern(p), false) => self.pattern(p, item, Bind::Assign),
-            (Head::Let(b) | Head::Const(b), true) => match b {
+            (Head::Let(b) | Head::Const(b) | Head::Using(b) | Head::AwaitUsing(b), true) => match b {
                 Binding::Identifier(id) => self.initialise(id.sym(), item),
                 Binding::Pattern(p) => self.pattern(p, item, Bind::Init),
             },

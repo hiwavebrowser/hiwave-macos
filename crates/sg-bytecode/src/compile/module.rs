@@ -325,6 +325,18 @@ impl Body<'_, '_> {
         self.asm.emit(Op::ImportMeta { d, env, depth, slot });
         Ok(())
     }
+
+    pub(super) fn import_call(&mut self, call: &boa_ast::expression::ImportCall, d: u8) -> R {
+        if call.phase() != boa_ast::expression::ImportPhase::Evaluation {
+            return unsupported("import phase");
+        }
+        if call.options().is_some() {
+            return unsupported("import attributes");
+        }
+        let a = self.expr(call.specifier())?;
+        self.asm.emit(Op::ImportCall { d, a });
+        Ok(())
+    }
 }
 
 /// Collects every `ns.name` where `ns` is one of these names.
