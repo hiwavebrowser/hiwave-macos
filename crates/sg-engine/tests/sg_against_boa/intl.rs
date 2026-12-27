@@ -235,3 +235,8 @@ fn number_ranges_match_chrome() {
 fn collator_matches_chrome() {
     as_chrome("COLLATOR", vec![include_str!("../chrome148/COLLATOR.js").to_owned()]);
 }
+
+#[test]
+fn relative_time_matches_chrome() {
+    as_chrome("RELATIVE_TIME", vec![include_str!("../chrome148/RELATIVE_TIME.js").to_owned()]);
+}
