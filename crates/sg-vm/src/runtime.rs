@@ -232,7 +232,7 @@ impl<S: Store> Vm<S> {
             }
             if let Key::Index(i) = key {
                 if let Some(unit) = self.store.with_string(v, |s| s.get(i as usize).copied()) {
-                    return self.store.new_string(&[unit]).map_err(OutOfMemory::halt);
+                    return self.single_unit_string(unit);
                 }
             }
         }
