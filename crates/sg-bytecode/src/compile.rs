@@ -597,11 +597,11 @@ impl<'a> Body<'a, '_> {
 
     /// Opens a scope. `analysed` are the parser's scopes for it: a name is captured if the first that has it says so.
     fn enter(&mut self, analysed: &[&Scope], declare: impl FnOnce(&mut Self, &mut Vec<Decl>)) -> R {
-        let (interner, own) = (self.unit.interner, self.unit.own);
+        let (interner, own, has_eval) = (self.unit.interner, self.unit.own, self.has_direct_eval);
         // The parser's scopes say which names a function inside uses. They know nothing of the compiler's own
         // bindings, which are kept in the environment in case a function inside reads them.
         let captured = |name: Sym| {
-            self.has_direct_eval || own.has(name) || {
+            has_eval || own.has(name) || {
                 let name = interner.resolve_expect(name).utf16().into();
                 analysed.iter().find_map(|s| s.get_binding_reference(&name)).is_some_and(|b| !b.local())
             }
@@ -2499,8 +2499,7 @@ impl<'a> Body<'a, '_> {
                 let t = self.or_temp(d)?;
                 let end = self.asm.label();
                 self.read(name, Some(t))?;
-                if self.try_eval_assign(name, a, d)? { return Ok(()); }
-        let op = match a.op() {
+                let op = match a.op() {
                     AssignOp::BoolAnd => LogicalOp::And,
                     AssignOp::BoolOr => LogicalOp::Or,
                     _ => LogicalOp::Coalesce,
@@ -2704,8 +2703,7 @@ impl<'a> Body<'a, '_> {
                 let t = self.or_temp(d)?;
                 let end = self.asm.label();
                 self.load(r, t)?;
-                if self.try_eval_assign(name, a, d)? { return Ok(()); }
-        let op = match a.op() {
+                let op = match a.op() {
                     AssignOp::BoolAnd => LogicalOp::And,
                     AssignOp::BoolOr => LogicalOp::Or,
                     _ => LogicalOp::Coalesce,
