@@ -237,6 +237,23 @@ fn delete_not_built(cx: &Scope<'_, HeapStore>, obj: Local, not_built: Local) -> 
     Ok(())
 }
 
+fn string_normalize<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let this = args.this();
+    if cx.is_nullish(this) {
+        return Err(cx.type_error("String.prototype.normalize called on null or undefined"));
+    }
+    let units = cx.to_units(this)?;
+    let form = if cx.is_undefined(args.get(0)) {
+        "NFC".to_owned()
+    } else {
+        String::from_utf16_lossy(&cx.to_units(args.get(0))?)
+    };
+    match sg_intl::normalize(&form, &units) {
+        Some(out) => cx.string_units(&out),
+        None => Err(cx.range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD.")),
+    }
+}
+
 /// Hooks `console` methods on the active realm and removes standalone `NOT_BUILT` sentinel accessors on `globalThis`
 /// and built-in objects/prototypes so browser scripts and pages can feature-detect optional/polyfilled APIs cleanly.
 pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
@@ -284,6 +301,14 @@ pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
         let e = cx.child();
         let f = e.function(name, 0, rk_noop)?;
         e.define(console, e.key(name)?, f, Attrs::HIDDEN)?;
+    }
+    let str_ctor = cx.get_named(global, "String")?;
+    if cx.is_object(str_ctor) {
+        let str_proto = cx.get_named(str_ctor, "prototype")?;
+        if cx.is_object(str_proto) {
+            let norm = cx.function("normalize", 0, string_normalize)?;
+            cx.define(str_proto, cx.key("normalize")?, norm, Attrs::HIDDEN)?;
+        }
     }
     Ok(())
 }
