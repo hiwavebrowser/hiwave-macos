@@ -108,7 +108,7 @@ const MUST_STOP: &[&str] = &[
     "print(new Intl.Locale('en-u-ca-buddhist').calendar);",
     "print(new Intl.Locale('en', {hourCycle: 'h12'}).hourCycle);",
     "new Intl.Locale('en-GB').getWeekInfo?.();",
-    "new Intl.PluralRules('de');",
+    "new Intl.PluralRules('ko');",
     "new Intl.PluralRules('en', {notation: 'scientific'});",
     "print(new Intl.NumberFormat().format(5));",
     "print(new Intl.NumberFormat('en').format('0e99999999999999999999'));",

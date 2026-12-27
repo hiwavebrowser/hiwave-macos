@@ -1,11 +1,12 @@
-//! English list patterns. Empty elements still determine punctuation, but have no element part.
-use super::{locale, supported_locales_of, Options, ENGLISH};
+//! Locale-specific list patterns. Empty elements still determine punctuation, but have no element part.
+use super::{service_locale, supported_for, Options};
 use crate::iterator::{wrong_receiver, Iteration};
 use crate::message::complain;
 use crate::string::text::{fill, lend, length};
 use crate::{built, create_from, kept::LIST_FORMAT_PROTO, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, Scope, Store};
 
+const LANGS: &[&str] = &["en", "en-US", "en-GB", "de", "de-DE", "ja", "ja-JP", "fr", "fr-FR"];
 const TYPES: [&str; 3] = ["conjunction", "disjunction", "unit"];
 const STYLES: [&str; 3] = ["long", "short", "narrow"];
 
@@ -27,7 +28,7 @@ pub(super) fn install<S: Store>(cx: &Scope<'_, S>, intl: Local) -> Result<(), Ha
 }
 
 fn supported<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    supported_locales_of(cx, &args, "Intl.ListFormat.supportedLocalesOf")
+    supported_for(cx, &args, "Intl.ListFormat.supportedLocalesOf", LANGS)
 }
 
 fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -35,7 +36,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         return Err(cx.type_error("Constructor Intl.ListFormat requires 'new'"));
     }
     let made = create_from(cx, &args, LIST_FORMAT_PROTO, Class::ListFormat, 1)?;
-    let lang = locale(cx, args.get(0))?;
+    let lang = service_locale(cx, args.get(0), LANGS)?;
     let given = args.get(1);
     if !cx.is_undefined(given) && !cx.is_object(given) {
         return Err(cx.type_error("invalid_argument"));
@@ -60,18 +61,44 @@ fn settings<S: Store>(cx: &Scope<'_, S>, this: Local, method: &str) -> Result<(u
 fn resolved<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let (lang, kind, style) = settings(cx, args.this(), "Intl.ListFormat.prototype.resolvedOptions")?;
     let result = cx.object()?;
-    for (key, value) in [("locale", ENGLISH[lang]), ("type", TYPES[kind]), ("style", STYLES[style])] {
+    for (key, value) in [("locale", LANGS[lang]), ("type", TYPES[kind]), ("style", STYLES[style])] {
         cx.create(result, cx.key(key)?, cx.string(value)?)?;
     }
     Ok(result)
 }
 
-/// All separators are ASCII, so their byte lengths are their UTF-16 lengths.
-fn separator(kind: usize, style: usize, i: u32, count: u32) -> &'static str {
+fn separator(lang: &str, kind: usize, style: usize, i: u32, count: u32) -> &'static str {
     if i == 0 {
         return "";
     }
-    if (kind, style) == (2, 2) {
+    let last = i + 1 == count;
+    match lang {
+        "ja" | "ja-JP" => return match (kind, style) {
+            (2, 2) => "",
+            (2, _) => " ",
+            (1, _) if last && count == 2 => "または",
+            (1, _) if last => "、または",
+            _ => "、",
+        },
+        "de" | "de-DE" if last => return match kind {
+            1 => " oder ",
+            2 if count == 2 => ", ",
+            _ => " und ",
+        },
+        "fr" | "fr-FR" if last => return match (kind, style) {
+            (1, _) => " ou ",
+            (0, 2) => ", ",
+            (2, 2) => " ",
+            _ => " et ",
+        },
+        "en-GB" if last && kind != 2 => return match (kind, style) {
+            (1, _) => " or ",
+            (0, 2) => ", ",
+            _ => " and ",
+        },
+        _ => {}
+    }
+    if (kind, style) == (2, 2) && !lang.starts_with("de") {
         return " ";
     }
     if i + 1 < count {
@@ -92,7 +119,7 @@ fn separator(kind: usize, style: usize, i: u32, count: u32) -> &'static str {
 /// No string contents need copying for element parts.
 fn format<'s, S: Store, const PARTS: bool>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let method = if PARTS { "Intl.ListFormat.prototype.formatToParts" } else { "Intl.ListFormat.prototype.format" };
-    let (_, kind, style) = settings(cx, args.this(), method)?;
+    let (lang, kind, style) = settings(cx, args.this(), method)?;
     let items = cx.array()?;
     let mut count = 0u32;
     let mut size = 0usize;
@@ -111,16 +138,16 @@ fn format<'s, S: Store, const PARTS: bool>(cx: &'s Scope<'_, S>, args: Args<'s>)
             each.create(items, Key::Index(index), value)?;
         }
     }
-    let join = |i| separator(kind, style, i, count);
+    let join = |i| separator(LANGS[lang], kind, style, i, count);
     if !PARTS {
         if count > 1 {
-            size = size.saturating_add((count - 2) as usize * join(1).len()).saturating_add(join(count - 1).len());
+            size = size.saturating_add((count - 2) as usize * join(1).encode_utf16().count()).saturating_add(join(count - 1).encode_utf16().count());
         }
         return fill(cx, size, true, |out| {
             for i in 0..count {
                 let each = cx.child();
-                for byte in join(i).bytes() {
-                    out.push(u16::from(byte));
+                for unit in join(i).encode_utf16() {
+                    out.push(unit);
                 }
                 lend(&each, each.get(items, Key::Index(i))?, |s| out.put(s));
             }
