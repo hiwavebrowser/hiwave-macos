@@ -240,3 +240,8 @@ fn collator_matches_chrome() {
 fn relative_time_matches_chrome() {
     as_chrome("RELATIVE_TIME", vec![include_str!("../chrome148/RELATIVE_TIME.js").to_owned()]);
 }
+
+#[test]
+fn locale_info_matches_chrome() {
+    as_chrome("LOCALE_INFO", vec![include_str!("../chrome148/LOCALE_INFO.js").to_owned()]);
+}
