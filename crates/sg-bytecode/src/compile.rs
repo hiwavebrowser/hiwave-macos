@@ -123,11 +123,13 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
                     }
                     VarScopedDeclaration::FunctionDeclaration(_)
                     | VarScopedDeclaration::GeneratorDeclaration(_)
-                    | VarScopedDeclaration::AsyncFunctionDeclaration(_) => {
+                    | VarScopedDeclaration::AsyncFunctionDeclaration(_)
+                    | VarScopedDeclaration::AsyncGeneratorDeclaration(_) => {
                         let d = match d {
                             VarScopedDeclaration::FunctionDeclaration(d) => Hoisted::Function(d),
                             VarScopedDeclaration::GeneratorDeclaration(d) => Hoisted::Generator(d),
                             VarScopedDeclaration::AsyncFunctionDeclaration(d) => Hoisted::Async(d),
+                            VarScopedDeclaration::AsyncGeneratorDeclaration(d) => Hoisted::AsyncGenerator(d),
                             _ => unreachable!("matched above"),
                         };
                         declared.insert(d.name());
@@ -137,7 +139,6 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
                         f.asm.emit(Op::DeclareFunction { name, a: r });
                         f.free(r);
                     }
-                    _ => return unsupported("async generator"),
                 }
             }
         }
@@ -155,7 +156,7 @@ fn last_functions(declarations: Vec<VarScopedDeclaration>) -> R<Vec<Hoisted>> {
             VarScopedDeclaration::FunctionDeclaration(f) => Hoisted::Function(f),
             VarScopedDeclaration::GeneratorDeclaration(g) => Hoisted::Generator(g),
             VarScopedDeclaration::AsyncFunctionDeclaration(a) => Hoisted::Async(a),
-            _ => return unsupported("async generator"),
+            VarScopedDeclaration::AsyncGeneratorDeclaration(g) => Hoisted::AsyncGenerator(g),
         };
         if seen.insert(f.name()) {
             out.push(f);
@@ -956,12 +957,8 @@ impl<'a> Body<'a, '_> {
                         private_methods |= !m.is_static();
                     }
                     match m.kind() {
-                        MethodDefinitionKind::Ordinary
-                        | MethodDefinitionKind::Get
-                        | MethodDefinitionKind::Set
-                        | MethodDefinitionKind::Async => {}
+                        MethodDefinitionKind::Ordinary | MethodDefinitionKind::Get | MethodDefinitionKind::Set | MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator => {}
                         MethodDefinitionKind::Generator => return unsupported("generator"),
-                        MethodDefinitionKind::AsyncGenerator => return unsupported("async generator"),
                     }
                 }
                 ClassElement::FieldDefinition(f) | ClassElement::StaticFieldDefinition(f) => {
@@ -1106,7 +1103,7 @@ impl<'a> Body<'a, '_> {
                     let ClassElementName::PrivateName(name) = m.name() else { continue };
                     let name = name.description();
                     let ctx = Context { home: if m.is_static() { Home::Class } else { Home::Prototype }, ..Context::default() };
-                    let method = Flags { strict: true, method: true, async_fn: matches!(m.kind(), MethodDefinitionKind::Async), ..Flags::default() };
+                    let method = Flags { strict: true, method: true, generator: matches!(m.kind(), MethodDefinitionKind::AsyncGenerator), async_fn: matches!(m.kind(), MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator), ..Flags::default() };
                     let hash = if self.unit.text(name).starts_with('#') { "" } else { "#" };
                     let (k, g, s) = (self.temp()?, self.temp()?, self.temp()?);
                     let accessor = matches!(m.kind(), MethodDefinitionKind::Get | MethodDefinitionKind::Set);
@@ -1170,7 +1167,7 @@ impl<'a> Body<'a, '_> {
                         _ => ("", 0),
                     };
                     let ctx = Context { home: if m.is_static() { Home::Class } else { Home::Prototype }, ..Context::default() };
-                    let method = Flags { strict: true, method: true, async_fn: matches!(m.kind(), MethodDefinitionKind::Async), ..Flags::default() };
+                    let method = Flags { strict: true, method: true, generator: matches!(m.kind(), MethodDefinitionKind::AsyncGenerator), async_fn: matches!(m.kind(), MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator), ..Flags::default() };
                     self.number_key = is_number(key);
                     self.function_in(ctx, literal, prefix, false, method, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), a)?;
                     if literal.is_none() {
@@ -1550,6 +1547,7 @@ impl<'a> Body<'a, '_> {
             Expression::ArrowFunction(f) => self.arrow_function(f, Some(name), d),
             Expression::GeneratorExpression(g) if !g.has_binding_identifier() => self.generator_expression(g, Some(name), d),
             Expression::AsyncFunctionExpression(f) if !f.has_binding_identifier() => self.async_expression(f, Some(name), d),
+            Expression::AsyncGeneratorExpression(g) if !g.has_binding_identifier() => self.async_generator_expression(g, Some(name), d),
             Expression::AsyncArrowFunction(f) => self.async_arrow(f, Some(name), d),
             _ => self.expr_to(e, d),
         }
@@ -1603,7 +1601,7 @@ impl<'a> Body<'a, '_> {
             None
         };
         let (new_target, this_name, bound_this) = (self.unit.own.new_target, self.unit.own.this, self.derived);
-        let async_start = if self.flags.async_fn { Some(self.async_start()?) } else { None };
+        let async_start = if self.flags.async_fn && !self.flags.generator { Some(self.async_start()?) } else { None };
         if self.fields_first {
             self.uses_this = true;
             self.run_fields(1)?;
@@ -1711,6 +1709,9 @@ impl<'a> Body<'a, '_> {
         }
         if self.flags.generator {
             self.generator_start()?;
+            if self.flags.async_fn {
+                self.async_ctx = self.generator;
+            }
         }
         self.statements(body.statement_list())?;
         if let Some(start) = async_start {
@@ -1739,8 +1740,9 @@ impl<'a> Body<'a, '_> {
             Declaration::Lexical(d) => self.lexical(d),
             Declaration::ClassDeclaration(c) => self.class_declaration(c),
             // Created on entry to the function or block.
-            Declaration::GeneratorDeclaration(_) | Declaration::AsyncFunctionDeclaration(_) => Ok(()),
-            _ => unsupported("async generator"),
+            Declaration::GeneratorDeclaration(_)
+            | Declaration::AsyncFunctionDeclaration(_)
+            | Declaration::AsyncGeneratorDeclaration(_) => Ok(()),
         }
     }
 
@@ -2207,6 +2209,7 @@ impl<'a> Body<'a, '_> {
             Expression::GeneratorExpression(g) => return self.generator_expression(g, g.name().map(Identifier::sym), d),
             Expression::Yield(y) => return self.yield_(y, d),
             Expression::AsyncFunctionExpression(f) => self.async_expression(f, f.name().map(Identifier::sym), d)?,
+            Expression::AsyncGeneratorExpression(g) => self.async_generator_expression(g, g.name().map(Identifier::sym), d)?,
             Expression::AsyncArrowFunction(f) => self.async_arrow(f, f.name().map(Identifier::sym), d)?,
             Expression::Await(a) => self.await_(a, d)?,
             _ => return unsupported("expression"),

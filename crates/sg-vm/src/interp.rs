@@ -1278,6 +1278,7 @@ impl<S: Store> Vm<S> {
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
+                    | Op::GetAsyncIterator { .. } | Op::CheckIterResult { .. }
                     | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::DirectEval { d, .. } | Op::DirectEvalList { d, .. } => {
                         charge!(); calls += 1;
@@ -1402,6 +1403,9 @@ impl<S: Store> Vm<S> {
         cx.define(f, names::LENGTH, cx.int(loaded.f.length.into()), Attrs::CONFIGURABLE)?;
         cx.define(f, names::NAME, cx.key_value(Key::Name(loaded.name))?, Attrs::CONFIGURABLE)?;
         if loaded.f.flags.generator {
+            if loaded.f.flags.async_fn {
+                return self.furnish_async_generator(&cx, f);
+            }
             return self.furnish_generator(&cx, f);
         }
         if loaded.f.flags.async_fn {
