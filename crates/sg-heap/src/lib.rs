@@ -10,6 +10,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod bytes;
+mod cards;
 mod handles;
 mod host;
 mod old;
@@ -134,6 +135,7 @@ const EPHEMERON: u64 = 1 << 9;
 const WEAK_YOUNG: u64 = 1 << 10;
 const WEAK_NOTIFY: u64 = 1 << 11;
 const WEAK_CLEARED: u64 = 1 << 12;
+const CARDS: u64 = 1 << 13;
 
 const fn header(kind: u16, slots: u32) -> u64 {
     (slots as u64) << 32 | (kind as u64) << 16
@@ -175,10 +177,14 @@ pub struct Heap<W: Word> {
     depth: Cell<usize>,
     /// Old objects that may point into the nursery, each once (its `REMEMBERED` bit is set).
     remembered: RefCell<Vec<u64>>,
+    /// Large old objects (`value_slots > CARD_SLOTS`) with dirty cards in `OldSpace::cards` (`CARDS` bit set).
+    remembered_cards: RefCell<Vec<u64>>,
     /// Old weak cells whose weak slot 0 may point into the nursery (`WEAK_YOUNG` bit set).
     weak_young: RefCell<Vec<u64>>,
     /// Old ephemerons with any slot that may point into the nursery (`WEAK_YOUNG` bit set).
     ephemeron_young: RefCell<Vec<u64>>,
+    /// Total old-space slots scanned via remembered objects and dirty cards across all scavenges.
+    remembered_slots_scanned: Cell<u64>,
     counters: Cell<Counters>,
     config: Config,
     until_stress: Cell<u32>,
@@ -202,8 +208,10 @@ impl<W: Word> Heap<W> {
             lent: Loans::default(),
             depth: Cell::new(0),
             remembered: RefCell::new(Vec::new()),
+            remembered_cards: RefCell::new(Vec::new()),
             weak_young: RefCell::new(Vec::new()),
             ephemeron_young: RefCell::new(Vec::new()),
+            remembered_slots_scanned: Cell::new(0),
             counters: Cell::new(Counters::default()),
             config,
             until_stress: Cell::new(config.stress),
@@ -213,6 +221,11 @@ impl<W: Word> Heap<W> {
 
     pub fn counters(&self) -> Counters {
         self.counters.get()
+    }
+
+    /// Total old-space slots scanned via the remembered set and dirty cards across all young scavenges.
+    pub fn remembered_slots_scanned(&self) -> u64 {
+        self.remembered_slots_scanned.get()
     }
 
     /// Bytes in use in every space, garbage included.
@@ -348,7 +361,15 @@ impl<W: Word> Heap<W> {
         let Some(target) = value.addr() else { return };
         let active = self.active.borrow();
         if active.contains(target) && !active.contains(object) {
-            if header & REMEMBERED == 0 {
+            let slots = value_slots(header);
+            if slots > cards::CARD_SLOTS {
+                self.old.borrow_mut().cards.mark(object, slots, index as usize);
+                if header & CARDS == 0 {
+                    // SAFETY: `object` is live, and its header is its first word.
+                    unsafe { space::write(object, header | CARDS) };
+                    self.remembered_cards.borrow_mut().push(object);
+                }
+            } else if header & REMEMBERED == 0 {
                 // SAFETY: `object` is live, and its header is its first word.
                 unsafe { space::write(object, header | REMEMBERED) };
                 self.remembered.borrow_mut().push(object);
@@ -365,6 +386,7 @@ impl<W: Word> Heap<W> {
         self.finish_weak_mark(unresolved_ephemerons);
         // A dead holder's memory is about to be free: nothing may scan it again.
         self.remembered.borrow_mut().retain(|&object| self.is_marked(object));
+        self.remembered_cards.borrow_mut().retain(|&object| self.is_marked(object));
         self.weak_young.borrow_mut().retain(|&object| self.is_marked(object) && self.header_of(object) & WEAK_YOUNG != 0);
         self.ephemeron_young
             .borrow_mut()
@@ -483,8 +505,15 @@ impl<W: Word> Heap<W> {
         self.collecting.set(true);
         let from = self.active.borrow();
         let mut to = self.idle.borrow_mut();
-        let mut pass =
-            Scavenge { heap: self, from: &from, to: &mut to, promoted: Vec::new(), copied_bytes: 0, promoted_bytes: 0 };
+        let mut pass = Scavenge {
+            heap: self,
+            from: &from,
+            to: &mut to,
+            promoted: Vec::new(),
+            copied_bytes: 0,
+            promoted_bytes: 0,
+            remembered_slots_scanned: 0,
+        };
         for root in self.roots.borrow_mut().iter_mut() {
             *root = pass.forward(*root);
         }
@@ -507,19 +536,24 @@ impl<W: Word> Heap<W> {
         }
         let mut remembered = self.remembered.take();
         remembered.retain(|&object| pass.scan_old(object));
+        let mut card_bits = self.old.borrow_mut().cards.take_all();
+        let mut remembered_cards = self.remembered_cards.take();
+        remembered_cards.retain(|&object| cards::scan_dirty_cards(&mut pass, &mut card_bits, object));
         let mut scan = pass.to.start();
-        let drain_scavenge = |pass: &mut Scavenge<'_, W>, scan: &mut u64, remembered: &mut Vec<u64>| loop {
+        let drain_scavenge = |pass: &mut Scavenge<'_, W>,
+                              scan: &mut u64,
+                              remembered: &mut Vec<u64>,
+                              card_bits: &mut std::collections::BTreeMap<u64, Vec<u64>>,
+                              remembered_cards: &mut Vec<u64>| loop {
             if *scan < pass.to.top() {
                 *scan = pass.scan(*scan).0;
             } else if let Some(object) = pass.promoted.pop() {
-                if pass.scan_old(object) {
-                    remembered.push(object);
-                }
+                cards::scan_promoted(pass, card_bits, remembered, remembered_cards, object);
             } else {
                 break;
             }
         };
-        drain_scavenge(&mut pass, &mut scan, &mut remembered);
+        drain_scavenge(&mut pass, &mut scan, &mut remembered, &mut card_bits, &mut remembered_cards);
 
         // Young ephemeron fixpoint: forward dependent values once their key is old or already forwarded.
         let mut pending_eph = self.ephemeron_young.take();
@@ -565,7 +599,7 @@ impl<W: Word> Heap<W> {
             if !progress {
                 break;
             }
-            drain_scavenge(&mut pass, &mut scan, &mut remembered);
+            drain_scavenge(&mut pass, &mut scan, &mut remembered, &mut card_bits, &mut remembered_cards);
         }
         for eph in pending_eph {
             let header = self.header_of(eph);
@@ -578,47 +612,12 @@ impl<W: Word> Heap<W> {
             unsafe { space::write(eph, header & !WEAK_YOUNG) };
         }
         self.ephemeron_young.replace(next_eph_young);
-
-        // Weak cells with young targets: update forwarded targets and clear dead ones immediately.
-        let mut next_weak_young = Vec::new();
-        for cell in self.weak_young.take() {
-            let header = self.header_of(cell);
-            let slot0 = cell + HEADER_WORDS as u64 * 8;
-            // SAFETY: `cell` is an old-space weak cell with slot 0.
-            let target = W::from_bits(unsafe { space::read(slot0) });
-            match target.addr() {
-                Some(addr) if pass.from.contains(addr) => {
-                    // SAFETY: `addr` was a live nursery object when this scavenge began.
-                    let word = unsafe { space::read(addr) };
-                    if word & FORWARDED != 0 {
-                        let moved = pass.forward(target);
-                        // SAFETY: update slot 0 to the target's new address.
-                        unsafe { space::write(slot0, moved.bits()) };
-                        if moved.addr().is_some_and(|a| pass.to.contains(a)) {
-                            next_weak_young.push(cell);
-                        } else {
-                            // SAFETY: `cell` is live in old space.
-                            unsafe { space::write(cell, header & !WEAK_YOUNG) };
-                        }
-                    } else {
-                        // Dead young target: clear slot 0; defer notify until `collect()` confirms `cell` is live.
-                        let next = (header & !WEAK_YOUNG) | if header & WEAK_NOTIFY != 0 { WEAK_CLEARED } else { 0 };
-                        // SAFETY: `cell` is live in old space.
-                        unsafe {
-                            space::write(slot0, W::EMPTY.bits());
-                            space::write(cell, next);
-                        }
-                    }
-                }
-                _ => {
-                    // SAFETY: target was overwritten with an old object or immediate since insertion.
-                    unsafe { space::write(cell, header & !WEAK_YOUNG) };
-                }
-            }
-        }
-        self.weak_young.replace(next_weak_young);
-        let (copied, promoted) = (pass.copied_bytes, pass.promoted_bytes);
+        self.finish_weak_young(&mut pass);
+        let (copied, promoted, scanned) = (pass.copied_bytes, pass.promoted_bytes, pass.remembered_slots_scanned);
+        self.old.borrow_mut().cards.restore(card_bits);
         self.remembered.replace(remembered);
+        self.remembered_cards.replace(remembered_cards);
+        self.remembered_slots_scanned.set(self.remembered_slots_scanned.get() + scanned);
 
         let mut counters = self.counters.get();
         counters.collections_young += 1;
@@ -673,19 +672,20 @@ impl Drop for AbortOnUnwind {
 }
 
 /// One scavenge.
-struct Scavenge<'a, W: Word> {
+pub(crate) struct Scavenge<'a, W: Word> {
     heap: &'a Heap<W>,
-    from: &'a Space,
-    to: &'a mut Space,
+    pub(crate) from: &'a Space,
+    pub(crate) to: &'a mut Space,
     /// Promoted objects whose slots are not forwarded yet.
     promoted: Vec<u64>,
     copied_bytes: u64,
     promoted_bytes: u64,
+    pub(crate) remembered_slots_scanned: u64,
 }
 
 impl<W: Word> Scavenge<'_, W> {
     /// `value`, pointing at the object's new place if the object was in the nursery. Moves it on first sight.
-    fn forward(&mut self, value: W) -> W {
+    pub(crate) fn forward(&mut self, value: W) -> W {
         let Some(old) = value.addr() else { return value };
         if !self.from.contains(old) {
             return value;
@@ -743,7 +743,11 @@ impl<W: Word> Scavenge<'_, W> {
     }
 
     /// Scans an old object and sets its `REMEMBERED` bit to whether it still points into the nursery.
-    fn scan_old(&mut self, object: u64) -> bool {
+    pub(crate) fn scan_old(&mut self, object: u64) -> bool {
+        // SAFETY: `object` is a live old-space object in `remembered`.
+        let header = unsafe { space::read(object) };
+        let first = if header & WEAK != 0 { 1 } else { 0 };
+        self.remembered_slots_scanned += value_slots(header).saturating_sub(first) as u64;
         let young = self.scan(object).1;
         // SAFETY: as in `scan`.
         unsafe {
