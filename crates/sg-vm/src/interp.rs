@@ -386,8 +386,14 @@ impl<S: Store> Vm<S> {
         Counts { units: self.units.get(), calls: self.calls.get(), ops: if self.counting.get() { self.ops.iter().map(Cell::get).collect() } else { Vec::new() } }
     }
 
-    /// Runs loaded program `main`: its `this` is the global object.
+    /// Runs loaded program `main`: its `this` is the global object. May be called re-entrantly from native code.
     pub fn run(&self, main: u32) -> Result<S::V, Halt> {
+        if self.stack.get() != 0 {
+            if self.too_deep() {
+                return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
+            }
+            self.charge(1)?;
+        }
         let registers = self.store.registers();
         let base = self.store.top();
         debug_assert!(base >= intrinsic::FLOOR);
