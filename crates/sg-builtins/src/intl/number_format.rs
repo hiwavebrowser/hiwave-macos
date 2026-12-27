@@ -56,6 +56,17 @@ pub(super) enum Digits {
     Significant { least: u32, most: u32 },
     /// Whole numbers, but two digits of a number that has fewer before the point.
     Short,
+    /// Equal minimum and maximum fraction digits, plus the index into INCREMENTS.
+    Increment { places: u32, index: u32 },
+}
+
+impl Digits {
+    pub(super) fn increment(self) -> u32 {
+        match self {
+            Digits::Increment { index, .. } => INCREMENTS[index as usize],
+            _ => 1,
+        }
+    }
 }
 
 /// What a format was told. The numbers are places in the lists below, which are in the order of [`Options::one_of`].
@@ -142,11 +153,12 @@ impl Settings {
 
     /// All of it but the style in one number that is not negative.
     pub(super) fn packed(&self) -> i32 {
-        // 101² fraction pairs and 22² significant pairs leave room for compact in 14 bits.
+        // 101² fraction pairs and 22² significant pairs leave room for compact and 15 × 101 increments in 14 bits.
         let digits = match self.digits {
             Digits::Fraction { least, most } => least * 101 + most,
             Digits::Significant { least, most } => 10201 + least * 22 + most,
-            Digits::Short => 10201 + 484,
+            Digits::Short => 10685,
+            Digits::Increment { places, index } => 10686 + index * 101 + places,
         };
         let parts = [
             self.locale as u32,
@@ -170,6 +182,7 @@ impl Settings {
         let digits = match pair {
             0..=10200 => Digits::Fraction { least: pair / 101, most: pair % 101 },
             10201..=10684 => Digits::Significant { least: (pair - 10201) / 22, most: (pair - 10201) % 22 },
+            10686..=12200 => Digits::Increment { places: (pair - 10686) % 101, index: (pair - 10686) / 101 },
             _ => Digits::Short,
         };
         Settings {
@@ -220,23 +233,27 @@ pub(super) fn read_digits<S: Store>(
     let fraction = [options.get(FRACTION[0])?, options.get(FRACTION[1])?];
     let significant = [options.get(SIGNIFICANT[0])?, options.get(SIGNIFICANT[1])?];
     let increment = options.number("roundingIncrement", 1, 5000)?.unwrap_or(1);
-    if !INCREMENTS.contains(&increment) {
+    let Some(index) = INCREMENTS.iter().position(|&value| value == increment) else {
         return Err(cx.range_error("roundingIncrement value is out of range."));
-    }
+    };
     *rounding = options.one_of("roundingMode", &ROUNDINGS)?;
     let otherwise = options.one_of("roundingPriority", &["auto", "morePrecision", "lessPrecision"])?;
     *strip = options.one_of("trailingZeroDisplay", &["auto", "stripIfInteger"])? != 0;
-    if otherwise != 0 || increment != 1 {
+    let incompatible = || cx.type_error("RoundingType is not fractionDigits");
+    if otherwise != 0 && increment != 1 {
+        return Err(incompatible());
+    }
+    if otherwise != 0 {
         return Err(Halt::Unsupported("a number rounded in another way than usual"));
     }
     let given = |pair: [Local; 2]| pair.iter().any(|value| !cx.is_undefined(*value));
     if given(significant) {
         let least = within(cx, SIGNIFICANT[0], significant[0], 1, 21)?.unwrap_or(1);
         let most = within(cx, SIGNIFICANT[1], significant[1], least, 21)?.unwrap_or(21);
-        return Ok(Digits::Significant { least, most });
+        return if increment == 1 { Ok(Digits::Significant { least, most }) } else { Err(incompatible()) };
     }
     if notation == COMPACT && !given(fraction) {
-        return Ok(Digits::Short);
+        return if increment == 1 { Ok(Digits::Short) } else { Err(incompatible()) };
     }
     let (usual_least, usual) = match style {
         Style::Percent => (0, 0),
@@ -248,15 +265,15 @@ pub(super) fn read_digits<S: Store>(
     };
     let least = within(cx, FRACTION[0], fraction[0], 0, 100)?;
     let most = within(cx, FRACTION[1], fraction[1], 0, 100)?;
-    match (least, most) {
-        (Some(least), Some(most)) if least > most => {
-            Err(cx.range_error("maximumFractionDigits value is out of range."))
-        }
-        (Some(least), most) => Ok(Digits::Fraction { least, most: most.unwrap_or(usual.max(least)) }),
-        (None, most) => {
-            let most = most.unwrap_or(usual);
-            Ok(Digits::Fraction { least: usual_least.min(most), most })
-        }
+    let most = most.unwrap_or(usual.max(least.unwrap_or(0)));
+    let least = least.unwrap_or(usual_least.min(most));
+    if least > most || (increment != 1 && least != most) {
+        return Err(cx.range_error("maximumFractionDigits value is out of range."));
+    }
+    if increment == 1 {
+        Ok(Digits::Fraction { least, most })
+    } else {
+        Ok(Digits::Increment { places: least, index: index as u32 })
     }
 }
 
@@ -353,6 +370,10 @@ impl Settings {
             Digits::Significant { least, most } => {
                 number.round(number.magnitude() + 1 - i64::from(most), ROUNDINGS[self.rounding], negative);
                 i64::from(least) - 1 - number.magnitude()
+            }
+            Digits::Increment { places, .. } => {
+                number.round_increment(self.digits.increment(), places, ROUNDINGS[self.rounding], negative);
+                i64::from(places)
             }
             Digits::Short => {
                 number.round((number.magnitude() - 1).min(0), ROUNDINGS[self.rounding], negative);
@@ -640,6 +661,7 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
         Digits::Fraction { least, most } => (Some((least, most)), None),
         Digits::Significant { least, most } => (None, Some((least, most))),
         Digits::Short => (Some((0, 0)), Some((1, 2))),
+        Digits::Increment { places, .. } => (Some((places, places)), None),
     };
     if let Some((least, most)) = fraction {
         count("minimumFractionDigits", least)?;
@@ -658,7 +680,7 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
         say("compactDisplay", if settings.notation == COMPACT_LONG { "long" } else { "short" })?;
     }
     say("signDisplay", SIGNS[settings.sign])?;
-    count("roundingIncrement", 1)?;
+    count("roundingIncrement", settings.digits.increment())?;
     say("roundingMode", ROUNDINGS[settings.rounding])?;
     say("roundingPriority", if settings.digits == Digits::Short { "morePrecision" } else { "auto" })?;
     say("trailingZeroDisplay", if settings.strip { "stripIfInteger" } else { "auto" })?;
@@ -683,7 +705,7 @@ mod tests {
             whole: 21,
             digits: Digits::Fraction { least: 99, most: 100 },
         };
-        let digits = [all.digits, Digits::Significant { least: 1, most: 21 }, Digits::Short];
+        let digits = [all.digits, Digits::Significant { least: 1, most: 21 }, Digits::Short, Digits::Increment { places: 100, index: 14 }];
         for settings in digits.map(|digits| Settings { digits, ..all }).into_iter().chain([Settings::plain(0)]) {
             assert!(settings.packed() >= 0);
             assert_eq!(Settings::unpacked(settings.packed()), settings);

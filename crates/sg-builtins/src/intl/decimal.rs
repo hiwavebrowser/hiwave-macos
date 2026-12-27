@@ -62,6 +62,50 @@ impl Decimal {
         }
     }
 
+    /// Every allowed increment is 1, 2, 5 or 25 times a power of ten. Its reciprocal
+    /// terminates, so scale the digits in place and apply the ordinary signed rounding
+    /// to the quotient. Half-even uses the parity of the quotient, not the amount.
+    pub(super) fn round_increment(&mut self, mut step: u32, places: u32, mode: &str, negative: bool) {
+        if self.is_zero() {
+            return;
+        }
+        let mut shift = i64::from(places);
+        while step >= 10 && step % 10 == 0 {
+            step /= 10;
+            shift -= 1;
+        }
+        let (factor, exponent) = match step {
+            2 => (5, 1),
+            5 => (2, 1),
+            25 => (4, 2),
+            _ => (1, 0),
+        };
+        self.multiply(factor);
+        self.shift(shift - exponent);
+        self.round(0, mode, negative);
+        self.multiply(step as u16);
+        self.shift(-shift);
+    }
+
+    /// A factor of at most 25 can add at most two leading digits.
+    fn multiply(&mut self, factor: u16) {
+        if factor == 1 || self.is_zero() {
+            return;
+        }
+        let mut carry = 0;
+        for digit in self.digits.iter_mut().rev() {
+            let product = u16::from(*digit) * factor + carry;
+            *digit = (product % 10) as u8;
+            carry = product / 10;
+        }
+        while carry != 0 {
+            self.digits.insert(0, (carry % 10) as u8);
+            carry /= 10;
+            self.point += 1;
+        }
+        self.trim();
+    }
+
     /// ICU relative time uses three places and rounds a tie to the even digit.
     pub(super) fn round_time(&mut self) {
         self.round(-3, "halfEven", false);
