@@ -133,7 +133,7 @@ impl Body<'_, '_> {
         if matches!(statement,
             Statement::If(_) | Statement::Try(_) | Statement::Switch(_) |
             Statement::WhileLoop(_) | Statement::DoWhileLoop(_) | Statement::ForLoop(_) |
-            Statement::ForInLoop(_) | Statement::ForOfLoop(_)
+            Statement::ForInLoop(_) | Statement::ForOfLoop(_) | Statement::With(_)
         ) {
             self.undefined(result);
         }

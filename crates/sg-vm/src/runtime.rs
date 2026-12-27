@@ -145,7 +145,7 @@ impl<S: Store> Vm<S> {
                 }
             }
             class if self.is_element_key(class, key) => {
-                return Ok(self.element_at(o, key).map(|value| Own { attrs: Attrs::DATA, value, setter: S::V::undefined() }));
+                return Ok(self.element_at(o, key)?.map(|value| Own { attrs: Attrs::DATA, value, setter: S::V::undefined() }));
             }
             _ => {}
         }
@@ -189,7 +189,7 @@ impl<S: Store> Vm<S> {
                 }
                 Class::Namespace => return self.namespace_get(o, key),
                 class if self.is_element_key(class, key) => {
-                    return Ok(self.element_at(o, key).unwrap_or(S::V::undefined()));
+                    return Ok(self.element_at(o, key)?.unwrap_or(S::V::undefined()));
                 }
                 _ => {}
             }
@@ -232,7 +232,7 @@ impl<S: Store> Vm<S> {
             }
             if let Key::Index(i) = key {
                 if let Some(unit) = self.store.with_string(v, |s| s.get(i as usize).copied()) {
-                    return self.store.new_string(&[unit]).map_err(OutOfMemory::halt);
+                    return self.single_unit_string(unit);
                 }
             }
         }
@@ -261,7 +261,7 @@ impl<S: Store> Vm<S> {
         loop {
             match self.store.class(o) {
                 Class::Proxy => return self.proxy_has(o, key),
-                class if self.is_element_key(class, key) => return Ok(self.element_at(o, key).is_some()),
+                class if self.is_element_key(class, key) => return Ok(self.has_element_at(o, key)),
                 Class::String if self.string_unit(o, key).is_some() => return Ok(true),
                 _ => {}
             }
@@ -289,6 +289,7 @@ impl<S: Store> Vm<S> {
         let mut first = true;
         loop {
             match self.store.class(o) {
+                Class::Proxy if matches!(key, Key::Private(_)) => break,
                 Class::Proxy => {
                     let cx = Scope::open(self);
                     let p = cx.root(o)?;
@@ -478,7 +479,7 @@ impl<S: Store> Vm<S> {
             return Ok(false);
         }
         if self.is_element_key(self.store.class(o), key) {
-            return Ok(self.element_at(o, key).is_none());
+            return Ok(!self.has_element_at(o, key));
         }
         match self.own_stored(o, key)? {
             None => Ok(true),

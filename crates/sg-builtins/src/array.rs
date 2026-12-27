@@ -7,10 +7,11 @@ use crate::iterator::{not_iterable, Iteration};
 use crate::map::species;
 use crate::message::{key_text, register, tell, wrong_value, Part};
 use crate::object::{about_key, is_length, is_writable, refused_assignment};
-use crate::{built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
+use crate::{built, constructor, create_from, element, kept, length_of, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store, Word};
 
 mod elements;
+mod from_async;
 mod sorting;
 use elements::{find_at, get_at, seek, Answer};
 pub(crate) use sorting::comparison;
@@ -46,8 +47,12 @@ const UNSCOPABLES: &[&str] = &[
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let proto = cx.at(intrinsic::ARRAY_PROTO);
-    let statics =
-        [built("isArray", 1, is_array::<S>), built("from", 1, from::<S>), lacking("fromAsync"), built("of", 0, of::<S>)];
+    let statics = [
+        built("isArray", 1, is_array::<S>),
+        built("from", 1, from::<S>),
+        built("fromAsync", 1, from_async::from_async::<S>),
+        built("of", 0, of::<S>),
+    ];
     let array = constructor(&cx, "Array", 1, construct::<S>, proto, &statics)?;
     cx.keep(kept::ARRAY, array);
     species(&cx, array)?;
