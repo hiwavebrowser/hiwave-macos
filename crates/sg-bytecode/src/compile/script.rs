@@ -124,35 +124,43 @@ pub fn compile_script(source: &str, stack: usize) -> R<Rc<Function>> {
     })
 }
 
+fn emit_expr_result(f: &mut Body<'_, '_>, e: &boa_ast::Expression, result: u8) -> R {
+    let v = f.expr(e)?;
+    if v != result {
+        f.asm.emit(Op::Move { d: result, a: v });
+    }
+    f.free(v);
+    Ok(())
+}
+
 fn emit_script_list(f: &mut Body<'_, '_>, list: &StatementList, result: u8) -> R {
     for item in list.statements() {
         match item {
             StatementListItem::Statement(s) => match &**s {
-                Statement::Expression(e) => f.expr(e, result)?,
+                Statement::Expression(e) => emit_expr_result(f, e, result)?,
                 Statement::Block(b) => emit_script_list(f, b.statement_list(), result)?,
                 Statement::If(i) => {
-                    let cond = f.temp()?;
-                    f.expr(i.cond(), cond)?;
+                    let cond = f.expr(i.cond())?;
                     let else_label = f.asm.label();
                     let end_label = f.asm.label();
                     f.asm.jump(Op::JumpIfFalse { a: cond, to: 0 }, else_label);
                     f.free(cond);
                     match i.body() {
-                        Statement::Expression(e) => f.expr(e, result)?,
+                        Statement::Expression(e) => emit_expr_result(f, e, result)?,
                         Statement::Block(b) => emit_script_list(f, b.statement_list(), result)?,
                         other => f.statement(other)?,
                     }
                     if let Some(alt) = i.else_node() {
                         f.asm.jump(Op::Jump { to: 0 }, end_label);
-                        f.asm.place(else_label);
+                        f.asm.bind(else_label);
                         match alt {
-                            Statement::Expression(e) => f.expr(e, result)?,
+                            Statement::Expression(e) => emit_expr_result(f, e, result)?,
                             Statement::Block(b) => emit_script_list(f, b.statement_list(), result)?,
                             other => f.statement(other)?,
                         }
-                        f.asm.place(end_label);
+                        f.asm.bind(end_label);
                     } else {
-                        f.asm.place(else_label);
+                        f.asm.bind(else_label);
                     }
                 }
                 _ => f.statement(s)?,
