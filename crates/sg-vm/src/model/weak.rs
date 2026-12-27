@@ -1,6 +1,6 @@
 //! Weak collections, ephemeron tracing, host-data objects, and zero-copy external bytes for [`Model`].
 
-use super::{index, Bytes, Code, Heap, Model, Obj, Object, SameKey, Value, BYTES, OBJECT, PAYLOAD};
+use super::{index, Bytes, Code, Heap, Model, Object, SameKey, Value, OBJECT, PAYLOAD};
 use crate::store::{Class, Kind, OutOfMemory, Word};
 use std::any::Any;
 use std::cell::Cell;
@@ -179,7 +179,8 @@ impl Model {
             return None;
         }
         let mut heap = self.heap.borrow_mut();
-        let Object::Obj(o) = heap.object_mut(object) else { return None };
+        let i = index(object, heap.base, heap.objects.len());
+        let Object::Obj(o) = &mut heap.objects[i] else { return None };
         o.host_data.take()
     }
 
@@ -200,7 +201,7 @@ impl Model {
             return Err(OutOfMemory);
         }
         let mut data = Some(data);
-        let value = self.alloc(BYTES, |_| Object::Bytes(Bytes { data: data.take().unwrap_or_default(), maximum: None, detached: false }))?;
+        let value = self.alloc(OBJECT, |_| Object::Bytes(Bytes { data: data.take().unwrap_or_default(), maximum: None, detached: false }))?;
         self.heap.borrow_mut().bytes += len;
         Ok(value)
     }
@@ -309,7 +310,8 @@ impl Model {
 
     pub(super) fn cancel_finalizer_cell_impl(&self, cell: Value) -> bool {
         let mut heap = self.heap.borrow_mut();
-        let Object::WeakCell(c) = heap.object_mut(cell) else { return false };
+        let i = index(cell, heap.base, heap.objects.len());
+        let Object::WeakCell(c) = &mut heap.objects[i] else { return false };
         if c.registry.is_undefined() {
             return false;
         }
@@ -339,11 +341,12 @@ pub(super) fn finish_weak_collect(
     scanned: &mut usize,
 ) {
     let base = heap.base;
+    let old_len = old.len();
     let is_live = |v: Value, moved: &[Option<u64>]| -> Option<Value> {
         if !matches!(v.kind(), Kind::String | Kind::Symbol | Kind::BigInt | Kind::Object) {
             return Some(v);
         }
-        let i = index(v, old_base, old.len());
+        let i = index(v, old_base, old_len);
         moved[i].map(|to| Value(v.0 & !PAYLOAD | to))
     };
 
