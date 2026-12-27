@@ -80,15 +80,19 @@ impl Default for RealmData {
     }
 }
 
-/// A named property of the global object: kept here, so that a global can be read by its number.
-struct Global {
-    atom: u32,
-    present: bool,
-    attrs: Attrs,
-    value: Value,
-    setter: Value,
+/// A named property of the global object (plus optional top-level classic-script lexical binding for the same name).
+pub(crate) struct Global {
+    pub(crate) atom: u32,
+    pub(crate) present: bool,
+    pub(crate) attrs: Attrs,
+    pub(crate) value: Value,
+    pub(crate) setter: Value,
     /// When it was last added: the order `own_keys` gives.
-    stamp: u64,
+    pub(crate) stamp: u64,
+    /// Global lexical state: `0` = none, `1` = `let`/`class`, `2` = `const`.
+    pub(crate) lex_state: u8,
+    /// Global lexical value (`Value::hole()` while in TDZ).
+    pub(crate) lex_value: Value,
 }
 
 /// What the store keeps outside the heap that a collection must see.
@@ -121,6 +125,7 @@ impl RootSource<Value> for Roots {
         for global in self.globals.borrow_mut().iter_mut() {
             global.value = visit(global.value);
             global.setter = visit(global.setter);
+            global.lex_value = visit(global.lex_value);
         }
         let active = self.active_realm.get() as usize;
         for (idx, realm) in self.realms.borrow_mut().iter_mut().enumerate() {
@@ -132,6 +137,7 @@ impl RootSource<Value> for Roots {
                 for global in &mut realm.globals {
                     global.value = visit(global.value);
                     global.setter = visit(global.setter);
+                    global.lex_value = visit(global.lex_value);
                 }
             }
         }
@@ -424,7 +430,16 @@ impl HeapStore {
         self.with_realm_globals_mut(realm, |globals| {
             while globals.len() <= number {
                 let a = atoms[globals.len()];
-                globals.push(Global { atom: a, present: false, attrs: Attrs::NONE, value: Value::hole(), setter: Value::undefined(), stamp: 0 });
+                globals.push(Global {
+                    atom: a,
+                    present: false,
+                    attrs: Attrs::NONE,
+                    value: Value::hole(),
+                    setter: Value::undefined(),
+                    stamp: 0,
+                    lex_state: 0,
+                    lex_value: Value::hole(),
+                });
             }
             let global = &mut globals[number];
             if !global.present {
@@ -1031,6 +1046,9 @@ impl Store for HeapStore {
     fn global_get(&self, global: u32) -> Value {
         let globals = self.roots.globals.borrow();
         let Some(g) = globals.get(global as usize) else { return Value::hole() };
+        if g.lex_state != 0 {
+            return g.lex_value;
+        }
         if g.present && !g.attrs.accessor() {
             g.value
         } else {
@@ -1041,12 +1059,24 @@ impl Store for HeapStore {
     fn global_put(&self, global: u32, value: Value) -> bool {
         let mut globals = self.roots.globals.borrow_mut();
         let Some(g) = globals.get_mut(global as usize) else { return false };
+        if g.lex_state != 0 {
+            if g.lex_state == 1 && g.lex_value.kind() != sg_value::Kind::Hole {
+                g.lex_value = value;
+                return true;
+            }
+            return false;
+        }
         let plain = g.present && !g.attrs.accessor() && g.attrs.writable();
         if plain {
             g.value = value;
         }
         plain
     }
+
+    fn global_has_lex(&self, global: u32) -> bool { self.global_has_lex_impl(global) }
+    fn global_lex_status(&self, global: u32) -> u8 { self.global_lex_status_impl(global) }
+    fn global_declare_lex(&self, global: u32, immutable: bool) { self.global_declare_lex_impl(global, immutable); }
+    fn global_init_lex(&self, global: u32, value: Value) { self.global_init_lex_impl(global, value); }
 
     fn set_pending(&self, value: Value) {
         self.roots.pending.set(value);
@@ -1056,42 +1086,10 @@ impl Store for HeapStore {
         self.roots.pending.replace(Value::undefined())
     }
 
-    fn pin(&self, value: Value) -> u32 {
-        let mut pins = self.roots.pins.borrow_mut();
-        if let Some(slot) = self.roots.free_pins.borrow_mut().pop() {
-            let entry = &mut pins[slot as usize];
-            debug_assert!(entry.is_none());
-            *entry = Some(value);
-            return slot;
-        }
-        let slot = u32::try_from(pins.len()).expect("fewer than 2^32 pinned handles");
-        pins.push(Some(value));
-        slot
-    }
-
-    fn pinned(&self, handle: u32) -> Value {
-        self.roots
-            .pins
-            .borrow()
-            .get(handle as usize)
-            .copied()
-            .flatten()
-            .expect("a live pinned handle")
-    }
-
-    fn set_pinned(&self, handle: u32, value: Value) {
-        let mut pins = self.roots.pins.borrow_mut();
-        let entry = pins.get_mut(handle as usize).expect("a live pinned handle");
-        assert!(entry.is_some(), "a live pinned handle");
-        *entry = Some(value);
-    }
-
-    fn unpin(&self, handle: u32) {
-        let mut pins = self.roots.pins.borrow_mut();
-        let entry = pins.get_mut(handle as usize).expect("a live pinned handle");
-        assert!(entry.take().is_some(), "a live pinned handle");
-        self.roots.free_pins.borrow_mut().push(handle);
-    }
+    fn pin(&self, value: Value) -> u32 { self.pin_impl(value) }
+    fn pinned(&self, handle: u32) -> Value { self.pinned_impl(handle) }
+    fn set_pinned(&self, handle: u32, value: Value) { self.set_pinned_impl(handle, value); }
+    fn unpin(&self, handle: u32) { self.unpin_impl(handle); }
 
     fn function_realm(&self, function: Value) -> u32 {
         if Word::kind(function) != Kind::Object || self.heap.kind_of(function) != Some(object::OBJECT_KIND) {

@@ -75,6 +75,8 @@ pub struct Flags {
     pub generator: bool,
     /// An async function: a call returns a promise, and it cannot be constructed.
     pub async_fn: bool,
+    /// A classic `<script>` entry function: top-level `var` and `function` declarations are non-configurable.
+    pub script: bool,
 }
 
 /// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses

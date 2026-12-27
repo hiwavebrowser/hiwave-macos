@@ -687,6 +687,14 @@ pub trait Store {
     fn global_get(&self, global: u32) -> Self::V;
     /// Stores into a global that exists as a writable data property; `false` otherwise, and nothing is stored.
     fn global_put(&self, global: u32, value: Self::V) -> bool;
+    /// Whether the active realm has a top-level lexical binding (`let`/`const`/`class`) for `global`.
+    fn global_has_lex(&self, global: u32) -> bool;
+    /// Status of the active realm's global lexical binding: `0` = none, `1` = TDZ (`Hole`), `2` = initialized `const`.
+    fn global_lex_status(&self, global: u32) -> u8;
+    /// Declares a global lexical binding in TDZ (`immutable = true` for `const`).
+    fn global_declare_lex(&self, global: u32, immutable: bool);
+    /// Initializes an existing global lexical binding (including `const`) to `value`.
+    fn global_init_lex(&self, global: u32, value: Self::V);
 
     /// The exception on its way to a handler.
     fn set_pending(&self, value: Self::V);

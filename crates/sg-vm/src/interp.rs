@@ -298,7 +298,11 @@ impl<S: Store> Vm<S> {
             | Op::StoreGlobal { name, .. }
             | Op::StoreGlobalStrict { name, .. }
             | Op::DeclareVar { name }
-            | Op::DeclareFunction { name, .. } = *op
+            | Op::DeclareFunction { name, .. }
+            | Op::CheckGlobalLex { name }
+            | Op::CheckGlobalVar { name, .. }
+            | Op::DeclareGlobalLex { name, .. }
+            | Op::InitGlobalLex { name, .. } = *op
             {
                 let k = &mut consts[usize::from(name)];
                 k.global = self.store.global(k.atom);
@@ -648,52 +652,16 @@ impl<S: Store> Vm<S> {
                 set!(d, ok!(store.new_function(number, &r[usize::from(env)], this, &registers[intrinsic::FUNCTION_PROTO])));
                 ok!(self.furnish(&r[usize::from(d)], &next));
             }
-            Op::LoadGlobal { d, name, fb: _ } | Op::LoadGlobalOrUndefined { d, name, fb: _ } => {
-                let k = at.consts[usize::from(name)];
-                let mut v = store.global_get(k.global);
-                if v.kind() == Kind::Hole {
-                    // Missing, an accessor, or inherited by the global object.
-                    let global = &registers[intrinsic::GLOBAL];
-                    if ok!(self.has(global.get(), k.key)) {
-                        v = ok!(self.get(global, k.key));
-                    } else if matches!(*op, Op::LoadGlobal { .. }) {
-                        return Err(self.error_named(ErrorKind::Reference, &at, name, "is not defined"));
-                    } else {
-                        v = S::V::undefined();
-                    }
-                }
-                set!(d, v);
-            }
-            Op::StoreGlobal { name, a, fb: _ } | Op::StoreGlobalStrict { name, a, fb: _ } => {
-                let k = at.consts[usize::from(name)];
-                if !store.global_put(k.global, get!(a)) {
-                    let strict = matches!(*op, Op::StoreGlobalStrict { .. });
-                    let global = &registers[intrinsic::GLOBAL];
-                    if strict && !ok!(self.has(global.get(), k.key)) {
-                        return Err(self.error_named(ErrorKind::Reference, &at, name, "is not defined"));
-                    }
-                    ok!(self.assign(global, k.key, &r[usize::from(a)], strict));
-                }
-            }
-            Op::DeclareVar { name } => {
-                let k = at.consts[usize::from(name)];
-                let global = &registers[intrinsic::GLOBAL];
-                if store.own(global.get(), k.key).is_none() {
-                    ok!(self.declare(global, k.key, None));
-                }
-            }
-            Op::DeclareFunction { name, a } => {
-                let k = at.consts[usize::from(name)];
-                let global = &registers[intrinsic::GLOBAL];
-                let fits = match store.own(global.get(), k.key) {
-                    None => true,
-                    Some(p) => p.attrs.configurable() || p.attrs == Attrs::WRITABLE.with(Attrs::ENUMERABLE),
-                };
-                if !fits {
-                    return Err(self.unworded(ErrorKind::Type, "cannot be redefined"));
-                }
-                ok!(self.declare(global, k.key, Some(&r[usize::from(a)])));
-            }
+            Op::LoadGlobal { .. }
+            | Op::LoadGlobalOrUndefined { .. }
+            | Op::StoreGlobal { .. }
+            | Op::StoreGlobalStrict { .. }
+            | Op::DeclareVar { .. }
+            | Op::DeclareFunction { .. }
+            | Op::CheckGlobalLex { .. }
+            | Op::CheckGlobalVar { .. }
+            | Op::DeclareGlobalLex { .. }
+            | Op::InitGlobalLex { .. } => ok!(self.global_op(op, r, at)),
 
             Op::NewObject { d } => set!(d, ok!(store.new_object(&registers[intrinsic::OBJECT_PROTO], Class::Ordinary, 0))),
             Op::LoadTemplate { d, t } => set!(d, ok!(self.template(at, usize::from(t)))),
@@ -1273,7 +1241,9 @@ impl<S: Store> Vm<S> {
                         }
                     }
                     // Everything about objects is out of the loop: see `object_op`.
-                    Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::NewObject { .. }
+                    Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. }
+                    | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. }
+                    | Op::NewObject { .. }
                     | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
@@ -1413,18 +1383,19 @@ impl<S: Store> Vm<S> {
     /// The change that lets a second program run in a realm (an indirect `eval` is one) must add the check, for
     /// every name before any is made, with cases recorded in Chrome.
     #[inline(never)]
-    fn declare(&self, global: &Cell<S::V>, key: Key, value: Option<&Cell<S::V>>) -> Result<(), Halt> {
+    fn declare(&self, global: &Cell<S::V>, key: Key, value: Option<&Cell<S::V>>, configurable: bool) -> Result<(), Halt> {
+        let fresh = if configurable { Attrs::DATA } else { Attrs::WRITABLE.with(Attrs::ENUMERABLE) };
         let attrs = match self.store.own(global.get(), key) {
             Some(p) if !p.attrs.configurable() => p.attrs,
             // A built-in that is not there yet is a data property in V8, and the function takes its place.
-            Some(p) if p.attrs.accessor() && p.value.bits() == self.store.registers()[intrinsic::NOT_BUILT].get().bits() => Attrs::DATA,
+            Some(p) if p.attrs.accessor() && p.value.bits() == self.store.registers()[intrinsic::NOT_BUILT].get().bits() => fresh,
             Some(p) if p.attrs.accessor() => {
                 // V8 takes a getter or setter away before it puts the function there, so the name moves behind
                 // the others, where a program that lists them finds it.
                 self.store.remove(global.get(), key);
-                Attrs::DATA
+                fresh
             }
-            _ => Attrs::DATA,
+            _ => fresh,
         };
         let cx = Scope::open(self);
         let undefined = cx.cell(cx.undefined())?;

@@ -13,6 +13,8 @@ pub(super) struct Global {
     pub(super) setter: Value,
     /// When it was last added: the order `own_keys` gives.
     pub(super) stamp: u64,
+    pub(super) lex_state: u8,
+    pub(super) lex_value: Value,
 }
 
 impl Heap {
@@ -49,6 +51,8 @@ impl Heap {
                 value: Value::hole(),
                 setter: Value::undefined(),
                 stamp: 0,
+                lex_state: 0,
+                lex_value: Value::hole(),
             });
         }
         Some(&mut slot.globals[g])
@@ -170,6 +174,9 @@ impl Model {
         let heap = self.heap.borrow();
         let Some(slot) = heap.realms[heap.active_realm as usize].as_ref() else { return Value::hole() };
         let Some(g) = slot.globals.get(global as usize) else { return Value::hole() };
+        if g.lex_state != 0 {
+            return g.lex_value;
+        }
         if g.present && !g.attrs.accessor() {
             g.value
         } else {
@@ -182,10 +189,61 @@ impl Model {
         let active = heap.active_realm as usize;
         let Some(slot) = heap.realms[active].as_mut() else { return false };
         let Some(g) = slot.globals.get_mut(global as usize) else { return false };
+        if g.lex_state != 0 {
+            if g.lex_state == 1 && g.lex_value.kind() != Kind::Hole {
+                g.lex_value = value;
+                return true;
+            }
+            return false;
+        }
         let plain = g.present && !g.attrs.accessor() && g.attrs.writable();
         if plain {
             g.value = value;
         }
         plain
+    }
+
+    pub(super) fn global_has_lex_impl(&self, global: u32) -> bool {
+        let heap = self.heap.borrow();
+        heap.realms[heap.active_realm as usize]
+            .as_ref()
+            .and_then(|s| s.globals.get(global as usize))
+            .is_some_and(|g| g.lex_state != 0)
+    }
+
+    pub(super) fn global_lex_status_impl(&self, global: u32) -> u8 {
+        let heap = self.heap.borrow();
+        let Some(g) = heap.realms[heap.active_realm as usize]
+            .as_ref()
+            .and_then(|s| s.globals.get(global as usize))
+        else {
+            return 0;
+        };
+        if g.lex_state == 0 {
+            0
+        } else if g.lex_value.kind() == Kind::Hole {
+            1
+        } else if g.lex_state == 2 {
+            2
+        } else {
+            0
+        }
+    }
+
+    pub(super) fn global_declare_lex_impl(&self, global: u32, immutable: bool) {
+        let mut heap = self.heap.borrow_mut();
+        let active = heap.active_realm;
+        if let Some(g) = heap.ensure_global(active, global as usize) {
+            g.lex_state = if immutable { 2 } else { 1 };
+            g.lex_value = Value::hole();
+        }
+    }
+
+    pub(super) fn global_init_lex_impl(&self, global: u32, value: Value) {
+        let mut heap = self.heap.borrow_mut();
+        let active = heap.active_realm as usize;
+        if let Some(g) = heap.realms[active].as_mut().and_then(|s| s.globals.get_mut(global as usize)) {
+            g.lex_value = value;
+        }
     }
 }

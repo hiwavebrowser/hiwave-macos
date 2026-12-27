@@ -39,6 +39,7 @@ mod generator;
 mod iteration;
 mod module;
 mod regexp;
+mod script;
 mod source;
 use source::SourceMap;
 use boa_ast::LinearSpan;
@@ -46,6 +47,7 @@ mod tagged;
 use generator::Hoisted;
 use iteration::Bind;
 pub use module::compile_module;
+pub use script::compile_script;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompileError {
@@ -291,6 +293,8 @@ struct Unit<'a> {
     assigned: RefCell<HashSet<Sym>>,
     /// In a module: the slot of the import that stands for `ns.name`, by `ns` and `name`.
     members: RefCell<HashMap<(Sym, Sym), u16>>,
+    /// In a classic script (`compile_script`): top-level `let`/`const`/`class` names that initialize via `InitGlobalLex`.
+    top_lex: HashSet<Sym>,
 }
 
 /// A class declaration or expression.
@@ -394,7 +398,7 @@ impl<'a> Unit<'a> {
             methods: interner.get_or_intern("%methods"),
             meta: interner.get_or_intern("%meta"),
         };
-        Unit { interner, own, source: SourceMap::new(source), assigned: RefCell::default(), members: RefCell::default() }
+        Unit { interner, own, source: SourceMap::new(source), assigned: RefCell::default(), members: RefCell::default(), top_lex: HashSet::new() }
     }
 
     fn function(
@@ -833,7 +837,14 @@ impl<'a> Body<'a, '_> {
 
     /// Runs `name`'s declaration: stores `a` without a check, and code from here on may skip its own.
     fn initialise(&mut self, name: Sym, a: u8) -> R {
-        let Some((i, b)) = self.find(name) else { return self.write(name, a) };
+        let Some((i, b)) = self.find(name) else {
+            if self.depth == 0 && self.unit.top_lex.contains(&name) {
+                let name = self.name(name)?;
+                self.asm.emit(Op::InitGlobalLex { name, a });
+                return Ok(());
+            }
+            return self.write(name, a);
+        };
         if self.chain[i].function == self.depth {
             self.put(self.chain[i].env, b.place, a);
         } else {

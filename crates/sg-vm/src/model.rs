@@ -1010,6 +1010,11 @@ impl Store for Model {
         self.global_put_impl(global, value)
     }
 
+    fn global_has_lex(&self, global: u32) -> bool { self.global_has_lex_impl(global) }
+    fn global_lex_status(&self, global: u32) -> u8 { self.global_lex_status_impl(global) }
+    fn global_declare_lex(&self, global: u32, immutable: bool) { self.global_declare_lex_impl(global, immutable); }
+    fn global_init_lex(&self, global: u32, value: Value) { self.global_init_lex_impl(global, value); }
+
     fn set_pending(&self, value: Value) {
         self.pending.set(value);
     }

@@ -90,6 +90,7 @@ impl Model {
             for g in &mut realm.globals {
                 g.value = forward(g.value, &mut new);
                 g.setter = forward(g.setter, &mut new);
+                g.lex_value = forward(g.lex_value, &mut new);
             }
         }
         for pin in &mut heap.pins {

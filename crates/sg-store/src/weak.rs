@@ -2,13 +2,13 @@
 //! external bytes on [`HeapStore`], backed by `sg-heap`'s ephemerons, weak cells, and queued host finalizers.
 
 use crate::{
-    handle, oom, HeapStore, A, BYTES_KIND, EPHEMERON_KIND, FINALIZER_KIND, FIXED, INLINE, NUMBER, PROTO,
+    handle, oom, Global, HeapStore, A, BYTES_KIND, EPHEMERON_KIND, FINALIZER_KIND, FIXED, INLINE, NUMBER, PROTO,
     WEAK_CELL_KIND, WEAK_TABLE_KIND,
 };
 use sg_heap::{Local, Scope};
 use sg_object::{object, Root};
 use sg_value::Value;
-use sg_vm::{Class, OutOfMemory, Word};
+use sg_vm::{Attrs, Class, OutOfMemory, Word};
 use std::any::Any;
 use std::cell::Cell;
 
@@ -428,5 +428,88 @@ impl HeapStore {
 
     pub(crate) fn pop_pending_cleanup_impl(&self) -> Option<(Value, Value)> {
         self.roots.pending_cleanups.borrow_mut().pop_front()
+    }
+
+    pub(crate) fn global_has_lex_impl(&self, global: u32) -> bool {
+        self.roots.globals.borrow().get(global as usize).is_some_and(|g| g.lex_state != 0)
+    }
+
+    pub(crate) fn global_lex_status_impl(&self, global: u32) -> u8 {
+        let globals = self.roots.globals.borrow();
+        let Some(g) = globals.get(global as usize) else { return 0 };
+        if g.lex_state == 0 {
+            0
+        } else if g.lex_value.kind() == sg_value::Kind::Hole {
+            1
+        } else if g.lex_state == 2 {
+            2
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn global_declare_lex_impl(&self, global: u32, immutable: bool) {
+        let idx = global as usize;
+        let atoms = self.roots.global_atoms.borrow();
+        let mut globals = self.roots.globals.borrow_mut();
+        while globals.len() <= idx {
+            let a = atoms[globals.len()];
+            globals.push(Global {
+                atom: a,
+                present: false,
+                attrs: Attrs::NONE,
+                value: Value::hole(),
+                setter: Value::undefined(),
+                stamp: 0,
+                lex_state: 0,
+                lex_value: Value::hole(),
+            });
+        }
+        globals[idx].lex_state = if immutable { 2 } else { 1 };
+        globals[idx].lex_value = Value::hole();
+    }
+
+    pub(crate) fn global_init_lex_impl(&self, global: u32, value: Value) {
+        let mut globals = self.roots.globals.borrow_mut();
+        if let Some(g) = globals.get_mut(global as usize) {
+            g.lex_value = value;
+        }
+    }
+
+    pub(crate) fn pin_impl(&self, value: Value) -> u32 {
+        let mut pins = self.roots.pins.borrow_mut();
+        if let Some(slot) = self.roots.free_pins.borrow_mut().pop() {
+            let entry = &mut pins[slot as usize];
+            debug_assert!(entry.is_none());
+            *entry = Some(value);
+            return slot;
+        }
+        let slot = u32::try_from(pins.len()).expect("fewer than 2^32 pinned handles");
+        pins.push(Some(value));
+        slot
+    }
+
+    pub(crate) fn pinned_impl(&self, handle: u32) -> Value {
+        self.roots
+            .pins
+            .borrow()
+            .get(handle as usize)
+            .copied()
+            .flatten()
+            .expect("a live pinned handle")
+    }
+
+    pub(crate) fn set_pinned_impl(&self, handle: u32, value: Value) {
+        let mut pins = self.roots.pins.borrow_mut();
+        let entry = pins.get_mut(handle as usize).expect("a live pinned handle");
+        assert!(entry.is_some(), "a live pinned handle");
+        *entry = Some(value);
+    }
+
+    pub(crate) fn unpin_impl(&self, handle: u32) {
+        let mut pins = self.roots.pins.borrow_mut();
+        let entry = pins.get_mut(handle as usize).expect("a live pinned handle");
+        assert!(entry.take().is_some(), "a live pinned handle");
+        self.roots.free_pins.borrow_mut().push(handle);
     }
 }
