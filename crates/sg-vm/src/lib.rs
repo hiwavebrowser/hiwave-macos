@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod async_fn;
+mod async_gen;
 mod attached;
 mod convert;
 mod dispose;

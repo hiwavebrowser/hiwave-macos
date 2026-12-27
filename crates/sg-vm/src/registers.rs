@@ -96,7 +96,12 @@ pub mod kept {
         ERROR_TO_STRING: 60, 1;
         AGGREGATE_ERROR_PROTO: 61, 1;
         BUFFER: 62, 1;
+        /// `%AsyncIteratorPrototype%`.
+        ASYNC_ITERATOR_PROTO: 63, 1;
         DATA_VIEW: 64, 1;
+        /// `%AsyncGeneratorFunction.prototype%` and `%AsyncGeneratorPrototype%`.
+        ASYNC_GENERATOR_FUNCTION_PROTO: 65, 1;
+        ASYNC_GENERATOR_PROTO: 66, 1;
         /// The lists of rejected promises, see `promise/rejected.rs`.
         REJECTED: 67, 1;
         /// The prototypes of `WeakMap`, `WeakSet`, `WeakRef` and `FinalizationRegistry`.

@@ -307,6 +307,7 @@ impl<S: Store> Vm<S> {
             consts.push(match k {
                 Const::Str(s) => {
                     let atom = self.store.intern(s)?;
+                    self.store.pin_atom(atom);
                     Loadable { atom, key: Key::of_units(s, |_| Ok(atom))?, global: u32::MAX }
                 }
                 Const::BigInt(limbs) => Loadable { atom: self.store.keep_bigint(false, limbs)?, key: Key::Index(0), global: u32::MAX },
@@ -331,6 +332,7 @@ impl<S: Store> Vm<S> {
             }
         }
         let name = self.store.intern(&utf16(&f.name))?;
+        self.store.pin_atom(name);
         let feedback = (0..f.feedback).map(|_| Cell::new(0)).collect();
         let templates = f.templates.iter().map(|_| Cell::new(None)).collect();
         let nested = f.functions.iter().map(|g| self.add(g)).collect::<Result<Vec<_>, _>>()?;
@@ -1410,6 +1412,9 @@ impl<S: Store> Vm<S> {
         cx.define(f, names::LENGTH, cx.int(loaded.f.length.into()), Attrs::CONFIGURABLE)?;
         cx.define(f, names::NAME, cx.key_value(Key::Name(loaded.name))?, Attrs::CONFIGURABLE)?;
         if loaded.f.flags.generator {
+            if loaded.f.flags.async_fn {
+                return self.furnish_async_generator(&cx, f);
+            }
             return self.furnish_generator(&cx, f);
         }
         if loaded.f.flags.async_fn {

@@ -167,6 +167,7 @@ impl<S: Store> Vm<S> {
             }
         }
         self.release_finalized();
+        self.store.sweep_metadata();
         match first_err {
             Some(err) => Err(err),
             None => Ok(()),
