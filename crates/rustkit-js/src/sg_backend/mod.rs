@@ -50,8 +50,6 @@ pub(crate) struct SgRuntime {
     pub(crate) byte_stash: Stash,
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
-    pub(crate) sync_net: SyncNet,
-    pub(crate) modal: Modal,
     deadline: Rc<ExecutionDeadline>,
 }
 
@@ -102,10 +100,8 @@ impl SgRuntime {
             console_handler: RefCell::new(None),
             console_buffer: RefCell::new(Vec::new()),
             byte_stash: byte_stash.clone(),
-            pixel_slot: pixel_slot.clone(),
-            blobs: blobs.clone(),
-            sync_net: sync_net.clone(),
-            modal: modal.clone(),
+            sync_net,
+            modal,
             deadline: deadline.clone(),
         });
 
@@ -135,8 +131,6 @@ impl SgRuntime {
             byte_stash,
             pixel_slot,
             blobs,
-            sync_net,
-            modal,
             deadline,
         })
     }

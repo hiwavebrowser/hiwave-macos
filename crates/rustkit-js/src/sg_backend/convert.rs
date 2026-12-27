@@ -40,7 +40,6 @@ pub(crate) struct BlobStore {
     pub(crate) total_bytes: usize,
     pub(crate) limit: usize,
     pub(crate) random: Option<fn(usize) -> Option<Vec<u8>>>,
-    pub(crate) seq: u64,
 }
 
 impl Default for BlobStore {
@@ -51,7 +50,6 @@ impl Default for BlobStore {
             total_bytes: 0,
             limit: MAX_BLOB_STORE_BYTES,
             random: None,
-            seq: 0,
         }
     }
 }
@@ -72,24 +70,6 @@ impl BlobStore {
             Some(rec)
         } else {
             None
-        }
-    }
-
-    pub(crate) fn create(&mut self, realm: usize, bytes: Vec<u8>, mime: String) -> Option<String> {
-        if self.total_bytes.saturating_add(bytes.len()) > self.limit {
-            return None;
-        }
-        self.seq += 1;
-        let origin = self.origin_of(realm).to_owned();
-        let url = format!("blob:{origin}/sg-{}", self.seq);
-        self.total_bytes += bytes.len();
-        self.records.insert(url.clone(), BlobRecord { realm, origin, bytes, mime });
-        Some(url)
-    }
-
-    pub(crate) fn revoke(&mut self, url: &str) {
-        if let Some(rec) = self.records.remove(url) {
-            self.total_bytes = self.total_bytes.saturating_sub(rec.bytes.len());
         }
     }
 

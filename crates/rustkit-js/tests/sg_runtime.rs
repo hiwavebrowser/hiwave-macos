@@ -159,7 +159,10 @@ fn kept_function_console_promises_and_bytes() {
 
     rt.evaluate_script("console.log('hello', 123);").unwrap();
     rt.flush_console();
-    assert_eq!(logs.lock().unwrap().as_slice(), &[(LogLevel::Log, "hello 123".to_owned())]);
+    let captured = logs.lock().unwrap();
+    assert_eq!(captured.len(), 1);
+    assert!(matches!(captured[0].0, LogLevel::Log));
+    assert_eq!(captured[0].1, "hello 123");
 
     // Kept function survives global deletion.
     rt.evaluate_script("globalThis.fnKeep = function(x) { return x + '!'; };").unwrap();

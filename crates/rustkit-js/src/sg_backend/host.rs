@@ -1,7 +1,7 @@
 //! Host object (`__rk`), registered native callbacks, DOM wrapper handles (`Scope::alloc_host`), console, and
 //! synchronous script runner for the Striped Gorilla backend.
 
-use super::convert::{from_sg_value, to_sg_value, Blobs, PixelSlot, Stash};
+use super::convert::{from_sg_value, to_sg_value, Stash};
 use crate::limits::ExecutionDeadline;
 use crate::types::{
     ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack,
@@ -37,8 +37,6 @@ pub(crate) struct SgHostState {
     pub(crate) console_handler: RefCell<Option<Arc<ConsoleHandler>>>,
     pub(crate) console_buffer: RefCell<Vec<(LogLevel, String)>>,
     pub(crate) byte_stash: Stash,
-    pub(crate) pixel_slot: PixelSlot,
-    pub(crate) blobs: Blobs,
     pub(crate) sync_net: SyncNet,
     pub(crate) modal: Modal,
     pub(crate) deadline: Rc<ExecutionDeadline>,
