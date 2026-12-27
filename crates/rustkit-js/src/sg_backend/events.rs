@@ -301,7 +301,7 @@ pub(crate) fn describe_value(cx: &Scope<'_, HeapStore>, value: Local) -> String 
             }
         }
         Kind::Object => {
-            if cx.class(value) == Class::Error {
+            if is_error_like(cx, value) {
                 let name = read_string_prop(cx, value, "name").unwrap_or_else(|| "Error".to_owned());
                 let msg = read_string_prop(cx, value, "message").unwrap_or_default();
                 return match (name.is_empty(), msg.is_empty()) {
@@ -321,6 +321,25 @@ pub(crate) fn describe_value(cx: &Scope<'_, HeapStore>, value: Local) -> String 
         }
         Kind::Hole => "undefined".to_owned(),
     }
+}
+
+fn is_error_like(cx: &Scope<'_, HeapStore>, obj: Local) -> bool {
+    if cx.class(obj) == Class::Error {
+        return true;
+    }
+    let error_proto = cx.at(sg_vm::intrinsic::ERROR_PROTO);
+    let mut cur = obj;
+    for _ in 0..32 {
+        let Ok(proto) = cx.proto(cur) else { return false };
+        if !cx.is_object(proto) {
+            return false;
+        }
+        if cx.same(proto, error_proto) {
+            return true;
+        }
+        cur = proto;
+    }
+    false
 }
 
 fn read_string_prop(cx: &Scope<'_, HeapStore>, obj: Local, prop: &str) -> Option<String> {
@@ -370,7 +389,7 @@ pub(crate) fn build_report(
             let len = s.chars().count();
             ("string", None, keep.then_some(s), Some(len))
         }
-        Kind::Object if cx.class(value) == Class::Error => {
+        Kind::Object if is_error_like(cx, value) => {
             let raw_name = read_string_prop(cx, value, "name").unwrap_or_else(|| "Error".to_owned());
             let std_name = standard_error_name(&raw_name);
             let (msg, len) = match read_string_prop(cx, value, "message") {

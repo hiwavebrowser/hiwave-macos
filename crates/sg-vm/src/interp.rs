@@ -1304,7 +1304,7 @@ impl<S: Store> Vm<S> {
                 leave!();
                 return Err(halt);
             }
-            self.origin.record_throw(at, pc.saturating_sub(1) as u32);
+            self.origin.record_throw_in(at, pc.saturating_sub(1) as u32, &frames, outer);
             loop {
                 if let Some(h) = at.f.handler(pc - 1) {
                     pc = h.target as usize;

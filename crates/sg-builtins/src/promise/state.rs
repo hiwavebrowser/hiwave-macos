@@ -311,10 +311,22 @@ pub(super) fn run<S: Store>(cx: &Scope<'_, S>, job: Local) -> Result<(), Halt> {
         return cx.resume(on_fulfilled, value, !fulfilled);
     }
     let handler = if fulfilled { on_fulfilled } else { on_rejected };
+    let source_prov = (!fulfilled).then(|| unpack_provenance(source_state));
     let (end, inherited_prov) = if !cx.is_undefined(handler) {
-        let called = caught(cx, cx.call(handler, cx.undefined(), &[value]))?;
+        let called = if let Some((_, withheld)) = source_prov {
+            cx.with_origin(
+                sg_vm::ScriptOrigin { name: std::rc::Rc::from(""), withheld },
+                || caught(cx, cx.call(handler, cx.undefined(), &[value])),
+            )?
+        } else {
+            caught(cx, cx.call(handler, cx.undefined(), &[value]))?
+        };
         let prov = if called.is_err() {
-            let withheld = cx.take_throw_site().and_then(|s| s.origin.withheld);
+            let withheld = cx
+                .take_throw_site()
+                .and_then(|s| s.origin.withheld)
+                .or_else(|| cx.current_origin().and_then(|o| o.withheld))
+                .or_else(|| source_prov.and_then(|(_, w)| w));
             let realm = cx.store().function_realm(cx.peek(handler)) as u16;
             Some(pack_provenance(realm, withheld))
         } else {
