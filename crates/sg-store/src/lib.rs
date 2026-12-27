@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, BIGINT, STRING, SYMBOL};
+pub use sg_heap::{BorrowedGuard, BorrowedSpan};
 use sg_object::{object, table, Attributes, PropertyKey, Root, Seed, ShapeTable};
 use sg_value::Value;
 use sg_vm::{
@@ -998,6 +999,7 @@ impl Store for HeapStore {
         let sg_heap::BytesInfo { length, maximum, detached } = self.heap.bytes_info(bytes).expect("not bytes");
         BytesInfo { length, maximum, detached }
     }
+    fn is_bytes_transferable(&self, bytes: Value) -> bool { self.heap.is_bytes_transferable(bytes) }
 
     fn set_bytes_length(&self, bytes: &Cell<Value>, length: u64) -> Result<bool, OutOfMemory> {
         // One that cannot be so long says so first, as in every store.

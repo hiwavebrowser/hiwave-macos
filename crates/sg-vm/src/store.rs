@@ -669,6 +669,8 @@ pub trait Store {
     /// program: the store refuses what is too long for it.
     fn new_bytes(&self, length: u64, maximum: Option<u64>) -> Result<Self::V, OutOfMemory>;
     fn bytes_info(&self, bytes: Self::V) -> BytesInfo;
+    /// Whether JS may detach/transfer these bytes (`false` for externally borrowed memory such as WebAssembly).
+    fn is_bytes_transferable(&self, _bytes: Self::V) -> bool { true }
     /// Changes the length; new bytes are zero, also where there were others before. `Ok(false)`, and nothing changes,
     /// without a maximum, above it, and when they are detached.
     fn set_bytes_length(&self, bytes: &Cell<Self::V>, length: u64) -> Result<bool, OutOfMemory>;

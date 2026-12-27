@@ -1,8 +1,22 @@
-//! Borrow only the visible bytes of a live BufferSource, without invoking user properties.
-use crate::HeapStore;
+//! Borrow only the visible bytes of a live BufferSource, without invoking user properties, and create
+//! non-transferable borrowed bytes views over externally owned storage (such as `WebAssembly.Memory`).
+use crate::{HeapStore, BYTES_KIND};
+use sg_heap::BorrowedSpan;
 use sg_vm::{Class, Halt, Local, Scope};
 
 impl HeapStore {
+    /// Creates a non-transferable `BYTES_KIND` value viewing externally owned storage in `span` (for example,
+    /// `WebAssembly.Memory.buffer`). Automatically appears detached once `span`'s [`sg_heap::BorrowedGuard`] is
+    /// dropped or detached.
+    pub fn borrow_bytes<'s>(cx: &'s Scope<'_, Self>, span: BorrowedSpan) -> Result<Local<'s>, Halt> {
+        let value = {
+            let scope = cx.store().heap.scope();
+            let bytes = scope.borrow_bytes(BYTES_KIND, span).map_err(|_| Halt::Unsupported("out of memory"))?;
+            scope.get(bytes)
+        };
+        cx.root(value)
+    }
+
     /// No SG allocation, mutation, collection or JS re-entry inside the callback.
     /// The slice cannot escape the borrow. Non-buffers and unavailable views return None.
     pub fn with_buffer_source<R>(

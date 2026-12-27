@@ -621,6 +621,10 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().bytes_info(self.peek(bytes))
     }
 
+    pub fn is_bytes_transferable(&self, bytes: Local) -> bool {
+        self.store().is_bytes_transferable(self.peek(bytes))
+    }
+
     /// Whether they have this length now: not when there is no memory, nor when they cannot be that long.
     pub fn set_bytes_length(&self, bytes: Local, length: u64) -> R<bool> {
         self.charge(FUEL)?;
