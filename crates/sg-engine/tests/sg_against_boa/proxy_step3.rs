@@ -75,8 +75,7 @@ fn proxy_rule2_markers_and_global_still_stop() {
         "makeProxy(DataView.prototype, {}).getBigInt64;",
         "makeProxy(console, {}).memory;",
         "makeProxy(Intl, {}).DateTimeFormat;",
-        "makeProxy(Intl.NumberFormat.prototype, {}).formatRange;",
-        "makeProxy(Intl.PluralRules.prototype, {}).selectRange;",
+        "makeProxy(Intl, {}).RelativeTimeFormat;",
         "makeProxy(Intl.Locale.prototype, {}).getCalendars;",
     ];
     on_script_thread(move || {
