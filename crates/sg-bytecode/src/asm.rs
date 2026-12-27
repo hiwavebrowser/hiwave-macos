@@ -1,5 +1,5 @@
 //! Emitting code with labels.
-use crate::func::{Const, Function, Handler, Part, Position};
+use crate::func::{Const, EvalSite, Function, Handler, Part, Position};
 use crate::op::Op;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -66,6 +66,12 @@ impl Assembler {
         assert!(op.target(0).is_some(), "{} is not a jump", op.name());
         self.jumps.push((self.pc(), label));
         self.emit(op);
+    }
+
+    pub fn eval_site(&mut self, site: EvalSite) -> Result<u16, AsmError> {
+        let idx = index(self.function.eval_sites.len())?;
+        self.function.eval_sites.push(site);
+        Ok(idx)
     }
 
     pub fn feedback(&mut self) -> Result<u16, AsmError> {

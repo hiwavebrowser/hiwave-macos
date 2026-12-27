@@ -8,7 +8,7 @@ pub use rejected::{
     announce, announce_one, clear_rejections, end_of_turn, has_pending_rejections, late_handler_one, late_handlers,
     rejection_info, RejectionInfo,
 };
-pub use state::queue_call;
+pub use state::{new_promise, queue_call, reject as reject_promise, resolve as resolve_promise};
 
 use crate::iterator::wrong_receiver;
 use crate::map::species;
@@ -16,7 +16,7 @@ use crate::message::{complain, wrong_value};
 use crate::reflect::not_applicable;
 use crate::{built, constructor, create_from, kept, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, NativeFn, Promises, Scope, Store};
-use state::{caught, is_promise, new_promise, reject, resolve, resolving_pair, then, unused, Reaction};
+use state::{caught, is_promise, reject, resolve, resolving_pair, then, unused, Reaction};
 
 const PROTO: usize = kept::PROMISE;
 const CONSTRUCTOR: usize = kept::PROMISE + 1;

@@ -163,4 +163,9 @@ impl<S: Store> Vm<S> {
     pub fn current_page_site(&self) -> Option<ThrowSite> {
         self.origin.active_page_site()
     }
+
+    pub fn with_origin<R>(&self, origin: ScriptOrigin, f: impl FnOnce() -> R) -> R {
+        let _guard = self.origin.enter_origin(origin);
+        f()
+    }
 }

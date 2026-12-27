@@ -236,6 +236,8 @@ ops! {
     LoadImport { d: W, env: R, depth: Depth, slot: Slot, name: Name }
     /// `import.meta`, which `slot` keeps once it is made.
     ImportMeta { d: W, env: R, depth: Depth, slot: Slot }
+    /// Dynamic `import(a)`, returning a Promise for the module's namespace object.
+    ImportCall { d: W, a: R }
     /// What a `for (key in a)` loop keeps between turns. `undefined` for `null` and `undefined`, which have no
     /// keys.
     ForInStart { d: W, a: R }
@@ -245,6 +247,11 @@ ops! {
     /// What a `for (x of a)` loop reads from: `a[Symbol.iterator]()` in `d` and that object's `next` in `n`. A
     /// `TypeError` if `a` has no such method or it does not give an object.
     GetIterator { d: W, n: W, a: R }
+    /// What a `for await (x of a)` loop reads from: `a[Symbol.asyncIterator]()` if present (with `sync = false`),
+    /// falling back to `a[Symbol.iterator]()` (with `sync = true`).
+    GetAsyncIterator { d: W, n: W, a: R, sync: W }
+    /// Throws a `TypeError` if `a` is not an object (used by async iterator steps and closes).
+    CheckIterResult { a: R }
     /// Calls `n` on iterator `i`: the next value, or a jump when the iterator says it is done. A `TypeError` if the
     /// call does not give an object.
     IteratorStep { d: W, i: R, n: R, to: To }
@@ -252,6 +259,16 @@ ops! {
     /// `quiet` 0 the loop is leaving in good order: what the call throws is thrown, and so is a `TypeError` if it
     /// does not give an object. With `quiet` 1 the loop is already throwing: whatever the call does is dropped.
     IteratorClose { i: R, quiet: Int8 }
+    /// Adds `a` to the disposable stack array `stack` (`async_mode = 0` for `using`, `1` for `await using`).
+    AddDisposable { stack: R, a: R, async_mode: Int8 }
+    /// Disposes all resources in `stack` synchronously in LIFO order; if `why == 1`, suppresses secondary throws
+    /// against `err` with `SuppressedError` and rethrows the resulting error.
+    DisposeSync { stack: R, err: R, why: R }
+    /// Pops the last `(method, value, mode)` triple from `stack` into `(d, o, mode)`, setting `mode = -1` if empty.
+    DisposePop { d: W, o: W, mode: W, stack: R }
+    /// Combines `new_err` with `prev` into `d`: if `has_err` is truthy, builds `SuppressedError(new_err, prev)`,
+    /// otherwise writes `new_err` directly.
+    SuppressError { d: W, prev: R, new_err: R, has_err: R }
     /// One element of an array pattern. `done` says the iterator is finished, or threw: then `d` is `undefined`
     /// and nothing is asked. Otherwise `done` is true while `next` runs, and false again when it gave a value.
     IteratorNext { d: W, i: R, n: R, done: R }
@@ -284,6 +301,8 @@ ops! {
     DeclareGlobalLex { name: Name, immutable: Int8 }
     /// Initializes an existing global lexical binding (including `const`) with `a`.
     InitGlobalLex { name: Name, a: R }
+    /// `delete name` on the global environment: `false` for global lexical bindings, else `[[Delete]]` on `globalThis`.
+    DeleteGlobal { d: W, name: Name }
 
     // Objects. A `Name` is a property's name; a key in a register is any value and is converted when it is used.
     /// A new object whose prototype is `Object.prototype`.
@@ -367,6 +386,10 @@ ops! {
     ToKey { d: W, a: R }
     /// Throws the `TypeError` of a property read from `undefined` or `null`, before such a key is converted.
     CheckObject { a: R }
+    /// `ToObject(a)`: throws a `TypeError` for `null` or `undefined`, boxes primitives, returns objects as-is.
+    ToObject { d: W, a: R }
+    /// `ObjectEnvironmentRecord.HasBinding(o, name)`: true iff `name in o` and not blocked by `o[Symbol.unscopables]`.
+    WithHas { d: W, o: R, name: Name }
 
     /// The first instruction of a generator function's body, after its parameters and declarations: makes the
     /// generator object into `d` and keeps this frame's registers in it, to go on at `to`. The next instruction
@@ -389,6 +412,16 @@ ops! {
 
     /// `debugger;`
     Debugger { }
+    /// Allocates a 1-slot heap `Env` inside `outer` whose slot 0 holds a null-prototype object for sloppy direct `eval` `var`s.
+    EvalVarEnv { d: W, outer: R }
+    /// `true` iff object `o` has an own property `name` (for sloppy direct `eval` dynamic `var` lookup).
+    HasOwnProp { d: W, o: R, name: Name }
+    /// Defines a configurable own data property `name` on sloppy direct `eval`'s dynamic `var` object `o` if absent.
+    DeclareEvalVar { o: R, name: Name }
+    /// Direct `eval(...)` call at `eval_sites[site]`: runs direct eval if `r[w]` is the realm's intrinsic `eval`, else calls `r[w]`.
+    DirectEval { d: W, w: Window, argc: Argc, env: R, site: Slot }
+    /// Direct `eval(...args)` call with spread arguments at `eval_sites[site]`.
+    DirectEvalList { d: W, f: R, list: R, env: R, site: Slot }
     /// Stops the program as unsupported, with the words of [`crate::Function::not_built`]: the code of a function
     /// whose body has something the compiler does not have yet.
     NotBuilt { }

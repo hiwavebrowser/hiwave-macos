@@ -79,6 +79,44 @@ pub struct Flags {
     pub script: bool,
 }
 
+/// Kind of a binding captured in a direct `eval` site's enclosing scope chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EvalBindingKind {
+    Var,
+    Let,
+    Const,
+    SelfName,
+}
+
+/// One statically known binding in an enclosing heap environment visible to direct `eval`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EvalBinding {
+    pub name: String,
+    pub slot: u16,
+    pub kind: EvalBindingKind,
+}
+
+/// One enclosing heap environment along the chain from a direct `eval` call site outward.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EvalScope {
+    /// True if slot 0 of this environment holds a sloppy function's dynamic `eval` var object.
+    pub eval_vars: bool,
+    /// True if this scope is the enclosing function's `VariableEnvironment`.
+    pub var_scope: bool,
+    /// Static bindings stored in this scope's heap `Env` slots.
+    pub bindings: Vec<EvalBinding>,
+}
+
+/// Static lexical/variable environment snapshot at a direct `eval(...)` call site.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EvalSite {
+    pub strict: bool,
+    pub in_function: bool,
+    pub arrow: bool,
+    /// Enclosing heap environments ordered outermost to innermost, matching the runtime `Env` chain.
+    pub scopes: Vec<EvalScope>,
+}
+
 /// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses
 /// `arguments` has that object next ([`Flags::arguments`]), and one that reads `new.target` has that after it
 /// ([`Flags::new_target`]).
@@ -104,6 +142,8 @@ pub struct Function {
     pub templates: Vec<Box<[Part]>>,
     pub handlers: Vec<Handler>,
     pub positions: Vec<Position>,
+    /// Static scope snapshots for direct `eval(...)` calls in this function ([`Op::DirectEval`]).
+    pub eval_sites: Vec<EvalSite>,
     /// What the compiler does not have yet, for a function whose body it could not compile: its code is then one
     /// [`Op::NotBuilt`], so the program stops when the function is called and not before.
     pub not_built: Option<&'static str>,

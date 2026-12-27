@@ -54,6 +54,16 @@ impl<S: Store> Vm<S> {
             }
         }
         cx.set_slot(state, PC, cx.int(to as i32));
+        if cx.class(state) == Class::AsyncGenerator {
+            cx.set_slot(state, crate::async_gen::AG_WAIT_KIND, cx.int(crate::async_gen::WAIT_BODY));
+            cx.set_slot(state, STATE, cx.int(crate::async_gen::AG_AWAIT));
+            if let Err(err) = (self.promises.get().wait)(&cx, awaited, state) {
+                cx.set_slot(state, STATE, cx.int(RUNNING));
+                return Err(err);
+            }
+            self.store.registers()[base + usize::from(d)].set(S::V::undefined());
+            return Ok(());
+        }
         cx.set_slot(state, STATE, cx.int(WAITING));
         if let Err(err) = (self.promises.get().wait)(&cx, awaited, state) {
             cx.set_slot(state, STATE, cx.int(RUNNING));
@@ -91,6 +101,9 @@ impl<S: Store> Vm<S> {
     fn resume_async(&self, state: &Cell<S::V>, value: &Cell<S::V>, throws: bool) -> R<()> {
         if !state.get().is_object() {
             return Err(Halt::Unsupported("await"));
+        }
+        if self.store.class(state.get()) == Class::AsyncGenerator {
+            return self.resume_async_gen(state, value, throws);
         }
         let store = &self.store;
         if self.too_deep() {

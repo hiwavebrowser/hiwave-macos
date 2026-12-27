@@ -19,7 +19,7 @@ mod space;
 mod value;
 mod weak;
 
-pub use bytes::BytesInfo;
+pub use bytes::{BorrowedGuard, BorrowedSpan, BytesInfo};
 pub use handles::{Escapable, Local, Scope};
 pub use raw::RootSource;
 pub use value::{BIGINT, OBJECT, STRING, SYMBOL};
@@ -136,6 +136,7 @@ const WEAK_YOUNG: u64 = 1 << 10;
 const WEAK_NOTIFY: u64 = 1 << 11;
 const WEAK_CLEARED: u64 = 1 << 12;
 const CARDS: u64 = 1 << 13;
+const BORROWED: u64 = 1 << 14;
 
 const fn header(kind: u16, slots: u32) -> u64 {
     (slots as u64) << 32 | (kind as u64) << 16
@@ -236,6 +237,27 @@ impl<W: Word> Heap<W> {
     /// Bytes of memory the old space has from the system, free chunks included.
     pub fn old_mapped_bytes(&self) -> usize {
         self.old.borrow().mapped_bytes()
+    }
+
+    /// Visits the shape word of every live object of `kind` across the nursery and old space.
+    ///
+    /// Callers sweeping external shape tables should call this immediately after [`Heap::collect`] (or at a safe
+    /// point) so dead objects are not treated as live.
+    pub fn for_each_live_shape(&self, kind: u16, mut visit: impl FnMut(u64)) {
+        assert!(!self.collecting.get(), "shape walk during a collection");
+        let active = self.active.borrow();
+        let mut at = active.start();
+        while at < active.top() {
+            // SAFETY: `at` is the header word of an object placed sequentially in the active semispace.
+            let header = unsafe { space::read(at) };
+            if active.is_start(at) && header_kind(header) == kind {
+                // SAFETY: every live object has a shape word at `at + 8`.
+                visit(unsafe { space::read(at + 8) });
+            }
+            at += (HEADER_WORDS + header_slots(header)) as u64 * 8;
+        }
+        drop(active);
+        self.old.borrow().for_each_live_shape(kind, &mut visit);
     }
 
     /// Allocates an object and returns its address. Its slots are `EMPTY`, or zero when `sort` is `DATA` or `BYTES`

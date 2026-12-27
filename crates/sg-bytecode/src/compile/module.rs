@@ -23,6 +23,9 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
             CompileError::Syntax(e.to_string())
         }
     })?;
+    if contains(&module, ContainsSymbol::DirectEval) {
+        return unsupported("direct eval");
+    }
     let unit = Unit::new(&mut interner, source);
     let mut parts = Parts {
         unit: &unit,
@@ -230,7 +233,7 @@ impl<'a, 't> Parts<'a, 't> {
             self.imports.iter().map(|(name, n)| (*name, binding(Place::Slot(n * Module::IMPORT_SLOTS), Kind::Import))).collect();
         names.insert(unit.own.meta, binding(Place::Slot(count * Module::IMPORT_SLOTS), Kind::Import));
         // `setup` is made in the environment of the imports, which its callee register stands for.
-        let mut chain = vec![ScopeRec { function: 0, env: Some(0), names, private: HashMap::new(), id: 0 }];
+        let mut chain = vec![ScopeRec { function: 0, env: Some(0), names, private: HashMap::new(), id: 0, with_obj: false, eval_vars: false, var_scope: false }];
         let strict = Flags { strict: true, ..Flags::default() };
         let (outside, functions) = (&self.outside, &self.functions);
         let declare = |kept: bool, s: &mut Vec<Decl>| {
@@ -320,6 +323,18 @@ impl Body<'_, '_> {
         let Some((i, Bound { place: Place::Slot(slot), .. })) = self.find(self.unit.own.meta) else { return unsupported("import.meta") };
         let (env, depth) = self.reach(i)?;
         self.asm.emit(Op::ImportMeta { d, env, depth, slot });
+        Ok(())
+    }
+
+    pub(super) fn import_call(&mut self, call: &boa_ast::expression::ImportCall, d: u8) -> R {
+        if call.phase() != boa_ast::expression::ImportPhase::Evaluation {
+            return unsupported("import phase");
+        }
+        if call.options().is_some() {
+            return unsupported("import attributes");
+        }
+        let a = self.expr(call.specifier())?;
+        self.asm.emit(Op::ImportCall { d, a });
         Ok(())
     }
 }

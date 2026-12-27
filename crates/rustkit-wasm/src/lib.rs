@@ -3,7 +3,7 @@
 //! Engine configuration, limits and module metadata shared by JS bindings.
 
 // With no JS binding the interpreter helpers are compiled for standalone tests only.
-#![cfg_attr(not(feature = "boa"), expect(dead_code, reason = "no JS binding selected"))]
+#![cfg_attr(not(any(feature = "boa", feature = "sg")), expect(dead_code, reason = "no JS binding selected"))]
 
 use std::collections::HashMap;
 use wasmi::{TrapCode, ValType};
@@ -12,6 +12,11 @@ use wasmi::{TrapCode, ValType};
 mod boa;
 #[cfg(feature = "boa")]
 pub use boa::{natives, HostData, WasmRealm};
+
+#[cfg(feature = "sg")]
+mod sg;
+#[cfg(feature = "sg")]
+pub use sg::{sg_natives, SgWasmRealm};
 
 /// The deepest JS <-> wasm nesting before a call throws `RangeError`, as
 /// Chrome's stack overflow does (Chrome 148: an unbounded JS <-> wasm

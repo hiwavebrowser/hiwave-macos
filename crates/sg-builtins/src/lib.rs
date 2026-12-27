@@ -46,7 +46,7 @@ mod weak;
 
 pub use promise::{
     announce, announce_one, clear_rejections, end_of_turn, has_pending_rejections, late_handler_one, late_handlers,
-    queue_call, queue_microtask, rejection_info, RejectionInfo,
+    new_promise, queue_call, queue_microtask, reject_promise, rejection_info, resolve_promise, RejectionInfo,
 };
 use sg_vm::{intrinsic, kept, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 

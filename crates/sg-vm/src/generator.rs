@@ -43,6 +43,9 @@ impl<S: Store> Vm<S> {
     /// [`sg_bytecode::Op::Generator`]: the generator of the call whose frame is at `base`, into register `d`.
     #[inline(never)]
     pub(crate) fn generator_made(&self, f: &Function, base: usize, d: u8, to: u32) -> R<()> {
+        if f.flags.async_fn {
+            return self.async_gen_made(f, base, d, to);
+        }
         let size = u16::try_from(f.frame_size()).map_err(|_| Halt::Unsupported("a generator with a frame this large"))?;
         let registers = self.store.registers();
         let cx = Scope::open(self);

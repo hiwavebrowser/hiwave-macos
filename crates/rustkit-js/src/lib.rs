@@ -71,7 +71,9 @@ mod module_tests;
 mod wasm_tests;
 
 #[cfg(feature = "boa")]
-use limits::{note_deadline_trip, reentry_note, reentry_reset, NATIVE_STACK_BUDGET, OUTSIDE_SCRIPT_US};
+use limits::{note_deadline_trip, reentry_note, reentry_reset, NATIVE_STACK_BUDGET};
+#[cfg(any(feature = "boa", feature = "sg"))]
+use limits::OUTSIDE_SCRIPT_US;
 use limits::{clear_deadline_trip, ExecutionDeadline, DIAG_CONTROL, DIAG_STAMP};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -1431,7 +1433,7 @@ impl JsRuntime {
             Ok(())
         }
         #[cfg(not(feature = "boa"))]
-        Err(JsError::NotInitialized)
+        self.sg.enable_webassembly()
     }
 
     /// Evaluate JavaScript code as one of the embedder's own scripts: its
@@ -2109,7 +2111,7 @@ impl JsRuntime {
         #[cfg(feature = "boa")]
         { self.blobs.borrow_mut().limit = Some(bytes); }
         #[cfg(feature = "sg")]
-        { self.sg.blobs.borrow_mut().limit = bytes; }
+        { self.sg.blobs.borrow_mut().limit = Some(bytes); }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = bytes;
     }
@@ -2675,7 +2677,7 @@ type SyncNet = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) ->
 /// Run `wait` (a wait for the embedder, not script): the open turn's watchdog stamp is paused
 /// through it, and the execution's deadline and the engine's charge (`outside_script_us`) are
 /// moved by it.
-#[cfg(feature = "boa")]
+#[cfg(any(feature = "boa", feature = "sg"))]
 fn outside_script<T>(open: &ExecutionDeadline, wait: impl FnOnce() -> T) -> T {
     let stamp = open.stamp.borrow().clone();
     let paused = stamp.as_ref().map_or(0, |stamp| stamp.pause_turn());
