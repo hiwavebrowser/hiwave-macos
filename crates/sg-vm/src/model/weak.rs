@@ -1,6 +1,6 @@
 //! Weak collections, ephemeron tracing, host-data objects, and zero-copy external bytes for [`Model`].
 
-use super::{index, Bytes, Code, Heap, Model, Object, SameKey, Value, OBJECT, PAYLOAD};
+use super::{index, tagged, Bytes, Code, Heap, Model, Object, SameKey, Value, OBJECT, PAYLOAD};
 use crate::store::{Class, Kind, OutOfMemory, Word};
 use std::any::Any;
 use std::cell::Cell;
@@ -326,6 +326,30 @@ impl Model {
         matches!(heap.object(cell), Object::WeakCell(c) if !c.registry.is_undefined())
     }
 
+    pub(super) fn drain_cleared_finalizers_impl(&self) {
+        let mut heap = self.heap.borrow_mut();
+        let cells = std::mem::take(&mut heap.cleared_finalizers);
+        for cell in cells {
+            let i = index(cell, heap.base, heap.objects.len());
+            let pair = if let Object::WeakCell(c) = &mut heap.objects[i] {
+                if !c.registry.is_undefined() {
+                    let reg = c.registry;
+                    let held = c.held;
+                    c.registry = Value::undefined();
+                    c.held = Value::undefined();
+                    Some((reg, held))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if let Some(pair) = pair {
+                heap.pending_cleanups.push_back(pair);
+            }
+        }
+    }
+
     pub(super) fn pop_pending_cleanup_impl(&self) -> Option<(Value, Value)> {
         self.heap.borrow_mut().pending_cleanups.pop_front()
     }
@@ -423,8 +447,15 @@ pub(super) fn finish_weak_collect(
         }
     }
 
+    // Retain only still-live cleared finalizer cells (never resurrecting dead registries).
+    heap.cleared_finalizers.retain_mut(|cell| {
+        let Some(moved_cell) = is_live(*cell, moved) else { return false };
+        *cell = moved_cell;
+        true
+    });
+
     // Clear dead entries from WeakMap, WeakSet, and WeakCell.
-    for obj in new.iter_mut() {
+    for (idx, obj) in new.iter_mut().enumerate() {
         match obj {
             Object::Obj(o) => {
                 if let Some(wm) = &mut o.weak_map {
@@ -451,9 +482,9 @@ pub(super) fn finish_weak_collect(
                     } else {
                         c.target = Value::hole();
                         if c.notify && !c.registry.is_undefined() {
-                            heap.pending_cleanups.push_back((c.registry, c.held));
-                            c.registry = Value::undefined();
-                            c.held = Value::undefined();
+                            // Keep `registry`/`held` intact until `drain_cleared_finalizers` at end_of_turn so
+                            // `unregister(token)` within the same turn still sees the cell as active.
+                            heap.cleared_finalizers.push(tagged(OBJECT, base + idx as u64));
                         }
                     }
                 }

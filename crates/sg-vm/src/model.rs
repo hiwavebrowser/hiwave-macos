@@ -199,6 +199,7 @@ struct Heap {
     pins: Vec<Option<Value>>,
     free_pins: Vec<u32>,
     kept_objects: Vec<Value>,
+    cleared_finalizers: Vec<Value>,
     pending_cleanups: VecDeque<(Value, Value)>,
     dead_host: Vec<Box<dyn Any>>,
 }
@@ -1077,6 +1078,6 @@ impl Store for Model {
     fn new_finalizer_cell(&self, target: &Cell<Value>, registry: &Cell<Value>, held: &Cell<Value>) -> Result<Value, OutOfMemory> { self.new_finalizer_cell_impl(target, registry, held) }
     fn cancel_finalizer_cell(&self, cell: Value) -> bool { self.cancel_finalizer_cell_impl(cell) }
     fn is_finalizer_live(&self, cell: Value) -> bool { self.is_finalizer_live_impl(cell) }
-    fn drain_cleared_finalizers(&self) {}
+    fn drain_cleared_finalizers(&self) { self.drain_cleared_finalizers_impl(); }
     fn pop_pending_cleanup(&self) -> Option<(Value, Value)> { self.pop_pending_cleanup_impl() }
 }
