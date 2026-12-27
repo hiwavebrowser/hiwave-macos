@@ -242,9 +242,19 @@ fn frames<S: Store>(
     use std::fmt::Write;
     let mut text = StackText(Vec::new());
     let mut depth = 0;
+    let mut caller = args;
     while left > 0 {
         *visited += 1;
-        let (callee, f, pc, construct) = args.frame(depth)?;
+        let Some((callee, f, pc, construct)) = caller.frame(depth) else {
+            let (method, parent) = caller.callback_parent()?;
+            caller = parent;
+            depth = 0;
+            if skip.is_none() {
+                write!(text, "\n    at {method} (<anonymous>)").ok()?;
+                left -= 1;
+            }
+            continue;
+        };
         depth += 1;
         let script = cx.is_undefined(callee);
         if let Some(until) = skip {
