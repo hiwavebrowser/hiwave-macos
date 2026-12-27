@@ -58,7 +58,7 @@ impl HeapStore {
 
     pub(crate) fn take_bytes_impl(&self, bytes: Vec<u8>) -> Result<Value, OutOfMemory> {
         let scope = self.heap.scope();
-        let b = scope.take_bytes(BYTES_KIND, bytes).map_err(oom)?;
+        let b = scope.take_bytes(BYTES_KIND, bytes, None).map_err(|_| OutOfMemory)?;
         Ok(scope.get(b))
     }
 

@@ -242,7 +242,7 @@ fn register<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
     let cell = cx.new_finalizer_cell(target, this, held)?;
     let mut cells = cx.slot(this, REG_CELLS)?;
-    let len = cx.length(cells);
+    let len = cx.array_length(cells);
     if len >= 64 && len.is_power_of_two() {
         // Compact out drained or cancelled cells so the registry's internal list stays O(live).
         let fresh = cx.array()?;
@@ -259,7 +259,7 @@ fn register<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         cx.set_slot(this, REG_CELLS, fresh);
         cells = fresh;
     }
-    let idx = cx.length(cells);
+    let idx = cx.array_length(cells);
     cx.define(cells, Key::Index(idx), cell, Attrs::DATA)?;
 
     if has_token {
@@ -272,7 +272,7 @@ fn register<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
                 list
             }
         };
-        let n = cx.length(list);
+        let n = cx.array_length(list);
         cx.define(list, Key::Index(n), cell, Attrs::DATA)?;
     }
     Ok(cx.undefined())
@@ -290,7 +290,7 @@ fn unregister<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         return Ok(cx.boolean(false));
     };
     cx.weak_map_delete(tokens, token);
-    let len = cx.length(list);
+    let len = cx.array_length(list);
     let mut removed = false;
     for i in 0..len {
         let e = cx.child();
