@@ -143,7 +143,7 @@ fn emit_script_list(f: &mut Body<'_, '_>, list: &StatementList, result: u8) -> R
                     let cond = f.expr(i.cond())?;
                     let else_label = f.asm.label();
                     let end_label = f.asm.label();
-                    f.asm.jump(Op::JumpIfFalse { a: cond, to: 0 }, else_label);
+                    f.asm.jump(Op::JumpFalse { a: cond, to: 0 }, else_label);
                     f.free(cond);
                     match i.body() {
                         Statement::Expression(e) => emit_expr_result(f, e, result)?,
