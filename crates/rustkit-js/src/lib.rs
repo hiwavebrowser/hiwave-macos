@@ -1411,7 +1411,7 @@ impl JsRuntime {
             Ok(())
         }
         #[cfg(not(feature = "boa"))]
-        Err(JsError::NotInitialized)
+        self.sg.enable_webassembly()
     }
 
     /// Evaluate JavaScript code as one of the embedder's own scripts: its
