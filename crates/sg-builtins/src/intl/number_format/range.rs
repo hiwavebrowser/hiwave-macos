@@ -140,12 +140,22 @@ fn write(
     // Chrome counts a non-breaking space after a shared currency code in the start span.
     // Both spans then end one unit early. A field crossing the end is marked shared.
     let shift = from > 0 && a.value(from - 1) == "\u{a0}";
-    for i in 0..left {
+    // Adjacent accounting parentheses and the separator form one literal in Chrome.
+    let close = !collapse && a.text.ends_with(')');
+    let open = !collapse && b.text.starts_with('(');
+    let dash = match (close, open) {
+        (true, true) => ") – (",
+        (true, false) => ") – ",
+        (false, true) => " – (",
+        (false, false) if spaced => " – ",
+        _ => "–",
+    };
+    for i in 0..left - usize::from(close) {
         let source = if i < from - usize::from(shift) || (shift && i + 1 == left) { SHARED } else { START };
         put(a.fields[i].0, a.value(i), source)?;
     }
-    put("literal", if spaced { " – " } else { "–" }, if shift { END } else { SHARED })?;
-    for i in to..right {
+    put("literal", dash, if shift { END } else { SHARED })?;
+    for i in to + usize::from(open)..right {
         put(b.fields[i].0, b.value(i), if shift && i + 1 == right { SHARED } else { END })?;
     }
     for i in right..b_end {
