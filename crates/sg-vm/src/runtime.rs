@@ -89,19 +89,23 @@ impl<S: Store> Vm<S> {
     }
 
     /// `[[GetOwnProperty]]` without what must be made: a string wrapper's characters are the caller's to add, and so are
-    /// a typed array's elements.
-    fn own_stored(&self, object: S::V, key: Key) -> Option<Own<S::V>> {
-        if self.store.class(object) == Class::String && key == names::LENGTH {
-            let length = self.store.with_string(self.store.slot(object, 0), <[u16]>::len);
-            return Some(Own { attrs: Attrs::NONE, value: S::V::number(length as f64), setter: S::V::undefined() });
+    /// a typed array's elements. Reading an export that has no value yet throws.
+    fn own_stored(&self, object: S::V, key: Key) -> R<Option<Own<S::V>>> {
+        let class = self.store.class(object);
+        if class == Class::Namespace {
+            return self.namespace_own(object, key);
         }
-        let mut own = self.store.own(object, key)?;
+        if class == Class::String && key == names::LENGTH {
+            let length = self.store.with_string(self.store.slot(object, 0), <[u16]>::len);
+            return Ok(Some(Own { attrs: Attrs::NONE, value: S::V::number(length as f64), setter: S::V::undefined() }));
+        }
+        let Some(mut own) = self.store.own(object, key) else { return Ok(None) };
         if !own.attrs.accessor() {
             if let Some((env, slot)) = self.shared(object, key) {
                 own.value = self.store.env_get(env, 0, slot);
             }
         }
-        Some(own)
+        Ok(Some(own))
     }
 
     /// The parameter an arguments object's element is: its environment and slot there. From when the function
@@ -145,7 +149,7 @@ impl<S: Store> Vm<S> {
             }
             _ => {}
         }
-        Ok(self.own_stored(o, key))
+        self.own_stored(o, key)
     }
 
     /// `[[OwnPropertyKeys]]`.
@@ -183,12 +187,13 @@ impl<S: Store> Vm<S> {
                         return self.store.new_string(&[unit]).map_err(OutOfMemory::halt);
                     }
                 }
+                Class::Namespace => return self.namespace_get(o, key),
                 class if self.is_element_key(class, key) => {
                     return Ok(self.element_at(o, key).unwrap_or(S::V::undefined()));
                 }
                 _ => {}
             }
-            match self.own_stored(o, key) {
+            match self.own_stored(o, key)? {
                 Some(p) if !p.attrs.accessor() => return Ok(p.value),
                 Some(p) if p.value.is_undefined() => return Ok(S::V::undefined()),
                 Some(p) => return self.call(p.value, receiver, &[]),
@@ -260,7 +265,7 @@ impl<S: Store> Vm<S> {
                 Class::String if self.string_unit(o, key).is_some() => return Ok(true),
                 _ => {}
             }
-            if self.own_stored(o, key).is_some() {
+            if self.is_fixed(o, key) || self.own_stored(o, key)?.is_some() {
                 return Ok(true);
             }
             o = self.store.proto(o);
@@ -289,6 +294,7 @@ impl<S: Store> Vm<S> {
                     let p = cx.root(o)?;
                     return self.proxy_set(cx.cell(p)?, key, value, receiver);
                 }
+                Class::Namespace => return Ok(false),
                 Class::String if self.string_unit(o, key).is_some() => return Ok(false),
                 class if self.is_element_key(class, key) => {
                     if self.set_element_on_way(o, receiver, key, value)? {
@@ -298,7 +304,7 @@ impl<S: Store> Vm<S> {
                 }
                 _ => {}
             }
-            match self.own_stored(o, key) {
+            match self.own_stored(o, key)? {
                 Some(p) if p.attrs.accessor() => {
                     if p.setter.is_undefined() {
                         return Ok(false);
@@ -334,7 +340,7 @@ impl<S: Store> Vm<S> {
         if self.is_string_index(r, key) || self.is_element_key(self.store.class(r), key) {
             return self.create_data(receiver, key, value);
         }
-        match self.own_stored(r, key) {
+        match self.own_stored(r, key)? {
             Some(p) if p.attrs.accessor() || !p.attrs.writable() => Ok(false),
             Some(_) => self.put_own(receiver, key, value),
             None => self.create_data(receiver, key, value),
@@ -346,6 +352,11 @@ impl<S: Store> Vm<S> {
         let o = object.get();
         if self.store.class(o) == Class::Array && key == names::LENGTH {
             return self.set_array_length(object, value);
+        }
+        // Only as the receiver of a `Reflect.set` on another object.
+        if self.store.class(o) == Class::Namespace {
+            let desc = Descriptor { value: Some(value), getter: None, setter: None, writable: None, enumerable: None, configurable: None };
+            return self.namespace_define(o, key, &desc);
         }
         if let Some((env, slot)) = self.shared(o, key) {
             self.store.env_set(env, 0, slot, value.get());
@@ -367,7 +378,7 @@ impl<S: Store> Vm<S> {
         if self.is_element_key(self.store.class(o), key) {
             return self.create_element(object, key, value);
         }
-        match self.own_stored(o, key) {
+        match self.own_stored(o, key)? {
             Some(p) if !p.attrs.configurable() => return Ok(false),
             Some(_) => {}
             None if !self.store.extensible(o) => return Ok(false),
@@ -463,13 +474,13 @@ impl<S: Store> Vm<S> {
         if self.store.class(o) == Class::Proxy {
             return self.proxy_delete(object, key);
         }
-        if self.is_string_index(o, key) {
+        if self.is_fixed(o, key) {
             return Ok(false);
         }
         if self.is_element_key(self.store.class(o), key) {
             return Ok(self.element_at(o, key).is_none());
         }
-        match self.own_stored(o, key) {
+        match self.own_stored(o, key)? {
             None => Ok(true),
             Some(p) if !p.attrs.configurable() => Ok(false),
             Some(_) => {
@@ -687,6 +698,9 @@ impl<S: Store> Vm<S> {
         if class == Class::Array && key == names::LENGTH {
             return self.define_array_length(object, desc);
         }
+        if class == Class::Namespace && !matches!(key, Key::Symbol(_)) {
+            return self.namespace_define(o, key, desc);
+        }
         if class == Class::String && (key == names::LENGTH || self.string_unit(o, key).is_some()) {
             // Fixed: only a description of what is there is accepted.
             let same_value = match (desc.value, self.own_property(object, key)?) {
@@ -701,7 +715,7 @@ impl<S: Store> Vm<S> {
         }
         let cx = Scope::open(self);
         let undefined = cx.cell(cx.undefined())?;
-        let Some(current) = self.own_stored(o, key) else {
+        let Some(current) = self.own_stored(o, key)? else {
             if !self.store.extensible(o) {
                 return Ok(false);
             }

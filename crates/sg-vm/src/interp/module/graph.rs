@@ -4,7 +4,7 @@
 //! imports are checked and what an error says are Chrome's. Nothing here calls itself, so no graph is too deep for the
 //! native stack.
 use sg_bytecode::{Module, Name, Wanted};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// A module by its number.
@@ -21,6 +21,8 @@ pub(super) enum Binding {
         fixed: bool,
     },
     Namespace(ModuleId),
+    /// The module has no such export, or `export *` gives it two meanings: only for [`Wanted::Member`].
+    Missing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +192,16 @@ impl<F: Clone> Graph<F> {
                 out.push(Linked { module, imports: self.check(module)? });
             }
         }
+        // Last, because Chrome does not look for these when it links, and what is found is remembered.
+        for l in &mut out {
+            let code = self.code(l.module).clone();
+            for (import, binding) in code.imports.iter().zip(&mut l.imports) {
+                if let Wanted::Member(name) = &import.wanted {
+                    let (target, specifier) = self.target(l.module, import.request)?;
+                    *binding = self.resolve(target, name, &specifier).unwrap_or(Binding::Missing);
+                }
+            }
+        }
         Ok(out)
     }
 
@@ -214,6 +226,7 @@ impl<F: Clone> Graph<F> {
             let binding = match &import.wanted {
                 Wanted::Namespace => Binding::Namespace(target),
                 Wanted::Export(name) => self.resolve(target, name, &specifier)?,
+                Wanted::Member(_) => Binding::Missing,
             };
             found.push((i, binding));
         }
@@ -223,6 +236,22 @@ impl<F: Clone> Graph<F> {
         }
         found.sort_by_key(|(i, _)| *i);
         Ok(found.into_iter().map(|(_, binding)| binding).collect())
+    }
+
+    /// The exports a namespace object of `module` shows, in the order of their names. One that `export *` gives two
+    /// meanings is left out.
+    pub(super) fn exports(&mut self, module: ModuleId) -> Vec<(Name, Binding)> {
+        let (mut names, mut seen, mut open) = (BTreeSet::new(), HashSet::from([module]), vec![module]);
+        while let Some(at) = open.pop() {
+            let node = self.node(at);
+            let own = node.code.locals.iter().map(|l| &l.export).chain(node.code.indirect.iter().map(|e| &e.export));
+            // `export *` does not pass a `default` on.
+            names.extend(own.filter(|name| at == module || !is_default(name)).cloned());
+            let targets = node.code.stars.iter().filter_map(|request| node.targets[*request as usize]);
+            open.extend(targets.filter(|target| seen.insert(*target)));
+        }
+        let nobody: Name = Rc::new([]);
+        names.into_iter().filter_map(|name| self.resolve(module, &name, &nobody).ok().map(|binding| (name, binding))).collect()
     }
 
     /// What export `name` of `module` is.
@@ -259,7 +288,7 @@ impl<F: Clone> Graph<F> {
         let (module, specifier) = self.target(ask.module, export.request)?;
         match &export.wanted {
             Wanted::Namespace => self.settle(&ask, Some(Binding::Namespace(module))),
-            Wanted::Export(name) => {
+            Wanted::Export(name) | Wanted::Member(name) => {
                 open.push(Open::Same(ask));
                 Ok(Turn::Ask(Ask { module, name: name.clone(), specifier, must: true }))
             }
@@ -269,7 +298,7 @@ impl<F: Clone> Graph<F> {
     /// Goes on with the `export *`s of a module, which never give a `default`.
     fn stars(&mut self, ask: Ask, next: usize, found: Option<Binding>, open: &mut Vec<Open>) -> Result<Turn, Fault> {
         let request = self.code(ask.module).stars.get(next).copied();
-        let Some(request) = request.filter(|_| !ask.name.iter().copied().eq("default".encode_utf16())) else { return self.settle(&ask, found) };
+        let Some(request) = request.filter(|_| !is_default(&ask.name)) else { return self.settle(&ask, found) };
         let (module, specifier) = self.target(ask.module, request)?;
         let further = Ask { module, name: ask.name.clone(), specifier, must: false };
         open.push(Open::Stars { ask, next: next + 1, found });
@@ -370,6 +399,10 @@ impl<F: Clone> Graph<F> {
         walk.path.clear();
         walk.failed = Some(how);
     }
+}
+
+fn is_default(name: &[u16]) -> bool {
+    name.iter().copied().eq("default".encode_utf16())
 }
 
 fn fault(why: Why, ask: &Ask) -> Fault {

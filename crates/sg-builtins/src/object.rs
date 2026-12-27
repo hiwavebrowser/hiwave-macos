@@ -467,6 +467,8 @@ fn set_integrity<S: Store>(cx: &Scope<'_, S>, object: Local, frozen: bool) -> Re
         }
         return Err(cx.type_error(if frozen { "Cannot freeze" } else { "Cannot seal" }));
     }
+    // Chrome refuses to seal a module's namespace where it refuses to freeze it.
+    let frozen = frozen || cx.class(object) == Class::Namespace;
     for key in cx.own_keys(object)? {
         // Elements can be neither. V8 does the rest first, and then says so.
         if cx.is_element_key(object, key) {
