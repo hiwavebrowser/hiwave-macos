@@ -67,6 +67,20 @@ impl Decimal {
         self.round(-3, "halfEven", false);
     }
 
+    /// Normalized digits have no trailing zeros, so a digit past the point is significant.
+    pub(super) fn is_integer(&self) -> bool {
+        self.point >= self.digits.len() as i64
+    }
+
+    /// Last two decimal digits for ordinal selection, including implicit zeros.
+    pub(super) fn integer_suffix(&self) -> Option<u8> {
+        if !self.is_integer() {
+            return None;
+        }
+        let digit = |place: i64| self.digits.get((self.point - place) as usize).copied().unwrap_or(0);
+        Some(10 * digit(2) + digit(1))
+    }
+
     pub(super) fn is_one(&self) -> bool {
         self.point == 1 && self.digits == [1]
     }

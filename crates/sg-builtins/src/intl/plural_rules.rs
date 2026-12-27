@@ -44,7 +44,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     let long = options.one_of("compactDisplay", &["short", "long"])? == 1;
     settings.whole = options.number("minimumIntegerDigits", 1, 21)?.unwrap_or(1);
-    settings.digits = read_digits(cx, &options, Style::Decimal, settings.notation, &mut settings.rounding)?;
+    settings.digits = read_digits(cx, &options, Style::Decimal, settings.notation, &mut settings.rounding, &mut settings.strip)?;
     if settings.notation == COMPACT && long {
         settings.notation = COMPACT_LONG;
     }
@@ -73,20 +73,17 @@ fn form(settings: Settings, ordinal: bool, number: Number) -> &'static str {
     let Size::Finite(mut number) = number.size else { return "other" };
     let (power, after) = settings.scale(&mut number, negative);
     number.shift(3 * power);
-    let (whole, fraction) = number.text(1, if power == 0 { after } else { 0 });
     if !ordinal {
-        return if whole == "1" && fraction.is_empty() { "one" } else { "other" };
+        return if number.is_one() && (power != 0 || after == 0) { "one" } else { "other" };
     }
-    if fraction.bytes().any(|digit| digit != b'0') {
-        return "other";
-    }
-    let mut last = whole.bytes().rev();
-    match (last.next(), last.next()) {
-        (_, Some(b'1')) => "other",
-        (Some(b'1'), _) => "one",
-        (Some(b'2'), _) => "two",
-        (Some(b'3'), _) => "few",
-        _ => "other",
+    match number.integer_suffix() {
+        Some(11..=13) | None => "other",
+        Some(n) => match n % 10 {
+            1 => "one",
+            2 => "two",
+            3 => "few",
+            _ => "other",
+        },
     }
 }
 
@@ -146,6 +143,6 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
     count("roundingIncrement", 1)?;
     say("roundingMode", super::number_format::ROUNDINGS[settings.rounding])?;
     say("roundingPriority", if settings.digits == Digits::Short { "morePrecision" } else { "auto" })?;
-    say("trailingZeroDisplay", "auto")?;
+    say("trailingZeroDisplay", if settings.strip { "stripIfInteger" } else { "auto" })?;
     Ok(found)
 }
