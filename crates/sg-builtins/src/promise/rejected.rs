@@ -6,9 +6,22 @@
 //!
 //! A list names its first and last promise, and each promise the next one, in the slot that named its last reaction
 //! while it was pending. So putting one on a list needs no memory.
-use super::state::{is_unhandled, mark, state, value, ANNOUNCED, LAST as NEXT};
+use super::state::{is_unhandled, mark, state, unpack_provenance, value, ANNOUNCED, LAST as NEXT};
 use crate::kept;
 use sg_vm::{Class, Halt, Local, Scope, Store, Vm};
+
+/// Originating realm and muted-error provenance recorded on a rejected promise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RejectionInfo {
+    pub realm: u16,
+    pub withheld: Option<bool>,
+}
+
+/// Reads the originating realm and muted-error flag recorded on `promise`.
+pub fn rejection_info<S: Store>(cx: &Scope<'_, S>, promise: Local) -> Result<RejectionInfo, Halt> {
+    let (realm, withheld) = unpack_provenance(state(cx, promise)?);
+    Ok(RejectionInfo { realm, withheld })
+}
 
 // The slots of the object in the realm's register: three lists by their first and last, and two counts.
 /// Rejected in this turn.
@@ -179,5 +192,87 @@ pub fn late_handlers<S: Store>(
             empty(&each, LATE);
         }
         report(&each, promise, value(&each, promise)?)?;
+    }
+}
+
+/// Whether any unhandled rejections or late-handled announcements wait in the rejection tracker.
+pub fn has_pending_rejections<S: Store>(vm: &Vm<S>) -> Result<bool, Halt> {
+    let cx = vm.scope();
+    let lists = cx.at(kept::REJECTED);
+    if cx.is_undefined(lists) {
+        return Ok(false);
+    }
+    Ok(!cx.is_undefined(cx.slot(lists, THIS_TURN)?)
+        || !cx.is_undefined(cx.slot(lists, TURNS)?)
+        || !cx.is_undefined(cx.slot(lists, LATE)?))
+}
+
+/// Drops all queued rejection lists without dispatching callbacks (used when tracking is turned off).
+pub fn clear_rejections<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
+    let cx = vm.scope();
+    if cx.is_undefined(cx.at(kept::REJECTED)) {
+        return Ok(());
+    }
+    empty(&cx, THIS_TURN);
+    empty(&cx, TURNS);
+    empty(&cx, LATE);
+    count(&cx, LISTED, 0);
+    count(&cx, HANDLED, 0);
+    Ok(())
+}
+
+/// Pops and reports at most one late-handled promise from `LATE`. Returns `Ok(true)` if one was handled.
+pub fn late_handler_one<S: Store>(
+    vm: &Vm<S>,
+    report: impl FnOnce(&Scope<'_, S>, Local, Local, RejectionInfo) -> Result<(), Halt>,
+) -> Result<bool, Halt> {
+    let cx = vm.scope();
+    let lists = cx.at(kept::REJECTED);
+    if cx.is_undefined(lists) {
+        return Ok(false);
+    }
+    let Some(promise) = take(&cx, lists, LATE)? else { return Ok(false) };
+    if cx.is_undefined(cx.slot(lists, LATE)?) {
+        empty(&cx, LATE);
+    }
+    let info = rejection_info(&cx, promise)?;
+    report(&cx, promise, value(&cx, promise)?, info)?;
+    Ok(true)
+}
+
+/// Pops at most one promise from the oldest queued turn in `TURNS`, advancing past empty turns.
+/// Calls `report` if still unhandled, then marks `ANNOUNCED` if still unhandled afterwards.
+/// Returns `Ok(true)` if an announcement ran, `Ok(false)` when the current head turn finished (or `TURNS` is empty).
+pub fn announce_one<S: Store>(
+    vm: &Vm<S>,
+    report: impl FnOnce(&Scope<'_, S>, Local, Local, RejectionInfo) -> Result<(), Halt>,
+) -> Result<bool, Halt> {
+    let cx = vm.scope();
+    let lists = cx.at(kept::REJECTED);
+    if cx.is_undefined(lists) {
+        return Ok(false);
+    }
+    let turn = cx.slot(lists, TURNS)?;
+    if cx.is_undefined(turn) {
+        return Ok(false);
+    }
+    loop {
+        let each = cx.child();
+        let Some(promise) = take(&each, turn, FIRST)? else {
+            let next = each.slot(turn, NEXT_TURN)?;
+            each.set_slot(lists, TURNS, next);
+            if each.is_undefined(next) {
+                each.set_slot(lists, TURNS + 1, next);
+            }
+            return Ok(false);
+        };
+        if is_unhandled(&each, promise)? {
+            let info = rejection_info(&each, promise)?;
+            report(&each, promise, value(&each, promise)?, info)?;
+            if is_unhandled(&each, promise)? {
+                mark(&each, promise, state(&each, promise)? | ANNOUNCED);
+            }
+            return Ok(true);
+        }
     }
 }

@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use sg_bigint::BigInt;
-use sg_store::HeapStore;
-use sg_vm::{Args, Attrs, Class, ErrorKind, Halt, Hint, Key, Kind, Local, NativeFn, Persistent, Scope, Vm};
+use sg_store::{BorrowedGuard, BorrowedSpan, HeapStore};
+use sg_vm::{kept, Args, Attrs, Class, ErrorKind, Halt, Hint, Key, Kind, Local, NativeFn, Persistent, Scope, Vm};
 use wasmi::{AsContext, AsContextMut, TrapCode, ValType};
 
 use super::{
@@ -42,14 +42,33 @@ pub struct SgHostData {
     limits: Limits,
 }
 
+struct MemoryEntry {
+    memory: wasmi::Memory,
+    view: Option<(Persistent, BorrowedGuard)>,
+}
+
+impl MemoryEntry {
+    fn invalidate(&mut self, vm: Option<&Vm<HeapStore>>) {
+        if let Some((handle, guard)) = self.view.take() {
+            guard.detach();
+            if let Some(vm) = vm {
+                vm.unpin(handle);
+            }
+        }
+    }
+}
+
 /// One SG realm's WebAssembly state.
+///
+/// `memories` is declared before `store` so every `BorrowedGuard` drops (detaching its JS
+/// `ArrayBuffer`) before `wasmi::Store` frees linear memory.
 pub struct SgWasmRealm {
     id: u64,
     engine: wasmi::Engine,
+    memories: RefCell<Vec<MemoryEntry>>,
     store: RefCell<wasmi::Store<SgHostData>>,
     modules: RefCell<Vec<(wasmi::Module, HashMap<String, u32>)>>,
     funcs: RefCell<Vec<wasmi::Func>>,
-    memories: RefCell<Vec<wasmi::Memory>>,
     memory_ids: RefCell<HashMap<String, usize>>,
     memory_bytes: Cell<usize>,
     tables: RefCell<Vec<wasmi::Table>>,
@@ -94,8 +113,13 @@ impl SgWasmRealm {
         realm
     }
 
-    /// Unpins every SG `Persistent` handle held by this realm before teardown.
+    /// Unpins every SG `Persistent` handle and detaches borrowed memory views before teardown.
     pub fn release(&self, vm: &Vm<HeapStore>) {
+        if let Ok(mut memories) = self.memories.try_borrow_mut() {
+            for entry in memories.iter_mut() {
+                entry.invalidate(Some(vm));
+            }
+        }
         if let Some(h) = self.convert.take() {
             vm.unpin(h);
         }
@@ -125,6 +149,9 @@ impl SgWasmRealm {
 
 impl Drop for SgWasmRealm {
     fn drop(&mut self) {
+        for entry in self.memories.get_mut().iter_mut() {
+            entry.invalidate(None);
+        }
         let _ = REALMS.try_with(|r| {
             if let Ok(mut map) = r.try_borrow_mut() {
                 map.remove(&self.id);
@@ -188,7 +215,7 @@ fn register_memory(realm: &SgWasmRealm, memory: wasmi::Memory) -> usize {
     *ids.entry(format!("{memory:?}")).or_insert_with(|| {
         let mut memories = realm.memories.borrow_mut();
         let id = memories.len();
-        memories.push(memory);
+        memories.push(MemoryEntry { memory, view: None });
         id
     })
 }
@@ -547,7 +574,7 @@ fn link_imports(
             }
             wasmi::ExternType::Memory(_) => {
                 let n = cx.to_number(value).unwrap_or(-1.0);
-                let mem = (n >= 0.0).then_some(n as usize).and_then(|id| realm.memories.borrow().get(id).copied());
+                let mem = (n >= 0.0).then_some(n as usize).and_then(|id| realm.memories.borrow().get(id).map(|e| e.memory));
                 let Some(mem) = mem else {
                     return Err(wasm_error(cx, "LinkError", format!("Import \"{}\" \"{}\": memory import must be a WebAssembly.Memory object", key.0, key.1)));
                 };
@@ -774,8 +801,35 @@ fn n_memory_new<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Loca
     Ok(cx.number(register_memory(&realm, mem) as f64))
 }
 
-fn n_memory_buffer<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
-    Err(cx.type_error("WebAssembly.Memory.buffer: SG shared external memory views arrive in W5c"))
+fn n_memory_buffer<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let realm = realm_from_callee(cx, args.callee())?;
+    let id = cx.to_uint32(args.get(0))? as usize;
+    let memory = {
+        let entries = realm.memories.borrow();
+        let entry = entries.get(id).ok_or_else(|| cx.type_error("no such memory"))?;
+        if let Some((handle, _)) = &entry.view {
+            return cx.pinned(*handle);
+        }
+        entry.memory
+    };
+    if realm.with_store(|s| memory.size(s.ctx()) == 0 && memory.ty(s.ctx()).maximum() != Some(0)) {
+        return Err(cx.type_error("WebAssembly.Memory.buffer: growable empty memory has no stable buffer"));
+    }
+    let (ptr, size) = realm.with_store(|s| {
+        let ctx = s.ctx();
+        (memory.data_ptr(&ctx), memory.size(&ctx) as usize * PAGE)
+    });
+    // SAFETY: `realm.store` owns the allocation and `Limits` refuses to relocate populated memories
+    // (empty memories reach here only with maximum == 0). `SgWasmRealm::release` and `Drop` detach
+    // every `BorrowedGuard` before `realm.store` drops. No Rust slice into wasmi memory is held
+    // across JS or wasmi calls.
+    let (span, guard) = unsafe { BorrowedSpan::new(ptr, size) };
+    let bytes = HeapStore::borrow_bytes(cx, span)?;
+    let buffer = cx.object_with(cx.at(kept::BUFFER), Class::ArrayBuffer, 1)?;
+    cx.set_slot(buffer, 0, bytes);
+    let handle = cx.pin(buffer);
+    realm.memories.borrow_mut()[id].view = Some((handle, guard));
+    Ok(buffer)
 }
 
 fn n_memory_grow<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
@@ -785,7 +839,7 @@ fn n_memory_grow<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Loc
     if !(0.0..=f64::from(u32::MAX)).contains(&delta) {
         return Err(cx.type_error("WebAssembly.Memory.grow(): invalid delta"));
     }
-    let mem = realm.memories.borrow().get(id).copied().ok_or_else(|| cx.type_error("no such memory"))?;
+    let mem = realm.memories.borrow().get(id).map(|e| e.memory).ok_or_else(|| cx.type_error("no such memory"))?;
     let pages = realm.with_store(|s| mem.size(s.ctx()));
     if delta == 0.0 {
         return Ok(cx.number(pages as f64));
