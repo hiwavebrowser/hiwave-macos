@@ -64,12 +64,27 @@ impl Decimal {
 
     /// Rounds to a multiple of `10^last`, a half away from zero.
     pub(super) fn round(&mut self, last: i64) {
+        self.round_at(last, false);
+    }
+
+    /// ICU relative time uses three places and rounds a tie to the even digit.
+    pub(super) fn round_time(&mut self) {
+        self.round_at(-3, true);
+    }
+
+    pub(super) fn is_one(&self) -> bool {
+        self.point == 1 && self.digits == [1]
+    }
+
+    fn round_at(&mut self, last: i64, ties_even: bool) {
         let Ok(keep) = usize::try_from(self.point - last) else {
             *self = Decimal::default();
             return;
         };
         let Some(next) = self.digits.get(keep) else { return };
-        let up = *next >= 5;
+        let tie = *next == 5 && self.digits.len() == keep + 1;
+        let even = keep == 0 || self.digits[keep - 1] % 2 == 0;
+        let up = *next >= 5 && !(ties_even && tie && even);
         self.digits.truncate(keep);
         if up {
             while self.digits.last() == Some(&9) {

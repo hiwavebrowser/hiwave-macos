@@ -149,7 +149,6 @@ fn proxy_rule2_markers_and_global_still_stop() {
         "new Proxy(DataView.prototype, {}).getBigInt64;",
         "new Proxy(console, {}).memory;",
         "new Proxy(Intl, {}).DateTimeFormat;",
-        "new Proxy(Intl, {}).RelativeTimeFormat;",
         "new Proxy(Intl.Locale.prototype, {}).getCalendars;",
     ];
     on_script_thread(move || {
@@ -160,4 +159,9 @@ fn proxy_rule2_markers_and_global_still_stop() {
             }
         }
     });
+}
+
+#[test]
+fn relative_time_constructor_through_proxy() {
+    as_chrome("PROXY_RELATIVE_TIME", vec![include_str!("../chrome148/PROXY_RELATIVE_TIME.js").to_owned()]);
 }

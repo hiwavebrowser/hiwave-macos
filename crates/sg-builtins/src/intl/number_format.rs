@@ -180,7 +180,7 @@ impl Settings {
 }
 
 /// Only the digits 0 to 9 are built; what cannot be the name of a set of digits is an error.
-fn numbering_system<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<(), Halt> {
+pub(super) fn numbering_system<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<(), Halt> {
     if cx.is_undefined(value) {
         return Ok(());
     }
@@ -385,7 +385,7 @@ impl Settings {
     }
 
     /// Emit borrowed pieces directly to the output string or the JS parts array.
-    fn write(&self, mut number: Number, mut put: impl FnMut(&'static str, &str) -> Result<(), Halt>) -> Result<(), Halt> {
+    pub(super) fn write(&self, mut number: Number, mut put: impl FnMut(&'static str, &str) -> Result<(), Halt>) -> Result<(), Halt> {
         let scientific = matches!(self.notation, SCIENTIFIC | ENGINEERING);
         let (mut power, mut after) = (0, 0);
         let nothing = match &mut number.size {

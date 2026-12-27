@@ -321,6 +321,8 @@ classes! {
     Collator,
     /// A module's namespace object, which `interp/module/namespace.rs` describes.
     Namespace,
+    /// Locale, width and numeric option packed in slot zero.
+    RelativeTimeFormat,
 }
 
 impl Class {
