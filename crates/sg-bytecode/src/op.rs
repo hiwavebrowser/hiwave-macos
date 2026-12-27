@@ -245,6 +245,11 @@ ops! {
     /// What a `for (x of a)` loop reads from: `a[Symbol.iterator]()` in `d` and that object's `next` in `n`. A
     /// `TypeError` if `a` has no such method or it does not give an object.
     GetIterator { d: W, n: W, a: R }
+    /// What a `for await (x of a)` loop reads from: `a[Symbol.asyncIterator]()` if present (with `sync = false`),
+    /// falling back to `a[Symbol.iterator]()` (with `sync = true`).
+    GetAsyncIterator { d: W, n: W, a: R, sync: W }
+    /// Throws a `TypeError` if `a` is not an object (used by async iterator steps and closes).
+    CheckIterResult { a: R }
     /// Calls `n` on iterator `i`: the next value, or a jump when the iterator says it is done. A `TypeError` if the
     /// call does not give an object.
     IteratorStep { d: W, i: R, n: R, to: To }
