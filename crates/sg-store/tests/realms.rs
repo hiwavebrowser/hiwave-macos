@@ -27,7 +27,8 @@ fn heap_store_multiple_realms_with_full_builtins_under_stress() {
              function makeObj() { return { a: 1 }; }\
              function makeRegex() { return /ab+c/i; }\
              function failType() { null.prop; }\
-             function sym() { return Symbol.for('agent-shared'); }",
+             function sym() { return Symbol.for('agent-shared'); }\
+             function makeCounter() { let n = 0; return function () { n += 1; return n; }; }",
         ))
         .unwrap();
     vm.run(setup).unwrap();
@@ -54,6 +55,8 @@ fn heap_store_multiple_realms_with_full_builtins_under_stress() {
                errIsChildTypeError = e instanceof iframe.TypeError;\
                errIsMainTypeError = e instanceof TypeError;\
              }\
+             var c2 = iframe.makeCounter();\
+             var c2vals = c2() + ':' + c2();\
              globalThis.__summary = [\
                who,\
                iframe.who,\
@@ -69,7 +72,8 @@ fn heap_store_multiple_realms_with_full_builtins_under_stress() {
                errIsMainTypeError,\
                sym() === iframe.sym(),\
                Symbol.keyFor(iframe.sym()),\
-               Object.keys(iframe).indexOf('who') >= 0\
+               Object.keys(iframe).indexOf('who') >= 0,\
+               c2vals\
              ].join(',');",
         ))
         .unwrap();
@@ -81,7 +85,7 @@ fn heap_store_multiple_realms_with_full_builtins_under_stress() {
         let summary = cx.get_named(cx.at(intrinsic::GLOBAL), "__summary").unwrap();
         assert_eq!(
             String::from_utf16_lossy(&cx.units(summary)),
-            "main,iframe,true,false,true,true,false,true,true,true,true,false,true,agent-shared,true"
+            "main,iframe,true,false,true,true,false,true,true,true,true,false,true,agent-shared,true,1:2"
         );
     }
 

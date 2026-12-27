@@ -442,8 +442,8 @@ impl<S: Store> Vm<S> {
         self.charge(1)?;
         let callee = self.store.registers()[base].get();
         match self.store.callable(callee) {
-            Some(Callable::Script { code, this }) => {
-                let _guard = RealmGuard::enter(&self.store, self.store.function_realm(callee));
+            Some(Callable::Script { code, this, realm }) => {
+                let _guard = RealmGuard::enter(&self.store, realm);
                 self.execute(self.loaded(code), this, base, argc, construct)
             }
             Some(Callable::Native(n)) => self.call_native(n, base, argc, construct),
@@ -612,11 +612,11 @@ impl<S: Store> Vm<S> {
         Ok(end)
     }
 
-    /// Prepares a call frame, switching to `callee_realm` for the callee and restoring `caller_realm` on error.
+    /// Prepares a call frame, switching to `callee_realm` when crossing realms and restoring `caller_realm` on error.
     #[inline(always)]
     fn prepare_in_realm(
         &self,
-        callee: S::V,
+        callee_realm: u32,
         next: &Loaded,
         this: Option<S::V>,
         from: usize,
@@ -625,14 +625,30 @@ impl<S: Store> Vm<S> {
         depth: usize,
     ) -> Result<(usize, u32), Halt> {
         let caller_realm = self.store.active_realm();
-        let callee_realm = self.store.function_realm(callee);
         if callee_realm != caller_realm {
-            self.store.switch_realm(callee_realm);
+            return self.prepare_cross_realm(caller_realm, callee_realm, next, this, from, argc, construct, depth);
         }
+        self.prepare(next, this, from, argc, construct, depth).map(|end| (end, caller_realm))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn prepare_cross_realm(
+        &self,
+        caller_realm: u32,
+        callee_realm: u32,
+        next: &Loaded,
+        this: Option<S::V>,
+        from: usize,
+        argc: usize,
+        construct: bool,
+        depth: usize,
+    ) -> Result<(usize, u32), Halt> {
+        self.store.switch_realm(callee_realm);
         match self.prepare(next, this, from, argc, construct, depth) {
             Ok(end) => Ok((end, caller_realm)),
             Err(e) => {
-                sync_realm(&self.store, caller_realm);
+                self.store.switch_realm(caller_realm);
                 Err(e)
             }
         }
@@ -1243,11 +1259,10 @@ impl<S: Store> Vm<S> {
                             // `new f()`: `new.target` is the function.
                             registers[from + 1].set(registers[from].get());
                         }
-                        let callee_val = registers[from].get();
-                        match store.callable(callee_val) {
-                            Some(Callable::Script { code: number, this }) => {
+                        match store.callable(registers[from].get()) {
+                            Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
-                                let (end, caller_realm) = ok!(self.prepare_in_realm(callee_val, &next, this, from, usize::from(argc), construct, frames.len()));
+                                let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
                                 let caller = std::mem::replace(&mut at, next);
                                 frames.push(Frame { at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
                                 (pc, base, constructing) = (0, from, construct);
@@ -1554,8 +1569,14 @@ fn print<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>
 #[inline(always)]
 fn sync_realm<S: Store>(store: &S, realm: u32) {
     if store.active_realm() != realm {
-        store.switch_realm(realm);
+        switch_realm_cold(store, realm);
     }
+}
+
+#[cold]
+#[inline(never)]
+fn switch_realm_cold<S: Store>(store: &S, realm: u32) {
+    store.switch_realm(realm);
 }
 
 /// The registers an instruction can name. A `u8` cannot index out of an array of 256, so no access is checked.

@@ -93,6 +93,8 @@ struct Roots {
     atoms: RefCell<Vec<Value>>,
     /// Every symbol ever made, by its number. A key may be held where no store sees it, so none is let go.
     symbols: RefCell<Vec<Value>>,
+    /// The active realm's globals, swapped in O(1) on realm switch so `global_get`/`global_put` stay a single index.
+    globals: RefCell<Vec<Global>>,
     realms: RefCell<Vec<Option<RealmData>>>,
     active_realm: Cell<u32>,
     global_atoms: RefCell<Vec<u32>>,
@@ -108,6 +110,10 @@ impl RootSource<Value> for Roots {
         for atom in self.atoms.borrow_mut().iter_mut().chain(self.symbols.borrow_mut().iter_mut()) {
             *atom = visit(*atom);
         }
+        for global in self.globals.borrow_mut().iter_mut() {
+            global.value = visit(global.value);
+            global.setter = visit(global.setter);
+        }
         let active = self.active_realm.get() as usize;
         for (idx, realm) in self.realms.borrow_mut().iter_mut().enumerate() {
             let Some(realm) = realm else { continue };
@@ -115,10 +121,10 @@ impl RootSource<Value> for Roots {
                 for reg in &mut realm.regs {
                     *reg = visit(*reg);
                 }
-            }
-            for global in &mut realm.globals {
-                global.value = visit(global.value);
-                global.setter = visit(global.setter);
+                for global in &mut realm.globals {
+                    global.value = visit(global.value);
+                    global.setter = visit(global.setter);
+                }
             }
         }
         for pin in self.pins.borrow_mut().iter_mut() {
@@ -202,6 +208,7 @@ impl HeapStore {
             pending: Cell::new(Value::undefined()),
             atoms: RefCell::default(),
             symbols: RefCell::default(),
+            globals: RefCell::default(),
             realms: RefCell::new(vec![Some(RealmData::default())]),
             active_realm: Cell::new(0),
             global_atoms: RefCell::default(),
@@ -289,7 +296,7 @@ impl HeapStore {
             return value;
         }
         let shapes = self.shapes.borrow();
-        let tag = object::extra(scope, &shapes, value, TAG).as_int32();
+        let tag = object::extra(scope, &shapes, value, TAG).as_int32().map(|t| t & TAG_MASK);
         assert!(matches!(tag, Some(SCRIPT | SCRIPT_WITH_THIS)), "not an environment");
         handle(scope, object::extra(scope, &shapes, value, B))
     }
@@ -373,21 +380,41 @@ impl HeapStore {
         Ok(new)
     }
 
+    fn with_realm_globals<R>(&self, realm: u32, f: impl FnOnce(&[Global]) -> R) -> Option<R> {
+        if realm == self.roots.active_realm.get() {
+            Some(f(&self.roots.globals.borrow()))
+        } else {
+            let realms = self.roots.realms.borrow();
+            let slot = realms.get(realm as usize).and_then(|r| r.as_ref())?;
+            Some(f(&slot.globals))
+        }
+    }
+
+    fn with_realm_globals_mut<R>(&self, realm: u32, f: impl FnOnce(&mut Vec<Global>) -> R) -> Option<R> {
+        if realm == self.roots.active_realm.get() {
+            Some(f(&mut self.roots.globals.borrow_mut()))
+        } else {
+            let mut realms = self.roots.realms.borrow_mut();
+            let slot = realms.get_mut(realm as usize).and_then(|r| r.as_mut())?;
+            Some(f(&mut slot.globals))
+        }
+    }
+
     fn define_global(&self, realm: u32, atom: u32, attrs: Attrs, value: Value, setter: Value) {
         let number = self.global(atom) as usize;
         self.stamp.set(self.stamp.get() + 1);
-        let mut realms = self.roots.realms.borrow_mut();
-        let Some(slot) = realms.get_mut(realm as usize).and_then(|r| r.as_mut()) else { return };
         let atoms = self.roots.global_atoms.borrow();
-        while slot.globals.len() <= number {
-            let a = atoms[slot.globals.len()];
-            slot.globals.push(Global { atom: a, present: false, attrs: Attrs::NONE, value: Value::hole(), setter: Value::undefined(), stamp: 0 });
-        }
-        let global = &mut slot.globals[number];
-        if !global.present {
-            global.stamp = self.stamp.get();
-        }
-        (global.present, global.attrs, global.value, global.setter) = (true, attrs, value, setter);
+        self.with_realm_globals_mut(realm, |globals| {
+            while globals.len() <= number {
+                let a = atoms[globals.len()];
+                globals.push(Global { atom: a, present: false, attrs: Attrs::NONE, value: Value::hole(), setter: Value::undefined(), stamp: 0 });
+            }
+            let global = &mut globals[number];
+            if !global.present {
+                global.stamp = self.stamp.get();
+            }
+            (global.present, global.attrs, global.value, global.setter) = (true, attrs, value, setter);
+        });
     }
 
     fn allocate_env(&self, scope: &Scope<Value>, outer: Local, slots: u32) -> Result<Value, OutOfMemory> {
@@ -654,12 +681,19 @@ impl Store for HeapStore {
         if Word::kind(object) != Kind::Object || self.heap.kind_of(object) != Some(object::OBJECT_KIND) {
             return None;
         }
-        let tag = self.fixed(object, TAG).as_int32()? & TAG_MASK;
-        let code = self.fixed(object, A).as_int32().expect("a function's code") as u32;
-        Some(match tag {
-            NATIVE => Callable::Native(code),
-            SCRIPT => Callable::Script { code, this: None },
-            _ => Callable::Script { code, this: Some(self.fixed(object, C)) },
+        let shapes = self.shapes.borrow();
+        self.with(object, |scope, object| {
+            let raw = object::extra(scope, &shapes, object, TAG).as_int32()?;
+            let code = object::extra(scope, &shapes, object, A).as_int32().expect("a function's code") as u32;
+            Some(match raw & TAG_MASK {
+                NATIVE => Callable::Native(code),
+                SCRIPT => Callable::Script { code, this: None, realm: (raw >> 2) as u32 },
+                _ => Callable::Script {
+                    code,
+                    this: Some(object::extra(scope, &shapes, object, C)),
+                    realm: (raw >> 2) as u32,
+                },
+            })
         })
     }
 
@@ -706,9 +740,10 @@ impl Store for HeapStore {
     fn own(&self, object: Value, key: Key) -> Option<Own<Value>> {
         if let Some((realm, atom)) = self.global_atom(object, key) {
             let number = *self.global_numbers.borrow().get(&atom)?;
-            let realms = self.roots.realms.borrow();
-            let g = realms.get(realm as usize).and_then(|r| r.as_ref())?.globals.get(number as usize)?;
-            return g.present.then_some(Own { attrs: g.attrs, value: g.value, setter: g.setter });
+            return self.with_realm_globals(realm, |globals| {
+                let g = globals.get(number as usize)?;
+                g.present.then_some(Own { attrs: g.attrs, value: g.value, setter: g.setter })
+            })?;
         }
         if self.is_array_length(object, key) {
             let attrs = if self.length_writable(object) { Attrs::WRITABLE } else { Attrs::NONE };
@@ -772,10 +807,11 @@ impl Store for HeapStore {
     fn put(&self, object: Value, key: Key, value: Value) {
         if let Some((realm, atom)) = self.global_atom(object, key) {
             let number = self.global(atom) as usize;
-            let mut realms = self.roots.realms.borrow_mut();
-            if let Some(g) = realms.get_mut(realm as usize).and_then(|r| r.as_mut()).and_then(|r| r.globals.get_mut(number)) {
-                g.value = value;
-            }
+            self.with_realm_globals_mut(realm, |globals| {
+                if let Some(g) = globals.get_mut(number) {
+                    g.value = value;
+                }
+            });
             return;
         }
         let shapes = self.shapes.borrow();
@@ -788,10 +824,11 @@ impl Store for HeapStore {
     fn remove(&self, object: Value, key: Key) {
         if let Some((realm, atom)) = self.global_atom(object, key) {
             let number = self.global(atom) as usize;
-            let mut realms = self.roots.realms.borrow_mut();
-            if let Some(g) = realms.get_mut(realm as usize).and_then(|r| r.as_mut()).and_then(|r| r.globals.get_mut(number)) {
-                (g.present, g.value, g.setter) = (false, Value::hole(), Value::undefined());
-            }
+            self.with_realm_globals_mut(realm, |globals| {
+                if let Some(g) = globals.get_mut(number) {
+                    (g.present, g.value, g.setter) = (false, Value::hole(), Value::undefined());
+                }
+            });
             return;
         }
         let mut shapes = self.shapes.borrow_mut();
@@ -811,12 +848,11 @@ impl Store for HeapStore {
             Class::Array => out.push(names::LENGTH),
             Class::Global => {
                 let realm = self.global_realm(object);
-                let realms = self.roots.realms.borrow();
-                if let Some(slot) = realms.get(realm as usize).and_then(|r| r.as_ref()) {
-                    let mut present: Vec<&Global> = slot.globals.iter().filter(|g| g.present).collect();
+                self.with_realm_globals(realm, |globals| {
+                    let mut present: Vec<&Global> = globals.iter().filter(|g| g.present).collect();
                     present.sort_unstable_by_key(|g| g.stamp);
                     out.extend(present.into_iter().map(|g| Key::Name(g.atom)));
-                }
+                });
             }
             _ => {}
         }
@@ -976,10 +1012,8 @@ impl Store for HeapStore {
     }
 
     fn global_get(&self, global: u32) -> Value {
-        let realms = self.roots.realms.borrow();
-        let active = self.roots.active_realm.get() as usize;
-        let Some(slot) = realms[active].as_ref() else { return Value::hole() };
-        let Some(g) = slot.globals.get(global as usize) else { return Value::hole() };
+        let globals = self.roots.globals.borrow();
+        let Some(g) = globals.get(global as usize) else { return Value::hole() };
         if g.present && !g.attrs.accessor() {
             g.value
         } else {
@@ -988,10 +1022,8 @@ impl Store for HeapStore {
     }
 
     fn global_put(&self, global: u32, value: Value) -> bool {
-        let mut realms = self.roots.realms.borrow_mut();
-        let active = self.roots.active_realm.get() as usize;
-        let Some(slot) = realms[active].as_mut() else { return false };
-        let Some(g) = slot.globals.get_mut(global as usize) else { return false };
+        let mut globals = self.roots.globals.borrow_mut();
+        let Some(g) = globals.get_mut(global as usize) else { return false };
         let plain = g.present && !g.attrs.accessor() && g.attrs.writable();
         if plain {
             g.value = value;
@@ -1068,6 +1100,7 @@ impl Store for HeapStore {
             return;
         }
         let mut realms = self.roots.realms.borrow_mut();
+        let mut active_globals = self.roots.globals.borrow_mut();
         let regs = &self.roots.registers;
         if let Some(slot) = realms[current as usize].as_mut() {
             for i in 0..intrinsic::FLOOR {
@@ -1075,6 +1108,7 @@ impl Store for HeapStore {
                     slot.regs[i] = regs[i].get();
                 }
             }
+            std::mem::swap(&mut *active_globals, &mut slot.globals);
         }
         let target = realms.get_mut(realm as usize).and_then(|r| r.as_mut()).expect("a live realm");
         for i in 0..intrinsic::FLOOR {
@@ -1083,6 +1117,7 @@ impl Store for HeapStore {
                 target.regs[i] = Value::undefined();
             }
         }
+        std::mem::swap(&mut *active_globals, &mut target.globals);
         self.roots.active_realm.set(realm);
     }
 

@@ -355,8 +355,9 @@ impl Class {
 /// What calling an object runs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Callable<V> {
-    /// Function `code` of the program. An arrow function brings the `this` it was created with.
-    Script { code: u32, this: Option<V> },
+    /// Function `code` of the program, and the realm it was created in. An arrow function brings the `this` it was
+    /// created with.
+    Script { code: u32, this: Option<V>, realm: u32 },
     Native(u32),
 }
 
