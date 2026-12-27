@@ -197,14 +197,8 @@ const STRING_LOCALE: &[&str] = &[
     r#"var one = String.fromCharCode.apply(null, Array.apply(null, {length: 256}).map(function (x, i) { return i; })); print(one.length, one.normalize() === one, one.normalize('NFC') === one, one.slice(0, 192).normalize('NFD') === one.slice(0, 192), one.slice(0, 160).normalize('NFKC') === one.slice(0, 160), one.slice(0, 160).normalize('NFKD') === one.slice(0, 160)); S('abc'.normalize(), ''.normalize(), 'é'.normalize(undefined), ''.normalize('NFKD'), 'a'.normalize(['NFD'])); var fs = ['nfc', '', null, 'NFX', 'NFC ', 1, Symbol()], r = []; for (var i = 0; i < fs.length; i++) r.push(T(function () { return 'a'.normalize(fs[i]); }), T(function () { return 'e\u0301'.normalize(fs[i]); })); print(r.join(' ')); String.prototype.normalize.call(L('this', 'a'), L('form', 'NFC')); print(log.join(' '));"#,
 ];
 
-/// What needs `RegExp`, a locale's rules or Unicode's data.
+/// What needs a locale's rules or Unicode's data.
 const MUST_STOP: &[&str] = &[
-    r#"print('abc'.match('b'));"#,
-    r#"print('abc'.match());"#,
-    r#"print('abc'.search('b'));"#,
-    r#"print('abc'.matchAll('b'));"#,
-    r#"print('abc'.match({toString: function () { return 'b'; }}));"#,
-    r#"print('abc'.search({[Symbol.search]: null}));"#,
     r#"print('e\u0301'.normalize());"#,
     r#"print('\u00e9'.normalize('NFD'));"#,
     r#"print('\u00bd'.normalize('NFKC'));"#,
@@ -212,8 +206,6 @@ const MUST_STOP: &[&str] = &[
     r#"print('2026-12-24'.localeCompare('2026-1-1'));"#,
     r#"print('1a'.localeCompare('2a'));"#,
     r#"print('1'.localeCompare('2', 'de'));"#,
-    r#"print('a'.localeCompare('b', ['en']));"#,
-    r#"print('a'.localeCompare('b', 'en', {}));"#,
     r#"print('a'.localeCompare('\ud800', 'en'));"#,
     r#"print('\u00e4'.repeat(1100000).localeCompare('b', 'en'));"#,
     r#"print('10'.localeCompare('9', undefined, {numeric: true}));"#,
@@ -226,7 +218,6 @@ const MUST_STOP: &[&str] = &[
     r#"print('\u00c9'.toLocaleLowerCase());"#,
     r#"print('abc'.toLocaleUpperCase('en'));"#,
     r#"print('i'.toLocaleUpperCase('tr'));"#,
-    r#"print('abc'.replace(/b/, 'x'));"#,
 ];
 
 /// The order of texts in English: every pair of the ASCII characters that count, words, and what a locale may be.
@@ -267,7 +258,7 @@ fn other_texts_are_in_the_order_of_chromes_english_too() {
 }
 
 /// Knows its locale and nothing else.
-struct English;
+pub(crate) struct English;
 
 impl Host for English {
     fn now(&self) -> f64 {

@@ -290,6 +290,37 @@ classes! {
     ConsoleTask,
     /// As `DisposableStack`.
     AsyncDisposableStack,
+    /// The typed arrays: a class for each kind of element. Their slots are in [`crate::typed`].
+    Uint8Array,
+    Int8Array,
+    Uint16Array,
+    Int16Array,
+    Uint32Array,
+    Int32Array,
+    Uint8ClampedArray,
+    Float32Array,
+    Float64Array,
+    Float16Array,
+    /// Two slots, which `intl/number_format.rs` in sg-builtins describes.
+    NumberFormat,
+    /// Its slots are a typed array's; the buffer is always there.
+    DataView,
+    /// Two slots, which `intl/plural_rules.rs` in sg-builtins describes.
+    PluralRules,
+    /// One slot: the language tag, in its canonical form.
+    Locale,
+    /// Slot 0 is the pattern's text as it was given, 1 the flags as a number, 2 the library's.
+    RegExp,
+    /// Slot 0 is the target, 1 the handler; both `null` once revoked. Left out of `stores_its_indices`.
+    Proxy,
+    /// Slot 0 is the matcher, `undefined` once finished; 1 the string; 2 flags (bit 0 global, bit 1 unicode).
+    RegExpStringIterator,
+    /// One slot for the locale, type and style of Intl.ListFormat.
+    ListFormat,
+    /// Packed English sort settings and the cached bound comparison.
+    Collator,
+    /// A module's namespace object, which `interp/module/namespace.rs` describes.
+    Namespace,
 }
 
 impl Class {
@@ -302,6 +333,8 @@ impl Class {
 impl Class {
     /// The slots an error is made with.
     pub const ERROR_SLOTS: u8 = 3;
+    /// The slots of a regular expression.
+    pub const REGEXP_SLOTS: u8 = 3;
 
     /// Whether the index properties of such an object are the ones stored with it and no others, so that a store that
     /// finds none stored knows there is none. The classes it is true of are listed, and a new one is not among them
@@ -311,7 +344,7 @@ impl Class {
         matches!(
             self,
             Ordinary | Array | Function | Error | Boolean | Number | Symbol | BigInt | Global | ArrayIterator
-                | StringIterator | RawJson | Date | Map | Set | MapIterator | SetIterator | IteratorHelper
+                | StringIterator | RegExpStringIterator | RawJson | Date | Map | Set | MapIterator | SetIterator | IteratorHelper
                 | WrappedIterator | ArrayBuffer | Promise
         )
     }
@@ -371,6 +404,12 @@ names! {
     INPUT = "input",
     JOIN = "join",
     THEN = "then",
+    LAST_INDEX = "lastIndex",
+    EXEC = "exec",
+    SOURCE = "source",
+    FLAGS = "flags",
+    GROUPS = "groups",
+    INDICES = "indices",
 }
 
 /// Where a walk through a table goes on: at the first entry whose number is not below `number`. An entry's number says
@@ -511,7 +550,10 @@ pub trait Store {
     /// A function object with no properties. `env` as for [`Store::new_env`].
     fn new_function(&self, code: u32, env: &Cell<Self::V>, this: Option<&Cell<Self::V>>, proto: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
     /// A function object that runs native code, with `slots` internal slots of `undefined`.
-    fn new_native(&self, native: u32, proto: &Cell<Self::V>, slots: u8) -> Result<Self::V, OutOfMemory>;
+    fn new_native(&self, native: u32, proto: &Cell<Self::V>, slots: u8) -> Result<Self::V, OutOfMemory> {
+        self.new_native_as(native, proto, Class::Function, slots)
+    }
+    fn new_native_as(&self, native: u32, proto: &Cell<Self::V>, class: Class, slots: u8) -> Result<Self::V, OutOfMemory>;
     fn callable(&self, object: Self::V) -> Option<Callable<Self::V>>;
 
     /// An object with no properties and `slots` internal slots of `undefined`. `proto` holds an object or `null`.

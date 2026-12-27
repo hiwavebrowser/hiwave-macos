@@ -1,6 +1,7 @@
 use core::cmp::Eq;
 use core::fmt;
 use core::marker::PhantomData;
+use core::num::NonZeroU32;
 use core::ops;
 
 /// A trait which references a position in an input string.
@@ -26,12 +27,17 @@ pub type DefPosition<'a> = RefPosition<'a>;
 
 /// A simple index-based position.
 /// It remembers the lifetime of the slice it is tied to.
+/// HIWAVE PATCH (regex-memory): four bytes, `Option` included (the index plus one), so that what a match remembers for
+/// each turn of a loop is small. [`MAX_LENGTH`] is the longest input; the callers see to it, and here nothing panics.
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct IndexPosition<'a>(usize, PhantomData<&'a ()>);
+pub struct IndexPosition<'a>(NonZeroU32, PhantomData<&'a ()>);
+
+/// The most elements an input with an [`IndexPosition`] has.
+pub const MAX_LENGTH: usize = u32::MAX as usize - 1;
 
 impl<'a> fmt::Debug for IndexPosition<'a> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("IndexPosition").field(&self.0).finish()
+        f.debug_tuple("IndexPosition").field(&self.index()).finish()
     }
 }
 
@@ -43,7 +49,13 @@ impl IndexPosition<'_> {
 
     #[inline(always)]
     pub fn new(pos: usize) -> Self {
-        Self(pos, PhantomData)
+        debug_assert!(pos <= MAX_LENGTH, "Too long an input");
+        Self(NonZeroU32::MIN.saturating_add(pos as u32), PhantomData)
+    }
+
+    #[inline(always)]
+    fn index(self) -> usize {
+        self.0.get() as usize - 1
     }
 }
 
@@ -52,8 +64,8 @@ impl ops::Add<usize> for IndexPosition<'_> {
 
     #[inline(always)]
     fn add(self, rhs: usize) -> Self::Output {
-        debug_assert!(self.0 + rhs >= self.0, "Overflow");
-        IndexPosition(self.0 + rhs, PhantomData)
+        debug_assert!(self.index() + rhs <= MAX_LENGTH, "Overflow");
+        IndexPosition(self.0.saturating_add(rhs as u32), PhantomData)
     }
 }
 
@@ -77,7 +89,7 @@ impl<'a> ops::Sub<IndexPosition<'a>> for IndexPosition<'a> {
     #[inline(always)]
     fn sub(self, rhs: Self) -> Self::Output {
         debug_assert!(self.0 >= rhs.0, "Underflow");
-        self.0 - rhs.0
+        (self.0.get() - rhs.0.get()) as usize
     }
 }
 
@@ -86,8 +98,9 @@ impl ops::Sub<usize> for IndexPosition<'_> {
 
     #[inline(always)]
     fn sub(self, rhs: usize) -> Self::Output {
-        debug_assert!(self.0 >= rhs, "Underflow");
-        IndexPosition(self.0 - rhs, PhantomData)
+        debug_assert!(self.index() >= rhs, "Underflow");
+        let index = self.0.get() - rhs as u32;
+        IndexPosition(NonZeroU32::new(index).unwrap_or(NonZeroU32::MIN), PhantomData)
     }
 }
 

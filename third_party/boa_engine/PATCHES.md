@@ -61,6 +61,7 @@ on a stale index or a `## Patch` section here.
 - [ic-mono](patches/ic-mono.md): a monomorphic property read is one address compare, and borrows its receiver (`ic-mono`, `ic-hit`)
 - [ic-proto-chain](patches/ic-proto-chain.md): a read found two or more prototype levels up is cached behind a chain guard (`ic-proto-chain`)
 - [ic-set-dedupe](patches/ic-set-dedupe.md): one inline cache entry per shape (`ic-set-dedupe`)
+- [import-contextual-keywords](patches/import-contextual-keywords.md): contextual keywords `of` and `async` in import specifiers (`import-contextual-keywords`)
 - [interrupt](patches/interrupt.md): a cross-thread interrupt word
 - [intl-default-locale](patches/intl-default-locale.md): Intl's DefaultLocale is the embedder's, en-US until set (`intl-default-locale`)
 - [js-perf1](patches/js-perf1.md): whole-number double keys without a string (`js-perf1`)
@@ -87,8 +88,10 @@ on a stale index or a `## Patch` section here.
 - [regex-input-copy](patches/regex-input-copy.md): native string loops cost what the string is long, and the turn budget stops them (`regex-input-copy`, `string-search`, `native-loop-interrupt`)
 - [regex-literal-cache](patches/regex-literal-cache.md): a regex literal compiles once per code block (`regex-literal-cache`)
 - [regex-match-fast](patches/regex-match-fast.md): a global match runs the matcher in one loop; a substring reuses the kept input copy (`regex-match-fast`, `regex-input-slice`)
+- [regex-memory](patches/regex-memory.md): a match that needs too much memory throws, as in Chrome (`regex-memory`)
 - [regex-steps](patches/regex-steps.md): a regular expression reads the interrupt word as it matches (`regex-steps`)
 - [regex-sticky](patches/regex-sticky.md): a sticky regex tries one position (`regex-sticky`)
+- [regexp-by-caller](patches/regexp-by-caller.md): a caller of the parser can check a literal's pattern itself (`regexp-by-caller`)
 - [regexp-legacy-statics](patches/regexp-legacy-statics.md): the legacy RegExp statics (`regexp-legacy-statics`)
 - [regexp-slash-escape](patches/regexp-slash-escape.md): regexp source keeps an identity-escaped slash (`regexp-slash-escape`)
 - [scope-name-index](patches/scope-name-index.md): name lookups in a scope and in declaration instantiation are not scans (`scope-name-index`)

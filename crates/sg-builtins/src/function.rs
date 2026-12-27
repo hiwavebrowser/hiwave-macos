@@ -70,7 +70,7 @@ fn bind<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let target = callable(cx, &args, "bind")?;
     let bound = cx.standing_for(target, bound::<S>, cx.is_constructor(target), 3)?;
     let proto = cx.proto(target)?;
-    cx.set_proto(bound, proto);
+    cx.set_proto(bound, proto)?;
     cx.set_slot(bound, THIS, args.get(0));
     let first: Vec<Local> = (1..args.len()).map(|i| args.get(i)).collect();
     let kept_arguments = cx.array_of(&first)?;
@@ -122,10 +122,13 @@ fn bound<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 /// `Function.prototype.toString`. A function in native code prints as one, under the name it was made with (a bound
-/// function has none), whatever its `name` holds now; a program's function prints as its source text, which the
-/// engine does not keep yet.
+/// function has none), whatever its `name` holds now; a program's function prints as its original definition.
 fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let f = callable(cx, &args, "toString")?;
+    if let Some(source) = cx.function_source(f) {
+        cx.charge(crate::string::text::work(source.len()))?;
+        return cx.string(source);
+    }
     let Some(name) = cx.native_name(f) else { return Err(Halt::Unsupported("a function's source text")) };
     cx.string(&format!("function {name}() {{ [native code] }}"))
 }

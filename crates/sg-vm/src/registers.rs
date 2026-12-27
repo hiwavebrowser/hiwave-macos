@@ -41,6 +41,8 @@ pub mod intrinsic {
         /// function here ([`crate::Scope::keep`]); in a realm without the library it is a function with the right name
         /// and length that stops the program when it is called.
         ARRAY_VALUES: 21, 1;
+        /// An array with what the modules keep, once there is one: see `interp/module.rs`.
+        MODULES: 92, 1;
         /// An array of the arrays that tagged templates give their functions, once there is one.
         TEMPLATES: 93, 1;
         /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
@@ -52,7 +54,7 @@ pub mod intrinsic {
 }
 
 /// The built-in library's: its own objects that are not reachable from a global. They are between
-/// [`intrinsic::ARRAY_VALUES`] and [`intrinsic::TEMPLATES`].
+/// [`intrinsic::ARRAY_VALUES`] and [`intrinsic::MODULES`].
 pub mod kept {
     registers! {
         OBJECT: 22, 1;
@@ -73,8 +75,8 @@ pub mod kept {
         /// part is built yet.
         DATE: 38, 2;
         GLOBAL: 40, 2;
-        /// `JSON` needed none of its two, and 43 is free.
         ASYNC_DISPOSABLE_STACK_PROTO: 42, 1;
+        LOCALE: 43, 1;
         MAP: 44, 2;
         NUMBER: 46, 2;
         /// `Promise.prototype` and `Promise`.
@@ -82,7 +84,9 @@ pub mod kept {
         /// The prototypes of what an iterator's lazy methods and `Iterator.from` make.
         ITERATOR_HELPER_PROTO: 50, 1;
         WRAPPED_ITERATOR_PROTO: 51, 1;
-        REGEXP: 52, 2;
+        /// `RegExp.prototype`, and its `exec` as the realm made it.
+        REGEXP: 52, 1;
+        REGEXP_EXEC: 53, 1;
         SET: 54, 2;
         STRING: 56, 2;
         /// `%IteratorPrototype%` and `%ArrayIteratorPrototype%`.
@@ -92,13 +96,28 @@ pub mod kept {
         ERROR_TO_STRING: 60, 1;
         AGGREGATE_ERROR_PROTO: 61, 1;
         BUFFER: 62, 1;
+        DATA_VIEW: 64, 1;
         /// The lists of rejected promises, see `promise/rejected.rs`.
         REJECTED: 67, 1;
         /// The prototypes of `WeakMap`, `WeakSet`, `WeakRef` and `FinalizationRegistry`.
         WEAK: 68, 4;
+        /// `%TypedArray%.prototype.values`, which is its iterator too, and `%ArrayIteratorPrototype%.next`, as the realm made them.
+        TYPED_VALUES: 72, 1;
+        ARRAY_ITERATOR_NEXT: 73, 1;
+        /// The prototypes of the ten typed arrays, in the order of `typed::KINDS`.
+        TYPED: 74, 10;
         /// The prototype of every generator function, and the one their `prototype` objects have.
         GENERATOR_FUNCTION_PROTO: 84, 1;
         GENERATOR_PROTO: 85, 1;
+        /// The text of the last RegExp match, and what `RegExp.input` gives.
+        REGEXP_SUBJECT: 86, 1;
+        REGEXP_INPUT: 87, 1;
+        /// The prototype of every async function (`%AsyncFunction.prototype%`).
+        ASYNC_FUNCTION_PROTO: 88, 1;
+        /// The `RegExp` constructor and `%RegExpStringIteratorPrototype%`.
+        REGEXP_CONSTRUCTOR: 89, 1;
+        REGEXP_ITERATOR_PROTO: 90, 1;
+        LIST_FORMAT_PROTO: 91, 1;
     }
 }
 
@@ -146,7 +165,7 @@ mod tests {
     #[test]
     fn the_library_s_are_between_the_realm_s() {
         for (name, first, count) in kept::TAKEN {
-            assert!(*first > intrinsic::ARRAY_VALUES && first + count <= intrinsic::TEMPLATES, "{name}");
+            assert!(*first > intrinsic::ARRAY_VALUES && first + count <= intrinsic::MODULES, "{name}");
         }
     }
 }

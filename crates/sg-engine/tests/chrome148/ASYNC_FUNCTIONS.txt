@@ -1,0 +1,56 @@
+==== sg-case d97d4cede6f947e3
+function f 1 false true
+named 1 false true
+ar 2 false true
+m 1 false true
+m 1 s 2 true
+AsyncFunction 1 true true
+[object AsyncFunction] [object AsyncFunction] AsyncFunction
+TypeError
+TypeError
+TypeError
+TypeError
+# ok
+==== sg-case 208f404e536d2c3b
+function
+undefined
+g h
+comp a1
+hoisted 42
+empty undefined
+block
+# ok
+==== sg-case a6b7965e612e4125
+10 20 30 40 6 x-y
+done 100
+# ok
+==== sg-case 88902cb188f3a8b1
+a1,sync,a2,p1,a3,p2,a-end,p3
+# ok
+==== sg-case b1200264a1b3c77d
+no-sync-throw
+sync RangeError boom
+def TypeError def
+dest TypeError
+# ok
+==== sg-case f7e281687ebd2cf4
+caught bad1
+finally1
+ra fixed:ra
+fin-ret
+ft fin-err
+c ok
+rb rb
+fr 7
+# ok
+==== sg-case 23e3029a25527707
+thenable then-get
+loop 10:1,2,3,4
+fact 120
+# ok
+==== sg-case 86c768e34b328751
+arrow 9,1,true,18
+obj 7
+stat 100
+sub hi:16
+# ok
