@@ -131,6 +131,7 @@ impl Functions {
 }
 
 struct Frame<'a> {
+    remaining: u64,
     at: &'a Loaded,
     pc: u32,
     base: u32,
@@ -177,6 +178,7 @@ pub struct Vm<S: Store> {
     natives: RefCell<Vec<Native<S>>>,
     functions: Functions,
     interrupt: Option<(Arc<AtomicU64>, u64)>,
+    loop_limit: u64,
     /// What native code may spend before it looks at the interrupt word.
     pub(crate) fuel: Cell<u32>,
     /// Where `+` puts two texts together: empty between two uses, and never held across a call.
@@ -216,6 +218,7 @@ impl<S: Store> Vm<S> {
             natives: RefCell::new(Vec::new()),
             functions: Functions::new(),
             interrupt: None,
+            loop_limit: u64::MAX,
             fuel: Cell::new(FUEL),
             joined: Cell::default(),
             scopes: Cell::new(0),
@@ -240,6 +243,17 @@ impl<S: Store> Vm<S> {
     /// Stops the program soon after `word` holds `turn` or `u64::MAX`. The same protocol as the Boa fork's.
     pub fn set_interrupt(&mut self, word: Arc<AtomicU64>, turn: u64) {
         self.interrupt = Some((word, turn));
+    }
+
+    /// Remove the old view's interrupt word, including a pending stop-all.
+    pub fn clear_interrupt(&mut self) {
+        self.interrupt = None;
+    }
+
+    /// Limit completed loop back-edges in each script invocation, independently of
+    /// the interrupt polling interval. Native re-entry gets a new invocation too.
+    pub fn set_loop_iteration_limit(&mut self, limit: u64) {
+        self.loop_limit = limit;
     }
 
     /// How much of the thread's stack calls from native code back into the program may use, counted from where
@@ -857,6 +871,7 @@ impl<S: Store> Vm<S> {
         let mut code: &[Op] = &at.f.code;
         let mut feedback: &[Cell<u8>] = &at.feedback;
         let mut r = window(registers, base);
+        let mut remaining = self.loop_limit;
         let mut fuel = FUEL;
         let (mut refuels, mut calls) = (0u64, 0u64);
 
@@ -1088,6 +1103,8 @@ impl<S: Store> Vm<S> {
 
                     Op::Jump { to } => pc = to as usize,
                     Op::Loop { to } => {
+                        let Some(next) = remaining.checked_sub(1) else { break 'op Halt::Interrupted };
+                        remaining = next;
                         charge!();
                         pc = to as usize;
                     }
@@ -1151,7 +1168,8 @@ impl<S: Store> Vm<S> {
                                 let next = self.loaded(number);
                                 let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
                                 let caller = std::mem::replace(&mut at, next);
-                                frames.push(Frame { at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
+                                frames.push(Frame { remaining, at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
+                                remaining = self.loop_limit;
                                 (pc, base, constructing) = (0, from, construct);
                                 code = &at.f.code;
                                 feedback = &at.feedback;
@@ -1160,7 +1178,7 @@ impl<S: Store> Vm<S> {
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => {
-                                let current = Frame { at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
+                                let current = Frame { remaining, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
                                 let trace = Trace { current, callers: &frames };
                                 set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
                             }
@@ -1193,6 +1211,7 @@ impl<S: Store> Vm<S> {
                                 None => Ok(v),
                             };
                         };
+                        remaining = caller.remaining;
                         (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
                         store.set_top(top);
                         at = caller.at;
@@ -1280,6 +1299,7 @@ impl<S: Store> Vm<S> {
                     return Err(halt);
                 };
                 sync_realm(store, caller.realm);
+                remaining = caller.remaining;
                 (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
                 store.set_top(top);
                 at = caller.at;
