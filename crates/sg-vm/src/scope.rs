@@ -851,6 +851,11 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.around.now()
     }
 
+    /// Standalone runtimes use the built-in rejection tracker by default.
+    pub fn tracks_rejections(&self) -> bool {
+        self.vm.around.host.as_ref().is_none_or(|host| host.tracks_rejections())
+    }
+
     /// The host's locale, if it has one.
     pub fn locale(&self) -> Option<&str> {
         self.vm.around.host.as_ref()?.locale()

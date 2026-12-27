@@ -26,6 +26,9 @@ const SETTLED: i32 = FULFILLED | REJECTED;
 pub(super) const HANDLED: i32 = 4;
 /// The host has been told that nothing waits for it.
 pub(super) const ANNOUNCED: i32 = 8;
+/// The host requested notification at rejection time. A later handler
+/// updates the lists only for promises actually put on them.
+const TRACKED: i32 = 16;
 
 // A reaction's slots. A job is a reaction whose promise is settled, or one for a thenable.
 /// The promise waited for; `undefined` in a job for a thenable, and `null` in one that only calls a function.
@@ -141,7 +144,7 @@ pub(super) fn then<S: Store>(cx: &Scope<'_, S>, promise: Local, reaction: Reacti
     }
     if state & HANDLED == 0 {
         mark(&scope, promise, state | HANDLED);
-        if state & REJECTED != 0 {
+        if state & TRACKED != 0 {
             rejected::handled(&scope, promise, state)?;
         }
     }
@@ -154,12 +157,13 @@ fn settle<S: Store>(cx: &Scope<'_, S>, promise: Local, to: i32, value: Local) ->
     let marks = state(&scope, promise)?;
     debug_assert_eq!(marks & SETTLED, PENDING, "a promise is settled once");
     let (first, last) = (scope.slot(promise, VALUE)?, scope.slot(promise, LAST)?);
-    mark(&scope, promise, marks | to);
+    let track = to == REJECTED && marks & HANDLED == 0 && scope.tracks_rejections();
+    mark(&scope, promise, marks | to | if track { TRACKED } else { 0 });
     scope.set_slot(promise, VALUE, value);
     scope.set_slot(promise, LAST, scope.undefined());
     if !scope.is_undefined(last) {
         scope.enqueue(first, last);
-    } else if to == REJECTED && marks & HANDLED == 0 {
+    } else if track {
         rejected::add(&scope, promise)?;
     }
     Ok(())
