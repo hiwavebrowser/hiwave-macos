@@ -260,3 +260,8 @@ fn rounding_modes_match_chrome() {
 fn trailing_zeros_match_chrome() {
     as_chrome("TRAILING_ZERO", vec![include_str!("../chrome148/TRAILING_ZERO.js").to_owned()]);
 }
+
+#[test]
+fn rounding_increments_match_chrome() {
+    as_chrome("ROUNDING_INCREMENT", vec![include_str!("../chrome148/ROUNDING_INCREMENT.js").to_owned()]);
+}
