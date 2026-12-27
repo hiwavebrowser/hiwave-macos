@@ -203,6 +203,10 @@ pub struct Vm<S: Store> {
     pub(crate) resume: Cell<Resume<S>>,
     pub(crate) running_jobs: Cell<bool>,
     pub(crate) attached: Attached,
+    /// Pinned `typeof` result strings (indexed by `type_of_index`), lazily populated on first use.
+    typeof_strings: [Cell<u32>; 8],
+    /// Pinned 1-unit ASCII strings (`0..128`), lazily populated on first `s[i]` read.
+    pub(crate) ascii_strings: [Cell<u32>; 128],
 }
 
 impl<S: Store> Vm<S> {
@@ -235,6 +239,8 @@ impl<S: Store> Vm<S> {
             resume: Cell::new(async_resume::<S>),
             running_jobs: Cell::new(false),
             attached: Attached::default(),
+            typeof_strings: std::array::from_fn(|_| Cell::new(u32::MAX)),
+            ascii_strings: std::array::from_fn(|_| Cell::new(u32::MAX)),
         };
         vm.init_realm(0, true).map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -656,8 +662,7 @@ impl<S: Store> Vm<S> {
         }
         match *op {
             Op::TypeOf { d, a } => {
-                let name = type_of(store, get!(a));
-                set!(d, ok!(store.new_string(&utf16(name))));
+                set!(d, ok!(self.typeof_string(get!(a))));
             }
             Op::Closure { d, f, env } => {
                 let number = at.nested[usize::from(f)];
@@ -1552,20 +1557,62 @@ pub(crate) fn truthy<S: Store>(store: &S, v: S::V) -> bool {
         Kind::Symbol => true,
         Kind::Object => store.class(v) != Class::HtmlDda,
     }
+    /// Pinned `typeof` string for `v`, allocating each of the 8 standard strings at most once per VM.
+    fn typeof_string(&self, v: S::V) -> Result<S::V, Halt> {
+        let (idx, text) = type_of_entry(&self.store, v);
+        let handle = self.typeof_strings[idx].get();
+        if handle != u32::MAX {
+            return Ok(self.store.pinned(handle));
+        }
+        let s = self.store.new_string(&utf16(text)).map_err(OutOfMemory::halt)?;
+        self.typeof_strings[idx].set(self.store.pin(s));
+        Ok(s)
+    }
+
+    /// Pinned 1-unit string for `unit`: ASCII units (`0..128`) are cached per VM for zero-allocation indexing.
+    pub(crate) fn single_unit_string(&self, unit: u16) -> Result<S::V, Halt> {
+        if unit < 128 {
+            let slot = &self.ascii_strings[usize::from(unit)];
+            let handle = slot.get();
+            if handle != u32::MAX {
+                return Ok(self.store.pinned(handle));
+            }
+            let s = self.store.new_string(&[unit]).map_err(OutOfMemory::halt)?;
+            slot.set(self.store.pin(s));
+            return Ok(s);
+        }
+        self.store.new_string(&[unit]).map_err(OutOfMemory::halt)
+    }
+}
+
+const TYPEOF_NAMES: [&str; 8] = [
+    "undefined",
+    "boolean",
+    "number",
+    "string",
+    "symbol",
+    "bigint",
+    "object",
+    "function",
+];
+
+fn type_of_entry<S: Store>(store: &S, v: S::V) -> (usize, &'static str) {
+    let idx = match v.kind() {
+        Kind::Undefined | Kind::Hole => 0,
+        Kind::Bool => 1,
+        Kind::Int32 | Kind::Double => 2,
+        Kind::String => 3,
+        Kind::Symbol => 4,
+        Kind::BigInt => 5,
+        Kind::Null => 6,
+        Kind::Object if store.class(v) == Class::HtmlDda => 0,
+        Kind::Object => if store.callable(v).is_some() { 7 } else { 6 },
+    };
+    (idx, TYPEOF_NAMES[idx])
 }
 
 pub(crate) fn type_of<S: Store>(store: &S, v: S::V) -> &'static str {
-    match v.kind() {
-        Kind::Bool => "boolean",
-        Kind::Int32 | Kind::Double => "number",
-        Kind::Undefined | Kind::Hole => "undefined",
-        Kind::Null => "object",
-        Kind::String => "string",
-        Kind::Symbol => "symbol",
-        Kind::BigInt => "bigint",
-        Kind::Object if store.class(v) == Class::HtmlDda => "undefined",
-        Kind::Object => if store.callable(v).is_some() { "function" } else { "object" },
-    }
+    type_of_entry(store, v).1
 }
 
 /// What a primitive is as a number; `None` for what must be converted first or cannot be.
