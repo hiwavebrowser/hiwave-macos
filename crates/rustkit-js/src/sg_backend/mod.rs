@@ -1,6 +1,8 @@
 //! Striped Gorilla (`sg-*`) backend for [`crate::JsRuntime`], enabled via Cargo feature `sg`.
 
+pub(crate) mod console;
 pub mod convert;
+pub(crate) mod counters;
 mod events;
 mod host;
 mod module;
@@ -108,6 +110,12 @@ pub(crate) struct SgRuntime {
     host_fns: HashMap<usize, HashMap<Box<str>, (Persistent, u64)>>,
     host_fn_uses: u64,
     host_compiles: u64,
+    shared_scripts: HashMap<Box<str>, Rc<sg_bytecode::Function>>,
+    embedder_parses: u64,
+    total_parses: Rc<Cell<u64>>,
+    prev_units: Cell<u64>,
+    prev_ops: RefCell<Vec<u64>>,
+    prev_gc: Cell<(u64, u64, u64, u64)>,
     kept: Vec<Persistent>,
     kept_owner: u64,
     pub(crate) byte_stash: Stash,
@@ -172,18 +180,24 @@ impl SgRuntime {
         let (locale_gen, clock) = SystemClock::current(tracks_rejections);
         vm.set_host(Box::new(clock));
         vm.set_allow_global_names(true);
+        if counters::work_counters_enabled() {
+            vm.set_counting(true);
+        }
         sg_intl::install(&vm);
         sg_builtins::install(&vm).map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
 
         let byte_stash = Stash::default();
         let pixel_slot = PixelSlot::default();
         let blobs = Blobs::default();
+        let total_parses = Rc::new(Cell::new(0u64));
         let modules = Rc::new(RefCell::new(module::SgModuleHost::default()));
         vm.set_dynamic_import(module::sg_dynamic_import);
         vm.set_host_state(SgHostState {
             callbacks: RefCell::new(HashMap::new()),
             console_handler: RefCell::new(None),
             console_buffer: RefCell::new(Vec::new()),
+            console_state: console::SgConsoleState::default(),
+            total_parses: total_parses.clone(),
             reported_errors: RefCell::new(Vec::new()),
             error_reports: RefCell::new(Vec::new()),
             error_reports_on: Cell::new(false),
@@ -212,6 +226,10 @@ impl SgRuntime {
         };
 
         let main_realm = vm.main_realm();
+        let init_gc = {
+            let c = vm.scope().store().counters();
+            (c.allocations, c.allocated_bytes, c.collections_young + c.collections_old, c.bytes_traced)
+        };
         diag.realm_map.borrow_mut().insert(main_realm.index() as u16, 0);
         diag.realm_hosts.borrow_mut().insert(0, main_host);
         Ok(Self {
@@ -223,6 +241,12 @@ impl SgRuntime {
             host_fns: HashMap::new(),
             host_fn_uses: 0,
             host_compiles: 0,
+            shared_scripts: HashMap::new(),
+            embedder_parses: 0,
+            total_parses,
+            prev_units: Cell::new(0),
+            prev_ops: RefCell::new(Vec::new()),
+            prev_gc: Cell::new(init_gc),
             kept: Vec::new(),
             kept_owner,
             jobs: JobBudget { limit: config.max_job_iterations, timeout: config.timeout },
@@ -371,15 +395,48 @@ impl SgRuntime {
         self.vm.release_finalized();
         let res = self.jobs.drain(&self.vm, &self.deadline, true).map_err(JsError::ExecutionError);
         self.notify_rejections();
+        self.sync_work_counters();
         res
     }
 
     fn finish_turn<T>(&self, value: Result<T, JsError>) -> Result<T, JsError> {
         let drained = self.jobs.drain(&self.vm, &self.deadline, false);
         self.notify_rejections();
+        self.sync_work_counters();
         let value = value?;
         drained.map_err(JsError::ExecutionError)?;
         Ok(value)
+    }
+
+    fn sync_work_counters(&self) {
+        counters::sync_vm(&self.vm, &self.prev_units, &self.prev_ops, &self.prev_gc);
+    }
+
+    pub(crate) fn embedder_parses(&self) -> u64 {
+        self.embedder_parses
+    }
+
+    pub(crate) fn total_parses(&self) -> u64 {
+        self.total_parses.get()
+    }
+
+    pub(crate) fn kept_parses(&self) -> usize {
+        self.shared_scripts.len()
+    }
+
+    fn compile_cached(&mut self, source: &str, shared: bool) -> Result<Rc<sg_bytecode::Function>, CompileError> {
+        if shared {
+            if let Some(f) = self.shared_scripts.get(source) {
+                return Ok(Rc::clone(f));
+            }
+        }
+        self.total_parses.set(self.total_parses.get().wrapping_add(1));
+        let func = compile_script(source, COMPILE_STACK)?;
+        if shared {
+            self.embedder_parses += 1;
+            self.shared_scripts.insert(source.into(), Rc::clone(&func));
+        }
+        Ok(func)
     }
 
     fn notify_rejections(&self) {
@@ -496,6 +553,7 @@ impl SgRuntime {
             None,
             false,
             true,
+            true,
         );
         let _ = self.in_current_realm(|vm| {
             let cx = vm.scope();
@@ -518,6 +576,7 @@ impl SgRuntime {
         path: Option<&str>,
         documents: bool,
         drain_jobs: bool,
+        install: bool,
     ) -> Result<JsValue, JsError> {
         self.sync_locale();
         self.vm.release_finalized();
@@ -531,7 +590,7 @@ impl SgRuntime {
             None if documents => ScriptOrigin { name: Rc::from(""), withheld: Some(false) },
             None => ScriptOrigin::default(),
         };
-        let main = match compile_script(source, COMPILE_STACK) {
+        let main = match self.compile_cached(source, install) {
             Ok(f) => f,
             Err(CompileError::Syntax(msg)) => {
                 if (announce || self.diag.error_reports_on.get()) && !self.deadline.hit.get() {
@@ -627,10 +686,32 @@ impl SgRuntime {
             }
         });
         let val = val.map_err(JsError::ExecutionError);
-        if drain_jobs { self.finish_turn(val) } else { val }
+        if drain_jobs {
+            self.finish_turn(val)
+        } else {
+            self.sync_work_counters();
+            val
+        }
     }
 
-    fn host_function(&mut self, wrapped: String) -> Result<Persistent, JsError> {
+    fn host_function(&mut self, wrapped: String, install: bool) -> Result<Persistent, JsError> {
+        if install {
+            let main = self.compile_cached(&wrapped, true)?;
+            let prog = self
+                .vm
+                .load(&main)
+                .map_err(|_| JsError::ExecutionError("Host script verification failed".into()))?;
+            return self.in_current_realm(|vm| {
+                let cx = vm.scope();
+                let val = cx
+                    .run(prog)
+                    .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+                if !cx.is_callable(val) {
+                    return Err(JsError::ExecutionError("host script is not a function".into()));
+                }
+                Ok(cx.pin(val))
+            });
+        }
         self.host_fn_uses += 1;
         let uses = self.host_fn_uses;
         let realm_idx = self.current_realm.0;
@@ -643,7 +724,7 @@ impl SgRuntime {
             return Ok(*handle);
         }
         self.host_compiles += 1;
-        let main = compile_script(&wrapped, COMPILE_STACK).map_err(map_compile_err)?;
+        let main = self.compile_cached(&wrapped, false)?;
         let prog = self
             .vm
             .load(&main)
@@ -675,10 +756,11 @@ impl SgRuntime {
         source: &str,
         args: &[&str],
         drain_jobs: bool,
+        install: bool,
     ) -> Result<JsValue, JsError> {
         self.vm.release_finalized();
         let wrapped = format!("(function (__rk, __a, __realm) {{\n{source}\n}})");
-        let func_handle = self.host_function(wrapped)?;
+        let func_handle = self.host_function(wrapped, install)?;
         let host_handle = self.current_host_handle()?;
         let realm_num = self.current_realm.0 as f64;
         let val = self.in_current_realm(|vm| {
@@ -705,7 +787,15 @@ impl SgRuntime {
                 .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
             Ok(from_sg_value(&cx, out))
         });
-        if drain_jobs { self.finish_turn(val) } else { val }
+        if install {
+            self.vm.unpin(func_handle);
+        }
+        if drain_jobs {
+            self.finish_turn(val)
+        } else {
+            self.sync_work_counters();
+            val
+        }
     }
 
     pub(crate) fn reserve_slots(&mut self, shared: bool, names: &[&str]) -> Result<(), JsError> {

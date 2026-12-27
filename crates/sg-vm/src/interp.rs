@@ -376,6 +376,11 @@ impl<S: Store> Vm<S> {
         Counts { units: self.units.get(), calls: self.calls.get(), ops: if self.counting.get() { self.ops.iter().map(Cell::get).collect() } else { Vec::new() } }
     }
 
+    /// Enables or disables per-opcode instruction counting on this VM.
+    pub fn set_counting(&self, on: bool) {
+        self.counting.set(on);
+    }
+
     /// Runs loaded program `main`: its `this` is the global object. May be called re-entrantly from native code.
     pub fn run(&self, main: u32) -> Result<S::V, Halt> {
         if self.stack.get() != 0 {
@@ -839,13 +844,14 @@ impl<S: Store> Vm<S> {
             Op::MapArgument { a, env, index, slot } => {
                 let key = Key::Index(u32::from(index));
                 if store.own(get!(a), key).is_some() {
-                    let cx = Scope::open(self);
-                    if !store.slot(get!(a), 1).is_object() {
-                        let map = ok!(cx.object_with(cx.null(), Class::Ordinary, 0));
-                        store.set_slot(get!(a), 1, cx.peek(map));
+                    let mut map = store.slot(get!(a), 1);
+                    if map.is_undefined() {
+                        let params = u16::from(at.f.params);
+                        map = ok!(store.new_env(&Cell::new(S::V::undefined()), params + 1));
+                        store.env_set(map, 0, 0, S::V::int32(i32::from(params)));
+                        store.set_slot(get!(a), 1, map);
                     }
-                    let map = ok!(cx.root(store.slot(get!(a), 1)));
-                    ok!(cx.define(map, key, cx.int(i32::from(slot)), Attrs::DATA));
+                    store.env_set(map, 0, u16::from(index) + 1, S::V::int32(i32::from(slot)));
                     store.set_slot(get!(a), 0, get!(env));
                 }
             }
