@@ -1,0 +1,42 @@
+==== sg-case c10cae151ef09916
+{"locale":"en-US","granularity":"word"}
+[{"segment":"今日","index":0,"input":"今日は天気です。Hello world","isWordLike":true},{"segment":"は","index":2,"input":"今日は天気です。Hello world","isWordLike":true},{"segment":"天気","index":3,"input":"今日は天気です。Hello world","isWordLike":true},{"segment":"です","index":5,"input":"今日は天気です。Hello world","isWordLike":true},{"segment":"。","index":7,"input":"今日は天気です。Hello world","isWordLike":false},{"segment":"Hello","index":8,"input":"今日は天気です。Hello world","isWordLike":true},{"segment":" ","index":13,"input":"今日は天気です。Hello world","isWordLike":false},{"segment":"world","index":14,"input":"今日は天気です。Hello world","isWordLike":true}]
+[0,2,3,5,7,8,13,14]
+none
+{"segment":"今日","index":0,"input":"今日は天気です。Hello world","isWordLike":true}
+{"segment":"今日","index":0,"input":"今日は天気です。Hello world","isWordLike":true}
+{"segment":"天気","index":3,"input":"今日は天気です。Hello world","isWordLike":true}
+none
+{"locale":"en-US","granularity":"word"}
+[{"segment":"don't","index":0,"input":"don't 42.0!","isWordLike":true},{"segment":" ","index":5,"input":"don't 42.0!","isWordLike":false},{"segment":"42.0","index":6,"input":"don't 42.0!","isWordLike":true},{"segment":"!","index":10,"input":"don't 42.0!","isWordLike":false}]
+[0,5,6,10]
+none
+{"segment":"don't","index":0,"input":"don't 42.0!","isWordLike":true}
+{"segment":"don't","index":0,"input":"don't 42.0!","isWordLike":true}
+{"segment":"don't","index":0,"input":"don't 42.0!","isWordLike":true}
+none
+{"locale":"en-US","granularity":"grapheme"}
+[{"segment":"é","index":0,"input":"é🇩🇪👍🏽👩‍💻"},{"segment":"🇩🇪","index":2,"input":"é🇩🇪👍🏽👩‍💻"},{"segment":"👍🏽","index":6,"input":"é🇩🇪👍🏽👩‍💻"},{"segment":"👩‍💻","index":10,"input":"é🇩🇪👍🏽👩‍💻"}]
+[0,2,6,10]
+none
+{"segment":"é","index":0,"input":"é🇩🇪👍🏽👩‍💻"}
+{"segment":"é","index":0,"input":"é🇩🇪👍🏽👩‍💻"}
+{"segment":"🇩🇪","index":2,"input":"é🇩🇪👍🏽👩‍💻"}
+none
+{"locale":"en-US","granularity":"sentence"}
+[{"segment":"One. ","index":0,"input":"One. Two! What?"},{"segment":"Two! ","index":5,"input":"One. Two! What?"},{"segment":"What?","index":10,"input":"One. Two! What?"}]
+[0,5,10]
+none
+{"segment":"One. ","index":0,"input":"One. Two! What?"}
+{"segment":"One. ","index":0,"input":"One. Two! What?"}
+{"segment":"One. ","index":0,"input":"One. Two! What?"}
+none
+{"locale":"en-US","granularity":"word"}
+[]
+[]
+none
+none
+none
+none
+none
+# ok
