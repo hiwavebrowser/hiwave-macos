@@ -1,4 +1,4 @@
-==== sg-case 02cf14cbc9a74ba0
+==== sg-case fd9d066968c8b14f
 en-GB a and b a, b and c a, b and c
 en-GB a and b a, b and c a, b and c
 en-GB a, b a, b, c a, b, c
@@ -75,4 +75,5 @@ de ä,a1,a2,a10,ö,z -1
 ja ä,a1,a2,a10,ö,z -1
 ja ä,a1,a2,a10,ö,z -1
 sv a1,a2,a10,z,ä,ö 1
+-1
 # ok

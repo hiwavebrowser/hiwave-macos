@@ -16,3 +16,4 @@ for (let l of ['de','de-DE','ja','ja-JP','sv']) {
     let c = new Intl.Collator(l,{numeric:true});
     print(c.resolvedOptions().locale,['a10','a2','a1','z','ä','ö'].sort(c.compare).join(), 'ä'.localeCompare('z',l));
 }
+print('1'.localeCompare('2', 'de'));

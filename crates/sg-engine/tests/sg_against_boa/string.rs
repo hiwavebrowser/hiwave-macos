@@ -205,7 +205,7 @@ const MUST_STOP: &[&str] = &[
     r#"print('a'.localeCompare('b'));"#,
     r#"print('2026-12-24'.localeCompare('2026-1-1'));"#,
     r#"print('1a'.localeCompare('2a'));"#,
-    r#"print('1'.localeCompare('2', 'de'));"#,
+    r#"print('1'.localeCompare('2', 'ko'));"#,
     r#"print('a'.localeCompare('\ud800', 'en'));"#,
     r#"print('\u00e4'.repeat(1100000).localeCompare('b', 'en'));"#,
     r#"print('10'.localeCompare('9', undefined, {numeric: true}));"#,
