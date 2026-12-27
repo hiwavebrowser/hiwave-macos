@@ -344,7 +344,7 @@ impl JsRuntime {
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
         let kept_owner = next_runtime_id();
         #[cfg(feature = "sg")]
-        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), kept_owner)?;
+        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), kept_owner, &config)?;
         #[cfg(feature = "boa")]
         let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &script_filter, &deadline, &mut context);
         // One object every realm's host object holds as `shared`:
@@ -571,6 +571,8 @@ impl JsRuntime {
         self.config.max_job_iterations = limit;
         #[cfg(feature = "boa")]
         self.executor.set_max_job_iterations(limit);
+        #[cfg(feature = "sg")]
+        self.apply_job_cap(self.deadline.armed.get());
     }
 
     /// Set the timeout for job execution.
@@ -578,6 +580,8 @@ impl JsRuntime {
         self.config.timeout = timeout;
         #[cfg(feature = "boa")]
         self.executor.set_timeout(timeout);
+        #[cfg(feature = "sg")]
+        { self.sg.jobs.timeout = timeout; }
     }
 
     /// Run all currently pending jobs (microtasks and async completions).
@@ -1744,17 +1748,15 @@ impl JsRuntime {
     }
 
     fn apply_job_cap(&mut self, armed: bool) {
+        let cap = if armed {
+            self.config.max_job_iterations.max(self.armed_job_cap)
+        } else {
+            self.config.max_job_iterations
+        };
         #[cfg(feature = "boa")]
-        {
-            let cap = if armed {
-                self.config.max_job_iterations.max(self.armed_job_cap)
-            } else {
-                self.config.max_job_iterations
-            };
-            self.executor.set_max_job_iterations(cap);
-        }
-        #[cfg(not(feature = "boa"))]
-        let _ = armed;
+        self.executor.set_max_job_iterations(cap);
+        #[cfg(feature = "sg")]
+        { self.sg.jobs.limit = cap; }
     }
 
     /// Whether Boa stops the running turn by the word (`ALL` it always does).
