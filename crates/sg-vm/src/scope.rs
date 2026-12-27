@@ -867,6 +867,10 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.around.collate.get()?(locale, a, b)
     }
 
+    pub fn sort_compare(&self, options: crate::Collation, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
+        self.vm.around.sort_compare.get()?(options, a, b)
+    }
+
     /// A language tag in one of its forms, where something was given that knows them ([`crate::Vm::set_retag`]).
     pub fn retag(&self, form: TagForm, tag: &str) -> Option<String> {
         self.vm.around.retag.get()?(form, tag)

@@ -315,6 +315,11 @@ impl<S: Store> Vm<S> {
         self.around.collate.set(Some(collate));
     }
 
+    /// Installs the English sort provider for comparisons with options.
+    pub fn set_sort_compare(&self, compare: crate::SortCompare) {
+        self.around.sort_compare.set(Some(compare));
+    }
+
     /// Says who knows the forms of language tags. Without it a program that needs one stops.
     pub fn set_retag(&self, retag: Retag) {
         self.around.retag.set(Some(retag));
