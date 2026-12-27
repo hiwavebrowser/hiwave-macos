@@ -7,6 +7,7 @@
 pub(crate) mod collator;
 mod currency_names;
 mod decimal;
+mod display_names;
 mod list_format;
 mod locale;
 pub(crate) mod number_format;
@@ -45,6 +46,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
             "getCanonicalLocales" => members(&cx, intl, &[built(name, 1, get_canonical_locales::<S>)])?,
             "supportedValuesOf" => members(&cx, intl, &[built(name, 1, values::supported_values_of::<S>)])?,
             "Collator" => collator::install(&cx, intl)?,
+            "DisplayNames" => display_names::install(&cx, intl)?,
             "ListFormat" => list_format::install(&cx, intl)?,
             "Locale" => locale::install(&cx, intl)?,
             "NumberFormat" => number_format::install(&cx, intl)?,

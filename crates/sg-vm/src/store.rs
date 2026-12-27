@@ -323,6 +323,8 @@ classes! {
     Namespace,
     /// Locale, width and numeric option packed in slot zero.
     RelativeTimeFormat,
+    /// One packed slot for English display name options.
+    DisplayNames,
 }
 
 impl Class {
