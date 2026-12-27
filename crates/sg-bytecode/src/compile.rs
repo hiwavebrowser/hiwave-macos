@@ -41,6 +41,7 @@ mod module;
 mod regexp;
 mod script;
 mod source;
+mod with;
 use source::SourceMap;
 use boa_ast::LinearSpan;
 mod tagged;
@@ -208,6 +209,8 @@ struct ScopeRec {
     /// The slots in this scope's environment of the private names a class declares here.
     private: HashMap<Sym, u16>,
     id: usize,
+    /// True for a `with (obj)` object environment whose slot 0 holds `obj`.
+    with_obj: bool,
 }
 
 struct Target {
@@ -681,7 +684,7 @@ impl<'a> Body<'a, '_> {
                 self.free(r);
             }
         }
-        self.chain.push(ScopeRec { function: self.depth, env, names, private, id });
+        self.chain.push(ScopeRec { function: self.depth, env, names, private, id, with_obj: false });
         Ok(())
     }
 
@@ -747,8 +750,8 @@ impl<'a> Body<'a, '_> {
         Ok(true)
     }
 
-    /// The binding's value: its own register, or loaded into a temporary.
-    fn read(&mut self, name: Sym, d: Option<u8>) -> R<u8> {
+    /// The binding's value (static lookup): its own register, or loaded into a temporary.
+    pub(super) fn read_static(&mut self, name: Sym, d: Option<u8>) -> R<u8> {
         let Some((i, b)) = self.find(name) else {
             let d = self.or_temp(d)?;
             if self.unit.text(name) == "undefined" {
@@ -804,8 +807,8 @@ impl<'a> Body<'a, '_> {
         d.map_or_else(|| self.temp(), Ok)
     }
 
-    /// Assigns register `a` to `name`.
-    fn write(&mut self, name: Sym, a: u8) -> R {
+    /// Assigns register `a` to `name` (static lookup).
+    pub(super) fn write_static(&mut self, name: Sym, a: u8) -> R {
         let Some((i, b)) = self.find(name) else {
             let (name, fb) = (self.name(name)?, self.asm.feedback()?);
             self.asm.emit(if self.flags.strict { Op::StoreGlobalStrict { name, a, fb } } else { Op::StoreGlobal { name, a, fb } });
@@ -1918,7 +1921,7 @@ impl<'a> Body<'a, '_> {
             Statement::Try(t) => self.labelled(labels, |f| f.try_statement(t)),
             Statement::ForInLoop(s) => self.for_in(labels, s),
             Statement::ForOfLoop(s) => self.for_of(labels, s),
-            Statement::With(_) => unsupported("with"),
+            Statement::With(w) => self.labelled(labels, |f| f.compile_with(w)),
         };
         self.top = top;
         done
@@ -2302,7 +2305,7 @@ impl<'a> Body<'a, '_> {
                         Ref::Private(..) => return unsupported("private name"),
                     },
                     Expression::PropertyAccess(_) => return unsupported("class"),
-                    Expression::Identifier(_) => return unsupported("delete of a name"),
+                    Expression::Identifier(id) => return self.delete_ident(id.sym(), d),
                     // What is deleted is the end of the chain, when the chain gets there.
                     Expression::Optional(_) => return unsupported("delete of an optional chain"),
                     _ => {
@@ -2318,10 +2321,7 @@ impl<'a> Body<'a, '_> {
                     inner = p.expression();
                 }
                 if let Expression::Identifier(id) = inner {
-                    if self.find(id.sym()).is_none() {
-                        let (t, name, fb) = (self.temp()?, self.name(id.sym())?, self.asm.feedback()?);
-                        self.asm.emit(Op::LoadGlobalOrUndefined { d: t, name, fb });
-                        self.asm.emit(Op::TypeOf { d, a: t });
+                    if self.typeof_ident(id.sym(), d)? {
                         return Ok(());
                     }
                 }
@@ -2372,6 +2372,7 @@ impl<'a> Body<'a, '_> {
             UpdateTarget::PropertyAccess(_) => return unsupported("super"),
         };
         let name = id.sym();
+        if self.try_with_update(name, u, d)? { return Ok(()); }
         let mut a = self.read(name, None)?;
         let fb = self.asm.feedback()?;
         if let (true, Some(d)) = (post, d) {
@@ -2502,6 +2503,7 @@ impl<'a> Body<'a, '_> {
                 return Ok(());
             }
         };
+        if self.try_with_assign(name, a, d)? { return Ok(()); }
         let op = match a.op() {
             AssignOp::Assign => {
                 // Straight into the variable when nothing can stop or see the write.
@@ -2575,6 +2577,7 @@ impl<'a> Body<'a, '_> {
                 self.free(k);
             }
             Expression::Optional(o) => self.optional_into(o, w, this)?,
+            Expression::Identifier(id) => self.ident_callee(id.sym(), w, this)?,
             f => {
                 self.expr_to(f, w)?;
                 self.undefined(this);

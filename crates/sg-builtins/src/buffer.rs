@@ -228,6 +228,9 @@ fn transfer<'s, const FIXED: bool, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s
     if info.detached {
         return Err(detached_error(cx, name));
     }
+    if !cx.is_bytes_transferable(bytes) {
+        return Err(cx.type_error(&format!("Cannot perform {name} on a non-transferable ArrayBuffer")));
+    }
     let length = wanted.map_or(info.length, |length| length as u64);
     let maximum = if FIXED { None } else { info.maximum };
     if maximum.is_some_and(|maximum| length > maximum) {

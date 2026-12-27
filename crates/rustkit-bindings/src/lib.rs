@@ -2572,9 +2572,11 @@ impl DomBindings {
     }
 
     /// Install `WebAssembly` in this realm (WASM W1; the engine's
-    /// `webassembly` flag, docs/design/WASM-W1.md).
+    /// `webassembly` flag, docs/design/WASM-W1.md), and propagate the opt-in
+    /// flag to dedicated workers started by this page.
     pub fn enable_webassembly(&self) -> Result<(), BindingError> {
         self.runtime.borrow_mut().enable_webassembly()?;
+        self.workers.set_webassembly(true);
         Ok(())
     }
 

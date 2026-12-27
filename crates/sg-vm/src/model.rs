@@ -580,7 +580,8 @@ impl Store for Model {
     }
 
     fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
-        if self.heap.borrow().symbols.len() >= u32::MAX as usize {
+        const PRIVATE_BIT: u32 = 1 << 31;
+        if self.heap.borrow().symbols.len() >= PRIVATE_BIT as usize {
             return Err(OutOfMemory);
         }
         let symbol = self.alloc(SYMBOL, |heap| Object::Symbol { number: heap.symbols.len() as u32, description: description.get() })?;
@@ -588,8 +589,21 @@ impl Store for Model {
         Ok(symbol)
     }
 
+    fn new_private_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        const PRIVATE_BIT: u32 = 1 << 31;
+        // Reserve u32::MAX for Key::CAPTURED_STACK.
+        if self.heap.borrow().symbols.len() >= (PRIVATE_BIT - 1) as usize {
+            return Err(OutOfMemory);
+        }
+        let symbol = self.alloc(SYMBOL, |heap| Object::Symbol { number: PRIVATE_BIT | heap.symbols.len() as u32, description: description.get() })?;
+        self.heap.borrow_mut().symbols.push(symbol);
+        Ok(symbol)
+    }
+
     fn symbol_key(&self, symbol: Value) -> Key {
+        const PRIVATE_BIT: u32 = 1 << 31;
         match self.heap.borrow().object(symbol) {
+            Object::Symbol { number, .. } if *number & PRIVATE_BIT != 0 => Key::Private(*number),
             Object::Symbol { number, .. } => Key::Symbol(*number),
             _ => panic!("not a symbol"),
         }
