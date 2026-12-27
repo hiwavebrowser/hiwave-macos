@@ -145,7 +145,7 @@ impl<S: Store> Vm<S> {
                 }
             }
             class if self.is_element_key(class, key) => {
-                return Ok(self.element_at(o, key).map(|value| Own { attrs: Attrs::DATA, value, setter: S::V::undefined() }));
+                return Ok(self.element_at(o, key)?.map(|value| Own { attrs: Attrs::DATA, value, setter: S::V::undefined() }));
             }
             _ => {}
         }
@@ -189,7 +189,7 @@ impl<S: Store> Vm<S> {
                 }
                 Class::Namespace => return self.namespace_get(o, key),
                 class if self.is_element_key(class, key) => {
-                    return Ok(self.element_at(o, key).unwrap_or(S::V::undefined()));
+                    return Ok(self.element_at(o, key)?.unwrap_or(S::V::undefined()));
                 }
                 _ => {}
             }
@@ -261,7 +261,7 @@ impl<S: Store> Vm<S> {
         loop {
             match self.store.class(o) {
                 Class::Proxy => return self.proxy_has(o, key),
-                class if self.is_element_key(class, key) => return Ok(self.element_at(o, key).is_some()),
+                class if self.is_element_key(class, key) => return Ok(self.has_element_at(o, key)),
                 Class::String if self.string_unit(o, key).is_some() => return Ok(true),
                 _ => {}
             }
@@ -479,7 +479,7 @@ impl<S: Store> Vm<S> {
             return Ok(false);
         }
         if self.is_element_key(self.store.class(o), key) {
-            return Ok(self.element_at(o, key).is_none());
+            return Ok(!self.has_element_at(o, key));
         }
         match self.own_stored(o, key)? {
             None => Ok(true),
