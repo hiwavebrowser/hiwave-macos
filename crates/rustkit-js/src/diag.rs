@@ -108,7 +108,7 @@ const MAX_CONSOLE_LABELS: usize = 1024;
 /// Distinct unsupported members held.
 const MAX_UNSUPPORTED: usize = 64;
 
-use crate::error_names::standard_name;
+pub(crate) use crate::error_names::standard_name;
 
 /// One page script in one realm.
 struct ScriptEntry {
