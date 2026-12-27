@@ -315,6 +315,8 @@ classes! {
     Proxy,
     /// Slot 0 is the matcher, `undefined` once finished; 1 the string; 2 flags (bit 0 global, bit 1 unicode).
     RegExpStringIterator,
+    /// One slot for the locale, type and style of Intl.ListFormat.
+    ListFormat,
 }
 
 impl Class {

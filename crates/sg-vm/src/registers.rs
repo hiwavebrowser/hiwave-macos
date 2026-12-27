@@ -117,6 +117,7 @@ pub mod kept {
         /// The `RegExp` constructor and `%RegExpStringIteratorPrototype%`.
         REGEXP_CONSTRUCTOR: 89, 1;
         REGEXP_ITERATOR_PROTO: 90, 1;
+        LIST_FORMAT_PROTO: 91, 1;
     }
 }
 

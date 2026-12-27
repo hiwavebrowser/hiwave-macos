@@ -1,13 +1,14 @@
 //! `Intl.NumberFormat` in English, and what `toLocaleString` of numbers does with it.
 //!
 //! Built: every style and notation, digits, grouping and signs. Other rounding modes stop the program.
+mod range;
 use super::currency_names;
 use super::decimal::{exponent, Decimal};
 use super::style::{digits_of, symbol, unit_name, unit_text, Style, CURRENCY_DISPLAYS, CURRENCY_NAME, CURRENCY_SIGNS, UNIT_DISPLAYS};
 use super::{invalid, locale, supported_locales_of, within, Options, ENGLISH};
 use crate::iterator::wrong_receiver;
 use crate::string::text::{length, work};
-use crate::{absent, built, create_from, kept, link, members, Out};
+use crate::{built, create_from, kept, link, members, Out};
 use sg_vm::{
     is_space, names, string_to_number, with_number_text, Args, Attrs, Class, Halt, Hint, Key, Kind, Local, Scope, Store,
 };
@@ -39,7 +40,10 @@ pub(super) fn install<S: Store>(cx: &Scope<'_, S>, intl: Local) -> Result<(), Ha
         cx.undefined(),
         Attrs::CONFIGURABLE,
     )?;
-    absent(&cx, proto, &["formatRange", "formatRangeToParts"])?;
+    members(&cx, proto, &[
+        built("formatRange", 2, range::format::<S, false>),
+        built("formatRangeToParts", 2, range::format::<S, true>),
+    ])?;
     cx.define(proto, Key::TO_STRING_TAG, cx.string("Intl.NumberFormat")?, Attrs::CONFIGURABLE)
 }
 
@@ -381,7 +385,7 @@ impl Settings {
     }
 
     /// Emit borrowed pieces directly to the output string or the JS parts array.
-    fn write(&self, mut number: Number, mut put: impl FnMut(&str, &str) -> Result<(), Halt>) -> Result<(), Halt> {
+    fn write(&self, mut number: Number, mut put: impl FnMut(&'static str, &str) -> Result<(), Halt>) -> Result<(), Halt> {
         let scientific = matches!(self.notation, SCIENTIFIC | ENGINEERING);
         let (mut power, mut after) = (0, 0);
         let nothing = match &mut number.size {
