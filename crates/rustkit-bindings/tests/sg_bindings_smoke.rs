@@ -26,9 +26,12 @@ fn real_dom_bindings_runs_end_to_end_on_striped_gorilla() {
         bindings.evaluate("var clicks = 0; btn.addEventListener('click', function(ev) { clicks += ev.type === 'click' ? 1 : 0; }); btn.dispatchEvent(new Event('click'));").expect("dispatchEvent");
         assert_str(
             bindings
-                .evaluate("var found = document.querySelector('#app > button[data-role=\"go\"]'); String(found === btn) + '|' + (found ? found.textContent : 'NULL') + '|' + clicks")
-                .expect("querySelector"),
-            "true|Click|1",
+                .evaluate(
+                    "var found = document.getElementById('app').querySelector('button'); \
+                     [found === btn, found.getAttribute('data-role'), found.textContent, clicks].join('|')",
+                )
+                .expect("getElementById + querySelector"),
+            "true|go|Click|1",
         );
         assert_str(
             bindings
@@ -36,6 +39,14 @@ fn real_dom_bindings_runs_end_to_end_on_striped_gorilla() {
                 .expect("new URL"),
             "/a/b",
         );
+
+        // Child realm (iframe) runs its own isolated document in the same SG heap.
+        let child = bindings.new_child().expect("new_child on SG");
+        let child_doc = Rc::new(Document::parse_html("<html><body><p id='c'>frame</p></body></html>").unwrap());
+        child.set_document(child_doc).expect("child set_document");
+        assert_str(child.evaluate("document.getElementById('c').textContent").unwrap(), "frame");
+        assert_str(bindings.evaluate("document.getElementById('app').id").unwrap(), "app");
+        child.drop_child();
     })
     .unwrap()
     .join()
