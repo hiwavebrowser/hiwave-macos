@@ -1557,6 +1557,9 @@ pub(crate) fn truthy<S: Store>(store: &S, v: S::V) -> bool {
         Kind::Symbol => true,
         Kind::Object => store.class(v) != Class::HtmlDda,
     }
+}
+
+impl<S: Store> Vm<S> {
     /// Pinned `typeof` string for `v`, allocating each of the 8 standard strings at most once per VM.
     fn typeof_string(&self, v: S::V) -> Result<S::V, Halt> {
         let (idx, text) = type_of_entry(&self.store, v);
