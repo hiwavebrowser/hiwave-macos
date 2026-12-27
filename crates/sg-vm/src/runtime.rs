@@ -1047,7 +1047,11 @@ impl<S: Store> Vm<S> {
         let (x, y) = (a.kind(), b.kind());
         let nullish = |k| matches!(k, Kind::Undefined | Kind::Null);
         if nullish(x) || nullish(y) {
-            return Ok(nullish(x) && nullish(y));
+            // Only loose equality extends the null/undefined pair. Optional
+            // chaining and coalescing continue to use the actual value kind.
+            return Ok((nullish(x) && nullish(y))
+                || (x == Kind::Object && self.store.class(a) == Class::HtmlDda)
+                || (y == Kind::Object && self.store.class(b) == Class::HtmlDda));
         }
         if x == y || x == Kind::Int32 && y == Kind::Double || x == Kind::Double && y == Kind::Int32 {
             return self.strict_equal(a, b);

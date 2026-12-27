@@ -351,6 +351,15 @@ impl<'v, S: Store> Scope<'v, S> {
         self.object_with(self.at(intrinsic::OBJECT_PROTO), Class::Ordinary, 0)
     }
 
+    /// A host collection with [[IsHTMLDDA]]. Its members come from the
+    /// collection prototype, including length, so give it no function properties.
+    pub fn html_dda(&self, call: NativeFn<S>) -> R<Local<'_>> {
+        let n = self.vm.native(call, "", false, false);
+        let proto = self.cell(self.at(intrinsic::OBJECT_PROTO))?;
+        let v = self.store().new_native_as(n, proto, Class::HtmlDda, 0).map_err(OutOfMemory::halt)?;
+        self.root(v)
+    }
+
     /// A new object. `proto` is an object or `null`.
     pub fn object_with(&self, proto: Local, class: Class, slots: u8) -> R<Local<'_>> {
         if !S::TABLES && matches!(class, Class::Map | Class::Set) {

@@ -1549,7 +1549,8 @@ pub(crate) fn truthy<S: Store>(store: &S, v: S::V) -> bool {
         Kind::Undefined | Kind::Null | Kind::Hole => false,
         Kind::String => store.with_string(v, |s| !s.is_empty()),
         Kind::BigInt => store.with_bigint(v, |_, limbs| !limbs.is_empty()),
-        Kind::Symbol | Kind::Object => true,
+        Kind::Symbol => true,
+        Kind::Object => store.class(v) != Class::HtmlDda,
     }
 }
 
@@ -1562,6 +1563,7 @@ pub(crate) fn type_of<S: Store>(store: &S, v: S::V) -> &'static str {
         Kind::String => "string",
         Kind::Symbol => "symbol",
         Kind::BigInt => "bigint",
+        Kind::Object if store.class(v) == Class::HtmlDda => "undefined",
         Kind::Object => if store.callable(v).is_some() { "function" } else { "object" },
     }
 }
