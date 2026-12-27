@@ -3,7 +3,7 @@
 use super::{is_language, is_region, is_script, retag, Options, Tag, OTHER_TAG};
 use crate::iterator::wrong_receiver;
 use crate::string::text::{length, work};
-use crate::{absent, built, create_from, kept, link, members, Out};
+use crate::{built, create_from, kept, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, NativeFn, Scope, Store, TagForm};
 
 const PROTO: usize = kept::LOCALE;
@@ -43,19 +43,16 @@ pub(super) fn install<S: Store>(cx: &Scope<'_, S>, intl: Local) -> Result<(), Ha
         let getter = each.function(&format!("get {name}"), 0, getter)?;
         each.define_accessor(proto, each.key(name)?, getter, each.undefined(), Attrs::CONFIGURABLE)?;
     }
-    absent(
-        &cx,
-        proto,
-        &[
-            "getCalendars",
-            "getCollations",
-            "getHourCycles",
-            "getNumberingSystems",
-            "getTimeZones",
-            "getTextInfo",
-            "getWeekInfo",
-        ],
-    )?;
+    let info = [
+        built("getCalendars", 0, info::<S, 0>),
+        built("getCollations", 0, info::<S, 1>),
+        built("getHourCycles", 0, info::<S, 2>),
+        built("getNumberingSystems", 0, info::<S, 3>),
+        built("getTimeZones", 0, info::<S, 4>),
+        built("getTextInfo", 0, info::<S, 5>),
+        built("getWeekInfo", 0, info::<S, 6>),
+    ];
+    members(&cx, proto, &info)?;
     cx.define(proto, Key::TO_STRING_TAG, cx.string("Intl.Locale")?, Attrs::CONFIGURABLE)
 }
 
@@ -218,4 +215,74 @@ fn maximize<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn minimize<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     changed(cx, &args, "minimize", TagForm::Short)
+}
+
+/// Chrome 148's region list uses legacy names for Indianapolis and Louisville.
+const US_ZONES: &[&str] = &[
+    "America/Adak",
+    "America/Anchorage",
+    "America/Boise",
+    "America/Chicago",
+    "America/Denver",
+    "America/Detroit",
+    "America/Indiana/Knox",
+    "America/Indiana/Marengo",
+    "America/Indiana/Petersburg",
+    "America/Indiana/Tell_City",
+    "America/Indiana/Vevay",
+    "America/Indiana/Vincennes",
+    "America/Indiana/Winamac",
+    "America/Indianapolis",
+    "America/Juneau",
+    "America/Kentucky/Monticello",
+    "America/Los_Angeles",
+    "America/Louisville",
+    "America/Menominee",
+    "America/Metlakatla",
+    "America/New_York",
+    "America/Nome",
+    "America/North_Dakota/Beulah",
+    "America/North_Dakota/Center",
+    "America/North_Dakota/New_Salem",
+    "America/Phoenix",
+    "America/Sitka",
+    "America/Yakutat",
+    "Pacific/Honolulu",
+];
+
+fn info<'s, S: Store, const I: usize>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let name = [
+        "getCalendars", "getCollations", "getHourCycles", "getNumberingSystems",
+        "getTimeZones", "getTextInfo", "getWeekInfo",
+    ][I];
+    let tag = cx.units(own_tag(cx, &args, name)?);
+    let us = if tag.iter().copied().eq("en-US".encode_utf16()) || tag.iter().copied().eq("en-Latn-US".encode_utf16()) {
+        true
+    } else if tag.iter().copied().eq("en".encode_utf16()) || tag.iter().copied().eq("en-Latn".encode_utf16()) {
+        false
+    } else {
+        return Err(Halt::Unsupported("locale information outside US English"));
+    };
+    match I {
+        0 => super::array_of(cx, ["gregory"]),
+        1 => super::array_of(cx, ["emoji", "eor"]),
+        2 => super::array_of(cx, ["h12"]),
+        3 => super::array_of(cx, ["latn"]),
+        4 if us => super::array_of(cx, US_ZONES),
+        4 => Ok(cx.undefined()),
+        5 => {
+            let result = cx.object()?;
+            cx.create(result, cx.key("direction")?, cx.string("ltr")?)?;
+            Ok(result)
+        }
+        _ => {
+            let result = cx.object()?;
+            let weekend = cx.array()?;
+            cx.create(weekend, Key::Index(0), cx.int(6))?;
+            cx.create(weekend, Key::Index(1), cx.int(7))?;
+            cx.create(result, cx.key("firstDay")?, cx.int(7))?;
+            cx.create(result, cx.key("weekend")?, weekend)?;
+            Ok(result)
+        }
+    }
 }
