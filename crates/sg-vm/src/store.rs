@@ -313,6 +313,8 @@ classes! {
     RegExp,
     /// Slot 0 is the target, 1 the handler; both `null` once revoked. Left out of `stores_its_indices`.
     Proxy,
+    /// Callable HTML collection with the web legacy [[IsHTMLDDA]] internal slot.
+    HtmlDda,
     /// Slot 0 is the matcher, `undefined` once finished; 1 the string; 2 flags (bit 0 global, bit 1 unicode).
     RegExpStringIterator,
     /// One slot for the locale, type and style of Intl.ListFormat.
