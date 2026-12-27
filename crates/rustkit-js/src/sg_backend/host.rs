@@ -227,9 +227,17 @@ fn c_warn<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>,
 fn c_error<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Error) }
 fn c_debug<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Debug) }
 
-/// Hooks `console.{log,info,warn,error,debug}` on the active realm's `console` object to forward to `SgHostState`.
+/// Hooks `console` methods on the active realm and removes standalone `NOT_BUILT` sentinel accessors on `globalThis`
+/// so browser scripts and pages can feature-detect optional globals (e.g. `typeof WebAssembly`, `Float16Array`).
 pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
     let global = cx.at(intrinsic::GLOBAL);
+    let not_built = cx.at(intrinsic::NOT_BUILT);
+    for key in cx.own_keys(global)? {
+        let c = cx.child();
+        if matches!(c.own(global, key)?, Some((attrs, getter, _)) if attrs.accessor() && c.same(getter, not_built)) {
+            let _ = c.delete(global, key)?;
+        }
+    }
     let console = cx.get_named(global, "console")?;
     let console = if cx.is_object(console) { console } else {
         let obj = cx.object()?;
@@ -246,6 +254,14 @@ pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
     for (name, func) in entries {
         let e = cx.child();
         let f = e.function(name, 0, func)?;
+        e.define(console, e.key(name)?, f, Attrs::HIDDEN)?;
+    }
+    for name in [
+        "assert", "clear", "count", "countReset", "dir", "dirxml", "group", "groupCollapsed", "groupEnd", "table",
+        "time", "timeEnd", "timeLog", "trace",
+    ] {
+        let e = cx.child();
+        let f = e.function(name, 0, rk_noop)?;
         e.define(console, e.key(name)?, f, Attrs::HIDDEN)?;
     }
     Ok(())
