@@ -49,5 +49,11 @@ serde_json = "1.0"
 
 [dev-dependencies]
 rustkit-flight = { path = "../rustkit-flight", features = ["enabled"] }
+rustkit-js = { path = "../rustkit-js", features = ["tape"] }
+sg-builtins = { path = "../sg-builtins" }
+sg-bytecode = { path = "../sg-bytecode" }
+sg-intl = { path = "../sg-intl" }
+sg-store = { path = "../sg-store" }
+sg-vm = { path = "../sg-vm" }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

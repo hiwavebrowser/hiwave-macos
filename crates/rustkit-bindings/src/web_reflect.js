@@ -249,13 +249,13 @@
         // (`__rk.imageLoaded` / `__rk.imageFailed`, dom.rs): the
         // loaded mark `[src, srcset, width, height, url]`, or whether the
         // load failed. Neither while the image is in flight.
-        function loaded(img) { return __rk.imageLoadedFor ? __rk.imageLoadedFor(img) : null; }
-        function failed(img) {
+        var loaded = function loaded(img) { return __rk.imageLoadedFor ? __rk.imageLoadedFor(img) : null; };
+        var failed = function failed(img) {
             var mark = __rk.imageFailedFor ? __rk.imageFailedFor(img) : null;
             return !!mark && mark[0] === img.getAttribute('src') && mark[1] === img.getAttribute('srcset');
-        }
+        };
         // No image is named: nothing to wait for (HTML §4.8.4.3).
-        function sourceless(img) { return !img.getAttribute('src') && !img.getAttribute('srcset'); }
+        var sourceless = function sourceless(img) { return !img.getAttribute('src') && !img.getAttribute('srcset'); };
         // The URL that loaded (with `srcset`, the candidate the engine
         // chose) or failed; empty while the image is in flight, as in Chrome.
         def(I, 'currentSrc', function () {
