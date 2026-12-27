@@ -2,9 +2,7 @@
 //! validate, Module, Instance, exports (incl. 42, i64 BigInt, multi-value), error classes,
 //! imports, start functions, JS <-> Wasm <-> JS re-entry, panic unwinding, promises,
 //! funcref tables, globals, watchdog interruption, and module input handoff.
-use rustkit_js::{JsRuntime, JsValue};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use rustkit_js::{JsRuntime, JsValue, Watchdog};
 use std::time::Duration;
 
 /// (module (func (export "answer") (result i32) i32.const 42))
@@ -130,17 +128,18 @@ fn wasm_imports_reentry_throws_promises_tables_and_globals() {
 
 #[test]
 fn wasm_watchdog_stops_infinite_loop() {
+    let watchdog = Watchdog::spawn();
+    let stamp = watchdog.thread_stamp();
     let mut rt = rt();
-    let word = Arc::new(AtomicU64::new(0));
-    rt.attach_view_control(word.clone());
-    rt.set_turn_id(7);
-    let stopper = word.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(40));
-        stopper.store(7, Ordering::Release);
-    });
-    let err = rt.evaluate_script(&format!(
-        "var i = new WebAssembly.Instance(new WebAssembly.Module({SPIN})); i.exports.spin();"
-    ));
-    assert!(err.is_err(), "watchdog must interrupt infinite wasm loop: {err:?}");
+    rt.set_view_control(Some(watchdog.view_control()));
+    rt.evaluate_script(&format!(
+        "var caught = false; var inst = new WebAssembly.Instance(new WebAssembly.Module({SPIN}));"
+    ))
+    .expect("setup");
+    rt.begin_turn(&stamp, Duration::from_millis(120));
+    let err = rt.evaluate_script("try { inst.exports.spin(); } catch (e) { caught = true; }");
+    let hit = rt.take_deadline_hit();
+    rt.end_turn(&stamp);
+    assert!(err.is_err() && hit, "watchdog must interrupt infinite wasm loop: err={err:?} hit={hit}");
+    assert_eq!(eval(&mut rt, "String(caught)"), "false");
 }
