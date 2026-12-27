@@ -53,7 +53,7 @@ fn multiple_dirty_cards_across_word_boundaries_and_promoted_medium_objects() {
         let inner = scope.child();
         for (i, &slot) in targets.iter().enumerate() {
             let y = inner.alloc(KIND, 1).unwrap();
-            inner.store_immediate(y, 0, int(100 + i as i32));
+            inner.store_immediate(y, 0, int(100 + i as u32));
             inner.store(huge, slot, y);
         }
     }
@@ -63,7 +63,7 @@ fn multiple_dirty_cards_across_word_boundaries_and_promoted_medium_objects() {
     assert_eq!(heap.remembered_slots_scanned() - before, 64 * 4 + 40);
     for (i, &slot) in targets.iter().enumerate() {
         let v = scope.load(huge, slot);
-        assert_eq!(scope.peek(v, 0), int(100 + i as i32));
+        assert_eq!(scope.peek(v, 0), int(100 + i as u32));
     }
 
     // Overwriting all slots with immediates clears cards after one scavenge.
