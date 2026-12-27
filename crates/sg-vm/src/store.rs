@@ -319,6 +319,8 @@ classes! {
     ListFormat,
     /// Packed English sort settings and the cached bound comparison.
     Collator,
+    /// Locale, width and numeric option packed in slot zero.
+    RelativeTimeFormat,
 }
 
 impl Class {
