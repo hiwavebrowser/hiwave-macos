@@ -199,3 +199,25 @@ fn kept_function_console_promises_and_bytes() {
         "net:ping|alert:hi",
     );
 }
+
+#[test]
+fn unobserved_rejections_release_their_reasons() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.evaluate_script(r#"
+        var live, dead, saved;
+        (() => {
+            const a = {}, b = {};
+            live = new WeakRef(a);
+            dead = new WeakRef(b);
+            saved = Promise.reject(a);
+            Promise.reject(b);
+        })();
+    "#).unwrap();
+    rt.collect_gc();
+    let result = rt.evaluate_script("!!live.deref() && dead.deref() === undefined").unwrap();
+    assert!(matches!(result, JsValue::Boolean(true)), "{result:?}");
+    rt.evaluate_script("var seen = false; saved.catch(v => { seen = v === live.deref() }); saved = null").unwrap();
+    assert!(matches!(rt.evaluate_script("seen").unwrap(), JsValue::Boolean(true)));
+    rt.collect_gc();
+    assert!(matches!(rt.evaluate_script("live.deref()").unwrap(), JsValue::Undefined));
+}
