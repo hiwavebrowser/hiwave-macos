@@ -4,6 +4,7 @@
 //! "perform a microtask checkpoint" step 5 calls ClearKeptObjects).
 //! Runs in `cargo test -p rustkit-js` (CI and the batch gate).
 
+#![cfg(feature = "boa")]
 use rustkit_js::{JsRuntime, JsValue};
 
 fn collect() {

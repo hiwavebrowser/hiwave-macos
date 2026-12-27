@@ -9,6 +9,7 @@
 //! The pin compares `x = E;` with `x = (E);` for one large `E` under a counting allocator: the
 //! parentheses may cost a few allocations, not a second copy of `E`.
 #![cfg(feature = "boa")]
+#![cfg(feature = "boa")]
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 

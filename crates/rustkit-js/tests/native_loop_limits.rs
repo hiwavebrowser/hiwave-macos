@@ -10,6 +10,7 @@
 //!   the loop calls nothing.
 
 #![cfg(feature = "boa")]
+#![cfg(feature = "boa")]
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};

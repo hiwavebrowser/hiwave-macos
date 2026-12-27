@@ -13,6 +13,7 @@
 //! Runs in rustkit-js's integration tests.
 
 #![cfg(feature = "boa")]
+#![cfg(feature = "boa")]
 use boa_engine::{Context, JsValue, Source, js_string, property::PropertyKey};
 
 #[test]

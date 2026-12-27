@@ -15,6 +15,7 @@
 //! `cargo test -p rustkit-js` (CI and the batch).
 
 #![cfg(feature = "boa")]
+#![cfg(feature = "boa")]
 use boa_engine::{Context, JsValue, Source, js_string};
 
 fn eval(context: &mut Context, src: &str) -> JsValue {

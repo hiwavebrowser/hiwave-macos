@@ -13,6 +13,7 @@
 //! (tools/parity_oracle/class_source_text_log.mjs) returns each class's source text exactly.
 
 #![cfg(feature = "boa")]
+#![cfg(feature = "boa")]
 use rustkit_js::{JsRuntime, JsValue};
 
 fn eval_string(rt: &mut JsRuntime, code: &str) -> String {
