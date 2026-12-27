@@ -1180,19 +1180,14 @@ impl<S: Store> Vm<S> {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
                                 let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
-                                let caller = std::mem::replace(&mut at, next);
-                                frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
+                                frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
                                 if BOUNDED { remaining = self.loop_limit; }
                                 (pc, base, constructing) = (0, from, construct);
-                                code = &at.f.code;
-                                feedback = &at.feedback;
-                                r = window(registers, base);
-                                top = top.max(end);
+                                (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => {
-                                let current = Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
-                                let trace = Trace { current, callers: &frames };
+                                let trace = Trace { current: Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 }, callers: &frames };
                                 set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
                             }
                             None => break 'op self.unworded(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
@@ -1289,14 +1284,10 @@ impl<S: Store> Vm<S> {
                         if let Some((number, eval_base)) = ok!(self.prepare_direct_eval(op, base, top, &at)) {
                             let next = self.loaded(number);
                             let end = ok!(self.prepare(next, None, eval_base, 0, false, frames.len()));
-                            let caller = std::mem::replace(&mut at, next);
-                            frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 });
+                            frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 });
                             if BOUNDED { remaining = self.loop_limit; }
                             (pc, base, constructing) = (0, eval_base, false);
-                            code = &at.f.code;
-                            feedback = &at.feedback;
-                            r = window(registers, base);
-                            top = top.max(end);
+                            (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
                             store.set_top(top);
                         }
                     }
