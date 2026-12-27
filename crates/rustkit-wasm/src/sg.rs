@@ -842,6 +842,7 @@ fn n_memory_grow<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Loc
     let mem = realm.memories.borrow().get(id).map(|e| e.memory).ok_or_else(|| cx.type_error("no such memory"))?;
     let pages = realm.with_store(|s| mem.size(s.ctx()));
     if delta == 0.0 {
+        realm.memories.borrow_mut()[id].invalidate(Some(cx.vm()));
         return Ok(cx.number(pages as f64));
     }
     Err(cx.range_error("WebAssembly.Memory.grow(): Unable to grow instance memory (WASM W1: no grow; W2)"))
