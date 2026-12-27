@@ -146,8 +146,14 @@ struct Frame<'a> {
     realm: u16,
 }
 
+// The synchronous call borrows its parent Args for 'a. The register
+// window and parent trace outlive that borrow, which ends on return.
+// Each nested native call shortens the borrow to its own call window.
+pub(crate) type Bridge<'a> = Option<(&'static str, &'a Args<'a>)>;
+
 /// Borrow the active run only for the duration of a direct native call.
 pub(crate) struct Trace<'a> {
+    pub(crate) bridge: Bridge<'a>,
     current: Frame<'a>,
     callers: &'a [Frame<'a>],
 }
@@ -421,6 +427,10 @@ impl<S: Store> Vm<S> {
 
     /// Calls what is in the window at `base`: the callee, `this`, then `argc` arguments, all below the stack's top.
     pub(crate) fn call_window(&self, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+        self.call_window_from(base, argc, construct, None)
+    }
+
+    pub(crate) fn call_window_from(&self, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
         if self.too_deep() {
             return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
         }
@@ -431,7 +441,7 @@ impl<S: Store> Vm<S> {
         match self.store.callable(callee) {
             Some(Callable::Script { code, this, realm }) => {
                 let _guard = RealmGuard::enter(&self.store, u32::from(realm));
-                self.execute(self.loaded(code), this, base, argc, construct)
+                self.execute_from(self.loaded(code), this, base, argc, construct, bridge)
             }
             Some(Callable::Native(n)) => self.call_native(n, base, argc, construct),
             None => Err(self.unworded(ErrorKind::Type, "not a function")),
@@ -444,12 +454,16 @@ impl<S: Store> Vm<S> {
     }
 
     pub(crate) fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+        self.execute_from(entry, this, base, argc, construct, None)
+    }
+
+    fn execute_from(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
         let _realm_guard = RealmGuard::enter(&self.store, self.store.active_realm());
         match (self.counting.get(), self.loop_limit != u64::MAX) {
-            (true, true) => self.interpret::<true, true>(entry, this, base, argc, construct),
-            (true, false) => self.interpret::<true, false>(entry, this, base, argc, construct),
-            (false, true) => self.interpret::<false, true>(entry, this, base, argc, construct),
-            (false, false) => self.interpret::<false, false>(entry, this, base, argc, construct),
+            (true, true) => self.interpret::<true, true>(entry, this, base, argc, construct, bridge),
+            (true, false) => self.interpret::<true, false>(entry, this, base, argc, construct, bridge),
+            (false, true) => self.interpret::<false, true>(entry, this, base, argc, construct, bridge),
+            (false, false) => self.interpret::<false, false>(entry, this, base, argc, construct, bridge),
         }
     }
 
@@ -909,7 +923,7 @@ impl<S: Store> Vm<S> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn interpret<const COUNT: bool, const BOUNDED: bool>(&self, entry: &Loaded, this: Option<S::V>, start: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+    fn interpret<const COUNT: bool, const BOUNDED: bool>(&self, entry: &Loaded, this: Option<S::V>, start: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
         let store = &self.store;
         let registers = store.registers();
         let mut frames: Vec<Frame> = Vec::new();
@@ -1224,7 +1238,8 @@ impl<S: Store> Vm<S> {
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => {
-                                let trace = Trace { current: Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 }, callers: &frames };
+                                let current = Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
+                                let trace = Trace { bridge, current, callers: &frames };
                                 set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
                             }
                             None => break 'op self.unworded(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),

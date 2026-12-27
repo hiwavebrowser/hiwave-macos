@@ -60,6 +60,13 @@ impl<'s> Args<'s> {
         Some((Local::new(Repr::Slot(base)), function, pc, construct))
     }
 
+    /// The native method and its callers during synchronous callback execution.
+    /// Both lifetimes are the active native call's borrow. No caller
+    /// window is retained by the captured string.
+    pub fn callback_parent(&self) -> crate::interp::Bridge<'s> {
+        self.trace?.bridge
+    }
+
     /// The function being called: where a bound function or a resolver keeps its state.
     pub fn callee(&self) -> Local<'s> {
         Local::new(Repr::Slot(self.window))
@@ -836,7 +843,16 @@ impl<'v, S: Store> Scope<'v, S> {
         self.invoke(function, function, args, true)
     }
 
+    /// Borrow the calling method's frames until the callback returns.
+    pub fn callback(&self, parent: &Args, method: &'static str, function: Local, this: Local, args: &[Local]) -> R<Local<'_>> {
+        self.invoke_from(function, this, args, false, Some((method, parent)))
+    }
+
     fn invoke(&self, function: Local, this: Local, args: &[Local], construct: bool) -> R<Local<'_>> {
+        self.invoke_from(function, this, args, construct, None)
+    }
+
+    fn invoke_from(&self, function: Local, this: Local, args: &[Local], construct: bool, bridge: crate::interp::Bridge<'_>) -> R<Local<'_>> {
         assert_eq!(self.vm.scopes.get(), self.depth, "a scope inside this one is still open");
         let registers = self.store().registers();
         let base = self.store().top();
@@ -849,7 +865,7 @@ impl<'v, S: Store> Scope<'v, S> {
             registers[base + 2 + i].set(self.peek(*a));
         }
         self.store().set_top(base + 2 + args.len());
-        match self.vm.call_window(base, args.len(), construct) {
+        match self.vm.call_window_from(base, args.len(), construct, bridge) {
             Ok(v) => {
                 registers[base].set(v);
                 self.store().set_top(base + 1);
