@@ -3716,6 +3716,7 @@ mod tests {
     /// One function declared in `eval` code, which throws after a console
     /// call, called from the page's script `inline#1`: the error's frames
     /// and whether it is located, and the console call's position.
+    #[cfg(feature = "boa")]
     fn eval_declared_throw(declare: &str, call: &str) -> (Vec<ScriptPosition>, bool, Option<ScriptPosition>) {
         let mut runtime = JsRuntime::new().unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));

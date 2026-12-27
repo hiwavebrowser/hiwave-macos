@@ -53,8 +53,12 @@ pub(crate) struct SgHostState {
 
 fn check_deadline(state: &SgHostState) -> Result<(), Halt> {
     if let Some(at) = state.deadline.at.get() {
-        if std::time::Instant::now() >= at {
+        let now = std::time::Instant::now();
+        if now >= at {
             state.deadline.hit.set(true);
+            if state.deadline.late.get().is_none() {
+                state.deadline.late.set(Some(now.saturating_duration_since(at)));
+            }
             crate::limits::note_deadline_trip();
             return Err(Halt::Interrupted);
         }
