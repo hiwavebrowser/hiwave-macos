@@ -238,6 +238,29 @@ fn delete_not_built(cx: &Scope<'_, HeapStore>, obj: Local, not_built: Local) -> 
     Ok(())
 }
 
+fn global_function_ctor<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let n = args.len();
+    let (params, body) = if n == 0 {
+        (String::new(), String::new())
+    } else {
+        let mut ps = Vec::with_capacity(n - 1);
+        for i in 0..n - 1 {
+            ps.push(String::from_utf16_lossy(&cx.to_units(args.get(i))?));
+        }
+        let body = String::from_utf16_lossy(&cx.to_units(args.get(n - 1))?);
+        (ps.join(","), body)
+    };
+    let wrapped = format!("(function anonymous({params}\n) {{\n{body}\n}})");
+    let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
+        sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
+        sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
+        sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
+        sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+    })?;
+    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    cx.run(prog)
+}
+
 fn global_eval<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     if args.is_empty() {
         return Ok(cx.undefined());
@@ -324,6 +347,13 @@ pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
     }
     let eval_fn = cx.function("eval", 1, global_eval)?;
     cx.define(global, cx.key("eval")?, eval_fn, Attrs::HIDDEN)?;
+    let fn_proto = cx.at(intrinsic::FUNCTION_PROTO);
+    if cx.is_object(fn_proto) {
+        let fn_ctor = cx.constructor("Function", 1, global_function_ctor)?;
+        cx.define(fn_ctor, cx.key("prototype")?, fn_proto, Attrs::NONE)?;
+        cx.define(fn_proto, cx.key("constructor")?, fn_ctor, Attrs::HIDDEN)?;
+        cx.define(global, cx.key("Function")?, fn_ctor, Attrs::HIDDEN)?;
+    }
     let str_ctor = cx.get_named(global, "String")?;
     if cx.is_object(str_ctor) {
         let str_proto = cx.get_named(str_ctor, "prototype")?;
@@ -397,18 +427,48 @@ fn rk_utf8_encode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Lo
 }
 
 fn rk_utf8_decode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(bytes) = read_bytes_from(cx, args.get(0))? else {
-        return cx.string("");
-    };
-    let fatal = cx.to_boolean(args.get(1));
-    if fatal {
-        match String::from_utf8(bytes) {
-            Ok(s) => cx.string(&s),
-            Err(_) => Err(cx.type_error("The encoded data was not valid for encoding utf-8")),
+    let bytes = read_bytes_from(cx, args.get(0))?.unwrap_or_default();
+    let finish = cx.to_boolean(args.get(1));
+    let mut text = String::new();
+    let mut used = 0usize;
+    let mut malformed = false;
+    let mut rest = bytes.as_slice();
+    while !rest.is_empty() {
+        match std::str::from_utf8(rest) {
+            Ok(valid) => {
+                text.push_str(valid);
+                used += rest.len();
+                break;
+            }
+            Err(err) => {
+                let good = err.valid_up_to();
+                if good > 0 {
+                    text.push_str(std::str::from_utf8(&rest[..good]).unwrap_or_default());
+                    used += good;
+                }
+                match err.error_len() {
+                    Some(bad) => {
+                        malformed = true;
+                        text.push('\u{FFFD}');
+                        used += bad;
+                        rest = &rest[good + bad..];
+                    }
+                    None => {
+                        if finish {
+                            malformed = true;
+                            text.push('\u{FFFD}');
+                            used += rest.len() - good;
+                        }
+                        break;
+                    }
+                }
+            }
         }
-    } else {
-        cx.string(&String::from_utf8_lossy(&bytes))
     }
+    let t = cx.string(&text)?;
+    let u = cx.number(used as f64);
+    let m = cx.boolean(malformed);
+    cx.array_of(&[t, u, m])
 }
 
 fn rk_binary_decode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
