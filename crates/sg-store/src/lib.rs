@@ -27,6 +27,7 @@ use std::rc::Rc;
 
 mod buffer_source;
 mod weak;
+pub use weak::CollectHandle;
 
 const ENV_KIND: u16 = object::FIRST_FREE_KIND;
 const BYTES_KIND: u16 = object::FIRST_FREE_KIND + 1;
@@ -158,7 +159,7 @@ impl RootSource<Value> for Roots {
 }
 
 pub struct HeapStore {
-    heap: Heap<Value>,
+    heap: Rc<Heap<Value>>,
     shapes: RefCell<ShapeTable>,
     roots: Rc<Roots>,
     atom_numbers: RefCell<HashMap<Box<[u16]>, u32>>,
@@ -239,7 +240,7 @@ impl HeapStore {
             kept_objects: RefCell::default(),
             pending_cleanups: RefCell::default(),
         });
-        let heap = Heap::new(Config { stress, max_old_bytes: 1 << 30, ..Config::default() });
+        let heap = Rc::new(Heap::new(Config { stress, max_old_bytes: 1 << 30, ..Config::default() }));
         heap.set_root_source(roots.clone());
         let store = HeapStore {
             heap,

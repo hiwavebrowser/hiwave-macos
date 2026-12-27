@@ -512,4 +512,29 @@ impl HeapStore {
         assert!(entry.take().is_some(), "a live pinned handle");
         self.roots.free_pins.borrow_mut().push(handle);
     }
+
+    /// Returns a weak handle to this store's heap for thread-level collection.
+    pub fn collect_handle(&self) -> CollectHandle {
+        CollectHandle(std::rc::Rc::downgrade(&self.heap))
+    }
+}
+
+/// Weak handle to a [`HeapStore`]'s heap for thread-level collection without extending its lifetime.
+#[derive(Clone)]
+pub struct CollectHandle(std::rc::Weak<Heap<Value>>);
+
+impl CollectHandle {
+    /// Whether the underlying store is still alive.
+    pub fn is_alive(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+
+    /// Runs a full collection and releases finalized host payloads if the store is still alive.
+    /// Returns live heap bytes after collection, or `None` once the store has been dropped.
+    pub fn collect(&self) -> Option<u64> {
+        let heap = self.0.upgrade()?;
+        heap.collect();
+        heap.release_finalized();
+        Some(heap.used_bytes() as u64)
+    }
 }

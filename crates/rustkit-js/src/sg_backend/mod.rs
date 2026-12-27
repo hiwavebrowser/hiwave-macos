@@ -33,6 +33,25 @@ use std::sync::Arc;
 const HOST_FN_CAP: usize = 256;
 pub(crate) const COMPILE_STACK: usize = SCRIPT_THREAD_STACK_SIZE / 2;
 
+thread_local! {
+    static SG_COLLECTORS: RefCell<Vec<sg_store::CollectHandle>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn collect_thread_heaps() -> u64 {
+    let live: Vec<sg_store::CollectHandle> = SG_COLLECTORS.with(|cell| {
+        let mut list = cell.borrow_mut();
+        list.retain(sg_store::CollectHandle::is_alive);
+        list.clone()
+    });
+    let mut total = 0u64;
+    for handle in live {
+        if let Some(bytes) = handle.collect() {
+            total = total.saturating_add(bytes);
+        }
+    }
+    total
+}
+
 const B64_LOOSE: GeneralPurpose = GeneralPurpose::new(
     &base64::alphabet::STANDARD,
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
@@ -91,6 +110,12 @@ impl SgRuntime {
         kept_owner: u64,
     ) -> Result<Self, JsError> {
         let store = HeapStore::new(1 << 20, 0);
+        let collect_handle = store.collect_handle();
+        SG_COLLECTORS.with(|cell| {
+            let mut list = cell.borrow_mut();
+            list.retain(sg_store::CollectHandle::is_alive);
+            list.push(collect_handle);
+        });
         let mut vm = Vm::new(store).map_err(|_| JsError::ExecutionError("out of memory".into()))?;
         vm.set_host(Box::new(SystemClock));
         vm.set_allow_global_names(true);
