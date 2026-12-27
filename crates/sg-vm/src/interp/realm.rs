@@ -67,40 +67,17 @@ impl<S: Store> Vm<S> {
         cx.define(global, names::PRINT, cx.function("print", 0, print::<S>)?, Attrs::DATA)?;
         Ok(())
     }
-
-    #[cold]
-    #[inline(never)]
-    pub(super) fn prepare_cross_realm(
-        &self,
-        caller_realm: u32,
-        callee_realm: u32,
-        next: &Loaded,
-        this: Option<S::V>,
-        from: usize,
-        argc: usize,
-        construct: bool,
-        depth: usize,
-    ) -> Result<(usize, u32), Halt> {
-        self.store.switch_realm(callee_realm);
-        match self.prepare(next, this, from, argc, construct, depth) {
-            Ok(end) => Ok((end, caller_realm)),
-            Err(e) => {
-                self.store.switch_realm(caller_realm);
-                Err(e)
-            }
-        }
-    }
 }
 
 #[inline(always)]
-pub(super) fn sync_realm<S: Store>(store: &S, realm: u32) {
-    if store.active_realm() != realm {
-        switch_realm_cold(store, realm);
+pub(super) fn sync_realm<S: Store>(store: &S, realm: u16) {
+    if store.active_realm() as u16 != realm {
+        switch_realm_cold(store, u32::from(realm));
     }
 }
 
 #[cold]
 #[inline(never)]
-fn switch_realm_cold<S: Store>(store: &S, realm: u32) {
+pub(super) fn switch_realm_cold<S: Store>(store: &S, realm: u32) {
     store.switch_realm(realm);
 }

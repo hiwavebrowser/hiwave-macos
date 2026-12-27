@@ -755,7 +755,7 @@ impl Store for Model {
         }
         match self.heap.borrow().object(object) {
             Object::Obj(o) => match o.code {
-                Code::Script { code, this, realm, .. } => Some(Callable::Script { code, this, realm }),
+                Code::Script { code, this, realm, .. } => Some(Callable::Script { code, realm: realm as u16, this }),
                 Code::Native { native, .. } => Some(Callable::Native(native)),
                 Code::None => None,
             },

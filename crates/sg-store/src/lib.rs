@@ -687,11 +687,11 @@ impl Store for HeapStore {
             let code = object::extra(scope, &shapes, object, A).as_int32().expect("a function's code") as u32;
             Some(match raw & TAG_MASK {
                 NATIVE => Callable::Native(code),
-                SCRIPT => Callable::Script { code, this: None, realm: (raw >> 2) as u32 },
+                SCRIPT => Callable::Script { code, realm: (raw >> 2) as u16, this: None },
                 _ => Callable::Script {
                     code,
+                    realm: (raw >> 2) as u16,
                     this: Some(object::extra(scope, &shapes, object, C)),
-                    realm: (raw >> 2) as u32,
                 },
             })
         })
@@ -1089,7 +1089,7 @@ impl Store for HeapStore {
 
     fn new_realm(&self) -> u32 {
         let mut realms = self.roots.realms.borrow_mut();
-        let id = u32::try_from(realms.len()).expect("fewer than 2^29 realms");
+        let id = u32::from(u16::try_from(realms.len()).expect("fewer than 65536 realms"));
         realms.push(Some(RealmData::default()));
         id
     }

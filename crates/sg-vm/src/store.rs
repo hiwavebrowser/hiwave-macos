@@ -357,7 +357,7 @@ impl Class {
 pub enum Callable<V> {
     /// Function `code` of the program, and the realm it was created in. An arrow function brings the `this` it was
     /// created with.
-    Script { code: u32, this: Option<V>, realm: u32 },
+    Script { code: u32, realm: u16, this: Option<V> },
     Native(u32),
 }
 

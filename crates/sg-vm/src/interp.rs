@@ -137,7 +137,7 @@ struct Frame<'a> {
     top: u32,
     d: u8,
     construct: bool,
-    realm: u32,
+    realm: u16,
 }
 
 /// Borrow the active run only for the duration of a direct native call.
@@ -379,7 +379,7 @@ impl<S: Store> Vm<S> {
         let callee = self.store.registers()[base].get();
         match self.store.callable(callee) {
             Some(Callable::Script { code, this, realm }) => {
-                let _guard = RealmGuard::enter(&self.store, realm);
+                let _guard = RealmGuard::enter(&self.store, u32::from(realm));
                 self.execute(self.loaded(code), this, base, argc, construct)
             }
             Some(Callable::Native(n)) => self.call_native(n, base, argc, construct),
@@ -552,19 +552,25 @@ impl<S: Store> Vm<S> {
     #[inline(always)]
     fn prepare_in_realm(
         &self,
-        callee_realm: u32,
+        callee_realm: u16,
         next: &Loaded,
         this: Option<S::V>,
         from: usize,
         argc: usize,
         construct: bool,
         depth: usize,
-    ) -> Result<(usize, u32), Halt> {
-        let caller_realm = self.store.active_realm();
+    ) -> Result<(usize, u16), Halt> {
+        let caller_realm = self.store.active_realm() as u16;
         if callee_realm != caller_realm {
-            return self.prepare_cross_realm(caller_realm, callee_realm, next, this, from, argc, construct, depth);
+            realm::switch_realm_cold(&self.store, u32::from(callee_realm));
         }
-        self.prepare(next, this, from, argc, construct, depth).map(|end| (end, caller_realm))
+        match self.prepare(next, this, from, argc, construct, depth) {
+            Ok(end) => Ok((end, caller_realm)),
+            Err(e) => {
+                sync_realm(&self.store, caller_realm);
+                Err(e)
+            }
+        }
     }
 
     /// The rest parameter of the call in the window at `from`: an array of the arguments from `first` on.
@@ -1186,7 +1192,7 @@ impl<S: Store> Vm<S> {
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => {
-                                let current = Frame { at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() };
+                                let current = Frame { at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
                                 let trace = Trace { current, callers: &frames };
                                 set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
                             }
