@@ -250,3 +250,8 @@ fn locale_info_matches_chrome() {
 fn display_names_match_chrome() {
     as_chrome("DISPLAY_NAMES", vec![include_str!("../chrome148/DISPLAY_NAMES.js").to_owned()]);
 }
+
+#[test]
+fn rounding_modes_match_chrome() {
+    as_chrome("ROUNDING_MODE", vec![include_str!("../chrome148/ROUNDING_MODE.js").to_owned()]);
+}

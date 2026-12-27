@@ -1,0 +1,65 @@
+==== sg-case dae9c55bf76346c4
+halfExpand halfExpand
+-1,000 -3 -2 -2 -1 -1 -0 -0 0 0 1 1 2 2 3 1,000
+other other other other one one other other other other one one other other other other
+-2 – 3 -0
+-1.3 -0.005 0.005 1.3 2.6 10 12,000
+-$1.25 -$0.01 $0.01 $1.25 $2.56 $9.99 $12,345.67
+-1.3E0 -5E-3 5E-3 1.3E0 2.6E0 1E1 1.2E4
+ceil ceil
+-999 -2 -1 -1 -1 -0 -0 -0 0 1 1 2 2 2 3 1,000
+other other one one one other other other other one one other other other other other
+-1 – 3 -0
+-1.2 -0.005 0.005 1.3 2.6 10 13,000
+-$1.25 -$0.00 $0.01 $1.25 $2.56 $9.99 $12,345.67
+-1.2E0 -5E-3 5E-3 1.3E0 2.6E0 1E1 1.3E4
+floor floor
+-1,000 -3 -2 -2 -2 -1 -1 -0 0 0 0 1 1 1 2 999
+other other other other other one one other other other other one one one other other
+-2 – 2 -1
+-1.3 -0.005 0.005 1.2 2.5 9.9 12,000
+-$1.25 -$0.01 $0.00 $1.25 $2.55 $9.99 $12,345.67
+-1.3E0 -5E-3 5E-3 1.2E0 2.5E0 9.9E0 1.2E4
+expand expand
+-1,000 -3 -2 -2 -2 -1 -1 -0 0 1 1 2 2 2 3 1,000
+other other other other other one one other other one one other other other other other
+-2 – 3 -1
+-1.3 -0.005 0.005 1.3 2.6 10 13,000
+-$1.25 -$0.01 $0.01 $1.25 $2.56 $9.99 $12,345.67
+-1.3E0 -5E-3 5E-3 1.3E0 2.6E0 1E1 1.3E4
+trunc trunc
+-999 -2 -1 -1 -1 -0 -0 -0 0 0 0 1 1 1 2 999
+other other one one one other other other other other other one one one other other
+-1 – 2 -0
+-1.2 -0.005 0.005 1.2 2.5 9.9 12,000
+-$1.25 -$0.00 $0.00 $1.25 $2.55 $9.99 $12,345.67
+-1.2E0 -5E-3 5E-3 1.2E0 2.5E0 9.9E0 1.2E4
+halfCeil halfCeil
+-999 -2 -2 -1 -1 -0 -0 -0 0 0 1 1 2 2 3 1,000
+other other other one one other other other other other one one other other other other
+-1 – 3 -0
+-1.2 -0.005 0.005 1.3 2.6 10 12,000
+-$1.25 -$0.00 $0.01 $1.25 $2.56 $9.99 $12,345.67
+-1.2E0 -5E-3 5E-3 1.3E0 2.6E0 1E1 1.2E4
+halfFloor halfFloor
+-1,000 -3 -2 -2 -1 -1 -0 -0 0 0 0 1 1 2 2 999
+other other other other one one other other other other other one one other other other
+-2 – 2 -0
+-1.3 -0.005 0.005 1.2 2.6 10 12,000
+-$1.25 -$0.01 $0.00 $1.25 $2.55 $9.99 $12,345.67
+-1.3E0 -5E-3 5E-3 1.2E0 2.6E0 1E1 1.2E4
+halfTrunc halfTrunc
+-999 -2 -2 -1 -1 -0 -0 -0 0 0 0 1 1 2 2 999
+other other other one one other other other other other other one one other other other
+-1 – 2 -0
+-1.2 -0.005 0.005 1.2 2.6 10 12,000
+-$1.25 -$0.00 $0.00 $1.25 $2.55 $9.99 $12,345.67
+-1.2E0 -5E-3 5E-3 1.2E0 2.6E0 1E1 1.2E4
+halfEven halfEven
+-1,000 -2 -2 -2 -1 -0 -0 -0 0 0 0 1 2 2 2 1,000
+other other other other one other other other other other other one other other other other
+-2 – 2 -0
+-1.2 -0.005 0.005 1.2 2.6 10 12,000
+-$1.25 -$0.00 $0.00 $1.25 $2.56 $9.99 $12,345.67
+-1.2E0 -5E-3 5E-3 1.2E0 2.6E0 1E1 1.2E4
+# ok
