@@ -1640,16 +1640,16 @@ impl JsRuntime {
         { let _ = (function, args); Err(JsError::NotInitialized) }
     }
 
-    /// Bound how long any one loop may run: past `max_iterations` it throws
-    /// an error the script cannot catch. Page scripts are untrusted, and
-    /// Boa has no wall-clock interrupt, so this is what stops a
-    /// `while (true) {}` from hanging the engine.
+    /// Bound loop iterations within a script frame. A limit stop bypasses
+    /// JavaScript catch handlers. SG counts completed loop back-edges.
     pub fn set_loop_iteration_limit(&mut self, max_iterations: u64) {
         #[cfg(feature = "boa")]
         self.context
             .runtime_limits_mut()
             .set_loop_iteration_limit(max_iterations);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.set_loop_iteration_limit(max_iterations);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = max_iterations;
     }
 
@@ -1683,7 +1683,10 @@ impl JsRuntime {
         self.context
             .set_interrupt_word(control.as_ref().map(|c| c.word().clone()));
         #[cfg(feature = "sg")]
-        if let Some(c) = &control { self.sg.set_interrupt(c.word().clone(), self.deadline.turn.get()); }
+        match &control {
+            Some(c) => self.sg.set_interrupt(c.word().clone(), if self.deadline.armed.get() { self.deadline.turn.get() } else { 0 }),
+            None => self.sg.clear_interrupt(),
+        }
         DIAG_CONTROL.with(|slot| *slot.borrow_mut() = control.clone());
         *self.deadline.control.borrow_mut() = control;
     }

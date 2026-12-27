@@ -284,6 +284,14 @@ impl SgRuntime {
         }
     }
 
+    pub(crate) fn set_loop_iteration_limit(&mut self, limit: u64) {
+        self.vm.set_loop_iteration_limit(limit);
+    }
+
+    pub(crate) fn clear_interrupt(&mut self) {
+        self.vm.clear_interrupt();
+    }
+
     pub(crate) fn set_interrupt(&mut self, word: Arc<AtomicU64>, turn: u64) {
         self.vm.set_interrupt(word, turn);
     }
