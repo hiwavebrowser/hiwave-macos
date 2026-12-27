@@ -70,6 +70,7 @@ pub(super) struct Settings {
     pub(super) whole: u32,
     pub(super) digits: Digits,
     pub(super) rounding: usize,
+    pub(super) strip: bool,
 }
 
 pub(super) const NOTATIONS: [&str; 4] = ["standard", "compact", "scientific", "engineering"];
@@ -88,7 +89,7 @@ pub(super) const ROUNDINGS: [&str; 9] =
 const INCREMENTS: [u32; 15] = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
 
 /// The bits [`Settings::packed`] gives each of its numbers.
-const WIDTHS: [u32; 5] = [1, 5, 2, 8, 14];
+const WIDTHS: [u32; 6] = [1, 5, 2, 8, 14, 1];
 
 impl Settings {
     pub(super) const fn plain(locale: usize) -> Settings {
@@ -99,6 +100,7 @@ impl Settings {
             grouping: 0,
             sign: 0,
             rounding: 0,
+            strip: false,
             whole: 1,
             digits: Digits::Fraction { least: 0, most: 3 },
         }
@@ -112,28 +114,29 @@ impl Settings {
         let mut notation = options.one_of("notation", &NOTATIONS)?;
         let whole = options.number("minimumIntegerDigits", 1, 21)?.unwrap_or(1);
         let mut rounding = 0;
-        let digits = read_digits(cx, options, style, notation, &mut rounding)?;
+        let mut strip = false;
+        let digits = read_digits(cx, options, style, notation, &mut rounding, &mut strip)?;
         let long = options.one_of("compactDisplay", &["short", "long"])? == 1;
         let grouping = grouping(cx, options)?.unwrap_or(if notation == COMPACT { TWO_BEFORE_A_GROUP } else { 0 });
         let sign = options.one_of("signDisplay", &SIGNS)?;
         if notation == COMPACT && long {
             notation = COMPACT_LONG;
         }
-        Ok(Settings { locale, style, notation, grouping, sign, whole, digits, rounding })
+        Ok(Settings { locale, style, notation, grouping, sign, whole, digits, rounding, strip })
     }
 
-    /// The 30 shared settings bits and 20 style bits fit exactly in a single JS number.
+    /// The 31 shared settings bits and 20 style bits fit exactly in a single JS number.
     /// PluralRules uses only the low bits and keeps its existing integer representation.
     fn format_bits(&self) -> f64 {
-        let bits = (self.style.packed() as u64) << 30 | self.packed() as u64;
-        debug_assert!(bits < 1 << 50);
+        let bits = (self.style.packed() as u64) << 31 | self.packed() as u64;
+        debug_assert!(bits < 1 << 51);
         bits as f64
     }
 
     fn from_format_bits(value: f64) -> Settings {
         let bits = value as u64;
-        let mut settings = Settings::unpacked((bits & ((1 << 30) - 1)) as i32);
-        settings.style = Style::unpacked((bits >> 30) as i32);
+        let mut settings = Settings::unpacked((bits & ((1 << 31) - 1)) as i32);
+        settings.style = Style::unpacked((bits >> 31) as i32);
         settings
     }
 
@@ -151,6 +154,7 @@ impl Settings {
             self.grouping as u32,
             self.whole * 9 + self.rounding as u32,
             digits,
+            self.strip as u32,
         ];
         parts.iter().zip(WIDTHS).fold(0, |all, (part, width)| all << width | part) as i32
     }
@@ -162,7 +166,7 @@ impl Settings {
             *part = rest & ((1 << width) - 1);
             rest >>= width;
         }
-        let [locale, format, grouping, precision, pair] = parts;
+        let [locale, format, grouping, precision, pair, strip] = parts;
         let digits = match pair {
             0..=10200 => Digits::Fraction { least: pair / 101, most: pair % 101 },
             10201..=10684 => Digits::Significant { least: (pair - 10201) / 22, most: (pair - 10201) % 22 },
@@ -176,6 +180,7 @@ impl Settings {
             sign: (format % 5) as usize,
             whole: precision / 9,
             rounding: (precision % 9) as usize,
+            strip: strip != 0,
             digits,
         }
     }
@@ -208,6 +213,7 @@ pub(super) fn read_digits<S: Store>(
     style: Style,
     notation: usize,
     rounding: &mut usize,
+    strip: &mut bool,
 ) -> Result<Digits, Halt> {
     const FRACTION: [&str; 2] = ["minimumFractionDigits", "maximumFractionDigits"];
     const SIGNIFICANT: [&str; 2] = ["minimumSignificantDigits", "maximumSignificantDigits"];
@@ -218,8 +224,8 @@ pub(super) fn read_digits<S: Store>(
         return Err(cx.range_error("roundingIncrement value is out of range."));
     }
     *rounding = options.one_of("roundingMode", &ROUNDINGS)?;
-    let otherwise = options.one_of("roundingPriority", &["auto", "morePrecision", "lessPrecision"])?
-        + options.one_of("trailingZeroDisplay", &["auto", "stripIfInteger"])?;
+    let otherwise = options.one_of("roundingPriority", &["auto", "morePrecision", "lessPrecision"])?;
+    *strip = options.one_of("trailingZeroDisplay", &["auto", "stripIfInteger"])? != 0;
     if otherwise != 0 || increment != 1 {
         return Err(Halt::Unsupported("a number rounded in another way than usual"));
     }
@@ -353,7 +359,7 @@ impl Settings {
                 0
             }
         };
-        usize::try_from(least).unwrap_or(0)
+        if self.strip && number.is_integer() { 0 } else { usize::try_from(least).unwrap_or(0) }
     }
 
     /// Rounds `number`, which the compact notation counts in thousands, millions and so on: gives how many times a
@@ -655,7 +661,7 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
     count("roundingIncrement", 1)?;
     say("roundingMode", ROUNDINGS[settings.rounding])?;
     say("roundingPriority", if settings.digits == Digits::Short { "morePrecision" } else { "auto" })?;
-    say("trailingZeroDisplay", "auto")?;
+    say("trailingZeroDisplay", if settings.strip { "stripIfInteger" } else { "auto" })?;
     Ok(found)
 }
 
@@ -665,7 +671,7 @@ mod tests {
 
     #[test]
     fn settings_fit_one_number() {
-        assert_eq!(super::WIDTHS.iter().sum::<u32>(), 30);
+        assert_eq!(super::WIDTHS.iter().sum::<u32>(), 31);
         let all = Settings {
             locale: 1,
             style: Style::Decimal,
@@ -673,6 +679,7 @@ mod tests {
             grouping: 3,
             sign: 4,
             rounding: 8,
+            strip: true,
             whole: 21,
             digits: Digits::Fraction { least: 99, most: 100 },
         };
