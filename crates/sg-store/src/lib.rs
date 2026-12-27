@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 use sg_heap::{Config, Counters, Heap, Local, RootSource, Scope, BIGINT, STRING, SYMBOL};
+pub use sg_heap::{BorrowedGuard, BorrowedSpan};
 use sg_object::{object, table, Attributes, PropertyKey, Root, Seed, ShapeTable};
 use sg_value::Value;
 use sg_vm::{
@@ -612,7 +613,11 @@ impl Store for HeapStore {
     }
 
     fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
-        self.new_symbol_impl(description)
+        self.new_symbol_impl(description, false)
+    }
+
+    fn new_private_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        self.new_symbol_impl(description, true)
     }
 
     fn symbol_key(&self, symbol: Value) -> Key {
@@ -995,6 +1000,7 @@ impl Store for HeapStore {
         let sg_heap::BytesInfo { length, maximum, detached } = self.heap.bytes_info(bytes).expect("not bytes");
         BytesInfo { length, maximum, detached }
     }
+    fn is_bytes_transferable(&self, bytes: Value) -> bool { self.heap.is_bytes_transferable(bytes) }
 
     fn set_bytes_length(&self, bytes: &Cell<Value>, length: u64) -> Result<bool, OutOfMemory> {
         // One that cannot be so long says so first, as in every store.
@@ -1024,14 +1030,10 @@ impl Store for HeapStore {
     }
 
     #[inline]
-    fn read_bytes<const N: usize>(&self, bytes: Value, at: u64) -> Option<[u8; N]> {
-        self.heap.read_bytes(bytes, at)
-    }
+    fn read_bytes<const N: usize>(&self, bytes: Value, at: u64) -> Option<[u8; N]> { self.heap.read_bytes(bytes, at) }
 
     #[inline]
-    fn write_bytes<const N: usize>(&self, bytes: Value, at: u64, value: [u8; N]) -> bool {
-        self.heap.write_bytes(bytes, at, value)
-    }
+    fn write_bytes<const N: usize>(&self, bytes: Value, at: u64, value: [u8; N]) -> bool { self.heap.write_bytes(bytes, at, value) }
 
     fn global(&self, atom: u32) -> u32 {
         *self.global_numbers.borrow_mut().entry(atom).or_insert_with(|| {

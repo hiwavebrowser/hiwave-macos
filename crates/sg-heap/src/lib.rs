@@ -19,7 +19,7 @@ mod space;
 mod value;
 mod weak;
 
-pub use bytes::BytesInfo;
+pub use bytes::{BorrowedGuard, BorrowedSpan, BytesInfo};
 pub use handles::{Escapable, Local, Scope};
 pub use raw::RootSource;
 pub use value::{BIGINT, OBJECT, STRING, SYMBOL};
@@ -136,6 +136,7 @@ const WEAK_YOUNG: u64 = 1 << 10;
 const WEAK_NOTIFY: u64 = 1 << 11;
 const WEAK_CLEARED: u64 = 1 << 12;
 const CARDS: u64 = 1 << 13;
+const BORROWED: u64 = 1 << 14;
 
 const fn header(kind: u16, slots: u32) -> u64 {
     (slots as u64) << 32 | (kind as u64) << 16

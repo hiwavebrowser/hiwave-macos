@@ -42,18 +42,26 @@ impl HeapStore {
         Ok(atom)
     }
 
-    pub(crate) fn new_symbol_impl(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
+    pub(crate) fn new_symbol_impl(&self, description: &Cell<Value>, private: bool) -> Result<Value, OutOfMemory> {
+        const PRIVATE_BIT: u32 = 1 << 31;
         let recycled = self.meta.free_symbols.borrow().last().copied();
-        let number = match recycled {
+        let slot = match recycled {
             Some(n) => n,
-            None => u32::try_from(self.roots.symbols.borrow().len()).map_err(|_| OutOfMemory)?,
+            None => {
+                let len = self.roots.symbols.borrow().len();
+                if len >= PRIVATE_BIT as usize {
+                    return Err(OutOfMemory);
+                }
+                len as u32
+            }
         };
+        let number = if private { PRIVATE_BIT | slot } else { slot };
         let scope = self.heap.scope();
         let description = handle(&scope, description.get());
         let symbol = scope.alloc(SYMBOL_KIND, 2).map_err(oom)?;
         scope.store(symbol, DESCRIPTION, description);
         scope.store(symbol, NUMBER, handle(&scope, Value::int32(number as i32)));
-        let entry = if (number as usize) < WELL_KNOWN_SYMBOLS {
+        let entry = if (slot as usize) < WELL_KNOWN_SYMBOLS || private {
             scope.get(symbol)
         } else {
             let cell = scope.alloc_weak(WEAK_CELL_KIND, 0, false).map_err(oom)?;
@@ -63,21 +71,22 @@ impl HeapStore {
         let mut symbols = self.roots.symbols.borrow_mut();
         if recycled.is_some() {
             let popped = self.meta.free_symbols.borrow_mut().pop().expect("recycled slot still present");
-            debug_assert_eq!(popped, number);
-            debug_assert!(symbols[number as usize].is_undefined());
-            symbols[number as usize] = entry;
+            debug_assert_eq!(popped, slot);
+            debug_assert!(symbols[slot as usize].is_undefined());
+            symbols[slot as usize] = entry;
         } else {
-            debug_assert_eq!(symbols.len(), number as usize);
+            debug_assert_eq!(symbols.len(), slot as usize);
             symbols.push(entry);
         }
         Ok(scope.get(symbol))
     }
 
     pub(crate) fn symbol_key_impl(&self, symbol: Value) -> Key {
+        const PRIVATE_BIT: u32 = 1 << 31;
         assert_eq!(self.heap.kind_of(symbol), Some(SYMBOL_KIND), "not a symbol");
         let number = self.heap.read_slot(symbol, NUMBER).and_then(|n| n.as_int32()).expect("a symbol's number") as u32;
-        self.record_turn_symbol(number, symbol);
-        Key::Symbol(number)
+        self.record_turn_symbol(number & !PRIVATE_BIT, symbol);
+        if number & PRIVATE_BIT != 0 { Key::Private(number) } else { Key::Symbol(number) }
     }
 
     pub(crate) fn intern_impl(&self, units: &[u16]) -> Result<u32, OutOfMemory> {

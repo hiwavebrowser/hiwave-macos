@@ -210,7 +210,10 @@ impl SgModuleHost {
         }
     }
 
-    pub(crate) fn poll_module(&mut self, vm: &Vm<HeapStore>, handle: &ModuleHandle) -> ModuleState {
+    pub(super) fn poll_module(
+        &mut self, vm: &Vm<HeapStore>, handle: &ModuleHandle,
+        jobs: &super::JobBudget, deadline: &super::ExecutionDeadline,
+    ) -> ModuleState {
         let key = (handle.1, handle.0.clone());
         let id = match self.roots.get(&key) {
             Some(RootEntry::Done) => return ModuleState::Done,
@@ -235,9 +238,10 @@ impl SgModuleHost {
         }
         match vm.evaluate(id) {
             Ok(()) => {
-                let _ = vm.run_jobs();
-                let _ = vm.end_of_turn();
-                vm.release_finalized();
+                if let Err(msg) = jobs.drain(vm, deadline, false) {
+                    self.roots.insert(key, RootEntry::Threw(msg.clone()));
+                    return ModuleState::Threw(msg);
+                }
                 self.roots.insert(key, RootEntry::Done);
                 ModuleState::Done
             }
