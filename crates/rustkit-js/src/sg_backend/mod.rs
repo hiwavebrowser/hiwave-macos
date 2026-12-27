@@ -180,6 +180,10 @@ impl SgRuntime {
         };
 
         let main_realm = vm.main_realm();
+        let init_gc = {
+            let c = vm.scope().store().counters();
+            (c.allocations, c.allocated_bytes, c.collections_young + c.collections_old, c.bytes_traced)
+        };
         Ok(Self {
             vm,
             realms: vec![Some(main_realm)],
@@ -194,10 +198,7 @@ impl SgRuntime {
             total_parses,
             prev_units: Cell::new(0),
             prev_ops: RefCell::new(Vec::new()),
-            prev_gc: Cell::new({
-                let c = vm.scope().store().counters();
-                (c.allocations, c.allocated_bytes, c.collections_young + c.collections_old, c.bytes_traced)
-            }),
+            prev_gc: Cell::new(init_gc),
             kept: Vec::new(),
             kept_owner,
             jobs: JobBudget { limit: config.max_job_iterations, timeout: config.timeout },
