@@ -259,10 +259,10 @@ pub fn announce_one<S: Store>(
     loop {
         let each = cx.child();
         let Some(promise) = take(&each, turn, FIRST)? else {
-            let next = cx.slot(turn, NEXT_TURN)?;
-            cx.set_slot(lists, TURNS, next);
-            if cx.is_undefined(next) {
-                cx.set_slot(lists, TURNS + 1, next);
+            let next = each.slot(turn, NEXT_TURN)?;
+            each.set_slot(lists, TURNS, next);
+            if each.is_undefined(next) {
+                each.set_slot(lists, TURNS + 1, next);
             }
             return Ok(false);
         };
