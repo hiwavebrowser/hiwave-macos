@@ -1,5 +1,5 @@
 ==== sg-case 829d8a2b7c37412b
-2 DisplayNames  constructor,resolvedOptions,of 1
+2 DisplayNames undefined constructor,resolvedOptions,of 1
 ["en-US","en"]
 TypeError: Constructor Intl.DisplayNames requires 'new'
 TypeError: Method Intl.DisplayNames.prototype.of called on incompatible receiver #<Object>
@@ -33,10 +33,10 @@ RangeError: invalid_argument
 "United Kingdom"
 "Germany"
 "Latin America"
-
-
-
-
+undefined
+undefined
+undefined
+undefined
 "Unknown Region"
 RangeError: invalid_argument
 RangeError: invalid_argument
@@ -57,10 +57,10 @@ RangeError: invalid_argument
 "UK"
 "Germany"
 "Latin America"
-
-
-
-
+undefined
+undefined
+undefined
+undefined
 "Unknown Region"
 RangeError: invalid_argument
 RangeError: invalid_argument
@@ -81,10 +81,10 @@ RangeError: invalid_argument
 "UK"
 "Germany"
 "Latin America"
-
-
-
-
+undefined
+undefined
+undefined
+undefined
 "Unknown Region"
 RangeError: invalid_argument
 RangeError: invalid_argument
@@ -102,9 +102,9 @@ RangeError: invalid_argument
 "US Dollar"
 "United Arab Emirates Dirham"
 "Euro"
-
-
-
+undefined
+undefined
+undefined
 RangeError: invalid_argument
 {"locale":"en","style":"short","type":"currency","fallback":"code"}
 "US Dollar"
@@ -120,9 +120,9 @@ RangeError: invalid_argument
 "US Dollar"
 "United Arab Emirates Dirham"
 "Euro"
-
-
-
+undefined
+undefined
+undefined
 RangeError: invalid_argument
 {"locale":"en","style":"narrow","type":"currency","fallback":"code"}
 "US Dollar"
@@ -138,9 +138,9 @@ RangeError: invalid_argument
 "US Dollar"
 "United Arab Emirates Dirham"
 "Euro"
-
-
-
+undefined
+undefined
+undefined
 RangeError: invalid_argument
 {"locale":"en","style":"long","type":"script","fallback":"code"}
 "Latin"
@@ -159,8 +159,8 @@ RangeError: invalid_argument
 "Arabic"
 "Common"
 "Unknown Script"
-
-
+undefined
+undefined
 RangeError: invalid_argument
 {"locale":"en","style":"short","type":"script","fallback":"code"}
 "Latin"
@@ -179,8 +179,8 @@ RangeError: invalid_argument
 "Arabic"
 "Common"
 "Unknown Script"
-
-
+undefined
+undefined
 RangeError: invalid_argument
 {"locale":"en","style":"narrow","type":"script","fallback":"code"}
 "Latin"
@@ -199,8 +199,8 @@ RangeError: invalid_argument
 "Arabic"
 "Common"
 "Unknown Script"
-
-
+undefined
+undefined
 RangeError: invalid_argument
 {"locale":"en","style":"long","type":"language","fallback":"code","languageDisplay":"dialect"}
 "English"
@@ -229,9 +229,9 @@ RangeError: invalid_argument
 "Serbian (Latin)"
 "English"
 "Hebrew"
-
-
-
+undefined
+undefined
+undefined
 RangeError: invalid_argument
 RangeError: invalid_argument
 {"locale":"en","style":"short","type":"language","fallback":"code","languageDisplay":"dialect"}
@@ -261,9 +261,9 @@ RangeError: invalid_argument
 "Serbian (Latin)"
 "English"
 "Hebrew"
-
-
-
+undefined
+undefined
+undefined
 RangeError: invalid_argument
 RangeError: invalid_argument
 {"locale":"en","style":"narrow","type":"language","fallback":"code","languageDisplay":"dialect"}
@@ -293,9 +293,9 @@ RangeError: invalid_argument
 "Serbian (Latin)"
 "English"
 "Hebrew"
-
-
-
+undefined
+undefined
+undefined
 RangeError: invalid_argument
 RangeError: invalid_argument
 {"locale":"en","style":"long","type":"calendar","fallback":"code"}
@@ -308,12 +308,12 @@ RangeError: invalid_argument
 "xxx"
 {"locale":"en","style":"long","type":"calendar","fallback":"none"}
 "Gregorian Calendar"
-
+undefined
 "Gregorian Calendar (ISO 8601 Weeks)"
 "Hijri Calendar (tabular, civil epoch)"
 "Ethiopic Amete Alem Calendar"
 RangeError: invalid_argument
-
+undefined
 {"locale":"en","style":"short","type":"calendar","fallback":"code"}
 "Gregorian Calendar"
 "GREGORY"
@@ -324,12 +324,12 @@ RangeError: invalid_argument
 "xxx"
 {"locale":"en","style":"short","type":"calendar","fallback":"none"}
 "Gregorian Calendar"
-
+undefined
 "Gregorian Calendar (ISO 8601 Weeks)"
 "Hijri Calendar (tabular, civil epoch)"
 "Ethiopic Amete Alem Calendar"
 RangeError: invalid_argument
-
+undefined
 {"locale":"en","style":"narrow","type":"calendar","fallback":"code"}
 "Gregorian Calendar"
 "GREGORY"
@@ -340,12 +340,12 @@ RangeError: invalid_argument
 "xxx"
 {"locale":"en","style":"narrow","type":"calendar","fallback":"none"}
 "Gregorian Calendar"
-
+undefined
 "Gregorian Calendar (ISO 8601 Weeks)"
 "Hijri Calendar (tabular, civil epoch)"
 "Ethiopic Amete Alem Calendar"
 RangeError: invalid_argument
-
+undefined
 {"locale":"en","style":"long","type":"dateTimeField","fallback":"code"}
 "era"
 "year"
