@@ -33,7 +33,7 @@ pub(crate) enum Callback {
 
 /// Shared embedder state stored on `Vm::set_host_state` so native callbacks reach Rust closures without thread-locals.
 pub(crate) struct SgHostState {
-    pub(crate) callbacks: RefCell<HashMap<(usize, String), Rc<Callback>>>,
+    pub(crate) callbacks: RefCell<HashMap<(sg_vm::RealmId, String), Rc<Callback>>>,
     pub(crate) console_handler: RefCell<Option<Arc<ConsoleHandler>>>,
     pub(crate) console_buffer: RefCell<Vec<(LogLevel, String)>>,
     pub(crate) byte_stash: Stash,
@@ -63,7 +63,7 @@ pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'
     };
     check_deadline(state)?;
     let name = cx.native_name(args.callee()).unwrap_or_default();
-    let realm = cx.vm().active_realm().0;
+    let realm = cx.vm().active_realm();
     let entry = {
         let cb = state.callbacks.borrow();
         let Some(entry) = cb.get(&(realm, name)).cloned() else {

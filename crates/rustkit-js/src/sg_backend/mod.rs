@@ -241,7 +241,7 @@ impl SgRuntime {
         self.blobs.borrow_mut().drop_realm(realm.0);
         self.modules.drop_realm(realm.0);
         if let Some(state) = self.vm.host_state::<SgHostState>() {
-            state.callbacks.borrow_mut().retain(|(r, _), _| *r != sg_id.0);
+            state.callbacks.borrow_mut().retain(|(r, _), _| *r != sg_id);
         }
         if let Some(host_slot) = self.realm_hosts.get_mut(realm.0) {
             if let Some(h) = host_slot.take() {
@@ -547,7 +547,7 @@ impl SgRuntime {
         length: usize,
         func: HostFunctionWithCaller,
     ) -> Result<(), JsError> {
-        let sg_realm = self.current_sg_realm()?.0;
+        let sg_realm = self.current_sg_realm()?;
         if let Some(state) = self.vm.host_state::<SgHostState>() {
             state
                 .callbacks
@@ -563,7 +563,7 @@ impl SgRuntime {
         length: usize,
         func: HostFunctionWithStack,
     ) -> Result<(), JsError> {
-        let sg_realm = self.current_sg_realm()?.0;
+        let sg_realm = self.current_sg_realm()?;
         if let Some(state) = self.vm.host_state::<SgHostState>() {
             state
                 .callbacks
@@ -579,7 +579,7 @@ impl SgRuntime {
         length: usize,
         func: HandleFunction,
     ) -> Result<(), JsError> {
-        let sg_realm = self.current_sg_realm()?.0;
+        let sg_realm = self.current_sg_realm()?;
         if let Some(state) = self.vm.host_state::<SgHostState>() {
             state
                 .callbacks
@@ -595,7 +595,7 @@ impl SgRuntime {
         length: usize,
         func: GroupFunction,
     ) -> Result<(), JsError> {
-        let sg_realm = self.current_sg_realm()?.0;
+        let sg_realm = self.current_sg_realm()?;
         if let Some(state) = self.vm.host_state::<SgHostState>() {
             state
                 .callbacks
