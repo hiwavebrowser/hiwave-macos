@@ -150,6 +150,7 @@ fn direct_eval_this_arguments_new_target_nested_non_string_and_completion() {
         text(
             &mut rt,
             "function Box(v) { \
+               void arguments; \
                this.v = v; \
                this.seen = eval('this.v + \":\" + arguments[0] + \":\" + (new.target === Box)'); \
                var arrow = () => eval('this.v + \":\" + eval(\"v * 2\")'); \
@@ -160,6 +161,13 @@ fn direct_eval_this_arguments_new_target_nested_non_string_and_completion() {
              [b.seen, b.arrowSeen, spread].join('|');"
         ),
         "9:9:true|9:18|12"
+    );
+
+    // SG also preserves implicit `arguments` for direct `eval` even when the caller never mentions `arguments`.
+    #[cfg(feature = "sg")]
+    assert_eq!(
+        text(&mut rt, "(function (v) { return eval('arguments[0] + \":\" + v'); })(9);"),
+        "9:9"
     );
 
     // Top-level global direct eval sees top-level `let`/`const`/`var`.
