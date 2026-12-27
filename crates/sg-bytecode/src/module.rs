@@ -10,6 +10,9 @@ pub type Name = Rc<[u16]>;
 pub enum Wanted {
     Export(Name),
     Namespace,
+    /// `ns.name` in the text, where `ns` is a namespace: that export, or `undefined` when there is none. Only an import
+    /// wants this.
+    Member(Name),
 }
 
 /// `request` is an index in [`Module::requests`].
@@ -46,7 +49,7 @@ pub struct Module {
     pub setup: Rc<Function>,
     /// The specifiers of the modules it needs, each once, in the order of the text.
     pub requests: Vec<Name>,
-    /// In the order of the text. Each has [`Module::IMPORT_SLOTS`] slots in the environment of the imports; after them come
+    /// In the order of the text, and then the members of namespaces. Each has [`Module::IMPORT_SLOTS`] slots in the environment of the imports; after them come
     /// `import.meta`, the hole until it is first read, and the module's number.
     pub imports: Vec<Import>,
     pub locals: Vec<Local>,
@@ -58,7 +61,7 @@ pub struct Module {
 
 impl Module {
     /// For [`crate::Op::LoadImport`]: the value or the hole, a function that stands for the environment with the variable,
-    /// and twice the slot there, plus one if the binding is [`Local::fixed`].
+    /// and a number for the slot there, which is the matter of whoever links.
     pub const IMPORT_SLOTS: u16 = 3;
     /// The most imports a module can have, by the number of slots an environment can.
     pub const IMPORTS: u16 = (u16::MAX - 2) / Module::IMPORT_SLOTS;

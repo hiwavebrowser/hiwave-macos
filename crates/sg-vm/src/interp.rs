@@ -1273,7 +1273,7 @@ impl<S: Store> Vm<S> {
                     Op::StoreEnv { env, depth, slot, a } => store.env_set(get!(env), depth, slot, get!(a)),
                     Op::LoadImport { d, env, depth, slot, name } => {
                         let v = store.env_get(get!(env), depth, slot);
-                        set!(d, if v.kind() == Kind::Hole { ok!(self.read_import(get!(env), depth, slot, &at, name)) } else { v });
+                        set!(d, if v.kind() == Kind::Hole { ok!(self.read_import(&r[usize::from(env)], depth, slot, &at, name)) } else { v });
                     }
 
                     Op::LoadGlobal { d, name, fb: _ } | Op::LoadGlobalOrUndefined { d, name, fb: _ } => {
