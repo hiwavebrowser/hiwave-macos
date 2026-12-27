@@ -115,6 +115,50 @@ pub fn compile_script(source: &str, stack: usize) -> R<Rc<Function>> {
             }
         }
 
-        f.statements(script.statements())
+        let result = f.temp()?;
+        f.undefined(result);
+        emit_script_list(f, script.statements(), result)?;
+        f.asm.emit(Op::Return { a: result });
+        f.free(result);
+        Ok(())
     })
+}
+
+fn emit_script_list(f: &mut Body<'_, '_>, list: &StatementList, result: u8) -> R {
+    for item in list.statements() {
+        match item {
+            StatementListItem::Statement(s) => match &**s {
+                Statement::Expression(e) => f.expr(e, result)?,
+                Statement::Block(b) => emit_script_list(f, b.statement_list(), result)?,
+                Statement::If(i) => {
+                    let cond = f.temp()?;
+                    f.expr(i.cond(), cond)?;
+                    let else_label = f.asm.label();
+                    let end_label = f.asm.label();
+                    f.asm.jump(Op::JumpIfFalse { a: cond, to: 0 }, else_label);
+                    f.free(cond);
+                    match i.body() {
+                        Statement::Expression(e) => f.expr(e, result)?,
+                        Statement::Block(b) => emit_script_list(f, b.statement_list(), result)?,
+                        other => f.statement(other)?,
+                    }
+                    if let Some(alt) = i.else_node() {
+                        f.asm.jump(Op::Jump { to: 0 }, end_label);
+                        f.asm.place(else_label);
+                        match alt {
+                            Statement::Expression(e) => f.expr(e, result)?,
+                            Statement::Block(b) => emit_script_list(f, b.statement_list(), result)?,
+                            other => f.statement(other)?,
+                        }
+                        f.asm.place(end_label);
+                    } else {
+                        f.asm.place(else_label);
+                    }
+                }
+                _ => f.statement(s)?,
+            },
+            StatementListItem::Declaration(d) => f.declaration(d)?,
+        }
+    }
+    Ok(())
 }

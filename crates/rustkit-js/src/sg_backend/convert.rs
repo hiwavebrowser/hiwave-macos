@@ -1,0 +1,164 @@
+//! Value conversions, error formatting, host clock, and pure-Rust byte/blob storage for the Striped Gorilla backend.
+
+use crate::types::JsValue;
+use sg_store::HeapStore;
+use sg_vm::{Class, Halt, Local, Scope, Side, Vm, Zone};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Canvas pixels on their way between the embedder and script (`__rk.pixelsOut`, `__rk.pixelsIn`).
+#[derive(Clone, Default)]
+pub struct PixelSlot(Rc<RefCell<Option<Vec<u8>>>>);
+
+impl PixelSlot {
+    pub fn put(&self, bytes: Vec<u8>) {
+        *self.0.borrow_mut() = Some(bytes);
+    }
+
+    pub fn take(&self) -> Option<Vec<u8>> {
+        self.0.borrow_mut().take()
+    }
+}
+
+/// Bytes waiting for script to take them via `__rk.takeBytes(key)`.
+pub(crate) type Stash = Rc<RefCell<HashMap<u64, Vec<u8>>>>;
+
+pub(crate) const MAX_BLOB_STORE_BYTES: usize = 256 * 1024 * 1024;
+
+pub(crate) struct BlobRecord {
+    pub(crate) realm: usize,
+    pub(crate) origin: String,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) mime: String,
+}
+
+pub(crate) struct BlobStore {
+    pub(crate) records: HashMap<String, BlobRecord>,
+    pub(crate) origins: HashMap<usize, String>,
+    pub(crate) total_bytes: usize,
+    pub(crate) limit: usize,
+    pub(crate) random: Option<fn(usize) -> Option<Vec<u8>>>,
+    pub(crate) seq: u64,
+}
+
+impl Default for BlobStore {
+    fn default() -> Self {
+        BlobStore {
+            records: HashMap::new(),
+            origins: HashMap::new(),
+            total_bytes: 0,
+            limit: MAX_BLOB_STORE_BYTES,
+            random: None,
+            seq: 0,
+        }
+    }
+}
+
+impl BlobStore {
+    pub(crate) fn set_origin(&mut self, realm: usize, origin: String) {
+        self.origins.insert(realm, origin);
+    }
+
+    pub(crate) fn origin_of(&self, realm: usize) -> &str {
+        self.origins.get(&realm).map_or("null", String::as_str)
+    }
+
+    pub(crate) fn get(&self, realm: usize, url: &str) -> Option<&BlobRecord> {
+        let rec = self.records.get(url)?;
+        let origin = self.origin_of(realm);
+        if rec.realm == realm || (origin != "null" && rec.origin == origin) {
+            Some(rec)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn create(&mut self, realm: usize, bytes: Vec<u8>, mime: String) -> Option<String> {
+        if self.total_bytes.saturating_add(bytes.len()) > self.limit {
+            return None;
+        }
+        self.seq += 1;
+        let origin = self.origin_of(realm).to_owned();
+        let url = format!("blob:{origin}/sg-{}", self.seq);
+        self.total_bytes += bytes.len();
+        self.records.insert(url.clone(), BlobRecord { realm, origin, bytes, mime });
+        Some(url)
+    }
+
+    pub(crate) fn revoke(&mut self, url: &str) {
+        if let Some(rec) = self.records.remove(url) {
+            self.total_bytes = self.total_bytes.saturating_sub(rec.bytes.len());
+        }
+    }
+
+    pub(crate) fn drop_realm(&mut self, realm: usize) {
+        self.origins.remove(&realm);
+        let mut freed = 0usize;
+        self.records.retain(|_, rec| {
+            if rec.realm == realm {
+                freed += rec.bytes.len();
+                false
+            } else {
+                true
+            }
+        });
+        self.total_bytes = self.total_bytes.saturating_sub(freed);
+    }
+}
+
+pub(crate) type Blobs = Rc<RefCell<BlobStore>>;
+
+/// System wall clock for `Date.now()` / `Intl`.
+pub(crate) struct SystemClock;
+
+impl sg_vm::Host for SystemClock {
+    fn now(&self) -> f64 {
+        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_millis() as f64)
+    }
+
+    fn zone(&self, _: i64, _: Side) -> Option<Zone> {
+        Some(Zone { offset: 0, name: "Coordinated Universal Time".into(), from: i64::MIN, until: i64::MAX })
+    }
+}
+
+pub(crate) fn from_sg_value(cx: &Scope<'_, HeapStore>, value: Local) -> JsValue {
+    match cx.type_of(value) {
+        "undefined" => JsValue::Undefined,
+        "boolean" => JsValue::Boolean(cx.to_boolean(value)),
+        "number" => JsValue::Number(cx.to_number(value).unwrap_or(f64::NAN)),
+        "string" => JsValue::String(String::from_utf16_lossy(&cx.units(value))),
+        "function" => JsValue::Function,
+        _ if cx.is_object(value) && cx.class(value) == Class::Array => JsValue::Array,
+        "object" if !cx.is_object(value) => JsValue::Null,
+        _ => JsValue::Object,
+    }
+}
+
+pub(crate) fn to_sg_value<'s>(cx: &'s Scope<'_, HeapStore>, value: JsValue) -> Result<Local<'s>, Halt> {
+    Ok(match value {
+        JsValue::Null => cx.null(),
+        JsValue::Boolean(b) => cx.boolean(b),
+        JsValue::Number(n) => cx.number(n),
+        JsValue::String(s) => cx.string(&s)?,
+        JsValue::Undefined | JsValue::Object | JsValue::Array | JsValue::Function => cx.undefined(),
+    })
+}
+
+pub(crate) fn format_halt(vm: &Vm<HeapStore>, halt: Halt) -> String {
+    match halt {
+        Halt::Throw => {
+            let cx = vm.scope();
+            match cx.caught() {
+                Ok(err) => cx
+                    .to_units(err)
+                    .map(|u| String::from_utf16_lossy(&u))
+                    .unwrap_or_else(|_| "Uncaught exception".to_owned()),
+                Err(_) => "Uncaught exception".to_owned(),
+            }
+        }
+        Halt::Interrupted => "Script execution interrupted".to_owned(),
+        Halt::Unsupported(what) => format!("Unsupported: {what}"),
+    }
+}
