@@ -141,15 +141,23 @@ fn rejection_events_lifecycle_cross_realm_and_rounds() {
     // Dropping child realm leaves main realm clean.
     rt.drop_realm(child);
 
-    // Bounded rounds + wakeSoon when listener keeps rejecting.
-    rt.evaluate_with_host(
+    // Bounded rounds + wakeSoon when a page listener keeps rejecting.
+    rt.evaluate_document_script(
         r#"
         globalThis.__chain = 0;
-        __rk.fireRejection = function(type, p, reason) {
+        globalThis.__pageRejectionListener = function(type) {
             if (type === 'unhandledrejection' && globalThis.__chain < 25) {
                 globalThis.__chain++;
                 Promise.reject('chain-' + globalThis.__chain);
             }
+        };
+        "#,
+    )
+    .unwrap();
+    rt.evaluate_with_host(
+        r#"
+        __rk.fireRejection = function(type, p, reason) {
+            globalThis.__pageRejectionListener(type, p, reason);
             return true;
         };
         "#,
