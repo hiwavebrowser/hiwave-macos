@@ -227,15 +227,36 @@ fn c_warn<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>,
 fn c_error<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Error) }
 fn c_debug<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Debug) }
 
+fn delete_not_built(cx: &Scope<'_, HeapStore>, obj: Local, not_built: Local) -> Result<(), Halt> {
+    for key in cx.own_keys(obj)? {
+        let c = cx.child();
+        if matches!(c.own(obj, key)?, Some((attrs, getter, _)) if attrs.accessor() && c.same(getter, not_built)) {
+            let _ = c.delete(obj, key)?;
+        }
+    }
+    Ok(())
+}
+
 /// Hooks `console` methods on the active realm and removes standalone `NOT_BUILT` sentinel accessors on `globalThis`
-/// so browser scripts and pages can feature-detect optional globals (e.g. `typeof WebAssembly`, `Float16Array`).
+/// and built-in objects/prototypes so browser scripts and pages can feature-detect optional/polyfilled APIs cleanly.
 pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
     let global = cx.at(intrinsic::GLOBAL);
     let not_built = cx.at(intrinsic::NOT_BUILT);
+    delete_not_built(cx, global, not_built)?;
+    let proto_key = cx.key("prototype")?;
     for key in cx.own_keys(global)? {
         let c = cx.child();
-        if matches!(c.own(global, key)?, Some((attrs, getter, _)) if attrs.accessor() && c.same(getter, not_built)) {
-            let _ = c.delete(global, key)?;
+        let Ok(val) = c.get(global, key) else { continue };
+        if !c.is_object(val) || c.same(val, global) {
+            continue;
+        }
+        delete_not_built(&c, val, not_built)?;
+        if c.has_own(val, proto_key)? {
+            if let Ok(proto) = c.get(val, proto_key) {
+                if c.is_object(proto) {
+                    delete_not_built(&c, proto, not_built)?;
+                }
+            }
         }
     }
     let console = cx.get_named(global, "console")?;
