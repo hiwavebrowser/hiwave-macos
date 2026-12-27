@@ -13,6 +13,8 @@ default = ["boa"]
 # Use Boa (pure Rust, lightweight, good for development)
 boa = ["boa_engine", "rustkit-wasm"]
 script-phase-tracing = ["boa"]
+# Test-only script/answer recorder for replaying browser setup on another JS engine.
+tape = []
 # Use V8 (production-ready, requires native build)
 # v8 = ["v8"]
 

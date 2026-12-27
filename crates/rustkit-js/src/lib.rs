@@ -11,6 +11,9 @@
 
 mod boa_stats;
 pub mod control;
+#[cfg(feature = "tape")]
+#[doc(hidden)]
+pub mod tape;
 mod error_names;
 mod import_map;
 mod limits;
@@ -1037,6 +1040,8 @@ impl JsRuntime {
     /// (`__rk.net ? ... : ...`) is then always an own property. A name the
     /// host already has is left alone.
     pub fn reserve_host_slots(&mut self, names: &[&str]) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Slots { shared: false, names: tape::names(names) });
         self.realm_gone()?;
         #[cfg(feature = "boa")]
         {
@@ -1053,6 +1058,8 @@ impl JsRuntime {
     /// Give the entered realm's host object a symbol under each name that no page can come by:
     /// properties it keys are in no list of keys and reach no proxy trap.
     pub fn define_private_symbols(&mut self, names: &[&str]) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Symbols(tape::names(names)));
         self.realm_gone()?;
         #[cfg(feature = "boa")]
         {
@@ -1078,6 +1085,8 @@ impl JsRuntime {
     /// property of it from now on. A name it already has (a later realm
     /// reserving again) is left alone.
     pub fn reserve_shared_slots(&mut self, names: &[&str]) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Slots { shared: true, names: tape::names(names) });
         #[cfg(feature = "boa")]
         {
             let shared = self
@@ -1221,6 +1230,8 @@ impl JsRuntime {
         if let Some(tap) = self.source_tap.as_ref() {
             tap(source);
         }
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Script { text: source.to_owned(), host: true, args: tape::names(args), kept: false });
         #[cfg(feature = "boa")]
         {
             let wrapped = format!("(function (__rk, __a, __realm) {{\n{source}\n}})");
@@ -1441,6 +1452,8 @@ impl JsRuntime {
         if let Some(tap) = self.source_tap.as_ref() {
             tap(source);
         }
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Script { text: source.to_owned(), host: false, args: Vec::new(), kept: false });
 
         #[cfg(feature = "boa")]
         {
@@ -1546,6 +1559,8 @@ impl JsRuntime {
         #[cfg(feature = "boa")]
         {
             use boa_engine::Source;
+            #[cfg(feature = "tape")]
+            tape::note(|| tape::Entry::Script { text: source.to_owned(), host: false, args: Vec::new(), kept: true });
             let value = match self
                 .context
                 .eval(Source::from_bytes(source).with_path(std::path::Path::new(diag::EMBEDDER_PATH)))
@@ -2087,6 +2102,8 @@ impl JsRuntime {
     /// `[[IsHTMLDDA]]` slot (Annex B.3.6): `typeof` "undefined", falsy, `== null`. This is what `document.all`
     /// is; the page-facing prototype and members are set by script. Each call makes a distinct object.
     pub fn register_html_dda_function(&mut self, name: &str) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Function { name: name.to_owned(), length: 0, kind: "dda" });
         #[cfg(feature = "boa")]
         {
             use boa_engine::{builtins::is_html_dda::IsHTMLDDA, JsObject, JsString, NativeFunction};
@@ -2117,11 +2134,15 @@ impl JsRuntime {
         length: usize,
         function: HandleFunction,
     ) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "handle" });
         #[cfg(feature = "boa")]
         {
             use boa_engine::{JsString, NativeFunction};
             // SAFETY: the closure captures only `function`, which sees and returns no GC-managed
             // data (the crate's own `JsValue` in, a Rust value out), and the deadline.
+            #[cfg(feature = "tape")]
+            let noted = name.to_owned();
             let deadline = self.deadline.clone();
             let native = unsafe {
                 NativeFunction::from_closure(move |_this, args, context| {
@@ -2129,7 +2150,10 @@ impl JsRuntime {
                     refuse_past_deadline(&deadline, context)?;
                     let proto = args.last().and_then(boa_engine::JsValue::as_object);
                     let args: Vec<JsValue> = args.iter().map(from_boa_value).collect();
-                    Ok(match function(&args) {
+                    let made = function(&args);
+                    #[cfg(feature = "tape")]
+                    tape::note(|| tape::Entry::Answer { name: noted.clone(), args: args.clone(), value: JsValue::Boolean(made.is_some()) });
+                    Ok(match made {
                         // The shared shape `Object.create(proto)` gives: with a unique shape per
                         // handle, a read site missed its inline cache on every new wrapper.
                         Some(payload) => boa_engine::JsObject::<handle::NativeHandle>::new(
@@ -2171,6 +2195,8 @@ impl JsRuntime {
         length: usize,
         function: GroupFunction,
     ) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "group" });
         #[cfg(feature = "boa")]
         {
             use boa_engine::object::builtins::JsArray;
@@ -2293,11 +2319,15 @@ impl JsRuntime {
         length: usize,
         function: HostFunctionWithStack,
     ) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "stack" });
         #[cfg(feature = "boa")]
         {
             use boa_engine::{JsString, NativeFunction};
 
             let slot = host_calls::slot(name);
+            #[cfg(feature = "tape")]
+            let noted = name.to_owned();
             let deadline = self.deadline.clone();
             // SAFETY: as in `register_native`: the closure sees and returns only the
             // crate's own `JsValue` and `ScriptFrame`, which hold no GC-managed data.
@@ -2307,7 +2337,10 @@ impl JsRuntime {
                     let _call = host_calls::enter(slot);
                     let args: Vec<JsValue> = args.iter().map(from_boa_value).collect();
                     let stack = diag::page_stack_for_log(context);
-                    Ok(to_boa_value(function(&args, stack)))
+                    let value = function(&args, stack);
+                    #[cfg(feature = "tape")]
+                    tape::note(|| tape::Entry::Answer { name: noted.clone(), args: args.clone(), value: value.clone() });
+                    Ok(to_boa_value(value))
                 })
             };
             self.context
@@ -2330,6 +2363,8 @@ impl JsRuntime {
         with_caller: bool,
         op_arg: Option<usize>,
     ) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "plain" });
         #[cfg(feature = "boa")]
         {
             use boa_engine::{JsString, NativeFunction};
@@ -2339,6 +2374,8 @@ impl JsRuntime {
             // SAFETY: `HostFunction` only ever sees and returns the
             // crate's own `JsValue`, which holds no GC-managed data, so the
             // closure captures nothing the collector would need to trace.
+            #[cfg(feature = "tape")]
+            let noted = name.to_owned();
             let deadline = self.deadline.clone();
             let native = unsafe {
                 NativeFunction::from_closure(move |_this, args, context| {
@@ -2357,7 +2394,10 @@ impl JsRuntime {
                         true => diag::caller_position(context, true),
                         false => None,
                     };
-                    Ok(to_boa_value(function(&args, caller)))
+                    let value = function(&args, caller);
+                    #[cfg(feature = "tape")]
+                    tape::note(|| tape::Entry::Answer { name: noted.clone(), args: args.clone(), value: value.clone() });
+                    Ok(to_boa_value(value))
                 })
             };
             self.context
@@ -2386,6 +2426,8 @@ impl JsRuntime {
     /// scripts, as in Chrome. The running script's deadline applies: past it,
     /// the call is refused like any host call.
     pub fn register_script_runner(&mut self, name: &str) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Function { name: name.to_owned(), length: 1, kind: "runner" });
         #[cfg(feature = "boa")]
         {
             use boa_engine::{JsString, NativeFunction, Script, Source};
@@ -2431,6 +2473,8 @@ impl JsRuntime {
 
     /// Set a global variable.
     pub fn set_global(&mut self, name: &str, value: JsValue) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Global(name.to_owned(), value.clone()));
         self.globals.insert(name.to_string(), value.clone());
 
         // Set in the JS context
