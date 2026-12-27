@@ -883,3 +883,34 @@ fn deep_recursion_in_a_worker_is_a_range_error_not_a_process_abort() {
     assert!(out.status.success(), "the child test process died ({:?}): {tail}", out.status);
     assert!(text.contains("1 passed"), "the child did not run the scenario: {tail}");
 }
+
+#[test]
+fn worker_inherits_webassembly_flag_and_stays_disabled_by_default() {
+    // Default (flag off): WebAssembly is absent in dedicated workers.
+    let b_off = bound();
+    b_off
+        .evaluate("var got = null, w = new Worker('http://a.test/wasm_off.js'); w.onmessage = function (e) { got = e.data; };")
+        .unwrap();
+    serve(&b_off, "postMessage(typeof WebAssembly); self.close();");
+    assert!(pump_until(&b_off, "got !== null"), "no answer from default worker");
+    assert_eq!(ev(&b_off, "String(got)"), "undefined");
+
+    // Enabled on the page: dedicated workers receive WebAssembly and can instantiate a module returning 42.
+    let b_on = bound();
+    if b_on.enable_webassembly().is_ok() {
+        b_on.evaluate(
+            "var got = null, w = new Worker('http://a.test/wasm_on.js'); w.onmessage = function (e) { got = e.data; };",
+        )
+        .unwrap();
+        serve(
+            &b_on,
+            "var bytes = new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,3,2,1,0,7,5,1,1,102,0,0,10,6,1,4,0,65,42,11]); \
+             var mod = new WebAssembly.Module(bytes); \
+             var inst = new WebAssembly.Instance(mod); \
+             postMessage(typeof WebAssembly + ':' + inst.exports.f()); \
+             self.close();",
+        );
+        assert!(pump_until(&b_on, "got !== null"), "no answer from wasm-enabled worker");
+        assert_eq!(ev(&b_on, "String(got)"), "object:42");
+    }
+}
