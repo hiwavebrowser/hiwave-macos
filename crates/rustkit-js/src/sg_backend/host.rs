@@ -350,7 +350,7 @@ pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
     let fn_proto = cx.at(intrinsic::FUNCTION_PROTO);
     if cx.is_object(fn_proto) {
         let fn_ctor = cx.constructor("Function", 1, global_function_ctor)?;
-        cx.define(fn_ctor, cx.key("prototype")?, fn_proto, Attrs::empty())?;
+        cx.define(fn_ctor, cx.key("prototype")?, fn_proto, Attrs::NONE)?;
         cx.define(fn_proto, cx.key("constructor")?, fn_ctor, Attrs::HIDDEN)?;
         cx.define(global, cx.key("Function")?, fn_ctor, Attrs::HIDDEN)?;
     }
