@@ -21,7 +21,7 @@ use sg_vm::{
     Room, Store, Word, MOST_BYTES,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::rc::Rc;
 
@@ -173,15 +173,7 @@ pub struct HeapStore {
     shapes: RefCell<ShapeTable>,
     roots: Rc<Roots>,
     atom_numbers: RefCell<HashMap<Box<[u16]>, u32>>,
-    pinned_atoms: RefCell<HashSet<u32>>,
-    free_atoms: RefCell<Vec<u32>>,
-    free_symbols: RefCell<Vec<u32>>,
-    rooted_shape_symbols: RefCell<HashSet<u32>>,
-    turn_symbol_ids: RefCell<HashSet<u32>>,
-    last_swept_major: Cell<u64>,
-    last_swept_shapes: Cell<usize>,
-    last_swept_atoms: Cell<usize>,
-    last_swept_symbols: Cell<usize>,
+    meta: metadata::MetadataState,
     global_numbers: RefCell<HashMap<u32, u32>>,
     stamp: Cell<u64>,
     walked: Rc<Cell<u64>>,
@@ -268,15 +260,7 @@ impl HeapStore {
             shapes: RefCell::new(ShapeTable::new()),
             roots,
             atom_numbers: RefCell::default(),
-            pinned_atoms: RefCell::default(),
-            free_atoms: RefCell::default(),
-            free_symbols: RefCell::default(),
-            rooted_shape_symbols: RefCell::default(),
-            turn_symbol_ids: RefCell::default(),
-            last_swept_major: Cell::new(0),
-            last_swept_shapes: Cell::new(0),
-            last_swept_atoms: Cell::new(0),
-            last_swept_symbols: Cell::new(0),
+            meta: metadata::MetadataState::default(),
             global_numbers: RefCell::default(),
             stamp: Cell::new(0),
             walked: Rc::default(),

@@ -5,17 +5,31 @@ use crate::{handle, oom, HeapStore, DESCRIPTION, NUMBER, SYMBOL_KIND, WEAK_CELL_
 use sg_object::{object, ShapeId};
 use sg_value::Value;
 use sg_vm::{names, Key, OutOfMemory, Store};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
 /// Minimum metadata growth before `end_of_turn` triggers an automatic major GC + metadata sweep.
 const AUTO_SWEEP_MIN: usize = 2048;
 
+/// Tracking state for safe-point metadata sweeping (pinned atoms, free lists, shape-symbol roots, watermarks).
+#[derive(Default)]
+pub(crate) struct MetadataState {
+    pub(crate) pinned_atoms: RefCell<HashSet<u32>>,
+    pub(crate) free_atoms: RefCell<Vec<u32>>,
+    pub(crate) free_symbols: RefCell<Vec<u32>>,
+    pub(crate) rooted_shape_symbols: RefCell<HashSet<u32>>,
+    pub(crate) turn_symbol_ids: RefCell<HashSet<u32>>,
+    pub(crate) last_swept_major: Cell<u64>,
+    pub(crate) last_swept_shapes: Cell<usize>,
+    pub(crate) last_swept_atoms: Cell<usize>,
+    pub(crate) last_swept_symbols: Cell<usize>,
+}
+
 impl HeapStore {
     pub(crate) fn keep_bigint_impl(&self, negative: bool, limbs: &[u64]) -> Result<u32, OutOfMemory> {
         let bigint = self.new_bigint(negative, limbs)?;
         let mut atoms = self.roots.atoms.borrow_mut();
-        let atom = if let Some(slot) = self.free_atoms.borrow_mut().pop() {
+        let atom = if let Some(slot) = self.meta.free_atoms.borrow_mut().pop() {
             debug_assert!(atoms[slot as usize].is_undefined());
             atoms[slot as usize] = bigint;
             slot
@@ -24,12 +38,12 @@ impl HeapStore {
             atoms.push(bigint);
             slot
         };
-        self.pinned_atoms.borrow_mut().insert(atom);
+        self.meta.pinned_atoms.borrow_mut().insert(atom);
         Ok(atom)
     }
 
     pub(crate) fn new_symbol_impl(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
-        let recycled = self.free_symbols.borrow().last().copied();
+        let recycled = self.meta.free_symbols.borrow().last().copied();
         let number = match recycled {
             Some(n) => n,
             None => u32::try_from(self.roots.symbols.borrow().len()).map_err(|_| OutOfMemory)?,
@@ -48,7 +62,7 @@ impl HeapStore {
         };
         let mut symbols = self.roots.symbols.borrow_mut();
         if recycled.is_some() {
-            let popped = self.free_symbols.borrow_mut().pop().expect("recycled slot still present");
+            let popped = self.meta.free_symbols.borrow_mut().pop().expect("recycled slot still present");
             debug_assert_eq!(popped, number);
             debug_assert!(symbols[number as usize].is_undefined());
             symbols[number as usize] = entry;
@@ -72,7 +86,7 @@ impl HeapStore {
         }
         let string = self.new_string(units)?;
         let mut atoms = self.roots.atoms.borrow_mut();
-        let atom = if let Some(slot) = self.free_atoms.borrow_mut().pop() {
+        let atom = if let Some(slot) = self.meta.free_atoms.borrow_mut().pop() {
             debug_assert!(atoms[slot as usize].is_undefined());
             atoms[slot as usize] = string;
             slot
@@ -90,6 +104,7 @@ impl HeapStore {
         debug_assert!(!value.is_undefined(), "reading swept atom {atom}");
         value
     }
+
     /// Currently live shapes in the shape table.
     pub fn live_shapes(&self) -> usize {
         self.shapes.borrow().len()
@@ -97,12 +112,12 @@ impl HeapStore {
 
     /// Currently live interned atoms (engine names, pinned constants, globals, and live dynamic keys).
     pub fn live_atoms(&self) -> usize {
-        self.roots.atoms.borrow().len() - self.free_atoms.borrow().len()
+        self.roots.atoms.borrow().len() - self.meta.free_atoms.borrow().len()
     }
 
     /// Currently live symbols tracked by the store (well-known + live dynamic symbols).
     pub fn live_symbols(&self) -> usize {
-        self.roots.symbols.borrow().len() - self.free_symbols.borrow().len()
+        self.roots.symbols.borrow().len() - self.meta.free_symbols.borrow().len()
     }
 
     /// Bytes currently in use across the nursery and old space.
@@ -111,7 +126,7 @@ impl HeapStore {
     }
 
     pub(crate) fn pin_atom_impl(&self, atom: u32) {
-        self.pinned_atoms.borrow_mut().insert(atom);
+        self.meta.pinned_atoms.borrow_mut().insert(atom);
     }
 
     pub(crate) fn symbol_value(&self, number: u32) -> Value {
@@ -131,28 +146,28 @@ impl HeapStore {
         if (number as usize) < WELL_KNOWN_SYMBOLS {
             return;
         }
-        if self.rooted_shape_symbols.borrow_mut().insert(number) {
+        if self.meta.rooted_shape_symbols.borrow_mut().insert(number) {
             let sym = self.symbol_value(number);
             self.roots.shape_symbols.borrow_mut().push(sym);
         }
     }
 
     pub(crate) fn record_turn_symbol(&self, number: u32, symbol: Value) {
-        if (number as usize) >= WELL_KNOWN_SYMBOLS && self.turn_symbol_ids.borrow_mut().insert(number) {
+        if (number as usize) >= WELL_KNOWN_SYMBOLS && self.meta.turn_symbol_ids.borrow_mut().insert(number) {
             self.roots.turn_symbols.borrow_mut().push(symbol);
         }
     }
 
     fn clear_turn_symbols(&self) {
         self.roots.turn_symbols.borrow_mut().clear();
-        self.turn_symbol_ids.borrow_mut().clear();
+        self.meta.turn_symbol_ids.borrow_mut().clear();
     }
 
     fn record_sweep_watermarks(&self) {
-        self.last_swept_major.set(self.heap.counters().collections_old);
-        self.last_swept_shapes.set(self.live_shapes());
-        self.last_swept_atoms.set(self.live_atoms());
-        self.last_swept_symbols.set(self.live_symbols());
+        self.meta.last_swept_major.set(self.heap.counters().collections_old);
+        self.meta.last_swept_shapes.set(self.live_shapes());
+        self.meta.last_swept_atoms.set(self.live_atoms());
+        self.meta.last_swept_symbols.set(self.live_symbols());
     }
 
     /// Full GC + safe-point metadata sweep, reclaiming dead shapes, dead dynamic atoms, dead shape-symbols,
@@ -172,12 +187,12 @@ impl HeapStore {
     /// Safe-point metadata check called at the end of each turn.
     pub(crate) fn sweep_metadata_at_turn_end(&self) {
         self.clear_turn_symbols();
-        let need_collect = self.live_shapes() >= self.last_swept_shapes.get().saturating_mul(2).max(AUTO_SWEEP_MIN)
-            || self.live_atoms() >= self.last_swept_atoms.get().saturating_mul(2).max(AUTO_SWEEP_MIN)
-            || self.live_symbols() >= self.last_swept_symbols.get().saturating_mul(2).max(AUTO_SWEEP_MIN);
+        let need_collect = self.live_shapes() >= self.meta.last_swept_shapes.get().saturating_mul(2).max(AUTO_SWEEP_MIN)
+            || self.live_atoms() >= self.meta.last_swept_atoms.get().saturating_mul(2).max(AUTO_SWEEP_MIN)
+            || self.live_symbols() >= self.meta.last_swept_symbols.get().saturating_mul(2).max(AUTO_SWEEP_MIN);
         if need_collect {
             self.collect_and_sweep_metadata();
-        } else if self.heap.counters().collections_old != self.last_swept_major.get() {
+        } else if self.heap.counters().collections_old != self.meta.last_swept_major.get() {
             let _ = self.sweep_metadata_pass();
             self.record_sweep_watermarks();
         }
@@ -197,7 +212,7 @@ impl HeapStore {
         for slot in live_atoms.iter_mut().take(names::TEXTS.len()) {
             *slot = true;
         }
-        for &atom in self.pinned_atoms.borrow().iter() {
+        for &atom in self.meta.pinned_atoms.borrow().iter() {
             if let Some(slot) = live_atoms.get_mut(atom as usize) {
                 *slot = true;
             }
@@ -225,7 +240,7 @@ impl HeapStore {
         let mut freed_atoms = 0usize;
         {
             let mut atoms = self.roots.atoms.borrow_mut();
-            let mut free = self.free_atoms.borrow_mut();
+            let mut free = self.meta.free_atoms.borrow_mut();
             for (idx, value) in atoms.iter_mut().enumerate() {
                 if !value.is_undefined() && !live_atoms[idx] {
                     *value = Value::undefined();
@@ -240,7 +255,7 @@ impl HeapStore {
 
         let mut freed_shape_symbols = false;
         {
-            let mut rooted = self.rooted_shape_symbols.borrow_mut();
+            let mut rooted = self.meta.rooted_shape_symbols.borrow_mut();
             let before = rooted.len();
             rooted.retain(|n| live_shape_symbols.contains(n));
             if rooted.len() < before {
@@ -259,7 +274,7 @@ impl HeapStore {
 
     fn reclaim_dead_symbol_cells(&self) -> usize {
         let mut symbols = self.roots.symbols.borrow_mut();
-        let mut free = self.free_symbols.borrow_mut();
+        let mut free = self.meta.free_symbols.borrow_mut();
         let mut freed = 0usize;
         for (idx, slot) in symbols.iter_mut().enumerate().skip(WELL_KNOWN_SYMBOLS) {
             if slot.is_undefined() {
