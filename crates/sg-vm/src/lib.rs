@@ -8,6 +8,7 @@
 mod async_fn;
 mod attached;
 mod convert;
+mod dispose;
 mod elements;
 mod embed;
 mod generator;
