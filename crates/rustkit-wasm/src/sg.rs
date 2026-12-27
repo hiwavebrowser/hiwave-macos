@@ -209,9 +209,10 @@ fn with_module_bytes<T>(
     if class != Class::ArrayBuffer && class.element_size().is_none() {
         return Err(invalid());
     }
-    match HeapStore::with_buffer_source(cx, value, read)? {
+    let mut read = Some(read);
+    match HeapStore::with_buffer_source(cx, value, |bytes| read.take().expect("once")(bytes))? {
         Some(out) => Ok(out),
-        None => Ok(read(&[])),
+        None => Ok(read.take().expect("once")(&[])),
     }
 }
 
