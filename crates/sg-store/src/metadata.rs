@@ -4,7 +4,7 @@
 use crate::{handle, oom, HeapStore, DESCRIPTION, NUMBER, SYMBOL_KIND, WEAK_CELL_KIND, WELL_KNOWN_SYMBOLS};
 use sg_object::{object, ShapeId};
 use sg_value::Value;
-use sg_vm::{names, Key, OutOfMemory, Store};
+use sg_vm::{names, Key, OutOfMemory, Store, Word};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 
