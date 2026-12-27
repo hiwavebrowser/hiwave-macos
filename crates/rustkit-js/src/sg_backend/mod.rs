@@ -94,6 +94,7 @@ pub(crate) struct SgRuntime {
     total_parses: Rc<Cell<u64>>,
     prev_units: Cell<u64>,
     prev_ops: RefCell<Vec<u64>>,
+    prev_gc: Cell<(u64, u64, u64, u64)>,
     kept: Vec<Persistent>,
     kept_owner: u64,
     pub(crate) byte_stash: Stash,
@@ -193,6 +194,10 @@ impl SgRuntime {
             total_parses,
             prev_units: Cell::new(0),
             prev_ops: RefCell::new(Vec::new()),
+            prev_gc: Cell::new({
+                let c = vm.scope().store().counters();
+                (c.allocations, c.allocated_bytes, c.collections_young + c.collections_old, c.bytes_traced)
+            }),
             kept: Vec::new(),
             kept_owner,
             jobs: JobBudget { limit: config.max_job_iterations, timeout: config.timeout },
@@ -334,6 +339,18 @@ impl SgRuntime {
     }
 
     fn sync_work_counters(&self) {
+        if counters::work_counters_enabled() {
+            let gc = self.vm.scope().store().counters();
+            let colls = gc.collections_young.wrapping_add(gc.collections_old);
+            let (pa, pb, pc, ps) = self.prev_gc.replace((gc.allocations, gc.allocated_bytes, colls, gc.bytes_traced));
+            counters::record_gc_delta(
+                gc.allocations.wrapping_sub(pa),
+                gc.allocated_bytes.wrapping_sub(pb),
+                colls.wrapping_sub(pc),
+                gc.bytes_traced.wrapping_sub(ps),
+                gc.peak_survivor_bytes,
+            );
+        }
         let counts = self.vm.counts();
         let prev_u = self.prev_units.replace(counts.units);
         let u_delta = counts.units.wrapping_sub(prev_u);

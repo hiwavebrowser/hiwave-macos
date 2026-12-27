@@ -111,8 +111,14 @@ pub fn gc_work() -> Option<GcWork> {
     })
 }
 
-/// Without the Boa engine there are no counters.
-#[cfg(not(feature = "boa"))]
+/// P4 work counters part 2 on Striped Gorilla.
+#[cfg(all(not(feature = "boa"), feature = "sg"))]
+pub fn gc_work() -> Option<GcWork> {
+    crate::sg_backend::counters::gc_work()
+}
+
+/// Without the Boa or SG engine there are no counters.
+#[cfg(not(any(feature = "boa", feature = "sg")))]
 pub fn gc_work() -> Option<GcWork> {
     None
 }

@@ -1,5 +1,6 @@
 //! Thread-local work and opcode counters for the SG backend (`P1-7`).
 
+use crate::types::GcWork;
 use sg_bytecode::Op;
 use std::cell::RefCell;
 use std::sync::OnceLock;
@@ -21,16 +22,43 @@ struct ThreadCounters {
     units: u64,
     ops_total: u64,
     ops: Vec<u64>,
+    gc: GcWork,
 }
 
 impl Default for ThreadCounters {
     fn default() -> Self {
-        Self { units: 0, ops_total: 0, ops: vec![0; Op::NAMES.len()] }
+        Self { units: 0, ops_total: 0, ops: vec![0; Op::NAMES.len()], gc: GcWork::default() }
     }
 }
 
 thread_local! {
     static COUNTERS: RefCell<ThreadCounters> = RefCell::new(ThreadCounters::default());
+}
+
+pub(crate) fn record_gc_delta(
+    allocs: u64,
+    bytes: u64,
+    collections: u64,
+    survivor_bytes: u64,
+    peak_survivor_bytes: u64,
+) {
+    COUNTERS.with(|c| {
+        let mut c = c.borrow_mut();
+        c.gc.allocations = c.gc.allocations.wrapping_add(allocs);
+        c.gc.allocated_bytes = c.gc.allocated_bytes.wrapping_add(bytes);
+        c.gc.collections = c.gc.collections.wrapping_add(collections);
+        c.gc.survivor_bytes = c.gc.survivor_bytes.wrapping_add(survivor_bytes);
+        if peak_survivor_bytes > c.gc.peak_survivor_bytes {
+            c.gc.peak_survivor_bytes = peak_survivor_bytes;
+        }
+    });
+}
+
+pub(crate) fn gc_work() -> Option<GcWork> {
+    if !work_counters_enabled() {
+        return None;
+    }
+    Some(COUNTERS.with(|c| c.borrow().gc))
 }
 
 pub(crate) fn record_delta(units_delta: u64, ops_deltas: &[u64]) {
