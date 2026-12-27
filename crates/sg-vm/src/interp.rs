@@ -202,6 +202,7 @@ pub struct Vm<S: Store> {
     /// The instruction the next run of the loop starts at, when it is a generator going on: its frame is in place.
     pub(crate) resuming: Cell<Option<u32>>,
     pub(crate) resume: Cell<Resume<S>>,
+    pub(crate) dynamic_import: Cell<Option<crate::embed::DynamicImport<S>>>,
     pub(crate) running_jobs: Cell<bool>,
     pub(crate) attached: Attached,
     /// Pinned `typeof` result strings (indexed by `type_of_index`), lazily populated on first use.
@@ -238,6 +239,7 @@ impl<S: Store> Vm<S> {
             promises: Cell::new(Promises::missing()),
             resuming: Cell::new(None),
             resume: Cell::new(async_resume::<S>),
+            dynamic_import: Cell::new(None),
             running_jobs: Cell::new(false),
             attached: Attached::default(),
             typeof_strings: std::array::from_fn(|_| Cell::new(u32::MAX)),
@@ -831,6 +833,7 @@ impl<S: Store> Vm<S> {
                 }
             }
             Op::ImportMeta { d, env, depth, slot } => set!(d, ok!(self.import_meta(&r[usize::from(env)], depth, slot))),
+            Op::ImportCall { d, a } => set!(d, ok!(self.import_call(get!(a)))),
             Op::NotBuilt {} => return Err(Halt::Unsupported(at.f.not_built.unwrap_or("a function that is not built"))),
             Op::AddDisposable { stack, a, async_mode } => ok!(self.add_disposable(&r[usize::from(stack)], &r[usize::from(a)], async_mode != 0)),
             Op::DisposeSync { stack, err, why } => ok!(self.dispose_sync(&r[usize::from(stack)], &r[usize::from(err)], &r[usize::from(why)])),
@@ -1300,7 +1303,7 @@ impl<S: Store> Vm<S> {
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
                     | Op::GetAsyncIterator { .. } | Op::CheckIterResult { .. }
                     | Op::IteratorClose { .. } | Op::AddDisposable { .. } | Op::DisposeSync { .. } | Op::DisposePop { .. } | Op::SuppressError { .. }
-                    | Op::ImportMeta { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    | Op::ImportMeta { .. } | Op::ImportCall { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
                     Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),
                     Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),

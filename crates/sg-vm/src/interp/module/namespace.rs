@@ -13,7 +13,7 @@ use std::collections::HashMap;
 impl<S: Store> Vm<S> {
     /// The namespace object of a linked module, which is the same one every time. It is made when it is first asked for,
     /// together with those it leads to.
-    pub(super) fn namespace(&self, root: ModuleId) -> Result<S::V, Halt> {
+    pub(crate) fn namespace(&self, root: ModuleId) -> Result<S::V, Halt> {
         let made = self.kept(root, Kept::Namespace)?;
         if made.is_object() {
             return Ok(made);
