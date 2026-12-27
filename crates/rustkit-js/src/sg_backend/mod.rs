@@ -13,8 +13,8 @@ use self::host::{
 };
 use crate::limits::ExecutionDeadline;
 use crate::types::{
-    ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack,
-    JsError, JsValue, KeptFunction, RealmId, SCRIPT_THREAD_STACK_SIZE,
+    ConsoleHandler, ConsoleStacks, ErrorReport, GroupFunction, HandleFunction, HostFunctionWithCaller,
+    HostFunctionWithStack, JsError, JsValue, KeptFunction, RealmId, ScriptPosition, SCRIPT_THREAD_STACK_SIZE,
 };
 use crate::module_rules::{FetchedModule, ModuleHandle, ModuleState};
 use crate::{Modal, ScriptFilter, SyncNet};
@@ -24,7 +24,7 @@ use base64::Engine as _;
 use sg_bytecode::{compile_script, CompileError};
 use sg_store::HeapStore;
 use sg_vm::{intrinsic, Attrs, Halt, Persistent, Vm};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::AtomicU64;
@@ -95,6 +95,7 @@ pub(crate) struct SgRuntime {
     pub(crate) modules: module::SgModuleHost,
     wasm: HashMap<usize, Rc<rustkit_wasm::SgWasmRealm>>,
     deadline: Rc<ExecutionDeadline>,
+    locale_gen: u64,
 }
 
 impl Drop for SgRuntime {
@@ -137,7 +138,8 @@ impl SgRuntime {
     ) -> Result<Self, JsError> {
         let store = HeapStore::new(1 << 20, 0);
         let mut vm = Vm::new(store).map_err(|_| JsError::ExecutionError("out of memory".into()))?;
-        vm.set_host(Box::new(SystemClock));
+        let (locale_gen, clock) = SystemClock::current();
+        vm.set_host(Box::new(clock));
         vm.set_allow_global_names(true);
         sg_intl::install(&vm);
         sg_builtins::install(&vm).map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
@@ -149,6 +151,11 @@ impl SgRuntime {
             callbacks: RefCell::new(HashMap::new()),
             console_handler: RefCell::new(None),
             console_buffer: RefCell::new(Vec::new()),
+            reported_errors: RefCell::new(Vec::new()),
+            error_reports: RefCell::new(Vec::new()),
+            error_reports_on: Cell::new(false),
+            error_keep_text: Cell::new(false),
+            unsupported: RefCell::new(Vec::new()),
             byte_stash: byte_stash.clone(),
             pixel_slot: pixel_slot.clone(),
             blobs: blobs.clone(),
@@ -188,7 +195,16 @@ impl SgRuntime {
             modules: module::SgModuleHost::default(),
             wasm: HashMap::new(),
             deadline,
+            locale_gen,
         })
+    }
+
+    fn sync_locale(&mut self) {
+        if convert::locale_generation() != self.locale_gen {
+            let (generation, clock) = SystemClock::current();
+            self.vm.set_host(Box::new(clock));
+            self.locale_gen = generation;
+        }
     }
 
     fn current_sg_realm(&self) -> Result<sg_vm::RealmId, JsError> {
@@ -320,6 +336,34 @@ impl SgRuntime {
         Ok(value)
     }
 
+    pub(crate) fn set_error_reports(&mut self, on: bool, keep_text: bool) {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state.error_reports_on.set(on);
+            state.error_keep_text.set(keep_text);
+        }
+    }
+
+    pub(crate) fn take_error_reports(&mut self) -> Vec<ErrorReport> {
+        self.vm
+            .host_state::<SgHostState>()
+            .map(|s| if s.error_reports_on.get() { s.error_reports.borrow_mut().drain(..).collect() } else { Vec::new() })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn take_reported_errors(&mut self) -> Vec<String> {
+        self.vm
+            .host_state::<SgHostState>()
+            .map(|s| s.reported_errors.borrow_mut().drain(..).collect())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn take_unsupported(&mut self) -> Vec<(String, String, u64, Option<ScriptPosition>)> {
+        self.vm
+            .host_state::<SgHostState>()
+            .map(|s| s.unsupported.borrow_mut().drain(..).collect())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn set_console_handler(&mut self, handler: Arc<ConsoleHandler>) {
         if let Some(state) = self.vm.host_state::<SgHostState>() {
             *state.console_handler.borrow_mut() = Some(handler);
@@ -402,6 +446,7 @@ impl SgRuntime {
     }
 
     pub(crate) fn evaluate_script(&mut self, source: &str, drain_jobs: bool) -> Result<JsValue, JsError> {
+        self.sync_locale();
         self.vm.release_finalized();
         let main = compile_script(source, COMPILE_STACK).map_err(map_compile_err)?;
         let prog = self
