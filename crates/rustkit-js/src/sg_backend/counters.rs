@@ -86,9 +86,10 @@ pub(crate) fn vm_stats_report() -> String {
     if !vm_stats_enabled() {
         return String::new();
     }
+    let total = COUNTERS.with(|c| c.borrow().ops_total);
     let mut rows = vm_stats_opcodes().unwrap_or_default();
     rows.sort_by(|a, b| b.1.cmp(&a.1));
-    let mut out = String::from("sg vm-stats opcodes:\n");
+    let mut out = format!("vm stats: {total} opcodes\n");
     for (name, count) in rows {
         out.push_str(&format!("  {name}: {count}\n"));
     }
