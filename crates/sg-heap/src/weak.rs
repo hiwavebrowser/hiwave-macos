@@ -12,8 +12,8 @@
 //!   dead key's value are broken and cleared to `W::EMPTY`.
 
 use crate::{
-    header_kind, header_slots, space, Heap, Local, OutOfMemory, Scope, Word, EPHEMERON, HEADER_WORDS, MARKED,
-    MAX_SLOTS, WEAK, WEAK_CLEARED, WEAK_NOTIFY, WEAK_YOUNG,
+    header_kind, header_slots, space, Heap, Local, OutOfMemory, Scavenge, Scope, Word, EPHEMERON, FORWARDED,
+    HEADER_WORDS, MARKED, MAX_SLOTS, WEAK, WEAK_CLEARED, WEAK_NOTIFY, WEAK_YOUNG,
 };
 
 /// Live old-space weak cells and cleared-target notifications waiting for the embedder.
@@ -36,6 +36,47 @@ impl WeakState {
 }
 
 impl<W: Word> Heap<W> {
+    /// Updates forwarded young weak targets and clears dead young targets at the end of `scavenge()`.
+    pub(crate) fn finish_weak_young(&self, pass: &mut Scavenge<'_, W>) {
+        let mut next_weak_young = Vec::new();
+        for cell in self.weak_young.take() {
+            let header = self.header_of(cell);
+            let slot0 = cell + HEADER_WORDS as u64 * 8;
+            // SAFETY: `cell` is an old-space weak cell with slot 0.
+            let target = W::from_bits(unsafe { space::read(slot0) });
+            match target.addr() {
+                Some(addr) if pass.from.contains(addr) => {
+                    // SAFETY: `addr` was a live nursery object when this scavenge began.
+                    let word = unsafe { space::read(addr) };
+                    if word & FORWARDED != 0 {
+                        let moved = pass.forward(target);
+                        // SAFETY: update slot 0 to the target's new address.
+                        unsafe { space::write(slot0, moved.bits()) };
+                        if moved.addr().is_some_and(|a| pass.to.contains(a)) {
+                            next_weak_young.push(cell);
+                        } else {
+                            // SAFETY: `cell` is live in old space.
+                            unsafe { space::write(cell, header & !WEAK_YOUNG) };
+                        }
+                    } else {
+                        // Dead young target: clear slot 0; defer notify until `collect()` confirms `cell` is live.
+                        let next = (header & !WEAK_YOUNG) | if header & WEAK_NOTIFY != 0 { WEAK_CLEARED } else { 0 };
+                        // SAFETY: `cell` is live in old space.
+                        unsafe {
+                            space::write(slot0, W::EMPTY.bits());
+                            space::write(cell, next);
+                        }
+                    }
+                }
+                _ => {
+                    // SAFETY: target was overwritten with an old object or immediate since insertion.
+                    unsafe { space::write(cell, header & !WEAK_YOUNG) };
+                }
+            }
+        }
+        self.weak_young.replace(next_weak_young);
+    }
+
     /// Clears unresolved marked ephemerons and clears live weak cells whose targets were not marked.
     /// Must run during `collect()` after the mark fixpoint finishes and before `unmark_nursery()` / `sweep()`.
     pub(crate) fn finish_weak_mark(&self, unresolved_ephemerons: Vec<u64>) {

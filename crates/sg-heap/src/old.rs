@@ -4,6 +4,7 @@
 //! word, `FREE` with its length in the slot-count bits, and then unused words.
 
 use crate::bytes::Blocks;
+use crate::cards::Cards;
 use crate::host::HostPayloads;
 use crate::space::{self, Space};
 use crate::weak::WeakState;
@@ -33,6 +34,7 @@ pub(crate) struct OldSpace {
     /// Free chunks as (address, words), by size class.
     free: [Vec<(u64, usize)>; class(PAGE_WORDS) + 1],
     pub(crate) blocks: Blocks,
+    pub(crate) cards: Cards,
     pub(crate) host: HostPayloads,
     pub(crate) weak: WeakState,
     /// Bytes of objects and their blocks, dead ones included until they are swept.
@@ -123,6 +125,7 @@ impl OldSpace {
         self.count_block(-(blocks as isize));
         self.host.sweep();
         self.weak.sweep();
+        self.cards.sweep();
         self.free.iter_mut().for_each(Vec::clear);
         let mut large = std::mem::take(&mut self.large);
         large.retain(|_, space| {
