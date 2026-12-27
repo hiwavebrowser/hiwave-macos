@@ -206,7 +206,10 @@ fn take_bytes_moves_rust_vec_without_copy_and_respects_external_limit() {
 
     // External byte limit refuses allocations over cap and hands the Vec back untouched.
     let too_big = vec![3u8; 4096];
-    let (err, returned) = scope.take_bytes(KIND, too_big, None).unwrap_err();
+    let (err, returned) = match scope.take_bytes(KIND, too_big, None) {
+        Ok(_) => panic!("expected OutOfMemory over max_external_bytes"),
+        Err(err) => err,
+    };
     assert_eq!(err, OutOfMemory);
     assert_eq!(returned.len(), 4096);
     assert!(returned.iter().all(|&b| b == 3));
