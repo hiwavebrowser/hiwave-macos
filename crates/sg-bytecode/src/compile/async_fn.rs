@@ -199,6 +199,10 @@ impl<'a> Body<'a, '_> {
             self.initialise(d.name().sym(), t)?;
             self.free(t);
         }
-        self.statements(list)
+        if let Some(has_await) = using::using_mode(list) {
+            self.with_using_scope(has_await, |f| f.statements(list))
+        } else {
+            self.statements(list)
+        }
     }
 }

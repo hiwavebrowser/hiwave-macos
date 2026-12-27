@@ -45,6 +45,7 @@ mod with;
 use source::SourceMap;
 use boa_ast::LinearSpan;
 mod tagged;
+mod using;
 use generator::Hoisted;
 use iteration::Bind;
 pub use module::compile_module;
@@ -364,6 +365,8 @@ struct Body<'a, 'b> {
     generator: Option<u8>,
     /// The register an async function keeps its promise and suspended state in.
     async_ctx: Option<u8>,
+    /// Active disposal stack registers for `using` / `await using` scopes, innermost last.
+    using_stacks: Vec<u8>,
     ctx: Context,
     /// The constructor of a class that extends, itself: what it returns is checked.
     derived: bool,
@@ -418,6 +421,7 @@ impl<'a> Unit<'a> {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
                 jumped_over: false, uses_this: false, fields_first: false, generator: None, async_ctx: None,
+                using_stacks: Vec::new(),
                 ctx: Context::default(), derived: false, number_key: false, module: false, completion: None,
             };
             let done = body(&mut f);
@@ -876,7 +880,11 @@ impl<'a> Body<'a, '_> {
             let StatementListItem::Declaration(d) = item else { continue };
             match &**d {
                 Declaration::Lexical(d) => {
-                    let kind = if d.is_const() { Kind::Const } else { Kind::Let };
+                    let kind = if matches!(d, LexicalDeclaration::Const(_) | LexicalDeclaration::Using(_) | LexicalDeclaration::AwaitUsing(_)) {
+                        Kind::Const
+                    } else {
+                        Kind::Let
+                    };
                     out.extend(bound_names(d).into_iter().map(|name| Decl { name, kind, value: None }));
                 }
                 Declaration::ClassDeclaration(c) => out.push(Decl { name: c.name().sym(), kind: Kind::Let, value: None }),
@@ -1719,7 +1727,11 @@ impl<'a> Body<'a, '_> {
                 self.async_ctx = self.generator;
             }
         }
-        self.statements(body.statement_list())?;
+        if let Some(has_await) = using::using_mode(body.statement_list()) {
+            self.with_using_scope(has_await, |f| f.statements(body.statement_list()))?;
+        } else {
+            self.statements(body.statement_list())?;
+        }
         if let Some(start) = async_start {
             self.async_finish(start)?;
         }
@@ -1761,10 +1773,11 @@ impl<'a> Body<'a, '_> {
     }
 
     fn lexical(&mut self, d: &LexicalDeclaration) -> R {
-        if matches!(d, LexicalDeclaration::Using(_) | LexicalDeclaration::AwaitUsing(_)) {
-            return unsupported("using");
+        match d {
+            LexicalDeclaration::Using(v) => self.using_lexical(v.as_ref(), false),
+            LexicalDeclaration::AwaitUsing(v) => self.using_lexical(v.as_ref(), true),
+            _ => self.variables(d.variable_list().as_ref(), true),
         }
-        self.variables(d.variable_list().as_ref(), true)
     }
 
     fn variables(&mut self, list: &[Variable], lexical: bool) -> R {

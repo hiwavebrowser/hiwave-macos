@@ -9,6 +9,7 @@ mod async_fn;
 mod async_gen;
 mod attached;
 mod convert;
+mod dispose;
 mod elements;
 mod embed;
 mod generator;

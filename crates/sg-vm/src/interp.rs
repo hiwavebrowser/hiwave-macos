@@ -835,6 +835,16 @@ impl<S: Store> Vm<S> {
             Op::ImportMeta { d, env, depth, slot } => set!(d, ok!(self.import_meta(&r[usize::from(env)], depth, slot))),
             Op::ImportCall { d, a } => set!(d, ok!(self.import_call(get!(a)))),
             Op::NotBuilt {} => return Err(Halt::Unsupported(at.f.not_built.unwrap_or("a function that is not built"))),
+            Op::AddDisposable { stack, a, async_mode } => ok!(self.add_disposable(&r[usize::from(stack)], &r[usize::from(a)], async_mode != 0)),
+            Op::DisposeSync { stack, err, why } => ok!(self.dispose_sync(&r[usize::from(stack)], &r[usize::from(err)], &r[usize::from(why)])),
+            Op::DisposePop { d, o, mode, stack } => {
+                if !ok!(self.dispose_pop(&r[usize::from(stack)], &r[usize::from(d)], &r[usize::from(o)], &r[usize::from(mode)])) {
+                    set!(mode, S::V::int32(-1));
+                }
+            }
+            Op::SuppressError { d, prev, new_err, has_err } => {
+                set!(d, ok!(self.suppress_error(&r[usize::from(prev)], &r[usize::from(new_err)], &r[usize::from(has_err)])));
+            }
             Op::CheckObject { a } => {
                 let v = get!(a);
                 if v.is_nullish() {
@@ -1292,7 +1302,8 @@ impl<S: Store> Vm<S> {
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
                     | Op::GetAsyncIterator { .. } | Op::CheckIterResult { .. }
-                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::ImportCall { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    | Op::IteratorClose { .. } | Op::AddDisposable { .. } | Op::DisposeSync { .. } | Op::DisposePop { .. } | Op::SuppressError { .. }
+                    | Op::ImportMeta { .. } | Op::ImportCall { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
                     Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),
                     Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),

@@ -166,6 +166,9 @@ fn check(f: &Function, pc: usize, op: Op) -> Result<(), Fault> {
     if let Op::IteratorClose { quiet, .. } = op {
         need((0..=1).contains(&quiet), Fault::Shape);
     }
+    if let Op::AddDisposable { async_mode, .. } = op {
+        need((0..=1).contains(&async_mode), Fault::Shape);
+    }
     if let Op::DefinePrivate { kind, .. } = op {
         need((0..=1).contains(&kind), Fault::Shape);
     }

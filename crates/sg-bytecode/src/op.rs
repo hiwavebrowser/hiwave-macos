@@ -259,6 +259,16 @@ ops! {
     /// `quiet` 0 the loop is leaving in good order: what the call throws is thrown, and so is a `TypeError` if it
     /// does not give an object. With `quiet` 1 the loop is already throwing: whatever the call does is dropped.
     IteratorClose { i: R, quiet: Int8 }
+    /// Adds `a` to the disposable stack array `stack` (`async_mode = 0` for `using`, `1` for `await using`).
+    AddDisposable { stack: R, a: R, async_mode: Int8 }
+    /// Disposes all resources in `stack` synchronously in LIFO order; if `why == 1`, suppresses secondary throws
+    /// against `err` with `SuppressedError` and rethrows the resulting error.
+    DisposeSync { stack: R, err: R, why: R }
+    /// Pops the last `(method, value, mode)` triple from `stack` into `(d, o, mode)`, setting `mode = -1` if empty.
+    DisposePop { d: W, o: W, mode: W, stack: R }
+    /// Combines `new_err` with `prev` into `d`: if `has_err` is truthy, builds `SuppressedError(new_err, prev)`,
+    /// otherwise writes `new_err` directly.
+    SuppressError { d: W, prev: R, new_err: R, has_err: R }
     /// One element of an array pattern. `done` says the iterator is finished, or threw: then `d` is `undefined`
     /// and nothing is asked. Otherwise `done` is true while `next` runs, and false again when it gave a value.
     IteratorNext { d: W, i: R, n: R, done: R }
