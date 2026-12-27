@@ -61,7 +61,9 @@ impl<'s> Args<'s> {
     }
 
     /// The native method and its callers during synchronous callback execution.
-    pub fn callback_parent(&self) -> Option<(&'static str, &'s Args<'s>)> {
+    /// Both lifetimes are the active native call's borrow. No caller
+    /// window is retained by the captured string.
+    pub fn callback_parent(&self) -> crate::interp::Bridge<'s> {
         self.trace?.bridge
     }
 

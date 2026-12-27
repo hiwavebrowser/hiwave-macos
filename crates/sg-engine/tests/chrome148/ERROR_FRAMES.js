@@ -55,3 +55,7 @@ function nested() {
 show(nested());
 Error.stackTraceLimit = 2;
 show(nested());
+for (let limit of [0,1,3,4]) {
+    Error.stackTraceLimit = limit;
+    show(nested());
+}

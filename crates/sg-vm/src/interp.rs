@@ -141,6 +141,9 @@ struct Frame<'a> {
     realm: u16,
 }
 
+// The synchronous call borrows its parent Args for 'a. The register
+// window and parent trace outlive that borrow, which ends on return.
+// Each nested native call shortens the borrow to its own call window.
 pub(crate) type Bridge<'a> = Option<(&'static str, &'a Args<'a>)>;
 
 /// Borrow the active run only for the duration of a direct native call.
