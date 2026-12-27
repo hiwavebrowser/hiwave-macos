@@ -20,7 +20,7 @@ impl<S: Store> Vm<S> {
 
     /// Borrows the Rust state previously attached with [`Vm::set_host_state`].
     pub fn host_state<T: 'static>(&self) -> Option<&T> {
-        self.around.state.as_deref().and_then(Any::downcast_ref::<T>)
+        self.around.state.as_deref().and_then(<dyn Any>::downcast_ref::<T>)
     }
 
     /// Releases a [`Persistent`] handle so the collector no longer roots its value.
