@@ -16,8 +16,6 @@ const NOT_BUILT: &[&str] = &[
     "'use strict'; Object.freeze(Date.prototype); try { Date.prototype.toLocaleDateString = 1; print('assigned'); } catch (e) { print('threw'); }",
     "Object.freeze(Date.prototype); var a = Object.create(Date.prototype); a.toLocaleDateString = 1; print(a.toLocaleDateString);",
     "var f = new Function('return 1'); print(f());",
-    "print((function() { return 1; }).toString().length > 0);",
-    "var e = new Error('m'); print(typeof e.stack);",
     "print(typeof console.context);",
     // Found by review: each of these answered, and not as Chrome does.
     "var o = {a: 1}; print(delete o?.a, 'a' in o);",

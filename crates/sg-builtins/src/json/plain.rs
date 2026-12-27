@@ -177,7 +177,8 @@ impl<S: Store> Pass<'_, '_, '_, S> {
         let mut proto = self.read.proto(object);
         while proto.is_object() {
             self.read.charge(1)?;
-            if self.read.own(proto, key).is_some() {
+            // The store does not know a typed array's elements.
+            if self.read.class(proto).element_size().is_some() || self.read.own(proto, key).is_some() {
                 return Err(Left::NotPlain);
             }
             proto = self.read.proto(proto);

@@ -2,9 +2,9 @@
 
 **What.** `RegExpBuiltinExec` (`src/builtins/regexp/mod.rs`) emulated the `y` flag by searching
 from `lastIndex` and rejecting a match that started later, so a failing sticky match searched the
-rest of the string (and `split`, whose splitter is sticky, was quadratic). It now calls
-`find_at_ucs2`/`find_at_utf16`, added to the vendored regress (`third_party/regress/PATCHES.md`),
-which make one attempt at `lastIndex`. The start check after it stays. Marked
+rest of the string (and `split`, whose splitter is sticky, was quadratic). It now asks
+the vendored regress for a sticky match (`Regex::find_polled`, `third_party/regress/PATCHES.md`),
+which makes one attempt at `lastIndex`. The start check after it stays. Marked
 `HIWAVE PATCH (regex-sticky)`.
 
 The same PR enables regress's start-anchored shortcut under its `utf16` feature

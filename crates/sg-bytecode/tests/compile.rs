@@ -88,6 +88,23 @@ fn a_function_says_whether_it_has_an_arguments_object_and_which_kind() {
     assert_eq!((again.flags, again.to_string()), (of("sloppy").flags, text));
 }
 
+/// The parser takes a literal's pattern as it stands; what is wrong with it is said in Chrome's words, wherever it is.
+#[test]
+fn a_literal_s_pattern_is_checked_here() {
+    let error = |source: &str| compile(source, 1 << 20).err();
+    for source in ["/(/gi;", "function f() { return () => /(/gi; }", "if (0) { [`${/(/gi}`] }", "class A { a = /(/gi }"] {
+        let wrong = "Invalid regular expression: /(/gi: Unterminated group".to_owned();
+        assert_eq!(error(source), Some(CompileError::Syntax(wrong)), "{source}");
+    }
+    assert!(matches!(error("/a/gg"), Some(CompileError::Syntax(_))));
+    assert!(matches!(error("/a/uv"), Some(CompileError::Syntax(_))));
+    assert!(matches!(error("/a"), Some(CompileError::Syntax(_))));
+    let deep = format!("/{}{}/v", "[".repeat(1000), "]".repeat(1000));
+    assert_eq!(error(&deep), Some(CompileError::Unsupported("this regular expression")));
+    let text = main("/a\\/[/]/gy").to_string();
+    assert!(text.contains("RegExp r") && text.contains(", 130\n") && text.contains("a\\u005c/[/]"), "{text}");
+}
+
 /// What the first function inside `f` that stops when called says it lacks, looking in the order they were made.
 fn not_built(f: &sg_bytecode::Function) -> Option<&'static str> {
     f.functions.iter().find_map(|inner| inner.not_built.or_else(|| not_built(inner)))
@@ -98,9 +115,9 @@ fn a_function_with_something_not_built_is_made_and_stops_when_called() {
     for (source, what, name, length) in [
         ("var o = { m(a, b) { return super.x; } };", "super", "m", 2),
         ("class A { m() { super.x += 1; } }", "super", "m", 0),
-        ("function f(a) { async function g() {} }", "async function", "f", 1),
+        ("function f(a) { async function* g() {} }", "async generator", "f", 1),
         ("var h = function (a, b, c) { with (a) {} };", "with", "h", 3),
-        ("var k = (a = 1, b) => { async function z() {} };", "async function", "k", 0),
+        ("var k = (a = 1, b) => { async function* z() {} };", "async generator", "k", 0),
     ] {
         let main = compile(source, 1 << 20).expect(source);
         assert_eq!((main.not_built, not_built(&main)), (None, Some(what)), "{source}");
@@ -110,7 +127,7 @@ fn a_function_with_something_not_built_is_made_and_stops_when_called() {
     }
     // The program's own code is not a function a program can leave uncalled.
     let error = |source: &str| compile(source, 1 << 20).unwrap_err();
-    assert_eq!(error("async function g() {}"), CompileError::Unsupported("async function"));
+    assert_eq!(error("async function* g() {}"), CompileError::Unsupported("async generator"));
     assert_eq!(error("with (a) {}"), CompileError::Unsupported("with"));
     // Nor is what a class runs when it is made.
     assert_eq!(error("class A { *g() {} }"), CompileError::Unsupported("generator"));

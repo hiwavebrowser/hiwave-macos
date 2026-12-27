@@ -1,0 +1,3326 @@
+==== 0
+//// m.js
+import * as u from './m.js';
+import * as r from './a.js';
+import * as t from './m.js';
+export * from './m.js';
+print('run ./m.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+try { print('u.default', typeof u.default, u.default === u['default']); } catch (e) { print(e.message); }
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.x', typeof r.x, r.x === r['x']); } catch (e) { print(e.message); }
+try { print('r.y', typeof r.y, r.y === r['y']); } catch (e) { print(e.message); }
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+try { print('t.x', typeof t.x, t.x === t['x']); } catch (e) { print(e.message); }
+export var y = 'my';
+export var z = 'mz';
+export default 'mdefault';
+//// a.js
+export {default as y} from './a.js';
+print('run ./a.js');
+export default 'adefault';
+==== 1
+//// m.js
+import * as w from './c.js';
+export {w as z};
+import './c.js';
+export * from './a.js';
+print('run ./m.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.x', typeof w.x, w.x === w['x']); } catch (e) { print(e.message); }
+try { print('w.z', typeof w.z, w.z === w['z']); } catch (e) { print(e.message); }
+export const x = 'mx';
+export default 'mdefault';
+//// a.js
+import * as p from './m.js';
+print('run ./a.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+try { print('p.default', typeof p.default, p.default === p['default']); } catch (e) { print(e.message); }
+export let y = 'ay';
+export const z = 'az';
+//// b.js
+import {y as w} from './m.js';
+print('run ./b.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let z = 'bz';
+//// c.js
+export * from './b.js';
+import * as t from './d.js';
+print('run ./c.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.x', typeof t.x, t.x === t['x']); } catch (e) { print(e.message); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+export default 'cdefault';
+//// d.js
+print('run ./d.js');
+export const x = 'dx';
+export var y = 'dy';
+export var z = 'dz';
+==== 2
+//// m.js
+print('run ./m.js');
+export const z = 'mz';
+//// a.js
+export {y as default} from './b.js';
+print('run ./a.js');
+export let y = 'ay';
+//// b.js
+print('run ./b.js');
+export const x = 'bx';
+export const y = 'by';
+export var z = 'bz';
+//// c.js
+export * from './b.js';
+import * as q from './b.js';
+print('run ./c.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.y', typeof q.y, q.y === q['y']); } catch (e) { print(e.message); }
+try { print('q.default', typeof q.default, q.default === q['default']); } catch (e) { print(e.message); }
+export const x = 'cx';
+export const z = 'cz';
+==== 3
+//// m.js
+import * as s from './b.js';
+print('run ./m.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.x', typeof s.x, s.x === s['x']); } catch (e) { print(e.message); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+export const x = 'mx';
+throw new Error('./m.js');
+//// a.js
+export * as y from './m.js';
+print('run ./a.js');
+export var x = 'ax';
+export default 'adefault';
+//// b.js
+import {z as v} from './b.js';
+export * as y from './b.js';
+export * as z from './b.js';
+print('run ./b.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var x = 'bx';
+==== 4
+//// m.js
+import * as w from './c.js';
+export {w as x};
+print('run ./m.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+try { print('w.default', typeof w.default, w.default === w['default']); } catch (e) { print(e.message); }
+export const y = 'my';
+export default 'mdefault';
+throw new Error('./m.js');
+//// a.js
+print('run ./a.js');
+export let x = 'ax';
+export const y = 'ay';
+export const z = 'az';
+//// b.js
+export * from './c.js';
+print('run ./b.js');
+export let x = 'bx';
+export let y = 'by';
+export const z = 'bz';
+//// c.js
+import * as r from './b.js';
+export {r as y};
+export * from './a.js';
+print('run ./c.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.z', typeof r.z, r.z === r['z']); } catch (e) { print(e.message); }
+try { print('r.default', typeof r.default, r.default === r['default']); } catch (e) { print(e.message); }
+export const x = 'cx';
+export const z = 'cz';
+//// d.js
+export * from './c.js';
+import * as v from './m.js';
+export {v as y};
+import './a.js';
+export * from './b.js';
+print('run ./d.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+export let x = 'dx';
+export default 'ddefault';
+==== 5
+//// m.js
+export {z as default} from './m.js';
+export * as z from './m.js';
+print('run ./m.js');
+export const x = 'mx';
+//// a.js
+export {y as y} from './m.js';
+export * from './m.js';
+import * as q from './m.js';
+print('run ./a.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.y', typeof q.y, q.y === q['y']); } catch (e) { print(e.message); }
+try { print('q.default', typeof q.default, q.default === q['default']); } catch (e) { print(e.message); }
+export var x = 'ax';
+export var z = 'az';
+export default 'adefault';
+==== 6
+//// m.js
+export {z as z} from './a.js';
+export * from './a.js';
+export * from './a.js';
+print('run ./m.js');
+//// a.js
+import {x as p} from './a.js';
+export {p as z};
+export * from './a.js';
+import {z as v} from './m.js';
+export {v as y};
+export * as default from './a.js';
+print('run ./a.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var x = 'ax';
+==== 7
+//// m.js
+print('run ./m.js');
+export const y = 'my';
+export var z = 'mz';
+//// a.js
+import './a.js';
+import * as v from './m.js';
+print('run ./a.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+export let x = 'ax';
+export let z = 'az';
+==== 8
+//// m.js
+export * as x from './c.js';
+import * as t from './a.js';
+print('run ./m.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+try { print('t.y', typeof t.y, t.y === t['y']); } catch (e) { print(e.message); }
+export var y = 'my';
+//// a.js
+import {x as s} from './c.js';
+export * from './m.js';
+print('run ./a.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let y = 'ay';
+export let z = 'az';
+//// b.js
+export * as default from './c.js';
+print('run ./b.js');
+export const x = 'bx';
+//// c.js
+export * as default from './a.js';
+export * from './c.js';
+export * from './m.js';
+import './m.js';
+print('run ./c.js');
+export let x = 'cx';
+//// d.js
+export * from './d.js';
+print('run ./d.js');
+export let y = 'dy';
+==== 9
+//// m.js
+import * as q from './d.js';
+import * as s from './c.js';
+import {x as r} from './d.js';
+print('run ./m.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+try { print('q.y', typeof q.y, q.y === q['y']); } catch (e) { print(e.message); }
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+try { print('s.x', typeof s.x, s.x === s['x']); } catch (e) { print(e.message); }
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let z = 'mz';
+export default 'mdefault';
+//// a.js
+export * from './c.js';
+export * as x from './c.js';
+export * from './d.js';
+print('run ./a.js');
+export default 'adefault';
+//// b.js
+import * as v from './m.js';
+print('run ./b.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.y', typeof v.y, v.y === v['y']); } catch (e) { print(e.message); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+export let x = 'bx';
+export let z = 'bz';
+throw new Error('./b.js');
+//// c.js
+export * from './d.js';
+export * from './a.js';
+import './d.js';
+export * from './c.js';
+print('run ./c.js');
+export var y = 'cy';
+export let z = 'cz';
+//// d.js
+print('run ./d.js');
+export let x = 'dx';
+==== 10
+//// m.js
+import './c.js';
+export * from './b.js';
+import * as t from './b.js';
+print('run ./m.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.z', typeof t.z, t.z === t['z']); } catch (e) { print(e.message); }
+try { print('t.y', typeof t.y, t.y === t['y']); } catch (e) { print(e.message); }
+export default 'mdefault';
+//// a.js
+import './d.js';
+export {z as default} from './c.js';
+print('run ./a.js');
+export const x = 'ax';
+export var z = 'az';
+//// b.js
+print('run ./b.js');
+export default 'bdefault';
+//// c.js
+print('run ./c.js');
+export let x = 'cx';
+export var z = 'cz';
+//// d.js
+export {x as default} from './c.js';
+import * as u from './c.js';
+print('run ./d.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.x', typeof u.x, u.x === u['x']); } catch (e) { print(e.message); }
+try { print('u.default', typeof u.default, u.default === u['default']); } catch (e) { print(e.message); }
+export let x = 'dx';
+export var y = 'dy';
+export var z = 'dz';
+==== 11
+//// m.js
+import * as w from './m.js';
+export {w as y};
+export * from './m.js';
+import './a.js';
+import './a.js';
+print('run ./m.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+try { print('w.x', typeof w.x, w.x === w['x']); } catch (e) { print(e.message); }
+export default 'mdefault';
+//// a.js
+import {x as s} from './a.js';
+export * from './a.js';
+print('run ./a.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let x = 'ax';
+export default 'adefault';
+==== 12
+//// m.js
+print('run ./m.js');
+export default 'mdefault';
+//// a.js
+export {x as default} from './d.js';
+print('run ./a.js');
+export const y = 'ay';
+//// b.js
+export * as default from './d.js';
+import * as p from './a.js';
+export {p as x};
+import * as u from './c.js';
+print('run ./b.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.y', typeof p.y, p.y === p['y']); } catch (e) { print(e.message); }
+try { print('p.default', typeof p.default, p.default === p['default']); } catch (e) { print(e.message); }
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.z', typeof u.z, u.z === u['z']); } catch (e) { print(e.message); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+//// c.js
+export * from './m.js';
+import * as v from './d.js';
+export * from './d.js';
+print('run ./c.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+try { print('v.default', typeof v.default, v.default === v['default']); } catch (e) { print(e.message); }
+export let z = 'cz';
+//// d.js
+import './a.js';
+print('run ./d.js');
+export let x = 'dx';
+export let y = 'dy';
+export default 'ddefault';
+==== 13
+//// m.js
+print('run ./m.js');
+export let x = 'mx';
+//// a.js
+print('run ./a.js');
+export const x = 'ax';
+export var y = 'ay';
+//// b.js
+import './c.js';
+import {y as q} from './m.js';
+export {q as z};
+export {y as x} from './m.js';
+import './d.js';
+print('run ./b.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var y = 'by';
+export default 'bdefault';
+//// c.js
+export * as default from './a.js';
+export * as x from './a.js';
+export * from './d.js';
+print('run ./c.js');
+export const y = 'cy';
+export let z = 'cz';
+//// d.js
+import {z as u} from './b.js';
+export {default as z} from './m.js';
+import * as p from './b.js';
+print('run ./d.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+try { print('p.y', typeof p.y, p.y === p['y']); } catch (e) { print(e.message); }
+export default 'ddefault';
+==== 14
+//// m.js
+export {z as x} from './b.js';
+import * as s from './m.js';
+print('run ./m.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.x', typeof s.x, s.x === s['x']); } catch (e) { print(e.message); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+export let y = 'my';
+export var z = 'mz';
+//// a.js
+export * from './b.js';
+print('run ./a.js');
+export let x = 'ax';
+export var y = 'ay';
+export var z = 'az';
+//// b.js
+export * as x from './a.js';
+import {x as v} from './a.js';
+export * as y from './m.js';
+print('run ./b.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let z = 'bz';
+export default 'bdefault';
+==== 15
+//// m.js
+export * from './b.js';
+print('run ./m.js');
+export const x = 'mx';
+export default 'mdefault';
+//// a.js
+import * as v from './b.js';
+export {v as z};
+print('run ./a.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.y', typeof v.y, v.y === v['y']); } catch (e) { print(e.message); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+export const y = 'ay';
+export default 'adefault';
+//// b.js
+export * from './d.js';
+export * from './m.js';
+export * from './a.js';
+import * as u from './m.js';
+print('run ./b.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.z', typeof u.z, u.z === u['z']); } catch (e) { print(e.message); }
+try { print('u.default', typeof u.default, u.default === u['default']); } catch (e) { print(e.message); }
+export let x = 'bx';
+export var y = 'by';
+export default 'bdefault';
+//// c.js
+export * from './c.js';
+export * from './b.js';
+print('run ./c.js');
+export var x = 'cx';
+export var y = 'cy';
+export var z = 'cz';
+export default 'cdefault';
+throw new Error('./c.js');
+//// d.js
+import './a.js';
+import {y as q} from './b.js';
+import {x as t} from './c.js';
+import './b.js';
+print('run ./d.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let x = 'dx';
+export const y = 'dy';
+export var z = 'dz';
+export default 'ddefault';
+==== 16
+//// m.js
+print('run ./m.js');
+export var y = 'my';
+export default 'mdefault';
+//// a.js
+import * as r from './m.js';
+import './m.js';
+export * from './a.js';
+print('run ./a.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.x', typeof r.x, r.x === r['x']); } catch (e) { print(e.message); }
+try { print('r.z', typeof r.z, r.z === r['z']); } catch (e) { print(e.message); }
+export let x = 'ax';
+export let z = 'az';
+==== 17
+//// m.js
+export {default as y} from './a.js';
+export {y as z} from './m.js';
+import * as v from './m.js';
+print('run ./m.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.y', typeof v.y, v.y === v['y']); } catch (e) { print(e.message); }
+try { print('v.default', typeof v.default, v.default === v['default']); } catch (e) { print(e.message); }
+export var x = 'mx';
+//// a.js
+import './m.js';
+import './m.js';
+export * as x from './m.js';
+export * from './m.js';
+print('run ./a.js');
+export let y = 'ay';
+export default 'adefault';
+==== 18
+//// m.js
+print('run ./m.js');
+export let x = 'mx';
+export var z = 'mz';
+throw new Error('./m.js');
+//// a.js
+print('run ./a.js');
+export var y = 'ay';
+export const z = 'az';
+//// b.js
+export * as z from './a.js';
+print('run ./b.js');
+//// c.js
+import './a.js';
+import {y as q} from './m.js';
+print('run ./c.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const x = 'cx';
+export default 'cdefault';
+==== 19
+//// m.js
+export * from './m.js';
+import {y as s} from './b.js';
+export {s as z};
+export * as x from './b.js';
+print('run ./m.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let y = 'my';
+//// a.js
+import * as q from './a.js';
+import './a.js';
+print('run ./a.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+try { print('q.default', typeof q.default, q.default === q['default']); } catch (e) { print(e.message); }
+export const y = 'ay';
+//// b.js
+import * as r from './a.js';
+print('run ./b.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.z', typeof r.z, r.z === r['z']); } catch (e) { print(e.message); }
+try { print('r.x', typeof r.x, r.x === r['x']); } catch (e) { print(e.message); }
+export var x = 'bx';
+export var y = 'by';
+export const z = 'bz';
+export default 'bdefault';
+==== 20
+//// m.js
+import './b.js';
+export * from './m.js';
+import * as p from './b.js';
+export {p as default};
+print('run ./m.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+export const y = 'my';
+//// a.js
+export * from './a.js';
+export * from './c.js';
+import * as v from './a.js';
+export * from './m.js';
+print('run ./a.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.y', typeof v.y, v.y === v['y']); } catch (e) { print(e.message); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+export const y = 'ay';
+export default 'adefault';
+//// b.js
+import * as p from './a.js';
+export {z as default} from './b.js';
+import './c.js';
+print('run ./b.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.y', typeof p.y, p.y === p['y']); } catch (e) { print(e.message); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+export const z = 'bz';
+//// c.js
+import './c.js';
+print('run ./c.js');
+export const x = 'cx';
+export default 'cdefault';
+==== 21
+//// m.js
+export * from './b.js';
+print('run ./m.js');
+export let x = 'mx';
+export default 'mdefault';
+//// a.js
+import './a.js';
+export {default as default} from './c.js';
+import './c.js';
+print('run ./a.js');
+throw new Error('./a.js');
+//// b.js
+import * as t from './c.js';
+export {t as y};
+export * from './b.js';
+print('run ./b.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+try { print('t.y', typeof t.y, t.y === t['y']); } catch (e) { print(e.message); }
+export const z = 'bz';
+//// c.js
+import * as w from './c.js';
+print('run ./c.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+try { print('w.x', typeof w.x, w.x === w['x']); } catch (e) { print(e.message); }
+export let x = 'cx';
+export const z = 'cz';
+export default 'cdefault';
+==== 22
+//// m.js
+export {default as z} from './m.js';
+import * as u from './b.js';
+export {u as y};
+print('run ./m.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.z', typeof u.z, u.z === u['z']); } catch (e) { print(e.message); }
+try { print('u.default', typeof u.default, u.default === u['default']); } catch (e) { print(e.message); }
+export default 'mdefault';
+//// a.js
+export * from './b.js';
+print('run ./a.js');
+export const z = 'az';
+export default 'adefault';
+//// b.js
+import {z as t} from './b.js';
+export {t as y};
+export * as z from './m.js';
+print('run ./b.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+==== 23
+//// m.js
+import * as v from './a.js';
+import './b.js';
+print('run ./m.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+export const y = 'my';
+export default 'mdefault';
+//// a.js
+import './a.js';
+export * from './m.js';
+import './b.js';
+import {default as s} from './m.js';
+export {s as default};
+print('run ./a.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let x = 'ax';
+export var y = 'ay';
+//// b.js
+print('run ./b.js');
+export let x = 'bx';
+export var z = 'bz';
+export default 'bdefault';
+==== 24
+//// m.js
+print('run ./m.js');
+export var z = 'mz';
+export default 'mdefault';
+//// a.js
+export * from './a.js';
+export * from './m.js';
+import * as v from './b.js';
+export * from './m.js';
+print('run ./a.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+try { print('v.default', typeof v.default, v.default === v['default']); } catch (e) { print(e.message); }
+export const x = 'ax';
+export default 'adefault';
+//// b.js
+export * as y from './c.js';
+export {z as z} from './a.js';
+import './a.js';
+export * as default from './a.js';
+print('run ./b.js');
+//// c.js
+import {x as q} from './m.js';
+export {x as z} from './b.js';
+import {z as t} from './m.js';
+print('run ./c.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let y = 'cy';
+export default 'cdefault';
+//// d.js
+import * as s from './a.js';
+export {s as y};
+export * from './b.js';
+print('run ./d.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.x', typeof s.x, s.x === s['x']); } catch (e) { print(e.message); }
+try { print('s.z', typeof s.z, s.z === s['z']); } catch (e) { print(e.message); }
+export default 'ddefault';
+==== 25
+//// m.js
+import {x as v} from './a.js';
+import './c.js';
+export * as z from './b.js';
+print('run ./m.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+//// a.js
+export {default as y} from './c.js';
+import './b.js';
+print('run ./a.js');
+export var x = 'ax';
+export var z = 'az';
+//// b.js
+import * as s from './a.js';
+export {s as x};
+import * as r from './m.js';
+export * from './m.js';
+print('run ./b.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.x', typeof s.x, s.x === s['x']); } catch (e) { print(e.message); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.default', typeof r.default, r.default === r['default']); } catch (e) { print(e.message); }
+try { print('r.y', typeof r.y, r.y === r['y']); } catch (e) { print(e.message); }
+export var y = 'by';
+export var z = 'bz';
+//// c.js
+export * from './b.js';
+export * from './b.js';
+print('run ./c.js');
+export const y = 'cy';
+export let z = 'cz';
+export default 'cdefault';
+==== 26
+//// m.js
+import {y as q} from './m.js';
+import * as u from './m.js';
+export {u as x};
+print('run ./m.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.x', typeof u.x, u.x === u['x']); } catch (e) { print(e.message); }
+try { print('u.default', typeof u.default, u.default === u['default']); } catch (e) { print(e.message); }
+export const y = 'my';
+export var z = 'mz';
+//// a.js
+export * from './b.js';
+export * from './m.js';
+export * from './b.js';
+import * as t from './a.js';
+print('run ./a.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+try { print('t.x', typeof t.x, t.x === t['x']); } catch (e) { print(e.message); }
+export var y = 'ay';
+export default 'adefault';
+//// b.js
+import './c.js';
+print('run ./b.js');
+export const y = 'by';
+export let z = 'bz';
+//// c.js
+print('run ./c.js');
+export const x = 'cx';
+export let y = 'cy';
+export var z = 'cz';
+export default 'cdefault';
+==== 27
+//// m.js
+print('run ./m.js');
+export const x = 'mx';
+throw new Error('./m.js');
+//// a.js
+export {z as y} from './b.js';
+print('run ./a.js');
+//// b.js
+export * from './a.js';
+import * as v from './a.js';
+print('run ./b.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.default', typeof v.default, v.default === v['default']); } catch (e) { print(e.message); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+export let z = 'bz';
+//// c.js
+export * from './m.js';
+export * from './a.js';
+import './b.js';
+import './b.js';
+print('run ./c.js');
+export let x = 'cx';
+export var z = 'cz';
+export default 'cdefault';
+==== 28
+//// m.js
+export * from './a.js';
+print('run ./m.js');
+export let x = 'mx';
+export const y = 'my';
+export var z = 'mz';
+export default 'mdefault';
+//// a.js
+import * as w from './m.js';
+export {w as x};
+import {default as v} from './m.js';
+export {x as y} from './a.js';
+print('run ./a.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+try { print('w.default', typeof w.default, w.default === w['default']); } catch (e) { print(e.message); }
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+//// b.js
+export {x as x} from './a.js';
+export * from './a.js';
+import './b.js';
+print('run ./b.js');
+export let y = 'by';
+export let z = 'bz';
+==== 29
+//// m.js
+import * as v from './m.js';
+import './a.js';
+export * as z from './m.js';
+print('run ./m.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.y', typeof v.y, v.y === v['y']); } catch (e) { print(e.message); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+export var x = 'mx';
+export default 'mdefault';
+//// a.js
+export {default as y} from './m.js';
+print('run ./a.js');
+export let x = 'ax';
+export default 'adefault';
+//// b.js
+print('run ./b.js');
+export var x = 'bx';
+export default 'bdefault';
+==== 30
+//// m.js
+print('run ./m.js');
+export var y = 'my';
+export const z = 'mz';
+//// a.js
+import * as t from './a.js';
+export * as z from './a.js';
+import * as s from './a.js';
+print('run ./a.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.z', typeof t.z, t.z === t['z']); } catch (e) { print(e.message); }
+try { print('t.y', typeof t.y, t.y === t['y']); } catch (e) { print(e.message); }
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+export const x = 'ax';
+export let y = 'ay';
+//// b.js
+import * as s from './b.js';
+export * from './m.js';
+print('run ./b.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.z', typeof s.z, s.z === s['z']); } catch (e) { print(e.message); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+export let x = 'bx';
+==== 31
+//// m.js
+export * from './c.js';
+print('run ./m.js');
+export default 'mdefault';
+//// a.js
+import * as s from './b.js';
+export {s as default};
+export * as z from './m.js';
+import './a.js';
+export * from './c.js';
+print('run ./a.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+//// b.js
+import * as q from './m.js';
+import './a.js';
+export * from './c.js';
+print('run ./b.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.x', typeof q.x, q.x === q['x']); } catch (e) { print(e.message); }
+try { print('q.default', typeof q.default, q.default === q['default']); } catch (e) { print(e.message); }
+export const x = 'bx';
+export default 'bdefault';
+//// c.js
+export * as x from './b.js';
+import * as q from './m.js';
+export {q as y};
+export * from './m.js';
+export * as default from './b.js';
+print('run ./c.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.y', typeof q.y, q.y === q['y']); } catch (e) { print(e.message); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+==== 32
+//// m.js
+export * from './a.js';
+import * as r from './a.js';
+print('run ./m.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.z', typeof r.z, r.z === r['z']); } catch (e) { print(e.message); }
+try { print('r.y', typeof r.y, r.y === r['y']); } catch (e) { print(e.message); }
+export var x = 'mx';
+//// a.js
+import * as v from './m.js';
+import './m.js';
+import * as s from './m.js';
+import * as u from './a.js';
+print('run ./a.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.default', typeof v.default, v.default === v['default']); } catch (e) { print(e.message); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.z', typeof s.z, s.z === s['z']); } catch (e) { print(e.message); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.default', typeof u.default, u.default === u['default']); } catch (e) { print(e.message); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+export default 'adefault';
+throw new Error('./a.js');
+//// b.js
+export * as x from './a.js';
+export * from './b.js';
+import * as u from './m.js';
+export {u as y};
+print('run ./b.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.z', typeof u.z, u.z === u['z']); } catch (e) { print(e.message); }
+try { print('u.default', typeof u.default, u.default === u['default']); } catch (e) { print(e.message); }
+export let z = 'bz';
+==== 33
+//// m.js
+print('run ./m.js');
+export const x = 'mx';
+export var z = 'mz';
+//// a.js
+print('run ./a.js');
+export let z = 'az';
+export default 'adefault';
+//// b.js
+import * as u from './b.js';
+export {u as default};
+print('run ./b.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.x', typeof u.x, u.x === u['x']); } catch (e) { print(e.message); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+export var x = 'bx';
+//// c.js
+import {default as v} from './m.js';
+import './b.js';
+import {z as s} from './b.js';
+export {s as x};
+export * from './m.js';
+print('run ./c.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let z = 'cz';
+export default 'cdefault';
+==== 34
+//// m.js
+export * from './d.js';
+import {x as t} from './b.js';
+export * from './m.js';
+print('run ./m.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const x = 'mx';
+//// a.js
+print('run ./a.js');
+export const x = 'ax';
+export default 'adefault';
+//// b.js
+print('run ./b.js');
+export var x = 'bx';
+export var z = 'bz';
+export default 'bdefault';
+//// c.js
+export * as z from './c.js';
+export * as default from './a.js';
+import * as v from './c.js';
+print('run ./c.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+try { print('v.default', typeof v.default, v.default === v['default']); } catch (e) { print(e.message); }
+//// d.js
+import {x as v} from './m.js';
+print('run ./d.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var y = 'dy';
+==== 35
+//// m.js
+print('run ./m.js');
+export let y = 'my';
+//// a.js
+export * from './b.js';
+import {y as u} from './a.js';
+export {u as x};
+export * from './a.js';
+print('run ./a.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let y = 'ay';
+export default 'adefault';
+//// b.js
+export * from './m.js';
+import * as p from './c.js';
+print('run ./b.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+try { print('p.default', typeof p.default, p.default === p['default']); } catch (e) { print(e.message); }
+export const x = 'bx';
+export let y = 'by';
+export let z = 'bz';
+export default 'bdefault';
+//// c.js
+import * as q from './a.js';
+import * as r from './d.js';
+print('run ./c.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+try { print('q.default', typeof q.default, q.default === q['default']); } catch (e) { print(e.message); }
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.x', typeof r.x, r.x === r['x']); } catch (e) { print(e.message); }
+try { print('r.z', typeof r.z, r.z === r['z']); } catch (e) { print(e.message); }
+//// d.js
+export * from './b.js';
+print('run ./d.js');
+export let x = 'dx';
+==== 36
+//// m.js
+import * as p from './a.js';
+export * from './a.js';
+print('run ./m.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+export const z = 'mz';
+export default 'mdefault';
+//// a.js
+import './a.js';
+print('run ./a.js');
+export let x = 'ax';
+export default 'adefault';
+//// b.js
+import * as v from './a.js';
+print('run ./b.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.y', typeof v.y, v.y === v['y']); } catch (e) { print(e.message); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+export const x = 'bx';
+export const z = 'bz';
+export default 'bdefault';
+//// c.js
+import './c.js';
+print('run ./c.js');
+export const x = 'cx';
+export const y = 'cy';
+export var z = 'cz';
+throw new Error('./c.js');
+==== 37
+//// m.js
+import * as p from './a.js';
+import './m.js';
+print('run ./m.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.y', typeof p.y, p.y === p['y']); } catch (e) { print(e.message); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+export let x = 'mx';
+export const y = 'my';
+export var z = 'mz';
+export default 'mdefault';
+//// a.js
+import {default as w} from './m.js';
+export * from './a.js';
+import {x as q} from './m.js';
+export * from './a.js';
+print('run ./a.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let x = 'ax';
+export let y = 'ay';
+==== 38
+//// m.js
+export * from './b.js';
+export * from './m.js';
+import {z as r} from './c.js';
+export * from './d.js';
+print('run ./m.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let x = 'mx';
+export default 'mdefault';
+//// a.js
+print('run ./a.js');
+export const x = 'ax';
+export var y = 'ay';
+export let z = 'az';
+export default 'adefault';
+//// b.js
+import './b.js';
+print('run ./b.js');
+export let x = 'bx';
+export default 'bdefault';
+//// c.js
+print('run ./c.js');
+export const z = 'cz';
+//// d.js
+import * as s from './c.js';
+export {default as default} from './a.js';
+import * as t from './m.js';
+import * as p from './a.js';
+export {p as y};
+print('run ./d.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.z', typeof t.z, t.z === t['z']); } catch (e) { print(e.message); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+try { print('p.default', typeof p.default, p.default === p['default']); } catch (e) { print(e.message); }
+==== 39
+//// m.js
+export * from './d.js';
+print('run ./m.js');
+//// a.js
+import {x as r} from './d.js';
+import * as w from './d.js';
+export {w as x};
+print('run ./a.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.z', typeof w.z, w.z === w['z']); } catch (e) { print(e.message); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+//// b.js
+export * as z from './m.js';
+import './b.js';
+import * as q from './b.js';
+export {q as x};
+export * from './a.js';
+print('run ./b.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.x', typeof q.x, q.x === q['x']); } catch (e) { print(e.message); }
+try { print('q.default', typeof q.default, q.default === q['default']); } catch (e) { print(e.message); }
+//// c.js
+import './c.js';
+import * as r from './c.js';
+export {r as z};
+export * from './b.js';
+print('run ./c.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.y', typeof r.y, r.y === r['y']); } catch (e) { print(e.message); }
+try { print('r.default', typeof r.default, r.default === r['default']); } catch (e) { print(e.message); }
+export var y = 'cy';
+//// d.js
+import * as s from './d.js';
+import * as p from './c.js';
+export {p as x};
+import './b.js';
+export * as y from './m.js';
+print('run ./d.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+try { print('p.y', typeof p.y, p.y === p['y']); } catch (e) { print(e.message); }
+export default 'ddefault';
+==== 40
+//// m.js
+export * from './m.js';
+import * as u from './m.js';
+export {u as y};
+print('run ./m.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.z', typeof u.z, u.z === u['z']); } catch (e) { print(e.message); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+export const x = 'mx';
+//// a.js
+export * as y from './a.js';
+import {z as u} from './m.js';
+print('run ./a.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const z = 'az';
+export default 'adefault';
+==== 41
+//// m.js
+import * as u from './m.js';
+export * from './a.js';
+print('run ./m.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+try { print('u.x', typeof u.x, u.x === u['x']); } catch (e) { print(e.message); }
+export let x = 'mx';
+export const y = 'my';
+export const z = 'mz';
+//// a.js
+print('run ./a.js');
+export var y = 'ay';
+==== 42
+//// m.js
+print('run ./m.js');
+export var x = 'mx';
+export var y = 'my';
+//// a.js
+import * as u from './b.js';
+export {u as x};
+print('run ./a.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.z', typeof u.z, u.z === u['z']); } catch (e) { print(e.message); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+export var y = 'ay';
+export let z = 'az';
+export default 'adefault';
+//// b.js
+export {z as default} from './m.js';
+print('run ./b.js');
+export const y = 'by';
+export var z = 'bz';
+throw new Error('./b.js');
+==== 43
+//// m.js
+export * from './b.js';
+import './b.js';
+import * as u from './m.js';
+export {u as z};
+print('run ./m.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+try { print('u.default', typeof u.default, u.default === u['default']); } catch (e) { print(e.message); }
+export const y = 'my';
+//// a.js
+export * as default from './c.js';
+import * as w from './a.js';
+print('run ./a.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.default', typeof w.default, w.default === w['default']); } catch (e) { print(e.message); }
+try { print('w.z', typeof w.z, w.z === w['z']); } catch (e) { print(e.message); }
+export var x = 'ax';
+export var z = 'az';
+//// b.js
+import {z as q} from './a.js';
+export {q as y};
+print('run ./b.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export default 'bdefault';
+//// c.js
+export * as y from './m.js';
+import './a.js';
+export * from './a.js';
+print('run ./c.js');
+export let z = 'cz';
+export default 'cdefault';
+==== 44
+//// m.js
+import * as q from './a.js';
+export {q as default};
+import './b.js';
+print('run ./m.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.x', typeof q.x, q.x === q['x']); } catch (e) { print(e.message); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+export var x = 'mx';
+export var y = 'my';
+//// a.js
+import {x as v} from './b.js';
+print('run ./a.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const x = 'ax';
+export default 'adefault';
+//// b.js
+print('run ./b.js');
+export let x = 'bx';
+//// c.js
+import './a.js';
+print('run ./c.js');
+export var x = 'cx';
+export default 'cdefault';
+//// d.js
+import {x as q} from './a.js';
+print('run ./d.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export default 'ddefault';
+==== 45
+//// m.js
+print('run ./m.js');
+export const x = 'mx';
+export const y = 'my';
+export var z = 'mz';
+//// a.js
+export * from './m.js';
+import './b.js';
+print('run ./a.js');
+export let x = 'ax';
+//// b.js
+import * as w from './c.js';
+import {z as r} from './b.js';
+print('run ./b.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.z', typeof w.z, w.z === w['z']); } catch (e) { print(e.message); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const x = 'bx';
+export let z = 'bz';
+//// c.js
+export * from './c.js';
+export * from './m.js';
+import * as t from './m.js';
+print('run ./c.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.z', typeof t.z, t.z === t['z']); } catch (e) { print(e.message); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+export var z = 'cz';
+==== 46
+//// m.js
+export * as default from './m.js';
+import * as u from './m.js';
+print('run ./m.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.z', typeof u.z, u.z === u['z']); } catch (e) { print(e.message); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+export let x = 'mx';
+export const y = 'my';
+//// a.js
+export * from './m.js';
+print('run ./a.js');
+export default 'adefault';
+==== 47
+//// m.js
+print('run ./m.js');
+export var x = 'mx';
+export const y = 'my';
+export var z = 'mz';
+//// a.js
+export * as default from './m.js';
+export * from './m.js';
+import {x as p} from './c.js';
+export {p as z};
+print('run ./a.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var x = 'ax';
+export const y = 'ay';
+//// b.js
+import * as w from './b.js';
+export * as z from './d.js';
+import {default as s} from './c.js';
+print('run ./b.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+try { print('w.default', typeof w.default, w.default === w['default']); } catch (e) { print(e.message); }
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+//// c.js
+export * from './c.js';
+import * as p from './b.js';
+print('run ./c.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+export var y = 'cy';
+export let z = 'cz';
+export default 'cdefault';
+//// d.js
+export {default as x} from './c.js';
+print('run ./d.js');
+export const y = 'dy';
+export default 'ddefault';
+throw new Error('./d.js');
+==== 48
+//// m.js
+export * from './c.js';
+export * as y from './b.js';
+export * from './d.js';
+export * from './c.js';
+print('run ./m.js');
+export default 'mdefault';
+//// a.js
+print('run ./a.js');
+export const x = 'ax';
+export default 'adefault';
+//// b.js
+print('run ./b.js');
+export const z = 'bz';
+//// c.js
+print('run ./c.js');
+export var x = 'cx';
+export var y = 'cy';
+export const z = 'cz';
+export default 'cdefault';
+//// d.js
+import * as u from './b.js';
+export {u as x};
+export {y as default} from './a.js';
+print('run ./d.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.z', typeof u.z, u.z === u['z']); } catch (e) { print(e.message); }
+try { print('u.x', typeof u.x, u.x === u['x']); } catch (e) { print(e.message); }
+==== 49
+//// m.js
+import * as w from './a.js';
+import * as s from './m.js';
+print('run ./m.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.default', typeof w.default, w.default === w['default']); } catch (e) { print(e.message); }
+try { print('w.x', typeof w.x, w.x === w['x']); } catch (e) { print(e.message); }
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+export let x = 'mx';
+export const y = 'my';
+export var z = 'mz';
+//// a.js
+import {z as r} from './m.js';
+import './a.js';
+print('run ./a.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var y = 'ay';
+export var z = 'az';
+export default 'adefault';
+==== 50
+//// m.js
+export * as default from './m.js';
+export * as y from './c.js';
+import './m.js';
+print('run ./m.js');
+export var x = 'mx';
+//// a.js
+export * from './c.js';
+import './c.js';
+import * as w from './a.js';
+export {w as default};
+print('run ./a.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.z', typeof w.z, w.z === w['z']); } catch (e) { print(e.message); }
+try { print('w.x', typeof w.x, w.x === w['x']); } catch (e) { print(e.message); }
+//// b.js
+print('run ./b.js');
+export let x = 'bx';
+//// c.js
+print('run ./c.js');
+export const z = 'cz';
+==== 51
+//// m.js
+export * from './a.js';
+export {default as default} from './a.js';
+print('run ./m.js');
+export var y = 'my';
+export const z = 'mz';
+//// a.js
+import * as t from './m.js';
+print('run ./a.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.z', typeof t.z, t.z === t['z']); } catch (e) { print(e.message); }
+try { print('t.x', typeof t.x, t.x === t['x']); } catch (e) { print(e.message); }
+export var y = 'ay';
+export default 'adefault';
+==== 52
+//// m.js
+export * from './m.js';
+import './a.js';
+import {default as p} from './a.js';
+export {z as default} from './m.js';
+print('run ./m.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let y = 'my';
+export var z = 'mz';
+//// a.js
+export * as z from './m.js';
+print('run ./a.js');
+export var x = 'ax';
+export const y = 'ay';
+export default 'adefault';
+==== 53
+//// m.js
+import * as q from './a.js';
+import './b.js';
+print('run ./m.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.y', typeof q.y, q.y === q['y']); } catch (e) { print(e.message); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+throw new Error('./m.js');
+//// a.js
+export * from './a.js';
+export * from './b.js';
+print('run ./a.js');
+export let x = 'ax';
+export const y = 'ay';
+throw new Error('./a.js');
+//// b.js
+import * as t from './b.js';
+print('run ./b.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.y', typeof t.y, t.y === t['y']); } catch (e) { print(e.message); }
+try { print('t.z', typeof t.z, t.z === t['z']); } catch (e) { print(e.message); }
+export var y = 'by';
+export default 'bdefault';
+//// c.js
+export * from './b.js';
+export * from './a.js';
+export {default as y} from './c.js';
+import './a.js';
+print('run ./c.js');
+==== 54
+//// m.js
+export * from './m.js';
+export * from './a.js';
+import * as p from './m.js';
+import {z as t} from './m.js';
+export {t as x};
+print('run ./m.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let z = 'mz';
+export default 'mdefault';
+//// a.js
+export {y as x} from './a.js';
+print('run ./a.js');
+export var y = 'ay';
+export default 'adefault';
+==== 55
+//// m.js
+print('run ./m.js');
+export var y = 'my';
+export var z = 'mz';
+//// a.js
+import * as s from './a.js';
+print('run ./a.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.z', typeof s.z, s.z === s['z']); } catch (e) { print(e.message); }
+try { print('s.x', typeof s.x, s.x === s['x']); } catch (e) { print(e.message); }
+export const x = 'ax';
+export default 'adefault';
+//// b.js
+export {x as x} from './b.js';
+export * as default from './a.js';
+import {default as r} from './a.js';
+print('run ./b.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+==== 56
+//// m.js
+export * from './m.js';
+export * as default from './m.js';
+print('run ./m.js');
+//// a.js
+export * from './a.js';
+import * as v from './a.js';
+print('run ./a.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.y', typeof v.y, v.y === v['y']); } catch (e) { print(e.message); }
+try { print('v.default', typeof v.default, v.default === v['default']); } catch (e) { print(e.message); }
+export const y = 'ay';
+export default 'adefault';
+==== 57
+//// m.js
+import * as w from './a.js';
+export * from './a.js';
+import {default as v} from './a.js';
+export {v as x};
+print('run ./m.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.x', typeof w.x, w.x === w['x']); } catch (e) { print(e.message); }
+try { print('w.z', typeof w.z, w.z === w['z']); } catch (e) { print(e.message); }
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var z = 'mz';
+export default 'mdefault';
+//// a.js
+import './m.js';
+import {y as p} from './m.js';
+print('run ./a.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var x = 'ax';
+export var y = 'ay';
+export let z = 'az';
+export default 'adefault';
+==== 58
+//// m.js
+print('run ./m.js');
+export var x = 'mx';
+export default 'mdefault';
+//// a.js
+import './c.js';
+import * as u from './a.js';
+import './d.js';
+print('run ./a.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+try { print('u.default', typeof u.default, u.default === u['default']); } catch (e) { print(e.message); }
+export default 'adefault';
+//// b.js
+import * as q from './a.js';
+export {q as y};
+import * as v from './c.js';
+export {v as default};
+export * from './d.js';
+print('run ./b.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.y', typeof q.y, q.y === q['y']); } catch (e) { print(e.message); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+try { print('v.default', typeof v.default, v.default === v['default']); } catch (e) { print(e.message); }
+//// c.js
+export * from './d.js';
+print('run ./c.js');
+export const x = 'cx';
+export let z = 'cz';
+//// d.js
+import './c.js';
+export * from './b.js';
+import * as r from './m.js';
+import * as p from './c.js';
+print('run ./d.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.z', typeof r.z, r.z === r['z']); } catch (e) { print(e.message); }
+try { print('r.y', typeof r.y, r.y === r['y']); } catch (e) { print(e.message); }
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.y', typeof p.y, p.y === p['y']); } catch (e) { print(e.message); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+export let z = 'dz';
+==== 59
+//// m.js
+import './m.js';
+print('run ./m.js');
+export var y = 'my';
+export default 'mdefault';
+throw new Error('./m.js');
+//// a.js
+export * as x from './b.js';
+import {x as r} from './m.js';
+export {r as default};
+import * as s from './b.js';
+import './a.js';
+print('run ./a.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.x', typeof s.x, s.x === s['x']); } catch (e) { print(e.message); }
+try { print('s.z', typeof s.z, s.z === s['z']); } catch (e) { print(e.message); }
+export const y = 'ay';
+//// b.js
+export {y as y} from './m.js';
+import * as w from './m.js';
+export {w as default};
+print('run ./b.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.z', typeof w.z, w.z === w['z']); } catch (e) { print(e.message); }
+try { print('w.default', typeof w.default, w.default === w['default']); } catch (e) { print(e.message); }
+export const x = 'bx';
+==== 60
+//// m.js
+import './b.js';
+import * as v from './a.js';
+export * from './c.js';
+print('run ./m.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.y', typeof v.y, v.y === v['y']); } catch (e) { print(e.message); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+export let x = 'mx';
+export const y = 'my';
+export var z = 'mz';
+export default 'mdefault';
+//// a.js
+export * as default from './b.js';
+print('run ./a.js');
+export const x = 'ax';
+export var y = 'ay';
+//// b.js
+import {x as s} from './c.js';
+print('run ./b.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const x = 'bx';
+export var y = 'by';
+export const z = 'bz';
+//// c.js
+export * from './b.js';
+import * as p from './m.js';
+export * from './b.js';
+print('run ./c.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.default', typeof p.default, p.default === p['default']); } catch (e) { print(e.message); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+export let y = 'cy';
+export let z = 'cz';
+==== 61
+//// m.js
+import {default as s} from './c.js';
+print('run ./m.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var x = 'mx';
+export let y = 'my';
+export default 'mdefault';
+//// a.js
+export * from './c.js';
+export {default as z} from './m.js';
+import './c.js';
+print('run ./a.js');
+export default 'adefault';
+//// b.js
+import * as q from './b.js';
+export * from './b.js';
+export * as y from './c.js';
+import './a.js';
+print('run ./b.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.x', typeof q.x, q.x === q['x']); } catch (e) { print(e.message); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+export const z = 'bz';
+//// c.js
+export * from './c.js';
+print('run ./c.js');
+export const x = 'cx';
+export const y = 'cy';
+export default 'cdefault';
+==== 62
+//// m.js
+print('run ./m.js');
+export let x = 'mx';
+export var y = 'my';
+export default 'mdefault';
+//// a.js
+import './m.js';
+export * as default from './m.js';
+export * from './m.js';
+print('run ./a.js');
+export const z = 'az';
+==== 63
+//// m.js
+import './b.js';
+export * from './a.js';
+import './m.js';
+export * as default from './c.js';
+print('run ./m.js');
+export const x = 'mx';
+export let y = 'my';
+//// a.js
+import * as p from './b.js';
+export * from './b.js';
+print('run ./a.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+try { print('p.y', typeof p.y, p.y === p['y']); } catch (e) { print(e.message); }
+//// b.js
+import * as t from './m.js';
+export * from './c.js';
+print('run ./b.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+try { print('t.x', typeof t.x, t.x === t['x']); } catch (e) { print(e.message); }
+export var z = 'bz';
+//// c.js
+print('run ./c.js');
+export const z = 'cz';
+export default 'cdefault';
+==== 64
+//// m.js
+export * from './a.js';
+import * as r from './a.js';
+import * as s from './a.js';
+export {s as x};
+print('run ./m.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.y', typeof r.y, r.y === r['y']); } catch (e) { print(e.message); }
+try { print('r.default', typeof r.default, r.default === r['default']); } catch (e) { print(e.message); }
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+try { print('s.x', typeof s.x, s.x === s['x']); } catch (e) { print(e.message); }
+export var y = 'my';
+export var z = 'mz';
+export default 'mdefault';
+//// a.js
+export * from './b.js';
+print('run ./a.js');
+//// b.js
+import {z as u} from './m.js';
+export * from './b.js';
+export {y as default} from './m.js';
+print('run ./b.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+==== 65
+//// m.js
+print('run ./m.js');
+export var x = 'mx';
+export var y = 'my';
+throw new Error('./m.js');
+//// a.js
+import {z as p} from './b.js';
+print('run ./a.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const y = 'ay';
+export let z = 'az';
+export default 'adefault';
+//// b.js
+export * from './m.js';
+import * as p from './a.js';
+export {p as default};
+print('run ./b.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+try { print('p.default', typeof p.default, p.default === p['default']); } catch (e) { print(e.message); }
+export var y = 'by';
+export var z = 'bz';
+==== 66
+//// m.js
+import * as t from './m.js';
+export * from './a.js';
+export * from './a.js';
+import './a.js';
+print('run ./m.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+try { print('t.y', typeof t.y, t.y === t['y']); } catch (e) { print(e.message); }
+//// a.js
+export * from './a.js';
+export * from './a.js';
+print('run ./a.js');
+export var y = 'ay';
+==== 67
+//// m.js
+import './m.js';
+import './b.js';
+export * from './a.js';
+print('run ./m.js');
+export var x = 'mx';
+export default 'mdefault';
+throw new Error('./m.js');
+//// a.js
+import * as w from './a.js';
+export {w as y};
+export * from './m.js';
+print('run ./a.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.x', typeof w.x, w.x === w['x']); } catch (e) { print(e.message); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+export var x = 'ax';
+export default 'adefault';
+//// b.js
+print('run ./b.js');
+export default 'bdefault';
+//// c.js
+export * from './m.js';
+export * from './m.js';
+export {default as z} from './b.js';
+import './a.js';
+print('run ./c.js');
+export let x = 'cx';
+export default 'cdefault';
+==== 68
+//// m.js
+export * from './m.js';
+import './a.js';
+export * from './m.js';
+print('run ./m.js');
+export default 'mdefault';
+//// a.js
+print('run ./a.js');
+export var x = 'ax';
+export const z = 'az';
+//// b.js
+import * as u from './c.js';
+export {u as z};
+import * as r from './b.js';
+import {default as v} from './b.js';
+export {z as default} from './c.js';
+print('run ./b.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.x', typeof u.x, u.x === u['x']); } catch (e) { print(e.message); }
+try { print('u.default', typeof u.default, u.default === u['default']); } catch (e) { print(e.message); }
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.x', typeof r.x, r.x === r['x']); } catch (e) { print(e.message); }
+try { print('r.y', typeof r.y, r.y === r['y']); } catch (e) { print(e.message); }
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const x = 'bx';
+export let y = 'by';
+//// c.js
+export * as default from './a.js';
+print('run ./c.js');
+export const x = 'cx';
+throw new Error('./c.js');
+==== 69
+//// m.js
+export * from './m.js';
+export {x as z} from './a.js';
+print('run ./m.js');
+export let x = 'mx';
+export default 'mdefault';
+throw new Error('./m.js');
+//// a.js
+export {z as z} from './b.js';
+export * from './b.js';
+print('run ./a.js');
+export const x = 'ax';
+export default 'adefault';
+//// b.js
+export {x as y} from './m.js';
+print('run ./b.js');
+export const x = 'bx';
+export default 'bdefault';
+//// c.js
+import * as r from './b.js';
+export * from './m.js';
+print('run ./c.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.default', typeof r.default, r.default === r['default']); } catch (e) { print(e.message); }
+try { print('r.z', typeof r.z, r.z === r['z']); } catch (e) { print(e.message); }
+export const y = 'cy';
+export default 'cdefault';
+==== 70
+//// m.js
+export * from './b.js';
+import * as q from './b.js';
+import './b.js';
+export * from './b.js';
+print('run ./m.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+try { print('q.y', typeof q.y, q.y === q['y']); } catch (e) { print(e.message); }
+export const x = 'mx';
+export const y = 'my';
+//// a.js
+import './b.js';
+print('run ./a.js');
+export const z = 'az';
+export default 'adefault';
+//// b.js
+import * as w from './c.js';
+export {y as default} from './c.js';
+print('run ./b.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+try { print('w.x', typeof w.x, w.x === w['x']); } catch (e) { print(e.message); }
+export let x = 'bx';
+export const z = 'bz';
+//// c.js
+export * from './b.js';
+export * from './m.js';
+print('run ./c.js');
+export let y = 'cy';
+export default 'cdefault';
+==== 71
+//// m.js
+export * as x from './m.js';
+print('run ./m.js');
+//// a.js
+export * as x from './b.js';
+export * from './m.js';
+export * from './b.js';
+import './b.js';
+print('run ./a.js');
+export const y = 'ay';
+export const z = 'az';
+export default 'adefault';
+//// b.js
+export * from './c.js';
+export * from './b.js';
+print('run ./b.js');
+export const z = 'bz';
+export default 'bdefault';
+throw new Error('./b.js');
+//// c.js
+print('run ./c.js');
+export let y = 'cy';
+export const z = 'cz';
+export default 'cdefault';
+==== 72
+//// m.js
+export * from './m.js';
+export * from './m.js';
+import './m.js';
+print('run ./m.js');
+export var z = 'mz';
+export default 'mdefault';
+//// a.js
+import {y as v} from './m.js';
+import * as u from './m.js';
+export {u as z};
+export * as x from './m.js';
+print('run ./a.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.default', typeof u.default, u.default === u['default']); } catch (e) { print(e.message); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+==== 73
+//// m.js
+import './b.js';
+export * as z from './a.js';
+export * from './m.js';
+import * as s from './c.js';
+export {s as default};
+print('run ./m.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+export const x = 'mx';
+export let y = 'my';
+//// a.js
+import {x as p} from './b.js';
+import * as r from './m.js';
+export * as z from './c.js';
+print('run ./a.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.default', typeof r.default, r.default === r['default']); } catch (e) { print(e.message); }
+try { print('r.y', typeof r.y, r.y === r['y']); } catch (e) { print(e.message); }
+export const y = 'ay';
+//// b.js
+import {z as r} from './m.js';
+export {r as x};
+print('run ./b.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var y = 'by';
+//// c.js
+import * as p from './a.js';
+import {x as r} from './m.js';
+import './a.js';
+print('run ./c.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.y', typeof p.y, p.y === p['y']); } catch (e) { print(e.message); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const x = 'cx';
+export default 'cdefault';
+==== 74
+//// m.js
+import * as w from './c.js';
+export {w as y};
+print('run ./m.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+try { print('w.default', typeof w.default, w.default === w['default']); } catch (e) { print(e.message); }
+//// a.js
+export * from './d.js';
+import * as p from './c.js';
+export {p as y};
+print('run ./a.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+try { print('p.y', typeof p.y, p.y === p['y']); } catch (e) { print(e.message); }
+export var x = 'ax';
+export const z = 'az';
+//// b.js
+export * from './a.js';
+import {z as r} from './d.js';
+import './m.js';
+print('run ./b.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const z = 'bz';
+//// c.js
+export * from './b.js';
+print('run ./c.js');
+export const y = 'cy';
+export const z = 'cz';
+//// d.js
+export * from './b.js';
+print('run ./d.js');
+export var x = 'dx';
+export default 'ddefault';
+==== 75
+//// m.js
+print('run ./m.js');
+export let x = 'mx';
+export default 'mdefault';
+//// a.js
+export * as x from './m.js';
+print('run ./a.js');
+export const y = 'ay';
+export var z = 'az';
+export default 'adefault';
+//// b.js
+export * as x from './m.js';
+import {y as q} from './b.js';
+print('run ./b.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const y = 'by';
+export let z = 'bz';
+export default 'bdefault';
+==== 76
+//// m.js
+export * from './m.js';
+print('run ./m.js');
+export const x = 'mx';
+export const y = 'my';
+export let z = 'mz';
+export default 'mdefault';
+//// a.js
+export * from './c.js';
+import {y as p} from './c.js';
+import {z as v} from './m.js';
+print('run ./a.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let x = 'ax';
+export var y = 'ay';
+//// b.js
+print('run ./b.js');
+export var x = 'bx';
+//// c.js
+export * from './a.js';
+import './c.js';
+export * as x from './c.js';
+print('run ./c.js');
+export var y = 'cy';
+export default 'cdefault';
+==== 77
+//// m.js
+import './m.js';
+export * from './a.js';
+import {default as r} from './b.js';
+import * as s from './a.js';
+print('run ./m.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+try { print('s.z', typeof s.z, s.z === s['z']); } catch (e) { print(e.message); }
+export var x = 'mx';
+export let y = 'my';
+export default 'mdefault';
+//// a.js
+print('run ./a.js');
+export const y = 'ay';
+export var z = 'az';
+//// b.js
+print('run ./b.js');
+export const x = 'bx';
+export default 'bdefault';
+//// c.js
+import {z as p} from './c.js';
+export {p as y};
+import * as q from './b.js';
+export {q as default};
+import './b.js';
+print('run ./c.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.y', typeof q.y, q.y === q['y']); } catch (e) { print(e.message); }
+try { print('q.default', typeof q.default, q.default === q['default']); } catch (e) { print(e.message); }
+export const x = 'cx';
+//// d.js
+import './d.js';
+print('run ./d.js');
+export const x = 'dx';
+==== 78
+//// m.js
+export * from './b.js';
+import * as q from './m.js';
+export {y as x} from './c.js';
+export {y as z} from './b.js';
+print('run ./m.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+try { print('q.y', typeof q.y, q.y === q['y']); } catch (e) { print(e.message); }
+export const y = 'my';
+export default 'mdefault';
+//// a.js
+export * from './b.js';
+import * as p from './m.js';
+import './b.js';
+import {z as s} from './b.js';
+export {s as z};
+print('run ./a.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var x = 'ax';
+//// b.js
+import * as t from './a.js';
+print('run ./b.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+try { print('t.x', typeof t.x, t.x === t['x']); } catch (e) { print(e.message); }
+export default 'bdefault';
+//// c.js
+print('run ./c.js');
+export default 'cdefault';
+==== 79
+//// m.js
+export * as z from './m.js';
+print('run ./m.js');
+export let x = 'mx';
+export default 'mdefault';
+//// a.js
+print('run ./a.js');
+export let z = 'az';
+==== 80
+//// m.js
+export * as default from './b.js';
+print('run ./m.js');
+//// a.js
+export * from './a.js';
+import * as t from './m.js';
+export {t as default};
+import './c.js';
+export * as x from './m.js';
+print('run ./a.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.x', typeof t.x, t.x === t['x']); } catch (e) { print(e.message); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+export let y = 'ay';
+export var z = 'az';
+//// b.js
+export * from './c.js';
+import './b.js';
+print('run ./b.js');
+export const x = 'bx';
+export const y = 'by';
+export default 'bdefault';
+//// c.js
+print('run ./c.js');
+export let y = 'cy';
+==== 81
+//// m.js
+import * as v from './d.js';
+export {v as y};
+import * as q from './a.js';
+import {y as t} from './a.js';
+print('run ./m.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.default', typeof q.default, q.default === q['default']); } catch (e) { print(e.message); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+//// a.js
+export {x as z} from './a.js';
+print('run ./a.js');
+export default 'adefault';
+//// b.js
+import * as p from './b.js';
+export {p as z};
+print('run ./b.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+try { print('p.y', typeof p.y, p.y === p['y']); } catch (e) { print(e.message); }
+export let y = 'by';
+export default 'bdefault';
+//// c.js
+print('run ./c.js');
+export var z = 'cz';
+//// d.js
+export * from './c.js';
+print('run ./d.js');
+export const x = 'dx';
+export let y = 'dy';
+export var z = 'dz';
+==== 82
+//// m.js
+import * as q from './a.js';
+export * from './m.js';
+print('run ./m.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.default', typeof q.default, q.default === q['default']); } catch (e) { print(e.message); }
+try { print('q.x', typeof q.x, q.x === q['x']); } catch (e) { print(e.message); }
+export let y = 'my';
+//// a.js
+import * as t from './b.js';
+export {t as z};
+import './b.js';
+export * from './a.js';
+export * from './m.js';
+print('run ./a.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.x', typeof t.x, t.x === t['x']); } catch (e) { print(e.message); }
+try { print('t.y', typeof t.y, t.y === t['y']); } catch (e) { print(e.message); }
+export const y = 'ay';
+//// b.js
+import './b.js';
+print('run ./b.js');
+export const x = 'bx';
+export var y = 'by';
+export var z = 'bz';
+//// c.js
+import * as v from './m.js';
+import {y as w} from './b.js';
+print('run ./c.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const y = 'cy';
+throw new Error('./c.js');
+==== 83
+//// m.js
+print('run ./m.js');
+export var x = 'mx';
+export let y = 'my';
+export const z = 'mz';
+export default 'mdefault';
+//// a.js
+import './b.js';
+export * from './m.js';
+import './b.js';
+print('run ./a.js');
+export let x = 'ax';
+export var y = 'ay';
+export default 'adefault';
+//// b.js
+import * as p from './a.js';
+export {p as y};
+print('run ./b.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+export default 'bdefault';
+==== 84
+//// m.js
+export {z as x} from './a.js';
+export * as z from './a.js';
+print('run ./m.js');
+//// a.js
+export * from './m.js';
+import {y as t} from './a.js';
+export {t as default};
+export {y as x} from './m.js';
+print('run ./a.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let z = 'az';
+==== 85
+//// m.js
+import {z as r} from './a.js';
+export * from './b.js';
+export * from './c.js';
+print('run ./m.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let x = 'mx';
+export const y = 'my';
+//// a.js
+export * from './b.js';
+export * from './a.js';
+import * as t from './a.js';
+export {t as x};
+print('run ./a.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.z', typeof t.z, t.z === t['z']); } catch (e) { print(e.message); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+export const z = 'az';
+//// b.js
+print('run ./b.js');
+export let x = 'bx';
+export let y = 'by';
+export let z = 'bz';
+//// c.js
+print('run ./c.js');
+export const z = 'cz';
+==== 86
+//// m.js
+print('run ./m.js');
+export const y = 'my';
+export let z = 'mz';
+export default 'mdefault';
+//// a.js
+import * as q from './a.js';
+import * as p from './a.js';
+print('run ./a.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.x', typeof q.x, q.x === q['x']); } catch (e) { print(e.message); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+try { print('p.y', typeof p.y, p.y === p['y']); } catch (e) { print(e.message); }
+export let y = 'ay';
+//// b.js
+export * from './a.js';
+print('run ./b.js');
+export var y = 'by';
+//// c.js
+import * as v from './b.js';
+export * as default from './c.js';
+export {x as x} from './c.js';
+print('run ./c.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+export const y = 'cy';
+==== 87
+//// m.js
+export * as default from './m.js';
+export * from './c.js';
+import * as s from './a.js';
+export * as y from './b.js';
+print('run ./m.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+try { print('s.z', typeof s.z, s.z === s['z']); } catch (e) { print(e.message); }
+export var x = 'mx';
+export var z = 'mz';
+//// a.js
+import * as w from './c.js';
+export * from './b.js';
+import * as r from './b.js';
+print('run ./a.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.default', typeof w.default, w.default === w['default']); } catch (e) { print(e.message); }
+try { print('w.x', typeof w.x, w.x === w['x']); } catch (e) { print(e.message); }
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.default', typeof r.default, r.default === r['default']); } catch (e) { print(e.message); }
+try { print('r.y', typeof r.y, r.y === r['y']); } catch (e) { print(e.message); }
+export let x = 'ax';
+export const z = 'az';
+export default 'adefault';
+//// b.js
+export * as x from './a.js';
+export * from './a.js';
+import {y as v} from './m.js';
+export {v as z};
+export * as default from './a.js';
+print('run ./b.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+//// c.js
+export {z as default} from './b.js';
+import {x as t} from './b.js';
+import './c.js';
+print('run ./c.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var x = 'cx';
+export var z = 'cz';
+==== 88
+//// m.js
+import {z as s} from './a.js';
+print('run ./m.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var y = 'my';
+export const z = 'mz';
+//// a.js
+import './m.js';
+import * as r from './a.js';
+export {r as y};
+import {y as s} from './m.js';
+print('run ./a.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.z', typeof r.z, r.z === r['z']); } catch (e) { print(e.message); }
+try { print('r.default', typeof r.default, r.default === r['default']); } catch (e) { print(e.message); }
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const x = 'ax';
+export var z = 'az';
+export default 'adefault';
+==== 89
+//// m.js
+import './m.js';
+export * from './c.js';
+export * as x from './b.js';
+print('run ./m.js');
+export const y = 'my';
+export var z = 'mz';
+//// a.js
+print('run ./a.js');
+export const y = 'ay';
+//// b.js
+print('run ./b.js');
+export let x = 'bx';
+export default 'bdefault';
+//// c.js
+print('run ./c.js');
+export const x = 'cx';
+export const y = 'cy';
+export default 'cdefault';
+//// d.js
+print('run ./d.js');
+==== 90
+//// m.js
+import * as w from './a.js';
+export * from './a.js';
+import * as s from './m.js';
+export {s as x};
+print('run ./m.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.default', typeof w.default, w.default === w['default']); } catch (e) { print(e.message); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+export let y = 'my';
+export let z = 'mz';
+export default 'mdefault';
+//// a.js
+print('run ./a.js');
+export var x = 'ax';
+export let y = 'ay';
+==== 91
+//// m.js
+export * from './a.js';
+export {default as default} from './m.js';
+import * as r from './a.js';
+import {z as q} from './a.js';
+print('run ./m.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.default', typeof r.default, r.default === r['default']); } catch (e) { print(e.message); }
+try { print('r.x', typeof r.x, r.x === r['x']); } catch (e) { print(e.message); }
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let y = 'my';
+export const z = 'mz';
+//// a.js
+import * as q from './a.js';
+import './a.js';
+print('run ./a.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+try { print('q.x', typeof q.x, q.x === q['x']); } catch (e) { print(e.message); }
+export let z = 'az';
+export default 'adefault';
+==== 92
+//// m.js
+import {default as q} from './b.js';
+export * from './a.js';
+export * as default from './b.js';
+print('run ./m.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var y = 'my';
+//// a.js
+import * as r from './b.js';
+export {r as z};
+import * as u from './b.js';
+import * as v from './a.js';
+print('run ./a.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.z', typeof r.z, r.z === r['z']); } catch (e) { print(e.message); }
+try { print('r.y', typeof r.y, r.y === r['y']); } catch (e) { print(e.message); }
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.x', typeof u.x, u.x === u['x']); } catch (e) { print(e.message); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.y', typeof v.y, v.y === v['y']); } catch (e) { print(e.message); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+export const x = 'ax';
+//// b.js
+export * as default from './m.js';
+export * from './b.js';
+export * from './b.js';
+import {default as p} from './b.js';
+print('run ./b.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var y = 'by';
+==== 93
+//// m.js
+import * as u from './m.js';
+import './b.js';
+print('run ./m.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.x', typeof u.x, u.x === u['x']); } catch (e) { print(e.message); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+//// a.js
+import * as p from './b.js';
+export {p as y};
+export * from './d.js';
+export * as x from './c.js';
+export * from './m.js';
+print('run ./a.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+try { print('p.default', typeof p.default, p.default === p['default']); } catch (e) { print(e.message); }
+//// b.js
+print('run ./b.js');
+export var x = 'bx';
+//// c.js
+import {z as s} from './a.js';
+export * from './c.js';
+print('run ./c.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const y = 'cy';
+export default 'cdefault';
+//// d.js
+import * as p from './b.js';
+export {p as y};
+print('run ./d.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+try { print('p.default', typeof p.default, p.default === p['default']); } catch (e) { print(e.message); }
+export let x = 'dx';
+==== 94
+//// m.js
+print('run ./m.js');
+export var y = 'my';
+export var z = 'mz';
+//// a.js
+export * from './b.js';
+export * as x from './b.js';
+export {x as default} from './b.js';
+import {default as w} from './a.js';
+print('run ./a.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let z = 'az';
+//// b.js
+export * from './c.js';
+import './a.js';
+print('run ./b.js');
+export const x = 'bx';
+export var z = 'bz';
+export default 'bdefault';
+throw new Error('./b.js');
+//// c.js
+import * as u from './d.js';
+import './d.js';
+print('run ./c.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.z', typeof u.z, u.z === u['z']); } catch (e) { print(e.message); }
+try { print('u.default', typeof u.default, u.default === u['default']); } catch (e) { print(e.message); }
+export var x = 'cx';
+export let y = 'cy';
+export let z = 'cz';
+export default 'cdefault';
+//// d.js
+import * as v from './b.js';
+print('run ./d.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.y', typeof v.y, v.y === v['y']); } catch (e) { print(e.message); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+export const z = 'dz';
+throw new Error('./d.js');
+==== 95
+//// m.js
+export * from './m.js';
+import './b.js';
+import './m.js';
+export * from './d.js';
+print('run ./m.js');
+export let z = 'mz';
+export default 'mdefault';
+//// a.js
+export * as y from './a.js';
+import {x as v} from './d.js';
+print('run ./a.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var z = 'az';
+//// b.js
+export * from './d.js';
+export * as default from './m.js';
+export * from './c.js';
+print('run ./b.js');
+export let x = 'bx';
+export var z = 'bz';
+//// c.js
+import * as v from './m.js';
+export {v as default};
+export {z as z} from './m.js';
+print('run ./c.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+try { print('v.y', typeof v.y, v.y === v['y']); } catch (e) { print(e.message); }
+export var x = 'cx';
+//// d.js
+import './b.js';
+print('run ./d.js');
+export const x = 'dx';
+==== 96
+//// m.js
+export {z as y} from './a.js';
+import './a.js';
+import * as u from './a.js';
+export * from './m.js';
+print('run ./m.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+try { print('u.x', typeof u.x, u.x === u['x']); } catch (e) { print(e.message); }
+export const z = 'mz';
+export default 'mdefault';
+//// a.js
+import * as q from './m.js';
+export {q as y};
+import {default as p} from './m.js';
+import './m.js';
+print('run ./a.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.y', typeof q.y, q.y === q['y']); } catch (e) { print(e.message); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let z = 'az';
+==== 97
+//// m.js
+export * from './m.js';
+import './b.js';
+import './a.js';
+print('run ./m.js');
+export let x = 'mx';
+export const y = 'my';
+export let z = 'mz';
+//// a.js
+import * as q from './c.js';
+export {x as x} from './c.js';
+export * from './a.js';
+import * as t from './m.js';
+export {t as default};
+print('run ./a.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.y', typeof q.y, q.y === q['y']); } catch (e) { print(e.message); }
+try { print('q.default', typeof q.default, q.default === q['default']); } catch (e) { print(e.message); }
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.z', typeof t.z, t.z === t['z']); } catch (e) { print(e.message); }
+try { print('t.y', typeof t.y, t.y === t['y']); } catch (e) { print(e.message); }
+export let z = 'az';
+//// b.js
+export * from './a.js';
+export * from './m.js';
+print('run ./b.js');
+export const x = 'bx';
+export let y = 'by';
+export const z = 'bz';
+export default 'bdefault';
+//// c.js
+export * from './b.js';
+print('run ./c.js');
+export var x = 'cx';
+export let z = 'cz';
+export default 'cdefault';
+==== 98
+//// m.js
+print('run ./m.js');
+export let x = 'mx';
+//// a.js
+import {x as v} from './b.js';
+import './m.js';
+import {y as p} from './m.js';
+import './a.js';
+print('run ./a.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const z = 'az';
+export default 'adefault';
+//// b.js
+export {z as x} from './c.js';
+import * as u from './b.js';
+print('run ./b.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+try { print('u.x', typeof u.x, u.x === u['x']); } catch (e) { print(e.message); }
+export const y = 'by';
+export const z = 'bz';
+//// c.js
+print('run ./c.js');
+export var y = 'cy';
+export var z = 'cz';
+//// d.js
+export * from './a.js';
+export * from './d.js';
+import './m.js';
+import * as r from './d.js';
+print('run ./d.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.x', typeof r.x, r.x === r['x']); } catch (e) { print(e.message); }
+try { print('r.z', typeof r.z, r.z === r['z']); } catch (e) { print(e.message); }
+export let y = 'dy';
+export default 'ddefault';
+==== 99
+//// m.js
+import * as p from './c.js';
+export * as y from './c.js';
+export * from './b.js';
+print('run ./m.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+try { print('p.y', typeof p.y, p.y === p['y']); } catch (e) { print(e.message); }
+export var x = 'mx';
+export const z = 'mz';
+//// a.js
+import './d.js';
+export * as y from './m.js';
+print('run ./a.js');
+export default 'adefault';
+//// b.js
+export * from './m.js';
+import './c.js';
+print('run ./b.js');
+export let x = 'bx';
+export var y = 'by';
+export let z = 'bz';
+//// c.js
+import './d.js';
+export * as y from './a.js';
+import './a.js';
+export * from './b.js';
+print('run ./c.js');
+export var x = 'cx';
+//// d.js
+print('run ./d.js');
+export const y = 'dy';
+export const z = 'dz';
+==== 100
+//// m.js
+export * from './c.js';
+export * as x from './m.js';
+import './d.js';
+export * from './m.js';
+print('run ./m.js');
+export default 'mdefault';
+//// a.js
+import './d.js';
+export * from './d.js';
+export * from './c.js';
+print('run ./a.js');
+export let y = 'ay';
+//// b.js
+export * from './b.js';
+import {z as s} from './c.js';
+import './d.js';
+import * as t from './b.js';
+print('run ./b.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.z', typeof t.z, t.z === t['z']); } catch (e) { print(e.message); }
+try { print('t.y', typeof t.y, t.y === t['y']); } catch (e) { print(e.message); }
+export var x = 'bx';
+export var y = 'by';
+export default 'bdefault';
+//// c.js
+import * as v from './m.js';
+print('run ./c.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.default', typeof v.default, v.default === v['default']); } catch (e) { print(e.message); }
+try { print('v.z', typeof v.z, v.z === v['z']); } catch (e) { print(e.message); }
+export var x = 'cx';
+//// d.js
+import './m.js';
+import * as p from './c.js';
+export {p as x};
+export * from './m.js';
+export * from './c.js';
+print('run ./d.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.default', typeof p.default, p.default === p['default']); } catch (e) { print(e.message); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+export var y = 'dy';
+==== 101
+//// m.js
+export * from './m.js';
+import './c.js';
+export {z as x} from './a.js';
+import './a.js';
+print('run ./m.js');
+export var y = 'my';
+export const z = 'mz';
+//// a.js
+import './d.js';
+export * as z from './d.js';
+export * from './c.js';
+print('run ./a.js');
+export let y = 'ay';
+//// b.js
+export * from './c.js';
+export * from './d.js';
+import * as r from './m.js';
+print('run ./b.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.default', typeof r.default, r.default === r['default']); } catch (e) { print(e.message); }
+try { print('r.z', typeof r.z, r.z === r['z']); } catch (e) { print(e.message); }
+export const x = 'bx';
+export let y = 'by';
+export const z = 'bz';
+//// c.js
+import {y as v} from './m.js';
+print('run ./c.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let x = 'cx';
+export let z = 'cz';
+//// d.js
+export * from './d.js';
+export * from './b.js';
+export * from './m.js';
+print('run ./d.js');
+export const x = 'dx';
+export var y = 'dy';
+export let z = 'dz';
+export default 'ddefault';
+==== 102
+//// m.js
+print('run ./m.js');
+export var x = 'mx';
+//// a.js
+import './a.js';
+export * as y from './a.js';
+import {z as r} from './m.js';
+export {r as x};
+print('run ./a.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let z = 'az';
+//// b.js
+import * as p from './a.js';
+export {y as default} from './c.js';
+import {x as v} from './b.js';
+import './a.js';
+print('run ./b.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+try { print('p.default', typeof p.default, p.default === p['default']); } catch (e) { print(e.message); }
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const z = 'bz';
+//// c.js
+print('run ./c.js');
+export const x = 'cx';
+export const z = 'cz';
+export default 'cdefault';
+==== 103
+//// m.js
+import {y as t} from './a.js';
+import * as w from './a.js';
+print('run ./m.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+try { print('w.z', typeof w.z, w.z === w['z']); } catch (e) { print(e.message); }
+export var y = 'my';
+export const z = 'mz';
+//// a.js
+export * from './a.js';
+print('run ./a.js');
+export var y = 'ay';
+export default 'adefault';
+==== 104
+//// m.js
+export {y as x} from './a.js';
+export * from './m.js';
+import {default as u} from './b.js';
+export {u as z};
+print('run ./m.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+//// a.js
+print('run ./a.js');
+export const y = 'ay';
+export let z = 'az';
+//// b.js
+import './a.js';
+import * as p from './a.js';
+print('run ./b.js');
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.y', typeof p.y, p.y === p['y']); } catch (e) { print(e.message); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+export var y = 'by';
+export let z = 'bz';
+export default 'bdefault';
+==== 105
+//// m.js
+print('run ./m.js');
+//// a.js
+import * as w from './a.js';
+export {w as z};
+export * from './c.js';
+print('run ./a.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+try { print('w.z', typeof w.z, w.z === w['z']); } catch (e) { print(e.message); }
+export default 'adefault';
+//// b.js
+print('run ./b.js');
+export let y = 'by';
+//// c.js
+export * from './m.js';
+export {x as y} from './b.js';
+export * from './m.js';
+print('run ./c.js');
+export var x = 'cx';
+//// d.js
+import {default as w} from './c.js';
+export {x as x} from './b.js';
+export * from './d.js';
+print('run ./d.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+==== 106
+//// m.js
+export {y as z} from './c.js';
+import './m.js';
+export * as y from './a.js';
+import * as q from './c.js';
+print('run ./m.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+try { print('q.x', typeof q.x, q.x === q['x']); } catch (e) { print(e.message); }
+export var x = 'mx';
+//// a.js
+import './c.js';
+print('run ./a.js');
+export const y = 'ay';
+export var z = 'az';
+//// b.js
+import './m.js';
+print('run ./b.js');
+export var x = 'bx';
+export let z = 'bz';
+//// c.js
+export {z as default} from './a.js';
+import * as v from './b.js';
+export {v as y};
+print('run ./c.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.default', typeof v.default, v.default === v['default']); } catch (e) { print(e.message); }
+try { print('v.y', typeof v.y, v.y === v['y']); } catch (e) { print(e.message); }
+==== 107
+//// m.js
+import './a.js';
+print('run ./m.js');
+export const x = 'mx';
+export default 'mdefault';
+//// a.js
+export * from './a.js';
+export * from './b.js';
+print('run ./a.js');
+export const x = 'ax';
+//// b.js
+export * from './b.js';
+import * as v from './b.js';
+export {v as x};
+print('run ./b.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('v.x', typeof v.x, v.x === v['x']); } catch (e) { print(e.message); }
+try { print('v.default', typeof v.default, v.default === v['default']); } catch (e) { print(e.message); }
+export const z = 'bz';
+==== 108
+//// m.js
+print('run ./m.js');
+export var y = 'my';
+export const z = 'mz';
+export default 'mdefault';
+//// a.js
+import * as u from './a.js';
+export * from './c.js';
+print('run ./a.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.x', typeof u.x, u.x === u['x']); } catch (e) { print(e.message); }
+try { print('u.y', typeof u.y, u.y === u['y']); } catch (e) { print(e.message); }
+export default 'adefault';
+//// b.js
+export * as default from './a.js';
+print('run ./b.js');
+//// c.js
+import * as t from './d.js';
+print('run ./c.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.y', typeof t.y, t.y === t['y']); } catch (e) { print(e.message); }
+try { print('t.x', typeof t.x, t.x === t['x']); } catch (e) { print(e.message); }
+export var z = 'cz';
+//// d.js
+export * as x from './d.js';
+print('run ./d.js');
+export let y = 'dy';
+export default 'ddefault';
+==== 109
+//// m.js
+export * from './c.js';
+export * from './m.js';
+print('run ./m.js');
+export const z = 'mz';
+//// a.js
+import * as s from './c.js';
+export {s as default};
+export * from './m.js';
+export * from './m.js';
+print('run ./a.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+export var x = 'ax';
+export const y = 'ay';
+export const z = 'az';
+//// b.js
+export * from './a.js';
+import {x as s} from './b.js';
+print('run ./b.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export const y = 'by';
+//// c.js
+import * as w from './c.js';
+import './c.js';
+export * from './a.js';
+print('run ./c.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.default', typeof w.default, w.default === w['default']); } catch (e) { print(e.message); }
+try { print('w.z', typeof w.z, w.z === w['z']); } catch (e) { print(e.message); }
+export var x = 'cx';
+export var y = 'cy';
+export const z = 'cz';
+==== 110
+//// m.js
+export {default as y} from './a.js';
+export * from './m.js';
+import * as w from './a.js';
+export * from './a.js';
+print('run ./m.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.z', typeof w.z, w.z === w['z']); } catch (e) { print(e.message); }
+try { print('w.x', typeof w.x, w.x === w['x']); } catch (e) { print(e.message); }
+//// a.js
+export * as default from './m.js';
+export * from './a.js';
+export * from './a.js';
+print('run ./a.js');
+export var x = 'ax';
+==== 111
+//// m.js
+print('run ./m.js');
+export let x = 'mx';
+//// a.js
+export {z as y} from './a.js';
+print('run ./a.js');
+export const x = 'ax';
+//// b.js
+export * from './a.js';
+export {default as x} from './d.js';
+export {x as z} from './c.js';
+import {z as s} from './c.js';
+print('run ./b.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+//// c.js
+import * as t from './a.js';
+import * as p from './c.js';
+print('run ./c.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.z', typeof t.z, t.z === t['z']); } catch (e) { print(e.message); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+try { print('p.z', typeof p.z, p.z === p['z']); } catch (e) { print(e.message); }
+export var z = 'cz';
+export default 'cdefault';
+throw new Error('./c.js');
+//// d.js
+import './d.js';
+import {z as q} from './b.js';
+export * from './d.js';
+print('run ./d.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var z = 'dz';
+export default 'ddefault';
+==== 112
+//// m.js
+print('run ./m.js');
+export let z = 'mz';
+//// a.js
+export * as default from './a.js';
+import {x as s} from './m.js';
+export * as z from './a.js';
+print('run ./a.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let x = 'ax';
+export const y = 'ay';
+==== 113
+//// m.js
+print('run ./m.js');
+export const z = 'mz';
+export default 'mdefault';
+throw new Error('./m.js');
+//// a.js
+export {default as x} from './c.js';
+print('run ./a.js');
+export const y = 'ay';
+export let z = 'az';
+export default 'adefault';
+//// b.js
+import {x as v} from './b.js';
+export * from './b.js';
+import * as q from './c.js';
+print('run ./b.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+try { print('q.default', typeof q.default, q.default === q['default']); } catch (e) { print(e.message); }
+export var x = 'bx';
+export let z = 'bz';
+//// c.js
+import {x as r} from './m.js';
+import './m.js';
+print('run ./c.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let x = 'cx';
+export var y = 'cy';
+export var z = 'cz';
+==== 114
+//// m.js
+export {x as default} from './b.js';
+import './c.js';
+import * as q from './m.js';
+print('run ./m.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.default', typeof q.default, q.default === q['default']); } catch (e) { print(e.message); }
+try { print('q.x', typeof q.x, q.x === q['x']); } catch (e) { print(e.message); }
+export const y = 'my';
+export var z = 'mz';
+//// a.js
+import * as q from './m.js';
+import './m.js';
+print('run ./a.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.x', typeof q.x, q.x === q['x']); } catch (e) { print(e.message); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+export var x = 'ax';
+export default 'adefault';
+//// b.js
+import * as s from './a.js';
+import * as q from './m.js';
+print('run ./b.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('q.x', typeof q.x, q.x === q['x']); } catch (e) { print(e.message); }
+try { print('q.z', typeof q.z, q.z === q['z']); } catch (e) { print(e.message); }
+export let x = 'bx';
+export const z = 'bz';
+//// c.js
+export * from './c.js';
+import './d.js';
+import * as w from './d.js';
+export {w as default};
+export * from './d.js';
+print('run ./c.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.y', typeof w.y, w.y === w['y']); } catch (e) { print(e.message); }
+try { print('w.z', typeof w.z, w.z === w['z']); } catch (e) { print(e.message); }
+export const x = 'cx';
+export const y = 'cy';
+//// d.js
+import './d.js';
+print('run ./d.js');
+export const x = 'dx';
+export let y = 'dy';
+export default 'ddefault';
+==== 115
+//// m.js
+export * from './m.js';
+export * from './b.js';
+print('run ./m.js');
+//// a.js
+import * as s from './a.js';
+export * from './m.js';
+import * as p from './b.js';
+print('run ./a.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.x', typeof s.x, s.x === s['x']); } catch (e) { print(e.message); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+try { const o = p; if (typeof o !== 'object') print('p', o); else { print('p has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('p', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('p.x', typeof p.x, p.x === p['x']); } catch (e) { print(e.message); }
+try { print('p.default', typeof p.default, p.default === p['default']); } catch (e) { print(e.message); }
+//// b.js
+export {default as y} from './b.js';
+import * as u from './m.js';
+print('run ./b.js');
+try { const o = u; if (typeof o !== 'object') print('u', o); else { print('u has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('u', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('u.default', typeof u.default, u.default === u['default']); } catch (e) { print(e.message); }
+try { print('u.z', typeof u.z, u.z === u['z']); } catch (e) { print(e.message); }
+export const x = 'bx';
+export var z = 'bz';
+export default 'bdefault';
+==== 116
+//// m.js
+export {y as default} from './a.js';
+export * from './a.js';
+import * as w from './a.js';
+export {w as x};
+print('run ./m.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.x', typeof w.x, w.x === w['x']); } catch (e) { print(e.message); }
+try { print('w.default', typeof w.default, w.default === w['default']); } catch (e) { print(e.message); }
+export var y = 'my';
+export let z = 'mz';
+//// a.js
+export * from './m.js';
+import {x as v} from './b.js';
+print('run ./a.js');
+try { const o = v; if (typeof o !== 'object') print('v', o); else { print('v has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('v', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export var x = 'ax';
+export const y = 'ay';
+export var z = 'az';
+//// b.js
+export * from './a.js';
+print('run ./b.js');
+export const x = 'bx';
+export var y = 'by';
+export const z = 'bz';
+==== 117
+//// m.js
+export * from './m.js';
+print('run ./m.js');
+export let y = 'my';
+//// a.js
+export {x as z} from './m.js';
+print('run ./a.js');
+export var x = 'ax';
+export default 'adefault';
+//// b.js
+import './a.js';
+import * as w from './a.js';
+print('run ./b.js');
+try { const o = w; if (typeof o !== 'object') print('w', o); else { print('w has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('w', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('w.z', typeof w.z, w.z === w['z']); } catch (e) { print(e.message); }
+try { print('w.default', typeof w.default, w.default === w['default']); } catch (e) { print(e.message); }
+export let x = 'bx';
+export let y = 'by';
+export default 'bdefault';
+==== 118
+//// m.js
+print('run ./m.js');
+export let x = 'mx';
+export default 'mdefault';
+//// a.js
+import './a.js';
+import * as s from './m.js';
+print('run ./a.js');
+try { const o = s; if (typeof o !== 'object') print('s', o); else { print('s has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('s', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('s.y', typeof s.y, s.y === s['y']); } catch (e) { print(e.message); }
+try { print('s.default', typeof s.default, s.default === s['default']); } catch (e) { print(e.message); }
+export default 'adefault';
+//// b.js
+export {default as default} from './a.js';
+export * as z from './b.js';
+print('run ./b.js');
+//// c.js
+export * as z from './m.js';
+print('run ./c.js');
+export var y = 'cy';
+//// d.js
+import * as t from './b.js';
+export {t as x};
+print('run ./d.js');
+try { const o = t; if (typeof o !== 'object') print('t', o); else { print('t has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('t', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('t.default', typeof t.default, t.default === t['default']); } catch (e) { print(e.message); }
+try { print('t.y', typeof t.y, t.y === t['y']); } catch (e) { print(e.message); }
+export let y = 'dy';
+==== 119
+//// m.js
+import {x as q} from './m.js';
+print('run ./m.js');
+try { const o = q; if (typeof o !== 'object') print('q', o); else { print('q has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('q', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+export let x = 'mx';
+export var y = 'my';
+export default 'mdefault';
+throw new Error('./m.js');
+//// a.js
+import * as r from './m.js';
+print('run ./a.js');
+try { const o = r; if (typeof o !== 'object') print('r', o); else { print('r has', Object.keys(o).join()); for (const k of ['x', 'y', 'z', 'default']) try { print('r', k, k in o, typeof o[k] === 'object' ? Reflect.ownKeys(o[k]).length : o[k]); } catch (e) { print(e.message); } } } catch (e) { print(e.name); }
+try { print('r.z', typeof r.z, r.z === r['z']); } catch (e) { print(e.message); }
+try { print('r.y', typeof r.y, r.y === r['y']); } catch (e) { print(e.message); }
+export const z = 'az';

@@ -746,8 +746,8 @@ impl Store for Model {
         })
     }
 
-    fn new_native(&self, native: u32, proto: &Cell<Value>, slots: u8) -> Result<Value, OutOfMemory> {
-        self.alloc(OBJECT, |_| self.object(proto.get(), Class::Function, slots, Code::Native(native)))
+    fn new_native_as(&self, native: u32, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
+        self.alloc(OBJECT, |_| self.object(proto.get(), class, slots, Code::Native(native)))
     }
 
     fn callable(&self, object: Value) -> Option<Callable<Value>> {

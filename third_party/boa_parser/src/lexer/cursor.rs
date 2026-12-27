@@ -17,6 +17,8 @@ pub(super) struct Cursor<R> {
     skip_columns: u32,
     /// HIWAVE PATCH (lazy-reparse): whether `record_function_start` does anything (off unless asked for).
     record_function_starts: bool,
+    /// HIWAVE PATCH (regexp-by-caller): whether a literal's pattern is the caller's to check.
+    regexp_by_caller: bool,
 }
 
 impl<R> Cursor<R> {
@@ -95,6 +97,15 @@ impl<R> Cursor<R> {
         self.module
     }
 
+    /// HIWAVE PATCH (regexp-by-caller): from here on the pattern of a regular expression literal is taken as it is.
+    pub(super) fn set_regexp_by_caller(&mut self) {
+        self.regexp_by_caller = true;
+    }
+
+    pub(super) const fn regexp_by_caller(&self) -> bool {
+        self.regexp_by_caller
+    }
+
     /// Sets the current goal symbol to module.
     pub(super) fn set_module(&mut self, module: bool) {
         self.module = module;
@@ -114,6 +125,7 @@ impl<R: ReadChar> Cursor<R> {
             source_collector: SourceText::default(),
             skip_columns: 0,
             record_function_starts: false,
+            regexp_by_caller: false,
         }
     }
 

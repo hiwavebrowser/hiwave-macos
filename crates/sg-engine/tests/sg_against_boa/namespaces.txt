@@ -1,0 +1,113 @@
+==== reading
+//// m.js
+import * as ns from './a.js'; print(ns.x, ns.y, ns.f(), ns.default, ns.nothing, ns['x'], ns['no' + 'thing'], typeof ns, typeof ns.x, `${ns.x}`);
+ns.up(); print(ns.x, ns['x']); const {x, y, z = 'none'} = ns; print(x, y, z); print('x' in ns, 'q' in ns, ns?.x, ns?.q?.r, ns.o.p, ns.o['p'], delete ns.nothing);
+//// a.js
+export let x = 1; export const y = 2; export function f() { return typeof this + (this && this.x); } export default 'd'; export const up = () => x++; export const o = {p: 'P'};
+==== keys and what they look like
+//// m.js
+import * as ns from './a.js'; print(Object.keys(ns).join(), JSON.stringify(ns)); print(Reflect.ownKeys(ns).map(String).join());
+for (const k of Reflect.ownKeys(ns)) { const d = Object.getOwnPropertyDescriptor(ns, k); print(String(k), d.value, d.writable, d.enumerable, d.configurable); }
+const seen = []; for (const k in ns) seen.push(k); print(seen.join()); print(Object.values(ns).join(), Object.entries(ns).join(';')); print(JSON.stringify({...ns}), JSON.stringify(Object.assign({}, ns)));
+print(Object.getPrototypeOf(ns), Object.isExtensible(ns), Object.isSealed(ns), Object.isFrozen(ns), Object.prototype.toString.call(ns), ns[Symbol.toStringTag], ns.hasOwnProperty, ns instanceof Object);
+//// a.js
+const v = 1; export {v as '10', v as '9', v as x, v as Z, v as default, v as '-1', v as 'é', v as '01'};
+==== nothing changes it
+//// m.js
+import * as ns from './a.js';
+const t = (n, g) => { try { print(n, String(g())); } catch (e) { print(n, e.name); } };
+t(1, () => { ns.x = 1; }); t(2, () => { ns.q = 1; }); t(3, () => { ns['x'] = 2; }); t(4, () => delete ns.x); t(5, () => delete ns.q); t(6, () => delete ns[Symbol.toStringTag]); t(7, () => ns.x++); t(8, () => { [ns.x] = [1]; }); t(9, () => { ns[Symbol()] = 1; });
+t(10, () => Reflect.set(ns, 'x', 1)); t(11, () => Reflect.set(ns, 'q', 1)); t(12, () => Reflect.deleteProperty(ns, 'x')); t(13, () => Reflect.deleteProperty(ns, 'q')); t(14, () => Reflect.defineProperty(ns, 'x', {value: 1})); t(15, () => Reflect.defineProperty(ns, 'x', {value: 2})); t(16, () => Reflect.defineProperty(ns, 'x', {}));
+t(17, () => Reflect.defineProperty(ns, 'x', {value: 1, writable: true, enumerable: true, configurable: false})); t(18, () => Reflect.defineProperty(ns, 'x', {writable: false})); t(19, () => Reflect.defineProperty(ns, 'x', {enumerable: false})); t(20, () => Reflect.defineProperty(ns, 'x', {configurable: true})); t(21, () => Reflect.defineProperty(ns, 'x', {get() {}})); t(22, () => Reflect.defineProperty(ns, 'q', {value: 1}));
+t(23, () => Reflect.defineProperty(ns, Symbol.toStringTag, {value: 'Module'})); t(24, () => Reflect.defineProperty(ns, Symbol.toStringTag, {value: 'no'})); t(25, () => Object.freeze(ns)); t(26, () => Object.seal(ns)); t(27, () => Object.preventExtensions(ns) === ns); t(28, () => Object.setPrototypeOf(ns, null) === ns); t(29, () => Object.setPrototypeOf(ns, {})); t(30, () => Reflect.setPrototypeOf(ns, {})); t(31, () => Reflect.preventExtensions(ns));
+t(32, () => Reflect.set({}, 'x', 1, ns)); t(33, () => Reflect.set({}, 'x', 5, ns)); t(34, () => Reflect.set({}, 'q', 5, ns)); t(35, () => Object.defineProperty(ns, 'x', {value: 9})); t(36, () => Object.defineProperty(ns, 'x', {value: 1}) === ns); print(ns.x);
+//// a.js
+export let x = 1;
+==== as a prototype
+//// m.js
+import * as ns from './a.js'; const o = Object.create(ns); print(o.x, 'x' in o, o.q); const t = (g) => { try { print(String(g())); } catch (e) { print(e.name); } };
+t(() => { o.x = 2; return o.x; }); t(() => { o.q = 2; return o.q; }); t(() => Reflect.set(o, 'q', 3)); Object.defineProperty(o, 'q', {value: 4}); print(o.q, Object.keys(o).length); const ks = []; for (const k in o) ks.push(k); print(ks.join()); ns.up(); print(o.x);
+//// a.js
+export let x = 1; export const up = () => { x = 'up'; };
+==== before the exports are there
+//// m.js
+import './b.js'; export let b = 1, a = 2; export function f() { return 'f'; } export var v = 3; print('m');
+//// b.js
+import * as ns from './m.js'; const t = (n, g) => { try { print(n, String(g())); } catch (e) { print(n, e.name); } };
+t(1, () => ns.a); t(2, () => ns['b']); t(3, () => ns.v); t(4, () => ns.f()); t(5, () => 'a' in ns); t(6, () => Object.keys(ns)); t(7, () => Reflect.ownKeys(ns).length); t(8, () => { for (const k in ns) print('in', k); }); t(9, () => Object.getOwnPropertyDescriptor(ns, 'a')); t(10, () => Reflect.has(ns, 'b')); t(11, () => ns.hasOwn); t(12, () => Object.hasOwn(ns, 'a')); t(13, () => ({...ns})); t(14, () => { const {a} = ns; }); t(15, () => typeof ns.a); t(16, () => Reflect.deleteProperty(ns, 'a')); t(17, () => Reflect.set(ns, 'a', 1)); t(18, () => Reflect.defineProperty(ns, 'a', {value: 1})); t(19, () => JSON.stringify(ns)); t(20, () => ns.nope); t(21, () => Object.isFrozen(ns)); t(22, () => Object.getOwnPropertyNames(ns).join()); t(23, () => Object.prototype.propertyIsEnumerable.call(ns, 'a')); t(24, () => ns?.a); t(25, () => Object.entries(ns)); t(26, () => { ns.a = 1; });
+==== the same object everywhere
+//// m.js
+import * as one from './a.js'; import * as two from './a.js'; import {ns, same} from './b.js'; import {ns as three} from './c.js'; print(one === two, one === ns, ns === three, same(one), Object.is(one, two)); print(new Set([one, two, ns, three]).size);
+//// a.js
+export let x = 1;
+//// b.js
+import * as ns from './a.js'; export {ns}; export const same = (o) => o === ns;
+//// c.js
+export * as ns from './a.js';
+==== of itself
+//// m.js
+import * as self from './m.js'; export let x = 1; export {self}; print(self.x, self.self === self, self.self.self.x, Object.keys(self).join()); x = 2; print(self.x, self.self.x);
+==== of each other
+//// m.js
+import * as a from './a.js'; print(a.b.a === a, a.b.a.b.y, a.x); export * as a from './a.js'; print(Object.keys(a).join());
+//// a.js
+export * as b from './b.js'; export let x = 'x';
+//// b.js
+export * as a from './a.js'; export let y = 'y';
+==== with stars
+//// m.js
+import * as ns from './a.js'; print(Object.keys(ns).join(), ns.x, ns.y, ns.both, ns.own, ns.default, 'both' in ns);
+//// a.js
+export * from './b.js'; export * from './c.js'; export let own = 'own a';
+//// b.js
+export let x = 'x', both = 1, own = 'own b'; export default 'b';
+//// c.js
+export let y = 'y', both = 2; export * from './b.js'; export * from './a.js';
+==== a missing name behind a namespace is no error, a broken export is
+//// m.js
+import * as ns from './a.js'; print(ns.gone);
+//// a.js
+export let x = 1; export {y} from './b.js';
+//// b.js
+export let z = 1;
+==== calls and other uses of a member
+//// m.js
+import * as ns from './a.js'; print(ns.f(1, 2), ns.f.call(5), (0, ns.f)(), ns['f']() === ns, ns.g`t${1}`, new ns.K(3).k, new ns.K().constructor === ns.K); class D extends ns.K { m() { return super.m() + ns.n; } } print(new D(1).m()); print(ns.o.m() === ns.o, ns.o.deep.er, ns.n + ns.n * 2, -ns.n, ns.n ? 'yes' : 'no', [ns.n, ...ns.list].join(), {n: ns.n}.n, `${ns.n}`); let n = 0; for (const x of ns.list) n += x * ns.n; print(n); (() => { print(ns.n, (() => ns.list.length)()); })(); { const ns = {n: 'inner'}; print(ns.n); } print(((ns) => ns.n)({n: 'param'}));
+//// a.js
+export function f(...p) { return this === undefined ? 'none' : typeof this === 'object' ? (p.length ? p.length : this) : typeof this; } export const g = (s, v) => s[0] + v; export class K { constructor(k) { this.k = k; } m() { return 'm' + this.k; } } export const o = {m() { return this; }, deep: {er: 'er'}}, n = 7, list = [1, 2, 3];
+==== a local variable that is written through a namespace
+//// m.js
+import * as ns from './a.js'; const read = () => ns.count; for (let i = 0; i < 3; i++) { ns.add(); print(read(), ns.count, ns['count']); } export let mine = 1; import * as me from './m.js'; mine++; print(me.mine); mine = 'x'; print(me.mine, (() => me.mine)());
+//// a.js
+export let count = 0; export const add = () => { count++; };
+==== of a module with no exports
+//// m.js
+import * as ns from './a.js'; print(Object.keys(ns).length, Reflect.ownKeys(ns).length, ns.x, JSON.stringify(ns));
+//// a.js
+print('a');
+==== in collections and conversions
+//// m.js
+import * as ns from './a.js'; const t = (g) => { try { print(String(g())); } catch (e) { print(e.name); } }; t(() => ns + ''); t(() => +ns); t(() => new Map([[ns, 1]]).get(ns)); t(() => [ns].includes(ns)); t(() => ns == ns); t(() => Array.isArray(ns)); t(() => [...ns]); t(() => ns()); t(() => new ns()); t(() => Object.getOwnPropertyDescriptors(ns).x.value); t(() => structuredCloneMissing); t(() => Array.from(ns).length); t(() => ns instanceof ns.C);
+//// a.js
+export const x = 1; export class C {}
+==== with a then and a toString
+//// m.js
+import * as ns from './a.js'; print(ns + '', `${ns}`, ns.then()); print(JSON.stringify({ns}));
+//// a.js
+export function toString() { return 'text'; } export function then() { return 'then'; } export function toJSON() { return {is: 'json'}; }
+==== frozen and sealed without exports
+//// m.js
+import * as ns from './a.js'; const t = (n, g) => { try { print(n, String(g())); } catch (e) { print(n, e.name); } }; t(1, () => Object.seal(ns) === ns); t(2, () => Object.freeze(ns) === ns); t(3, () => Object.isFrozen(ns)); t(4, () => ns.x); t(5, () => 'x' in ns); t(6, () => { for (const k in ns) print(k); });
+//// a.js
+print('a');
+==== what a member before its declaration says
+//// m.js
+import './b.js'; export let a = 1; export class K {} export {a as '7'}; export default a; print('m');
+//// b.js
+import * as ns from './m.js'; const o = Object.create(ns); const t = (n, g) => { try { print(n, String(g())); } catch (e) { print(n, e.name + ': ' + e.message); } };
+t(1, () => ns.a); t(2, () => ns['a']); t(3, () => o.a); t(4, () => ns.K); t(5, () => ns['7']); t(6, () => ns[7]); t(7, () => new ns.K()); t(8, () => ns.a.b); t(9, () => ns.K()); t(10, () => ns.default); t(11, () => { const {K} = ns; }); t(12, () => (() => ns.a)()); t(13, () => Reflect.get(ns, 'a')); t(14, () => `${ns.a}`); t(15, () => ns?.['a']); t(16, () => 'a' in o);
+==== seen by name only
+//// m.js
+import './b.js'; export let a = 1; print('m');
+//// b.js
+import * as ns from './m.js'; const t = (n, g) => { try { print(n, String(g())); } catch (e) { print(n, e.name); } }; t(1, () => Object.keys(ns)); t(2, () => { for (const k in ns) print(k); }); t(3, () => Object.getOwnPropertyDescriptor(ns, 'a')); t(4, () => Object.hasOwn(ns, 'a')); t(5, () => ({...ns})); t(6, () => Object.isFrozen(ns)); t(7, () => Object.freeze(ns)); t(8, () => Object.seal(ns)); t(9, () => Reflect.defineProperty(ns, 'a', {enumerable: false})); t(10, () => Reflect.set({}, 'a', 1, ns)); t(11, () => Object.create(ns).a = 1); t(12, () => JSON.stringify(ns)); t(13, () => Object.values(ns)); t(14, () => { const {b, ...rest} = ns; }); t(15, () => Object.assign({}, ns)); t(16, () => Object.getOwnPropertyDescriptors(ns)); t(17, () => ns.hasOwnProperty); t(18, () => Object.isSealed(ns));

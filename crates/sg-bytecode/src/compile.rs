@@ -30,14 +30,22 @@ use boa_ast::statement::{Block, ForLoop, LabelledItem, Switch, Try};
 use boa_ast::{Declaration, Expression, Spanned, Statement, StatementList, StatementListItem};
 use boa_interner::{Interner, Sym};
 use boa_parser::{Parser, Source};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod async_fn;
 mod generator;
 mod iteration;
+mod module;
+mod regexp;
+mod source;
+use source::SourceMap;
+use boa_ast::LinearSpan;
 mod tagged;
 use generator::Hoisted;
 use iteration::Bind;
+pub use module::compile_module;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompileError {
@@ -66,25 +74,18 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
     let mut interner = Interner::new();
     let mut parser = Parser::new(Source::from_bytes(source));
     parser.set_stack_budget(stack);
+    // `regexp::flags` checks them.
+    parser.set_regexp_by_caller();
     let (mut script, _) = parser
         .parse_script_unanalyzed(&mut interner)
         .map_err(|e| if e.is_stack_overflow() { CompileError::TooDeep } else { syntax(e.to_string()) })?;
-    // No identifier can be spelt this way, so these names are free for bindings of the compiler's own.
-    let own = Own {
-        new_target: interner.get_or_intern("%new.target"),
-        fields: interner.get_or_intern("%fields"),
-        keys: interner.get_or_intern("%keys"),
-        this: interner.get_or_intern("%this"),
-        class: interner.get_or_intern("%class"),
-        home: interner.get_or_intern("%home"),
-        methods: interner.get_or_intern("%methods"),
-    };
+    regexp::check_all(&interner, &script)?;
+    let unit = Unit::new(&mut interner, source);
     let global = Scope::new_global();
     let lexical = Scope::new(global.clone(), script.strict());
     let strict = script.strict();
     let vars = if strict { &lexical } else { &global };
-    script.analyze_scope_eval(strict, vars, &lexical, &[], &interner).map_err(syntax)?;
-    let unit = Unit { interner: &interner, own };
+    script.analyze_scope_eval(strict, vars, &lexical, &[], unit.interner).map_err(syntax)?;
     let mut chain = Vec::new();
     unit.function(&mut chain, String::new(), Flags { strict, ..Flags::default() }, 0, 0, |f| {
         f.enter(&[&lexical], |f, s| {
@@ -115,10 +116,13 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
                             }
                         }
                     }
-                    VarScopedDeclaration::FunctionDeclaration(_) | VarScopedDeclaration::GeneratorDeclaration(_) => {
+                    VarScopedDeclaration::FunctionDeclaration(_)
+                    | VarScopedDeclaration::GeneratorDeclaration(_)
+                    | VarScopedDeclaration::AsyncFunctionDeclaration(_) => {
                         let d = match d {
                             VarScopedDeclaration::FunctionDeclaration(d) => Hoisted::Function(d),
                             VarScopedDeclaration::GeneratorDeclaration(d) => Hoisted::Generator(d),
+                            VarScopedDeclaration::AsyncFunctionDeclaration(d) => Hoisted::Async(d),
                             _ => unreachable!("matched above"),
                         };
                         declared.insert(d.name());
@@ -128,7 +132,7 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
                         f.asm.emit(Op::DeclareFunction { name, a: r });
                         f.free(r);
                     }
-                    _ => return unsupported("async function"),
+                    _ => return unsupported("async generator"),
                 }
             }
         }
@@ -145,7 +149,8 @@ fn last_functions(declarations: Vec<VarScopedDeclaration>) -> R<Vec<Hoisted>> {
             VarScopedDeclaration::VariableDeclaration(_) => continue,
             VarScopedDeclaration::FunctionDeclaration(f) => Hoisted::Function(f),
             VarScopedDeclaration::GeneratorDeclaration(g) => Hoisted::Generator(g),
-            _ => return unsupported("async function"),
+            VarScopedDeclaration::AsyncFunctionDeclaration(a) => Hoisted::Async(a),
+            _ => return unsupported("async generator"),
         };
         if seen.insert(f.name()) {
             out.push(f);
@@ -165,6 +170,8 @@ enum Kind {
     SelfName,
     /// A class's private name (`#x`), by its description: kept apart from the variables, which it cannot clash with.
     Private,
+    /// A module's import: another module's variable, or its `import.meta`.
+    Import,
 }
 
 #[derive(Clone, Copy)]
@@ -246,6 +253,8 @@ struct Own {
     home: Sym,
     /// In a class: an array of its private methods and accessors, made once, which each new object is given.
     methods: Sym,
+    /// In a module: `import.meta`. It is no binding a scope declares, so [`Own::has`] does not know it.
+    meta: Sym,
 }
 
 impl Own {
@@ -275,12 +284,18 @@ struct Context {
 }
 
 struct Unit<'a> {
+    source: SourceMap<'a>,
     interner: &'a Interner,
     own: Own,
+    /// In a module: the names of its bindings that something assigns to after their declaration.
+    assigned: RefCell<HashSet<Sym>>,
+    /// In a module: the slot of the import that stands for `ns.name`, by `ns` and `name`.
+    members: RefCell<HashMap<(Sym, Sym), u16>>,
 }
 
 /// A class declaration or expression.
 struct ClassParts<'c> {
+    span: Option<LinearSpan>,
     name: Option<Sym>,
     /// The scope of the name's binding inside the class, when it has one.
     name_scope: Option<&'c Scope>,
@@ -291,14 +306,14 @@ struct ClassParts<'c> {
 
 impl<'c> From<&'c ClassDeclaration> for ClassParts<'c> {
     fn from(c: &'c ClassDeclaration) -> Self {
-        ClassParts { name: Some(c.name().sym()), name_scope: Some(c.name_scope()), heritage: c.super_ref(), constructor: c.constructor(), elements: c.elements() }
+        ClassParts { span: c.linear_span(), name: Some(c.name().sym()), name_scope: Some(c.name_scope()), heritage: c.super_ref(), constructor: c.constructor(), elements: c.elements() }
     }
 }
 
 impl<'c> From<&'c ClassExpression> for ClassParts<'c> {
     fn from(c: &'c ClassExpression) -> Self {
         // An anonymous class may have been given the name of what it is assigned to; that is no binding.
-        ClassParts { name: c.name().map(|n| n.sym()), name_scope: c.name_scope(), heritage: c.super_ref(), constructor: c.constructor(), elements: c.elements() }
+        ClassParts { span: c.linear_span(), name: c.name().map(|n| n.sym()), name_scope: c.name_scope(), heritage: c.super_ref(), constructor: c.constructor(), elements: c.elements() }
     }
 }
 
@@ -337,11 +352,15 @@ struct Body<'a, 'b> {
     fields_first: bool,
     /// The register a generator function keeps its generator in.
     generator: Option<u8>,
+    /// The register an async function keeps its promise and suspended state in.
+    async_ctx: Option<u8>,
     ctx: Context,
     /// The constructor of a class that extends, itself: what it returns is checked.
     derived: bool,
     /// Set for the function or class compiled next: [`Flags::number_key`].
     number_key: bool,
+    /// The code of a module: the bindings of the function around it are its own.
+    module: bool,
 }
 
 /// A property of an object: both in registers, or the name a constant.
@@ -363,6 +382,21 @@ impl From<AsmError> for CompileError {
 }
 
 impl<'a> Unit<'a> {
+    fn new(interner: &'a mut Interner, source: &'a str) -> Self {
+        // No identifier can be spelt this way, so these names are free for bindings of the compiler's own.
+        let own = Own {
+            new_target: interner.get_or_intern("%new.target"),
+            fields: interner.get_or_intern("%fields"),
+            keys: interner.get_or_intern("%keys"),
+            this: interner.get_or_intern("%this"),
+            class: interner.get_or_intern("%class"),
+            home: interner.get_or_intern("%home"),
+            methods: interner.get_or_intern("%methods"),
+            meta: interner.get_or_intern("%meta"),
+        };
+        Unit { interner, own, source: SourceMap::new(source), assigned: RefCell::default(), members: RefCell::default() }
+    }
+
     fn function(
         &'a self, chain: &mut Vec<ScopeRec>, name: String, flags: Flags, params: u8, length: u32,
         body: impl for<'b> Fn(&mut Body<'a, 'b>) -> R,
@@ -373,8 +407,8 @@ impl<'a> Unit<'a> {
             let mut f = Body {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
-                jumped_over: false, uses_this: false, fields_first: false, generator: None,
-                ctx: Context::default(), derived: false, number_key: false,
+                jumped_over: false, uses_this: false, fields_first: false, generator: None, async_ctx: None,
+                ctx: Context::default(), derived: false, number_key: false, module: false,
             };
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
@@ -427,7 +461,10 @@ impl<'a> Unit<'a> {
 fn may_assign(e: &Expression) -> bool {
     match e {
         Expression::Literal(_) | Expression::Identifier(_) | Expression::This(_) => false,
-        Expression::FunctionExpression(_) | Expression::ArrowFunction(_) => false,
+        Expression::FunctionExpression(_)
+        | Expression::ArrowFunction(_)
+        | Expression::AsyncFunctionExpression(_)
+        | Expression::AsyncArrowFunction(_) => false,
         Expression::Parenthesized(p) => may_assign(p.expression()),
         Expression::Unary(u) => may_assign(u.target()),
         Expression::Binary(b) => may_assign(b.lhs()) || may_assign(b.rhs()),
@@ -444,7 +481,12 @@ fn may_assign(e: &Expression) -> bool {
 fn writes_last(e: &Expression) -> bool {
     match e {
         Expression::Literal(_) | Expression::Identifier(_) | Expression::Call(_) | Expression::Unary(_) => true,
-        Expression::FunctionExpression(_) | Expression::ArrowFunction(_) | Expression::New(_) | Expression::This(_) => true,
+        Expression::FunctionExpression(_)
+        | Expression::ArrowFunction(_)
+        | Expression::AsyncFunctionExpression(_)
+        | Expression::AsyncArrowFunction(_)
+        | Expression::New(_)
+        | Expression::This(_) => true,
         Expression::PropertyAccess(PropertyAccess::Simple(_)) => true,
         Expression::Parenthesized(p) => writes_last(p.expression()),
         Expression::Binary(b) => !matches!(b.op(), BinaryOp::Logical(_) | BinaryOp::Comma),
@@ -457,7 +499,8 @@ fn writes_last(e: &Expression) -> bool {
 fn nameless_function(e: &Expression) -> bool {
     match e {
         Expression::FunctionExpression(f) => !f.has_binding_identifier(),
-        Expression::ArrowFunction(_) => true,
+        Expression::ArrowFunction(_) | Expression::AsyncArrowFunction(_) => true,
+        Expression::AsyncFunctionExpression(f) => !f.has_binding_identifier(),
         Expression::Parenthesized(p) => nameless_function(p.expression()),
         _ => false,
     }
@@ -473,7 +516,11 @@ fn is_number(key: &PropertyName) -> bool {
 fn same_when_strict(e: &Expression) -> bool {
     match e {
         Expression::Literal(_) | Expression::Identifier(_) | Expression::This(_) => true,
-        Expression::FunctionExpression(_) | Expression::ArrowFunction(_) | Expression::ClassExpression(_) => true,
+        Expression::FunctionExpression(_)
+        | Expression::ArrowFunction(_)
+        | Expression::AsyncFunctionExpression(_)
+        | Expression::AsyncArrowFunction(_)
+        | Expression::ClassExpression(_) => true,
         Expression::Parenthesized(p) => same_when_strict(p.expression()),
         Expression::Conditional(c) => same_when_strict(c.condition()) && same_when_strict(c.if_true()) && same_when_strict(c.if_false()),
         Expression::ObjectLiteral(o) => o.properties().iter().all(|p| match p {
@@ -539,8 +586,6 @@ impl<'a> Body<'a, '_> {
 
     /// Opens a scope. `analysed` are the parser's scopes for it: a name is captured if the first that has it says so.
     fn enter(&mut self, analysed: &[&Scope], declare: impl FnOnce(&mut Self, &mut Vec<Decl>)) -> R {
-        let mut decls = Vec::new();
-        declare(self, &mut decls);
         let (interner, own) = (self.unit.interner, self.unit.own);
         // The parser's scopes say which names a function inside uses. They know nothing of the compiler's own
         // bindings, which are kept in the environment in case a function inside reads them.
@@ -550,6 +595,13 @@ impl<'a> Body<'a, '_> {
                 analysed.iter().find_map(|s| s.get_binding_reference(&name)).is_some_and(|b| !b.local())
             }
         };
+        self.enter_with(&captured, declare)
+    }
+
+    /// As [`Body::enter`], where `captured` says which names a function inside uses.
+    fn enter_with(&mut self, captured: &dyn Fn(Sym) -> bool, declare: impl FnOnce(&mut Self, &mut Vec<Decl>)) -> R {
+        let mut decls = Vec::new();
+        declare(self, &mut decls);
         let mut names: HashMap<Sym, Bound> = HashMap::new();
         let mut slots = 0u16;
         let mut start: Vec<(&Decl, bool)> = Vec::new();
@@ -669,11 +721,14 @@ impl<'a> Body<'a, '_> {
 
     /// Whether an access to this binding here can find it uninitialised.
     fn may_be_hole(&mut self, i: usize, name: Sym, b: Bound) -> R<bool> {
+        let s = &self.chain[i];
+        if s.function != self.depth && !matches!(b.place, Place::Slot(_)) {
+            return unsupported("another function's register");
+        }
         if !matches!(b.kind, Kind::Let | Kind::Const) {
             return Ok(false);
         }
-        let s = &self.chain[i];
-        if s.function == self.depth && b.ready {
+        if (s.function == self.depth || self.module && s.function + 1 == self.depth) && b.ready {
             return Ok(false);
         }
         if !matches!(b.place, Place::Slot(_)) && self.try_.holes.insert((s.id, name)) {
@@ -694,6 +749,9 @@ impl<'a> Body<'a, '_> {
             }
             return Ok(d);
         };
+        if let (Kind::Import, Place::Slot(slot)) = (b.kind, b.place) {
+            return self.load_import(i, slot, name, d);
+        }
         let check = self.may_be_hole(i, name, b)?;
         // A hole is checked before it can reach a variable.
         let r = match b.place {
@@ -743,6 +801,10 @@ impl<'a> Body<'a, '_> {
             self.asm.emit(if self.flags.strict { Op::StoreGlobalStrict { name, a, fb } } else { Op::StoreGlobal { name, a, fb } });
             return Ok(());
         };
+        // In a module that is where its own bindings are, after the imports.
+        if i == 1 {
+            self.unit.assigned.borrow_mut().insert(name);
+        }
         if self.may_be_hole(i, name, b)? {
             let r = self.temp()?;
             self.get(i, b.place, r)?;
@@ -752,7 +814,7 @@ impl<'a> Body<'a, '_> {
         }
         match b.kind {
             Kind::SelfName if !self.flags.strict => return Ok(()),
-            Kind::SelfName | Kind::Const => {
+            Kind::SelfName | Kind::Const | Kind::Import => {
                 let name = self.name(name)?;
                 self.asm.emit(Op::ThrowConst { name });
                 return Ok(());
@@ -772,8 +834,13 @@ impl<'a> Body<'a, '_> {
     /// Runs `name`'s declaration: stores `a` without a check, and code from here on may skip its own.
     fn initialise(&mut self, name: Sym, a: u8) -> R {
         let Some((i, b)) = self.find(name) else { return self.write(name, a) };
-        let env = self.chain[i].env;
-        self.put(env, b.place, a);
+        if self.chain[i].function == self.depth {
+            self.put(self.chain[i].env, b.place, a);
+        } else {
+            let Place::Slot(slot) = b.place else { return unsupported("another function's register") };
+            let (env, depth) = self.reach(i)?;
+            self.asm.emit(Op::StoreEnv { env, depth, slot, a });
+        }
         self.ready(name);
         Ok(())
     }
@@ -805,29 +872,29 @@ impl<'a> Body<'a, '_> {
         if d.contains_direct_eval() {
             return unsupported("direct eval");
         }
-        self.closure(Some(d.name().sym()), "", false, false, false, d.parameters(), d.body(), d.scopes(), None, r)
+        self.closure(Some(d.name().sym()), "", false, false, false, d.parameters(), d.body(), d.scopes(), None, Some(d.linear_span()), r)
     }
 
     /// `prefix` goes before the name: `get ` or `set ` for an accessor.
     #[allow(clippy::too_many_arguments)]
     fn closure(
         &mut self, name: Option<Sym>, prefix: &str, named: bool, arrow: bool, method: bool, params: &FormalParameterList, body: &FunctionBody,
-        scopes: &FunctionScopes, name_scope: Option<&Scope>, d: u8,
+        scopes: &FunctionScopes, name_scope: Option<&Scope>, span: Option<LinearSpan>, d: u8,
     ) -> R {
         let strict = self.flags.strict || body.strict();
         // An arrow function is part of the member it is in. Anything else is on its own.
         let ctx = if arrow { self.ctx } else { Context::default() };
-        self.function_in(ctx, name, prefix, named, Flags { strict, arrow, method, ..Flags::default() }, params, body, scopes, name_scope, d)
+        self.function_in(ctx, name, prefix, named, Flags { strict, arrow, method, ..Flags::default() }, params, body, scopes, name_scope, span, d)
     }
 
     /// A closure, as [`Body::closure`], that knows `ctx` of the class it is in.
     #[allow(clippy::too_many_arguments)]
     fn function_in(
         &mut self, ctx: Context, name: Option<Sym>, prefix: &str, named: bool, flags: Flags, params: &FormalParameterList, body: &FunctionBody,
-        scopes: &FunctionScopes, name_scope: Option<&Scope>, d: u8,
+        scopes: &FunctionScopes, name_scope: Option<&Scope>, span: Option<LinearSpan>, d: u8,
     ) -> R {
         let flags = Flags { number_key: std::mem::take(&mut self.number_key), ..flags };
-        let f = self.nest(|unit, chain| {
+        let f = self.nest(span, |unit, chain| {
             let text = name.map(|n| format!("{prefix}{}", unit.text(n))).unwrap_or_default();
             let self_name = name.filter(|_| named);
             nested(unit, chain, text, flags, ctx, self_name, params, body, scopes, name_scope)
@@ -839,11 +906,14 @@ impl<'a> Body<'a, '_> {
 
     /// The next function inside this one, which `make` compiles the first time: later attempts at this function
     /// find it made.
-    fn nest(&mut self, make: impl FnOnce(&'a Unit<'a>, &mut Vec<ScopeRec>) -> R<Rc<Function>>) -> R<u16> {
+    fn nest(&mut self, span: Option<LinearSpan>, make: impl FnOnce(&'a Unit<'a>, &mut Vec<ScopeRec>) -> R<Rc<Function>>) -> R<u16> {
         let index = self.next_nested;
         self.next_nested += 1;
         if index == self.try_.nested.len() {
-            let f = make(self.unit, self.chain)?;
+            let mut f = make(self.unit, self.chain)?;
+            if let Some(span) = span {
+                Rc::make_mut(&mut f).source = self.unit.source.slice(span);
+            }
             self.try_.nested.push(f);
         }
         // An arrow function's `this` is this function's.
@@ -871,9 +941,12 @@ impl<'a> Body<'a, '_> {
                         private_methods |= !m.is_static();
                     }
                     match m.kind() {
-                        MethodDefinitionKind::Ordinary | MethodDefinitionKind::Get | MethodDefinitionKind::Set => {}
+                        MethodDefinitionKind::Ordinary
+                        | MethodDefinitionKind::Get
+                        | MethodDefinitionKind::Set
+                        | MethodDefinitionKind::Async => {}
                         MethodDefinitionKind::Generator => return unsupported("generator"),
-                        MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator => return unsupported("async function"),
+                        MethodDefinitionKind::AsyncGenerator => return unsupported("async generator"),
                     }
                 }
                 ClassElement::FieldDefinition(f) | ClassElement::StaticFieldDefinition(f) => {
@@ -944,7 +1017,7 @@ impl<'a> Body<'a, '_> {
         let name = c.name;
         let constructor = match c.constructor {
             Some(k) if k.contains_direct_eval() => return unsupported("direct eval"),
-            Some(k) => self.nest(|unit, chain| {
+            Some(k) => self.nest(c.span, |unit, chain| {
                 let (params, text) = (k.parameters(), name.map(|n| unit.text(n)).unwrap_or_default());
                 if params.as_ref().len() > LOCAL_LIMIT - 2 {
                     return Err(CompileError::TooLarge);
@@ -956,7 +1029,7 @@ impl<'a> Body<'a, '_> {
                     b.return_(None)
                 })
             })?,
-            None => self.nest(|unit, chain| {
+            None => self.nest(c.span, |unit, chain| {
                 let text = name.map(|n| unit.text(n)).unwrap_or_default();
                 unit.inner(chain, text, flags, 0, 0, |b| {
                     (b.ctx, b.derived) = (in_constructor, derived);
@@ -1019,12 +1092,12 @@ impl<'a> Body<'a, '_> {
                     let ClassElementName::PrivateName(name) = m.name() else { continue };
                     let name = name.description();
                     let ctx = Context { home: if m.is_static() { Home::Class } else { Home::Prototype }, ..Context::default() };
-                    let method = Flags { strict: true, method: true, ..Flags::default() };
+                    let method = Flags { strict: true, method: true, async_fn: matches!(m.kind(), MethodDefinitionKind::Async), ..Flags::default() };
                     let hash = if self.unit.text(name).starts_with('#') { "" } else { "#" };
                     let (k, g, s) = (self.temp()?, self.temp()?, self.temp()?);
-                    let accessor = !matches!(m.kind(), MethodDefinitionKind::Ordinary);
+                    let accessor = matches!(m.kind(), MethodDefinitionKind::Get | MethodDefinitionKind::Set);
                     if !accessor {
-                        self.function_in(ctx, Some(name), hash, false, method, m.parameters(), m.body(), m.scopes(), None, g)?;
+                        self.function_in(ctx, Some(name), hash, false, method, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), g)?;
                     } else if paired.insert(name) {
                         // The getter and the setter of one name make one accessor, wherever each is written.
                         for (kind, prefix, d) in [(MethodDefinitionKind::Get, "get ", g), (MethodDefinitionKind::Set, "set ", s)] {
@@ -1038,7 +1111,7 @@ impl<'a> Body<'a, '_> {
                             match half {
                                 Some(m) => {
                                     let prefix = format!("{prefix}{hash}");
-                                    self.function_in(ctx, Some(name), &prefix, false, method, m.parameters(), m.body(), m.scopes(), None, d)?;
+                                    self.function_in(ctx, Some(name), &prefix, false, method, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), d)?;
                                 }
                                 None => self.undefined(d),
                             }
@@ -1083,9 +1156,9 @@ impl<'a> Body<'a, '_> {
                         _ => ("", 0),
                     };
                     let ctx = Context { home: if m.is_static() { Home::Class } else { Home::Prototype }, ..Context::default() };
-                    let method = Flags { strict: true, method: true, ..Flags::default() };
+                    let method = Flags { strict: true, method: true, async_fn: matches!(m.kind(), MethodDefinitionKind::Async), ..Flags::default() };
                     self.number_key = is_number(key);
-                    self.function_in(ctx, literal, prefix, false, method, m.parameters(), m.body(), m.scopes(), None, a)?;
+                    self.function_in(ctx, literal, prefix, false, method, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), a)?;
                     if literal.is_none() {
                         self.asm.emit(Op::NameFunction { f: a, k, kind });
                     }
@@ -1107,7 +1180,7 @@ impl<'a> Body<'a, '_> {
             let t = self.temp()?;
             let elements = c.elements;
             let method = Flags { strict: true, method: true, ..Flags::default() };
-            let fields = self.nest(|unit, chain| {
+            let fields = self.nest(None, |unit, chain| {
                 unit.inner(chain, String::new(), method, 0, 0, |b| {
                     b.ctx = Context { home: Home::Prototype, ..Context::default() };
                     b.fields(elements, &given)
@@ -1147,7 +1220,7 @@ impl<'a> Body<'a, '_> {
                         None => self.undefined(w),
                         Some(init) => {
                             // The key is its argument: a function or class with no name is named after it.
-                            let value = self.nest(|unit, chain| {
+                            let value = self.nest(None, |unit, chain| {
                                 unit.inner(chain, String::new(), method, 1, 0, |b| {
                                     b.ctx = Context { home: Home::Class, ..Context::default() };
                                     let t = b.temp()?;
@@ -1173,7 +1246,7 @@ impl<'a> Body<'a, '_> {
                     match field.initializer() {
                         None => self.undefined(w),
                         Some(init) => {
-                            let value = self.nest(|unit, chain| {
+                            let value = self.nest(None, |unit, chain| {
                                 unit.inner(chain, String::new(), method, 1, 0, |b| {
                                     b.ctx = Context { home: Home::Class, ..Context::default() };
                                     let t = b.temp()?;
@@ -1198,7 +1271,7 @@ impl<'a> Body<'a, '_> {
                     let (w, this) = (self.temp()?, self.temp()?);
                     let none = FormalParameterList::default();
                     let in_class = Context { home: Home::Class, ..Context::default() };
-                    let run = self.nest(|unit, chain| nested(unit, chain, String::new(), method, in_class, None, &none, block.statements(), block.scopes(), None))?;
+                    let run = self.nest(None, |unit, chain| nested(unit, chain, String::new(), method, in_class, None, &none, block.statements(), block.scopes(), None))?;
                     let env = self.env();
                     self.asm.emit(Op::Closure { d: w, f: run, env });
                     self.asm.emit(Op::Move { d: this, a: f });
@@ -1330,6 +1403,9 @@ impl<'a> Body<'a, '_> {
 
     /// `return a;`, or `return;`. A constructor that extends returns an object, or `this` once it has one.
     fn return_(&mut self, a: Option<u8>) -> R {
+        if self.async_ctx.is_some() {
+            return self.async_return(a);
+        }
         if !self.derived {
             self.asm.emit(a.map_or(Op::ReturnUndefined {}, |a| Op::Return { a }));
             return Ok(());
@@ -1459,6 +1535,8 @@ impl<'a> Body<'a, '_> {
             Expression::FunctionExpression(f) if !f.has_binding_identifier() => self.function_expression(f, Some(name), d),
             Expression::ArrowFunction(f) => self.arrow_function(f, Some(name), d),
             Expression::GeneratorExpression(g) if !g.has_binding_identifier() => self.generator_expression(g, Some(name), d),
+            Expression::AsyncFunctionExpression(f) if !f.has_binding_identifier() => self.async_expression(f, Some(name), d),
+            Expression::AsyncArrowFunction(f) => self.async_arrow(f, Some(name), d),
             _ => self.expr_to(e, d),
         }
     }
@@ -1467,14 +1545,14 @@ impl<'a> Body<'a, '_> {
         if f.contains_direct_eval() {
             return unsupported("direct eval");
         }
-        self.closure(name, "", f.has_binding_identifier(), false, false, f.parameters(), f.body(), f.scopes(), f.name_scope(), d)
+        self.closure(name, "", f.has_binding_identifier(), false, false, f.parameters(), f.body(), f.scopes(), f.name_scope(), f.linear_span(), d)
     }
 
     fn arrow_function(&mut self, f: &ArrowFunction, name: Option<Sym>, d: u8) -> R {
         if f.contains_direct_eval() {
             return unsupported("direct eval");
         }
-        self.closure(name, "", false, true, false, f.parameters(), f.body(), f.scopes(), None, d)
+        self.closure(name, "", false, true, false, f.parameters(), f.body(), f.scopes(), None, Some(f.linear_span()), d)
     }
 
     fn body(
@@ -1516,6 +1594,7 @@ impl<'a> Body<'a, '_> {
             None
         };
         let (new_target, this_name, bound_this) = (self.unit.own.new_target, self.unit.own.this, self.derived);
+        let async_start = if self.flags.async_fn { Some(self.async_start()?) } else { None };
         if self.fields_first {
             self.uses_this = true;
             self.run_fields(1)?;
@@ -1621,30 +1700,44 @@ impl<'a> Body<'a, '_> {
         if self.flags.generator {
             self.generator_start()?;
         }
-        self.statements(body.statement_list())
+        self.statements(body.statement_list())?;
+        if let Some(start) = async_start {
+            self.async_finish(start)?;
+        }
+        Ok(())
     }
 
     // ---- statements ----
 
     fn statements(&mut self, list: &StatementList) -> R {
-        list.statements().iter().try_for_each(|item| match item {
+        list.statements().iter().try_for_each(|item| self.item(item))
+    }
+
+    fn item(&mut self, item: &StatementListItem) -> R {
+        match item {
             StatementListItem::Statement(s) => self.statement(s),
-            StatementListItem::Declaration(d) => match &**d {
-                // Created on entry to the function or block.
-                Declaration::FunctionDeclaration(_) => Ok(()),
-                Declaration::Lexical(d) => self.lexical(d),
-                Declaration::ClassDeclaration(c) => {
-                    let t = self.temp()?;
-                    self.class(&ClassParts::from(&**c), None, t)?;
-                    self.initialise(c.name().sym(), t)?;
-                    self.free(t);
-                    Ok(())
-                }
-                // Created on entry to the function; in a block it is refused before this.
-                Declaration::GeneratorDeclaration(_) => Ok(()),
-                _ => unsupported("async function"),
-            },
-        })
+            StatementListItem::Declaration(d) => self.declaration(d),
+        }
+    }
+
+    fn declaration(&mut self, d: &Declaration) -> R {
+        match d {
+            // Created on entry to the function or block.
+            Declaration::FunctionDeclaration(_) => Ok(()),
+            Declaration::Lexical(d) => self.lexical(d),
+            Declaration::ClassDeclaration(c) => self.class_declaration(c),
+            // Created on entry to the function or block.
+            Declaration::GeneratorDeclaration(_) | Declaration::AsyncFunctionDeclaration(_) => Ok(()),
+            _ => unsupported("async generator"),
+        }
+    }
+
+    fn class_declaration(&mut self, c: &ClassDeclaration) -> R {
+        let t = self.temp()?;
+        self.class(&ClassParts::from(c), None, t)?;
+        self.initialise(c.name().sym(), t)?;
+        self.free(t);
+        Ok(())
     }
 
     fn lexical(&mut self, d: &LexicalDeclaration) -> R {
@@ -1702,35 +1795,7 @@ impl<'a> Body<'a, '_> {
 
     fn scoped(&mut self, list: &StatementList, scope: Option<&Scope>) -> R {
         let top = self.top;
-        let functions: Vec<&FunctionDeclaration> = list
-            .statements()
-            .iter()
-            .filter_map(|i| match i {
-                StatementListItem::Declaration(d) => match &**d {
-                    Declaration::FunctionDeclaration(f) => Some(f),
-                    _ => None,
-                },
-                StatementListItem::Statement(_) => None,
-            })
-            .collect();
-        if !functions.is_empty() && !self.flags.strict {
-            return unsupported("a function in a block of sloppy code");
-        }
-        if list.statements().iter().any(|i| matches!(i, StatementListItem::Declaration(d) if matches!(&**d, Declaration::GeneratorDeclaration(_)))) {
-            return unsupported("a generator declared in a block");
-        }
-        let analysed: Vec<&Scope> = scope.into_iter().collect();
-        self.enter(&analysed, |f, s| {
-            s.extend(functions.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
-            f.lexical_decls(list, s);
-        })?;
-        for d in functions {
-            let t = self.temp()?;
-            self.closure_of(d, t)?;
-            self.initialise(d.name().sym(), t)?;
-            self.free(t);
-        }
-        self.statements(list)?;
+        self.block_body(list, scope)?;
         self.leave();
         self.top = top;
         Ok(())
@@ -2058,8 +2123,10 @@ impl<'a> Body<'a, '_> {
             Expression::Call(c) => self.call(c, d)?,
             Expression::TaggedTemplate(t) => self.tagged_template(t, d)?,
             Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
-                let r = self.reference(p, false, false)?;
-                self.load(r, d)?;
+                if !self.load_member(p, d)? {
+                    let r = self.reference(p, false, false)?;
+                    self.load(r, d)?;
+                }
             }
             Expression::PropertyAccess(PropertyAccess::Super(s)) => {
                 let top = self.top;
@@ -2081,7 +2148,10 @@ impl<'a> Body<'a, '_> {
             Expression::Optional(o) => self.optional(o, d)?,
             Expression::ArrayLiteral(a) => self.array_literal(a, d)?,
             Expression::ObjectLiteral(o) => self.object_literal(o, d)?,
-            Expression::RegExpLiteral(_) => return unsupported("regular expression"),
+            Expression::RegExpLiteral(r) => {
+                let (source, flags) = (self.name(r.pattern())?, regexp::flags(self.unit.interner, r)?);
+                self.asm.emit(Op::RegExp { d, source, flags });
+            }
             Expression::ClassExpression(c) => self.class(&ClassParts::from(&**c), None, d)?,
             Expression::New(n) => {
                 let w = self.temp()?;
@@ -2091,11 +2161,11 @@ impl<'a> Body<'a, '_> {
                 let at = n.call().span().start();
                 if Self::spreads(n.arguments()) {
                     let list = self.argument_list(n.arguments())?;
-                    self.asm.position(at.line_number(), at.column_number());
+                    self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
                     self.asm.emit(Op::ConstructList { d, f: w, t: w, list });
                 } else {
                     let argc = self.arguments(n.arguments())?;
-                    self.asm.position(at.line_number(), at.column_number());
+                    self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
                     let fb = self.asm.feedback()?;
                     self.asm.emit(Op::Construct { d, w, argc, fb });
                 }
@@ -2105,8 +2175,12 @@ impl<'a> Body<'a, '_> {
                 let Some((i, b)) = self.find(self.unit.own.new_target) else { return unsupported("new.target") };
                 self.get(i, b.place, d)?;
             }
+            Expression::ImportMeta(_) => self.import_meta(d)?,
             Expression::GeneratorExpression(g) => return self.generator_expression(g, g.name().map(Identifier::sym), d),
             Expression::Yield(y) => return self.yield_(y, d),
+            Expression::AsyncFunctionExpression(f) => self.async_expression(f, f.name().map(Identifier::sym), d)?,
+            Expression::AsyncArrowFunction(f) => self.async_arrow(f, f.name().map(Identifier::sym), d)?,
+            Expression::Await(a) => self.await_(a, d)?,
             _ => return unsupported("expression"),
         }
         self.top = top;
@@ -2439,7 +2513,9 @@ impl<'a> Body<'a, '_> {
             // A method: `this` is the object the function was read from.
             Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
                 self.expr_to(p.target(), this)?;
-                self.member(p.field(), this, w)?;
+                if !self.load_member(p, w)? {
+                    self.member(p.field(), this, w)?;
+                }
             }
             // `super.m()`: the method is found above the class, and called on `this`.
             Expression::PropertyAccess(PropertyAccess::Super(s)) => {
@@ -2475,15 +2551,20 @@ impl<'a> Body<'a, '_> {
             return unsupported("direct eval");
         }
         self.callee(function, w, this)?;
-        let at = c.span().start();
+        // The parser's call span starts at the arguments. A stack names the callee.
+        let at = match function {
+            Expression::Identifier(id) => id.span().start(),
+            Expression::PropertyAccess(PropertyAccess::Simple(p)) => p.field().span().start(),
+            _ => c.span().start(),
+        };
         if Self::spreads(c.args()) {
             let list = self.argument_list(c.args())?;
-            self.asm.position(at.line_number(), at.column_number());
+            self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
             self.asm.emit(Op::CallList { d, f: w, this, list });
             return Ok(());
         }
         let argc = self.arguments(c.args())?;
-        self.asm.position(at.line_number(), at.column_number());
+        self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
         let fb = self.asm.feedback()?;
         self.asm.emit(Op::Call { d, w, argc, fb });
         Ok(())
@@ -2731,43 +2812,7 @@ impl<'a> Body<'a, '_> {
                     self.named_value(e, k, is_number(name), a)?;
                     self.asm.emit(Op::DefineElem { o: d, k, a });
                 }
-                PropertyDefinition::MethodDefinition(m) => {
-                    if m.contains_direct_eval() {
-                        return unsupported("direct eval");
-                    }
-                    match m.kind() {
-                        MethodDefinitionKind::Ordinary | MethodDefinitionKind::Get | MethodDefinitionKind::Set => {}
-                        MethodDefinitionKind::Generator => return unsupported("generator"),
-                        MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator => return unsupported("async function"),
-                    }
-                    let (k, a) = (self.temp()?, self.temp()?);
-                    match m.name() {
-                        PropertyName::Literal(id) => {
-                            let name = self.name(id.sym())?;
-                            self.asm.emit(Op::LoadConst { d: k, k: name });
-                        }
-                        PropertyName::Computed(key) => {
-                            self.expr_to(key, k)?;
-                            self.asm.emit(Op::ToKey { d: k, a: k });
-                        }
-                    }
-                    let (prefix, kind) = match m.kind() {
-                        MethodDefinitionKind::Get => ("get ", 1),
-                        MethodDefinitionKind::Set => ("set ", 2),
-                        _ => ("", 0),
-                    };
-                    let literal = m.name().literal().map(|id| id.sym());
-                    self.number_key = is_number(m.name());
-                    self.closure(literal, prefix, false, false, true, m.parameters(), m.body(), m.scopes(), None, a)?;
-                    if literal.is_none() {
-                        self.asm.emit(Op::NameFunction { f: a, k, kind });
-                    }
-                    self.asm.emit(match m.kind() {
-                        MethodDefinitionKind::Get => Op::DefineGetter { o: d, k, a },
-                        MethodDefinitionKind::Set => Op::DefineSetter { o: d, k, a },
-                        _ => Op::DefineElem { o: d, k, a },
-                    });
-                }
+                PropertyDefinition::MethodDefinition(m) => self.object_method(m, d)?,
                 PropertyDefinition::SpreadObject(e) => {
                     let top = self.top;
                     let a = self.expr(e)?;

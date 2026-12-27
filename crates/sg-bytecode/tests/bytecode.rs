@@ -40,7 +40,7 @@ fn every_instruction_reads_back_as_written() {
     // Built from the table itself, so a new instruction cannot be left out.
     for name in Op::NAMES {
         let mut found = false;
-        for n in 0..=4 {
+        'outer: for n in 0..=5 {
             let mut trials = vec![String::new()];
             for _ in 0..n {
                 let kinds = ["r3", "7", "k2", "f1", "t2", "@9", "fb4", "far2", "null"];
@@ -52,6 +52,7 @@ fn every_instruction_reads_back_as_written() {
                 if let Ok(f) = assemble(line) {
                     assert_eq!(f.to_string().lines().nth(1), Some(line));
                     found = true;
+                    break 'outer;
                 }
             }
         }

@@ -157,8 +157,12 @@ where
                 let alias = NameSpaceImport.parse(cursor, interner)?;
                 ImportClause::Namespace(None, alias)
             }
+            // HIWAVE PATCH (import-contextual-keywords): allow contextual `of` and `async` as ImportedBinding.
             TokenKind::IdentifierName(_)
-            | TokenKind::Keyword((Keyword::Await | Keyword::Yield, _)) => {
+            | TokenKind::Keyword((
+                Keyword::Await | Keyword::Yield | Keyword::Of | Keyword::Async,
+                _,
+            )) => {
                 let imported_binding = ImportedBinding.parse(cursor, interner)?;
 
                 let tok = cursor.peek(0, interner).or_abrupt()?;
@@ -389,6 +393,23 @@ where
                 let binding = ImportedBinding.parse(cursor, interner)?;
 
                 Ok(AstImportSpecifier::new(binding, name))
+            }
+            // HIWAVE PATCH (import-contextual-keywords): allow `import { of }` and `import { async }` without `as`.
+            TokenKind::Keyword((kw @ (Keyword::Of | Keyword::Async), _)) => {
+                let name = kw.to_sym();
+
+                if let Some(token) = cursor.peek(1, interner)?
+                    && token.kind() == &TokenKind::identifier(Sym::AS)
+                {
+                    cursor.advance(interner);
+                    cursor.advance(interner);
+                    let binding = ImportedBinding.parse(cursor, interner)?;
+                    return Ok(AstImportSpecifier::new(binding, name));
+                }
+
+                let name = ImportedBinding.parse(cursor, interner)?;
+
+                Ok(AstImportSpecifier::new(name, name.sym()))
             }
             TokenKind::Keyword((kw, _)) => {
                 let export_name = kw.to_sym();

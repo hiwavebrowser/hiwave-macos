@@ -1,12 +1,13 @@
 //! Generator functions and `yield`.
 use super::*;
 use boa_ast::expression::Yield;
-use boa_ast::function::{GeneratorDeclaration, GeneratorExpression};
+use boa_ast::function::{AsyncFunctionDeclaration, GeneratorDeclaration, GeneratorExpression};
 
 /// A function a scope creates on entry.
 pub(super) enum Hoisted {
     Function(FunctionDeclaration),
     Generator(GeneratorDeclaration),
+    Async(AsyncFunctionDeclaration),
 }
 
 impl Hoisted {
@@ -14,6 +15,7 @@ impl Hoisted {
         match self {
             Hoisted::Function(f) => f.name().sym(),
             Hoisted::Generator(g) => g.name().sym(),
+            Hoisted::Async(a) => a.name().sym(),
         }
     }
 }
@@ -23,7 +25,8 @@ impl<'a> Body<'a, '_> {
         match d {
             Hoisted::Function(f) => self.closure_of(f, r),
             Hoisted::Generator(g) if g.contains_direct_eval() => unsupported("direct eval"),
-            Hoisted::Generator(g) => self.generator(Some(g.name().sym()), false, g.parameters(), g.body(), g.scopes(), None, r),
+            Hoisted::Generator(g) => self.generator(Some(g.name().sym()), false, g.parameters(), g.body(), g.scopes(), None, g.linear_span(), r),
+            Hoisted::Async(a) => self.async_declaration(a, r),
         }
     }
 
@@ -31,17 +34,17 @@ impl<'a> Body<'a, '_> {
         if g.contains_direct_eval() {
             return unsupported("direct eval");
         }
-        self.generator(name, g.has_binding_identifier(), g.parameters(), g.body(), g.scopes(), g.name_scope(), d)
+        self.generator(name, g.has_binding_identifier(), g.parameters(), g.body(), g.scopes(), g.name_scope(), g.linear_span(), d)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn generator(
         &mut self, name: Option<Sym>, named: bool, params: &FormalParameterList, body: &FunctionBody, scopes: &FunctionScopes,
-        name_scope: Option<&Scope>, d: u8,
+        name_scope: Option<&Scope>, span: LinearSpan, d: u8,
     ) -> R {
         let strict = self.flags.strict || body.strict();
         let flags = Flags { strict, generator: true, ..Flags::default() };
-        self.function_in(Context::default(), name, "", named, flags, params, body, scopes, name_scope, d)
+        self.function_in(Context::default(), name, "", named, flags, params, body, scopes, name_scope, Some(span), d)
     }
 
     /// The start of a generator function's own code: the parameters are bound and the declarations made, as the call

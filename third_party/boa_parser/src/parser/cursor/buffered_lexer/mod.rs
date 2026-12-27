@@ -123,6 +123,11 @@ where
         self.lexer.record_function_start(linear, pos);
     }
 
+    /// HIWAVE PATCH (regexp-by-caller): see `Parser::set_regexp_by_caller`.
+    pub(super) fn set_regexp_by_caller(&mut self) {
+        self.lexer.set_regexp_by_caller();
+    }
+
     pub(super) fn set_strict(&mut self, strict: bool) {
         self.lexer.set_strict(strict);
     }

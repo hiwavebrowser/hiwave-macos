@@ -10,10 +10,12 @@
 #![forbid(unsafe_code)]
 
 mod array;
+mod atomics;
 mod bigint;
 mod boolean;
 mod buffer;
 mod console;
+mod dataview;
 mod date;
 mod disposable;
 mod error;
@@ -23,6 +25,7 @@ mod generator;
 mod iterator;
 mod glibc;
 mod global;
+mod intl;
 mod json;
 mod map;
 mod math;
@@ -36,6 +39,7 @@ mod set;
 mod sort;
 mod string;
 mod symbol;
+mod typed;
 mod weak;
 
 pub use promise::{announce, end_of_turn, late_handlers, queue_call, queue_microtask};
@@ -82,10 +86,14 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     // The rest have no order among themselves.
     bigint::install(&cx)?;
     buffer::install(&cx)?;
+    typed::install(&cx)?;
+    dataview::install(&cx)?;
+    atomics::install(&cx)?;
     date::install(&cx)?;
     disposable::install(&cx)?;
     generator::install(&cx)?;
     global::install(&cx)?;
+    intl::install(&cx)?;
     // Keeps functions of `Function.prototype` and of the global object.
     console::install(&cx)?;
     json::install(&cx)?;
@@ -105,20 +113,29 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
 /// unsupported, and so does asking for its descriptor or redefining it ([`is_absent`]). Assigning to it does what
 /// assigning to the real one would, where that can be known.
 fn absent<S: Store>(cx: &Scope<'_, S>, object: Local, names: &[&str]) -> Result<(), Halt> {
+    let keys = names.iter().map(|name| cx.key(name)).collect::<Result<Vec<_>, _>>()?;
+    absent_keys(cx, object, &keys)
+}
+
+/// As [`absent`], for keys that may be symbols.
+fn absent_keys<S: Store>(cx: &Scope<'_, S>, object: Local, keys: &[Key]) -> Result<(), Halt> {
     let scope = cx.child();
     let getter = scope.at(intrinsic::NOT_BUILT);
-    for name in names {
+    for &key in keys {
         let each = scope.child();
         let setter = each.closure("", 1, absent_write::<S>, false, 2)?;
         each.set_slot(setter, 0, object);
-        each.set_slot(setter, 1, each.string(name)?);
-        each.define_accessor(object, each.key(name)?, getter, setter, Attrs::CONFIGURABLE)?;
+        each.set_slot(setter, 1, each.key_value(key)?);
+        each.define_accessor(object, key, getter, setter, Attrs::CONFIGURABLE)?;
     }
     Ok(())
 }
 
 /// Whether `object`'s own property `key` stands for a built-in that is not there yet.
 fn is_absent<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<bool, Halt> {
+    if cx.class(object) == sg_vm::Class::Proxy {
+        return Ok(false);
+    }
     let scope = cx.child();
     Ok(matches!(scope.own(object, key)?, Some((attrs, getter, _)) if attrs.accessor() && scope.same(getter, scope.at(intrinsic::NOT_BUILT))))
 }
@@ -131,7 +148,7 @@ fn absent_write<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let holder = cx.slot(args.callee(), 0)?;
     let key = cx.to_key(cx.slot(args.callee(), 1)?)?;
     let receiver = args.this();
-    let done = if !cx.is_object(receiver) {
+    let done = if !cx.is_object(receiver) || cx.class(receiver) == sg_vm::Class::Proxy {
         false
     } else if cx.same(receiver, holder) {
         let own = cx.own(holder, key)?.map(|(attrs, ..)| attrs);
@@ -244,12 +261,16 @@ fn list_from<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local, what: &str) -> Re
 /// The object a constructor called by `new` makes: its prototype is the `prototype` of what `new` was applied to
 /// when that is an object, and the realm's own otherwise (`OrdinaryCreateFromConstructor`).
 fn create_from<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, default: usize, class: sg_vm::Class, slots: u8) -> Out<'s> {
-    let mut proto = cx.at(default);
+    cx.object_with(proto_from(cx, args, default)?, class, slots)
+}
+
+/// The prototype [`create_from`] gives it.
+fn proto_from<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, default: usize) -> Out<'s> {
     if let Some(target) = args.new_target() {
         let own = cx.get(target, names::PROTOTYPE)?;
         if cx.is_object(own) {
-            proto = own;
+            return Ok(own);
         }
     }
-    cx.object_with(proto, class, slots)
+    Ok(cx.at(default))
 }

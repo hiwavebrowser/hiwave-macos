@@ -1,0 +1,35 @@
+==== sg-case b898e27f1edb265d
+Uint8Array[1,9,8,4]@0/4 | 
+RangeError: offset is out of bounds | 
+RangeError: offset is out of bounds | 
+RangeError: offset is out of bounds | 
+Uint8Array[1,2,255,254]@0/4 | 
+RangeError: offset is out of bounds | 
+Uint8Array[1,1,2,3]@0/4 | 
+Uint8Array[2,3,4,4]@0/4 | 
+Uint8Array[3,0,4,0]@0/4 | 
+Uint8Array[1,0,2,0]@0/4 | 
+undefined | 
+Uint8Array[1,7,8,4]@0/4 | 
+Uint8Array[7,0,3,4]@0/4 | 
+TypeError: Cannot convert undefined or null to object | 
+TypeError: Cannot convert undefined or null to object | 
+Uint8Array[1,5,6,4]@0/4 | o x y
+Uint8Array[1,2,3,4]@0/4 | o len g0 g1
+RangeError: offset is out of bounds | 
+RangeError: offset is out of bounds | 
+RangeError: offset is out of bounds | 
+undefined | 
+TypeError: Cannot convert a BigInt value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+Uint8Array[7,2,3,4]@0/4 | 
+0 | d
+Uint8Array[5,6]@0/2 | d
+TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer | d
+undefined | v
+TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer | o
+Uint8Array[1,0,3,4]@0/4 | 
+TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer | d
+# ok

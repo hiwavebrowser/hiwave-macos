@@ -1,9 +1,13 @@
 //! What the library needs to know of languages. The library itself has no dependencies; this crate holds ICU4X and the
 //! locale data, and [`install`] gives a realm what it can answer.
 //!
-//! **English only, by a list.** Another language gets no answer, which stops the program: English in its place would be
-//! a wrong answer. Neither the locale nor the time zone is ever read from the system here. They are the host's to give.
+//! **English only, by a list.** A text in another language gets no answer, which stops the program: English in its place
+//! would be a wrong answer. What languages are called is known for all of them. Neither the locale nor the time zone is ever read from the system here. They are the host's to give.
 #![forbid(unsafe_code)]
+mod tags;
+
+pub use tags::retag;
+
 use icu_collator::{options::CollatorOptions, Collator, CollatorPreferences};
 use icu_normalizer::properties::{CanonicalCombiningClassMap, CanonicalCombiningClassMapBorrowed};
 use sg_vm::{Store, Vm};
@@ -11,6 +15,8 @@ use std::cmp::Ordering;
 
 pub fn install<S: Store>(vm: &Vm<S>) {
     vm.set_collate(compare);
+    vm.set_sort_compare(sort_compare);
+    vm.set_retag(retag);
 }
 
 /// The locales whose answers were compared with Chrome's.
@@ -64,4 +70,54 @@ pub fn compare(locale: &str, a: &[u16], b: &[u16]) -> Option<Ordering> {
         let classes = root.classes.as_borrowed();
         (fits(a, &classes) && fits(b, &classes)).then(|| root.collator.as_borrowed().compare_utf16(a, b))
     })
+}
+
+/// Keep only the most recently used option set per thread. A sort can compare many
+/// pairs without repeatedly loading ICU data. No JS string or realm is retained.
+fn sort_compare(options: sg_vm::Collation, a: &[u16], b: &[u16]) -> Option<Ordering> {
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<(sg_vm::Collation, Collator)>> = const { std::cell::RefCell::new(None) };
+    }
+    ROOT.with(|root| {
+        let classes = root.as_ref()?.classes.as_borrowed();
+        if !fits(a, &classes) || !fits(b, &classes) {
+            return None;
+        }
+        LAST.with(|last| {
+            let mut cache = last.borrow_mut();
+            if cache.as_ref().map(|entry| entry.0) != Some(options) {
+                *cache = Some((options, configured(options)?));
+            }
+            Some(cache.as_ref()?.1.as_borrowed().compare_utf16(a, b))
+        })
+    })
+}
+
+fn configured(settings: sg_vm::Collation) -> Option<Collator> {
+    use icu_collator::options::{AlternateHandling, CaseLevel, MaxVariable, Strength};
+    use icu_collator::preferences::{CollationCaseFirst, CollationNumericOrdering};
+
+    let mut prefs = CollatorPreferences::default();
+    prefs.numeric_ordering = Some(if settings.numeric { CollationNumericOrdering::True } else { CollationNumericOrdering::False });
+    prefs.case_first = Some(match settings.case_first {
+        "upper" => CollationCaseFirst::Upper,
+        "lower" => CollationCaseFirst::Lower,
+        "false" => CollationCaseFirst::False,
+        _ => return None,
+    });
+    let mut options = CollatorOptions::default();
+    options.strength = Some(match settings.sensitivity {
+        "base" | "case" => Strength::Primary,
+        "accent" => Strength::Secondary,
+        "variant" => Strength::Tertiary,
+        _ => return None,
+    });
+    if settings.sensitivity == "case" {
+        options.case_level = Some(CaseLevel::On);
+    }
+    if settings.ignore_punctuation {
+        options.alternate_handling = Some(AlternateHandling::Shifted);
+        options.max_variable = Some(MaxVariable::Punctuation);
+    }
+    Collator::try_new_with_buffer_provider(&boa_icu_provider::buffer(), prefs, options).ok()
 }
