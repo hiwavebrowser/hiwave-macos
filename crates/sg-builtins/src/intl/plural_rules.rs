@@ -131,6 +131,7 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
         Digits::Fraction { least, most } => ("FractionDigits", least, most),
         Digits::Significant { least, most } => ("SignificantDigits", least, most),
         Digits::Short => ("SignificantDigits", 1, 2),
+        Digits::Increment { places, .. } => ("FractionDigits", places, places),
     };
     count(&format!("minimum{name}"), least)?;
     count(&format!("maximum{name}"), most)?;
@@ -140,7 +141,7 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
         cx.create(list, Key::Index(i), cx.string(form)?)?;
     }
     put("pluralCategories", list)?;
-    count("roundingIncrement", 1)?;
+    count("roundingIncrement", settings.digits.increment())?;
     say("roundingMode", super::number_format::ROUNDINGS[settings.rounding])?;
     say("roundingPriority", if settings.digits == Digits::Short { "morePrecision" } else { "auto" })?;
     say("trailingZeroDisplay", if settings.strip { "stripIfInteger" } else { "auto" })?;
