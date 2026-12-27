@@ -1,53 +1,6 @@
 //! Realm initialization and cross-realm call transitions for `Vm`.
 use super::*;
 
-#[inline]
-pub(super) fn budget_split(remaining: u64) -> (u32, u64) {
-    if remaining == u64::MAX {
-        (FUEL, u64::MAX)
-    } else {
-        let total = remaining + 1;
-        let slice = total.min(u64::from(FUEL)) as u32;
-        (slice, total - u64::from(slice))
-    }
-}
-
-#[cold]
-pub(super) fn refuel_budget(slice: &mut u32, extra: &mut u64, units: &mut u64) -> bool {
-    *units += u64::from(*slice);
-    if *extra == 0 {
-        return false;
-    }
-    if *extra == u64::MAX {
-        *slice = FUEL;
-    } else {
-        *slice = (*extra).min(u64::from(FUEL)) as u32;
-        *extra -= u64::from(*slice);
-    }
-    true
-}
-
-#[inline]
-pub(super) fn push_budget(limit: u64, fuel: &mut u32, slice: &mut u32, extra: &mut u64, units: &mut u64) -> u64 {
-    if *extra == u64::MAX {
-        return u64::MAX;
-    }
-    *units += u64::from(*slice - *fuel);
-    let rem = *extra + u64::from(*fuel) - 1;
-    (*slice, *extra) = budget_split(limit);
-    *fuel = *slice;
-    rem
-}
-
-#[inline]
-pub(super) fn pop_budget(saved: u64, fuel: &mut u32, slice: &mut u32, extra: &mut u64, units: &mut u64) {
-    if saved != u64::MAX {
-        *units += u64::from(*slice - *fuel);
-        (*slice, *extra) = budget_split(saved);
-        *fuel = *slice;
-    }
-}
-
 impl<S: Store> Vm<S> {
     pub(crate) fn init_realm(&self, realm_id: u32, first: bool) -> Result<(), Halt> {
         use intrinsic::*;

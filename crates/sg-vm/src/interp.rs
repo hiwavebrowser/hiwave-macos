@@ -24,7 +24,7 @@ use std::sync::Arc;
 mod module;
 mod realm;
 mod template;
-use realm::{budget_split, pop_budget, push_budget, refuel_budget, sync_realm};
+use realm::sync_realm;
 pub use module::ModuleId;
 
 /// Back-edges and calls between two looks at the interrupt word.
@@ -412,10 +412,11 @@ impl<S: Store> Vm<S> {
 
     pub(crate) fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
         let _realm_guard = RealmGuard::enter(&self.store, self.store.active_realm());
-        if self.counting.get() {
-            self.interpret::<true>(entry, this, base, argc, construct)
-        } else {
-            self.interpret::<false>(entry, this, base, argc, construct)
+        match (self.counting.get(), self.loop_limit != u64::MAX) {
+            (true, true) => self.interpret::<true, true>(entry, this, base, argc, construct),
+            (true, false) => self.interpret::<true, false>(entry, this, base, argc, construct),
+            (false, true) => self.interpret::<false, true>(entry, this, base, argc, construct),
+            (false, false) => self.interpret::<false, false>(entry, this, base, argc, construct),
         }
     }
 
@@ -856,7 +857,7 @@ impl<S: Store> Vm<S> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn interpret<const COUNT: bool>(&self, entry: &Loaded, this: Option<S::V>, start: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+    fn interpret<const COUNT: bool, const BOUNDED: bool>(&self, entry: &Loaded, this: Option<S::V>, start: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
         let store = &self.store;
         let registers = store.registers();
         let mut frames: Vec<Frame> = Vec::new();
@@ -871,10 +872,9 @@ impl<S: Store> Vm<S> {
         let mut code: &[Op] = &at.f.code;
         let mut feedback: &[Cell<u8>] = &at.feedback;
         let mut r = window(registers, base);
-        let limit = self.loop_limit;
-        let (mut slice, mut extra) = budget_split(limit);
-        let mut fuel = slice;
-        let (mut units, mut calls) = (0u64, 0u64);
+        let mut remaining = self.loop_limit;
+        let mut fuel = FUEL;
+        let (mut refuels, mut calls) = (0u64, 0u64);
 
         macro_rules! get {
             ($a:expr) => {
@@ -895,7 +895,7 @@ impl<S: Store> Vm<S> {
         }
         macro_rules! leave {
             () => {{
-                self.units.set(self.units.get() + units + u64::from(slice - fuel));
+                self.units.set(self.units.get() + refuels * u64::from(FUEL) + u64::from(FUEL - fuel));
                 self.calls.set(self.calls.get() + calls);
             }};
         }
@@ -914,10 +914,11 @@ impl<S: Store> Vm<S> {
                     () => {{
                         fuel -= 1;
                         if fuel == 0 {
-                            if !refuel_budget(&mut slice, &mut extra, &mut units) || stopped(self.interrupt.as_ref()) {
+                            fuel = FUEL;
+                            refuels += 1;
+                            if stopped(self.interrupt.as_ref()) {
                                 break 'op Halt::Interrupted;
                             }
-                            fuel = slice;
                         }
                     }};
                 }
@@ -1103,6 +1104,10 @@ impl<S: Store> Vm<S> {
 
                     Op::Jump { to } => pc = to as usize,
                     Op::Loop { to } => {
+                        if BOUNDED {
+                            let Some(next) = remaining.checked_sub(1) else { break 'op Halt::Interrupted };
+                            remaining = next;
+                        }
                         charge!();
                         pc = to as usize;
                     }
@@ -1153,7 +1158,6 @@ impl<S: Store> Vm<S> {
                     Op::JumpNotGe { a, b, to, fb } => if !compare!(a, b, fb, >=, Relation::GreaterEqual) { jump!(to) },
 
                     Op::Call { d, w, argc, fb: _ } | Op::Construct { d, w, argc, fb: _ } | Op::ConstructAs { d, w, argc, fb: _ } => {
-                        if extra != u64::MAX { extra += 1; }
                         charge!();
                         calls += 1;
                         let construct = !matches!(*op, Op::Call { .. });
@@ -1167,8 +1171,8 @@ impl<S: Store> Vm<S> {
                                 let next = self.loaded(number);
                                 let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
                                 let caller = std::mem::replace(&mut at, next);
-                                let saved = push_budget(limit, &mut fuel, &mut slice, &mut extra, &mut units);
-                                frames.push(Frame { remaining: saved, at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
+                                frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
+                                if BOUNDED { remaining = self.loop_limit; }
                                 (pc, base, constructing) = (0, from, construct);
                                 code = &at.f.code;
                                 feedback = &at.feedback;
@@ -1177,7 +1181,7 @@ impl<S: Store> Vm<S> {
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => {
-                                let current = Frame { remaining: extra, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
+                                let current = Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
                                 let trace = Trace { current, callers: &frames };
                                 set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
                             }
@@ -1210,7 +1214,7 @@ impl<S: Store> Vm<S> {
                                 None => Ok(v),
                             };
                         };
-                        pop_budget(caller.remaining, &mut fuel, &mut slice, &mut extra, &mut units);
+                        if BOUNDED { remaining = caller.remaining; }
                         (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
                         store.set_top(top);
                         at = caller.at;
@@ -1298,7 +1302,7 @@ impl<S: Store> Vm<S> {
                     return Err(halt);
                 };
                 sync_realm(store, caller.realm);
-                pop_budget(caller.remaining, &mut fuel, &mut slice, &mut extra, &mut units);
+                if BOUNDED { remaining = caller.remaining; }
                 (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
                 store.set_top(top);
                 at = caller.at;
