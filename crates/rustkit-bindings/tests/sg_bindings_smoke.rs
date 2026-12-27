@@ -2,7 +2,9 @@
 #![cfg(feature = "sg")]
 
 use rustkit_bindings::DomBindings;
+use rustkit_dom::Document;
 use rustkit_js::{spawn_script_thread, JsRuntime, JsValue};
+use std::rc::Rc;
 
 fn assert_str(actual: JsValue, expected: &str) {
     match actual {
@@ -16,6 +18,8 @@ fn real_dom_bindings_runs_end_to_end_on_striped_gorilla() {
     spawn_script_thread("sg-dom-smoke", || {
         let rt = JsRuntime::new().expect("JsRuntime::new on SG");
         let bindings = DomBindings::new(rt).expect("DomBindings::new on Striped Gorilla must succeed");
+        let doc = Rc::new(Document::parse_html("<html><body></body></html>").expect("parse html"));
+        bindings.set_document(doc).expect("set_document on SG");
         assert_str(
             bindings
                 .evaluate(
