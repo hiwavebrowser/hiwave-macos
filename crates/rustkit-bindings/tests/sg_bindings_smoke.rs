@@ -26,12 +26,15 @@ fn real_dom_bindings_runs_end_to_end_on_striped_gorilla() {
         bindings.evaluate("var clicks = 0; btn.addEventListener('click', function(ev) { clicks += ev.type === 'click' ? 1 : 0; }); btn.dispatchEvent(new Event('click'));").expect("dispatchEvent");
         assert_str(
             bindings
-                .evaluate(
-                    "var found = document.querySelector('#app > button[data-role=\"go\"]'); \
-                     [found === btn, found.textContent, clicks, new URL('https://example.test/a/b?x=1').pathname].join('|')",
-                )
-                .expect("querySelector + URL"),
-            "true|Click|1|/a/b",
+                .evaluate("var found = document.querySelector('#app > button[data-role=\"go\"]'); String(found === btn) + '|' + (found ? found.textContent : 'NULL') + '|' + clicks")
+                .expect("querySelector"),
+            "true|Click|1",
+        );
+        assert_str(
+            bindings
+                .evaluate("new URL('https://example.test/a/b?x=1').pathname")
+                .expect("new URL"),
+            "/a/b",
         );
     })
     .unwrap()
