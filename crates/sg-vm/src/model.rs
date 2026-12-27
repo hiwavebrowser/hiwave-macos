@@ -5,7 +5,10 @@
 //!
 //! Properties are kept in a list per object, with no shapes: this is the object model's stand-in as well as the
 //! heap's, and it is here to be right, not fast.
+mod realm;
+
 use crate::store::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word, MOST_BYTES};
+use realm::{Global, RealmData};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -80,8 +83,8 @@ struct Prop {
 
 enum Code {
     None,
-    Script { code: u32, env: Value, this: Option<Value> },
-    Native(u32),
+    Script { code: u32, env: Value, this: Option<Value>, realm: u32 },
+    Native { native: u32, realm: u32 },
 }
 
 /// What two keys of a table have in common when they are the same.
@@ -177,17 +180,6 @@ enum Object {
     Moved,
 }
 
-/// A named property of the global object.
-struct Global {
-    atom: u32,
-    present: bool,
-    attrs: Attrs,
-    value: Value,
-    setter: Value,
-    /// When it was last added: the order `own_keys` gives.
-    stamp: u64,
-}
-
 #[derive(Default)]
 struct Heap {
     objects: Vec<Object>,
@@ -197,7 +189,9 @@ struct Heap {
     /// Every symbol ever made, by its number: none is freed, so a key keeps meaning the same symbol.
     symbols: Vec<Value>,
     atom_numbers: HashMap<Rc<[u16]>, u32>,
-    globals: Vec<Global>,
+    realms: Vec<Option<RealmData>>,
+    active_realm: u32,
+    global_atoms: Vec<u32>,
     global_numbers: HashMap<u32, u32>,
     stamp: u64,
     allocations: u64,
@@ -240,7 +234,12 @@ impl Model {
             registers: (0..registers).map(|_| Cell::new(Value::undefined())).collect(),
             top: Cell::new(0),
             pending: Cell::new(Value::undefined()),
-            heap: RefCell::new(Heap { limit: 1 << 16, bytes_limit: 1 << 26, ..Heap::default() }),
+            heap: RefCell::new(Heap {
+                realms: vec![Some(RealmData::default())],
+                limit: 1 << 16,
+                bytes_limit: 1 << 26,
+                ..Heap::default()
+            }),
             stress,
             made: Cell::new(0),
             table_most: Room::MOST,
@@ -315,9 +314,18 @@ impl Model {
         for v in heap.atoms.iter_mut().chain(&mut heap.symbols) {
             *v = forward(*v, &mut new);
         }
-        for g in &mut heap.globals {
-            g.value = forward(g.value, &mut new);
-            g.setter = forward(g.setter, &mut new);
+        let active = heap.active_realm as usize;
+        for (idx, realm) in heap.realms.iter_mut().enumerate() {
+            let Some(realm) = realm else { continue };
+            if idx != active {
+                for r in &mut realm.regs {
+                    *r = forward(*r, &mut new);
+                }
+            }
+            for g in &mut realm.globals {
+                g.value = forward(g.value, &mut new);
+                g.setter = forward(g.setter, &mut new);
+            }
         }
         for pin in &mut heap.pins {
             if let Some(v) = pin {
@@ -529,24 +537,6 @@ impl Heap {
         })
     }
 
-    /// The global a named key of the global object is, if it has ever been asked for.
-    fn global_of(&self, object: &Obj, key: Key) -> Option<usize> {
-        match key {
-            Key::Name(atom) if object.class == Class::Global => Some(self.global_numbers.get(&atom).map_or(usize::MAX, |g| *g as usize)),
-            _ => None,
-        }
-    }
-
-    fn global_number(&mut self, atom: u32) -> u32 {
-        if let Some(&g) = self.global_numbers.get(&atom) {
-            return g;
-        }
-        let g = self.globals.len() as u32;
-        self.globals.push(Global { atom, present: false, attrs: Attrs::NONE, value: Value::hole(), setter: Value::undefined(), stamp: 0 });
-        self.global_numbers.insert(atom, g);
-        g
-    }
-
     /// Whether an assignment gives this object, which has no element `index`, a new plain one and does nothing else.
     fn takes_new_element(&self, o: &Obj, index: u32) -> bool {
         let fits = index < o.length || index == o.length && o.length_writable && index != u32::MAX;
@@ -567,16 +557,17 @@ impl Heap {
     }
 
     fn define(&mut self, object: Value, key: Key, attrs: Attrs, value: Value, setter: Value) {
-        if self.global_of(self.obj(object), key).is_some() {
+        if let Some((realm, _)) = self.global_of(self.obj(object), key) {
             let Key::Name(atom) = key else { unreachable!() };
             let g = self.global_number(atom) as usize;
             self.stamp += 1;
             let stamp = self.stamp;
-            let g = &mut self.globals[g];
-            if !g.present {
-                g.stamp = stamp;
+            if let Some(g) = self.ensure_global(realm, g) {
+                if !g.present {
+                    g.stamp = stamp;
+                }
+                (g.present, g.attrs, g.value, g.setter) = (true, attrs, value, setter);
             }
-            (g.present, g.attrs, g.value, g.setter) = (true, attrs, value, setter);
             return;
         }
         let o = self.obj_mut(object);
@@ -750,12 +741,12 @@ impl Store for Model {
 
     fn new_function(&self, code: u32, env: &Cell<Value>, this: Option<&Cell<Value>>, proto: &Cell<Value>) -> Result<Value, OutOfMemory> {
         self.alloc(OBJECT, |h| {
-            self.object(proto.get(), Class::Function, 0, Code::Script { code, env: h.env(env.get()), this: this.map(Cell::get) })
+            self.object(proto.get(), Class::Function, 0, Code::Script { code, env: h.env(env.get()), this: this.map(Cell::get), realm: h.active_realm })
         })
     }
 
     fn new_native_as(&self, native: u32, proto: &Cell<Value>, class: Class, slots: u8) -> Result<Value, OutOfMemory> {
-        self.alloc(OBJECT, |_| self.object(proto.get(), class, slots, Code::Native(native)))
+        self.alloc(OBJECT, |h| self.object(proto.get(), class, slots, Code::Native { native, realm: h.active_realm }))
     }
 
     fn callable(&self, object: Value) -> Option<Callable<Value>> {
@@ -765,7 +756,7 @@ impl Store for Model {
         match self.heap.borrow().object(object) {
             Object::Obj(o) => match o.code {
                 Code::Script { code, this, .. } => Some(Callable::Script { code, this }),
-                Code::Native(n) => Some(Callable::Native(n)),
+                Code::Native { native, .. } => Some(Callable::Native(native)),
                 Code::None => None,
             },
             _ => None,
@@ -808,8 +799,8 @@ impl Store for Model {
         self.lookups.set(self.lookups.get() + 1);
         let heap = self.heap.borrow();
         let o = heap.obj(object);
-        if let Some(g) = heap.global_of(o, key) {
-            let g = heap.globals.get(g).filter(|g| g.present)?;
+        if let Some((realm, g)) = heap.global_of(o, key) {
+            let g = heap.realms.get(realm as usize).and_then(|r| r.as_ref())?.globals.get(g).filter(|g| g.present)?;
             return Some(Own { attrs: g.attrs, value: g.value, setter: g.setter });
         }
         if o.class == Class::Array && key == names::LENGTH {
@@ -838,8 +829,10 @@ impl Store for Model {
 
     fn put(&self, object: Value, key: Key, value: Value) {
         let mut heap = self.heap.borrow_mut();
-        if let Some(g) = heap.global_of(heap.obj(object), key) {
-            heap.globals[g].value = value;
+        if let Some((realm, g)) = heap.global_of(heap.obj(object), key) {
+            if let Some(g) = heap.ensure_global(realm, g) {
+                g.value = value;
+            }
             return;
         }
         let o = heap.obj_mut(object);
@@ -877,8 +870,8 @@ impl Store for Model {
 
     fn remove(&self, object: Value, key: Key) {
         let mut heap = self.heap.borrow_mut();
-        if let Some(g) = heap.global_of(heap.obj(object), key) {
-            if let Some(g) = heap.globals.get_mut(g) {
+        if let Some((realm, g)) = heap.global_of(heap.obj(object), key) {
+            if let Some(g) = heap.realms.get_mut(realm as usize).and_then(|r| r.as_mut()).and_then(|r| r.globals.get_mut(g)) {
                 (g.present, g.value, g.setter) = (false, Value::hole(), Value::undefined());
             }
             return;
@@ -906,9 +899,12 @@ impl Store for Model {
             out.push(names::LENGTH);
         }
         if o.class == Class::Global {
-            let mut globals: Vec<&Global> = heap.globals.iter().filter(|g| g.present).collect();
-            globals.sort_unstable_by_key(|g| g.stamp);
-            out.extend(globals.into_iter().map(|g| Key::Name(g.atom)));
+            let realm = o.slots.first().and_then(|v| v.as_int32()).unwrap_or(0) as u32;
+            if let Some(slot) = heap.realms.get(realm as usize).and_then(|r| r.as_ref()) {
+                let mut globals: Vec<&Global> = slot.globals.iter().filter(|g| g.present).collect();
+                globals.sort_unstable_by_key(|g| g.stamp);
+                out.extend(globals.into_iter().map(|g| Key::Name(g.atom)));
+            }
         }
         out.extend(o.props.iter().map(|p| p.key).filter(|k| matches!(k, Key::Name(_))));
         out.extend(o.props.iter().map(|p| p.key).filter(|k| matches!(k, Key::Symbol(_))));
@@ -1092,23 +1088,11 @@ impl Store for Model {
     }
 
     fn global_get(&self, global: u32) -> Value {
-        let heap = self.heap.borrow();
-        let g = &heap.globals[global as usize];
-        if g.present && !g.attrs.accessor() {
-            g.value
-        } else {
-            Value::hole()
-        }
+        self.global_get_impl(global)
     }
 
     fn global_put(&self, global: u32, value: Value) -> bool {
-        let mut heap = self.heap.borrow_mut();
-        let g = &mut heap.globals[global as usize];
-        let plain = g.present && !g.attrs.accessor() && g.attrs.writable();
-        if plain {
-            g.value = value;
-        }
-        plain
+        self.global_put_impl(global, value)
     }
 
     fn set_pending(&self, value: Value) {
@@ -1120,40 +1104,43 @@ impl Store for Model {
     }
 
     fn pin(&self, value: Value) -> u32 {
-        let mut heap = self.heap.borrow_mut();
-        if let Some(slot) = heap.free_pins.pop() {
-            let entry = &mut heap.pins[slot as usize];
-            debug_assert!(entry.is_none());
-            *entry = Some(value);
-            return slot;
-        }
-        let slot = u32::try_from(heap.pins.len()).expect("fewer than 2^32 pinned handles");
-        heap.pins.push(Some(value));
-        slot
+        self.pin_impl(value)
     }
 
     fn pinned(&self, handle: u32) -> Value {
-        self.heap
-            .borrow()
-            .pins
-            .get(handle as usize)
-            .copied()
-            .flatten()
-            .expect("a live pinned handle")
+        self.pinned_impl(handle)
     }
 
     fn set_pinned(&self, handle: u32, value: Value) {
-        let mut heap = self.heap.borrow_mut();
-        let entry = heap.pins.get_mut(handle as usize).expect("a live pinned handle");
-        assert!(entry.is_some(), "a live pinned handle");
-        *entry = Some(value);
+        self.set_pinned_impl(handle, value);
     }
 
     fn unpin(&self, handle: u32) {
-        let mut heap = self.heap.borrow_mut();
-        let entry = heap.pins.get_mut(handle as usize).expect("a live pinned handle");
-        assert!(entry.take().is_some(), "a live pinned handle");
-        heap.free_pins.push(handle);
+        self.unpin_impl(handle);
+    }
+
+    fn function_realm(&self, function: Value) -> u32 {
+        self.function_realm_impl(function)
+    }
+
+    fn active_realm(&self) -> u32 {
+        self.active_realm_impl()
+    }
+
+    fn new_realm(&self) -> u32 {
+        self.new_realm_impl()
+    }
+
+    fn switch_realm(&self, realm: u32) {
+        self.switch_realm_impl(realm);
+    }
+
+    fn drop_realm(&self, realm: u32) {
+        self.drop_realm_impl(realm);
+    }
+
+    fn realm_global(&self, realm: u32) -> Value {
+        self.realm_global_impl(realm)
     }
 }
 

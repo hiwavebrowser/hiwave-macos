@@ -67,7 +67,9 @@ const GLOBALS: &[&str] = &[
 /// Adds the library to `vm`'s realm. Call it once, before any program runs.
 pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     let cx = vm.scope();
-    cx.keep(kept::JOINING, cx.array()?);
+    if cx.is_undefined(cx.at(kept::JOINING)) {
+        cx.keep(kept::JOINING, cx.array()?);
+    }
     let global = cx.at(intrinsic::GLOBAL);
     for name in GLOBALS {
         let key = cx.key(name)?;

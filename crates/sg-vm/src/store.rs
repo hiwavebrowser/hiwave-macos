@@ -697,4 +697,17 @@ pub trait Store {
     fn set_pinned(&self, handle: u32, value: Self::V);
     /// Releases `handle` so the collector no longer roots its value.
     fn unpin(&self, handle: u32);
+
+    /// The realm a function object (script or native) was created in.
+    fn function_realm(&self, function: Self::V) -> u32;
+    /// The realm currently loaded in registers `0..intrinsic::FLOOR`.
+    fn active_realm(&self) -> u32;
+    /// Allocates a new realm slot with empty per-realm registers and globals, returning its ID.
+    fn new_realm(&self) -> u32;
+    /// Swaps per-realm registers and active globals to `realm`.
+    fn switch_realm(&self, realm: u32);
+    /// Releases `realm`'s registers and globals so GC can reclaim them. Must not be 0 or active.
+    fn drop_realm(&self, realm: u32);
+    /// The `GLOBAL` object of `realm`, whether active or inactive.
+    fn realm_global(&self, realm: u32) -> Self::V;
 }

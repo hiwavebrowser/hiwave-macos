@@ -121,6 +121,19 @@ pub mod kept {
     }
 }
 
+/// Registers shared across every realm in one agent (symbol registry, job queue, rejection tracker, join stack).
+pub const fn is_agent_register(slot: usize) -> bool {
+    matches!(
+        slot,
+        kept::JOINING
+            | kept::SYMBOL_BY_KEY
+            | kept::KEY_BY_SYMBOL
+            | kept::REJECTED
+            | intrinsic::FIRST_JOB
+            | intrinsic::LAST_JOB
+    )
+}
+
 /// `taken` with the registers of `list` too. Panics with the name of one that is taken already or no register of the realm.
 const fn claim(mut taken: [bool; intrinsic::FLOOR], list: &[(&str, usize, usize)]) -> [bool; intrinsic::FLOOR] {
     let mut i = 0;
