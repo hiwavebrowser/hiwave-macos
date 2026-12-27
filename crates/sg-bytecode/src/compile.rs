@@ -479,6 +479,7 @@ fn may_assign(e: &Expression) -> bool {
         Expression::Unary(u) => may_assign(u.target()),
         Expression::Binary(b) => may_assign(b.lhs()) || may_assign(b.rhs()),
         Expression::Call(c) => may_assign(c.function()) || c.args().iter().any(may_assign),
+        Expression::ImportCall(i) => may_assign(i.specifier()) || i.options().is_some_and(may_assign),
         Expression::New(n) => may_assign(n.constructor()) || n.arguments().iter().any(may_assign),
         Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
             may_assign(p.target()) || matches!(p.field(), PropertyAccessField::Expr(e) if may_assign(e))
@@ -490,7 +491,7 @@ fn may_assign(e: &Expression) -> bool {
 /// Whether [`Body::expr_to`] writes the destination only once, last: then it may be a variable the expression reads.
 fn writes_last(e: &Expression) -> bool {
     match e {
-        Expression::Literal(_) | Expression::Identifier(_) | Expression::Call(_) | Expression::Unary(_) => true,
+        Expression::Literal(_) | Expression::Identifier(_) | Expression::Call(_) | Expression::ImportCall(_) | Expression::Unary(_) => true,
         Expression::FunctionExpression(_)
         | Expression::ArrowFunction(_)
         | Expression::AsyncFunctionExpression(_)
@@ -542,6 +543,7 @@ fn same_when_strict(e: &Expression) -> bool {
         Expression::Unary(u) => u.op() != UnaryOp::Delete && same_when_strict(u.target()),
         Expression::Binary(b) => same_when_strict(b.lhs()) && same_when_strict(b.rhs()),
         Expression::Call(c) => same_when_strict(c.function()) && c.args().iter().all(same_when_strict),
+        Expression::ImportCall(i) => same_when_strict(i.specifier()) && i.options().is_none_or(same_when_strict),
         Expression::TaggedTemplate(t) => same_when_strict(t.tag()) && t.exprs().iter().all(same_when_strict),
         Expression::New(n) => same_when_strict(n.constructor()) && n.arguments().iter().all(same_when_strict),
         Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
@@ -2210,6 +2212,7 @@ impl<'a> Body<'a, '_> {
                 self.get(i, b.place, d)?;
             }
             Expression::ImportMeta(_) => self.import_meta(d)?,
+            Expression::ImportCall(i) => self.import_call(i, d)?,
             Expression::GeneratorExpression(g) => return self.generator_expression(g, g.name().map(Identifier::sym), d),
             Expression::Yield(y) => return self.yield_(y, d),
             Expression::AsyncFunctionExpression(f) => self.async_expression(f, f.name().map(Identifier::sym), d)?,
