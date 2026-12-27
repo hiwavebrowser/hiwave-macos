@@ -5,7 +5,7 @@ use crate::{
     handle, oom, Global, HeapStore, A, BYTES_KIND, EPHEMERON_KIND, FINALIZER_KIND, FIXED, INLINE, NUMBER, PROTO,
     WEAK_CELL_KIND, WEAK_TABLE_KIND,
 };
-use sg_heap::{Local, Scope};
+use sg_heap::{Heap, Local, Scope};
 use sg_object::{object, Root};
 use sg_value::Value;
 use sg_vm::{Attrs, Class, OutOfMemory, Word};
