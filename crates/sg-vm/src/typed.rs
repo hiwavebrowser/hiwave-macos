@@ -5,7 +5,7 @@
 //! So nothing here takes a length from its caller: each access asks the bytes anew, and the store checks the place once
 //! more.
 use crate::convert::{number_to_string, string_to_number, to_int32};
-use crate::interp::{primitive_number, Halt, Hint, Vm};
+use crate::interp::{primitive_number, Failure, Halt, Hint, Vm};
 use crate::runtime::Descriptor;
 use crate::scope::{Local, Scope};
 use crate::store::{Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
