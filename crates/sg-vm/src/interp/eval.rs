@@ -66,7 +66,7 @@ impl<S: Store> Vm<S> {
         let registers = self.store.registers();
         let callee = registers[base + usize::from(w)].get();
         let intrinsic_eval = registers[kept::EVAL].get();
-        if intrinsic_eval.is_undefined() || callee != intrinsic_eval {
+        if intrinsic_eval.is_undefined() || callee.bits() != intrinsic_eval.bits() {
             let value = self.call_window(base + usize::from(w), usize::from(argc), false)?;
             self.store.registers()[base + usize::from(d)].set(value);
             return Ok(());
@@ -86,7 +86,7 @@ impl<S: Store> Vm<S> {
         let registers = self.store.registers();
         let callee = registers[base + usize::from(f)].get();
         let intrinsic_eval = registers[kept::EVAL].get();
-        if intrinsic_eval.is_undefined() || callee != intrinsic_eval {
+        if intrinsic_eval.is_undefined() || callee.bits() != intrinsic_eval.bits() {
             let value = self.call_list(
                 &registers[base + usize::from(f)],
                 &registers[base + usize::from(f) + 1],
