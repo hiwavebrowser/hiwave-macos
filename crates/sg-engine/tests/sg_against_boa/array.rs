@@ -235,7 +235,6 @@ const ARRAY_LENT: &[&str] = &[
 
 /// What stays unbuilt here.
 const MUST_STOP: &[&str] = &[
-    "print(typeof Array.fromAsync);",
     "print([1.5].toLocaleString());",
     // The text of a program's own function is not kept.
     "try { [1].with(function () {}, 1); [].with(function () {}, 1); } catch (e) { print(e.message); }",

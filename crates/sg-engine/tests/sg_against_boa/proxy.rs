@@ -141,8 +141,6 @@ fn proxy_rule2_markers_and_global_still_stop() {
         "Reflect.ownKeys(new Proxy(globalThis, {}));",
         "Reflect.ownKeys(new Proxy(globalThis, {ownKeys: function () { return ['a']; }}));",
         // Kept built-in absent markers through trap-free proxies.
-        "new Proxy(Array, {}).fromAsync;",
-        "Object.defineProperty(new Proxy(Array, {}), 'fromAsync', {value: 1});",
         "new Proxy(Date.prototype, {}).toLocaleString;",
         "Object.getOwnPropertyDescriptor(new Proxy(Date.prototype, {}), 'toLocaleString');",
         "new Proxy(Date.prototype, {}).toTemporalInstant;",
