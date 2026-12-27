@@ -68,15 +68,65 @@ impl<S: Store> Vm<S> {
         Ok(())
     }
 
-    /// Executes classic-script global lexical declaration checks and initialization.
-    pub(super) fn global_lex_op(&self, op: &Op, r: &[Cell<S::V>; NEAR], at: &Loaded) -> Result<(), Halt> {
+    /// Executes global read/write/declaration slow paths and classic-script global lexical ops.
+    pub(super) fn global_op(&self, op: &Op, r: &[Cell<S::V>; NEAR], at: &Loaded) -> Result<(), Halt> {
         let store = &self.store;
-        let global = store.registers()[intrinsic::GLOBAL].get();
+        let registers = store.registers();
+        let global = &registers[intrinsic::GLOBAL];
         match *op {
+            Op::LoadGlobal { d, name, fb: _ } | Op::LoadGlobalOrUndefined { d, name, fb: _ } => {
+                let k = at.consts[usize::from(name)];
+                let mut v = store.global_get(k.global);
+                if v.kind() == Kind::Hole {
+                    if store.global_lex_status(k.global) == 1 {
+                        return Err(self.not_initialised(at, name));
+                    }
+                    if self.has(global.get(), k.key)? {
+                        v = self.get(global, k.key)?;
+                    } else if matches!(*op, Op::LoadGlobal { .. }) {
+                        return Err(self.error_named(ErrorKind::Reference, at, name, "is not defined"));
+                    } else {
+                        v = S::V::undefined();
+                    }
+                }
+                r[usize::from(d)].set(v);
+            }
+            Op::StoreGlobal { name, a, fb: _ } | Op::StoreGlobalStrict { name, a, fb: _ } => {
+                let k = at.consts[usize::from(name)];
+                if !store.global_put(k.global, r[usize::from(a)].get()) {
+                    match store.global_lex_status(k.global) {
+                        1 => return Err(self.not_initialised(at, name)),
+                        2 => return Err(self.error(ErrorKind::Type, "Assignment to constant variable.")),
+                        _ => {}
+                    }
+                    let strict = matches!(*op, Op::StoreGlobalStrict { .. });
+                    if strict && !self.has(global.get(), k.key)? {
+                        return Err(self.error_named(ErrorKind::Reference, at, name, "is not defined"));
+                    }
+                    self.assign(global, k.key, &r[usize::from(a)], strict)?;
+                }
+            }
+            Op::DeclareVar { name } => {
+                let k = at.consts[usize::from(name)];
+                if store.own(global.get(), k.key).is_none() {
+                    self.declare(global, k.key, None)?;
+                }
+            }
+            Op::DeclareFunction { name, a } => {
+                let k = at.consts[usize::from(name)];
+                let fits = match store.own(global.get(), k.key) {
+                    None => true,
+                    Some(p) => p.attrs.configurable() || p.attrs == Attrs::WRITABLE.with(Attrs::ENUMERABLE),
+                };
+                if !fits {
+                    return Err(self.unworded(ErrorKind::Type, "cannot be redefined"));
+                }
+                self.declare(global, k.key, Some(&r[usize::from(a)]))?;
+            }
             Op::CheckGlobalLex { name } => {
                 let k = at.consts[usize::from(name)];
                 if store.global_has_lex(k.global)
-                    || store.own(global, k.key).is_some_and(|p| !p.attrs.configurable())
+                    || store.own(global.get(), k.key).is_some_and(|p| !p.attrs.configurable())
                 {
                     return Err(self.already_declared(at, name));
                 }
@@ -87,7 +137,7 @@ impl<S: Store> Vm<S> {
                     return Err(self.already_declared(at, name));
                 }
                 if func != 0 {
-                    let fits = match store.own(global, k.key) {
+                    let fits = match store.own(global.get(), k.key) {
                         None => true,
                         Some(p) => p.attrs.configurable() || p.attrs == Attrs::WRITABLE.with(Attrs::ENUMERABLE),
                     };
@@ -104,7 +154,7 @@ impl<S: Store> Vm<S> {
                 let k = at.consts[usize::from(name)];
                 store.global_init_lex(k.global, r[usize::from(a)].get());
             }
-            _ => unreachable!("not a global lexical op"),
+            _ => unreachable!("not a global op"),
         }
         Ok(())
     }

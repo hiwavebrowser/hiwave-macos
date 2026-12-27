@@ -475,4 +475,41 @@ impl HeapStore {
             g.lex_value = value;
         }
     }
+
+    pub(crate) fn pin_impl(&self, value: Value) -> u32 {
+        let mut pins = self.roots.pins.borrow_mut();
+        if let Some(slot) = self.roots.free_pins.borrow_mut().pop() {
+            let entry = &mut pins[slot as usize];
+            debug_assert!(entry.is_none());
+            *entry = Some(value);
+            return slot;
+        }
+        let slot = u32::try_from(pins.len()).expect("fewer than 2^32 pinned handles");
+        pins.push(Some(value));
+        slot
+    }
+
+    pub(crate) fn pinned_impl(&self, handle: u32) -> Value {
+        self.roots
+            .pins
+            .borrow()
+            .get(handle as usize)
+            .copied()
+            .flatten()
+            .expect("a live pinned handle")
+    }
+
+    pub(crate) fn set_pinned_impl(&self, handle: u32, value: Value) {
+        let mut pins = self.roots.pins.borrow_mut();
+        let entry = pins.get_mut(handle as usize).expect("a live pinned handle");
+        assert!(entry.is_some(), "a live pinned handle");
+        *entry = Some(value);
+    }
+
+    pub(crate) fn unpin_impl(&self, handle: u32) {
+        let mut pins = self.roots.pins.borrow_mut();
+        let entry = pins.get_mut(handle as usize).expect("a live pinned handle");
+        assert!(entry.take().is_some(), "a live pinned handle");
+        self.roots.free_pins.borrow_mut().push(handle);
+    }
 }

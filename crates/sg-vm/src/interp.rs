@@ -652,64 +652,16 @@ impl<S: Store> Vm<S> {
                 set!(d, ok!(store.new_function(number, &r[usize::from(env)], this, &registers[intrinsic::FUNCTION_PROTO])));
                 ok!(self.furnish(&r[usize::from(d)], &next));
             }
-            Op::LoadGlobal { d, name, fb: _ } | Op::LoadGlobalOrUndefined { d, name, fb: _ } => {
-                let k = at.consts[usize::from(name)];
-                let mut v = store.global_get(k.global);
-                if v.kind() == Kind::Hole {
-                    if store.global_lex_status(k.global) == 1 {
-                        return Err(self.not_initialised(&at, name));
-                    }
-                    // Missing, an accessor, or inherited by the global object.
-                    let global = &registers[intrinsic::GLOBAL];
-                    if ok!(self.has(global.get(), k.key)) {
-                        v = ok!(self.get(global, k.key));
-                    } else if matches!(*op, Op::LoadGlobal { .. }) {
-                        return Err(self.error_named(ErrorKind::Reference, &at, name, "is not defined"));
-                    } else {
-                        v = S::V::undefined();
-                    }
-                }
-                set!(d, v);
-            }
-            Op::StoreGlobal { name, a, fb: _ } | Op::StoreGlobalStrict { name, a, fb: _ } => {
-                let k = at.consts[usize::from(name)];
-                if !store.global_put(k.global, get!(a)) {
-                    match store.global_lex_status(k.global) {
-                        1 => return Err(self.not_initialised(&at, name)),
-                        2 => return Err(self.error(ErrorKind::Type, "Assignment to constant variable.")),
-                        _ => {}
-                    }
-                    let strict = matches!(*op, Op::StoreGlobalStrict { .. });
-                    let global = &registers[intrinsic::GLOBAL];
-                    if strict && !ok!(self.has(global.get(), k.key)) {
-                        return Err(self.error_named(ErrorKind::Reference, &at, name, "is not defined"));
-                    }
-                    ok!(self.assign(global, k.key, &r[usize::from(a)], strict));
-                }
-            }
-            Op::CheckGlobalLex { .. }
+            Op::LoadGlobal { .. }
+            | Op::LoadGlobalOrUndefined { .. }
+            | Op::StoreGlobal { .. }
+            | Op::StoreGlobalStrict { .. }
+            | Op::DeclareVar { .. }
+            | Op::DeclareFunction { .. }
+            | Op::CheckGlobalLex { .. }
             | Op::CheckGlobalVar { .. }
             | Op::DeclareGlobalLex { .. }
-            | Op::InitGlobalLex { .. } => ok!(self.global_lex_op(op, r, at)),
-            Op::DeclareVar { name } => {
-                let k = at.consts[usize::from(name)];
-                let global = &registers[intrinsic::GLOBAL];
-                if store.own(global.get(), k.key).is_none() {
-                    ok!(self.declare(global, k.key, None));
-                }
-            }
-            Op::DeclareFunction { name, a } => {
-                let k = at.consts[usize::from(name)];
-                let global = &registers[intrinsic::GLOBAL];
-                let fits = match store.own(global.get(), k.key) {
-                    None => true,
-                    Some(p) => p.attrs.configurable() || p.attrs == Attrs::WRITABLE.with(Attrs::ENUMERABLE),
-                };
-                if !fits {
-                    return Err(self.unworded(ErrorKind::Type, "cannot be redefined"));
-                }
-                ok!(self.declare(global, k.key, Some(&r[usize::from(a)])));
-            }
+            | Op::InitGlobalLex { .. } => ok!(self.global_op(op, r, at)),
 
             Op::NewObject { d } => set!(d, ok!(store.new_object(&registers[intrinsic::OBJECT_PROTO], Class::Ordinary, 0))),
             Op::LoadTemplate { d, t } => set!(d, ok!(self.template(at, usize::from(t)))),

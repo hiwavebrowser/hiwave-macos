@@ -1086,42 +1086,10 @@ impl Store for HeapStore {
         self.roots.pending.replace(Value::undefined())
     }
 
-    fn pin(&self, value: Value) -> u32 {
-        let mut pins = self.roots.pins.borrow_mut();
-        if let Some(slot) = self.roots.free_pins.borrow_mut().pop() {
-            let entry = &mut pins[slot as usize];
-            debug_assert!(entry.is_none());
-            *entry = Some(value);
-            return slot;
-        }
-        let slot = u32::try_from(pins.len()).expect("fewer than 2^32 pinned handles");
-        pins.push(Some(value));
-        slot
-    }
-
-    fn pinned(&self, handle: u32) -> Value {
-        self.roots
-            .pins
-            .borrow()
-            .get(handle as usize)
-            .copied()
-            .flatten()
-            .expect("a live pinned handle")
-    }
-
-    fn set_pinned(&self, handle: u32, value: Value) {
-        let mut pins = self.roots.pins.borrow_mut();
-        let entry = pins.get_mut(handle as usize).expect("a live pinned handle");
-        assert!(entry.is_some(), "a live pinned handle");
-        *entry = Some(value);
-    }
-
-    fn unpin(&self, handle: u32) {
-        let mut pins = self.roots.pins.borrow_mut();
-        let entry = pins.get_mut(handle as usize).expect("a live pinned handle");
-        assert!(entry.take().is_some(), "a live pinned handle");
-        self.roots.free_pins.borrow_mut().push(handle);
-    }
+    fn pin(&self, value: Value) -> u32 { self.pin_impl(value) }
+    fn pinned(&self, handle: u32) -> Value { self.pinned_impl(handle) }
+    fn set_pinned(&self, handle: u32, value: Value) { self.set_pinned_impl(handle, value); }
+    fn unpin(&self, handle: u32) { self.unpin_impl(handle); }
 
     fn function_realm(&self, function: Value) -> u32 {
         if Word::kind(function) != Kind::Object || self.heap.kind_of(function) != Some(object::OBJECT_KIND) {
