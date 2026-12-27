@@ -52,12 +52,13 @@ pub(crate) struct SgRuntime {
     pub(crate) byte_stash: Stash,
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
-    pub(crate) modules: module::SgModuleHost,
+    pub(crate) modules: Rc<RefCell<module::SgModuleHost>>,
     deadline: Rc<ExecutionDeadline>,
 }
 
 impl Drop for SgRuntime {
     fn drop(&mut self) {
+        self.modules.borrow_mut().unpin_all(&self.vm);
         for handle in self.kept.drain(..) {
             self.vm.unpin(handle);
         }
@@ -100,6 +101,8 @@ impl SgRuntime {
         let byte_stash = Stash::default();
         let pixel_slot = PixelSlot::default();
         let blobs = Blobs::default();
+        let modules = Rc::new(RefCell::new(module::SgModuleHost::default()));
+        vm.set_dynamic_import(module::sg_dynamic_import);
         vm.set_host_state(SgHostState {
             callbacks: RefCell::new(HashMap::new()),
             console_handler: RefCell::new(None),
@@ -107,6 +110,7 @@ impl SgRuntime {
             byte_stash: byte_stash.clone(),
             pixel_slot: pixel_slot.clone(),
             blobs: blobs.clone(),
+            modules: modules.clone(),
             sync_net,
             modal,
             script_filter,
@@ -139,7 +143,7 @@ impl SgRuntime {
             byte_stash,
             pixel_slot,
             blobs,
-            modules: module::SgModuleHost::default(),
+            modules,
             deadline,
         })
     }
@@ -239,7 +243,7 @@ impl SgRuntime {
             return false;
         };
         self.blobs.borrow_mut().drop_realm(realm.0);
-        self.modules.drop_realm(realm.0);
+        self.modules.borrow_mut().drop_realm(&self.vm, sg_id.index() as usize);
         if let Some(state) = self.vm.host_state::<SgHostState>() {
             state.callbacks.borrow_mut().retain(|(r, _), _| *r != sg_id);
         }
@@ -621,30 +625,42 @@ impl SgRuntime {
         self.define_global_native(name, 1, script_runner_native)
     }
 
+    pub(crate) fn register_module_script(&mut self, name: &str) -> Result<(), JsError> {
+        self.define_global_native(name, 2, module::sg_module_script)
+    }
+
+    pub(crate) fn current_module_realm(&self) -> usize {
+        self.current_sg_realm()
+            .map(|r| r.index() as usize)
+            .unwrap_or(self.current_realm.0)
+    }
+
     pub(crate) fn begin_module_served(&mut self, url: &str, served: &str, source: &str) -> Result<ModuleHandle, String> {
         let sg_realm = self.current_sg_realm().map_err(|e| e.to_string())?;
-        let realm_idx = self.current_realm.0;
+        let realm_idx = sg_realm.index() as usize;
         let vm = &self.vm;
-        let modules = &mut self.modules;
-        vm.with_realm(sg_realm, || modules.begin_module_served(vm, realm_idx, url, served, source))
+        let modules = self.modules.clone();
+        vm.with_realm(sg_realm, || modules.borrow_mut().begin_module_served(vm, realm_idx, url, served, source))
     }
 
     pub(crate) fn supply_module(&mut self, url: &str, outcome: Result<FetchedModule, String>) {
         if let Ok(sg_realm) = self.current_sg_realm() {
-            let realm_idx = self.current_realm.0;
+            let realm_idx = sg_realm.index() as usize;
             let vm = &self.vm;
-            let modules = &mut self.modules;
-            vm.with_realm(sg_realm, || modules.supply_module(vm, realm_idx, url, outcome));
+            let modules = self.modules.clone();
+            vm.with_realm(sg_realm, || {
+                module::supply_and_settle(&modules, vm, realm_idx, url, outcome);
+            });
         }
     }
 
     pub(crate) fn poll_module(&mut self, handle: &ModuleHandle) -> ModuleState {
-        let Some(sg_realm) = self.realms.get(handle.1).copied().flatten() else {
+        let Some(sg_realm) = self.realms.iter().flatten().find(|r| r.index() as usize == handle.1).copied() else {
             return ModuleState::Failed("the realm was dropped".into());
         };
         let vm = &self.vm;
-        let modules = &mut self.modules;
-        vm.with_realm(sg_realm, || modules.poll_module(vm, handle))
+        let modules = self.modules.clone();
+        vm.with_realm(sg_realm, || module::poll_module_entry(&modules, vm, handle))
     }
 
     pub(crate) fn stash_base64(&mut self, key: u64, base64: &str) -> bool {

@@ -2,6 +2,7 @@
 //! synchronous script runner for the Striped Gorilla backend.
 
 use super::convert::{from_sg_value, to_sg_value, Blobs, PixelSlot, Stash};
+use super::module::SgModuleHost;
 use crate::limits::ExecutionDeadline;
 use crate::types::{
     ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack,
@@ -39,6 +40,7 @@ pub(crate) struct SgHostState {
     pub(crate) byte_stash: Stash,
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
+    pub(crate) modules: Rc<RefCell<SgModuleHost>>,
     pub(crate) sync_net: SyncNet,
     pub(crate) modal: Modal,
     pub(crate) script_filter: ScriptFilter,

@@ -236,6 +236,8 @@ ops! {
     LoadImport { d: W, env: R, depth: Depth, slot: Slot, name: Name }
     /// `import.meta`, which `slot` keeps once it is made.
     ImportMeta { d: W, env: R, depth: Depth, slot: Slot }
+    /// Dynamic `import(a)`, returning a Promise for the module's namespace object.
+    ImportCall { d: W, a: R }
     /// What a `for (key in a)` loop keeps between turns. `undefined` for `null` and `undefined`, which have no
     /// keys.
     ForInStart { d: W, a: R }

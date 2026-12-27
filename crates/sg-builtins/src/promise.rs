@@ -5,7 +5,7 @@ mod rejected;
 mod state;
 
 pub use rejected::{announce, end_of_turn, late_handlers};
-pub use state::queue_call;
+pub use state::{new_promise, queue_call, reject as reject_promise, resolve as resolve_promise};
 
 use crate::iterator::wrong_receiver;
 use crate::map::species;

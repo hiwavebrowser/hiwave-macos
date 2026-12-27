@@ -64,7 +64,7 @@ pub(super) fn begin<S: Store>(cx: &Scope<'_, S>, promise: Local) {
 }
 
 /// A pending promise of the realm's own `Promise`.
-pub(super) fn new_promise<'s, S: Store>(cx: &'s Scope<'_, S>) -> Out<'s> {
+pub fn new_promise<'s, S: Store>(cx: &'s Scope<'_, S>) -> Out<'s> {
     let promise = cx.object_with(cx.at(kept::PROMISE), Class::Promise, SLOTS)?;
     begin(cx, promise);
     Ok(promise)
@@ -165,12 +165,12 @@ fn settle<S: Store>(cx: &Scope<'_, S>, promise: Local, to: i32, value: Local) ->
     Ok(())
 }
 
-pub(super) fn reject<S: Store>(cx: &Scope<'_, S>, promise: Local, reason: Local) -> Result<(), Halt> {
+pub fn reject<S: Store>(cx: &Scope<'_, S>, promise: Local, reason: Local) -> Result<(), Halt> {
     settle(cx, promise, REJECTED, reason)
 }
 
 /// What the function `resolve` of an executor does. A value with a `then` method is waited for in a job.
-pub(super) fn resolve<S: Store>(cx: &Scope<'_, S>, promise: Local, value: Local) -> Result<(), Halt> {
+pub fn resolve<S: Store>(cx: &Scope<'_, S>, promise: Local, value: Local) -> Result<(), Halt> {
     if !cx.is_object(value) {
         return settle(cx, promise, FULFILLED, value);
     }
