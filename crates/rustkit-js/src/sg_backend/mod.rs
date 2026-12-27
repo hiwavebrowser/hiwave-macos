@@ -456,7 +456,7 @@ impl SgRuntime {
                     .string(name)
                     .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
                 let sym = s
-                    .symbol(desc)
+                    .private_symbol(desc)
                     .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
                 let key = s
                     .key(name)

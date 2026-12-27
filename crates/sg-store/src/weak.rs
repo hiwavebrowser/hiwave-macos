@@ -512,4 +512,28 @@ impl HeapStore {
         assert!(entry.take().is_some(), "a live pinned handle");
         self.roots.free_pins.borrow_mut().push(handle);
     }
+
+    pub(crate) fn new_symbol_impl(&self, description: &Cell<Value>, private: bool) -> Result<Value, OutOfMemory> {
+        const PRIVATE_BIT: u32 = 1 << 31;
+        let len = self.roots.symbols.borrow().len();
+        let limit = if private { (PRIVATE_BIT - 1) as usize } else { PRIVATE_BIT as usize };
+        if len >= limit {
+            return Err(OutOfMemory);
+        }
+        let number = if private { PRIVATE_BIT | len as u32 } else { len as u32 };
+        let scope = self.heap.scope();
+        let description = handle(&scope, description.get());
+        let symbol = scope.alloc(SYMBOL_KIND, 2).map_err(oom)?;
+        scope.store(symbol, DESCRIPTION, description);
+        scope.store(symbol, NUMBER, handle(&scope, Value::int32(number as i32)));
+        self.roots.symbols.borrow_mut().push(scope.get(symbol));
+        Ok(scope.get(symbol))
+    }
+
+    pub(crate) fn symbol_key_impl(&self, symbol: Value) -> Key {
+        const PRIVATE_BIT: u32 = 1 << 31;
+        assert_eq!(self.heap.kind_of(symbol), Some(SYMBOL_KIND), "not a symbol");
+        let number = self.heap.read_slot(symbol, NUMBER).and_then(|n| n.as_int32()).expect("a symbol's number") as u32;
+        if number & PRIVATE_BIT != 0 { Key::Private(number) } else { Key::Symbol(number) }
+    }
 }

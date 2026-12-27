@@ -601,20 +601,15 @@ impl Store for HeapStore {
     }
 
     fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
-        let number = u32::try_from(self.roots.symbols.borrow().len()).map_err(|_| OutOfMemory)?;
-        let scope = self.heap.scope();
-        let description = handle(&scope, description.get());
-        let symbol = scope.alloc(SYMBOL_KIND, 2).map_err(oom)?;
-        scope.store(symbol, DESCRIPTION, description);
-        scope.store(symbol, NUMBER, handle(&scope, Value::int32(number as i32)));
-        self.roots.symbols.borrow_mut().push(scope.get(symbol));
-        Ok(scope.get(symbol))
+        self.new_symbol_impl(description, false)
+    }
+
+    fn new_private_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        self.new_symbol_impl(description, true)
     }
 
     fn symbol_key(&self, symbol: Value) -> Key {
-        assert_eq!(self.heap.kind_of(symbol), Some(SYMBOL_KIND), "not a symbol");
-        let number = self.heap.read_slot(symbol, NUMBER).and_then(|n| n.as_int32());
-        Key::Symbol(number.expect("a symbol's number") as u32)
+        self.symbol_key_impl(symbol)
     }
 
     fn key_symbol(&self, key: Key) -> Value {

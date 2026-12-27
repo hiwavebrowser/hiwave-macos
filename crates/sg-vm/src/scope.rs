@@ -323,6 +323,12 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(v)
     }
 
+    /// A host-private symbol hidden from key enumeration and Proxy traps. `description` is a string or `undefined`.
+    pub fn private_symbol(&self, description: Local) -> R<Local<'_>> {
+        let v = self.store().new_private_symbol(self.cell(description)?).map_err(OutOfMemory::halt)?;
+        self.root(v)
+    }
+
     /// The string a symbol was made with, or `undefined`.
     pub fn symbol_description(&self, symbol: Local) -> R<Local<'_>> {
         self.root(self.store().symbol_description(self.peek(symbol)))
