@@ -143,3 +143,52 @@ fn wasm_watchdog_stops_infinite_loop() {
     assert!(err.is_err() && hit, "watchdog must interrupt infinite wasm loop: err={err:?} hit={hit}");
     assert_eq!(eval(&mut rt, "String(caught)"), "false");
 }
+
+#[test]
+fn wasm_memory_buffer_live_sharing_and_refresh_contract() {
+    // (module (import "m" "mem" (memory 1))
+    //   (func (export "load") (param i32) (result i32) local.get 0 i32.load8_u)
+    //   (func (export "store") (param i32 i32) local.get 0 local.get 1 i32.store8))
+    const MEM_RW: &str = "new Uint8Array([0,97,115,109,1,0,0,0,\
+        1,11,2,96,1,127,1,127,96,2,127,127,0,\
+        2,10,1,1,109,3,109,101,109,2,0,1,\
+        3,3,2,0,1,\
+        7,16,2,4,108,111,97,100,0,0,5,115,116,111,114,101,0,1,\
+        10,19,2,7,0,32,0,45,0,0,11,9,0,32,0,32,1,58,0,0,11])";
+    // (module (memory (export "mem") 1) (data (i32.const 0) "\x2a"))
+    const MEM_EXPORT: &str = "new Uint8Array([0,97,115,109,1,0,0,0,\
+        5,3,1,0,1,\
+        7,7,1,3,109,101,109,2,0,\
+        11,7,1,0,65,0,11,1,42])";
+
+    let mut rt = rt();
+    assert_eq!(
+        eval(
+            &mut rt,
+            &format!(
+                "var mem = new WebAssembly.Memory({{ initial: 1, maximum: 2 }}); \
+                 var b1 = mem.buffer, b2 = mem.buffer; \
+                 var u8 = new Uint8Array(b1); \
+                 var inst = new WebAssembly.Instance(new WebAssembly.Module({MEM_RW}), {{ m: {{ mem: mem }} }}); \
+                 u8[4] = 99; \
+                 var wasmRead = inst.exports.load(4); \
+                 inst.exports.store(8, 123); \
+                 var jsRead = u8[8]; \
+                 var xfer = ''; \
+                 try {{ b1.transfer(); }} catch (e) {{ xfer = e.constructor.name; }} \
+                 var expMem = new WebAssembly.Instance(new WebAssembly.Module({MEM_EXPORT})).exports.mem; \
+                 var expByte = new Uint8Array(expMem.buffer)[0]; \
+                 [b1 === b2, b1.byteLength, wasmRead, jsRead, xfer, expMem.buffer.byteLength, expByte].join('|')"
+            )
+        ),
+        "true|65536|99|123|TypeError|65536|42"
+    );
+
+    // Chrome 148 refresh/zero-grow contract fixture (`wasm_refresh.js`).
+    let fixture = include_str!("fixtures/wasm_refresh.js");
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/wasm_refresh_cft148.json")).unwrap();
+    let actual: serde_json::Value =
+        serde_json::from_str(&eval(&mut rt, &format!("{fixture}()"))).unwrap();
+    assert_eq!(actual, expected);
+}

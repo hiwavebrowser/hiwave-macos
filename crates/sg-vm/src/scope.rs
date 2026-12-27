@@ -880,6 +880,35 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.around.host.as_ref().is_none_or(|host| host.tracks_rejections())
     }
 
+    pub fn active_realm_id(&self) -> u16 {
+        self.store().active_realm() as u16
+    }
+
+    pub fn current_origin(&self) -> Option<crate::ScriptOrigin> {
+        self.vm.current_origin()
+    }
+
+    pub fn current_page_site(&self) -> Option<crate::ThrowSite> {
+        self.vm.current_page_site()
+    }
+
+    pub fn last_throw_site(&self) -> Option<crate::ThrowSite> {
+        self.vm.last_throw_site()
+    }
+
+    pub fn take_throw_site(&self) -> Option<crate::ThrowSite> {
+        self.vm.take_throw_site()
+    }
+
+    pub fn set_throw_site(&self, site: Option<crate::ThrowSite>) {
+        self.vm.set_throw_site(site);
+    }
+
+    pub fn with_origin<T>(&self, origin: crate::ScriptOrigin, f: impl FnOnce() -> T) -> T {
+        let _guard = self.vm.origin.enter_origin(origin);
+        f()
+    }
+
     /// The host's locale, if it has one.
     pub fn locale(&self) -> Option<&str> {
         self.vm.around.host.as_ref()?.locale()
