@@ -44,9 +44,11 @@ fn checked<S: Store>(cx: &Scope<'_, S>, index: f64, length: u64) -> Result<u32, 
 /// The first two arguments: a typed array of integers, and an element it has before the index is converted. `method` is
 /// the name an error gives the method.
 fn element<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>, method: &str) -> Result<(Local<'s>, u32), Halt> {
-    use Class::{Int16Array, Int32Array, Int8Array, Uint16Array, Uint32Array, Uint8Array};
+    use Class::{BigInt64Array, BigUint64Array, Int16Array, Int32Array, Int8Array, Uint16Array, Uint32Array, Uint8Array};
     let array = args.get(0);
-    if !cx.is_object(array) || !matches!(cx.class(array), Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array | Int32Array) {
+    if !cx.is_object(array)
+        || !matches!(cx.class(array), Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array | Int32Array | BigInt64Array | BigUint64Array)
+    {
         return Err(complain(cx, "", array, " is not an integer typed array."));
     }
     let view = cx.view(array).ok_or_else(|| detached_error(cx, method))?;
@@ -67,6 +69,13 @@ fn load<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn store<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let at = element(cx, &args, "Atomics.store")?;
+    if cx.class(at.0).is_bigint_typed() {
+        let bi = cx.to_bigint_bits(args.get(2))?;
+        let ret = cx.bits_to_bigint(cx.class(at.0), bi)?;
+        held(cx, at, "Atomics.store")?;
+        cx.put_bigint_bits(at.0, at.1, bi);
+        return Ok(ret);
+    }
     let value = cx.to_integer(args.get(2))?;
     held(cx, at, "Atomics.store")?;
     cx.put_number(at.0, at.1, value);
@@ -76,8 +85,21 @@ fn store<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 /// Puts what `change` makes of the element and the third argument in the element's place, and answers with what was
 /// there. The kinds differ only in how many of the low bits they keep, which writing sees to.
-fn exchanging<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, method: &str, change: fn(i32, i32) -> i32) -> Out<'s> {
+fn exchanging<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    args: &Args<'s>,
+    method: &str,
+    change: fn(i32, i32) -> i32,
+    change64: fn(u64, u64) -> u64,
+) -> Out<'s> {
     let at = element(cx, args, method)?;
+    if cx.class(at.0).is_bigint_typed() {
+        let operand = cx.to_bigint_bits(args.get(2))?;
+        let old = held(cx, at, method)?;
+        let old_bits = cx.bigint_to_bits(old);
+        cx.put_bigint_bits(at.0, at.1, change64(old_bits, operand));
+        return Ok(old);
+    }
     let operand = to_int32(cx.to_integer(args.get(2))?);
     let old = held(cx, at, method)?;
     cx.put_number(at.0, at.1, change(to_int32(cx.to_number(old)?), operand).into());
@@ -85,33 +107,42 @@ fn exchanging<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, method: &str,
 }
 
 fn add<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    exchanging(cx, &args, "Atomics.add", i32::wrapping_add)
+    exchanging(cx, &args, "Atomics.add", i32::wrapping_add, u64::wrapping_add)
 }
 
 fn sub<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    exchanging(cx, &args, "Atomics.sub", i32::wrapping_sub)
+    exchanging(cx, &args, "Atomics.sub", i32::wrapping_sub, u64::wrapping_sub)
 }
 
 fn and<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    exchanging(cx, &args, "Atomics.and", |old, operand| old & operand)
+    exchanging(cx, &args, "Atomics.and", |old, operand| old & operand, |old, operand| old & operand)
 }
 
 fn or<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    exchanging(cx, &args, "Atomics.or", |old, operand| old | operand)
+    exchanging(cx, &args, "Atomics.or", |old, operand| old | operand, |old, operand| old | operand)
 }
 
 fn xor<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    exchanging(cx, &args, "Atomics.xor", |old, operand| old ^ operand)
+    exchanging(cx, &args, "Atomics.xor", |old, operand| old ^ operand, |old, operand| old ^ operand)
 }
 
 fn exchange<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    exchanging(cx, &args, "Atomics.exchange", |_, operand| operand)
+    exchanging(cx, &args, "Atomics.exchange", |_, operand| operand, |_, operand| operand)
 }
 
 fn compare_exchange<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     // Chrome's errors have this name here.
     const NAME: &str = "Atomics.store";
     let at = element(cx, &args, NAME)?;
+    if cx.class(at.0).is_bigint_typed() {
+        let expected = cx.to_bigint_bits(args.get(2))?;
+        let replacement = cx.to_bigint_bits(args.get(3))?;
+        let old = held(cx, at, NAME)?;
+        if cx.bigint_to_bits(old) == expected {
+            cx.put_bigint_bits(at.0, at.1, replacement);
+        }
+        return Ok(old);
+    }
     let expected = to_int32(cx.to_integer(args.get(2))?);
     let replacement = cx.to_integer(args.get(3))?;
     let old = held(cx, at, NAME)?;
@@ -131,10 +162,10 @@ fn is_lock_free<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 // ---- waiting ----
 
-/// The first argument of the functions for waiting. `BigInt64Array`, which would do too, is not built.
+/// The first argument of the functions for waiting: `Int32Array` or `BigInt64Array`.
 fn waitable<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>, method: &str) -> Out<'s> {
     let array = args.get(0);
-    if !cx.is_object(array) || cx.class(array) != Class::Int32Array {
+    if !cx.is_object(array) || !matches!(cx.class(array), Class::Int32Array | Class::BigInt64Array) {
         return Err(complain(cx, "", array, " is not an int32 or BigInt64 typed array."));
     }
     if cx.view(array).is_none() {

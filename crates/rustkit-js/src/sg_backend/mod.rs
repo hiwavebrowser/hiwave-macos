@@ -93,11 +93,15 @@ pub(crate) struct SgRuntime {
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
     pub(crate) modules: module::SgModuleHost,
+    wasm: HashMap<usize, Rc<rustkit_wasm::SgWasmRealm>>,
     deadline: Rc<ExecutionDeadline>,
 }
 
 impl Drop for SgRuntime {
     fn drop(&mut self) {
+        for (_, wasm) in self.wasm.drain() {
+            wasm.release(&self.vm);
+        }
         for handle in self.kept.drain(..) {
             self.vm.unpin(handle);
         }
@@ -182,6 +186,7 @@ impl SgRuntime {
             pixel_slot,
             blobs,
             modules: module::SgModuleHost::default(),
+            wasm: HashMap::new(),
             deadline,
         })
     }
@@ -280,6 +285,9 @@ impl SgRuntime {
         let Some(sg_id) = slot.take() else {
             return false;
         };
+        if let Some(wasm) = self.wasm.remove(&realm.0) {
+            wasm.release(&self.vm);
+        }
         self.blobs.borrow_mut().drop_realm(realm.0);
         self.modules.drop_realm(realm.0);
         if let Some(state) = self.vm.host_state::<SgHostState>() {
@@ -354,6 +362,43 @@ impl SgRuntime {
 
     pub(crate) fn host_script_compiles(&self) -> u64 {
         self.host_compiles
+    }
+
+    pub(crate) fn enable_webassembly(&mut self) -> Result<(), JsError> {
+        self.realm_gone()?;
+        let realm_idx = self.current_realm.0;
+        let realm = rustkit_wasm::SgWasmRealm::new();
+        self.in_current_realm(|vm| {
+            let cx = vm.scope();
+            let natives = rustkit_wasm::sg_natives(&cx, &realm)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            let global = cx.at(intrinsic::GLOBAL);
+            let key = cx.key("__rustkit_wasm_natives")
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            cx.define(global, key, natives, Attrs::DATA)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            Ok(())
+        })?;
+        let installed = self.evaluate_script(
+            &format!(
+                "(function () {{ var n = globalThis.__rustkit_wasm_natives; delete globalThis.__rustkit_wasm_natives; ({})(n); }})()",
+                rustkit_wasm::PRELUDE
+            ),
+            true,
+        );
+        let _ = self.in_current_realm(|vm| {
+            let cx = vm.scope();
+            let global = cx.at(intrinsic::GLOBAL);
+            if let Ok(key) = cx.key("__rustkit_wasm_natives") {
+                let _ = cx.delete(global, key);
+            }
+            Ok(())
+        });
+        installed?;
+        if let Some(old) = self.wasm.insert(realm_idx, realm) {
+            old.release(&self.vm);
+        }
+        Ok(())
     }
 
     pub(crate) fn evaluate_script(&mut self, source: &str, drain_jobs: bool) -> Result<JsValue, JsError> {
@@ -495,7 +540,7 @@ impl SgRuntime {
                     .string(name)
                     .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
                 let sym = s
-                    .symbol(desc)
+                    .private_symbol(desc)
                     .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
                 let key = s
                     .key(name)
