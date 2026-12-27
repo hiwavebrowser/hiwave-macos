@@ -1,0 +1,609 @@
+//! Striped Gorilla (`sg-*`) backend for [`crate::JsRuntime`], enabled via Cargo feature `sg`.
+
+pub mod convert;
+mod host;
+
+pub use convert::PixelSlot;
+
+use self::convert::{format_halt, from_sg_value, to_sg_value, Blobs, Stash, SystemClock};
+use self::host::{
+    create_host_object, dispatch_registered, html_dda_native, install_console, script_runner_native, Callback,
+    SgHostState,
+};
+use crate::limits::ExecutionDeadline;
+use crate::types::{
+    ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack,
+    JsError, JsValue, KeptFunction, RealmId, SCRIPT_THREAD_STACK_SIZE,
+};
+use crate::{Modal, SyncNet};
+use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
+use base64::engine::DecodePaddingMode;
+use base64::Engine as _;
+use sg_bytecode::{compile_script, CompileError};
+use sg_store::HeapStore;
+use sg_vm::{intrinsic, Attrs, Halt, Persistent, Vm};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
+
+const HOST_FN_CAP: usize = 256;
+const COMPILE_STACK: usize = SCRIPT_THREAD_STACK_SIZE / 2;
+
+const B64_LOOSE: GeneralPurpose = GeneralPurpose::new(
+    &base64::alphabet::STANDARD,
+    GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+);
+
+pub(crate) struct SgRuntime {
+    vm: Vm<HeapStore>,
+    realms: Vec<Option<sg_vm::RealmId>>,
+    current_realm: RealmId,
+    shared: Persistent,
+    realm_hosts: Vec<Option<Persistent>>,
+    host_fns: HashMap<usize, HashMap<Box<str>, (Persistent, u64)>>,
+    host_fn_uses: u64,
+    host_compiles: u64,
+    kept: Vec<Persistent>,
+    kept_owner: u64,
+    pub(crate) byte_stash: Stash,
+    pub(crate) pixel_slot: PixelSlot,
+    pub(crate) blobs: Blobs,
+    deadline: Rc<ExecutionDeadline>,
+}
+
+impl Drop for SgRuntime {
+    fn drop(&mut self) {
+        for handle in self.kept.drain(..) {
+            self.vm.unpin(handle);
+        }
+        for (_, map) in self.host_fns.drain() {
+            for (_, (handle, _)) in map {
+                self.vm.unpin(handle);
+            }
+        }
+        for host in self.realm_hosts.drain(..).flatten() {
+            self.vm.unpin(host);
+        }
+        self.vm.unpin(self.shared);
+    }
+}
+
+fn map_compile_err(err: CompileError) -> JsError {
+    match err {
+        CompileError::Syntax(msg) => JsError::ParseError(msg),
+        CompileError::TooDeep => JsError::ExecutionError("Maximum call stack size exceeded".into()),
+        CompileError::Unsupported(what) => JsError::ExecutionError(format!("Unsupported: {what}")),
+        CompileError::TooLarge => JsError::ExecutionError("Script too large".into()),
+    }
+}
+
+impl SgRuntime {
+    pub(crate) fn new(
+        deadline: Rc<ExecutionDeadline>,
+        sync_net: SyncNet,
+        modal: Modal,
+        kept_owner: u64,
+    ) -> Result<Self, JsError> {
+        let store = HeapStore::new(1 << 20, 0);
+        let mut vm = Vm::new(store).map_err(|_| JsError::ExecutionError("out of memory".into()))?;
+        vm.set_host(Box::new(SystemClock));
+        sg_intl::install(&vm);
+        sg_builtins::install(&vm).map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
+
+        let byte_stash = Stash::default();
+        let pixel_slot = PixelSlot::default();
+        let blobs = Blobs::default();
+        vm.set_host_state(SgHostState {
+            callbacks: RefCell::new(HashMap::new()),
+            console_handler: RefCell::new(None),
+            console_buffer: RefCell::new(Vec::new()),
+            byte_stash: byte_stash.clone(),
+            sync_net,
+            modal,
+            deadline: deadline.clone(),
+        });
+
+        let (shared, main_host) = {
+            let cx = vm.scope();
+            install_console(&cx).map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
+            let shared = cx
+                .object_with(cx.null(), sg_vm::Class::Ordinary, 0)
+                .map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
+            let host = create_host_object(&cx, shared)
+                .map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
+            (cx.pin(shared), cx.pin(host))
+        };
+
+        let main_realm = vm.main_realm();
+        Ok(Self {
+            vm,
+            realms: vec![Some(main_realm)],
+            current_realm: RealmId::MAIN,
+            shared,
+            realm_hosts: vec![Some(main_host)],
+            host_fns: HashMap::new(),
+            host_fn_uses: 0,
+            host_compiles: 0,
+            kept: Vec::new(),
+            kept_owner,
+            byte_stash,
+            pixel_slot,
+            blobs,
+            deadline,
+        })
+    }
+
+    fn current_sg_realm(&self) -> Result<sg_vm::RealmId, JsError> {
+        self.realms
+            .get(self.current_realm.0)
+            .copied()
+            .flatten()
+            .ok_or_else(|| JsError::ExecutionError("the realm was dropped".into()))
+    }
+
+    fn in_current_realm<R>(&self, f: impl FnOnce(&Vm<HeapStore>) -> Result<R, JsError>) -> Result<R, JsError> {
+        let realm = self.current_sg_realm()?;
+        self.vm.with_realm(realm, || f(&self.vm))
+    }
+
+    fn current_host_handle(&self) -> Result<Persistent, JsError> {
+        self.realm_hosts
+            .get(self.current_realm.0)
+            .copied()
+            .flatten()
+            .ok_or_else(|| JsError::ExecutionError("the realm was dropped".into()))
+    }
+
+    pub(crate) fn realm_gone(&self) -> Result<(), JsError> {
+        if matches!(self.realms.get(self.current_realm.0), Some(None)) {
+            return Err(JsError::ExecutionError("the realm was dropped".into()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn create_realm(&mut self) -> Result<RealmId, JsError> {
+        let sg_id = self
+            .vm
+            .new_realm()
+            .map_err(|h| JsError::ExecutionError(format_halt(&self.vm, h)))?;
+        let setup = self.vm.with_realm(sg_id, || -> Result<Persistent, Halt> {
+            sg_builtins::install(&self.vm)?;
+            let cx = self.vm.scope();
+            install_console(&cx)?;
+            let shared = cx.pinned(self.shared)?;
+            let host = create_host_object(&cx, shared)?;
+            Ok(cx.pin(host))
+        });
+        let host = match setup {
+            Ok(h) => h,
+            Err(h) => {
+                let msg = format_halt(&self.vm, h);
+                self.vm.drop_realm(sg_id);
+                return Err(JsError::ExecutionError(msg));
+            }
+        };
+        self.realms.push(Some(sg_id));
+        self.realm_hosts.push(Some(host));
+        Ok(RealmId(self.realms.len() - 1))
+    }
+
+    pub(crate) fn enter_realm(&mut self, realm: RealmId) -> RealmId {
+        let outer = self.current_realm;
+        if realm.0 < self.realms.len() {
+            self.current_realm = realm;
+        }
+        outer
+    }
+
+    pub(crate) fn expose_realm_global(
+        &mut self,
+        holder: RealmId,
+        name: &str,
+        target: RealmId,
+    ) -> Result<(), JsError> {
+        let Some(holder_sg) = self.realms.get(holder.0).copied().flatten() else {
+            return Err(JsError::ExecutionError("no such realm".into()));
+        };
+        let Some(target_sg) = self.realms.get(target.0).copied().flatten() else {
+            return Err(JsError::ExecutionError("no such realm".into()));
+        };
+        self.vm
+            .with_realm(holder_sg, || {
+                let cx = self.vm.scope();
+                let target_global = cx.realm_global(target_sg)?;
+                let holder_global = cx.at(intrinsic::GLOBAL);
+                cx.set(holder_global, cx.key(name)?, target_global)
+            })
+            .map_err(|h| JsError::ExecutionError(format_halt(&self.vm, h)))
+    }
+
+    pub(crate) fn drop_realm(&mut self, realm: RealmId) -> bool {
+        if realm == RealmId::MAIN || realm == self.current_realm {
+            return false;
+        }
+        let Some(slot) = self.realms.get_mut(realm.0) else {
+            return false;
+        };
+        let Some(sg_id) = slot.take() else {
+            return false;
+        };
+        self.blobs.borrow_mut().drop_realm(realm.0);
+        if let Some(host_slot) = self.realm_hosts.get_mut(realm.0) {
+            if let Some(h) = host_slot.take() {
+                self.vm.unpin(h);
+            }
+        }
+        if let Some(fns) = self.host_fns.remove(&realm.0) {
+            for (_, (handle, _)) in fns {
+                self.vm.unpin(handle);
+            }
+        }
+        self.vm.drop_realm(sg_id);
+        self.vm.release_finalized();
+        true
+    }
+
+    pub(crate) fn run_jobs(&mut self) -> Result<(), JsError> {
+        self.vm.release_finalized();
+        let res = self.vm.run_jobs();
+        let _ = self.vm.end_of_turn();
+        self.vm.release_finalized();
+        res.map_err(|h| JsError::ExecutionError(format_halt(&self.vm, h)))
+    }
+
+    pub(crate) fn set_console_handler(&mut self, handler: Arc<ConsoleHandler>) {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            *state.console_handler.borrow_mut() = Some(handler);
+        }
+    }
+
+    pub(crate) fn flush_console(&mut self) {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            let handler = state.console_handler.borrow().clone();
+            if let Some(handler) = handler {
+                let queued: Vec<_> = state.console_buffer.borrow_mut().drain(..).collect();
+                for (level, msg) in queued {
+                    handler(level, &msg, None, &ConsoleStacks::default());
+                }
+            }
+        }
+    }
+
+    pub(crate) fn set_interrupt(&mut self, word: Arc<AtomicU64>, turn: u64) {
+        self.vm.set_interrupt(word, turn);
+    }
+
+    pub(crate) fn end_turn(&mut self) {
+        let _ = self.vm.end_of_turn();
+        self.vm.release_finalized();
+    }
+
+    pub(crate) fn collect(&mut self) {
+        self.vm.collect();
+        self.vm.release_finalized();
+    }
+
+    pub(crate) fn host_script_compiles(&self) -> u64 {
+        self.host_compiles
+    }
+
+    pub(crate) fn evaluate_script(&mut self, source: &str, drain_jobs: bool) -> Result<JsValue, JsError> {
+        self.vm.release_finalized();
+        let main = compile_script(source, COMPILE_STACK).map_err(map_compile_err)?;
+        let prog = self
+            .vm
+            .load(&main)
+            .map_err(|_| JsError::ExecutionError("Script verification failed".into()))?;
+        let realm = self.current_sg_realm()?;
+        let val = self.vm.with_realm(realm, || {
+            let cx = self.vm.scope();
+            let result = cx.run(prog);
+            match result {
+                Ok(v) => Ok(from_sg_value(&cx, v)),
+                Err(h) => Err(format_halt(&self.vm, h)),
+            }
+        });
+        if drain_jobs {
+            let job_res = self.vm.run_jobs();
+            let _ = self.vm.end_of_turn();
+            self.vm.release_finalized();
+            if let Err(Halt::Interrupted) = job_res {
+                self.deadline.hit.set(true);
+                if val.is_ok() {
+                    return Err(JsError::ExecutionError("Script execution interrupted".into()));
+                }
+            }
+        }
+        val.map_err(JsError::ExecutionError)
+    }
+
+    fn host_function(&mut self, wrapped: String) -> Result<Persistent, JsError> {
+        self.host_fn_uses += 1;
+        let uses = self.host_fn_uses;
+        let realm_idx = self.current_realm.0;
+        if let Some((handle, used)) = self
+            .host_fns
+            .get_mut(&realm_idx)
+            .and_then(|fns| fns.get_mut(wrapped.as_str()))
+        {
+            *used = uses;
+            return Ok(*handle);
+        }
+        self.host_compiles += 1;
+        let main = compile_script(&wrapped, COMPILE_STACK).map_err(map_compile_err)?;
+        let prog = self
+            .vm
+            .load(&main)
+            .map_err(|_| JsError::ExecutionError("Host script verification failed".into()))?;
+        let handle = self.in_current_realm(|vm| {
+            let cx = vm.scope();
+            let val = cx
+                .run(prog)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            if !cx.is_callable(val) {
+                return Err(JsError::ExecutionError("host script is not a function".into()));
+            }
+            Ok(cx.pin(val))
+        })?;
+        let fns = self.host_fns.entry(realm_idx).or_default();
+        if fns.len() >= HOST_FN_CAP {
+            if let Some(oldest) = fns.iter().min_by_key(|(_, (_, u))| *u).map(|(k, _)| k.clone()) {
+                if let Some((old_h, _)) = fns.remove(&oldest) {
+                    self.vm.unpin(old_h);
+                }
+            }
+        }
+        fns.insert(wrapped.into_boxed_str(), (handle, uses));
+        Ok(handle)
+    }
+
+    pub(crate) fn call_with_host(
+        &mut self,
+        source: &str,
+        args: &[&str],
+        drain_jobs: bool,
+    ) -> Result<JsValue, JsError> {
+        self.vm.release_finalized();
+        let wrapped = format!("(function (__rk, __a, __realm) {{\n{source}\n}})");
+        let func_handle = self.host_function(wrapped)?;
+        let host_handle = self.current_host_handle()?;
+        let realm_num = self.current_realm.0 as f64;
+        let val = self.in_current_realm(|vm| {
+            let cx = vm.scope();
+            let func = cx
+                .pinned(func_handle)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            let host = cx
+                .pinned(host_handle)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            let mut str_args = Vec::with_capacity(args.len());
+            for a in args {
+                str_args.push(
+                    cx.string(a)
+                        .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?,
+                );
+            }
+            let arr = cx
+                .array_of(&str_args)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            let r = cx.number(realm_num);
+            let out = cx
+                .call(func, cx.undefined(), &[host, arr, r])
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            Ok(from_sg_value(&cx, out))
+        });
+        if drain_jobs {
+            let _ = self.vm.run_jobs();
+            let _ = self.vm.end_of_turn();
+            self.vm.release_finalized();
+        }
+        val
+    }
+
+    pub(crate) fn reserve_slots(&mut self, shared: bool, names: &[&str]) -> Result<(), JsError> {
+        let target = if shared {
+            self.shared
+        } else {
+            self.current_host_handle()?
+        };
+        self.in_current_realm(|vm| {
+            let cx = vm.scope();
+            let obj = cx
+                .pinned(target)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            for name in names {
+                let s = cx.child();
+                let key = s
+                    .key(name)
+                    .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+                let exists = s
+                    .has_own(obj, key)
+                    .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+                if !exists {
+                    s.define(obj, key, s.undefined(), Attrs::DATA)
+                        .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn define_private_symbols(&mut self, names: &[&str]) -> Result<(), JsError> {
+        let target = self.current_host_handle()?;
+        self.in_current_realm(|vm| {
+            let cx = vm.scope();
+            let obj = cx
+                .pinned(target)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            for name in names {
+                let s = cx.child();
+                let desc = s
+                    .string(name)
+                    .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+                let sym = s
+                    .symbol(desc)
+                    .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+                let key = s
+                    .key(name)
+                    .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+                s.define(obj, key, sym, Attrs::DATA)
+                    .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            }
+            Ok(())
+        })
+    }
+
+    pub(crate) fn keep_function(&mut self, source: &str) -> Result<KeptFunction, JsError> {
+        let main = compile_script(source, COMPILE_STACK).map_err(map_compile_err)?;
+        let prog = self
+            .vm
+            .load(&main)
+            .map_err(|_| JsError::ExecutionError("Script verification failed".into()))?;
+        let handle = self.in_current_realm(|vm| {
+            let cx = vm.scope();
+            let val = cx
+                .run(prog)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            if !cx.is_callable(val) {
+                return Err(JsError::ExecutionError(format!("{source} is not a function")));
+            }
+            Ok(cx.pin(val))
+        })?;
+        self.kept.push(handle);
+        Ok(KeptFunction {
+            runtime: self.kept_owner,
+            index: self.kept.len() - 1,
+        })
+    }
+
+    pub(crate) fn call_kept(&mut self, function: KeptFunction, args: &[JsValue]) -> Result<JsValue, JsError> {
+        if function.runtime != self.kept_owner {
+            return Err(JsError::ExecutionError("a kept function from another runtime".into()));
+        }
+        let Some(&handle) = self.kept.get(function.index) else {
+            return Err(JsError::ExecutionError("no such kept function".into()));
+        };
+        let res = self.in_current_realm(|vm| {
+            let cx = vm.scope();
+            let callee = cx
+                .pinned(handle)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            let mut sg_args = Vec::with_capacity(args.len());
+            for a in args {
+                sg_args.push(
+                    to_sg_value(&cx, a.clone())
+                        .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?,
+                );
+            }
+            let out = cx
+                .call(callee, cx.undefined(), &sg_args)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            Ok(from_sg_value(&cx, out))
+        });
+        let _ = self.vm.run_jobs();
+        let _ = self.vm.end_of_turn();
+        self.vm.release_finalized();
+        res
+    }
+
+    fn define_global_native(
+        &mut self,
+        name: &str,
+        length: usize,
+        func: sg_vm::NativeFn<HeapStore>,
+    ) -> Result<(), JsError> {
+        self.in_current_realm(|vm| {
+            let cx = vm.scope();
+            let global = cx.at(intrinsic::GLOBAL);
+            let f = cx
+                .function(name, length as u32, func)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            let key = cx
+                .key(name)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))?;
+            cx.define(global, key, f, Attrs::HIDDEN)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))
+        })
+    }
+
+    pub(crate) fn register_plain(
+        &mut self,
+        name: &str,
+        length: usize,
+        func: HostFunctionWithCaller,
+    ) -> Result<(), JsError> {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state
+                .callbacks
+                .borrow_mut()
+                .insert(name.to_owned(), Rc::new(Callback::Plain { func }));
+        }
+        self.define_global_native(name, length, dispatch_registered)
+    }
+
+    pub(crate) fn register_stack(
+        &mut self,
+        name: &str,
+        length: usize,
+        func: HostFunctionWithStack,
+    ) -> Result<(), JsError> {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state
+                .callbacks
+                .borrow_mut()
+                .insert(name.to_owned(), Rc::new(Callback::Stack { func }));
+        }
+        self.define_global_native(name, length, dispatch_registered)
+    }
+
+    pub(crate) fn register_handle(
+        &mut self,
+        name: &str,
+        length: usize,
+        func: HandleFunction,
+    ) -> Result<(), JsError> {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state
+                .callbacks
+                .borrow_mut()
+                .insert(name.to_owned(), Rc::new(Callback::Handle { func }));
+        }
+        self.define_global_native(name, length, dispatch_registered)
+    }
+
+    pub(crate) fn register_group(
+        &mut self,
+        name: &str,
+        length: usize,
+        func: GroupFunction,
+    ) -> Result<(), JsError> {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state
+                .callbacks
+                .borrow_mut()
+                .insert(name.to_owned(), Rc::new(Callback::Group { func }));
+        }
+        self.define_global_native(name, length, dispatch_registered)
+    }
+
+    pub(crate) fn register_html_dda(&mut self, name: &str) -> Result<(), JsError> {
+        self.define_global_native(name, 0, html_dda_native)
+    }
+
+    pub(crate) fn register_script_runner(&mut self, name: &str) -> Result<(), JsError> {
+        self.define_global_native(name, 1, script_runner_native)
+    }
+
+    pub(crate) fn stash_base64(&mut self, key: u64, base64: &str) -> bool {
+        let cleaned: String = base64.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        match B64_LOOSE.decode(cleaned.as_bytes()) {
+            Ok(bytes) => {
+                self.byte_stash.borrow_mut().insert(key, bytes);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+}
