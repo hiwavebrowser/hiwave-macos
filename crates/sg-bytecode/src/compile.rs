@@ -2508,8 +2508,7 @@ impl<'a> Body<'a, '_> {
                 let t = self.or_temp(d)?;
                 let end = self.asm.label();
                 self.read(name, Some(t))?;
-                if self.try_with_assign(name, a, d)? { return Ok(()); }
-        let op = match a.op() {
+                let op = match a.op() {
                     AssignOp::BoolAnd => LogicalOp::And,
                     AssignOp::BoolOr => LogicalOp::Or,
                     _ => LogicalOp::Coalesce,
@@ -2714,8 +2713,7 @@ impl<'a> Body<'a, '_> {
                 let t = self.or_temp(d)?;
                 let end = self.asm.label();
                 self.load(r, t)?;
-                if self.try_with_assign(name, a, d)? { return Ok(()); }
-        let op = match a.op() {
+                let op = match a.op() {
                     AssignOp::BoolAnd => LogicalOp::And,
                     AssignOp::BoolOr => LogicalOp::Or,
                     _ => LogicalOp::Coalesce,
