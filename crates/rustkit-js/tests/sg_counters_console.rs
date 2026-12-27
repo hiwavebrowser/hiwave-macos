@@ -38,7 +38,7 @@ fn console_assert_count_time_table_group_and_trace() {
     let mut rt = JsRuntime::new().unwrap();
     let logs: Arc<Mutex<Vec<(LogLevel, String)>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = logs.clone();
-    rt.set_console_handler(Arc::new(move |level, msg, _, _| {
+    rt.set_console_handler(Arc::new(move |level, msg: &str, _, _| {
         sink.lock().unwrap().push((level, msg.to_owned()));
     }));
 
@@ -64,14 +64,14 @@ fn console_assert_count_time_table_group_and_trace() {
     rt.flush_console();
 
     let entries = logs.lock().unwrap();
-    assert!(entries.iter().any(|(l, m)| *l == LogLevel::Error && m.contains("Assertion failed: broken")), "{entries:?}");
+    assert!(entries.iter().any(|(l, m)| matches!(l, LogLevel::Error) && m.contains("Assertion failed: broken")), "{entries:?}");
     assert!(!entries.iter().any(|(_, m)| m.contains("should not appear")), "{entries:?}");
-    assert!(entries.iter().any(|(l, m)| *l == LogLevel::Info && m == "hits: 1"), "{entries:?}");
-    assert!(entries.iter().any(|(l, m)| *l == LogLevel::Info && m == "hits: 2"), "{entries:?}");
-    assert!(entries.iter().any(|(l, m)| *l == LogLevel::Warn && m.contains("Count for 'missing'")), "{entries:?}");
-    assert!(entries.iter().any(|(l, m)| *l == LogLevel::Info && m.starts_with("t: ") && m.contains("mid")), "{entries:?}");
-    assert!(entries.iter().any(|(l, m)| *l == LogLevel::Warn && m.contains("Timer 't' does not exist")), "{entries:?}");
-    assert!(entries.iter().any(|(l, m)| *l == LogLevel::Log && m == "row"), "{entries:?}");
-    assert!(entries.iter().any(|(l, m)| *l == LogLevel::Log && m == "grp"), "{entries:?}");
-    assert!(entries.iter().any(|(l, m)| *l == LogLevel::Log && m == "here"), "{entries:?}");
+    assert!(entries.iter().any(|(l, m)| matches!(l, LogLevel::Info) && m == "hits: 1"), "{entries:?}");
+    assert!(entries.iter().any(|(l, m)| matches!(l, LogLevel::Info) && m == "hits: 2"), "{entries:?}");
+    assert!(entries.iter().any(|(l, m)| matches!(l, LogLevel::Warn) && m.contains("Count for 'missing'")), "{entries:?}");
+    assert!(entries.iter().any(|(l, m)| matches!(l, LogLevel::Info) && m.starts_with("t: ") && m.contains("mid")), "{entries:?}");
+    assert!(entries.iter().any(|(l, m)| matches!(l, LogLevel::Warn) && m.contains("Timer 't' does not exist")), "{entries:?}");
+    assert!(entries.iter().any(|(l, m)| matches!(l, LogLevel::Log) && m == "row"), "{entries:?}");
+    assert!(entries.iter().any(|(l, m)| matches!(l, LogLevel::Log) && m == "grp"), "{entries:?}");
+    assert!(entries.iter().any(|(l, m)| matches!(l, LogLevel::Log) && m == "here"), "{entries:?}");
 }
