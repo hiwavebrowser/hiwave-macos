@@ -4,7 +4,10 @@ mod many;
 mod rejected;
 mod state;
 
-pub use rejected::{announce, end_of_turn, late_handlers};
+pub use rejected::{
+    announce, announce_one, clear_rejections, end_of_turn, has_pending_rejections, late_handler_one, late_handlers,
+    rejection_info, RejectionInfo,
+};
 pub use state::queue_call;
 
 use crate::iterator::wrong_receiver;
@@ -66,8 +69,9 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     state::begin(cx, promise);
     let (resolve, reject) = resolving_pair(cx, promise)?;
     if let Some(error) = caught(cx, cx.call(executor, cx.undefined(), &[resolve, reject]))?.err() {
+        let thrown = cx.take_throw_site().map(|s| s.origin).unwrap_or_default();
         if unused(cx, reject)? {
-            cx.call(reject, cx.undefined(), &[error])?;
+            cx.with_origin(thrown, || cx.call(reject, cx.undefined(), &[error]))?;
         }
     }
     Ok(promise)

@@ -67,7 +67,7 @@ impl<S: Store> Vm<S> {
     /// [`sg_bytecode::Op::AsyncSettle`]: settles the promise of async state `g` with `a`, drops its frame, and writes
     /// the promise to `d`.
     #[inline(never)]
-    pub(crate) fn async_settle(&self, base: usize, d: u8, g: u8, a: u8, reject: i8) -> R<()> {
+    pub(crate) fn async_settle(&self, origin: &crate::ScriptOrigin, base: usize, d: u8, g: u8, a: u8, reject: i8) -> R<()> {
         let cx = Scope::open(self);
         let (state, value) = {
             let regs = self.store.registers();
@@ -79,6 +79,8 @@ impl<S: Store> Vm<S> {
         if reject == 0 {
             (self.promises.get().resolve)(&cx, promise, value)?;
         } else {
+            let effective = self.origin.take_throw().map(|s| s.origin).unwrap_or_else(|| origin.clone());
+            let _origin_guard = self.origin.enter_origin(effective);
             (self.promises.get().reject)(&cx, promise, value)?;
         }
         self.store.registers()[base + usize::from(d)].set(cx.peek(promise));

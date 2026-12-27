@@ -3,7 +3,7 @@
 use crate::types::JsValue;
 use sg_store::HeapStore;
 use sg_vm::{Class, Halt, Local, Scope, Side, Vm, Zone};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -111,13 +111,14 @@ impl BlobStore {
 
 pub(crate) type Blobs = Rc<RefCell<BlobStore>>;
 
-/// System wall clock for `Date.now()` / `Intl`.
-pub(crate) struct SystemClock;
+/// System wall clock for `Date.now()` / `Intl`, also carrying the host rejection-tracking toggle.
+pub(crate) struct SystemClock {
+    pub(crate) tracks_rejections: Rc<Cell<bool>>,
+}
 
 impl sg_vm::Host for SystemClock {
     fn tracks_rejections(&self) -> bool {
-        // Enable when this backend has a consumer for the rejection lists.
-        false
+        self.tracks_rejections.get()
     }
 
     fn now(&self) -> f64 {

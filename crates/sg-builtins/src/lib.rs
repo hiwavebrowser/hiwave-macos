@@ -44,7 +44,10 @@ mod typed;
 pub use typed::{blank_pixels, host_buffer, host_byte_array};
 mod weak;
 
-pub use promise::{announce, end_of_turn, late_handlers, queue_call, queue_microtask};
+pub use promise::{
+    announce, announce_one, clear_rejections, end_of_turn, has_pending_rejections, late_handler_one, late_handlers,
+    queue_call, queue_microtask, rejection_info, RejectionInfo,
+};
 use sg_vm::{intrinsic, kept, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
 /// What a native function returns.
