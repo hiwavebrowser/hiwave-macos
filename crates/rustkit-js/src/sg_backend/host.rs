@@ -2,6 +2,7 @@
 //! synchronous script runner for the Striped Gorilla backend.
 
 use super::convert::{describe_sg_value, from_sg_value, to_sg_value, Blobs, PixelSlot, Stash};
+use super::module::SgModuleHost;
 use crate::limits::ExecutionDeadline;
 use crate::types::{
     ConsoleHandler, ConsoleStacks, ErrorReport, GroupFunction, HandleFunction, HostFunctionWithCaller,
@@ -44,6 +45,7 @@ pub(crate) struct SgHostState {
     pub(crate) byte_stash: Stash,
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
+    pub(crate) modules: Rc<RefCell<SgModuleHost>>,
     pub(crate) sync_net: SyncNet,
     pub(crate) modal: Modal,
     pub(crate) script_filter: ScriptFilter,
@@ -356,6 +358,7 @@ pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
         e.define(console, e.key(name)?, f, Attrs::HIDDEN)?;
     }
     let eval_fn = cx.function("eval", 1, global_eval)?;
+    cx.keep(sg_vm::kept::EVAL, eval_fn);
     cx.define(global, cx.key("eval")?, eval_fn, Attrs::HIDDEN)?;
     let fn_proto = cx.at(intrinsic::FUNCTION_PROTO);
     if cx.is_object(fn_proto) {

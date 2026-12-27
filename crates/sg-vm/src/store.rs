@@ -559,6 +559,10 @@ pub trait Store {
     /// Keeps a string for good and returns its number: the same number for the same units. A string that is an array
     /// index may be interned, but it is never a [`Key::Name`].
     fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory>;
+    /// Permanently pins `atom` so safe-point metadata sweeps never reclaim it (e.g. bytecode constants and names).
+    fn pin_atom(&self, _atom: u32) {}
+    /// Sweeps dead metadata (shapes, unreferenced dynamic atoms, and collected dynamic symbols) at a safe point.
+    fn sweep_metadata(&self) {}
     /// The string or BigInt kept under this number.
     fn atom(&self, atom: u32) -> Self::V;
 

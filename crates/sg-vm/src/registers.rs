@@ -42,15 +42,15 @@ pub mod intrinsic {
         /// and length that stops the program when it is called.
         ARRAY_VALUES: 21, 1;
         /// An array with what the modules keep, once there is one: see `interp/module.rs`.
-        MODULES: 94, 1;
+        MODULES: 95, 1;
         /// An array of the arrays that tagged templates give their functions, once there is one.
-        TEMPLATES: 95, 1;
+        TEMPLATES: 96, 1;
         /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
-        FIRST_JOB: 96, 1;
-        LAST_JOB: 97, 1;
+        FIRST_JOB: 97, 1;
+        LAST_JOB: 98, 1;
     }
     /// Where the first frame starts.
-    pub const FLOOR: usize = 98;
+    pub const FLOOR: usize = 99;
 }
 
 /// The built-in library's: its own objects that are not reachable from a global. They are between
@@ -96,8 +96,8 @@ pub mod kept {
         ERROR_TO_STRING: 60, 1;
         AGGREGATE_ERROR_PROTO: 61, 1;
         BUFFER: 62, 1;
-        /// `%AsyncIteratorPrototype%`.
-        ASYNC_ITERATOR_PROTO: 63, 1;
+        /// The realm's intrinsic `eval` function, used to distinguish direct `eval(...)` from shadowed calls.
+        EVAL: 63, 1;
         DATA_VIEW: 64, 1;
         /// `%AsyncGeneratorFunction.prototype%` and `%AsyncGeneratorPrototype%`.
         ASYNC_GENERATOR_FUNCTION_PROTO: 65, 1;
@@ -123,6 +123,8 @@ pub mod kept {
         REGEXP_CONSTRUCTOR: 91, 1;
         REGEXP_ITERATOR_PROTO: 92, 1;
         LIST_FORMAT_PROTO: 93, 1;
+        /// `%AsyncIteratorPrototype%`.
+        ASYNC_ITERATOR_PROTO: 94, 1;
     }
 }
 

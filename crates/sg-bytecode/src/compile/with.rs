@@ -33,6 +33,8 @@ impl Body<'_, '_> {
             private: HashMap::new(),
             id,
             with_obj: true,
+            eval_vars: false,
+            var_scope: false,
         });
         let res = self.statement(w.statement());
         self.chain.pop();
@@ -91,7 +93,7 @@ impl Body<'_, '_> {
         if !scopes.is_empty() {
             return self.with_read(&scopes, name, d);
         }
-        self.read_static(name, d)
+        self.eval_read(name, d)
     }
 
     pub(super) fn write(&mut self, name: Sym, a: u8) -> R {
@@ -99,7 +101,7 @@ impl Body<'_, '_> {
         if !scopes.is_empty() {
             return self.with_write(&scopes, name, a);
         }
-        self.write_static(name, a)
+        self.eval_write(name, a)
     }
 
     pub(super) fn ident_callee(&mut self, name: Sym, w: u8, this: u8) -> R {
@@ -107,7 +109,7 @@ impl Body<'_, '_> {
         if !scopes.is_empty() {
             return self.with_callee(&scopes, name, w, this);
         }
-        self.read_static(name, Some(w))?;
+        self.eval_read(name, Some(w))?;
         self.undefined(this);
         Ok(())
     }
@@ -118,19 +120,13 @@ impl Body<'_, '_> {
             self.with_typeof(&scopes, name, d)?;
             return Ok(true);
         }
-        if self.find(name).is_none() {
-            let (t, key, fb) = (self.temp()?, self.name(name)?, self.asm.feedback()?);
-            self.asm.emit(Op::LoadGlobalOrUndefined { d: t, name: key, fb });
-            self.asm.emit(Op::TypeOf { d, a: t });
-            return Ok(true);
-        }
-        Ok(false)
+        self.eval_typeof_ident(name, d)
     }
 
     pub(super) fn delete_ident(&mut self, name: Sym, d: u8) -> R {
         let scopes = self.with_scopes_above(name);
         if scopes.is_empty() {
-            return unsupported("delete of a name");
+            return self.eval_delete(name, d);
         }
         self.with_delete(&scopes, name, d)
     }

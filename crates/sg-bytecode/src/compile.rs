@@ -35,6 +35,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod async_fn;
+mod eval;
 mod generator;
 mod iteration;
 mod module;
@@ -45,8 +46,10 @@ mod with;
 use source::SourceMap;
 use boa_ast::LinearSpan;
 mod tagged;
+mod using;
 use generator::Hoisted;
 use iteration::Bind;
+pub use eval::compile_direct_eval;
 pub use module::compile_module;
 pub use script::compile_script;
 
@@ -211,6 +214,8 @@ struct ScopeRec {
     id: usize,
     /// True for a `with (obj)` object environment whose slot 0 holds `obj`.
     with_obj: bool,
+    eval_vars: bool,
+    var_scope: bool,
 }
 
 struct Target {
@@ -364,6 +369,8 @@ struct Body<'a, 'b> {
     generator: Option<u8>,
     /// The register an async function keeps its promise and suspended state in.
     async_ctx: Option<u8>,
+    /// Active disposal stack registers for `using` / `await using` scopes, innermost last.
+    using_stacks: Vec<u8>,
     ctx: Context,
     /// The constructor of a class that extends, itself: what it returns is checked.
     derived: bool,
@@ -371,6 +378,7 @@ struct Body<'a, 'b> {
     number_key: bool,
     /// The code of a module: the bindings of the function around it are its own.
     module: bool,
+    has_direct_eval: bool,
 }
 
 /// A property of an object: both in registers, or the name a constant.
@@ -418,7 +426,8 @@ impl<'a> Unit<'a> {
                 unit: self, asm: Assembler::new(), chain: &mut *chain, depth, flags, try_: attempt, retry: false, next_nested: 0, next_scope: 0,
                 top: usize::from(params) + 2, near: usize::from(params) + 2, far: 0, targets: Vec::new(), labels: Vec::new(),
                 jumped_over: false, uses_this: false, fields_first: false, generator: None, async_ctx: None,
-                ctx: Context::default(), derived: false, number_key: false, module: false, completion: None,
+                using_stacks: Vec::new(),
+                ctx: Context::default(), derived: false, number_key: false, module: false, completion: None, has_direct_eval: false,
             };
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
@@ -479,6 +488,7 @@ fn may_assign(e: &Expression) -> bool {
         Expression::Unary(u) => may_assign(u.target()),
         Expression::Binary(b) => may_assign(b.lhs()) || may_assign(b.rhs()),
         Expression::Call(c) => may_assign(c.function()) || c.args().iter().any(may_assign),
+        Expression::ImportCall(i) => may_assign(i.specifier()) || i.options().is_some_and(may_assign),
         Expression::New(n) => may_assign(n.constructor()) || n.arguments().iter().any(may_assign),
         Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
             may_assign(p.target()) || matches!(p.field(), PropertyAccessField::Expr(e) if may_assign(e))
@@ -490,7 +500,7 @@ fn may_assign(e: &Expression) -> bool {
 /// Whether [`Body::expr_to`] writes the destination only once, last: then it may be a variable the expression reads.
 fn writes_last(e: &Expression) -> bool {
     match e {
-        Expression::Literal(_) | Expression::Identifier(_) | Expression::Call(_) | Expression::Unary(_) => true,
+        Expression::Literal(_) | Expression::Identifier(_) | Expression::Call(_) | Expression::ImportCall(_) | Expression::Unary(_) => true,
         Expression::FunctionExpression(_)
         | Expression::ArrowFunction(_)
         | Expression::AsyncFunctionExpression(_)
@@ -542,6 +552,7 @@ fn same_when_strict(e: &Expression) -> bool {
         Expression::Unary(u) => u.op() != UnaryOp::Delete && same_when_strict(u.target()),
         Expression::Binary(b) => same_when_strict(b.lhs()) && same_when_strict(b.rhs()),
         Expression::Call(c) => same_when_strict(c.function()) && c.args().iter().all(same_when_strict),
+        Expression::ImportCall(i) => same_when_strict(i.specifier()) && i.options().is_none_or(same_when_strict),
         Expression::TaggedTemplate(t) => same_when_strict(t.tag()) && t.exprs().iter().all(same_when_strict),
         Expression::New(n) => same_when_strict(n.constructor()) && n.arguments().iter().all(same_when_strict),
         Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
@@ -596,11 +607,11 @@ impl<'a> Body<'a, '_> {
 
     /// Opens a scope. `analysed` are the parser's scopes for it: a name is captured if the first that has it says so.
     fn enter(&mut self, analysed: &[&Scope], declare: impl FnOnce(&mut Self, &mut Vec<Decl>)) -> R {
-        let (interner, own) = (self.unit.interner, self.unit.own);
+        let (interner, own, has_eval) = (self.unit.interner, self.unit.own, self.has_direct_eval);
         // The parser's scopes say which names a function inside uses. They know nothing of the compiler's own
         // bindings, which are kept in the environment in case a function inside reads them.
         let captured = |name: Sym| {
-            own.has(name) || {
+            has_eval || own.has(name) || {
                 let name = interner.resolve_expect(name).utf16().into();
                 analysed.iter().find_map(|s| s.get_binding_reference(&name)).is_some_and(|b| !b.local())
             }
@@ -681,7 +692,7 @@ impl<'a> Body<'a, '_> {
                 self.free(r);
             }
         }
-        self.chain.push(ScopeRec { function: self.depth, env, names, private, id, with_obj: false });
+        self.chain.push(ScopeRec { function: self.depth, env, names, private, id, with_obj: false, eval_vars: false, var_scope: false });
         Ok(())
     }
 
@@ -874,7 +885,11 @@ impl<'a> Body<'a, '_> {
             let StatementListItem::Declaration(d) = item else { continue };
             match &**d {
                 Declaration::Lexical(d) => {
-                    let kind = if d.is_const() { Kind::Const } else { Kind::Let };
+                    let kind = if matches!(d, LexicalDeclaration::Const(_) | LexicalDeclaration::Using(_) | LexicalDeclaration::AwaitUsing(_)) {
+                        Kind::Const
+                    } else {
+                        Kind::Let
+                    };
                     out.extend(bound_names(d).into_iter().map(|name| Decl { name, kind, value: None }));
                 }
                 Declaration::ClassDeclaration(c) => out.push(Decl { name: c.name().sym(), kind: Kind::Let, value: None }),
@@ -886,9 +901,6 @@ impl<'a> Body<'a, '_> {
     // ---- functions ----
 
     fn closure_of(&mut self, d: &FunctionDeclaration, r: u8) -> R {
-        if d.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
         self.closure(Some(d.name().sym()), "", false, false, false, d.parameters(), d.body(), d.scopes(), None, Some(d.linear_span()), r)
     }
 
@@ -950,9 +962,6 @@ impl<'a> Body<'a, '_> {
         for e in c.elements {
             match e {
                 ClassElement::MethodDefinition(m) => {
-                    if m.contains_direct_eval() {
-                        return unsupported("direct eval");
-                    }
                     if let ClassElementName::PrivateName(name) = m.name() {
                         private.push(name.description());
                         private_methods |= !m.is_static();
@@ -1029,7 +1038,6 @@ impl<'a> Body<'a, '_> {
         let in_constructor = Context { home: Home::Prototype, bound_this: derived, fields: has_fields };
         let name = c.name;
         let constructor = match c.constructor {
-            Some(k) if k.contains_direct_eval() => return unsupported("direct eval"),
             Some(k) => self.nest(c.span, |unit, chain| {
                 let (params, text) = (k.parameters(), name.map(|n| unit.text(n)).unwrap_or_default());
                 if params.as_ref().len() > LOCAL_LIMIT - 2 {
@@ -1556,16 +1564,10 @@ impl<'a> Body<'a, '_> {
     }
 
     fn function_expression(&mut self, f: &FunctionExpression, name: Option<Sym>, d: u8) -> R {
-        if f.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
         self.closure(name, "", f.has_binding_identifier(), false, false, f.parameters(), f.body(), f.scopes(), f.name_scope(), f.linear_span(), d)
     }
 
     fn arrow_function(&mut self, f: &ArrowFunction, name: Option<Sym>, d: u8) -> R {
-        if f.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
         self.closure(name, "", false, true, false, f.parameters(), f.body(), f.scopes(), None, Some(f.linear_span()), d)
     }
 
@@ -1586,9 +1588,10 @@ impl<'a> Body<'a, '_> {
         let named = |n: Sym| n == Sym::ARGUMENTS;
         let hidden = params.as_ref().iter().any(|p| bound_names(p.variable()).into_iter().any(named))
             || (!split && (functions.iter().any(|d| named(d.name())) || lexically_declared_names(body).into_iter().any(named)));
+        let has_eval = self.init_eval_flags(params, body);
         // Beside default expressions a body `var arguments` is a new variable that starts as the object, so the
         // object is wanted even when no code names the parameters' own `arguments`.
-        let wanted = scopes.arguments_object_accessed() || (split && vars.iter().copied().any(named));
+        let wanted = has_eval || scopes.arguments_object_accessed() || (split && vars.iter().copied().any(named));
         let object = if !self.flags.arrow && !hidden && wanted {
             // The frame starts with it in the register after the parameters.
             let r = self.temp()?;
@@ -1600,7 +1603,7 @@ impl<'a> Body<'a, '_> {
             None
         };
         // `new.target` is read here or in an arrow function inside: the frame has it in the next register.
-        let target = if !self.flags.arrow && (self.derived || contains(params, ContainsSymbol::NewTarget) || contains(body, ContainsSymbol::NewTarget)) {
+        let target = if !self.flags.arrow && (has_eval || self.derived || contains(params, ContainsSymbol::NewTarget) || contains(body, ContainsSymbol::NewTarget)) {
             let r = self.temp()?;
             self.flags.new_target = true;
             Some(r)
@@ -1645,6 +1648,7 @@ impl<'a> Body<'a, '_> {
         scopes_for_params.extend(name_scope);
         let in_turn: Vec<Sym> = param_names.iter().map(|d| d.name).filter(|_| split).collect();
         let shared: Vec<Sym> = param_names.iter().map(|d| d.name).filter(|_| self.flags.mapped).collect();
+        self.maybe_enter_eval_vars(has_eval)?;
         self.enter(&scopes_for_params, |f, s| {
             s.extend(own);
             s.extend(object.map(|r| Decl { name: Sym::ARGUMENTS, kind: Kind::Var, value: Some(r) }));
@@ -1656,6 +1660,7 @@ impl<'a> Body<'a, '_> {
                 locals(f, s);
             }
         })?;
+        if !split { self.mark_var_scope(); }
         // An argument that was passed and its parameter are one variable: the parameter's, in the environment. Of
         // parameters with one name the last is the variable.
         for (i, &name) in shared.iter().enumerate() {
@@ -1698,6 +1703,7 @@ impl<'a> Body<'a, '_> {
             // The body's `var`s are new bindings; one named as a parameter starts with its value.
             let copies: Vec<(Sym, usize, Bound)> = vars.iter().filter_map(|&n| self.find(n).filter(|(i, _)| self.chain[*i].function == self.depth).map(|(i, b)| (n, i, b))).collect();
             self.enter(&analysed, locals)?;
+            self.mark_var_scope();
             for (name, i, b) in copies.into_iter().filter(|(n, _, b)| b.kind == Kind::Var || in_turn.contains(n)) {
                 let t = self.temp()?;
                 self.get(i, b.place, t)?;
@@ -1717,7 +1723,11 @@ impl<'a> Body<'a, '_> {
                 self.async_ctx = self.generator;
             }
         }
-        self.statements(body.statement_list())?;
+        if let Some(has_await) = using::using_mode(body.statement_list()) {
+            self.with_using_scope(has_await, |f| f.statements(body.statement_list()))?;
+        } else {
+            self.statements(body.statement_list())?;
+        }
         if let Some(start) = async_start {
             self.async_finish(start)?;
         }
@@ -1759,10 +1769,11 @@ impl<'a> Body<'a, '_> {
     }
 
     fn lexical(&mut self, d: &LexicalDeclaration) -> R {
-        if matches!(d, LexicalDeclaration::Using(_) | LexicalDeclaration::AwaitUsing(_)) {
-            return unsupported("using");
+        match d {
+            LexicalDeclaration::Using(v) => self.using_lexical(v.as_ref(), false),
+            LexicalDeclaration::AwaitUsing(v) => self.using_lexical(v.as_ref(), true),
+            _ => self.variables(d.variable_list().as_ref(), true),
         }
-        self.variables(d.variable_list().as_ref(), true)
     }
 
     fn variables(&mut self, list: &[Variable], lexical: bool) -> R {
@@ -2210,6 +2221,7 @@ impl<'a> Body<'a, '_> {
                 self.get(i, b.place, d)?;
             }
             Expression::ImportMeta(_) => self.import_meta(d)?,
+            Expression::ImportCall(i) => self.import_call(i, d)?,
             Expression::GeneratorExpression(g) => return self.generator_expression(g, g.name().map(Identifier::sym), d),
             Expression::Yield(y) => return self.yield_(y, d),
             Expression::AsyncFunctionExpression(f) => self.async_expression(f, f.name().map(Identifier::sym), d)?,
@@ -2362,7 +2374,7 @@ impl<'a> Body<'a, '_> {
             UpdateTarget::PropertyAccess(_) => return unsupported("super"),
         };
         let name = id.sym();
-        if self.try_with_update(name, u, d)? { return Ok(()); }
+        if self.try_with_update(name, u, d)? || self.try_eval_update(name, u, d)? { return Ok(()); }
         let mut a = self.read(name, None)?;
         let fb = self.asm.feedback()?;
         if let (true, Some(d)) = (post, d) {
@@ -2493,7 +2505,7 @@ impl<'a> Body<'a, '_> {
                 return Ok(());
             }
         };
-        if self.try_with_assign(name, a, d)? { return Ok(()); }
+        if self.try_with_assign(name, a, d)? || self.try_eval_assign(name, a, d)? { return Ok(()); }
         let op = match a.op() {
             AssignOp::Assign => {
                 // Straight into the variable when nothing can stop or see the write.
@@ -2583,7 +2595,7 @@ impl<'a> Body<'a, '_> {
             function = p.expression();
         }
         if matches!(function, Expression::Identifier(id) if self.unit.text(id.sym()) == "eval") {
-            return unsupported("direct eval");
+            return self.compile_direct_eval_call(c, w, this, d);
         }
         self.callee(function, w, this)?;
         // The parser's call span starts at the arguments. A stack names the callee.
