@@ -46,3 +46,12 @@ var e = new Error('m'); print(typeof e.stack);
 function wide() { let marker = '🌊🌊'; return new Error(marker); }
 Error.stackTraceLimit = 1;
 show(wide());
+Error.stackTraceLimit = 5;
+function nested() {
+    return [1].map(function outer() {
+        return [2].map(function inner() { return new Error('nested'); })[0];
+    })[0];
+}
+show(nested());
+Error.stackTraceLimit = 2;
+show(nested());

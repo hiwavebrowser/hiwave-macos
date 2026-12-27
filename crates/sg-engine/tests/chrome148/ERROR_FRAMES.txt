@@ -1,4 +1,4 @@
-==== sg-case 88eb7fad6df0caf4
+==== sg-case 6b6f4454141e8710
 Renamed: bad
     at leaf (<anonymous>:10:12)
     at middle (<anonymous>:13:12)
@@ -25,4 +25,13 @@ string
 string
 Error: 🌊🌊
     at wide (<anonymous>:46:47)
+Error: nested
+    at inner (<anonymous>:52:50)
+    at Array.map (<anonymous>)
+    at outer (<anonymous>:52:20)
+    at Array.map (<anonymous>)
+    at nested (<anonymous>:51:16)
+Error: nested
+    at inner (<anonymous>:52:50)
+    at Array.map (<anonymous>)
 # ok
