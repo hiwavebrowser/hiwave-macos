@@ -65,16 +65,24 @@ impl<'a> Body<'a, '_> {
         Ok(())
     }
 
+    /// Emits `await a` into `d`.
+    pub(super) fn emit_await(&mut self, a: u8, d: u8) -> R {
+        let Some(g) = self.async_ctx else { return unsupported("await") };
+        let tmp = self.temp()?;
+        let on = self.asm.label();
+        self.asm.jump(Op::Await { d: tmp, a, g, to: 0 }, on);
+        self.asm.emit(Op::Return { a: tmp });
+        self.asm.bind(on);
+        self.asm.emit(Op::Resumed { d, m: tmp, g });
+        self.free(tmp);
+        Ok(())
+    }
+
     /// `await e` into `d`.
     pub(super) fn await_(&mut self, aw: &Await, d: u8) -> R {
-        let Some(g) = self.async_ctx else { return unsupported("await") };
         let a = self.temp()?;
         self.expr_to(aw.target(), a)?;
-        let on = self.asm.label();
-        self.asm.jump(Op::Await { d: a, a, g, to: 0 }, on);
-        self.asm.emit(Op::Return { a });
-        self.asm.bind(on);
-        self.asm.emit(Op::Resumed { d, m: a, g });
+        self.emit_await(a, d)?;
         self.free(a);
         Ok(())
     }
