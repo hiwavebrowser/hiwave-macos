@@ -18,10 +18,10 @@ impl<S: Store> Vm<S> {
     }
 
     #[cold]
-    pub(super) fn direct_eval_op(&self, op: &Op, base: usize, at: &Loaded) -> Result<(), Halt> {
+    pub(super) fn prepare_direct_eval(&self, op: &Op, base: usize, top: usize, at: &Loaded) -> Result<Option<(u32, usize)>, Halt> {
         match *op {
-            Op::DirectEval { d, w, argc, env, site } => self.direct_eval(base, at, d, w, argc, env, site),
-            Op::DirectEvalList { d, f, list, env, site } => self.direct_eval_list(base, at, d, f, list, env, site),
+            Op::DirectEval { d, w, argc, env, site } => self.direct_eval(base, top, at, d, w, argc, env, site),
+            Op::DirectEvalList { d, f, list, env, site } => self.direct_eval_list(base, top, at, d, f, list, env, site),
             _ => unreachable!("not a direct eval op"),
         }
     }
@@ -59,30 +59,30 @@ impl<S: Store> Vm<S> {
         Ok(())
     }
 
-    /// Executes `Op::DirectEval { d, w, argc, env, site }`.
+    /// Prepares `Op::DirectEval { d, w, argc, env, site }`: returns `Some((loaded_id, eval_base))` to push an eval frame.
     #[cold]
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn direct_eval(&self, base: usize, at: &Loaded, d: u8, w: u8, argc: u8, env: u8, site: u16) -> Result<(), Halt> {
+    fn direct_eval(&self, base: usize, top: usize, at: &Loaded, d: u8, w: u8, argc: u8, env: u8, site: u16) -> Result<Option<(u32, usize)>, Halt> {
         let registers = self.store.registers();
         let callee = registers[base + usize::from(w)].get();
         let intrinsic_eval = registers[kept::EVAL].get();
         if intrinsic_eval.is_undefined() || callee.bits() != intrinsic_eval.bits() {
             let value = self.call_window(base + usize::from(w), usize::from(argc), false)?;
             self.store.registers()[base + usize::from(d)].set(value);
-            return Ok(());
+            return Ok(None);
         }
         if argc == 0 {
             registers[base + usize::from(d)].set(S::V::undefined());
-            return Ok(());
+            return Ok(None);
         }
         let arg0 = registers[base + usize::from(w) + 2].get();
-        self.run_direct_eval(base, at, d, arg0, env, site)
+        self.setup_direct_eval(base, top, at, d, arg0, env, site)
     }
 
-    /// Executes `Op::DirectEvalList { d, f, list, env, site }` (`eval(...args)`).
+    /// Prepares `Op::DirectEvalList { d, f, list, env, site }` (`eval(...args)`).
     #[cold]
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn direct_eval_list(&self, base: usize, at: &Loaded, d: u8, f: u8, list: u8, env: u8, site: u16) -> Result<(), Halt> {
+    fn direct_eval_list(&self, base: usize, top: usize, at: &Loaded, d: u8, f: u8, list: u8, env: u8, site: u16) -> Result<Option<(u32, usize)>, Halt> {
         let registers = self.store.registers();
         let callee = registers[base + usize::from(f)].get();
         let intrinsic_eval = registers[kept::EVAL].get();
@@ -93,31 +93,28 @@ impl<S: Store> Vm<S> {
                 &registers[base + usize::from(list)],
             )?;
             self.store.registers()[base + usize::from(d)].set(value);
-            return Ok(());
+            return Ok(None);
         }
         let arr = registers[base + usize::from(list)].get();
         let len = self.store.length(arr);
         if len == 0 {
             registers[base + usize::from(d)].set(S::V::undefined());
-            return Ok(());
+            return Ok(None);
         }
         let arg0 = self.get(&registers[base + usize::from(list)], Key::Index(0))?;
-        self.run_direct_eval(base, at, d, arg0, env, site)
+        self.setup_direct_eval(base, top, at, d, arg0, env, site)
     }
 
     #[cold]
-    fn run_direct_eval(&self, base: usize, at: &Loaded, d: u8, arg0: S::V, env: u8, site: u16) -> Result<(), Halt> {
+    #[allow(clippy::too_many_arguments)]
+    fn setup_direct_eval(&self, base: usize, top: usize, at: &Loaded, d: u8, arg0: S::V, env: u8, site: u16) -> Result<Option<(u32, usize)>, Halt> {
         if arg0.kind() != Kind::String {
             self.store.registers()[base + usize::from(d)].set(arg0);
-            return Ok(());
+            return Ok(None);
         }
-        if self.too_deep() {
-            return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
-        }
-        self.charge(1)?;
         let source = self.store.with_string(arg0, |units| String::from_utf16_lossy(units));
         let eval_site = &at.f.eval_sites[usize::from(site)];
-        let func = compile_direct_eval(&source, eval_site, self.native_stack / 2).map_err(|e| match e {
+        let func = compile_direct_eval(&source, eval_site, self.native_stack).map_err(|e| match e {
             CompileError::Syntax(msg) => self.error(ErrorKind::Syntax, &msg),
             CompileError::TooDeep => self.error(ErrorKind::Range, "Maximum call stack size exceeded"),
             CompileError::TooLarge => self.error(ErrorKind::Range, "Script too large"),
@@ -125,8 +122,7 @@ impl<S: Store> Vm<S> {
         })?;
         let loaded_id = self.load(&func).map_err(|_| self.error(ErrorKind::Range, "Script load failed"))?;
         let registers = self.store.registers();
-        let eval_base = self.store.top();
-        if eval_base + 2 + RESERVE > registers.len() {
+        if top + 2 + RESERVE > registers.len() {
             return Err(Halt::Unsupported("a register stack this small"));
         }
         let closure = self
@@ -141,13 +137,8 @@ impl<S: Store> Vm<S> {
         // Re-read caller's `this` AFTER allocation so GC moves are reflected.
         let caller_this = self.store.registers()[base + 1].get();
         let registers = self.store.registers();
-        registers[eval_base].set(closure);
-        registers[eval_base + 1].set(caller_this);
-        self.store.set_top(eval_base + 2);
-        let result = self.execute(self.loaded(loaded_id), None, eval_base, 0, false);
-        self.store.set_top(eval_base);
-        let value = result?;
-        self.store.registers()[base + usize::from(d)].set(value);
-        Ok(())
+        registers[top].set(closure);
+        registers[top + 1].set(caller_this);
+        Ok(Some((loaded_id, top)))
     }
 }

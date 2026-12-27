@@ -308,15 +308,9 @@ impl<S: Store> Vm<S> {
             });
         }
         for op in &f.code {
-            if let Op::LoadGlobal { name, .. }
-            | Op::LoadGlobalOrUndefined { name, .. }
-            | Op::StoreGlobal { name, .. }
-            | Op::StoreGlobalStrict { name, .. }
-            | Op::DeclareVar { name }
-            | Op::DeclareFunction { name, .. }
-            | Op::CheckGlobalLex { name }
-            | Op::CheckGlobalVar { name, .. }
-            | Op::DeclareGlobalLex { name, .. }
+            if let Op::LoadGlobal { name, .. } | Op::LoadGlobalOrUndefined { name, .. } | Op::StoreGlobal { name, .. }
+            | Op::StoreGlobalStrict { name, .. } | Op::DeclareVar { name } | Op::DeclareFunction { name, .. }
+            | Op::CheckGlobalLex { name } | Op::CheckGlobalVar { name, .. } | Op::DeclareGlobalLex { name, .. }
             | Op::InitGlobalLex { name, .. } = *op
             {
                 let k = &mut consts[usize::from(name)];
@@ -1150,31 +1144,20 @@ impl<S: Store> Vm<S> {
                     Op::JumpNotGe { a, b, to, fb } => if !compare!(a, b, fb, >=, Relation::GreaterEqual) { jump!(to) },
 
                     Op::Call { d, w, argc, fb: _ } | Op::Construct { d, w, argc, fb: _ } | Op::ConstructAs { d, w, argc, fb: _ } => {
-                        charge!();
-                        calls += 1;
-                        let construct = !matches!(*op, Op::Call { .. });
-                        let from = base + usize::from(w);
-                        if matches!(*op, Op::Construct { .. }) {
-                            // `new f()`: `new.target` is the function.
-                            registers[from + 1].set(registers[from].get());
-                        }
+                        charge!(); calls += 1;
+                        let (construct, from) = (!matches!(*op, Op::Call { .. }), base + usize::from(w));
+                        if matches!(*op, Op::Construct { .. }) { registers[from + 1].set(registers[from].get()); }
                         match store.callable(registers[from].get()) {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
                                 let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
-                                let caller = std::mem::replace(&mut at, next);
-                                frames.push(Frame { remaining, at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
-                                remaining = self.loop_limit;
-                                (pc, base, constructing) = (0, from, construct);
-                                code = &at.f.code;
-                                feedback = &at.feedback;
-                                r = window(registers, base);
-                                top = top.max(end);
+                                frames.push(Frame { remaining, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
+                                (remaining, pc, base, constructing) = (self.loop_limit, 0, from, construct);
+                                (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => {
-                                let current = Frame { remaining, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
-                                let trace = Trace { current, callers: &frames };
+                                let trace = Trace { current: Frame { remaining, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 }, callers: &frames };
                                 set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
                             }
                             None => break 'op self.unworded(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
@@ -1266,7 +1249,17 @@ impl<S: Store> Vm<S> {
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
                     | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
-                    Op::DirectEval { .. } | Op::DirectEvalList { .. } => ok!(self.direct_eval_op(op, base, &at)),
+                    Op::DirectEval { d, .. } | Op::DirectEvalList { d, .. } => {
+                        charge!(); calls += 1;
+                        if let Some((number, eval_base)) = ok!(self.prepare_direct_eval(op, base, top, &at)) {
+                            let next = self.loaded(number);
+                            let end = ok!(self.prepare(next, None, eval_base, 0, false, frames.len()));
+                            frames.push(Frame { remaining, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 });
+                            (remaining, pc, base, constructing) = (self.loop_limit, 0, eval_base, false);
+                            (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
+                            store.set_top(top);
+                        }
+                    }
                     Op::Debugger {} => {}
                     Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),
                     Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),
