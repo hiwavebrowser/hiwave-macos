@@ -124,7 +124,10 @@ fn bound<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 /// `Function.prototype.toString`. A function in native code prints as one, under the name it was made with (a bound
 /// function has none), whatever its `name` holds now; a program's function prints as its original definition.
 fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let f = callable(cx, &args, "toString")?;
+    let f = args.this();
+    if !cx.is_callable(f) {
+        return Err(cx.type_error("Function.prototype.toString requires that 'this' be a Function"));
+    }
     if let Some(source) = cx.function_source(f) {
         cx.charge(crate::string::text::work(source.len()))?;
         return cx.string(source);

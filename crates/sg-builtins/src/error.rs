@@ -274,7 +274,7 @@ fn frames<S: Store>(
 /// `Error.captureStackTrace(object, constructorOpt)`: omit calls through the given function.
 fn capture_stack_trace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let object = args.get(0);
-    if !cx.is_object(object) {
+    if !cx.is_object(object) || cx.class(object) == Class::Proxy {
         return Err(cx.type_error("invalid_argument"));
     }
     if !cx.is_extensible(object)? {
@@ -304,6 +304,9 @@ fn owner_of<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local) -> Result<Option<(
     }
     let (at, slots) = (register(cx, value)?, register(cx, value)?);
     loop {
+        if cx.class(at) == Class::Proxy {
+            return Ok(None);
+        }
         if cx.class(at) == Class::Error {
             cx.assign(slots, at);
             return Ok(Some((at, slots)));

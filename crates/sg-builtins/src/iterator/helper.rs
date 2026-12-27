@@ -110,7 +110,12 @@ fn flattened<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local<'s>, strings: bool
 /// Whether `object` inherits from `Iterator.prototype`.
 fn is_iterator<S: Store>(cx: &Scope<'_, S>, object: Local) -> Result<bool, Halt> {
     let at = register(cx, object)?;
+    let mut steps = 0usize;
     loop {
+        steps += 1;
+        if steps > 10_000 {
+            return Err(cx.range_error("Maximum call stack size exceeded"));
+        }
         let each = cx.child();
         each.charge(1)?;
         let proto = each.proto(at)?;

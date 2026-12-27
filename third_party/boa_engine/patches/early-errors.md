@@ -8,7 +8,7 @@ that Chrome refuses was run: `let a; let a;` in the body of a function.
 **What.** In `third_party/boa_parser/src/parser` and `third_party/boa_ast/src`, marked `HIWAVE PATCH (early-errors)`:
 
 - a function's body and a class's static block may not declare a name twice (`check_declared_twice`); two functions of
-  one name are allowed in a static block, as in a function;
+  one name are allowed in a static block, as in a function. The body type is the imported `FunctionBody`;
 - `var_declared_names` does not look into what a `case` compares with: a function there keeps its names. Before, a
   script, a module and a block were refused for them, or declared them;
 - `of`, `let`, `using` and `async` may be the one parameter of an arrow function without parentheses, and a label;
