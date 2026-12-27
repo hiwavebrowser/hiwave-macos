@@ -25,6 +25,7 @@ mod eval;
 mod module;
 mod realm;
 mod template;
+mod with;
 use realm::sync_realm;
 pub use module::ModuleId;
 
@@ -204,6 +205,10 @@ pub struct Vm<S: Store> {
     pub(crate) resume: Cell<Resume<S>>,
     pub(crate) running_jobs: Cell<bool>,
     pub(crate) attached: Attached,
+    /// Pinned `typeof` result strings (indexed by `type_of_index`), lazily populated on first use.
+    typeof_strings: [Cell<u32>; 8],
+    /// Pinned 1-unit ASCII strings (`0..128`), lazily populated on first `s[i]` read.
+    pub(crate) ascii_strings: [Cell<u32>; 128],
 }
 
 impl<S: Store> Vm<S> {
@@ -236,6 +241,8 @@ impl<S: Store> Vm<S> {
             resume: Cell::new(async_resume::<S>),
             running_jobs: Cell::new(false),
             attached: Attached::default(),
+            typeof_strings: std::array::from_fn(|_| Cell::new(u32::MAX)),
+            ascii_strings: std::array::from_fn(|_| Cell::new(u32::MAX)),
         };
         vm.init_realm(0, true).map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -308,10 +315,17 @@ impl<S: Store> Vm<S> {
             });
         }
         for op in &f.code {
-            if let Op::LoadGlobal { name, .. } | Op::LoadGlobalOrUndefined { name, .. } | Op::StoreGlobal { name, .. }
-            | Op::StoreGlobalStrict { name, .. } | Op::DeclareVar { name } | Op::DeclareFunction { name, .. }
-            | Op::CheckGlobalLex { name } | Op::CheckGlobalVar { name, .. } | Op::DeclareGlobalLex { name, .. }
-            | Op::InitGlobalLex { name, .. } = *op
+            if let Op::LoadGlobal { name, .. }
+            | Op::LoadGlobalOrUndefined { name, .. }
+            | Op::StoreGlobal { name, .. }
+            | Op::StoreGlobalStrict { name, .. }
+            | Op::DeclareVar { name }
+            | Op::DeclareFunction { name, .. }
+            | Op::CheckGlobalLex { name }
+            | Op::CheckGlobalVar { name, .. }
+            | Op::DeclareGlobalLex { name, .. }
+            | Op::InitGlobalLex { name, .. }
+            | Op::DeleteGlobal { name, .. } = *op
             {
                 let k = &mut consts[usize::from(name)];
                 k.global = self.store.global(k.atom);
@@ -407,10 +421,11 @@ impl<S: Store> Vm<S> {
 
     pub(crate) fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
         let _realm_guard = RealmGuard::enter(&self.store, self.store.active_realm());
-        if self.counting.get() {
-            self.interpret::<true>(entry, this, base, argc, construct)
-        } else {
-            self.interpret::<false>(entry, this, base, argc, construct)
+        match (self.counting.get(), self.loop_limit != u64::MAX) {
+            (true, true) => self.interpret::<true, true>(entry, this, base, argc, construct),
+            (true, false) => self.interpret::<true, false>(entry, this, base, argc, construct),
+            (false, true) => self.interpret::<false, true>(entry, this, base, argc, construct),
+            (false, false) => self.interpret::<false, false>(entry, this, base, argc, construct),
         }
     }
 
@@ -651,8 +666,7 @@ impl<S: Store> Vm<S> {
         }
         match *op {
             Op::TypeOf { d, a } => {
-                let name = type_of(store, get!(a));
-                set!(d, ok!(store.new_string(&utf16(name))));
+                set!(d, ok!(self.typeof_string(get!(a))));
             }
             Op::Closure { d, f, env } => {
                 let number = at.nested[usize::from(f)];
@@ -661,9 +675,17 @@ impl<S: Store> Vm<S> {
                 set!(d, ok!(store.new_function(number, &r[usize::from(env)], this, &registers[intrinsic::FUNCTION_PROTO])));
                 ok!(self.furnish(&r[usize::from(d)], &next));
             }
-            Op::LoadGlobal { .. } | Op::LoadGlobalOrUndefined { .. } | Op::StoreGlobal { .. } | Op::StoreGlobalStrict { .. }
-            | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. }
-            | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. } => ok!(self.global_op(op, r, at)),
+            Op::LoadGlobal { .. }
+            | Op::LoadGlobalOrUndefined { .. }
+            | Op::StoreGlobal { .. }
+            | Op::StoreGlobalStrict { .. }
+            | Op::DeclareVar { .. }
+            | Op::DeclareFunction { .. }
+            | Op::CheckGlobalLex { .. }
+            | Op::CheckGlobalVar { .. }
+            | Op::DeclareGlobalLex { .. }
+            | Op::InitGlobalLex { .. }
+            | Op::DeleteGlobal { .. } => ok!(self.global_op(op, r, at)),
 
             Op::NewObject { d } => set!(d, ok!(store.new_object(&registers[intrinsic::OBJECT_PROTO], Class::Ordinary, 0))),
             Op::LoadTemplate { d, t } => set!(d, ok!(self.template(at, usize::from(t)))),
@@ -817,6 +839,11 @@ impl<S: Store> Vm<S> {
                     return Err(self.unworded(ErrorKind::Type, message));
                 }
             }
+            Op::ToObject { d, a } => set!(d, ok!(self.to_object(&r[usize::from(a)]))),
+            Op::WithHas { d, o, name } => {
+                let key = at.consts[usize::from(name)].key;
+                set!(d, S::V::bool(ok!(self.with_has(&r[usize::from(o)], key))));
+            }
             _ => return self.iteration_op(op, r),
         }
         Ok(())
@@ -845,7 +872,7 @@ impl<S: Store> Vm<S> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn interpret<const COUNT: bool>(&self, entry: &Loaded, this: Option<S::V>, start: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+    fn interpret<const COUNT: bool, const BOUNDED: bool>(&self, entry: &Loaded, this: Option<S::V>, start: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
         let store = &self.store;
         let registers = store.registers();
         let mut frames: Vec<Frame> = Vec::new();
@@ -1092,8 +1119,10 @@ impl<S: Store> Vm<S> {
 
                     Op::Jump { to } => pc = to as usize,
                     Op::Loop { to } => {
-                        let Some(next) = remaining.checked_sub(1) else { break 'op Halt::Interrupted };
-                        remaining = next;
+                        if BOUNDED {
+                            let Some(next) = remaining.checked_sub(1) else { break 'op Halt::Interrupted };
+                            remaining = next;
+                        }
                         charge!();
                         pc = to as usize;
                     }
@@ -1151,13 +1180,19 @@ impl<S: Store> Vm<S> {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
                                 let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
-                                frames.push(Frame { remaining, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
-                                (remaining, pc, base, constructing) = (self.loop_limit, 0, from, construct);
-                                (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
+                                let caller = std::mem::replace(&mut at, next);
+                                frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
+                                if BOUNDED { remaining = self.loop_limit; }
+                                (pc, base, constructing) = (0, from, construct);
+                                code = &at.f.code;
+                                feedback = &at.feedback;
+                                r = window(registers, base);
+                                top = top.max(end);
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => {
-                                let trace = Trace { current: Frame { remaining, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 }, callers: &frames };
+                                let current = Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
+                                let trace = Trace { current, callers: &frames };
                                 set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
                             }
                             None => break 'op self.unworded(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
@@ -1189,7 +1224,7 @@ impl<S: Store> Vm<S> {
                                 None => Ok(v),
                             };
                         };
-                        remaining = caller.remaining;
+                        if BOUNDED { remaining = caller.remaining; }
                         (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
                         store.set_top(top);
                         at = caller.at;
@@ -1239,7 +1274,7 @@ impl<S: Store> Vm<S> {
                     }
                     // Everything about objects is out of the loop: see `object_op`.
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. }
-                    | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. }
+                    | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. } | Op::DeleteGlobal { .. }
                     | Op::NewObject { .. }
                     | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
@@ -1248,15 +1283,20 @@ impl<S: Store> Vm<S> {
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
-                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::DirectEval { d, .. } | Op::DirectEvalList { d, .. } => {
                         charge!(); calls += 1;
                         if let Some((number, eval_base)) = ok!(self.prepare_direct_eval(op, base, top, &at)) {
                             let next = self.loaded(number);
                             let end = ok!(self.prepare(next, None, eval_base, 0, false, frames.len()));
-                            frames.push(Frame { remaining, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 });
-                            (remaining, pc, base, constructing) = (self.loop_limit, 0, eval_base, false);
-                            (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
+                            let caller = std::mem::replace(&mut at, next);
+                            frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 });
+                            if BOUNDED { remaining = self.loop_limit; }
+                            (pc, base, constructing) = (0, eval_base, false);
+                            code = &at.f.code;
+                            feedback = &at.feedback;
+                            r = window(registers, base);
+                            top = top.max(end);
                             store.set_top(top);
                         }
                     }
@@ -1288,7 +1328,7 @@ impl<S: Store> Vm<S> {
                     return Err(halt);
                 };
                 sync_realm(store, caller.realm);
-                remaining = caller.remaining;
+                if BOUNDED { remaining = caller.remaining; }
                 (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
                 store.set_top(top);
                 at = caller.at;
@@ -1538,21 +1578,68 @@ pub(crate) fn truthy<S: Store>(store: &S, v: S::V) -> bool {
         Kind::Undefined | Kind::Null | Kind::Hole => false,
         Kind::String => store.with_string(v, |s| !s.is_empty()),
         Kind::BigInt => store.with_bigint(v, |_, limbs| !limbs.is_empty()),
-        Kind::Symbol | Kind::Object => true,
+        Kind::Symbol => true,
+        Kind::Object => store.class(v) != Class::HtmlDda,
     }
 }
 
-pub(crate) fn type_of<S: Store>(store: &S, v: S::V) -> &'static str {
-    match v.kind() {
-        Kind::Bool => "boolean",
-        Kind::Int32 | Kind::Double => "number",
-        Kind::Undefined | Kind::Hole => "undefined",
-        Kind::Null => "object",
-        Kind::String => "string",
-        Kind::Symbol => "symbol",
-        Kind::BigInt => "bigint",
-        Kind::Object => if store.callable(v).is_some() { "function" } else { "object" },
+impl<S: Store> Vm<S> {
+    /// Pinned `typeof` string for `v`, allocating each of the 8 standard strings at most once per VM.
+    fn typeof_string(&self, v: S::V) -> Result<S::V, Halt> {
+        let (idx, text) = type_of_entry(&self.store, v);
+        let handle = self.typeof_strings[idx].get();
+        if handle != u32::MAX {
+            return Ok(self.store.pinned(handle));
+        }
+        let s = self.store.new_string(&utf16(text)).map_err(OutOfMemory::halt)?;
+        self.typeof_strings[idx].set(self.store.pin(s));
+        Ok(s)
     }
+
+    /// Pinned 1-unit string for `unit`: ASCII units (`0..128`) are cached per VM for zero-allocation indexing.
+    pub(crate) fn single_unit_string(&self, unit: u16) -> Result<S::V, Halt> {
+        if unit < 128 {
+            let slot = &self.ascii_strings[usize::from(unit)];
+            let handle = slot.get();
+            if handle != u32::MAX {
+                return Ok(self.store.pinned(handle));
+            }
+            let s = self.store.new_string(&[unit]).map_err(OutOfMemory::halt)?;
+            slot.set(self.store.pin(s));
+            return Ok(s);
+        }
+        self.store.new_string(&[unit]).map_err(OutOfMemory::halt)
+    }
+}
+
+const TYPEOF_NAMES: [&str; 8] = [
+    "undefined",
+    "boolean",
+    "number",
+    "string",
+    "symbol",
+    "bigint",
+    "object",
+    "function",
+];
+
+fn type_of_entry<S: Store>(store: &S, v: S::V) -> (usize, &'static str) {
+    let idx = match v.kind() {
+        Kind::Undefined | Kind::Hole => 0,
+        Kind::Bool => 1,
+        Kind::Int32 | Kind::Double => 2,
+        Kind::String => 3,
+        Kind::Symbol => 4,
+        Kind::BigInt => 5,
+        Kind::Null => 6,
+        Kind::Object if store.class(v) == Class::HtmlDda => 0,
+        Kind::Object => if store.callable(v).is_some() { 7 } else { 6 },
+    };
+    (idx, TYPEOF_NAMES[idx])
+}
+
+pub(crate) fn type_of<S: Store>(store: &S, v: S::V) -> &'static str {
+    type_of_entry(store, v).1
 }
 
 /// What a primitive is as a number; `None` for what must be converted first or cannot be.

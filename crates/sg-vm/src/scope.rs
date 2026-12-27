@@ -323,6 +323,12 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(v)
     }
 
+    /// A host-private symbol hidden from key enumeration and Proxy traps. `description` is a string or `undefined`.
+    pub fn private_symbol(&self, description: Local) -> R<Local<'_>> {
+        let v = self.store().new_private_symbol(self.cell(description)?).map_err(OutOfMemory::halt)?;
+        self.root(v)
+    }
+
     /// The string a symbol was made with, or `undefined`.
     pub fn symbol_description(&self, symbol: Local) -> R<Local<'_>> {
         self.root(self.store().symbol_description(self.peek(symbol)))
@@ -349,6 +355,15 @@ impl<'v, S: Store> Scope<'v, S> {
     /// A new object whose prototype is `Object.prototype`.
     pub fn object(&self) -> R<Local<'_>> {
         self.object_with(self.at(intrinsic::OBJECT_PROTO), Class::Ordinary, 0)
+    }
+
+    /// A host collection with [[IsHTMLDDA]]. Its members come from the
+    /// collection prototype, including length, so give it no function properties.
+    pub fn html_dda(&self, call: NativeFn<S>) -> R<Local<'_>> {
+        let n = self.vm.native(call, "", false, false);
+        let proto = self.cell(self.at(intrinsic::OBJECT_PROTO))?;
+        let v = self.store().new_native_as(n, proto, Class::HtmlDda, 0).map_err(OutOfMemory::halt)?;
+        self.root(v)
     }
 
     /// A new object. `proto` is an object or `null`.
@@ -612,6 +627,15 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().bytes_info(self.peek(bytes))
     }
 
+    pub fn is_bytes_transferable(&self, bytes: Local) -> bool {
+        self.store().is_bytes_transferable(self.peek(bytes))
+    }
+
+    /// Roots a live `S::V` produced by a store helper or `Vm::run` into this scope.
+    pub fn root_value(&self, value: S::V) -> R<Local<'_>> {
+        self.root(value)
+    }
+
     /// Whether they have this length now: not when there is no memory, nor when they cannot be that long.
     pub fn set_bytes_length(&self, bytes: Local, length: u64) -> R<bool> {
         self.charge(FUEL)?;
@@ -637,10 +661,10 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.typed_view(array, self.store().class(array).element_size()?)
     }
 
-    /// Element `i` of a typed array as a number, if there is one: nothing of the program runs.
+    /// Element `i` of a numeric typed array as a number, if there is one: nothing of the program runs.
     pub fn number_at(&self, array: Local, i: u32) -> Option<f64> {
         let array = self.peek(array);
-        let element = self.vm.load_element(array, self.store().class(array), i)?;
+        let element = self.vm.load_element(array, self.store().class(array), i).ok().flatten()?;
         element.as_int32().map(f64::from).or_else(|| element.as_f64())
     }
 
@@ -658,7 +682,7 @@ impl<'v, S: Store> Scope<'v, S> {
     /// The number that the bytes from `at` on are, as an element of a typed array of `class`; `little` says that the
     /// lowest byte is first. `None` if they are not all there.
     pub fn read_as(&self, class: Class, bytes: Local, at: u64, little: bool) -> R<Option<Local<'_>>> {
-        self.vm.read_as(class, self.peek(bytes), at, little).map(|value| self.root(value)).transpose()
+        self.vm.read_as(class, self.peek(bytes), at, little)?.map(|value| self.root(value)).transpose()
     }
 
     /// Stores `d` as [`Scope::read_as`] reads it. `false`, and nothing is stored, if not all of its bytes are there.
@@ -849,6 +873,11 @@ impl<'v, S: Store> Scope<'v, S> {
     /// Whole milliseconds since 1970 began in UTC, by the host's clock.
     pub fn now(&self) -> R<f64> {
         self.vm.around.now()
+    }
+
+    /// Standalone runtimes use the built-in rejection tracker by default.
+    pub fn tracks_rejections(&self) -> bool {
+        self.vm.around.host.as_ref().is_none_or(|host| host.tracks_rejections())
     }
 
     /// The host's locale, if it has one.

@@ -228,7 +228,8 @@ fn still_there<S: Store>(cx: &Scope<'_, S>, array: Local, method: &str) -> Resul
 pub(super) fn fill<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     const NAME: &str = "%TypedArray%.prototype.fill";
     let (this, view) = valid(cx, &args, NAME)?;
-    let value = cx.to_number(args.get(0))?;
+    let bigint = cx.class(this).is_bigint_typed();
+    let (bits, num) = if bigint { (cx.to_bigint_bits(args.get(0))?, 0.0) } else { (0, cx.to_number(args.get(0))?) };
     let first = relative(cx, args.get(1), view.length)?;
     let end = relative_end(cx, args.get(2), view.length)?;
     let view = still_there(cx, this, NAME)?;
@@ -237,7 +238,11 @@ pub(super) fn fill<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s
         return Ok(this);
     }
     // The first one, and then a copy of all there are so far, over and over.
-    cx.put_number(this, first as u32, value);
+    if bigint {
+        cx.put_bigint_bits(this, first as u32, bits);
+    } else {
+        cx.put_number(this, first as u32, num);
+    }
     let mut done = 1;
     while done < count {
         let each = cx.child();
@@ -265,10 +270,16 @@ pub(super) fn copy_within<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) ->
 
 pub(super) fn reverse<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let (this, view) = valid(cx, &args, "%TypedArray%.prototype.reverse")?;
+    let bigint = cx.class(this).is_bigint_typed();
     for lower in 0..view.length / 2 {
         cx.charge(1)?;
         let (lower, upper) = (lower as u32, (view.length - 1 - lower) as u32);
-        if let (Some(a), Some(b)) = (cx.number_at(this, lower), cx.number_at(this, upper)) {
+        if bigint {
+            if let (Some(a), Some(b)) = (cx.bigint_bits_at(this, lower), cx.bigint_bits_at(this, upper)) {
+                cx.put_bigint_bits(this, lower, b);
+                cx.put_bigint_bits(this, upper, a);
+            }
+        } else if let (Some(a), Some(b)) = (cx.number_at(this, lower), cx.number_at(this, upper)) {
             cx.put_number(this, lower, b);
             cx.put_number(this, upper, a);
         }
@@ -291,6 +302,9 @@ pub(super) fn set<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s>
     let source = args.get(0);
     if cx.is_object(source) && cx.class(source).element_size().is_some() {
         let (_, from) = view_of(cx, source, NAME)?;
+        if cx.class(source).is_bigint_typed() != cx.class(this).is_bigint_typed() {
+            return Err(cx.type_error("Cannot mix BigInt and other types, use explicit conversions"));
+        }
         if offset + from.length as f64 > view.length as f64 {
             return Err(outside());
         }
@@ -307,7 +321,7 @@ pub(super) fn set<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s>
         let scope = cx.child();
         scope.charge(1)?;
         let value = scope.get(source, element(&scope, i)?)?;
-        scope.put_number(this, (offset as u64 + i) as u32, scope.to_number(value)?);
+        scope.put_typed_element(this, (offset as u64 + i) as u32, value)?;
     }
     Ok(cx.undefined())
 }
@@ -316,7 +330,12 @@ pub(super) fn set<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s>
 fn same_bytes(from: Class, to: Class) -> bool {
     use Class::{Float16Array, Float32Array, Float64Array, Int8Array, Uint8ClampedArray};
     let float = |class| matches!(class, Float16Array | Float32Array | Float64Array);
-    from == to || (from.element_size() == to.element_size() && !float(from) && !float(to) && (from, to) != (Int8Array, Uint8ClampedArray))
+    from == to
+        || (from.is_bigint_typed() == to.is_bigint_typed()
+            && from.element_size() == to.element_size()
+            && !float(from)
+            && !float(to)
+            && (from, to) != (Int8Array, Uint8ClampedArray))
 }
 
 /// Nothing of the program runs here, and the source fits.
@@ -357,9 +376,17 @@ pub(super) fn slice<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
     let (_, view) = view_of(cx, this, NAME)?;
     let count = end.min(view.length).saturating_sub(first);
     if cx.class(new) != cx.class(this) {
+        if cx.class(new).is_bigint_typed() != cx.class(this).is_bigint_typed() {
+            return Err(cx.type_error("Cannot mix BigInt and other types, use explicit conversions"));
+        }
+        let bigint = cx.class(this).is_bigint_typed();
         for i in 0..count {
             cx.charge(1)?;
-            if let Some(d) = cx.number_at(this, (first + i) as u32) {
+            if bigint {
+                if let Some(bits) = cx.bigint_bits_at(this, (first + i) as u32) {
+                    cx.put_bigint_bits(new, i as u32, bits);
+                }
+            } else if let Some(d) = cx.number_at(this, (first + i) as u32) {
                 cx.put_number(new, i as u32, d);
             }
         }
@@ -404,10 +431,16 @@ pub(super) fn subarray<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Ou
 
 pub(super) fn to_reversed<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let (this, view) = valid_named(cx, &args, "%TypedArray%.prototype.toReversed")?;
+    let bigint = cx.class(this).is_bigint_typed();
     let new = make(cx, cx.class(this), view.length)?;
     for i in 0..view.length {
         cx.charge(1)?;
-        if let Some(d) = cx.number_at(this, (view.length - 1 - i) as u32) {
+        let src = (view.length - 1 - i) as u32;
+        if bigint {
+            if let Some(bits) = cx.bigint_bits_at(this, src) {
+                cx.put_bigint_bits(new, i as u32, bits);
+            }
+        } else if let Some(d) = cx.number_at(this, src) {
             cx.put_number(new, i as u32, d);
         }
     }
@@ -416,9 +449,10 @@ pub(super) fn to_reversed<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) ->
 
 pub(super) fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let (this, view) = valid(cx, &args, "%TypedArray%.prototype.with")?;
+    let bigint = cx.class(this).is_bigint_typed();
     let n = cx.to_integer(args.get(0))?;
     let index = if n < 0.0 { view.length as f64 + n } else { n };
-    let value = cx.to_number(args.get(1))?;
+    let (bits, value) = if bigint { (cx.to_bigint_bits(args.get(1))?, 0.0) } else { (0, cx.to_number(args.get(1))?) };
     // The index is one of the array as it is now, but the new one is as long as it was.
     if !(0.0..cx.view(this).map_or(0, |view| view.length) as f64).contains(&index) {
         return Err(cx.range_error("Invalid typed array index"));
@@ -426,9 +460,14 @@ pub(super) fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s
     let new = make(cx, cx.class(this), view.length)?;
     for i in 0..view.length {
         cx.charge(1)?;
-        // What is gone is `undefined`, which is NaN as a number.
-        let d = if i as f64 == index { value } else { cx.number_at(this, i as u32).unwrap_or(f64::NAN) };
-        cx.put_number(new, i as u32, d);
+        if bigint {
+            let b = if i as f64 == index { bits } else { cx.bigint_bits_at(this, i as u32).unwrap_or(0) };
+            cx.put_bigint_bits(new, i as u32, b);
+        } else {
+            // What is gone is `undefined`, which is NaN as a number.
+            let d = if i as f64 == index { value } else { cx.number_at(this, i as u32).unwrap_or(f64::NAN) };
+            cx.put_number(new, i as u32, d);
+        }
     }
     Ok(new)
 }

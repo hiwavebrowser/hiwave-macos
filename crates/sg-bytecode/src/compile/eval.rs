@@ -36,6 +36,7 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
             names,
             private: HashMap::new(),
             id: idx,
+            with_obj: false,
             eval_vars,
             var_scope,
         })
@@ -293,6 +294,7 @@ impl Body<'_, '_> {
                 names: HashMap::new(),
                 private: HashMap::new(),
                 id,
+                with_obj: false,
                 eval_vars: true,
                 var_scope: false,
             });
@@ -417,7 +419,7 @@ impl Body<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn read(&mut self, name: Sym, d: Option<u8>) -> R<u8> {
+    pub(super) fn eval_read(&mut self, name: Sym, d: Option<u8>) -> R<u8> {
         let scopes = self.eval_vars_above(name);
         if scopes.is_empty() {
             return self.read_static(name, d);
@@ -430,7 +432,7 @@ impl Body<'_, '_> {
         Ok(d)
     }
 
-    pub(super) fn write(&mut self, name: Sym, a: u8) -> R {
+    pub(super) fn eval_write(&mut self, name: Sym, a: u8) -> R {
         let scopes = self.eval_vars_above(name);
         if scopes.is_empty() {
             return self.write_static(name, a);
@@ -442,7 +444,7 @@ impl Body<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn typeof_ident(&mut self, name: Sym, d: u8) -> R<bool> {
+    pub(super) fn eval_typeof_ident(&mut self, name: Sym, d: u8) -> R<bool> {
         let scopes = self.eval_vars_above(name);
         if !scopes.is_empty() {
             let top = self.top;
