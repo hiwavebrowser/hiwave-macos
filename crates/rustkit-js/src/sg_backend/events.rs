@@ -114,7 +114,7 @@ impl SgDiag {
     }
 
     pub(crate) fn drop_realm(&self, realm: usize, sg_id: SgRealmId) {
-        self.realm_map.borrow_mut().remove(&(sg_id.0 as u16));
+        self.realm_map.borrow_mut().remove(&(sg_id.index() as u16));
         self.realm_hosts.borrow_mut().remove(&realm);
         let mut scripts = self.scripts.borrow_mut();
         let mut dropped = 0usize;
@@ -445,9 +445,9 @@ pub(crate) fn notify_rejections(
         if deadline.hit.get() {
             break;
         }
-        let late = sg_builtins::late_handler_one(vm, |cx, promise, reason, info| {
+        let late = sg_builtins::late_handler_one(vm, |_cx, promise, reason, info| {
             if info.withheld == Some(false) {
-                let _ = dispatch_rejection(vm, cx, diag, realms, "rejectionhandled", promise, reason, info.realm, jobs, deadline);
+                let _ = dispatch_rejection(vm, diag, realms, "rejectionhandled", promise, reason, info.realm, jobs, deadline);
             }
             Ok(())
         });
@@ -463,7 +463,6 @@ pub(crate) fn notify_rejections(
             let canceled = if info.withheld == Some(false) {
                 dispatch_rejection(
                     vm,
-                    cx,
                     diag,
                     realms,
                     "unhandledrejection",
@@ -512,7 +511,6 @@ pub(crate) fn notify_rejections(
 #[allow(clippy::too_many_arguments)]
 fn dispatch_rejection(
     vm: &Vm<HeapStore>,
-    cx: &Scope<'_, HeapStore>,
     diag: &SgDiag,
     realms: &[Option<SgRealmId>],
     kind: &str,

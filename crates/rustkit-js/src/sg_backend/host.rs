@@ -655,6 +655,10 @@ fn rk_unsupported<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Lo
     Ok(cx.undefined())
 }
 
+fn rk_noop<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
+    Ok(cx.undefined())
+}
+
 /// Creates a null-prototype `__rk` host object for a realm, attaching `shared` and all host byte/blob/dialog natives.
 pub(crate) fn create_host_object<'s>(cx: &'s Scope<'_, HeapStore>, shared: Local<'s>) -> Result<Local<'s>, Halt> {
     let host = cx.object_with(cx.null(), Class::Ordinary, 0)?;

@@ -172,7 +172,7 @@ impl SgRuntime {
         };
 
         let main_realm = vm.main_realm();
-        diag.realm_map.borrow_mut().insert(main_realm.0 as u16, 0);
+        diag.realm_map.borrow_mut().insert(main_realm.index() as u16, 0);
         diag.realm_hosts.borrow_mut().insert(0, main_host);
         Ok(Self {
             vm,
@@ -247,7 +247,7 @@ impl SgRuntime {
         self.realms.push(Some(sg_id));
         self.realm_hosts.push(Some(host));
         let idx = self.realms.len() - 1;
-        self.diag.realm_map.borrow_mut().insert(sg_id.0 as u16, idx);
+        self.diag.realm_map.borrow_mut().insert(sg_id.index() as u16, idx);
         self.diag.realm_hosts.borrow_mut().insert(idx, host);
         Ok(RealmId(idx))
     }
