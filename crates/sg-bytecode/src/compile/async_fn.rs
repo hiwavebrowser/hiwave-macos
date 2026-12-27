@@ -5,23 +5,14 @@ use boa_ast::function::{AsyncArrowFunction, AsyncFunctionDeclaration, AsyncFunct
 
 impl<'a> Body<'a, '_> {
     pub(super) fn async_declaration(&mut self, f: &AsyncFunctionDeclaration, d: u8) -> R {
-        if f.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
         self.async_fn(Some(f.name().sym()), false, false, f.parameters(), f.body(), f.scopes(), None, f.linear_span(), d)
     }
 
     pub(super) fn async_expression(&mut self, f: &AsyncFunctionExpression, name: Option<Sym>, d: u8) -> R {
-        if f.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
         self.async_fn(name, f.has_binding_identifier(), false, f.parameters(), f.body(), f.scopes(), f.name_scope(), f.linear_span(), d)
     }
 
     pub(super) fn async_arrow(&mut self, f: &AsyncArrowFunction, name: Option<Sym>, d: u8) -> R {
-        if f.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
         self.async_fn(name, false, true, f.parameters(), f.body(), f.scopes(), None, f.linear_span(), d)
     }
 
@@ -108,9 +99,6 @@ impl<'a> Body<'a, '_> {
 
     /// Compiles an object literal method or accessor definition onto `d`.
     pub(super) fn object_method(&mut self, m: &boa_ast::expression::literal::ObjectMethodDefinition, d: u8) -> R {
-        if m.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
         match m.kind() {
             MethodDefinitionKind::Ordinary
             | MethodDefinitionKind::Get

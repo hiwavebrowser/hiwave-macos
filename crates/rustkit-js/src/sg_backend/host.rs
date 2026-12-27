@@ -358,6 +358,7 @@ pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
         e.define(console, e.key(name)?, f, Attrs::HIDDEN)?;
     }
     let eval_fn = cx.function("eval", 1, global_eval)?;
+    cx.keep(sg_vm::kept::EVAL, eval_fn);
     cx.define(global, cx.key("eval")?, eval_fn, Attrs::HIDDEN)?;
     let fn_proto = cx.at(intrinsic::FUNCTION_PROTO);
     if cx.is_object(fn_proto) {

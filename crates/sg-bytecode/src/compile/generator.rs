@@ -26,7 +26,6 @@ impl<'a> Body<'a, '_> {
     pub(super) fn hoisted(&mut self, d: &Hoisted, r: u8) -> R {
         match d {
             Hoisted::Function(f) => self.closure_of(f, r),
-            Hoisted::Generator(g) if g.contains_direct_eval() => unsupported("direct eval"),
             Hoisted::Generator(g) => self.generator(Some(g.name().sym()), false, g.parameters(), g.body(), g.scopes(), None, g.linear_span(), r),
             Hoisted::Async(a) => self.async_declaration(a, r),
             Hoisted::AsyncGenerator(g) => self.async_generator_declaration(g, r),
@@ -58,9 +57,6 @@ impl<'a> Body<'a, '_> {
     }
 
     pub(super) fn generator_expression(&mut self, g: &GeneratorExpression, name: Option<Sym>, d: u8) -> R {
-        if g.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
         self.generator(name, g.has_binding_identifier(), g.parameters(), g.body(), g.scopes(), g.name_scope(), g.linear_span(), d)
     }
 

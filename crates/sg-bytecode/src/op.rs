@@ -412,6 +412,16 @@ ops! {
 
     /// `debugger;`
     Debugger { }
+    /// Allocates a 1-slot heap `Env` inside `outer` whose slot 0 holds a null-prototype object for sloppy direct `eval` `var`s.
+    EvalVarEnv { d: W, outer: R }
+    /// `true` iff object `o` has an own property `name` (for sloppy direct `eval` dynamic `var` lookup).
+    HasOwnProp { d: W, o: R, name: Name }
+    /// Defines a configurable own data property `name` on sloppy direct `eval`'s dynamic `var` object `o` if absent.
+    DeclareEvalVar { o: R, name: Name }
+    /// Direct `eval(...)` call at `eval_sites[site]`: runs direct eval if `r[w]` is the realm's intrinsic `eval`, else calls `r[w]`.
+    DirectEval { d: W, w: Window, argc: Argc, env: R, site: Slot }
+    /// Direct `eval(...args)` call with spread arguments at `eval_sites[site]`.
+    DirectEvalList { d: W, f: R, list: R, env: R, site: Slot }
     /// Stops the program as unsupported, with the words of [`crate::Function::not_built`]: the code of a function
     /// whose body has something the compiler does not have yet.
     NotBuilt { }

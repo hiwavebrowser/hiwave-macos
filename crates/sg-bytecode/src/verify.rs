@@ -178,8 +178,11 @@ fn check(f: &Function, pc: usize, op: Op) -> Result<(), Fault> {
     if let Op::MapArgument { index, .. } = op {
         need(f.flags.mapped && index < f.params, Fault::Shape);
     }
-    if let Op::Call { w, argc, .. } | Op::Construct { w, argc, .. } | Op::ConstructAs { w, argc, .. } = op {
+    if let Op::Call { w, argc, .. } | Op::Construct { w, argc, .. } | Op::ConstructAs { w, argc, .. } | Op::DirectEval { w, argc, .. } = op {
         need(usize::from(w) + 2 + usize::from(argc) <= usize::from(f.near), Fault::Register);
+    }
+    if let Op::DirectEval { site, .. } | Op::DirectEvalList { site, .. } = op {
+        need(usize::from(site) < f.eval_sites.len(), Fault::Shape);
     }
     fault
 }

@@ -23,6 +23,9 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
             CompileError::Syntax(e.to_string())
         }
     })?;
+    if contains(&module, ContainsSymbol::DirectEval) {
+        return unsupported("direct eval");
+    }
     let unit = Unit::new(&mut interner, source);
     let mut parts = Parts {
         unit: &unit,
@@ -230,7 +233,7 @@ impl<'a, 't> Parts<'a, 't> {
             self.imports.iter().map(|(name, n)| (*name, binding(Place::Slot(n * Module::IMPORT_SLOTS), Kind::Import))).collect();
         names.insert(unit.own.meta, binding(Place::Slot(count * Module::IMPORT_SLOTS), Kind::Import));
         // `setup` is made in the environment of the imports, which its callee register stands for.
-        let mut chain = vec![ScopeRec { function: 0, env: Some(0), names, private: HashMap::new(), id: 0, with_obj: false }];
+        let mut chain = vec![ScopeRec { function: 0, env: Some(0), names, private: HashMap::new(), id: 0, with_obj: false, eval_vars: false, var_scope: false }];
         let strict = Flags { strict: true, ..Flags::default() };
         let (outside, functions) = (&self.outside, &self.functions);
         let declare = |kept: bool, s: &mut Vec<Decl>| {
