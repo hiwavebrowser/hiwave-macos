@@ -1972,6 +1972,9 @@ impl JsRuntime {
             .expect("reentry probe");
     }
 
+    #[cfg(not(feature = "boa"))]
+    pub fn install_reentry_probe(&mut self) {}
+
     /// DIALOGS: set the handler `__rk.modal(json)` calls for an alert, confirm or prompt, in every
     /// realm of this runtime: it takes the calling document's origin as the embedder gave it
     /// ([`Self::set_realm_origin`]; `null` if never given) and web_dialogs.js's request JSON, and
