@@ -7,6 +7,10 @@ pub fn collect() {
     {
         boa_engine::gc::force_collect();
     }
+    #[cfg(feature = "sg")]
+    {
+        crate::sg_backend::collect_thread_heaps();
+    }
 }
 
 /// Current live bytes and collection threshold on the current thread (`(0, 0)` without a GC engine).
@@ -29,7 +33,11 @@ pub fn set_intl_default_locale(tag: &str) -> bool {
     {
         boa_engine::builtins::intl::set_default_locale(tag)
     }
-    #[cfg(not(feature = "boa"))]
+    #[cfg(feature = "sg")]
+    {
+        crate::sg_backend::convert::set_default_locale(tag)
+    }
+    #[cfg(not(any(feature = "boa", feature = "sg")))]
     {
         let _ = tag;
         false
@@ -142,8 +150,14 @@ pub fn gc_collect_live_bytes() -> Option<u64> {
     Some(boa_engine::gc::work_counts().survivor_bytes.wrapping_sub(before))
 }
 
-/// Without the Boa engine there is no collector.
-#[cfg(not(feature = "boa"))]
+/// One full collection on this thread now, and the bytes it left alive (SG heap).
+#[cfg(feature = "sg")]
+pub fn gc_collect_live_bytes() -> Option<u64> {
+    Some(crate::sg_backend::collect_thread_heaps())
+}
+
+/// Without a GC engine there is no collector.
+#[cfg(not(any(feature = "boa", feature = "sg")))]
 pub fn gc_collect_live_bytes() -> Option<u64> {
     None
 }

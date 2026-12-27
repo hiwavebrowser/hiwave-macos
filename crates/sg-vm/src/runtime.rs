@@ -111,21 +111,30 @@ impl<S: Store> Vm<S> {
     /// The parameter an arguments object's element is: its environment and slot there. From when the function
     /// starts until the element is deleted, made an accessor or made read-only.
     fn shared(&self, object: S::V, key: Key) -> Option<(S::V, u16)> {
-        if !matches!(key, Key::Index(_)) || self.store.class(object) != Class::Arguments {
+        let Key::Index(i) = key else {
+            return None;
+        };
+        if self.store.class(object) != Class::Arguments {
             return None;
         }
         let map = self.store.slot(object, 1);
-        if !map.is_object() {
+        if map.is_undefined() {
             return None;
         }
-        let slot = self.store.own(map, key)?.value.as_int32()?;
+        let len = self.store.env_get(map, 0, 0).as_int32()? as u32;
+        if i >= len {
+            return None;
+        }
+        let slot = self.store.env_get(map, 0, (1 + i) as u16).as_int32()?;
         Some((self.store.slot(object, 0), slot as u16))
     }
 
     /// The element is its own from now on.
     fn unshare(&self, object: S::V, key: Key) {
-        if self.shared(object, key).is_some() {
-            self.store.remove(self.store.slot(object, 1), key);
+        if let Key::Index(i) = key {
+            if self.shared(object, key).is_some() {
+                self.store.env_set(self.store.slot(object, 1), 0, (1 + i) as u16, S::V::undefined());
+            }
         }
     }
 
@@ -145,7 +154,7 @@ impl<S: Store> Vm<S> {
                 }
             }
             class if self.is_element_key(class, key) => {
-                return Ok(self.element_at(o, key).map(|value| Own { attrs: Attrs::DATA, value, setter: S::V::undefined() }));
+                return Ok(self.element_at(o, key)?.map(|value| Own { attrs: Attrs::DATA, value, setter: S::V::undefined() }));
             }
             _ => {}
         }
@@ -189,7 +198,7 @@ impl<S: Store> Vm<S> {
                 }
                 Class::Namespace => return self.namespace_get(o, key),
                 class if self.is_element_key(class, key) => {
-                    return Ok(self.element_at(o, key).unwrap_or(S::V::undefined()));
+                    return Ok(self.element_at(o, key)?.unwrap_or(S::V::undefined()));
                 }
                 _ => {}
             }
@@ -232,7 +241,7 @@ impl<S: Store> Vm<S> {
             }
             if let Key::Index(i) = key {
                 if let Some(unit) = self.store.with_string(v, |s| s.get(i as usize).copied()) {
-                    return self.store.new_string(&[unit]).map_err(OutOfMemory::halt);
+                    return self.single_unit_string(unit);
                 }
             }
         }
@@ -261,7 +270,7 @@ impl<S: Store> Vm<S> {
         loop {
             match self.store.class(o) {
                 Class::Proxy => return self.proxy_has(o, key),
-                class if self.is_element_key(class, key) => return Ok(self.element_at(o, key).is_some()),
+                class if self.is_element_key(class, key) => return Ok(self.has_element_at(o, key)),
                 Class::String if self.string_unit(o, key).is_some() => return Ok(true),
                 _ => {}
             }
@@ -289,6 +298,7 @@ impl<S: Store> Vm<S> {
         let mut first = true;
         loop {
             match self.store.class(o) {
+                Class::Proxy if matches!(key, Key::Private(_)) => break,
                 Class::Proxy => {
                     let cx = Scope::open(self);
                     let p = cx.root(o)?;
@@ -478,7 +488,7 @@ impl<S: Store> Vm<S> {
             return Ok(false);
         }
         if self.is_element_key(self.store.class(o), key) {
-            return Ok(self.element_at(o, key).is_none());
+            return Ok(!self.has_element_at(o, key));
         }
         match self.own_stored(o, key)? {
             None => Ok(true),

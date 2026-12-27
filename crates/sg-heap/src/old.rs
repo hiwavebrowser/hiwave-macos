@@ -184,6 +184,36 @@ impl OldSpace {
         }
         self.give(start, (end - start) as usize / 8);
     }
+
+    /// Visits the shape word of every live old-space object of `kind`.
+    pub(crate) fn for_each_live_shape(&self, kind: u16, visit: &mut impl FnMut(u64)) {
+        for page in self.pages.values() {
+            let end = page.start() + PAGE_BYTES as u64;
+            let mut at = page.start();
+            while at < end {
+                // SAFETY: `at` is the first word of an object or a free chunk, and they fill the page.
+                let header = unsafe { space::read(at) };
+                if header & FREE != 0 {
+                    at += header_slots(header) as u64 * 8;
+                    continue;
+                }
+                if crate::header_kind(header) == kind {
+                    // SAFETY: every object starts with a header word followed by its shape word at `at + 8`.
+                    visit(unsafe { space::read(at + 8) });
+                }
+                at += (HEADER_WORDS + header_slots(header)) as u64 * 8;
+            }
+        }
+        for space in self.large.values() {
+            let at = space.start();
+            // SAFETY: `at` is the header word of a live large object.
+            let header = unsafe { space::read(at) };
+            if crate::header_kind(header) == kind {
+                // SAFETY: every object starts with a header word followed by its shape word at `at + 8`.
+                visit(unsafe { space::read(at + 8) });
+            }
+        }
+    }
 }
 
 /// Clears the mark of the object at `addr`; whether it had one.

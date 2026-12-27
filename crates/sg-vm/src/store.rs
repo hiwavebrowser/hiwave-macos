@@ -327,6 +327,11 @@ classes! {
     RelativeTimeFormat,
     /// One packed slot for English display name options.
     DisplayNames,
+    /// 64-bit signed/unsigned BigInt typed arrays.
+    BigInt64Array,
+    BigUint64Array,
+    /// What a call of an `async function*` makes: seven slots, see `async_gen.rs`.
+    AsyncGenerator,
 }
 
 impl Class {
@@ -533,6 +538,9 @@ pub trait Store {
     /// it (a list of an object's keys while a getter runs, the key of a symbol that only a `@@toPrimitive`
     /// returned), so a key in a caller's hands counts as a use of its number like any value or property does.
     fn new_symbol(&self, description: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
+    /// A host-private symbol whose key is [`Key::Private`]: never listed in `own_keys` and never forwarded to
+    /// Proxy traps. `description` holds a string or `undefined`.
+    fn new_private_symbol(&self, description: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
     /// The key a symbol is as a property's name: the same for the life of the symbol.
     fn symbol_key(&self, symbol: Self::V) -> Key;
     /// The symbol a [`Key::Symbol`] names: for every number `new_symbol` has given, the well-known ones included,
@@ -545,6 +553,10 @@ pub trait Store {
     /// Keeps a string for good and returns its number: the same number for the same units. A string that is an array
     /// index may be interned, but it is never a [`Key::Name`].
     fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory>;
+    /// Permanently pins `atom` so safe-point metadata sweeps never reclaim it (e.g. bytecode constants and names).
+    fn pin_atom(&self, _atom: u32) {}
+    /// Sweeps dead metadata (shapes, unreferenced dynamic atoms, and collected dynamic symbols) at a safe point.
+    fn sweep_metadata(&self) {}
     /// The string or BigInt kept under this number.
     fn atom(&self, atom: u32) -> Self::V;
 
@@ -669,6 +681,8 @@ pub trait Store {
     /// program: the store refuses what is too long for it.
     fn new_bytes(&self, length: u64, maximum: Option<u64>) -> Result<Self::V, OutOfMemory>;
     fn bytes_info(&self, bytes: Self::V) -> BytesInfo;
+    /// Whether JS may detach/transfer these bytes (`false` for externally borrowed memory such as WebAssembly).
+    fn is_bytes_transferable(&self, _bytes: Self::V) -> bool { true }
     /// Changes the length; new bytes are zero, also where there were others before. `Ok(false)`, and nothing changes,
     /// without a maximum, above it, and when they are detached.
     fn set_bytes_length(&self, bytes: &Cell<Self::V>, length: u64) -> Result<bool, OutOfMemory>;

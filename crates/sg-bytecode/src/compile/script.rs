@@ -73,7 +73,10 @@ pub fn compile_script(source: &str, stack: usize) -> R<Rc<Function>> {
                     let name = f.name(d.name().sym())?;
                     f.asm.emit(Op::CheckGlobalVar { name, func: 1 });
                 }
-                _ => return unsupported("async generator"),
+                VarScopedDeclaration::AsyncGeneratorDeclaration(d) => {
+                    let name = f.name(d.name().sym())?;
+                    f.asm.emit(Op::CheckGlobalVar { name, func: 1 });
+                }
             }
         }
 
@@ -97,11 +100,13 @@ pub fn compile_script(source: &str, stack: usize) -> R<Rc<Function>> {
                 }
                 VarScopedDeclaration::FunctionDeclaration(_)
                 | VarScopedDeclaration::GeneratorDeclaration(_)
-                | VarScopedDeclaration::AsyncFunctionDeclaration(_) => {
+                | VarScopedDeclaration::AsyncFunctionDeclaration(_)
+                | VarScopedDeclaration::AsyncGeneratorDeclaration(_) => {
                     let d = match d {
                         VarScopedDeclaration::FunctionDeclaration(d) => Hoisted::Function(d),
                         VarScopedDeclaration::GeneratorDeclaration(d) => Hoisted::Generator(d),
                         VarScopedDeclaration::AsyncFunctionDeclaration(d) => Hoisted::Async(d),
+                        VarScopedDeclaration::AsyncGeneratorDeclaration(d) => Hoisted::AsyncGenerator(d),
                         _ => unreachable!("matched above"),
                     };
                     declared.insert(d.name());
@@ -111,7 +116,6 @@ pub fn compile_script(source: &str, stack: usize) -> R<Rc<Function>> {
                     f.asm.emit(Op::DeclareFunction { name, a: r });
                     f.free(r);
                 }
-                _ => return unsupported("async generator"),
             }
         }
 
@@ -133,7 +137,7 @@ impl Body<'_, '_> {
         if matches!(statement,
             Statement::If(_) | Statement::Try(_) | Statement::Switch(_) |
             Statement::WhileLoop(_) | Statement::DoWhileLoop(_) | Statement::ForLoop(_) |
-            Statement::ForInLoop(_) | Statement::ForOfLoop(_)
+            Statement::ForInLoop(_) | Statement::ForOfLoop(_) | Statement::With(_)
         ) {
             self.undefined(result);
         }

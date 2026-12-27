@@ -192,11 +192,12 @@ fn kept_function_console_promises_and_bytes() {
         "10,30,104,105,65,68",
     );
 
+    rt.set_realm_origin(RealmId::MAIN, "https://example.test");
     rt.set_sync_net_handler(Some(Rc::new(|req| format!("net:{req}"))));
-    rt.set_modal_handler(Some(Rc::new(|k, b| format!("{k}:{b}"))));
+    rt.set_modal_handler(Some(Rc::new(|origin, body| format!("{origin}|{body}"))));
     assert_str(
-        rt.evaluate_with_host("return __rk.netSync('ping') + '|' + __rk.modal('alert', 'hi');").unwrap(),
-        "net:ping|alert:hi",
+        rt.evaluate_with_host("return __rk.netSync('ping') + '!' + __rk.modal(0, 'hi');").unwrap(),
+        "net:ping!https://example.test|hi",
     );
 }
 
@@ -220,4 +221,54 @@ fn unobserved_rejections_release_their_reasons() {
     assert!(matches!(rt.evaluate_script("seen").unwrap(), JsValue::Boolean(true)));
     rt.collect_gc();
     assert!(matches!(rt.evaluate_script("live.deref()").unwrap(), JsValue::Undefined));
+}
+
+#[test]
+fn blobs_error_reporting_unsupported_and_default_locale() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.set_realm_origin(RealmId::MAIN, "https://app.test");
+    rt.set_blob_random(|n| Some(vec![0x42; n]));
+    rt.set_blob_store_limit(16);
+
+    assert_str(
+        rt.evaluate_with_host(
+            "var r = __rk.blobUrl(0, __rk.utf8Encode('hello'), 'text/plain'); \
+             var got = __rk.blobGet(0, r[0]); \
+             var over = __rk.blobUrl(0, new Uint8Array(32), 'application/octet-stream'); \
+             __rk.blobRevoke(0, r[0]); \
+             var after = __rk.blobGet(0, r[0]); \
+             return [r[0].startsWith('blob:https://app.test/'), r[1], got[0].byteLength, got[1], over[1], after === undefined].join(',');",
+        )
+        .unwrap(),
+        "true,true,5,text/plain,false,true",
+    );
+
+    rt.set_error_reports(true, false);
+    rt.evaluate_with_host(
+        "__rk.reportError(new TypeError('secret token')); \
+         __rk.unsupported('Window', 'foo'); \
+         __rk.unsupported('Window', 'foo');",
+    )
+    .unwrap();
+    assert_eq!(rt.take_reported_errors(), vec!["TypeError: secret token".to_owned()]);
+    let reports = rt.take_error_reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].name, Some("TypeError"));
+    assert_eq!(reports[0].message, None);
+    assert_eq!(reports[0].message_len, Some("secret token".len()));
+    let unsup = rt.take_unsupported();
+    assert_eq!(unsup.len(), 1);
+    assert_eq!((unsup[0].0.as_str(), unsup[0].1.as_str(), unsup[0].2), ("Window", "foo", 2));
+
+    assert!(rustkit_js::set_intl_default_locale("en-US"));
+    assert!(!rustkit_js::set_intl_default_locale("not_a_tag!!!"));
+
+    // Repeated locale changes overwrite owned storage (no leak) and propagate to live runtimes.
+    for tag in ["en", "en-US", "en", "en-US"] {
+        assert!(rustkit_js::set_intl_default_locale(tag));
+        assert_str(
+            rt.evaluate_script("new Intl.ListFormat().resolvedOptions().locale").unwrap(),
+            tag,
+        );
+    }
 }

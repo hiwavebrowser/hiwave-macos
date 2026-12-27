@@ -1,10 +1,13 @@
 //! Embedder-facing VM helpers: persistent GC-rooted handles, arbitrary host state for natives, re-entrant script
 //! execution from inside a [`Scope`], and multiple realms in one heap.
 
-use crate::interp::{Halt, Vm};
+use crate::interp::{Halt, ModuleId, Vm};
 use crate::scope::{Local, Scope};
 use crate::store::Store;
 use std::any::Any;
+
+/// Host handler for dynamic `import(specifier)`, returning a Promise for the module namespace.
+pub type DynamicImport<S> = for<'s> fn(&'s Scope<'_, S>, Local<'s>) -> Result<Local<'s>, Halt>;
 
 /// A GC-rooted handle that outlives a [`Scope`] (for kept JS callbacks and host-held references).
 ///
@@ -70,6 +73,11 @@ impl<S: Store> Vm<S> {
     /// Whether enumerating own property names of the global object is enabled.
     pub fn allow_global_names(&self) -> bool {
         self.around.allow_global_names.get()
+    }
+
+    /// Installs the host handler for dynamic `import(specifier)`.
+    pub fn set_dynamic_import(&self, handler: DynamicImport<S>) {
+        self.dynamic_import.set(Some(handler));
     }
 
     /// Releases a [`Persistent`] handle so the collector no longer roots its value.
@@ -167,6 +175,7 @@ impl<S: Store> Vm<S> {
             }
         }
         self.release_finalized();
+        self.store.sweep_metadata();
         match first_err {
             Some(err) => Err(err),
             None => Ok(()),
@@ -210,6 +219,12 @@ impl<'v, S: Store> Scope<'v, S> {
     /// Roots the global object (`globalThis`) of `realm` in this scope.
     pub fn realm_global(&self, realm: RealmId) -> Result<Local<'_>, Halt> {
         self.root(self.store().realm_global(realm.0))
+    }
+
+    /// Roots the module namespace object of linked module `id` in this scope.
+    pub fn module_namespace(&self, id: ModuleId) -> Result<Local<'_>, Halt> {
+        let ns = self.vm().namespace(id)?;
+        self.root(ns)
     }
 
     /// Allocates an object with an attached Rust payload whose drop is queued until [`Vm::release_finalized`].

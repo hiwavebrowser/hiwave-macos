@@ -21,9 +21,11 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod eval;
 mod module;
 mod realm;
 mod template;
+mod with;
 use realm::sync_realm;
 pub use module::ModuleId;
 
@@ -201,8 +203,13 @@ pub struct Vm<S: Store> {
     /// The instruction the next run of the loop starts at, when it is a generator going on: its frame is in place.
     pub(crate) resuming: Cell<Option<u32>>,
     pub(crate) resume: Cell<Resume<S>>,
+    pub(crate) dynamic_import: Cell<Option<crate::embed::DynamicImport<S>>>,
     pub(crate) running_jobs: Cell<bool>,
     pub(crate) attached: Attached,
+    /// Pinned `typeof` result strings (indexed by `type_of_index`), lazily populated on first use.
+    typeof_strings: [Cell<u32>; 8],
+    /// Pinned 1-unit ASCII strings (`0..128`), lazily populated on first `s[i]` read.
+    pub(crate) ascii_strings: [Cell<u32>; 128],
 }
 
 impl<S: Store> Vm<S> {
@@ -233,8 +240,11 @@ impl<S: Store> Vm<S> {
             promises: Cell::new(Promises::missing()),
             resuming: Cell::new(None),
             resume: Cell::new(async_resume::<S>),
+            dynamic_import: Cell::new(None),
             running_jobs: Cell::new(false),
             attached: Attached::default(),
+            typeof_strings: std::array::from_fn(|_| Cell::new(u32::MAX)),
+            ascii_strings: std::array::from_fn(|_| Cell::new(u32::MAX)),
         };
         vm.init_realm(0, true).map_err(|_| OutOfMemory)?;
         Ok(vm)
@@ -300,6 +310,7 @@ impl<S: Store> Vm<S> {
             consts.push(match k {
                 Const::Str(s) => {
                     let atom = self.store.intern(s)?;
+                    self.store.pin_atom(atom);
                     Loadable { atom, key: Key::of_units(s, |_| Ok(atom))?, global: u32::MAX }
                 }
                 Const::BigInt(limbs) => Loadable { atom: self.store.keep_bigint(false, limbs)?, key: Key::Index(0), global: u32::MAX },
@@ -316,13 +327,15 @@ impl<S: Store> Vm<S> {
             | Op::CheckGlobalLex { name }
             | Op::CheckGlobalVar { name, .. }
             | Op::DeclareGlobalLex { name, .. }
-            | Op::InitGlobalLex { name, .. } = *op
+            | Op::InitGlobalLex { name, .. }
+            | Op::DeleteGlobal { name, .. } = *op
             {
                 let k = &mut consts[usize::from(name)];
                 k.global = self.store.global(k.atom);
             }
         }
         let name = self.store.intern(&utf16(&f.name))?;
+        self.store.pin_atom(name);
         let feedback = (0..f.feedback).map(|_| Cell::new(0)).collect();
         let templates = f.templates.iter().map(|_| Cell::new(None)).collect();
         let nested = f.functions.iter().map(|g| self.add(g)).collect::<Result<Vec<_>, _>>()?;
@@ -417,10 +430,11 @@ impl<S: Store> Vm<S> {
 
     pub(crate) fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
         let _realm_guard = RealmGuard::enter(&self.store, self.store.active_realm());
-        if self.counting.get() {
-            self.interpret::<true>(entry, this, base, argc, construct)
-        } else {
-            self.interpret::<false>(entry, this, base, argc, construct)
+        match (self.counting.get(), self.loop_limit != u64::MAX) {
+            (true, true) => self.interpret::<true, true>(entry, this, base, argc, construct),
+            (true, false) => self.interpret::<true, false>(entry, this, base, argc, construct),
+            (false, true) => self.interpret::<false, true>(entry, this, base, argc, construct),
+            (false, false) => self.interpret::<false, false>(entry, this, base, argc, construct),
         }
     }
 
@@ -661,8 +675,7 @@ impl<S: Store> Vm<S> {
         }
         match *op {
             Op::TypeOf { d, a } => {
-                let name = type_of(store, get!(a));
-                set!(d, ok!(store.new_string(&utf16(name))));
+                set!(d, ok!(self.typeof_string(get!(a))));
             }
             Op::Closure { d, f, env } => {
                 let number = at.nested[usize::from(f)];
@@ -680,7 +693,8 @@ impl<S: Store> Vm<S> {
             | Op::CheckGlobalLex { .. }
             | Op::CheckGlobalVar { .. }
             | Op::DeclareGlobalLex { .. }
-            | Op::InitGlobalLex { .. } => ok!(self.global_op(op, r, at)),
+            | Op::InitGlobalLex { .. }
+            | Op::DeleteGlobal { .. } => ok!(self.global_op(op, r, at)),
 
             Op::NewObject { d } => set!(d, ok!(store.new_object(&registers[intrinsic::OBJECT_PROTO], Class::Ordinary, 0))),
             Op::LoadTemplate { d, t } => set!(d, ok!(self.template(at, usize::from(t)))),
@@ -814,24 +828,42 @@ impl<S: Store> Vm<S> {
             Op::MapArgument { a, env, index, slot } => {
                 let key = Key::Index(u32::from(index));
                 if store.own(get!(a), key).is_some() {
-                    let cx = Scope::open(self);
-                    if !store.slot(get!(a), 1).is_object() {
-                        let map = ok!(cx.object_with(cx.null(), Class::Ordinary, 0));
-                        store.set_slot(get!(a), 1, cx.peek(map));
+                    let mut map = store.slot(get!(a), 1);
+                    if map.is_undefined() {
+                        let params = u16::from(at.f.params);
+                        map = ok!(store.new_env(&Cell::new(S::V::undefined()), params + 1));
+                        store.env_set(map, 0, 0, S::V::int32(i32::from(params)));
+                        store.set_slot(get!(a), 1, map);
                     }
-                    let map = ok!(cx.root(store.slot(get!(a), 1)));
-                    ok!(cx.define(map, key, cx.int(i32::from(slot)), Attrs::DATA));
+                    store.env_set(map, 0, u16::from(index) + 1, S::V::int32(i32::from(slot)));
                     store.set_slot(get!(a), 0, get!(env));
                 }
             }
             Op::ImportMeta { d, env, depth, slot } => set!(d, ok!(self.import_meta(&r[usize::from(env)], depth, slot))),
+            Op::ImportCall { d, a } => set!(d, ok!(self.import_call(get!(a)))),
             Op::NotBuilt {} => return Err(Halt::Unsupported(at.f.not_built.unwrap_or("a function that is not built"))),
+            Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } => self.eval_op(op, r, at)?,
+            Op::AddDisposable { stack, a, async_mode } => ok!(self.add_disposable(&r[usize::from(stack)], &r[usize::from(a)], async_mode != 0)),
+            Op::DisposeSync { stack, err, why } => ok!(self.dispose_sync(&r[usize::from(stack)], &r[usize::from(err)], &r[usize::from(why)])),
+            Op::DisposePop { d, o, mode, stack } => {
+                if !ok!(self.dispose_pop(&r[usize::from(stack)], &r[usize::from(d)], &r[usize::from(o)], &r[usize::from(mode)])) {
+                    set!(mode, S::V::int32(-1));
+                }
+            }
+            Op::SuppressError { d, prev, new_err, has_err } => {
+                set!(d, ok!(self.suppress_error(&r[usize::from(prev)], &r[usize::from(new_err)], &r[usize::from(has_err)])));
+            }
             Op::CheckObject { a } => {
                 let v = get!(a);
                 if v.is_nullish() {
                     let message = if v.kind() == Kind::Null { "Cannot read properties of null" } else { "Cannot read properties of undefined" };
                     return Err(self.unworded(ErrorKind::Type, message));
                 }
+            }
+            Op::ToObject { d, a } => set!(d, ok!(self.to_object(&r[usize::from(a)]))),
+            Op::WithHas { d, o, name } => {
+                let key = at.consts[usize::from(name)].key;
+                set!(d, S::V::bool(ok!(self.with_has(&r[usize::from(o)], key))));
             }
             _ => return self.iteration_op(op, r),
         }
@@ -861,7 +893,7 @@ impl<S: Store> Vm<S> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn interpret<const COUNT: bool>(&self, entry: &Loaded, this: Option<S::V>, start: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+    fn interpret<const COUNT: bool, const BOUNDED: bool>(&self, entry: &Loaded, this: Option<S::V>, start: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
         let store = &self.store;
         let registers = store.registers();
         let mut frames: Vec<Frame> = Vec::new();
@@ -1108,8 +1140,10 @@ impl<S: Store> Vm<S> {
 
                     Op::Jump { to } => pc = to as usize,
                     Op::Loop { to } => {
-                        let Some(next) = remaining.checked_sub(1) else { break 'op Halt::Interrupted };
-                        remaining = next;
+                        if BOUNDED {
+                            let Some(next) = remaining.checked_sub(1) else { break 'op Halt::Interrupted };
+                            remaining = next;
+                        }
                         charge!();
                         pc = to as usize;
                     }
@@ -1160,31 +1194,21 @@ impl<S: Store> Vm<S> {
                     Op::JumpNotGe { a, b, to, fb } => if !compare!(a, b, fb, >=, Relation::GreaterEqual) { jump!(to) },
 
                     Op::Call { d, w, argc, fb: _ } | Op::Construct { d, w, argc, fb: _ } | Op::ConstructAs { d, w, argc, fb: _ } => {
-                        charge!();
-                        calls += 1;
-                        let construct = !matches!(*op, Op::Call { .. });
-                        let from = base + usize::from(w);
-                        if matches!(*op, Op::Construct { .. }) {
-                            // `new f()`: `new.target` is the function.
-                            registers[from + 1].set(registers[from].get());
-                        }
+                        charge!(); calls += 1;
+                        let (construct, from) = (!matches!(*op, Op::Call { .. }), base + usize::from(w));
+                        if matches!(*op, Op::Construct { .. }) { registers[from + 1].set(registers[from].get()); }
                         match store.callable(registers[from].get()) {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
                                 let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
-                                let caller = std::mem::replace(&mut at, next);
-                                frames.push(Frame { remaining, at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
-                                remaining = self.loop_limit;
+                                frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
+                                if BOUNDED { remaining = self.loop_limit; }
                                 (pc, base, constructing) = (0, from, construct);
-                                code = &at.f.code;
-                                feedback = &at.feedback;
-                                r = window(registers, base);
-                                top = top.max(end);
+                                (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => {
-                                let current = Frame { remaining, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
-                                let trace = Trace { current, callers: &frames };
+                                let trace = Trace { current: Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 }, callers: &frames };
                                 set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
                             }
                             None => break 'op self.unworded(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
@@ -1216,7 +1240,7 @@ impl<S: Store> Vm<S> {
                                 None => Ok(v),
                             };
                         };
-                        remaining = caller.remaining;
+                        if BOUNDED { remaining = caller.remaining; }
                         (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
                         store.set_top(top);
                         at = caller.at;
@@ -1266,7 +1290,7 @@ impl<S: Store> Vm<S> {
                     }
                     // Everything about objects is out of the loop: see `object_op`.
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. }
-                    | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. }
+                    | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. } | Op::DeleteGlobal { .. }
                     | Op::NewObject { .. }
                     | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
@@ -1275,7 +1299,21 @@ impl<S: Store> Vm<S> {
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
-                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    | Op::GetAsyncIterator { .. } | Op::CheckIterResult { .. }
+                    | Op::IteratorClose { .. } | Op::AddDisposable { .. } | Op::DisposeSync { .. } | Op::DisposePop { .. } | Op::SuppressError { .. }
+                    | Op::ImportMeta { .. } | Op::ImportCall { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    Op::DirectEval { d, .. } | Op::DirectEvalList { d, .. } => {
+                        charge!(); calls += 1;
+                        if let Some((number, eval_base)) = ok!(self.prepare_direct_eval(op, base, top, &at)) {
+                            let next = self.loaded(number);
+                            let end = ok!(self.prepare(next, None, eval_base, 0, false, frames.len()));
+                            frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 });
+                            if BOUNDED { remaining = self.loop_limit; }
+                            (pc, base, constructing) = (0, eval_base, false);
+                            (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
+                            store.set_top(top);
+                        }
+                    }
                     Op::Debugger {} => {}
                     Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),
                     Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),
@@ -1304,7 +1342,7 @@ impl<S: Store> Vm<S> {
                     return Err(halt);
                 };
                 sync_realm(store, caller.realm);
-                remaining = caller.remaining;
+                if BOUNDED { remaining = caller.remaining; }
                 (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
                 store.set_top(top);
                 at = caller.at;
@@ -1387,6 +1425,9 @@ impl<S: Store> Vm<S> {
         cx.define(f, names::LENGTH, cx.int(loaded.f.length.into()), Attrs::CONFIGURABLE)?;
         cx.define(f, names::NAME, cx.key_value(Key::Name(loaded.name))?, Attrs::CONFIGURABLE)?;
         if loaded.f.flags.generator {
+            if loaded.f.flags.async_fn {
+                return self.furnish_async_generator(&cx, f);
+            }
             return self.furnish_generator(&cx, f);
         }
         if loaded.f.flags.async_fn {
@@ -1559,18 +1600,63 @@ pub(crate) fn truthy<S: Store>(store: &S, v: S::V) -> bool {
     }
 }
 
-pub(crate) fn type_of<S: Store>(store: &S, v: S::V) -> &'static str {
-    match v.kind() {
-        Kind::Bool => "boolean",
-        Kind::Int32 | Kind::Double => "number",
-        Kind::Undefined | Kind::Hole => "undefined",
-        Kind::Null => "object",
-        Kind::String => "string",
-        Kind::Symbol => "symbol",
-        Kind::BigInt => "bigint",
-        Kind::Object if store.class(v) == Class::HtmlDda => "undefined",
-        Kind::Object => if store.callable(v).is_some() { "function" } else { "object" },
+impl<S: Store> Vm<S> {
+    /// Pinned `typeof` string for `v`, allocating each of the 8 standard strings at most once per VM.
+    fn typeof_string(&self, v: S::V) -> Result<S::V, Halt> {
+        let (idx, text) = type_of_entry(&self.store, v);
+        let handle = self.typeof_strings[idx].get();
+        if handle != u32::MAX {
+            return Ok(self.store.pinned(handle));
+        }
+        let s = self.store.new_string(&utf16(text)).map_err(OutOfMemory::halt)?;
+        self.typeof_strings[idx].set(self.store.pin(s));
+        Ok(s)
     }
+
+    /// Pinned 1-unit string for `unit`: ASCII units (`0..128`) are cached per VM for zero-allocation indexing.
+    pub(crate) fn single_unit_string(&self, unit: u16) -> Result<S::V, Halt> {
+        if unit < 128 {
+            let slot = &self.ascii_strings[usize::from(unit)];
+            let handle = slot.get();
+            if handle != u32::MAX {
+                return Ok(self.store.pinned(handle));
+            }
+            let s = self.store.new_string(&[unit]).map_err(OutOfMemory::halt)?;
+            slot.set(self.store.pin(s));
+            return Ok(s);
+        }
+        self.store.new_string(&[unit]).map_err(OutOfMemory::halt)
+    }
+}
+
+const TYPEOF_NAMES: [&str; 8] = [
+    "undefined",
+    "boolean",
+    "number",
+    "string",
+    "symbol",
+    "bigint",
+    "object",
+    "function",
+];
+
+fn type_of_entry<S: Store>(store: &S, v: S::V) -> (usize, &'static str) {
+    let idx = match v.kind() {
+        Kind::Undefined | Kind::Hole => 0,
+        Kind::Bool => 1,
+        Kind::Int32 | Kind::Double => 2,
+        Kind::String => 3,
+        Kind::Symbol => 4,
+        Kind::BigInt => 5,
+        Kind::Null => 6,
+        Kind::Object if store.class(v) == Class::HtmlDda => 0,
+        Kind::Object => if store.callable(v).is_some() { 7 } else { 6 },
+    };
+    (idx, TYPEOF_NAMES[idx])
+}
+
+pub(crate) fn type_of<S: Store>(store: &S, v: S::V) -> &'static str {
+    type_of_entry(store, v).1
 }
 
 /// What a primitive is as a number; `None` for what must be converted first or cannot be.
