@@ -62,6 +62,8 @@ pub struct Collation {
     pub ignore_punctuation: bool,
 }
 
+/// Locale, granularity and UTF-16 input to increasing segment ends, finishing at input length.
+/// Each pair holds the low 16 and high 15 bits of the end, with bit 15 of the second unit for isWordLike.
 pub type Segment = fn(&str, &str, &[u16]) -> Option<Vec<u16>>;
 
 pub type SortCompare = fn(Collation, &[u16], &[u16]) -> Option<Ordering>;

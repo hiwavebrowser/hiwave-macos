@@ -15,3 +15,10 @@ for (let [granularity, text] of [
         print(part ? JSON.stringify(part) : 'none');
     }
 }
+let words = new Intl.Segmenter('de-DE', {granularity:'word'}).segment('a'.repeat(65537));
+let whole = words.containing(65536);
+print(whole.index, whole.segment.length, whole.isWordLike, words.containing(65537) === undefined);
+let clusters = new Intl.Segmenter('ja').segment('a🇩🇪b');
+let first = clusters[Symbol.iterator](), second = clusters[Symbol.iterator]();
+print(first.next().value.index, first.next().value.index, second.next().value.index, clusters.containing(4).index);
+print(first.next().value.index, first.next().done, first.next().done);

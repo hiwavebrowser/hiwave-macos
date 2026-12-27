@@ -1,4 +1,4 @@
-==== sg-case c10cae151ef09916
+==== sg-case 02cf5f124fe72ffd
 {"locale":"en-US","granularity":"word"}
 [{"segment":"今日","index":0,"input":"今日は天気です。Hello world","isWordLike":true},{"segment":"は","index":2,"input":"今日は天気です。Hello world","isWordLike":true},{"segment":"天気","index":3,"input":"今日は天気です。Hello world","isWordLike":true},{"segment":"です","index":5,"input":"今日は天気です。Hello world","isWordLike":true},{"segment":"。","index":7,"input":"今日は天気です。Hello world","isWordLike":false},{"segment":"Hello","index":8,"input":"今日は天気です。Hello world","isWordLike":true},{"segment":" ","index":13,"input":"今日は天気です。Hello world","isWordLike":false},{"segment":"world","index":14,"input":"今日は天気です。Hello world","isWordLike":true}]
 [0,2,3,5,7,8,13,14]
@@ -39,4 +39,7 @@ none
 none
 none
 none
+0 65537 true true
+0 1 0 1
+5 true true
 # ok

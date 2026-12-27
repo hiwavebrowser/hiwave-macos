@@ -91,6 +91,9 @@ fn split<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let name = KINDS[cx.to_int32(kind)? as usize];
     let offsets = cx.store().with_string(cx.peek(input), |units| cx.segment(&locale, name, units))
         .ok_or(Halt::Unsupported("segment data"))?;
+    if offsets.len() % 2 != 0 || offsets.len() / 2 > n || offsets.is_empty() != (n == 0) {
+        return Err(Halt::Unsupported("segment table shape"));
+    }
     let obj = cx.object_with(cx.slot(args.callee(), 0)?, Class::Segments, 3)?;
     cx.set_slot(obj, 0, input);
     cx.set_slot(obj, 1, cx.string_units(&offsets)?);
@@ -115,12 +118,24 @@ fn boundary<S: Store>(cx: &Scope<'_, S>, table: Local, i: usize) -> (usize, bool
 
 fn record<'s, S: Store>(cx: &'s Scope<'_, S>, obj: Local, table: Local, i: usize) -> Out<'s> {
     let input = cx.slot(obj, 0)?;
+    if i >= length(cx, table) / 2 {
+        return Err(Halt::Unsupported("segment index"));
+    }
     let start = if i == 0 { 0 } else { boundary(cx, table, i - 1).0 };
     let (end, word) = boundary(cx, table, i);
-    let text = fill(cx, end - start, true, |out| {
-        lend(cx, input, |s| out.put(s.cut(start, end)));
-        Ok(())
-    })?;
+    let len = length(cx, input);
+    if start >= end || end > len {
+        return Err(Halt::Unsupported("segment bounds"));
+    }
+    // A single word or grapheme can span the whole input. Reuse its rooted string.
+    let text = if start == 0 && end == len {
+        input
+    } else {
+        fill(cx, end - start, true, |out| {
+            lend(cx, input, |s| out.put(s.cut(start, end)));
+            Ok(())
+        })?
+    };
     let value = cx.object()?;
     cx.create(value, cx.key("segment")?, text)?;
     cx.create(value, cx.key("index")?, cx.int(start as i32))?;
