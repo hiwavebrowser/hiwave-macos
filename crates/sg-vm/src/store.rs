@@ -317,6 +317,8 @@ classes! {
     RegExpStringIterator,
     /// One slot for the locale, type and style of Intl.ListFormat.
     ListFormat,
+    /// Packed English sort settings and the cached bound comparison.
+    Collator,
     /// A module's namespace object, which `interp/module/namespace.rs` describes.
     Namespace,
 }

@@ -230,3 +230,8 @@ fn plural_ranges_match_chrome() {
 fn number_ranges_match_chrome() {
     as_chrome("NUMBER_RANGES", vec![include_str!("../chrome148/NUMBER_RANGES.js").to_owned()]);
 }
+
+#[test]
+fn collator_matches_chrome() {
+    as_chrome("COLLATOR", vec![include_str!("../chrome148/COLLATOR.js").to_owned()]);
+}

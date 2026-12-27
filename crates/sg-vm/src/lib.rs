@@ -28,9 +28,10 @@ mod word_value;
 
 pub use generator::Sent;
 pub use convert::{is_space, number_to_string, string_fits, string_to_number, to_int32, with_number_text, MAX_STRING_LENGTH};
-pub use host::{Collate, Host, Retag, Side, TagForm, Zone};
+pub use host::{Collate, Collation, Host, Retag, Side, SortCompare, TagForm, Zone};
 pub use interp::{Counts, Halt, Hint, ModuleId, NativeFn, Seen, Vm, FUEL};
 pub use jobs::{Promises, Resume};
+pub use proxy::Refusal;
 pub use registers::{intrinsic, kept};
 pub use scope::{Args, Local, Property, Scope};
 pub use store::{index_of, names, Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word, MOST_BYTES};

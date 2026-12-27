@@ -941,7 +941,7 @@ fn english_order(a: Lent, b: Lent) -> Option<std::cmp::Ordering> {
 const ENGLISH_LOCALES: [&str; 2] = ["en", "en-US"];
 
 /// The longest text the order of a whole language is asked for: nothing can interrupt that.
-const LONGEST: usize = 1 << 20;
+pub(crate) const LONGEST: usize = 1 << 20;
 
 /// The order of two texts in English where [`english_order`] has none, if the realm was given one that knows it.
 fn in_full<S: Store>(cx: &Scope<'_, S>, a: Lent, b: Lent) -> Option<std::cmp::Ordering> {
@@ -962,7 +962,7 @@ fn locale_compare<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s>
         cx.kind(named) == Kind::String && lend(cx, named, |l| ENGLISH_LOCALES.iter().any(|name| l.same(Lent::One(name.as_bytes()))))
     };
     if !cx.is_undefined(args.get(2)) || !(english || cx.is_undefined(named)) {
-        return Err(Halt::Unsupported("String.prototype.localeCompare with a locale"));
+        return crate::intl::collator::compare_with(cx, text, other, named, args.get(2));
     }
     cx.charge(work(length(cx, text)).saturating_add(work(length(cx, other))))?;
     let order = lend(cx, text, |a| {
