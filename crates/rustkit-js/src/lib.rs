@@ -718,7 +718,9 @@ impl JsRuntime {
     pub fn set_rejection_events(&mut self, on: bool) {
         #[cfg(feature = "boa")]
         self.rejections.events.set(on);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.set_rejection_events(on);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = on;
     }
 
@@ -737,7 +739,9 @@ impl JsRuntime {
     pub fn set_error_events(&mut self, on: bool) {
         #[cfg(feature = "boa")]
         self.diag.error_events.set(on);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.set_error_events(on);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = on;
     }
 
@@ -757,7 +761,9 @@ impl JsRuntime {
     pub fn register_script(&mut self, name: &str, url: &str, muted: bool) {
         #[cfg(feature = "boa")]
         self.diag.register_script(self.current_realm.0, name, url, muted);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.register_script(name, url, muted);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = (name, url, muted);
     }
 
@@ -767,7 +773,9 @@ impl JsRuntime {
     pub fn set_document_url(&mut self, url: &str) {
         #[cfg(feature = "boa")]
         self.diag.set_document_url(self.current_realm.0, url);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.set_document_url(url);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = url;
     }
 
@@ -995,7 +1003,9 @@ impl JsRuntime {
     /// `[object Object]` (see `describe::text`). Held for at most 1024.
     pub fn take_reported_errors(&mut self) -> Vec<String> {
         #[cfg(feature = "boa")]
-        { self.diag.take_reported_texts() }
+        {
+            self.diag.take_reported_texts()
+        }
         #[cfg(feature = "sg")]
         { self.sg.take_reported_errors() }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
@@ -1008,7 +1018,9 @@ impl JsRuntime {
     /// members are held.
     pub fn take_unsupported(&mut self) -> Vec<(String, String, u64, Option<ScriptPosition>)> {
         #[cfg(feature = "boa")]
-        { self.diag.take_unsupported() }
+        {
+            self.diag.take_unsupported()
+        }
         #[cfg(feature = "sg")]
         { self.sg.take_unsupported() }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
@@ -1538,7 +1550,7 @@ impl JsRuntime {
         }
 
         #[cfg(feature = "sg")]
-        { let _ = (path, install); self.sg.evaluate_script(source, true) }
+        { let _ = install; self.sg.evaluate_script(source, path, documents, true) }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = (path, install); Err(JsError::NotInitialized) }
     }
@@ -1893,7 +1905,7 @@ impl JsRuntime {
             }
         }
         #[cfg(feature = "sg")]
-        { self.sg.evaluate_script(source, false) }
+        { self.sg.evaluate_script(source, None, false, false) }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = source; Err(JsError::NotInitialized) }
     }

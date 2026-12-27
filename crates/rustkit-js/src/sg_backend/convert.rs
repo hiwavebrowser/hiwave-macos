@@ -4,7 +4,7 @@ use crate::error_names::standard_name;
 use crate::types::{ErrorReport, JsValue};
 use sg_store::HeapStore;
 use sg_vm::{Class, Halt, Local, Scope, Side, TagForm, Vm, Zone};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -156,23 +156,23 @@ pub(crate) fn locale_generation() -> u64 {
     LOCALE_GEN.load(Ordering::Acquire)
 }
 
-/// System wall clock and host locale for `Date.now()` / `Intl`.
+/// System wall clock, host locale, and rejection-tracking toggle for `Date.now()` / `Intl` / Promises.
 pub(crate) struct SystemClock {
     locale: String,
+    pub(crate) tracks_rejections: Rc<Cell<bool>>,
 }
 
 impl SystemClock {
-    pub(crate) fn current() -> (u64, Self) {
+    pub(crate) fn current(tracks_rejections: Rc<Cell<bool>>) -> (u64, Self) {
         let generation = locale_generation();
         let locale = locale_cell().read().unwrap_or_else(|e| e.into_inner()).clone();
-        (generation, Self { locale })
+        (generation, Self { locale, tracks_rejections })
     }
 }
 
 impl sg_vm::Host for SystemClock {
     fn tracks_rejections(&self) -> bool {
-        // Enable when this backend has a consumer for the rejection lists.
-        false
+        self.tracks_rejections.get()
     }
 
     fn now(&self) -> f64 {
