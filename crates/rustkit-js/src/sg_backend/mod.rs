@@ -13,8 +13,8 @@ use self::host::{
 };
 use crate::limits::ExecutionDeadline;
 use crate::types::{
-    ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack,
-    JsError, JsValue, KeptFunction, RealmId, SCRIPT_THREAD_STACK_SIZE,
+    ConsoleHandler, ConsoleStacks, ErrorReport, GroupFunction, HandleFunction, HostFunctionWithCaller,
+    HostFunctionWithStack, JsError, JsValue, KeptFunction, RealmId, ScriptPosition, SCRIPT_THREAD_STACK_SIZE,
 };
 use crate::module_rules::{FetchedModule, ModuleHandle, ModuleState};
 use crate::{Modal, ScriptFilter, SyncNet};
@@ -24,7 +24,7 @@ use base64::Engine as _;
 use sg_bytecode::{compile_script, CompileError};
 use sg_store::HeapStore;
 use sg_vm::{intrinsic, Attrs, Halt, Persistent, Vm};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::AtomicU64;
@@ -104,6 +104,11 @@ impl SgRuntime {
             callbacks: RefCell::new(HashMap::new()),
             console_handler: RefCell::new(None),
             console_buffer: RefCell::new(Vec::new()),
+            reported_errors: RefCell::new(Vec::new()),
+            error_reports: RefCell::new(Vec::new()),
+            error_reports_on: Cell::new(false),
+            error_keep_text: Cell::new(false),
+            unsupported: RefCell::new(Vec::new()),
             byte_stash: byte_stash.clone(),
             pixel_slot: pixel_slot.clone(),
             blobs: blobs.clone(),
@@ -264,6 +269,34 @@ impl SgRuntime {
         let _ = self.vm.end_of_turn();
         self.vm.release_finalized();
         res.map_err(|h| JsError::ExecutionError(format_halt(&self.vm, h)))
+    }
+
+    pub(crate) fn set_error_reports(&mut self, on: bool, keep_text: bool) {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state.error_reports_on.set(on);
+            state.error_keep_text.set(keep_text);
+        }
+    }
+
+    pub(crate) fn take_error_reports(&mut self) -> Vec<ErrorReport> {
+        self.vm
+            .host_state::<SgHostState>()
+            .map(|s| if s.error_reports_on.get() { s.error_reports.borrow_mut().drain(..).collect() } else { Vec::new() })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn take_reported_errors(&mut self) -> Vec<String> {
+        self.vm
+            .host_state::<SgHostState>()
+            .map(|s| s.reported_errors.borrow_mut().drain(..).collect())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn take_unsupported(&mut self) -> Vec<(String, String, u64, Option<ScriptPosition>)> {
+        self.vm
+            .host_state::<SgHostState>()
+            .map(|s| s.unsupported.borrow_mut().drain(..).collect())
+            .unwrap_or_default()
     }
 
     pub(crate) fn set_console_handler(&mut self, handler: Arc<ConsoleHandler>) {

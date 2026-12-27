@@ -1,20 +1,20 @@
 //! Host object (`__rk`), registered native callbacks, DOM wrapper handles (`Scope::alloc_host`), console, and
 //! synchronous script runner for the Striped Gorilla backend.
 
-use super::convert::{from_sg_value, to_sg_value, Blobs, PixelSlot, Stash};
+use super::convert::{describe_sg_value, from_sg_value, to_sg_value, Blobs, PixelSlot, Stash};
 use crate::limits::ExecutionDeadline;
 use crate::types::{
-    ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack,
-    JsValue, LogLevel,
+    ConsoleHandler, ConsoleStacks, ErrorReport, GroupFunction, HandleFunction, HostFunctionWithCaller,
+    HostFunctionWithStack, JsValue, LogLevel, ScriptPosition,
 };
-use crate::{filtered, Modal, ScriptFilter, SyncNet};
+use crate::{filtered, outside_script, Modal, ScriptFilter, SyncNet};
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD};
 use base64::engine::DecodePaddingMode;
 use base64::Engine as _;
 use sg_bytecode::compile_script;
 use sg_store::HeapStore;
 use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -36,6 +36,11 @@ pub(crate) struct SgHostState {
     pub(crate) callbacks: RefCell<HashMap<(sg_vm::RealmId, String), Rc<Callback>>>,
     pub(crate) console_handler: RefCell<Option<Arc<ConsoleHandler>>>,
     pub(crate) console_buffer: RefCell<Vec<(LogLevel, String)>>,
+    pub(crate) reported_errors: RefCell<Vec<String>>,
+    pub(crate) error_reports: RefCell<Vec<ErrorReport>>,
+    pub(crate) error_reports_on: Cell<bool>,
+    pub(crate) error_keep_text: Cell<bool>,
+    pub(crate) unsupported: RefCell<Vec<(String, String, u64, Option<ScriptPosition>)>>,
     pub(crate) byte_stash: Stash,
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
@@ -469,35 +474,49 @@ fn rk_base64_encode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<
 }
 
 fn rk_blob_url<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.undefined()) };
     let realm = cx.to_number(args.get(0)).unwrap_or(0.0) as usize;
-    let Some(bytes) = read_bytes_from(cx, args.get(1))? else { return Ok(cx.null()) };
-    let mime = String::from_utf16_lossy(&cx.to_units(args.get(2))?);
-    match state.blobs.borrow_mut().create(realm, bytes, mime) {
-        Some(url) => cx.string(&url),
-        None => Ok(cx.null()),
-    }
+    let blob = if args.len() > 1 && !cx.is_undefined(args.get(1)) {
+        let Some(bytes) = read_bytes_from(cx, args.get(1))? else {
+            return Err(cx.type_error("expected a buffer"));
+        };
+        let mime = if args.len() > 2 && cx.is_string(args.get(2)) {
+            String::from_utf16_lossy(&cx.units(args.get(2)))
+        } else {
+            String::new()
+        };
+        Some((bytes, mime))
+    } else {
+        None
+    };
+    let (url, done) = state.blobs.borrow_mut().make(realm, blob);
+    let url_val = cx.string(&url)?;
+    let done_val = cx.boolean(done);
+    cx.array_of(&[url_val, done_val])
 }
 
 fn rk_blob_get<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.undefined()) };
     let realm = cx.to_number(args.get(0)).unwrap_or(0.0) as usize;
-    let url = String::from_utf16_lossy(&cx.to_units(args.get(1))?);
+    if !cx.is_string(args.get(1)) {
+        return Err(cx.type_error("expected a string"));
+    }
+    let url = String::from_utf16_lossy(&cx.units(args.get(1)));
     let name = url.split('#').next().unwrap_or(&url);
     let found = state.blobs.borrow().get(realm, name).map(|r| (r.bytes.clone(), r.mime.clone()));
-    let Some((bytes, mime)) = found else { return Ok(cx.null()) };
-    let arr = make_u8_array(cx, bytes)?;
+    let Some((bytes, mime)) = found else { return Ok(cx.undefined()) };
+    let buf = sg_builtins::host_buffer(cx, bytes)?;
     let mime_val = cx.string(&mime)?;
-    let out = cx.object()?;
-    cx.define(out, cx.key("bytes")?, arr, Attrs::DATA)?;
-    cx.define(out, cx.key("type")?, mime_val, Attrs::DATA)?;
-    Ok(out)
+    cx.array_of(&[buf, mime_val])
 }
 
 fn rk_blob_revoke<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     if let Some(state) = cx.host_state::<SgHostState>() {
-        let url = String::from_utf16_lossy(&cx.to_units(args.get(1))?);
-        state.blobs.borrow_mut().revoke(url.split('#').next().unwrap_or(&url));
+        if cx.is_string(args.get(1)) {
+            let realm = cx.to_number(args.get(0)).unwrap_or(0.0) as usize;
+            let url = String::from_utf16_lossy(&cx.units(args.get(1)));
+            state.blobs.borrow_mut().revoke(realm, url.split('#').next().unwrap_or(&url));
+        }
     }
     Ok(cx.undefined())
 }
@@ -576,16 +595,63 @@ fn rk_compile_document_function<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>
 fn rk_net_sync<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
     let Some(handler) = state.sync_net.borrow().clone() else { return Ok(cx.null()) };
-    let req = String::from_utf16_lossy(&cx.to_units(args.get(0))?);
-    cx.string(&handler(&req))
+    let req = if cx.is_string(args.get(0)) {
+        String::from_utf16_lossy(&cx.units(args.get(0)))
+    } else {
+        String::new()
+    };
+    let answer = outside_script(&state.deadline, || handler(&req));
+    cx.charge(1)?;
+    cx.string(&answer)
 }
 
 fn rk_modal<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
     let Some(handler) = state.modal.borrow().clone() else { return Ok(cx.null()) };
-    let kind = String::from_utf16_lossy(&cx.to_units(args.get(0))?);
-    let body = String::from_utf16_lossy(&cx.to_units(args.get(1))?);
-    cx.string(&handler(&kind, &body))
+    let realm = cx.to_number(args.get(0)).unwrap_or(0.0) as usize;
+    let origin = state.blobs.borrow().origin_of(realm).to_owned();
+    let body = if cx.is_string(args.get(1)) {
+        String::from_utf16_lossy(&cx.units(args.get(1)))
+    } else {
+        String::new()
+    };
+    let answer = outside_script(&state.deadline, || handler(&origin, &body));
+    cx.string(&answer)
+}
+
+fn rk_report_error<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.undefined()) };
+    let value = args.get(0);
+    let keep = state.error_keep_text.get();
+    let (text, report) = describe_sg_value(cx, value, keep);
+    {
+        let mut texts = state.reported_errors.borrow_mut();
+        if texts.len() < 1024 {
+            texts.push(text);
+        }
+    }
+    if state.error_reports_on.get() {
+        let mut reports = state.error_reports.borrow_mut();
+        if reports.len() < 1024 {
+            reports.push(report);
+        }
+    }
+    Ok(cx.undefined())
+}
+
+fn rk_unsupported<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.undefined()) };
+    if cx.is_string(args.get(0)) && cx.is_string(args.get(1)) {
+        let iface = String::from_utf16_lossy(&cx.units(args.get(0)));
+        let member = String::from_utf16_lossy(&cx.units(args.get(1)));
+        let mut list = state.unsupported.borrow_mut();
+        if let Some(entry) = list.iter_mut().find(|(i, m, _, _)| *i == iface && *m == member) {
+            entry.2 += 1;
+        } else if list.len() < 64 {
+            list.push((iface, member, 1, None));
+        }
+    }
+    Ok(cx.undefined())
 }
 
 fn rk_noop<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
@@ -613,8 +679,8 @@ pub(crate) fn create_host_object<'s>(cx: &'s Scope<'_, HeapStore>, shared: Local
         ("compileDocumentFunction", 2, rk_compile_document_function),
         ("netSync", 1, rk_net_sync),
         ("modal", 2, rk_modal),
-        ("reportError", 1, rk_noop),
-        ("unsupported", 2, rk_noop),
+        ("reportError", 1, rk_report_error),
+        ("unsupported", 2, rk_unsupported),
     ];
     for (name, len, func) in natives {
         let e = cx.child();
