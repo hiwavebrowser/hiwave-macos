@@ -19,7 +19,7 @@ use crate::{Modal, SyncNet};
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use base64::engine::DecodePaddingMode;
 use base64::Engine as _;
-use sg_bytecode::{compile, compile_script, CompileError};
+use sg_bytecode::{compile_script, CompileError};
 use sg_store::HeapStore;
 use sg_vm::{intrinsic, Attrs, Halt, Persistent, Vm};
 use std::cell::RefCell;
@@ -332,7 +332,7 @@ impl SgRuntime {
             return Ok(*handle);
         }
         self.host_compiles += 1;
-        let main = compile(&wrapped, COMPILE_STACK).map_err(map_compile_err)?;
+        let main = compile_script(&wrapped, COMPILE_STACK).map_err(map_compile_err)?;
         let prog = self
             .vm
             .load(&main)
