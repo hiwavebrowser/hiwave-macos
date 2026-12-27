@@ -110,6 +110,58 @@ impl<S: Store> Vm<S> {
     pub fn drop_realm(&self, realm: RealmId) {
         self.store.drop_realm(realm.0);
     }
+
+    /// Forces a full garbage collection.
+    pub fn collect(&self) {
+        self.store.collect();
+    }
+
+    /// How many collected host payloads await safe-point release.
+    pub fn pending_finalizers(&self) -> usize {
+        self.store.pending_finalizers()
+    }
+
+    /// Drops all collected host payloads at a safe point and returns how many were released.
+    pub fn release_finalized(&self) -> usize {
+        self.store.release_finalized()
+    }
+
+    /// Total external buffer bytes currently accounted outside the JS heap spaces.
+    pub fn external_bytes(&self) -> usize {
+        self.store.external_bytes()
+    }
+
+    /// End-of-turn checkpoint: clears `WeakRef` `KeepDuringJob` roots, runs `FinalizationRegistry` cleanup callbacks
+    /// for targets collected while their registry remained live, and releases finalized host payloads.
+    pub fn end_of_turn(&self) -> Result<(), Halt> {
+        self.store.clear_kept_objects();
+        self.store.drain_cleared_finalizers();
+        let mut first_err: Option<Halt> = None;
+        while let Some((registry, held)) = self.store.pop_pending_cleanup() {
+            let cx = self.scope();
+            let reg = cx.root(registry)?;
+            let held = cx.root(held)?;
+            let cleanup = cx.slot(reg, 0)?;
+            if cx.is_callable(cleanup) {
+                if let Err(err) = cx.call(cleanup, cx.undefined(), &[held]) {
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                    if matches!(err, Halt::Throw) {
+                        self.store.take_pending();
+                    } else {
+                        self.release_finalized();
+                        return Err(err);
+                    }
+                }
+            }
+        }
+        self.release_finalized();
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
 }
 
 impl<'v, S: Store> Scope<'v, S> {
@@ -148,5 +200,90 @@ impl<'v, S: Store> Scope<'v, S> {
     /// Roots the global object (`globalThis`) of `realm` in this scope.
     pub fn realm_global(&self, realm: RealmId) -> Result<Local<'_>, Halt> {
         self.root(self.store().realm_global(realm.0))
+    }
+
+    /// Allocates an object with an attached Rust payload whose drop is queued until [`Vm::release_finalized`].
+    pub fn alloc_host(
+        &self,
+        proto: Local,
+        class: crate::Class,
+        slots: u8,
+        payload: Box<dyn Any>,
+    ) -> Result<Local<'_>, Halt> {
+        let cell = self.cell(proto)?;
+        let obj = self.store().alloc_host(cell, class, slots, payload).map_err(crate::interp::Failure::halt)?;
+        self.root(obj)
+    }
+
+    /// Borrows the Rust payload attached to `object`.
+    pub fn with_host_data<R>(&self, object: Local, f: impl FnOnce(&dyn Any) -> R) -> Option<R> {
+        self.store().with_host_data(self.peek(object), f)
+    }
+
+    /// Detaches and returns the Rust payload owned by `object`.
+    pub fn take_host_data(&self, object: Local) -> Option<Box<dyn Any>> {
+        self.store().take_host_data(self.peek(object))
+    }
+
+    /// Takes ownership of a Rust `Vec<u8>` as a bytes backing without copying.
+    pub fn take_bytes(&self, bytes: Vec<u8>) -> Result<Local<'_>, Halt> {
+        let b = self.store().take_bytes(bytes).map_err(crate::interp::Failure::halt)?;
+        self.root(b)
+    }
+
+    pub fn weak_map_get(&self, map: Local, key: Local) -> Result<Option<Local<'_>>, Halt> {
+        match self.store().weak_map_get(self.peek(map), self.peek(key)) {
+            Some(v) => Ok(Some(self.root(v)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn weak_map_set(&self, map: Local, key: Local, value: Local) -> Result<(), Halt> {
+        let (mc, kc, vc) = (self.cell(map)?, self.cell(key)?, self.cell(value)?);
+        self.store().weak_map_set(mc, kc, vc).map_err(crate::interp::Failure::halt)
+    }
+
+    pub fn weak_map_delete(&self, map: Local, key: Local) -> bool {
+        self.store().weak_map_delete(self.peek(map), self.peek(key))
+    }
+
+    pub fn weak_set_has(&self, set: Local, key: Local) -> bool {
+        self.store().weak_set_has(self.peek(set), self.peek(key))
+    }
+
+    pub fn weak_set_add(&self, set: Local, key: Local) -> Result<(), Halt> {
+        let (sc, kc) = (self.cell(set)?, self.cell(key)?);
+        self.store().weak_set_add(sc, kc).map_err(crate::interp::Failure::halt)
+    }
+
+    pub fn weak_set_delete(&self, set: Local, key: Local) -> bool {
+        self.store().weak_set_delete(self.peek(set), self.peek(key))
+    }
+
+    pub fn new_weak_ref(&self, target: Local) -> Result<Local<'_>, Halt> {
+        let tc = self.cell(target)?;
+        let cell = self.store().new_weak_ref(tc).map_err(crate::interp::Failure::halt)?;
+        self.root(cell)
+    }
+
+    pub fn weak_ref_deref(&self, cell: Local) -> Result<Option<Local<'_>>, Halt> {
+        match self.store().weak_ref_deref(self.peek(cell)) {
+            Some(v) => Ok(Some(self.root(v)?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn new_finalizer_cell(&self, target: Local, registry: Local, held: Local) -> Result<Local<'_>, Halt> {
+        let (tc, rc, hc) = (self.cell(target)?, self.cell(registry)?, self.cell(held)?);
+        let cell = self.store().new_finalizer_cell(tc, rc, hc).map_err(crate::interp::Failure::halt)?;
+        self.root(cell)
+    }
+
+    pub fn cancel_finalizer_cell(&self, cell: Local) -> bool {
+        self.store().cancel_finalizer_cell(self.peek(cell))
+    }
+
+    pub fn is_finalizer_live(&self, cell: Local) -> bool {
+        self.store().is_finalizer_live(self.peek(cell))
     }
 }

@@ -713,4 +713,65 @@ pub trait Store {
     fn drop_realm(&self, realm: u32);
     /// The `GLOBAL` object of `realm`, whether active or inactive.
     fn realm_global(&self, realm: u32) -> Self::V;
+
+    /// Allocates an object with an attached Rust payload whose drop is queued until [`Store::release_finalized`].
+    fn alloc_host(
+        &self,
+        proto: &Cell<Self::V>,
+        class: Class,
+        slots: u8,
+        payload: Box<dyn std::any::Any>,
+    ) -> Result<Self::V, OutOfMemory>;
+    /// Borrows the Rust payload attached to `object`, or `None` if it is not a host-data object or was taken.
+    fn with_host_data<R>(&self, object: Self::V, f: impl FnOnce(&dyn std::any::Any) -> R) -> Option<R>;
+    /// Detaches and returns the Rust payload owned by `object`.
+    fn take_host_data(&self, object: Self::V) -> Option<Box<dyn std::any::Any>>;
+    /// How many collected host payloads await safe-point release.
+    fn pending_finalizers(&self) -> usize;
+    /// Drops all collected host payloads at a safe point and returns how many were released.
+    fn release_finalized(&self) -> usize;
+
+    /// Takes ownership of a Rust `Vec<u8>` as a bytes backing without copying.
+    fn take_bytes(&self, bytes: Vec<u8>) -> Result<Self::V, OutOfMemory>;
+    /// Total external buffer bytes currently accounted outside the JS heap spaces.
+    fn external_bytes(&self) -> usize;
+    /// Forces a full garbage collection.
+    fn collect(&self);
+
+    /// WeakMap lookup (returns `None` if absent or if the key was collected).
+    fn weak_map_get(&self, map: Self::V, key: Self::V) -> Option<Self::V>;
+    /// WeakMap insert/update using an ephemeron entry.
+    fn weak_map_set(&self, map: &Cell<Self::V>, key: &Cell<Self::V>, value: &Cell<Self::V>) -> Result<(), OutOfMemory>;
+    /// WeakMap delete; returns whether a live entry existed.
+    fn weak_map_delete(&self, map: Self::V, key: Self::V) -> bool;
+
+    /// WeakSet membership check.
+    fn weak_set_has(&self, set: Self::V, key: Self::V) -> bool;
+    /// WeakSet insert using a weak cell.
+    fn weak_set_add(&self, set: &Cell<Self::V>, key: &Cell<Self::V>) -> Result<(), OutOfMemory>;
+    /// WeakSet delete; returns whether a live entry existed.
+    fn weak_set_delete(&self, set: Self::V, key: Self::V) -> bool;
+
+    /// Allocates a `WeakRef` weak cell for `target` and adds `target` to the current turn's `KeepDuringJob` set.
+    fn new_weak_ref(&self, target: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
+    /// Reads a `WeakRef` cell; if still live, adds its target to `KeepDuringJob` and returns `Some(target)`.
+    fn weak_ref_deref(&self, cell: Self::V) -> Option<Self::V>;
+    /// Clears the `KeepDuringJob` set at the end of a turn.
+    fn clear_kept_objects(&self);
+
+    /// Allocates a `FinalizationRegistry` weak cell (`notify = true`) tracking `target` with `registry` and `held`.
+    fn new_finalizer_cell(
+        &self,
+        target: &Cell<Self::V>,
+        registry: &Cell<Self::V>,
+        held: &Cell<Self::V>,
+    ) -> Result<Self::V, OutOfMemory>;
+    /// Cancels a `FinalizationRegistry` cell (for `unregister`). Returns `true` if it was still active.
+    fn cancel_finalizer_cell(&self, cell: Self::V) -> bool;
+    /// Whether a `FinalizationRegistry` cell is still active (neither cancelled nor drained).
+    fn is_finalizer_live(&self, cell: Self::V) -> bool;
+    /// Drains cleared `notify = true` cells from the heap into the store's GC-rooted pending cleanup queue.
+    fn drain_cleared_finalizers(&self);
+    /// Pops one `(registry, held)` pair from the GC-rooted pending cleanup queue.
+    fn pop_pending_cleanup(&self) -> Option<(Self::V, Self::V)>;
 }

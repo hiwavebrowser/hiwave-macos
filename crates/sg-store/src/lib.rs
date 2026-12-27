@@ -21,12 +21,18 @@ use sg_vm::{
     Room, Store, Word, MOST_BYTES,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::rc::Rc;
 
+mod weak;
+
 const ENV_KIND: u16 = object::FIRST_FREE_KIND;
 const BYTES_KIND: u16 = object::FIRST_FREE_KIND + 1;
+const WEAK_TABLE_KIND: u16 = object::FIRST_FREE_KIND + 2;
+const WEAK_CELL_KIND: u16 = object::FIRST_FREE_KIND + 3;
+const EPHEMERON_KIND: u16 = object::FIRST_FREE_KIND + 4;
+const FINALIZER_KIND: u16 = object::FIRST_FREE_KIND + 5;
 const STRING_KIND: u16 = STRING | 1;
 const SYMBOL_KIND: u16 = SYMBOL | 1;
 /// The low half of word 0 is twice the number of limbs, plus 1 for a negative value; the limbs follow.
@@ -100,6 +106,8 @@ struct Roots {
     global_atoms: RefCell<Vec<u32>>,
     pins: RefCell<Vec<Option<Value>>>,
     free_pins: RefCell<Vec<u32>>,
+    kept_objects: RefCell<Vec<Value>>,
+    pending_cleanups: RefCell<VecDeque<(Value, Value)>>,
 }
 
 impl RootSource<Value> for Roots {
@@ -131,6 +139,13 @@ impl RootSource<Value> for Roots {
             if let Some(value) = pin {
                 *value = visit(*value);
             }
+        }
+        for kept in self.kept_objects.borrow_mut().iter_mut() {
+            *kept = visit(*kept);
+        }
+        for (reg, held) in self.pending_cleanups.borrow_mut().iter_mut() {
+            *reg = visit(*reg);
+            *held = visit(*held);
         }
     }
 }
@@ -214,6 +229,8 @@ impl HeapStore {
             global_atoms: RefCell::default(),
             pins: RefCell::default(),
             free_pins: RefCell::default(),
+            kept_objects: RefCell::default(),
+            pending_cleanups: RefCell::default(),
         });
         let heap = Heap::new(Config { stress, max_old_bytes: 1 << 30, ..Config::default() });
         heap.set_root_source(roots.clone());
@@ -1140,4 +1157,29 @@ impl Store for HeapStore {
                 .regs[intrinsic::GLOBAL]
         }
     }
+
+    fn alloc_host(&self, proto: &Cell<Value>, class: Class, slots: u8, payload: Box<dyn std::any::Any>) -> Result<Value, OutOfMemory> {
+        self.alloc_host_impl(proto, class, slots, payload)
+    }
+    fn with_host_data<R>(&self, object: Value, f: impl FnOnce(&dyn std::any::Any) -> R) -> Option<R> { self.with_host_data_impl(object, f) }
+    fn take_host_data(&self, object: Value) -> Option<Box<dyn std::any::Any>> { self.take_host_data_impl(object) }
+    fn pending_finalizers(&self) -> usize { self.pending_finalizers_impl() }
+    fn release_finalized(&self) -> usize { self.release_finalized_impl() }
+    fn take_bytes(&self, bytes: Vec<u8>) -> Result<Value, OutOfMemory> { self.take_bytes_impl(bytes) }
+    fn external_bytes(&self) -> usize { self.external_bytes_impl() }
+    fn collect(&self) { self.collect_impl(); }
+    fn weak_map_get(&self, map: Value, key: Value) -> Option<Value> { self.weak_map_get_impl(map, key) }
+    fn weak_map_set(&self, map: &Cell<Value>, key: &Cell<Value>, value: &Cell<Value>) -> Result<(), OutOfMemory> { self.weak_map_set_impl(map, key, value) }
+    fn weak_map_delete(&self, map: Value, key: Value) -> bool { self.weak_map_delete_impl(map, key) }
+    fn weak_set_has(&self, set: Value, key: Value) -> bool { self.weak_set_has_impl(set, key) }
+    fn weak_set_add(&self, set: &Cell<Value>, key: &Cell<Value>) -> Result<(), OutOfMemory> { self.weak_set_add_impl(set, key) }
+    fn weak_set_delete(&self, set: Value, key: Value) -> bool { self.weak_set_delete_impl(set, key) }
+    fn new_weak_ref(&self, target: &Cell<Value>) -> Result<Value, OutOfMemory> { self.new_weak_ref_impl(target) }
+    fn weak_ref_deref(&self, cell: Value) -> Option<Value> { self.weak_ref_deref_impl(cell) }
+    fn clear_kept_objects(&self) { self.clear_kept_objects_impl(); }
+    fn new_finalizer_cell(&self, target: &Cell<Value>, registry: &Cell<Value>, held: &Cell<Value>) -> Result<Value, OutOfMemory> { self.new_finalizer_cell_impl(target, registry, held) }
+    fn cancel_finalizer_cell(&self, cell: Value) -> bool { self.cancel_finalizer_cell_impl(cell) }
+    fn is_finalizer_live(&self, cell: Value) -> bool { self.is_finalizer_live_impl(cell) }
+    fn drain_cleared_finalizers(&self) { self.drain_cleared_finalizers_impl(); }
+    fn pop_pending_cleanup(&self) -> Option<(Value, Value)> { self.pop_pending_cleanup_impl() }
 }

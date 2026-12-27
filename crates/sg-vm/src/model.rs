@@ -6,12 +6,15 @@
 //! Properties are kept in a list per object, with no shapes: this is the object model's stand-in as well as the
 //! heap's, and it is here to be right, not fast.
 mod realm;
+mod weak;
 
 use crate::store::{names, Attrs, BytesInfo, Callable, Class, Cursor, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word, MOST_BYTES};
 use realm::{Global, RealmData};
+use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
+use weak::{WeakCellData, WeakMapData, WeakSetData};
 
 /// The NaN-boxing of SG1 section 3.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +130,9 @@ struct Obj {
     props: Vec<Prop>,
     slots: Vec<Value>,
     table: Option<Box<Table>>,
+    weak_map: Option<Box<WeakMapData>>,
+    weak_set: Option<Box<WeakSetData>>,
+    host_data: Option<Box<dyn Any>>,
     code: Code,
     /// An array's `length` and whether it can be written.
     length: u32,
@@ -147,22 +153,6 @@ struct Bytes {
     detached: bool,
 }
 
-impl Bytes {
-    /// Where `count` bytes from `at` are.
-    fn span(&self, at: u64, count: u64) -> Option<std::ops::Range<usize>> {
-        let end = at.checked_add(count).filter(|&end| end <= self.data.len() as u64)?;
-        Some(at as usize..end as usize)
-    }
-
-    /// Makes them this long, with no more memory than that takes.
-    fn set_length(&mut self, length: u64) {
-        let length = length as usize;
-        self.data.reserve_exact(length.saturating_sub(self.data.len()));
-        self.data.resize(length, 0);
-        self.data.shrink_to_fit();
-    }
-}
-
 /// The most bytes in all. And how much all maximums may come to: they take no memory here, but where
 /// each has its addresses set aside these run out, and a program can see it.
 const ALL_BYTES: u64 = 4 << 30;
@@ -176,6 +166,7 @@ enum Object {
     Env { outer: Value, slots: Box<[Value]> },
     Obj(Box<Obj>),
     Bytes(Bytes),
+    WeakCell(WeakCellData),
     /// Taken by the collector.
     Moved,
 }
@@ -207,6 +198,10 @@ struct Heap {
     /// Persistent host handles kept rooted across collections until unpinned.
     pins: Vec<Option<Value>>,
     free_pins: Vec<u32>,
+    kept_objects: Vec<Value>,
+    cleared_finalizers: Vec<Value>,
+    pending_cleanups: VecDeque<(Value, Value)>,
+    dead_host: Vec<Box<dyn Any>>,
 }
 
 pub struct Model {
@@ -287,89 +282,6 @@ impl Model {
         self.lookups.get()
     }
 
-    fn collect(&self) {
-        let mut heap = self.heap.borrow_mut();
-        let heap = &mut *heap;
-        let mut old = std::mem::take(&mut heap.objects);
-        let old_base = heap.base;
-        heap.base += old.len() as u64;
-        heap.collections += 1;
-        let mut moved: Vec<Option<u64>> = vec![None; old.len()];
-        let mut new: Vec<Object> = Vec::new();
-        let base = heap.base;
-        let mut forward = |v: Value, new: &mut Vec<Object>| {
-            if !matches!(v.kind(), Kind::String | Kind::Symbol | Kind::BigInt | Kind::Object) {
-                return v;
-            }
-            let i = index(v, old_base, old.len());
-            let to = *moved[i].get_or_insert_with(|| {
-                new.push(std::mem::replace(&mut old[i], Object::Moved));
-                base + new.len() as u64 - 1
-            });
-            Value(v.0 & !PAYLOAD | to)
-        };
-        for cell in self.registers[..self.top.get()].iter().chain([&self.pending]) {
-            cell.set(forward(cell.get(), &mut new));
-        }
-        for v in heap.atoms.iter_mut().chain(&mut heap.symbols) {
-            *v = forward(*v, &mut new);
-        }
-        let active = heap.active_realm as usize;
-        for (idx, realm) in heap.realms.iter_mut().enumerate() {
-            let Some(realm) = realm else { continue };
-            if idx != active {
-                for r in &mut realm.regs {
-                    *r = forward(*r, &mut new);
-                }
-            }
-            for g in &mut realm.globals {
-                g.value = forward(g.value, &mut new);
-                g.setter = forward(g.setter, &mut new);
-            }
-        }
-        for pin in &mut heap.pins {
-            if let Some(v) = pin {
-                *v = forward(*v, &mut new);
-            }
-        }
-        let mut scanned = 0;
-        while scanned < new.len() {
-            let mut object = std::mem::replace(&mut new[scanned], Object::Moved);
-            match &mut object {
-                Object::Env { outer, slots } => {
-                    *outer = forward(*outer, &mut new);
-                    slots.iter_mut().for_each(|v| *v = forward(*v, &mut new));
-                }
-                Object::Obj(o) => {
-                    o.proto = forward(o.proto, &mut new);
-                    o.elements.iter_mut().chain(&mut o.slots).for_each(|v| *v = forward(*v, &mut new));
-                    for p in &mut o.props {
-                        p.value = forward(p.value, &mut new);
-                        p.setter = forward(p.setter, &mut new);
-                    }
-                    if let Some(table) = &mut o.table {
-                        for (key, value) in table.entries.values_mut() {
-                            (*key, *value) = (forward(*key, &mut new), forward(*value, &mut new));
-                        }
-                    }
-                    if let Code::Script { env, this, .. } = &mut o.code {
-                        *env = forward(*env, &mut new);
-                        *this = this.map(|v| forward(v, &mut new));
-                    }
-                }
-                Object::Symbol { description, .. } => *description = forward(*description, &mut new),
-                Object::String(_) | Object::BigInt { .. } | Object::Bytes(_) | Object::Moved => {}
-            }
-            new[scanned] = object;
-            scanned += 1;
-        }
-        heap.limit = (new.len() * 2).max(1 << 16);
-        let pieces = || new.iter().filter_map(|object| if let Object::Bytes(bytes) = object { Some(bytes) } else { None });
-        heap.bytes = pieces().map(|bytes| bytes.data.len() as u64).sum();
-        heap.maximums = pieces().filter_map(|bytes| bytes.maximum).fold(0, u64::saturating_add);
-        heap.objects = new;
-    }
-
     /// Makes room, collecting if it is time to. `make` runs after that, so it reads its cells' new values.
     fn alloc(&self, tag: u64, make: impl FnOnce(&Heap) -> Object) -> Result<Value, OutOfMemory> {
         debug_assert_eq!(self.lent.get(), 0, "an allocation while a string or a bigint is lent");
@@ -433,6 +345,9 @@ impl Model {
             props: Vec::new(),
             slots: vec![Value::undefined(); slots.into()],
             table: matches!(class, Class::Map | Class::Set).then(table),
+            weak_map: None,
+            weak_set: None,
+            host_data: None,
             code,
             length: 0,
             length_writable: true,
@@ -1142,18 +1057,27 @@ impl Store for Model {
     fn realm_global(&self, realm: u32) -> Value {
         self.realm_global_impl(realm)
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::Bytes;
-
-    #[test]
-    fn a_shorter_buffer_counts_what_it_holds() {
-        let mut bytes = Bytes::default();
-        for length in [1000, 10, 5000, 5001, 0, 3] {
-            bytes.set_length(length);
-            assert_eq!((bytes.data.len() as u64, bytes.data.capacity() as u64), (length, length));
-        }
-    }
+    fn alloc_host(&self, proto: &Cell<Value>, class: Class, slots: u8, payload: Box<dyn Any>) -> Result<Value, OutOfMemory> { self.alloc_host_impl(proto, class, slots, payload) }
+    fn with_host_data<R>(&self, object: Value, f: impl FnOnce(&dyn Any) -> R) -> Option<R> { self.with_host_data_impl(object, f) }
+    fn take_host_data(&self, object: Value) -> Option<Box<dyn Any>> { self.take_host_data_impl(object) }
+    fn pending_finalizers(&self) -> usize { self.pending_finalizers_impl() }
+    fn release_finalized(&self) -> usize { self.release_finalized_impl() }
+    fn take_bytes(&self, bytes: Vec<u8>) -> Result<Value, OutOfMemory> { self.take_bytes_impl(bytes) }
+    fn external_bytes(&self) -> usize { self.external_bytes_impl() }
+    fn collect(&self) { self.collect(); }
+    fn weak_map_get(&self, map: Value, key: Value) -> Option<Value> { self.weak_map_get_impl(map, key) }
+    fn weak_map_set(&self, map: &Cell<Value>, key: &Cell<Value>, value: &Cell<Value>) -> Result<(), OutOfMemory> { self.weak_map_set_impl(map, key, value) }
+    fn weak_map_delete(&self, map: Value, key: Value) -> bool { self.weak_map_delete_impl(map, key) }
+    fn weak_set_has(&self, set: Value, key: Value) -> bool { self.weak_set_has_impl(set, key) }
+    fn weak_set_add(&self, set: &Cell<Value>, key: &Cell<Value>) -> Result<(), OutOfMemory> { self.weak_set_add_impl(set, key) }
+    fn weak_set_delete(&self, set: Value, key: Value) -> bool { self.weak_set_delete_impl(set, key) }
+    fn new_weak_ref(&self, target: &Cell<Value>) -> Result<Value, OutOfMemory> { self.new_weak_ref_impl(target) }
+    fn weak_ref_deref(&self, cell: Value) -> Option<Value> { self.weak_ref_deref_impl(cell) }
+    fn clear_kept_objects(&self) { self.clear_kept_objects_impl(); }
+    fn new_finalizer_cell(&self, target: &Cell<Value>, registry: &Cell<Value>, held: &Cell<Value>) -> Result<Value, OutOfMemory> { self.new_finalizer_cell_impl(target, registry, held) }
+    fn cancel_finalizer_cell(&self, cell: Value) -> bool { self.cancel_finalizer_cell_impl(cell) }
+    fn is_finalizer_live(&self, cell: Value) -> bool { self.is_finalizer_live_impl(cell) }
+    fn drain_cleared_finalizers(&self) { self.drain_cleared_finalizers_impl(); }
+    fn pop_pending_cleanup(&self) -> Option<(Value, Value)> { self.pop_pending_cleanup_impl() }
 }
