@@ -7,7 +7,7 @@ use crate::host::{Side, TagForm, Zone};
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, FUEL, RESERVE};
 use crate::runtime::Descriptor;
 use crate::store::{Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
-use crate::typed::{slots, View};
+use crate::typed::View;
 use sg_bigint::{BigInt, Error, Meter, Ref};
 use std::cell::Cell;
 use std::marker::PhantomData;
@@ -389,6 +389,10 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().set_slot(self.peek(object), slot, self.peek(value));
     }
 
+    pub fn fresh(&self, value: Local) -> R<Local<'_>> { self.root(self.peek(value)) }
+    pub fn unwrap_proxy(&self, value: Local) -> R<Local<'_>> { self.root(self.vm.unwrap_proxy_target(self.peek(value))) }
+    pub fn take_refusal(&self) -> Option<crate::Refusal> { self.vm.around.refusal.take() }
+
     /// The prototype: an object or `null`.
     pub fn proto(&self, object: Local) -> R<Local<'_>> {
         self.root(self.vm.proto_of(self.peek(object))?)
@@ -396,6 +400,7 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// `[[SetPrototypeOf]]`: `false` when the object refuses. `proto` is an object or `null`.
     pub fn set_proto(&self, object: Local, proto: Local) -> R<bool> {
+        self.vm.around.refusal.set(None);
         self.vm.set_proto_obj(self.cell(object)?, self.cell(proto)?)
     }
 
@@ -405,6 +410,7 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// `[[PreventExtensions]]`.
     pub fn prevent_extensions(&self, object: Local) -> R<bool> {
+        self.vm.around.refusal.set(None);
         self.vm.prevent_extensions_obj(self.cell(object)?)
     }
 
@@ -461,6 +467,7 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// `[[Set]]` of an object, for `receiver`: `false` when the assignment cannot be made.
     pub fn set_as(&self, object: Local, key: Key, value: Local, receiver: Local) -> R<bool> {
+        self.vm.around.refusal.set(None);
         self.vm.set(self.cell(object)?, key, self.cell(value)?, self.cell(receiver)?)
     }
 
@@ -496,6 +503,7 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// `[[DefineOwnProperty]]`: `false` when the object refuses.
     pub fn define_own(&self, object: Local, key: Key, property: &Property) -> R<bool> {
+        self.vm.around.refusal.set(None);
         let cell = |local: Option<Local>| local.map(|l| self.cell(l)).transpose();
         let desc = Descriptor {
             value: cell(property.value)?,
@@ -546,6 +554,7 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// `[[Delete]]`.
     pub fn delete(&self, object: Local, key: Key) -> R<bool> {
+        self.vm.around.refusal.set(None);
         self.vm.delete(self.cell(object)?, key)
     }
 

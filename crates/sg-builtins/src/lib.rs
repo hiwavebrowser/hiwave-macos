@@ -133,6 +133,9 @@ fn absent_keys<S: Store>(cx: &Scope<'_, S>, object: Local, keys: &[Key]) -> Resu
 
 /// Whether `object`'s own property `key` stands for a built-in that is not there yet.
 fn is_absent<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<bool, Halt> {
+    if cx.class(object) == sg_vm::Class::Proxy {
+        return Ok(false);
+    }
     let scope = cx.child();
     Ok(matches!(scope.own(object, key)?, Some((attrs, getter, _)) if attrs.accessor() && scope.same(getter, scope.at(intrinsic::NOT_BUILT))))
 }
@@ -145,7 +148,7 @@ fn absent_write<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let holder = cx.slot(args.callee(), 0)?;
     let key = cx.to_key(cx.slot(args.callee(), 1)?)?;
     let receiver = args.this();
-    let done = if !cx.is_object(receiver) {
+    let done = if !cx.is_object(receiver) || cx.class(receiver) == sg_vm::Class::Proxy {
         false
     } else if cx.same(receiver, holder) {
         let own = cx.own(holder, key)?.map(|(attrs, ..)| attrs);
