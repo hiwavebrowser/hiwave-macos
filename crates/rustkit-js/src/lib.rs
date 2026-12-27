@@ -344,7 +344,7 @@ impl JsRuntime {
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
         let kept_owner = next_runtime_id();
         #[cfg(feature = "sg")]
-        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), kept_owner)?;
+        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), kept_owner)?;
         #[cfg(feature = "boa")]
         let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &script_filter, &deadline, &mut context);
         // One object every realm's host object holds as `shared`:

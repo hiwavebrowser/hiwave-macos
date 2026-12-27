@@ -73,6 +73,27 @@ impl BlobStore {
         }
     }
 
+    pub(crate) fn create(&mut self, realm: usize, bytes: Vec<u8>, mime: String) -> Option<String> {
+        if self.total_bytes.saturating_add(bytes.len()) > self.limit {
+            return None;
+        }
+        let origin = self.origin_of(realm).to_owned();
+        let id = match self.random.and_then(|r| r(16)) {
+            Some(raw) => raw.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            None => format!("sg-{}", self.records.len() + 1),
+        };
+        let url = format!("blob:{origin}/{id}");
+        self.total_bytes += bytes.len();
+        self.records.insert(url.clone(), BlobRecord { realm, origin, bytes, mime });
+        Some(url)
+    }
+
+    pub(crate) fn revoke(&mut self, url: &str) {
+        if let Some(rec) = self.records.remove(url) {
+            self.total_bytes = self.total_bytes.saturating_sub(rec.bytes.len());
+        }
+    }
+
     pub(crate) fn drop_realm(&mut self, realm: usize) {
         self.origins.remove(&realm);
         let mut freed = 0usize;

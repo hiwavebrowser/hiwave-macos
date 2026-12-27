@@ -1,0 +1,74 @@
+//! End-to-end smoke test running real `DomBindings::new()` on Striped Gorilla (`--no-default-features --features sg`).
+#![cfg(feature = "sg")]
+
+use rustkit_bindings::DomBindings;
+use rustkit_js::JsValue;
+
+fn assert_str(actual: JsValue, expected: &str) {
+    match actual {
+        JsValue::String(s) if s == expected => {}
+        other => panic!("expected String({expected:?}), got {other:?}"),
+    }
+}
+
+#[test]
+fn real_dom_bindings_runs_end_to_end_on_striped_gorilla() {
+    let bindings = DomBindings::new().expect("DomBindings::new on Striped Gorilla must succeed");
+    assert_str(
+        bindings
+            .evaluate(
+                r#"
+                var root = document.createElement('div');
+                root.id = 'app';
+                document.body.appendChild(root);
+
+                var btn = document.createElement('button');
+                btn.setAttribute('data-role', 'go');
+                btn.textContent = 'Click';
+                root.appendChild(btn);
+
+                var clicks = 0;
+                btn.addEventListener('click', function(ev) {
+                    clicks += ev.type === 'click' ? 1 : 0;
+                });
+                btn.dispatchEvent(new Event('click'));
+
+                var found = document.querySelector('#app > button[data-role="go"]');
+                [found === btn, found.textContent, clicks, new URL('https://example.test/a/b?x=1').pathname].join('|')
+                "#,
+            )
+            .expect("DOM workload on SG must succeed"),
+        "true|Click|1|/a/b",
+    );
+}
+
+#[test]
+fn es_modules_link_and_evaluate_on_striped_gorilla() {
+    use rustkit_js::{FetchedModule, ModuleState};
+
+    let bindings = DomBindings::new().expect("DomBindings::new on SG");
+    bindings.set_module_base("https://example.test/index.html");
+    let handle = bindings
+        .begin_module(
+            "https://example.test/main.js",
+            "import { answer } from './dep.js'; globalThis.__modResult = answer * 2;",
+        )
+        .expect("begin_module");
+
+    let reqs = bindings.take_module_requests();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].url, "https://example.test/dep.js");
+    bindings.supply_module(
+        &reqs[0],
+        Ok(FetchedModule {
+            final_url: "https://example.test/dep.js".into(),
+            source: "export const answer = 21;".into(),
+        }),
+    );
+
+    assert_eq!(bindings.poll_module(&handle), ModuleState::Done);
+    assert_str(
+        bindings.evaluate("String(globalThis.__modResult)").unwrap(),
+        "42",
+    );
+}
