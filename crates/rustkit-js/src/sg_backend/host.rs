@@ -1,14 +1,14 @@
 //! Host object (`__rk`), registered native callbacks, DOM wrapper handles (`Scope::alloc_host`), console, and
 //! synchronous script runner for the Striped Gorilla backend.
 
-use super::convert::{from_sg_value, to_sg_value, Stash};
+use super::convert::{from_sg_value, to_sg_value, Blobs, PixelSlot, Stash};
 use crate::limits::ExecutionDeadline;
 use crate::types::{
     ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack,
     JsValue, LogLevel,
 };
-use crate::{Modal, SyncNet};
-use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
+use crate::{filtered, Modal, ScriptFilter, SyncNet};
+use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD};
 use base64::engine::DecodePaddingMode;
 use base64::Engine as _;
 use sg_bytecode::compile_script;
@@ -33,12 +33,15 @@ pub(crate) enum Callback {
 
 /// Shared embedder state stored on `Vm::set_host_state` so native callbacks reach Rust closures without thread-locals.
 pub(crate) struct SgHostState {
-    pub(crate) callbacks: RefCell<HashMap<String, Rc<Callback>>>,
+    pub(crate) callbacks: RefCell<HashMap<(sg_vm::RealmId, String), Rc<Callback>>>,
     pub(crate) console_handler: RefCell<Option<Arc<ConsoleHandler>>>,
     pub(crate) console_buffer: RefCell<Vec<(LogLevel, String)>>,
     pub(crate) byte_stash: Stash,
+    pub(crate) pixel_slot: PixelSlot,
+    pub(crate) blobs: Blobs,
     pub(crate) sync_net: SyncNet,
     pub(crate) modal: Modal,
+    pub(crate) script_filter: ScriptFilter,
     pub(crate) deadline: Rc<ExecutionDeadline>,
 }
 
@@ -60,9 +63,10 @@ pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'
     };
     check_deadline(state)?;
     let name = cx.native_name(args.callee()).unwrap_or_default();
+    let realm = cx.vm().active_realm();
     let entry = {
         let cb = state.callbacks.borrow();
-        let Some(entry) = cb.get(&name).cloned() else {
+        let Some(entry) = cb.get(&(realm, name)).cloned() else {
             return Ok(cx.undefined());
         };
         entry
@@ -224,9 +228,74 @@ fn c_warn<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>,
 fn c_error<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Error) }
 fn c_debug<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Debug) }
 
-/// Hooks `console.{log,info,warn,error,debug}` on the active realm's `console` object to forward to `SgHostState`.
+fn delete_not_built(cx: &Scope<'_, HeapStore>, obj: Local, not_built: Local) -> Result<(), Halt> {
+    for key in cx.own_keys(obj)? {
+        let c = cx.child();
+        if matches!(c.own(obj, key)?, Some((attrs, getter, _)) if attrs.accessor() && c.same(getter, not_built)) {
+            let _ = c.delete(obj, key)?;
+        }
+    }
+    Ok(())
+}
+
+fn global_eval<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    if args.is_empty() {
+        return Ok(cx.undefined());
+    }
+    let first = args.get(0);
+    if !cx.is_string(first) {
+        return Ok(first);
+    }
+    let source = String::from_utf16_lossy(&cx.units(first));
+    let main = compile_script(&source, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
+        sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
+        sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
+        sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
+        sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+    })?;
+    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    cx.run(prog)
+}
+
+fn string_normalize<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let this = args.this();
+    if cx.is_nullish(this) {
+        return Err(cx.type_error("String.prototype.normalize called on null or undefined"));
+    }
+    let units = cx.to_units(this)?;
+    let form = if cx.is_undefined(args.get(0)) {
+        "NFC".to_owned()
+    } else {
+        String::from_utf16_lossy(&cx.to_units(args.get(0))?)
+    };
+    match sg_intl::normalize(&form, &units) {
+        Some(out) => cx.string_units(&out),
+        None => Err(cx.range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD.")),
+    }
+}
+
+/// Hooks `console` methods on the active realm and removes standalone `NOT_BUILT` sentinel accessors on `globalThis`
+/// and built-in objects/prototypes so browser scripts and pages can feature-detect optional/polyfilled APIs cleanly.
 pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
     let global = cx.at(intrinsic::GLOBAL);
+    let not_built = cx.at(intrinsic::NOT_BUILT);
+    delete_not_built(cx, global, not_built)?;
+    let proto_key = cx.key("prototype")?;
+    for key in cx.own_keys(global)? {
+        let c = cx.child();
+        let Ok(val) = c.get(global, key) else { continue };
+        if !c.is_object(val) || c.same(val, global) {
+            continue;
+        }
+        delete_not_built(&c, val, not_built)?;
+        if c.has_own(val, proto_key)? {
+            if let Ok(proto) = c.get(val, proto_key) {
+                if c.is_object(proto) {
+                    delete_not_built(&c, proto, not_built)?;
+                }
+            }
+        }
+    }
     let console = cx.get_named(global, "console")?;
     let console = if cx.is_object(console) { console } else {
         let obj = cx.object()?;
@@ -244,6 +313,24 @@ pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
         let e = cx.child();
         let f = e.function(name, 0, func)?;
         e.define(console, e.key(name)?, f, Attrs::HIDDEN)?;
+    }
+    for name in [
+        "assert", "clear", "count", "countReset", "dir", "dirxml", "group", "groupCollapsed", "groupEnd", "table",
+        "time", "timeEnd", "timeLog", "trace",
+    ] {
+        let e = cx.child();
+        let f = e.function(name, 0, rk_noop)?;
+        e.define(console, e.key(name)?, f, Attrs::HIDDEN)?;
+    }
+    let eval_fn = cx.function("eval", 1, global_eval)?;
+    cx.define(global, cx.key("eval")?, eval_fn, Attrs::HIDDEN)?;
+    let str_ctor = cx.get_named(global, "String")?;
+    if cx.is_object(str_ctor) {
+        let str_proto = cx.get_named(str_ctor, "prototype")?;
+        if cx.is_object(str_proto) {
+            let norm = cx.function("normalize", 0, string_normalize)?;
+            cx.define(str_proto, cx.key("normalize")?, norm, Attrs::HIDDEN)?;
+        }
     }
     Ok(())
 }
@@ -264,10 +351,36 @@ fn rk_take_bytes<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Loc
     Ok(ab)
 }
 
-fn rk_utf8_encode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let units = cx.to_units(args.get(0))?;
-    let text = String::from_utf16_lossy(&units);
-    let vec = text.into_bytes();
+fn read_bytes_from<'s>(cx: &'s Scope<'_, HeapStore>, value: Local<'s>) -> Result<Option<Vec<u8>>, Halt> {
+    if !cx.is_object(value) {
+        return Ok(None);
+    }
+    let (bytes_obj, offset, len) = if cx.class(value) == Class::ArrayBuffer {
+        let b = cx.slot(value, 0)?;
+        let len = cx.bytes_info(b).length;
+        (b, 0u64, len)
+    } else if let Some(view) = cx.view(value) {
+        let b = cx.slot(value, 0)?;
+        let elem = cx.class(value).element_size().unwrap_or(1) as u64;
+        (b, view.offset, view.length.saturating_mul(elem))
+    } else if let Some(view) = cx.data_view(value) {
+        let b = cx.slot(value, 0)?;
+        (b, view.offset, view.length)
+    } else {
+        return Ok(None);
+    };
+    let mut out = Vec::with_capacity(len as usize);
+    for i in 0..len {
+        let byte = cx
+            .read_as(Class::Uint8Array, bytes_obj, offset + i, true)?
+            .and_then(|v| cx.to_number(v).ok())
+            .unwrap_or(0.0) as u8;
+        out.push(byte);
+    }
+    Ok(Some(out))
+}
+
+fn make_u8_array<'s>(cx: &'s Scope<'_, HeapStore>, vec: Vec<u8>) -> Result<Local<'s>, Halt> {
     let len = vec.len();
     let bytes = cx.take_bytes(vec)?;
     let ab_ctor = cx.get_named(cx.at(intrinsic::GLOBAL), "ArrayBuffer")?;
@@ -276,6 +389,46 @@ fn rk_utf8_encode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Lo
     cx.set_slot(ab, 0, bytes);
     let u8_ctor = cx.get_named(cx.at(intrinsic::GLOBAL), "Uint8Array")?;
     cx.construct(u8_ctor, &[ab, cx.int(0), cx.number(len as f64)])
+}
+
+fn rk_utf8_encode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let units = cx.to_units(args.get(0))?;
+    make_u8_array(cx, String::from_utf16_lossy(&units).into_bytes())
+}
+
+fn rk_utf8_decode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(bytes) = read_bytes_from(cx, args.get(0))? else {
+        return cx.string("");
+    };
+    let fatal = cx.to_boolean(args.get(1));
+    if fatal {
+        match String::from_utf8(bytes) {
+            Ok(s) => cx.string(&s),
+            Err(_) => Err(cx.type_error("The encoded data was not valid for encoding utf-8")),
+        }
+    } else {
+        cx.string(&String::from_utf8_lossy(&bytes))
+    }
+}
+
+fn rk_binary_decode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(bytes) = read_bytes_from(cx, args.get(0))? else {
+        return cx.string("");
+    };
+    let units: Vec<u16> = bytes.into_iter().map(u16::from).collect();
+    cx.string_units(&units)
+}
+
+fn rk_binary_encode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let units = cx.to_units(args.get(0))?;
+    let mut out = Vec::with_capacity(units.len());
+    for u in units {
+        if u > 0xFF {
+            return Ok(cx.null());
+        }
+        out.push(u as u8);
+    }
+    make_u8_array(cx, out)
 }
 
 fn rk_base64_decode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
@@ -285,48 +438,146 @@ fn rk_base64_decode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<
     let Ok(vec) = B64_LOOSE.decode(cleaned.as_bytes()) else {
         return Ok(cx.null());
     };
-    let len = vec.len();
-    let bytes = cx.take_bytes(vec)?;
-    let ab_ctor = cx.get_named(cx.at(intrinsic::GLOBAL), "ArrayBuffer")?;
-    let ab_proto = cx.get_named(ab_ctor, "prototype")?;
-    let ab = cx.object_with(ab_proto, Class::ArrayBuffer, 1)?;
-    cx.set_slot(ab, 0, bytes);
-    let u8_ctor = cx.get_named(cx.at(intrinsic::GLOBAL), "Uint8Array")?;
-    cx.construct(u8_ctor, &[ab, cx.int(0), cx.number(len as f64)])
+    make_u8_array(cx, vec)
+}
+
+fn rk_base64_encode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(bytes) = read_bytes_from(cx, args.get(0))? else {
+        return cx.string("");
+    };
+    cx.string(&STANDARD.encode(bytes))
+}
+
+fn rk_blob_url<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
+    let realm = cx.to_number(args.get(0)).unwrap_or(0.0) as usize;
+    let Some(bytes) = read_bytes_from(cx, args.get(1))? else { return Ok(cx.null()) };
+    let mime = String::from_utf16_lossy(&cx.to_units(args.get(2))?);
+    match state.blobs.borrow_mut().create(realm, bytes, mime) {
+        Some(url) => cx.string(&url),
+        None => Ok(cx.null()),
+    }
+}
+
+fn rk_blob_get<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
+    let realm = cx.to_number(args.get(0)).unwrap_or(0.0) as usize;
+    let url = String::from_utf16_lossy(&cx.to_units(args.get(1))?);
+    let name = url.split('#').next().unwrap_or(&url);
+    let found = state.blobs.borrow().get(realm, name).map(|r| (r.bytes.clone(), r.mime.clone()));
+    let Some((bytes, mime)) = found else { return Ok(cx.null()) };
+    let arr = make_u8_array(cx, bytes)?;
+    let mime_val = cx.string(&mime)?;
+    let out = cx.object()?;
+    cx.define(out, cx.key("bytes")?, arr, Attrs::DATA)?;
+    cx.define(out, cx.key("type")?, mime_val, Attrs::DATA)?;
+    Ok(out)
+}
+
+fn rk_blob_revoke<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    if let Some(state) = cx.host_state::<SgHostState>() {
+        let url = String::from_utf16_lossy(&cx.to_units(args.get(1))?);
+        state.blobs.borrow_mut().revoke(url.split('#').next().unwrap_or(&url));
+    }
+    Ok(cx.undefined())
+}
+
+fn rk_pixels_out<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    if let Some(state) = cx.host_state::<SgHostState>() {
+        if let Some(bytes) = read_bytes_from(cx, args.get(0))? {
+            state.pixel_slot.put(bytes);
+        }
+    }
+    Ok(cx.undefined())
+}
+
+fn rk_pixels_in<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
+    match state.pixel_slot.take() {
+        Some(bytes) => make_u8_array(cx, bytes),
+        None => Ok(cx.null()),
+    }
+}
+
+fn rk_run_document_script<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    if !cx.is_string(args.get(0)) {
+        return Err(cx.type_error("document text must be a string"));
+    }
+    let text = String::from_utf16_lossy(&cx.units(args.get(0)));
+    if let Some(state) = cx.host_state::<SgHostState>() {
+        if filtered(&state.script_filter, &text) {
+            return Ok(cx.undefined());
+        }
+    }
+    let main = compile_script(&text, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
+        sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
+        sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
+        sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
+        sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+    })?;
+    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    cx.run(prog)
+}
+
+fn rk_compile_document_function<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    if !cx.is_string(args.get(0)) || !cx.is_string(args.get(1)) {
+        return Err(cx.type_error("document text must be a string"));
+    }
+    let params = String::from_utf16_lossy(&cx.units(args.get(0)));
+    let body = String::from_utf16_lossy(&cx.units(args.get(1)));
+    let wrapped = format!("(function({params}) {{\n{body}\n}})");
+    let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
+        sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
+        sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
+        sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
+        sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+    })?;
+    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    cx.run(prog)
 }
 
 fn rk_net_sync<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(state) = cx.host_state::<SgHostState>() else { return cx.string("") };
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
+    let Some(handler) = state.sync_net.borrow().clone() else { return Ok(cx.null()) };
     let req = String::from_utf16_lossy(&cx.to_units(args.get(0))?);
-    let handler = state.sync_net.borrow().clone();
-    let answer = handler.map_or_else(String::new, |h| h(&req));
-    cx.string(&answer)
+    cx.string(&handler(&req))
 }
 
 fn rk_modal<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(state) = cx.host_state::<SgHostState>() else { return cx.string("") };
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
+    let Some(handler) = state.modal.borrow().clone() else { return Ok(cx.null()) };
     let kind = String::from_utf16_lossy(&cx.to_units(args.get(0))?);
     let body = String::from_utf16_lossy(&cx.to_units(args.get(1))?);
-    let handler = state.modal.borrow().clone();
-    let answer = handler.map_or_else(String::new, |h| h(&kind, &body));
-    cx.string(&answer)
+    cx.string(&handler(&kind, &body))
 }
 
 fn rk_noop<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
     Ok(cx.undefined())
 }
 
-/// Creates a null-prototype `__rk` host object for a realm, attaching `shared` and the core host byte/dialog natives.
+/// Creates a null-prototype `__rk` host object for a realm, attaching `shared` and all host byte/blob/dialog natives.
 pub(crate) fn create_host_object<'s>(cx: &'s Scope<'_, HeapStore>, shared: Local<'s>) -> Result<Local<'s>, Halt> {
     let host = cx.object_with(cx.null(), Class::Ordinary, 0)?;
     cx.define(host, cx.key("shared")?, shared, Attrs::DATA)?;
-    let natives: [(&str, u32, sg_vm::NativeFn<HeapStore>); 6] = [
+    let natives: [(&str, u32, sg_vm::NativeFn<HeapStore>); 18] = [
         ("takeBytes", 1, rk_take_bytes),
         ("utf8Encode", 1, rk_utf8_encode),
+        ("utf8Decode", 2, rk_utf8_decode),
+        ("binaryDecode", 1, rk_binary_decode),
+        ("binaryEncode", 1, rk_binary_encode),
         ("base64Decode", 1, rk_base64_decode),
+        ("base64Encode", 1, rk_base64_encode),
+        ("blobUrl", 3, rk_blob_url),
+        ("blobGet", 2, rk_blob_get),
+        ("blobRevoke", 2, rk_blob_revoke),
+        ("pixelsOut", 2, rk_pixels_out),
+        ("pixelsIn", 2, rk_pixels_in),
+        ("runDocumentScript", 1, rk_run_document_script),
+        ("compileDocumentFunction", 2, rk_compile_document_function),
         ("netSync", 1, rk_net_sync),
         ("modal", 2, rk_modal),
-        ("reportUnsupported", 2, rk_noop),
+        ("reportError", 1, rk_noop),
+        ("unsupported", 2, rk_noop),
     ];
     for (name, len, func) in natives {
         let e = cx.child();

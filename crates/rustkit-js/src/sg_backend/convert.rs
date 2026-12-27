@@ -73,6 +73,27 @@ impl BlobStore {
         }
     }
 
+    pub(crate) fn create(&mut self, realm: usize, bytes: Vec<u8>, mime: String) -> Option<String> {
+        if self.total_bytes.saturating_add(bytes.len()) > self.limit {
+            return None;
+        }
+        let origin = self.origin_of(realm).to_owned();
+        let id = match self.random.and_then(|r| r(16)) {
+            Some(raw) => raw.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            None => format!("sg-{}", self.records.len() + 1),
+        };
+        let url = format!("blob:{origin}/{id}");
+        self.total_bytes += bytes.len();
+        self.records.insert(url.clone(), BlobRecord { realm, origin, bytes, mime });
+        Some(url)
+    }
+
+    pub(crate) fn revoke(&mut self, url: &str) {
+        if let Some(rec) = self.records.remove(url) {
+            self.total_bytes = self.total_bytes.saturating_sub(rec.bytes.len());
+        }
+    }
+
     pub(crate) fn drop_realm(&mut self, realm: usize) {
         self.origins.remove(&realm);
         let mut freed = 0usize;
@@ -131,11 +152,29 @@ pub(crate) fn format_halt(vm: &Vm<HeapStore>, halt: Halt) -> String {
         Halt::Throw => {
             let cx = vm.scope();
             match cx.caught() {
-                Ok(err) => cx
-                    .to_units(err)
-                    .map(|u| String::from_utf16_lossy(&u))
-                    .unwrap_or_else(|_| "Uncaught exception".to_owned()),
-                Err(_) => "Uncaught exception".to_owned(),
+                Ok(err) => match cx.to_units(err) {
+                    Ok(u) => String::from_utf16_lossy(&u),
+                    Err(e) => {
+                        let name = cx
+                            .get_named(err, "name")
+                            .ok()
+                            .and_then(|v| cx.to_units(v).ok())
+                            .map(|u| String::from_utf16_lossy(&u))
+                            .unwrap_or_default();
+                        let msg = cx
+                            .get_named(err, "message")
+                            .ok()
+                            .and_then(|v| cx.to_units(v).ok())
+                            .map(|u| String::from_utf16_lossy(&u))
+                            .unwrap_or_default();
+                        if !name.is_empty() || !msg.is_empty() {
+                            format!("{name}: {msg}")
+                        } else {
+                            format!("Uncaught exception (type={}, toString={e:?})", cx.type_of(err))
+                        }
+                    }
+                },
+                Err(e) => format!("Uncaught exception (caught={e:?})"),
             }
         }
         Halt::Interrupted => "Script execution interrupted".to_owned(),

@@ -577,7 +577,7 @@ fn get_own_property_descriptor<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s
 /// Every own name of the global object, enumerable or not, is a list no program is given: what a host puts there
 /// is the host's own (a window's hundreds of names in Chrome), so an answer here could not be the same.
 pub(crate) fn not_the_global<S: Store>(cx: &Scope<'_, S>, object: Local) -> Result<(), Halt> {
-    if cx.class(object) == Class::Global {
+    if cx.class(object) == Class::Global && !cx.vm().allow_global_names() {
         return Err(Halt::Unsupported("the names of the global object"));
     }
     Ok(())

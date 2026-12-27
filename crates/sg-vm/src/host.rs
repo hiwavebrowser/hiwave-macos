@@ -82,6 +82,7 @@ pub(crate) struct Around {
     pub(crate) sort_compare: Cell<Option<SortCompare>>,
     pub(crate) retag: Cell<Option<Retag>>,
     pub(crate) refusal: Cell<Option<crate::proxy::Refusal>>,
+    pub(crate) allow_global_names: Cell<bool>,
     utc: RefCell<Option<Zone>>,
     local: RefCell<Option<Zone>>,
 }

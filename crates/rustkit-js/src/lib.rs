@@ -344,7 +344,7 @@ impl JsRuntime {
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
         let kept_owner = next_runtime_id();
         #[cfg(feature = "sg")]
-        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), kept_owner)?;
+        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), kept_owner)?;
         #[cfg(feature = "boa")]
         let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &script_filter, &deadline, &mut context);
         // One object every realm's host object holds as `shared`:
@@ -1971,6 +1971,9 @@ impl JsRuntime {
             .register_global_callable(js_string!("__rk_reenter"), 1, native)
             .expect("reentry probe");
     }
+
+    #[cfg(not(feature = "boa"))]
+    pub fn install_reentry_probe(&mut self) {}
 
     /// DIALOGS: set the handler `__rk.modal(json)` calls for an alert, confirm or prompt, in every
     /// realm of this runtime: it takes the calling document's origin as the embedder gave it

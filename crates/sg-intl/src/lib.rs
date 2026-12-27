@@ -10,6 +10,7 @@ pub use tags::retag;
 
 use icu_collator::{options::CollatorOptions, Collator, CollatorPreferences};
 use icu_normalizer::properties::{CanonicalCombiningClassMap, CanonicalCombiningClassMapBorrowed};
+use icu_normalizer::{ComposingNormalizer, DecomposingNormalizer};
 use sg_vm::{Store, Vm};
 use std::cmp::Ordering;
 
@@ -27,6 +28,10 @@ struct Root {
     /// English has the root collation.
     collator: Collator,
     classes: CanonicalCombiningClassMap,
+    nfc: ComposingNormalizer,
+    nfkc: ComposingNormalizer,
+    nfd: DecomposingNormalizer,
+    nfkd: DecomposingNormalizer,
 }
 
 thread_local! {
@@ -40,6 +45,25 @@ fn root() -> Option<Root> {
     Some(Root {
         collator: Collator::try_new_with_buffer_provider(&data, CollatorPreferences::default(), options).ok()?,
         classes: CanonicalCombiningClassMap::try_new_with_buffer_provider(&data).ok()?,
+        nfc: ComposingNormalizer::try_new_nfc_with_buffer_provider(&data).ok()?,
+        nfkc: ComposingNormalizer::try_new_nfkc_with_buffer_provider(&data).ok()?,
+        nfd: DecomposingNormalizer::try_new_nfd_with_buffer_provider(&data).ok()?,
+        nfkd: DecomposingNormalizer::try_new_nfkd_with_buffer_provider(&data).ok()?,
+    })
+}
+
+/// Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) over UTF-16 code units.
+pub fn normalize(form: &str, units: &[u16]) -> Option<Vec<u16>> {
+    ROOT.with(|root| {
+        let root = root.as_ref()?;
+        let out = match form {
+            "NFC" => root.nfc.as_borrowed().normalize_utf16(units),
+            "NFD" => root.nfd.as_borrowed().normalize_utf16(units),
+            "NFKC" => root.nfkc.as_borrowed().normalize_utf16(units),
+            "NFKD" => root.nfkd.as_borrowed().normalize_utf16(units),
+            _ => return None,
+        };
+        Some(out.into_owned())
     })
 }
 

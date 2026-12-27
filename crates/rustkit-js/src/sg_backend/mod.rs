@@ -2,6 +2,7 @@
 
 pub mod convert;
 mod host;
+mod module;
 
 pub use convert::PixelSlot;
 
@@ -15,7 +16,8 @@ use crate::types::{
     ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack,
     JsError, JsValue, KeptFunction, RealmId, SCRIPT_THREAD_STACK_SIZE,
 };
-use crate::{Modal, SyncNet};
+use crate::module_rules::{FetchedModule, ModuleHandle, ModuleState};
+use crate::{Modal, ScriptFilter, SyncNet};
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use base64::engine::DecodePaddingMode;
 use base64::Engine as _;
@@ -29,7 +31,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 const HOST_FN_CAP: usize = 256;
-const COMPILE_STACK: usize = SCRIPT_THREAD_STACK_SIZE / 2;
+pub(crate) const COMPILE_STACK: usize = SCRIPT_THREAD_STACK_SIZE / 2;
 
 const B64_LOOSE: GeneralPurpose = GeneralPurpose::new(
     &base64::alphabet::STANDARD,
@@ -50,6 +52,7 @@ pub(crate) struct SgRuntime {
     pub(crate) byte_stash: Stash,
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
+    pub(crate) modules: module::SgModuleHost,
     deadline: Rc<ExecutionDeadline>,
 }
 
@@ -84,11 +87,13 @@ impl SgRuntime {
         deadline: Rc<ExecutionDeadline>,
         sync_net: SyncNet,
         modal: Modal,
+        script_filter: ScriptFilter,
         kept_owner: u64,
     ) -> Result<Self, JsError> {
         let store = HeapStore::new(1 << 20, 0);
         let mut vm = Vm::new(store).map_err(|_| JsError::ExecutionError("out of memory".into()))?;
         vm.set_host(Box::new(SystemClock));
+        vm.set_allow_global_names(true);
         sg_intl::install(&vm);
         sg_builtins::install(&vm).map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
 
@@ -100,8 +105,11 @@ impl SgRuntime {
             console_handler: RefCell::new(None),
             console_buffer: RefCell::new(Vec::new()),
             byte_stash: byte_stash.clone(),
+            pixel_slot: pixel_slot.clone(),
+            blobs: blobs.clone(),
             sync_net,
             modal,
+            script_filter,
             deadline: deadline.clone(),
         });
 
@@ -131,6 +139,7 @@ impl SgRuntime {
             byte_stash,
             pixel_slot,
             blobs,
+            modules: module::SgModuleHost::default(),
             deadline,
         })
     }
@@ -230,6 +239,10 @@ impl SgRuntime {
             return false;
         };
         self.blobs.borrow_mut().drop_realm(realm.0);
+        self.modules.drop_realm(realm.0);
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state.callbacks.borrow_mut().retain(|(r, _), _| *r != sg_id);
+        }
         if let Some(host_slot) = self.realm_hosts.get_mut(realm.0) {
             if let Some(h) = host_slot.take() {
                 self.vm.unpin(h);
@@ -534,11 +547,12 @@ impl SgRuntime {
         length: usize,
         func: HostFunctionWithCaller,
     ) -> Result<(), JsError> {
+        let sg_realm = self.current_sg_realm()?;
         if let Some(state) = self.vm.host_state::<SgHostState>() {
             state
                 .callbacks
                 .borrow_mut()
-                .insert(name.to_owned(), Rc::new(Callback::Plain { func }));
+                .insert((sg_realm, name.to_owned()), Rc::new(Callback::Plain { func }));
         }
         self.define_global_native(name, length, dispatch_registered)
     }
@@ -549,11 +563,12 @@ impl SgRuntime {
         length: usize,
         func: HostFunctionWithStack,
     ) -> Result<(), JsError> {
+        let sg_realm = self.current_sg_realm()?;
         if let Some(state) = self.vm.host_state::<SgHostState>() {
             state
                 .callbacks
                 .borrow_mut()
-                .insert(name.to_owned(), Rc::new(Callback::Stack { func }));
+                .insert((sg_realm, name.to_owned()), Rc::new(Callback::Stack { func }));
         }
         self.define_global_native(name, length, dispatch_registered)
     }
@@ -564,11 +579,12 @@ impl SgRuntime {
         length: usize,
         func: HandleFunction,
     ) -> Result<(), JsError> {
+        let sg_realm = self.current_sg_realm()?;
         if let Some(state) = self.vm.host_state::<SgHostState>() {
             state
                 .callbacks
                 .borrow_mut()
-                .insert(name.to_owned(), Rc::new(Callback::Handle { func }));
+                .insert((sg_realm, name.to_owned()), Rc::new(Callback::Handle { func }));
         }
         self.define_global_native(name, length, dispatch_registered)
     }
@@ -579,11 +595,12 @@ impl SgRuntime {
         length: usize,
         func: GroupFunction,
     ) -> Result<(), JsError> {
+        let sg_realm = self.current_sg_realm()?;
         if let Some(state) = self.vm.host_state::<SgHostState>() {
             state
                 .callbacks
                 .borrow_mut()
-                .insert(name.to_owned(), Rc::new(Callback::Group { func }));
+                .insert((sg_realm, name.to_owned()), Rc::new(Callback::Group { func }));
         }
         self.define_global_native(name, length, dispatch_registered)
     }
@@ -594,6 +611,32 @@ impl SgRuntime {
 
     pub(crate) fn register_script_runner(&mut self, name: &str) -> Result<(), JsError> {
         self.define_global_native(name, 1, script_runner_native)
+    }
+
+    pub(crate) fn begin_module_served(&mut self, url: &str, served: &str, source: &str) -> Result<ModuleHandle, String> {
+        let sg_realm = self.current_sg_realm().map_err(|e| e.to_string())?;
+        let realm_idx = self.current_realm.0;
+        let vm = &self.vm;
+        let modules = &mut self.modules;
+        vm.with_realm(sg_realm, || modules.begin_module_served(vm, realm_idx, url, served, source))
+    }
+
+    pub(crate) fn supply_module(&mut self, url: &str, outcome: Result<FetchedModule, String>) {
+        if let Ok(sg_realm) = self.current_sg_realm() {
+            let realm_idx = self.current_realm.0;
+            let vm = &self.vm;
+            let modules = &mut self.modules;
+            vm.with_realm(sg_realm, || modules.supply_module(vm, realm_idx, url, outcome));
+        }
+    }
+
+    pub(crate) fn poll_module(&mut self, handle: &ModuleHandle) -> ModuleState {
+        let Some(sg_realm) = self.realms.get(handle.1).copied().flatten() else {
+            return ModuleState::Failed("the realm was dropped".into());
+        };
+        let vm = &self.vm;
+        let modules = &mut self.modules;
+        vm.with_realm(sg_realm, || modules.poll_module(vm, handle))
     }
 
     pub(crate) fn stash_base64(&mut self, key: u64, base64: &str) -> bool {
