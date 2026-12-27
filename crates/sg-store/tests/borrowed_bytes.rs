@@ -1,12 +1,12 @@
 //! End-to-end JS `ArrayBuffer` / `Uint8Array` tests for externally borrowed, non-transferable bytes on `HeapStore`.
 
-use sg_bytecode::compile;
+use sg_bytecode::compile_script;
 use sg_store::{BorrowedSpan, HeapStore};
 use sg_vm::{Attrs, Class, Store, Vm};
 use std::rc::Rc;
 
 fn compile_ok(source: &str) -> Rc<sg_bytecode::Function> {
-    compile(source, 4 << 20).expect("compile")
+    compile_script(source, 4 << 20).expect("compile")
 }
 
 fn on_big_stack(f: impl FnOnce() + Send + 'static) {
