@@ -152,11 +152,29 @@ pub(crate) fn format_halt(vm: &Vm<HeapStore>, halt: Halt) -> String {
         Halt::Throw => {
             let cx = vm.scope();
             match cx.caught() {
-                Ok(err) => cx
-                    .to_units(err)
-                    .map(|u| String::from_utf16_lossy(&u))
-                    .unwrap_or_else(|_| "Uncaught exception".to_owned()),
-                Err(_) => "Uncaught exception".to_owned(),
+                Ok(err) => match cx.to_units(err) {
+                    Ok(u) => String::from_utf16_lossy(&u),
+                    Err(e) => {
+                        let name = cx
+                            .get_named(err, "name")
+                            .ok()
+                            .and_then(|v| cx.to_units(v).ok())
+                            .map(|u| String::from_utf16_lossy(&u))
+                            .unwrap_or_default();
+                        let msg = cx
+                            .get_named(err, "message")
+                            .ok()
+                            .and_then(|v| cx.to_units(v).ok())
+                            .map(|u| String::from_utf16_lossy(&u))
+                            .unwrap_or_default();
+                        if !name.is_empty() || !msg.is_empty() {
+                            format!("{name}: {msg}")
+                        } else {
+                            format!("Uncaught exception (type={}, toString={e:?})", cx.type_of(err))
+                        }
+                    }
+                },
+                Err(e) => format!("Uncaught exception (caught={e:?})"),
             }
         }
         Halt::Interrupted => "Script execution interrupted".to_owned(),
