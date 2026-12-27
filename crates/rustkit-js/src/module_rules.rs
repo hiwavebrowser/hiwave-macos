@@ -155,6 +155,7 @@ impl<R: PartialEq + Clone> RealmModuleRules<R> {
 
     /// An element of `realm`'s document names the module `url` with this `integrity` attribute. The first to name
     /// a URL, element or import, decides for the document.
+    #[cfg(feature = "boa")]
     pub(crate) fn named_by_element(&self, realm: &R, url: &str, integrity: Option<String>, already_known: bool) {
         let asked = self.asked.borrow().get(url).is_some_and(|realms| realms.contains(realm));
         if asked || already_known {
@@ -169,6 +170,7 @@ impl<R: PartialEq + Clone> RealmModuleRules<R> {
 
     /// The integrity metadata `realm`'s document holds the module `url` to: the attribute of the element that
     /// named it, else its import map's.
+    #[cfg(feature = "boa")]
     pub(crate) fn integrity_of(&self, realm: &R, url: &str) -> Option<String> {
         let elements = self.elements.borrow();
         let attribute = elements.get(url).and_then(|list| of_realm(list, realm)).cloned().flatten();
@@ -211,10 +213,12 @@ impl<R: PartialEq + Clone> RealmModuleRules<R> {
         (specifier.to_string(), res)
     }
 
+    #[cfg(feature = "boa")]
     pub(crate) fn failure_for(&self, realm: &R, url: &str) -> Option<String> {
         self.failed.borrow().get(url).and_then(|list| of_realm(list, realm).cloned())
     }
 
+    #[cfg(feature = "boa")]
     pub(crate) fn record_failure(&self, realm: &R, url: &str, message: &str) {
         let mut failed = self.failed.borrow_mut();
         let list = failed.entry(url.to_string()).or_default();
@@ -223,6 +227,7 @@ impl<R: PartialEq + Clone> RealmModuleRules<R> {
         }
     }
 
+    #[cfg(feature = "boa")]
     pub(crate) fn note_request(&self, realm: R, url: String, integrity: Option<String>) {
         let first_for_realm = {
             let mut asked = self.asked.borrow_mut();
@@ -239,6 +244,7 @@ impl<R: PartialEq + Clone> RealmModuleRules<R> {
         }
     }
 
+    #[cfg(feature = "boa")]
     pub(crate) fn take_requests(&self) -> Vec<WantedModule> {
         std::mem::take(&mut *self.requested.borrow_mut())
     }

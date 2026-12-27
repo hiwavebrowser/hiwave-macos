@@ -7,7 +7,9 @@ use std::collections::VecDeque;
 
 /// How many scripts to keep, and how much of their text. A newer script
 /// drops the oldest. One script larger than the byte cap is not stored.
+#[cfg(feature = "boa")]
 const MAX_SOURCES: usize = 24;
+#[cfg(feature = "boa")]
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Default)]
@@ -26,6 +28,7 @@ impl ScriptSources {
         }
     }
 
+    #[cfg(feature = "boa")]
     pub(crate) fn remember(&self, path: &str, source: &str) {
         if !self.on.get() || path.is_empty() || source.is_empty() || source.len() > MAX_BYTES {
             return;

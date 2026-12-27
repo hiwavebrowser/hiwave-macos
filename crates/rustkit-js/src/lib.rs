@@ -203,11 +203,13 @@ pub struct JsRuntime {
     script_filter: ScriptFilter,
     /// BINDINGS-PARSE-ONCE: embedder sources (the bindings' own scripts, not a page's) this runtime
     /// parsed from source text so far. A realm build installs the same sources in every realm.
+    #[cfg(feature = "boa")]
     embedder_parses: u64,
     /// Functions the embedder kept ([`JsRuntime::keep_function`]), called by handle.
     #[cfg(feature = "boa")]
     kept: Vec<boa_engine::JsObject>,
     /// This runtime's id, carried by the handles it issues.
+    #[cfg(feature = "boa")]
     kept_owner: u64,
 }
 
@@ -412,9 +414,11 @@ impl JsRuntime {
             sources: source_context::ScriptSources::default(),
             source_tap: None,
             script_filter,
+            #[cfg(feature = "boa")]
             embedder_parses: 0,
             #[cfg(feature = "boa")]
             kept: Vec::new(),
+            #[cfg(feature = "boa")]
             kept_owner,
         };
 
@@ -3802,6 +3806,7 @@ mod tests {
     /// An error's message is text page script can choose (a property key in
     /// a native error's message): a position or frame line in it is never
     /// taken for the engine's.
+    #[cfg(feature = "boa")]
     #[test]
     fn a_position_in_an_errors_message_is_never_its_place() {
         use boa_engine::{JsError as BoaError, JsNativeError};
@@ -3818,6 +3823,7 @@ mod tests {
     /// Thirty recursion stops, twenty setter stops and thirty interrupt
     /// stops in one runtime, then a recursion that only fits if every stop
     /// gave the frames and the host depth back.
+    #[cfg(feature = "boa")]
     #[test]
     fn uncatchable_stops_do_not_leak_recursion_depth() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3948,6 +3954,7 @@ mod tests {
     /// A promise job calls the host, and the host queues another job and
     /// asks for a checkpoint. That checkpoint is already running, so the
     /// inner job waits until the host has returned.
+    #[cfg(feature = "boa")]
     #[test]
     fn a_nested_microtask_checkpoint_does_not_reenter() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -4017,6 +4024,7 @@ mod tests {
     /// a debug build), so 1500 links overflow 2MB and 8MB but fit 16MB. The
     /// host limit is raised for this runtime only so the stack, not the
     /// limit, is what the chain meets.
+    #[cfg(feature = "boa")]
     #[test]
     fn a_script_thread_holds_a_setter_chain_deeper_than_8mb() {
         spawn_script_thread("deep-setters", || {
@@ -4034,6 +4042,7 @@ mod tests {
         .expect("deep setter chain");
     }
 
+    #[cfg(feature = "boa")]
     #[test]
     fn the_recursion_log_names_the_depth_and_the_configured_limit() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -4057,6 +4066,7 @@ mod tests {
 
     /// The interrupt hook has no context, so the sample is the thread's: the last check of any
     /// runtime on this thread. Holding it in each VM (RECURSION-SAMPLE) must keep that.
+    #[cfg(feature = "boa")]
     #[test]
     fn the_recursion_log_is_the_last_check_on_the_thread_whichever_runtime_made_it() {
         let mut first = JsRuntime::new().unwrap();

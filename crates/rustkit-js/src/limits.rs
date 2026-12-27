@@ -56,6 +56,7 @@ pub fn outside_script_us() -> u64 {
     OUTSIDE_SCRIPT_US.with(Cell::get)
 }
 
+#[cfg(feature = "boa")]
 pub(crate) fn note_deadline_trip() {
     DEADLINE_TRIP_US.with(|at| at.set(control::mono_us()));
 }
@@ -159,6 +160,7 @@ pub fn set_thread_native_stack_budget(bytes: Option<usize>) {
     NATIVE_STACK_BUDGET.with(|budget| budget.set(bytes));
 }
 
+#[cfg(feature = "boa")]
 fn stack_addr() -> usize {
     let slot = 0u8;
     &slot as *const u8 as usize
