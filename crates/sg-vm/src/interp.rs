@@ -348,6 +348,11 @@ impl<S: Store> Vm<S> {
         Counts { units: self.units.get(), calls: self.calls.get(), ops: if self.counting.get() { self.ops.iter().map(Cell::get).collect() } else { Vec::new() } }
     }
 
+    /// Enables or disables per-opcode instruction counting on this VM.
+    pub fn set_counting(&self, on: bool) {
+        self.counting.set(on);
+    }
+
     /// Runs loaded program `main`: its `this` is the global object. May be called re-entrantly from native code.
     pub fn run(&self, main: u32) -> Result<S::V, Halt> {
         if self.stack.get() != 0 {

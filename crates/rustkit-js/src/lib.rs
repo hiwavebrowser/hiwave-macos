@@ -1018,7 +1018,18 @@ impl JsRuntime {
     /// BINDINGS-PARSE-ONCE: embedder sources this runtime has parsed from source text so far
     /// (`evaluate_with_host`, `evaluate_script`): what a realm build costs in parsing.
     pub fn embedder_parses(&self) -> u64 {
-        self.embedder_parses
+        #[cfg(feature = "boa")]
+        {
+            self.embedder_parses
+        }
+        #[cfg(feature = "sg")]
+        {
+            self.sg.embedder_parses()
+        }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        {
+            0
+        }
     }
 
     /// Every parse this runtime's context has begun, through any entry point (`parse-count` patch):
@@ -1029,7 +1040,11 @@ impl JsRuntime {
         {
             u64::from(self.context.parses_begun())
         }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        {
+            self.sg.total_parses()
+        }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         {
             0
         }
@@ -1041,7 +1056,11 @@ impl JsRuntime {
         {
             self.context.shared_script_count()
         }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        {
+            self.sg.kept_parses()
+        }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         {
             0
         }
@@ -1320,7 +1339,7 @@ impl JsRuntime {
             }
         }
         #[cfg(feature = "sg")]
-        { let _ = (turn, install); self.sg.call_with_host(source, args, true) }
+        { let _ = turn; self.sg.call_with_host(source, args, true, install) }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = (source, args, turn, install); Err(JsError::NotInitialized) }
     }
@@ -1532,7 +1551,7 @@ impl JsRuntime {
         }
 
         #[cfg(feature = "sg")]
-        { let _ = (path, install); self.sg.evaluate_script(source, true) }
+        { let _ = path; self.sg.evaluate_script(source, true, install) }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = (path, install); Err(JsError::NotInitialized) }
     }
@@ -1861,7 +1880,7 @@ impl JsRuntime {
             }
         }
         #[cfg(feature = "sg")]
-        { self.sg.call_with_host(body, args, false) }
+        { self.sg.call_with_host(body, args, false, false) }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = (body, args); Err(JsError::NotInitialized) }
     }
@@ -1887,7 +1906,7 @@ impl JsRuntime {
             }
         }
         #[cfg(feature = "sg")]
-        { self.sg.evaluate_script(source, false) }
+        { self.sg.evaluate_script(source, false, false) }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = source; Err(JsError::NotInitialized) }
     }

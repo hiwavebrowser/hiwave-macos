@@ -14,7 +14,7 @@ use base64::Engine as _;
 use sg_bytecode::compile_script;
 use sg_store::HeapStore;
 use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -36,6 +36,8 @@ pub(crate) struct SgHostState {
     pub(crate) callbacks: RefCell<HashMap<(sg_vm::RealmId, String), Rc<Callback>>>,
     pub(crate) console_handler: RefCell<Option<Arc<ConsoleHandler>>>,
     pub(crate) console_buffer: RefCell<Vec<(LogLevel, String)>>,
+    pub(crate) console_state: super::console::SgConsoleState,
+    pub(crate) total_parses: Rc<Cell<u64>>,
     pub(crate) byte_stash: Stash,
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
@@ -200,6 +202,7 @@ pub(crate) fn script_runner_native<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<
     }
     let units = cx.to_units(args.get(0))?;
     let source = String::from_utf16_lossy(&units);
+    note_parse(cx);
     let main = compile_script(&source, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
@@ -210,13 +213,7 @@ pub(crate) fn script_runner_native<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<
     cx.run(prog)
 }
 
-fn console_call<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>, level: LogLevel) -> Result<Local<'s>, Halt> {
-    let mut parts = Vec::with_capacity(args.len());
-    for i in 0..args.len() {
-        let s = cx.to_units(args.get(i)).map(|u| String::from_utf16_lossy(&u)).unwrap_or_default();
-        parts.push(s);
-    }
-    let msg = parts.join(" ");
+pub(crate) fn emit_console(cx: &Scope<'_, HeapStore>, level: LogLevel, msg: String) {
     if let Some(state) = cx.host_state::<SgHostState>() {
         if let Some(handler) = state.console_handler.borrow().as_ref() {
             handler(level, &msg, None, &ConsoleStacks::default());
@@ -224,6 +221,21 @@ fn console_call<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>, level: LogLeve
             state.console_buffer.borrow_mut().push((level, msg));
         }
     }
+}
+
+fn note_parse(cx: &Scope<'_, HeapStore>) {
+    if let Some(state) = cx.host_state::<SgHostState>() {
+        state.total_parses.set(state.total_parses.get().wrapping_add(1));
+    }
+}
+
+fn console_call<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>, level: LogLevel) -> Result<Local<'s>, Halt> {
+    let mut parts = Vec::with_capacity(args.len());
+    for i in 0..args.len() {
+        let s = cx.to_units(args.get(i)).map(|u| String::from_utf16_lossy(&u)).unwrap_or_default();
+        parts.push(s);
+    }
+    emit_console(cx, level, parts.join(" "));
     Ok(cx.undefined())
 }
 
@@ -256,6 +268,7 @@ fn global_function_ctor<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Res
         (ps.join(","), body)
     };
     let wrapped = format!("(function anonymous({params}\n) {{\n{body}\n}})");
+    note_parse(cx);
     let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
@@ -275,6 +288,7 @@ fn global_eval<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local
         return Ok(first);
     }
     let source = String::from_utf16_lossy(&cx.units(first));
+    note_parse(cx);
     let main = compile_script(&source, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
@@ -342,12 +356,25 @@ pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
         let f = e.function(name, 0, func)?;
         e.define(console, e.key(name)?, f, Attrs::HIDDEN)?;
     }
-    for name in [
-        "assert", "clear", "count", "countReset", "dir", "dirxml", "group", "groupCollapsed", "groupEnd", "table",
-        "time", "timeEnd", "timeLog", "trace",
-    ] {
+    let extra: [(&str, sg_vm::NativeFn<HeapStore>); 14] = [
+        ("assert", super::console::c_assert),
+        ("clear", super::console::c_noop),
+        ("count", super::console::c_count),
+        ("countReset", super::console::c_count_reset),
+        ("dir", super::console::c_dir),
+        ("dirxml", super::console::c_dirxml),
+        ("group", super::console::c_group),
+        ("groupCollapsed", super::console::c_group),
+        ("groupEnd", super::console::c_noop),
+        ("table", super::console::c_table),
+        ("time", super::console::c_time),
+        ("timeEnd", super::console::c_time_end),
+        ("timeLog", super::console::c_time_log),
+        ("trace", super::console::c_trace),
+    ];
+    for (name, func) in extra {
         let e = cx.child();
-        let f = e.function(name, 0, rk_noop)?;
+        let f = e.function(name, 0, func)?;
         e.define(console, e.key(name)?, f, Attrs::HIDDEN)?;
     }
     let eval_fn = cx.function("eval", 1, global_eval)?;
