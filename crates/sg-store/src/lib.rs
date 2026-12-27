@@ -38,13 +38,13 @@ const WEAK_CELL_KIND: u16 = object::FIRST_FREE_KIND + 3;
 const EPHEMERON_KIND: u16 = object::FIRST_FREE_KIND + 4;
 const FINALIZER_KIND: u16 = object::FIRST_FREE_KIND + 5;
 const STRING_KIND: u16 = STRING | 1;
-const SYMBOL_KIND: u16 = SYMBOL | 1;
+pub(crate) const SYMBOL_KIND: u16 = SYMBOL | 1;
 /// The low half of word 0 is twice the number of limbs, plus 1 for a negative value; the limbs follow.
 const BIGINT_KIND: u16 = BIGINT | 1;
 
 // A symbol's slots.
-const DESCRIPTION: u32 = 0;
-const NUMBER: u32 = 1;
+pub(crate) const DESCRIPTION: u32 = 0;
+pub(crate) const NUMBER: u32 = 1;
 
 /// Properties kept in the object itself.
 const INLINE: u8 = 4;
@@ -624,57 +624,15 @@ impl Store for HeapStore {
     }
 
     fn keep_bigint(&self, negative: bool, limbs: &[u64]) -> Result<u32, OutOfMemory> {
-        let bigint = self.new_bigint(negative, limbs)?;
-        let mut atoms = self.roots.atoms.borrow_mut();
-        let atom = if let Some(slot) = self.free_atoms.borrow_mut().pop() {
-            debug_assert!(atoms[slot as usize].is_undefined());
-            atoms[slot as usize] = bigint;
-            slot
-        } else {
-            let slot = u32::try_from(atoms.len()).map_err(|_| OutOfMemory)?;
-            atoms.push(bigint);
-            slot
-        };
-        self.pinned_atoms.borrow_mut().insert(atom);
-        Ok(atom)
+        self.keep_bigint_impl(negative, limbs)
     }
 
     fn new_symbol(&self, description: &Cell<Value>) -> Result<Value, OutOfMemory> {
-        let recycled = self.free_symbols.borrow().last().copied();
-        let number = match recycled {
-            Some(n) => n,
-            None => u32::try_from(self.roots.symbols.borrow().len()).map_err(|_| OutOfMemory)?,
-        };
-        let scope = self.heap.scope();
-        let description = handle(&scope, description.get());
-        let symbol = scope.alloc(SYMBOL_KIND, 2).map_err(oom)?;
-        scope.store(symbol, DESCRIPTION, description);
-        scope.store(symbol, NUMBER, handle(&scope, Value::int32(number as i32)));
-        let entry = if (number as usize) < WELL_KNOWN_SYMBOLS {
-            scope.get(symbol)
-        } else {
-            let cell = scope.alloc_weak(WEAK_CELL_KIND, 0, false).map_err(oom)?;
-            scope.store(cell, 0, symbol);
-            scope.get(cell)
-        };
-        let mut symbols = self.roots.symbols.borrow_mut();
-        if recycled.is_some() {
-            let popped = self.free_symbols.borrow_mut().pop().expect("recycled slot still present");
-            debug_assert_eq!(popped, number);
-            debug_assert!(symbols[number as usize].is_undefined());
-            symbols[number as usize] = entry;
-        } else {
-            debug_assert_eq!(symbols.len(), number as usize);
-            symbols.push(entry);
-        }
-        Ok(scope.get(symbol))
+        self.new_symbol_impl(description)
     }
 
     fn symbol_key(&self, symbol: Value) -> Key {
-        assert_eq!(self.heap.kind_of(symbol), Some(SYMBOL_KIND), "not a symbol");
-        let number = self.heap.read_slot(symbol, NUMBER).and_then(|n| n.as_int32()).expect("a symbol's number") as u32;
-        self.record_turn_symbol(number, symbol);
-        Key::Symbol(number)
+        self.symbol_key_impl(symbol)
     }
 
     fn key_symbol(&self, key: Key) -> Value {
@@ -687,38 +645,10 @@ impl Store for HeapStore {
         self.heap.read_slot(symbol, DESCRIPTION).expect("a symbol's description")
     }
 
-    fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory> {
-        if let Some(&atom) = self.atom_numbers.borrow().get(units) {
-            return Ok(atom);
-        }
-        let string = self.new_string(units)?;
-        let mut atoms = self.roots.atoms.borrow_mut();
-        let atom = if let Some(slot) = self.free_atoms.borrow_mut().pop() {
-            debug_assert!(atoms[slot as usize].is_undefined());
-            atoms[slot as usize] = string;
-            slot
-        } else {
-            let slot = u32::try_from(atoms.len()).map_err(|_| OutOfMemory)?;
-            atoms.push(string);
-            slot
-        };
-        self.atom_numbers.borrow_mut().insert(units.into(), atom);
-        Ok(atom)
-    }
-
-    fn pin_atom(&self, atom: u32) {
-        self.pin_atom_impl(atom);
-    }
-
-    fn sweep_metadata(&self) {
-        self.sweep_metadata_at_turn_end();
-    }
-
-    fn atom(&self, atom: u32) -> Value {
-        let value = self.roots.atoms.borrow()[atom as usize];
-        debug_assert!(!value.is_undefined(), "reading swept atom {atom}");
-        value
-    }
+    fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory> { self.intern_impl(units) }
+    fn pin_atom(&self, atom: u32) { self.pin_atom_impl(atom); }
+    fn sweep_metadata(&self) { self.sweep_metadata_at_turn_end(); }
+    fn atom(&self, atom: u32) -> Value { self.atom_impl(atom) }
 
     fn new_env(&self, outer: &Cell<Value>, slots: u16) -> Result<Value, OutOfMemory> {
         let scope = self.heap.scope();
