@@ -122,7 +122,11 @@ impl<'a> Body<'a, '_> {
         let (f, this_val, mode, raw, caught_err) = (self.temp()?, self.temp()?, self.temp()?, self.temp()?, self.temp()?);
         let (d_top, d_done, d_ok) = (self.asm.label(), self.asm.label(), self.asm.label());
         self.asm.bind(d_top);
-        self.asm.jump(Op::DisposePop { d: f, o: this_val, mode, stack, to: 0 }, d_done);
+        self.asm.emit(Op::DisposePop { d: f, o: this_val, mode, stack });
+        let neg = self.temp()?;
+        self.asm.emit(Op::LoadInt { d: neg, i: 0 });
+        self.compare_branch(RelationalOp::LessThan, mode, neg, d_done, true)?;
+        self.free(neg);
         let (c_start, c_stop, c_catch, after_call, do_await, skip_call) = (
             self.asm.label(),
             self.asm.label(),

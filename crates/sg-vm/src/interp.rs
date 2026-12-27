@@ -823,6 +823,11 @@ impl<S: Store> Vm<S> {
             Op::NotBuilt {} => return Err(Halt::Unsupported(at.f.not_built.unwrap_or("a function that is not built"))),
             Op::AddDisposable { stack, a, async_mode } => ok!(self.add_disposable(&r[usize::from(stack)], &r[usize::from(a)], async_mode != 0)),
             Op::DisposeSync { stack, err, why } => ok!(self.dispose_sync(&r[usize::from(stack)], &r[usize::from(err)], &r[usize::from(why)])),
+            Op::DisposePop { d, o, mode, stack } => {
+                if !ok!(self.dispose_pop(&r[usize::from(stack)], &r[usize::from(d)], &r[usize::from(o)], &r[usize::from(mode)])) {
+                    set!(mode, S::V::int32(-1));
+                }
+            }
             Op::SuppressError { d, prev, new_err, has_err } => {
                 set!(d, ok!(self.suppress_error(&r[usize::from(prev)], &r[usize::from(new_err)], &r[usize::from(has_err)])));
             }
@@ -1146,11 +1151,6 @@ impl<S: Store> Vm<S> {
                         Some(value) => set!(d, value),
                         None => pc = to as usize,
                     },
-                    Op::DisposePop { d, o, mode, stack, to } => {
-                        if !ok!(self.dispose_pop(&r[usize::from(stack)], &r[usize::from(d)], &r[usize::from(o)], &r[usize::from(mode)])) {
-                            pc = to as usize;
-                        }
-                    }
                     Op::JumpEq { a, b, to, fb } => if equal!(a, b, fb, loose_equal) { jump!(to) },
                     Op::JumpNe { a, b, to, fb } => if !equal!(a, b, fb, loose_equal) { jump!(to) },
                     Op::JumpStrictEq { a, b, to, fb } => if equal!(a, b, fb, strict_equal) { jump!(to) },
@@ -1280,7 +1280,7 @@ impl<S: Store> Vm<S> {
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
-                    | Op::IteratorClose { .. } | Op::AddDisposable { .. } | Op::DisposeSync { .. } | Op::SuppressError { .. }
+                    | Op::IteratorClose { .. } | Op::AddDisposable { .. } | Op::DisposeSync { .. } | Op::DisposePop { .. } | Op::SuppressError { .. }
                     | Op::ImportMeta { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
                     Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),

@@ -257,8 +257,8 @@ ops! {
     /// Disposes all resources in `stack` synchronously in LIFO order; if `why == 1`, suppresses secondary throws
     /// against `err` with `SuppressedError` and rethrows the resulting error.
     DisposeSync { stack: R, err: R, why: R }
-    /// Pops the last `(method, value, mode)` triple from `stack` into `(d, o, mode)`, jumping to `to` if empty.
-    DisposePop { d: W, o: W, mode: W, stack: R, to: To }
+    /// Pops the last `(method, value, mode)` triple from `stack` into `(d, o, mode)`, setting `mode = -1` if empty.
+    DisposePop { d: W, o: W, mode: W, stack: R }
     /// Combines `new_err` with `prev` into `d`: if `has_err` is truthy, builds `SuppressedError(new_err, prev)`,
     /// otherwise writes `new_err` directly.
     SuppressError { d: W, prev: R, new_err: R, has_err: R }
