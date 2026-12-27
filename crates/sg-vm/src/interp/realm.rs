@@ -160,11 +160,7 @@ impl<S: Store> Vm<S> {
     }
 
     fn already_declared(&self, at: &Loaded, name: u16) -> Halt {
-        let label = match &at.f.consts[usize::from(name)] {
-            Const::String(s) => s.as_str(),
-            _ => "",
-        };
-        self.error(ErrorKind::Syntax, &format!("Identifier '{label}' has already been declared"))
+        self.error(ErrorKind::Syntax, &format!("Identifier '{}' has already been declared", Self::name_at(at, name)))
     }
 }
 
