@@ -13,7 +13,7 @@ use crate::message::{complain, wrong_value};
 use crate::reflect::not_applicable;
 use crate::{built, constructor, create_from, kept, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, NativeFn, Promises, Scope, Store};
-use state::{caught, is_promise, new_promise, reject, resolve, resolving_pair, then, unused, Reaction};
+use state::{caught, is_promise, reject, resolve, resolving_pair, then, unused, Reaction};
 
 const PROTO: usize = kept::PROMISE;
 const CONSTRUCTOR: usize = kept::PROMISE + 1;
