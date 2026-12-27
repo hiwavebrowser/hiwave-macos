@@ -5,6 +5,7 @@
 use crate::import_map::ImportMap;
 use std::cell::RefCell;
 use std::collections::HashMap;
+#[cfg(feature = "boa")]
 use std::path::Path;
 use url::Url;
 

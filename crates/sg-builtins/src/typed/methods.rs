@@ -8,7 +8,7 @@ use crate::buffer::species_constructor;
 use crate::string::text::work;
 use crate::{element, Out};
 use sg_vm::typed::slots::{BYTES, LENGTH, OFFSET};
-use sg_vm::{Args, Attrs, Class, Halt, Key, Local, Scope, Store, View};
+use sg_vm::{Args, Attrs, Class, Halt, Local, Scope, Store, View};
 
 /// `ValidateTypedArray(this)`, for the methods whose error does not say which of them it is.
 fn valid<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>, method: &str) -> Result<(Local<'s>, View), Halt> {
