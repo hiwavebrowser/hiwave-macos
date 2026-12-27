@@ -68,6 +68,8 @@ struct Registry {
     workers: RefCell<HashMap<u64, Handle>>,
     /// Terminated workers whose threads have not ended yet.
     ending: RefCell<Vec<JoinHandle<()>>>,
+    /// Whether the page opted into `WebAssembly` (WASM W1/W5); propagated to dedicated workers.
+    webassembly: Cell<bool>,
 }
 
 impl Registry {
@@ -113,6 +115,11 @@ impl Guard {
     /// included.
     pub(crate) fn running(&self) -> usize {
         self.0.running()
+    }
+
+    /// Propagate the page's opt-in `WebAssembly` flag to dedicated workers started after this call.
+    pub(crate) fn set_webassembly(&self, enabled: bool) {
+        self.0.webassembly.set(enabled);
     }
 }
 
@@ -166,12 +173,13 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
             let inject = tx.clone();
             let control = Watchdog::shared().view_control();
             let c = control.clone();
+            let wasm = r.webassembly.get();
             // A page thread's stack and native-recursion budget (rustkit_js::spawn_script_thread): on Rust's 2 MiB
             // default and no budget, recursion a page survives aborted the whole process from a worker.
             let thread = rustkit_js::spawn_script_thread(&format!("worker-{id}"), move || {
                 #[cfg(test)]
                 let label = name.clone();
-                worker_main(source, name, loc, rx, reply_rx, tx, c);
+                worker_main(source, name, loc, rx, reply_rx, tx, c, wasm);
                 #[cfg(test)]
                 ENDED.lock().unwrap_or_else(|e| e.into_inner()).push(label);
             });
@@ -315,11 +323,15 @@ fn worker_main(
     reply_rx: Receiver<String>,
     out: Sender<FromWorker>,
     control: Arc<ViewControl>,
+    webassembly: bool,
 ) {
     let Ok(mut rt) = JsRuntime::new() else {
         let _ = out.send(FromWorker::Error("the worker's runtime failed to start".into()));
         return;
     };
+    if webassembly {
+        let _ = rt.enable_webassembly();
+    }
     rt.set_view_control(Some(control.clone()));
     let stamp = Watchdog::shared().thread_stamp();
     let closed = Rc::new(Cell::new(false));
