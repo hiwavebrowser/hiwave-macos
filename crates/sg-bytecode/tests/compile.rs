@@ -116,7 +116,7 @@ fn a_function_with_something_not_built_is_made_and_stops_when_called() {
         ("var o = { m(a, b) { return super.x; } };", "super", "m", 2),
         ("class A { m() { super.x += 1; } }", "super", "m", 0),
         ("function f(a) { class A { *g() {} } }", "generator", "f", 1),
-        ("var h = function (a, b, c) { with (a) {} };", "with", "h", 3),
+        ("var h = function (a, b, c) { delete a; };", "delete of a name", "h", 3),
         ("var k = (a = 1, b) => { class A { *z() {} } };", "generator", "k", 0),
     ] {
         let main = compile(source, 1 << 20).expect(source);
@@ -128,7 +128,7 @@ fn a_function_with_something_not_built_is_made_and_stops_when_called() {
     // The program's own code is not a function a program can leave uncalled.
     let error = |source: &str| compile(source, 1 << 20).unwrap_err();
     assert!(compile("async function* g() {}", 1 << 20).is_ok());
-    assert_eq!(error("with (a) {}"), CompileError::Unsupported("with"));
+    assert_eq!(error("delete a"), CompileError::Unsupported("delete of a name"));
     // Nor is what a class runs when it is made.
     assert_eq!(error("class A { *g() {} }"), CompileError::Unsupported("generator"));
 }
