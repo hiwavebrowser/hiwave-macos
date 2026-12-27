@@ -1,0 +1,201 @@
+//! Integration tests for `JsRuntime` running on the Striped Gorilla (`--no-default-features --features sg`) backend.
+#![cfg(feature = "sg")]
+
+use rustkit_js::{JsRuntime, JsValue, LogLevel, RealmId};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+fn assert_num(actual: JsValue, expected: f64) {
+    match actual {
+        JsValue::Number(n) if (n - expected).abs() < f64::EPSILON => {}
+        other => panic!("expected Number({expected}), got {other:?}"),
+    }
+}
+
+fn assert_str(actual: JsValue, expected: &str) {
+    match actual {
+        JsValue::String(s) if s == expected => {}
+        other => panic!("expected String({expected:?}), got {other:?}"),
+    }
+}
+
+fn assert_bool(actual: JsValue, expected: bool) {
+    match actual {
+        JsValue::Boolean(b) if b == expected => {}
+        other => panic!("expected Boolean({expected}), got {other:?}"),
+    }
+}
+
+#[test]
+fn basic_scripts_and_global_lexical_bindings() {
+    let mut rt = JsRuntime::new().unwrap();
+    assert_num(rt.evaluate_script("1 + 2").unwrap(), 3.0);
+    assert_str(rt.evaluate_script("'hi' + '!'").unwrap(), "hi!");
+    assert_bool(rt.evaluate_script("true && false").unwrap(), false);
+
+    rt.set_global("answer", JsValue::Number(21.0)).unwrap();
+    assert!(rt.has_global("answer"));
+    assert_num(rt.evaluate_script("answer * 2").unwrap(), 42.0);
+
+    // Top-level let/const/class persist across classic scripts in the same realm.
+    rt.evaluate_script("let count = 10; const base = 5; class Box { constructor(v) { this.v = v; } }").unwrap();
+    assert_num(rt.evaluate_script("count += base; new Box(count).v").unwrap(), 15.0);
+    assert!(rt.evaluate_script("let count = 99;").is_err(), "redeclaring global let must fail");
+    assert_num(rt.evaluate_script("count").unwrap(), 15.0);
+}
+
+#[test]
+fn multi_realm_isolation_exposure_and_drop() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.evaluate_script("let tag = 'main'; var g = 1;").unwrap();
+
+    let child = rt.create_realm().unwrap();
+    assert_ne!(child, RealmId::MAIN);
+    let prev = rt.enter_realm(child);
+    assert_eq!(prev, RealmId::MAIN);
+    rt.evaluate_script("let tag = 'child'; var g = 2;").unwrap();
+    assert_str(rt.evaluate_script("tag").unwrap(), "child");
+
+    rt.enter_realm(RealmId::MAIN);
+    assert_str(rt.evaluate_script("tag").unwrap(), "main");
+
+    rt.expose_realm_global(RealmId::MAIN, "frameWin", child).unwrap();
+    assert_num(rt.evaluate_script("frameWin.g").unwrap(), 2.0);
+
+    assert!(rt.drop_realm(child));
+    assert!(!rt.drop_realm(RealmId::MAIN));
+    let _ = rt.enter_realm(child);
+    assert!(rt.evaluate_script("1").is_err(), "dropped realm must reject evaluation");
+    rt.enter_realm(RealmId::MAIN);
+}
+
+#[test]
+fn host_scripts_slots_private_symbols_and_caching() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.reserve_host_slots(&["state"]).unwrap();
+    rt.reserve_shared_slots(&["bus"]).unwrap();
+    rt.define_private_symbols(&["secret"]).unwrap();
+
+    rt.evaluate_with_host("__rk.state = 7; __rk.shared.bus = 'ok';").unwrap();
+    assert_str(
+        rt.evaluate_with_host("return __rk.state + ':' + __rk.shared.bus + ':' + typeof __rk.secret;").unwrap(),
+        "7:ok:symbol",
+    );
+
+    // Host args and per-realm function caching.
+    let before = rt.host_script_compiles();
+    assert_str(
+        rt.evaluate_with_host_args("return __a[0] + '-' + __a[1];", &["a", "b"]).unwrap(),
+        "a-b",
+    );
+    let after_first = rt.host_script_compiles();
+    assert_eq!(after_first, before + 1);
+    assert_str(
+        rt.evaluate_with_host_args("return __a[0] + '-' + __a[1];", &["x", "y"]).unwrap(),
+        "x-y",
+    );
+    assert_eq!(rt.host_script_compiles(), after_first, "repeated host body must hit cache");
+
+    // Shared slot visible from a second realm.
+    let child = rt.create_realm().unwrap();
+    rt.enter_realm(child);
+    assert_str(rt.evaluate_with_host("return __rk.shared.bus;").unwrap(), "ok");
+    rt.enter_realm(RealmId::MAIN);
+}
+
+#[test]
+fn host_functions_handles_gc_finalization_and_script_runner() {
+    struct DropCounter(Arc<AtomicUsize>);
+    impl Drop for DropCounter {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    let mut rt = JsRuntime::new().unwrap();
+    rt.register_host_function(
+        "__add",
+        2,
+        Box::new(|args| match (args.first(), args.get(1)) {
+            (Some(JsValue::Number(a)), Some(JsValue::Number(b))) => JsValue::Number(a + b),
+            _ => JsValue::Undefined,
+        }),
+    )
+    .unwrap();
+    assert_num(rt.evaluate_script("__add(19, 23)").unwrap(), 42.0);
+
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let d = dropped.clone();
+    rt.register_handle_function(
+        "__makeHandle",
+        1,
+        Box::new(move |_| Some(Box::new(DropCounter(d.clone())))),
+    )
+    .unwrap();
+    rt.evaluate_script("var h = __makeHandle();").unwrap();
+    rt.collect_gc();
+    assert_eq!(dropped.load(Ordering::SeqCst), 0, "live handle must stay alive");
+    rt.evaluate_script("h = null;").unwrap();
+    rt.collect_gc();
+    assert_eq!(dropped.load(Ordering::SeqCst), 1, "collected handle must drop Rust payload");
+
+    rt.register_script_runner("__runClassic").unwrap();
+    assert_num(
+        rt.evaluate_script("__runClassic('let fromRunner = 99; fromRunner + 1')").unwrap(),
+        100.0,
+    );
+    assert_num(rt.evaluate_script("fromRunner").unwrap(), 99.0);
+}
+
+#[test]
+fn kept_function_console_promises_and_bytes() {
+    let mut rt = JsRuntime::new().unwrap();
+    let logs = Arc::new(Mutex::new(Vec::<(LogLevel, String)>::new()));
+    let logs_cb = logs.clone();
+    rt.set_console_handler(Box::new(move |level, msg, _, _| {
+        logs_cb.lock().unwrap().push((level, msg.to_owned()));
+    }));
+
+    rt.evaluate_script("console.log('hello', 123);").unwrap();
+    rt.flush_console();
+    let captured = logs.lock().unwrap();
+    assert_eq!(captured.len(), 1);
+    assert!(matches!(captured[0].0, LogLevel::Log));
+    assert_eq!(captured[0].1, "hello 123");
+
+    // Kept function survives global deletion.
+    rt.evaluate_script("globalThis.fnKeep = function(x) { return x + '!'; };").unwrap();
+    let kept = rt.keep_function("fnKeep").unwrap();
+    rt.evaluate_script("delete globalThis.fnKeep;").unwrap();
+    assert_str(
+        rt.call_kept(kept, &[JsValue::String("kept".into())]).unwrap(),
+        "kept!",
+    );
+
+    // Promises / async / await microtask draining.
+    rt.evaluate_script("var asyncOut = 0; (async () => { asyncOut = await Promise.resolve(77); })();").unwrap();
+    assert_num(rt.evaluate_script("asyncOut").unwrap(), 77.0);
+
+    // Byte stash + __rk.takeBytes / utf8Encode / base64Decode / netSync / modal.
+    rt.stash_bytes(1, vec![10, 20, 30]);
+    assert!(rt.stash_base64(2, "aGk="));
+    assert_str(
+        rt.evaluate_with_host(
+            "var a = new Uint8Array(__rk.takeBytes(1)); \
+             var b = new Uint8Array(__rk.takeBytes(2)); \
+             var c = __rk.utf8Encode('AB'); \
+             var d = __rk.base64Decode('Q0Q='); \
+             return [a[0], a[2], b[0], b[1], c[0], d[1]].join(',');",
+        )
+        .unwrap(),
+        "10,30,104,105,65,68",
+    );
+
+    rt.set_sync_net_handler(Some(Rc::new(|req| format!("net:{req}"))));
+    rt.set_modal_handler(Some(Rc::new(|k, b| format!("{k}:{b}"))));
+    assert_str(
+        rt.evaluate_with_host("return __rk.netSync('ping') + '|' + __rk.modal('alert', 'hi');").unwrap(),
+        "net:ping|alert:hi",
+    );
+}

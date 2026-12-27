@@ -41,6 +41,8 @@ pub mod intrinsic {
         /// function here ([`crate::Scope::keep`]); in a realm without the library it is a function with the right name
         /// and length that stops the program when it is called.
         ARRAY_VALUES: 21, 1;
+        /// An array with what the modules keep, once there is one: see `interp/module.rs`.
+        MODULES: 92, 1;
         /// An array of the arrays that tagged templates give their functions, once there is one.
         TEMPLATES: 93, 1;
         /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
@@ -52,7 +54,7 @@ pub mod intrinsic {
 }
 
 /// The built-in library's: its own objects that are not reachable from a global. They are between
-/// [`intrinsic::ARRAY_VALUES`] and [`intrinsic::TEMPLATES`].
+/// [`intrinsic::ARRAY_VALUES`] and [`intrinsic::MODULES`].
 pub mod kept {
     registers! {
         OBJECT: 22, 1;
@@ -110,7 +112,26 @@ pub mod kept {
         /// The text of the last RegExp match, and what `RegExp.input` gives.
         REGEXP_SUBJECT: 86, 1;
         REGEXP_INPUT: 87, 1;
+        /// The prototype of every async function (`%AsyncFunction.prototype%`).
+        ASYNC_FUNCTION_PROTO: 88, 1;
+        /// The `RegExp` constructor and `%RegExpStringIteratorPrototype%`.
+        REGEXP_CONSTRUCTOR: 89, 1;
+        REGEXP_ITERATOR_PROTO: 90, 1;
+        LIST_FORMAT_PROTO: 91, 1;
     }
+}
+
+/// Registers shared across every realm in one agent (symbol registry, job queue, rejection tracker, join stack).
+pub const fn is_agent_register(slot: usize) -> bool {
+    matches!(
+        slot,
+        kept::JOINING
+            | kept::SYMBOL_BY_KEY
+            | kept::KEY_BY_SYMBOL
+            | kept::REJECTED
+            | intrinsic::FIRST_JOB
+            | intrinsic::LAST_JOB
+    )
 }
 
 /// `taken` with the registers of `list` too. Panics with the name of one that is taken already or no register of the realm.
@@ -157,7 +178,7 @@ mod tests {
     #[test]
     fn the_library_s_are_between_the_realm_s() {
         for (name, first, count) in kept::TAKEN {
-            assert!(*first > intrinsic::ARRAY_VALUES && first + count <= intrinsic::TEMPLATES, "{name}");
+            assert!(*first > intrinsic::ARRAY_VALUES && first + count <= intrinsic::MODULES, "{name}");
         }
     }
 }

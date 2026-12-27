@@ -3,7 +3,7 @@ use super::number_format::{read_digits, Digits, Number, Settings, Size, COMPACT,
 use super::style::Style;
 use super::{locale, supported_locales_of, Options, ENGLISH};
 use crate::iterator::wrong_receiver;
-use crate::{built, create_from, kept, lacking, link, members, Out};
+use crate::{built, create_from, kept, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, Scope, Store};
 
 const PROTO: usize = kept::NUMBER + 1;
@@ -24,7 +24,7 @@ pub(super) fn install<S: Store>(cx: &Scope<'_, S>, intl: Local) -> Result<(), Ha
     members(
         &cx,
         proto,
-        &[built("resolvedOptions", 0, resolved_options::<S>), built("select", 1, select::<S>), lacking("selectRange")],
+        &[built("resolvedOptions", 0, resolved_options::<S>), built("select", 1, select::<S>), built("selectRange", 2, select_range::<S>)],
     )?;
     cx.define(proto, Key::TO_STRING_TAG, cx.string("Intl.PluralRules")?, Attrs::CONFIGURABLE)
 }
@@ -44,7 +44,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     let long = options.one_of("compactDisplay", &["short", "long"])? == 1;
     settings.whole = options.number("minimumIntegerDigits", 1, 21)?.unwrap_or(1);
-    settings.digits = read_digits(cx, &options, Style::Decimal, settings.notation)?;
+    settings.digits = read_digits(cx, &options, Style::Decimal, settings.notation, &mut settings.rounding, &mut settings.strip)?;
     if settings.notation == COMPACT && long {
         settings.notation = COMPACT_LONG;
     }
@@ -69,29 +69,49 @@ fn rules_of<S: Store>(cx: &Scope<'_, S>, this: Local, method: &str) -> Result<(S
 
 /// The form that goes with `number` as `settings` would write it: `1.0 days`, but `1 day`.
 fn form(settings: Settings, ordinal: bool, number: Number) -> &'static str {
+    let negative = number.negative;
     let Size::Finite(mut number) = number.size else { return "other" };
-    let (power, after) = settings.scale(&mut number);
+    let (power, after) = settings.scale(&mut number, negative);
     number.shift(3 * power);
-    let (whole, fraction) = number.text(1, if power == 0 { after } else { 0 });
     if !ordinal {
-        return if whole == "1" && fraction.is_empty() { "one" } else { "other" };
+        return if number.is_one() && (power != 0 || after == 0) { "one" } else { "other" };
     }
-    if fraction.bytes().any(|digit| digit != b'0') {
-        return "other";
-    }
-    let mut last = whole.bytes().rev();
-    match (last.next(), last.next()) {
-        (_, Some(b'1')) => "other",
-        (Some(b'1'), _) => "one",
-        (Some(b'2'), _) => "two",
-        (Some(b'3'), _) => "few",
-        _ => "other",
+    match number.integer_suffix() {
+        Some(11..=13) | None => "other",
+        Some(n) => match n % 10 {
+            1 => "one",
+            2 => "two",
+            3 => "few",
+            _ => "other",
+        },
     }
 }
 
 fn select<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let (settings, ordinal) = rules_of(cx, args.this(), "Intl.PluralRules.prototype.select")?;
     cx.string(form(settings, ordinal, Number::from_f64(cx.to_number(args.get(0))?)?))
+}
+
+/// English cardinal and ordinal ranges always use "other", even for identical endpoints.
+/// Check both arguments before coercing either, then convert both before rejecting NaN.
+fn select_range<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    rules_of(cx, args.this(), "Intl.PluralRules.prototype.selectRange")?;
+    let (start, end) = (args.get(0), args.get(1));
+    if cx.is_undefined(start) {
+        return Err(cx.type_error("Invalid startRange : undefined"));
+    }
+    if cx.is_undefined(end) {
+        return Err(cx.type_error("Invalid endRange : undefined"));
+    }
+    let start = cx.to_number(start)?;
+    let end = cx.to_number(end)?;
+    if start.is_nan() {
+        return Err(cx.range_error("Invalid startRange : NaN"));
+    }
+    if end.is_nan() {
+        return Err(cx.range_error("Invalid endRange : NaN"));
+    }
+    cx.string("other")
 }
 
 fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -111,6 +131,7 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
         Digits::Fraction { least, most } => ("FractionDigits", least, most),
         Digits::Significant { least, most } => ("SignificantDigits", least, most),
         Digits::Short => ("SignificantDigits", 1, 2),
+        Digits::Increment { places, .. } => ("FractionDigits", places, places),
     };
     count(&format!("minimum{name}"), least)?;
     count(&format!("maximum{name}"), most)?;
@@ -120,9 +141,9 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
         cx.create(list, Key::Index(i), cx.string(form)?)?;
     }
     put("pluralCategories", list)?;
-    count("roundingIncrement", 1)?;
-    say("roundingMode", "halfExpand")?;
+    count("roundingIncrement", settings.digits.increment())?;
+    say("roundingMode", super::number_format::ROUNDINGS[settings.rounding])?;
     say("roundingPriority", if settings.digits == Digits::Short { "morePrecision" } else { "auto" })?;
-    say("trailingZeroDisplay", "auto")?;
+    say("trailingZeroDisplay", if settings.strip { "stripIfInteger" } else { "auto" })?;
     Ok(found)
 }

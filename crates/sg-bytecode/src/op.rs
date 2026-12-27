@@ -230,6 +230,12 @@ ops! {
     CopyEnv { d: W, a: R }
     LoadEnv { d: W, env: R, depth: Depth, slot: Slot }
     StoreEnv { env: R, depth: Depth, slot: Slot, a: R }
+    /// A module's import, whose [`crate::Module::IMPORT_SLOTS`] slots begin at `slot`. The first has the value, or the hole
+    /// while the exporting module may still change it: then it is read there, and one that has none yet throws a
+    /// ReferenceError with `name`.
+    LoadImport { d: W, env: R, depth: Depth, slot: Slot, name: Name }
+    /// `import.meta`, which `slot` keeps once it is made.
+    ImportMeta { d: W, env: R, depth: Depth, slot: Slot }
     /// What a `for (key in a)` loop keeps between turns. `undefined` for `null` and `undefined`, which have no
     /// keys.
     ForInStart { d: W, a: R }
@@ -268,6 +274,16 @@ ops! {
     /// A `var`: creates the global as `undefined` if there is none.
     DeclareVar { name: Name }
     DeclareFunction { name: Name, a: R }
+    /// Classic script prologue: rejects a top-level lexical binding that clashes with an existing lexical binding or
+    /// non-configurable own global property.
+    CheckGlobalLex { name: Name }
+    /// Classic script prologue: rejects a top-level `var` (`func = 0`) or function (`func = 1`) that clashes with an
+    /// existing global lexical binding (or non-redefinable global property for functions).
+    CheckGlobalVar { name: Name, func: Int8 }
+    /// Creates a global lexical binding in TDZ (`immutable = 1` for `const`, `0` for `let`/`class`).
+    DeclareGlobalLex { name: Name, immutable: Int8 }
+    /// Initializes an existing global lexical binding (including `const`) with `a`.
+    InitGlobalLex { name: Name, a: R }
 
     // Objects. A `Name` is a property's name; a key in a register is any value and is converted when it is used.
     /// A new object whose prototype is `Object.prototype`.
@@ -359,9 +375,17 @@ ops! {
     /// Keeps this frame's registers in the generator `g`, to go on at `to`. The next instruction returns what is
     /// yielded.
     Suspend { g: R, to: To }
-    /// Where a generator goes on. `d` gets the value it was resumed with and `m` whether that was by `return`; if it
-    /// was by `throw`, the value is thrown here.
+    /// Where a generator or async function goes on. `d` gets the value it was resumed with and `m` whether that was
+    /// by `return`; if it was by `throw`, the value is thrown here.
     Resumed { d: W, m: R, g: R }
+    /// The first instruction of an async function: makes its promise and suspended state into `d`.
+    Async { d: W }
+    /// `await a`: saves this frame's registers into async state `g` to go on at `to`, waits on `a`, and puts the
+    /// function's promise into `d` so the next instruction can return it.
+    Await { d: W, a: R, g: R, to: To }
+    /// Resolves (`reject` 0) or rejects (`reject` 1) the promise of async state `g` with `a`, drops `g`'s frame, and
+    /// puts the promise into `d`.
+    AsyncSettle { d: W, g: R, a: R, reject: Int8 }
 
     /// `debugger;`
     Debugger { }

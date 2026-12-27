@@ -113,3 +113,8 @@ fn a_function_that_may_have_a_number_for_its_name_is_not_shown() {
         assert_eq!(answer, Err("the name of a function whose key is a number".to_owned()), "{program}");
     }
 }
+
+#[test]
+fn function_source_matches_chrome() {
+    as_chrome("FUNCTION_SOURCE", vec![include_str!("../chrome148/FUNCTION_SOURCE.js").to_owned()]);
+}

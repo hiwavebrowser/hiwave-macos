@@ -5,10 +5,12 @@
 //!
 //! A call from JavaScript to JavaScript pushes a frame record and stays in the loop. Native code that calls back in
 //! starts another run of the loop, which ends when its own first frame returns; only that uses the native stack.
+use crate::async_fn::async_resume;
 use crate::attached::Attached;
 use crate::convert::{string_to_number, to_int32, with_number_text};
+use crate::embed::RealmGuard;
 use crate::host::{Around, Collate, Host, Retag};
-use crate::jobs::{no_resume, Promises, Resume};
+use crate::jobs::{Promises, Resume};
 use crate::numeric::Operator;
 pub(crate) use crate::registers::intrinsic;
 use crate::scope::{Args, Local, Scope};
@@ -19,7 +21,11 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+mod module;
+mod realm;
 mod template;
+use realm::sync_realm;
+pub use module::ModuleId;
 
 /// Back-edges and calls between two looks at the interrupt word.
 pub const FUEL: u32 = 4096;
@@ -131,6 +137,20 @@ struct Frame<'a> {
     top: u32,
     d: u8,
     construct: bool,
+    realm: u16,
+}
+
+/// Borrow the active run only for the duration of a direct native call.
+pub(crate) struct Trace<'a> {
+    current: Frame<'a>,
+    callers: &'a [Frame<'a>],
+}
+
+impl Trace<'_> {
+    pub(crate) fn frame(&self, depth: usize) -> Option<(u32, &Function, u32, bool)> {
+        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
+        Some((frame.base, &frame.at.f, frame.pc.checked_sub(1)?, frame.construct))
+    }
 }
 
 /// A function in native code. The arguments are the registers of the call window, so they are rooted; everything it
@@ -171,7 +191,10 @@ pub struct Vm<S: Store> {
     native_stack: usize,
     /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
     pub(crate) has_instance: Cell<u32>,
+    pub(crate) proxy_apply: OnceCell<u32>,
+    pub(crate) proxy_construct: OnceCell<u32>,
     pub(crate) around: Around,
+    modules: RefCell<module::Modules>,
     pub(crate) promises: Cell<Promises<S>>,
     /// The instruction the next run of the loop starts at, when it is a generator going on: its frame is in place.
     pub(crate) resuming: Cell<Option<u32>>,
@@ -200,75 +223,18 @@ impl<S: Store> Vm<S> {
             stack: Cell::new(0),
             native_stack: NATIVE_STACK,
             has_instance: Cell::new(u32::MAX),
+            proxy_apply: OnceCell::new(),
+            proxy_construct: OnceCell::new(),
             around: Around::default(),
+            modules: RefCell::new(module::Modules::new()),
             promises: Cell::new(Promises::missing()),
             resuming: Cell::new(None),
-            resume: Cell::new(no_resume),
+            resume: Cell::new(async_resume::<S>),
             running_jobs: Cell::new(false),
             attached: Attached::default(),
         };
-        vm.realm().map_err(|_| OutOfMemory)?;
+        vm.init_realm(0, true).map_err(|_| OutOfMemory)?;
         Ok(vm)
-    }
-
-    fn realm(&self) -> Result<(), Halt> {
-        use intrinsic::*;
-        let registers = self.store.registers();
-        assert!(registers.len() >= FLOOR + NEAR + RESERVE, "a register stack this small");
-        registers[..FLOOR].iter().for_each(|r| r.set(S::V::undefined()));
-        self.store.set_top(FLOOR);
-        let oom = |e: OutOfMemory| e.halt();
-        registers[OBJECT_PROTO].set(S::V::null());
-        registers[OBJECT_PROTO].set(self.store.new_object(&registers[OBJECT_PROTO], Class::Ordinary, 0).map_err(oom)?);
-        let cx = Scope::open(self);
-        // The well-known symbols before any other, so that each has the number its key is written with.
-        for (i, name) in Key::WELL_KNOWN.iter().enumerate() {
-            let each = cx.child();
-            let symbol = each.symbol(each.string(&format!("Symbol.{name}"))?)?;
-            assert_eq!(each.to_key(symbol)?, Key::Symbol(i as u32), "a store numbers its symbols from 0");
-        }
-        let nothing = cx.function_with("", 0, nothing::<S>, false, cx.at(OBJECT_PROTO))?;
-        registers[FUNCTION_PROTO].set(cx.peek(nothing));
-        // Nothing can change it: one per realm, and a program may hold it.
-        let thrower = cx.function_with("", 0, throw_type_error::<S>, false, cx.at(FUNCTION_PROTO))?;
-        cx.define(thrower, names::LENGTH, cx.int(0), Attrs::NONE)?;
-        cx.define(thrower, names::NAME, cx.key_value(names::EMPTY)?, Attrs::NONE)?;
-        cx.prevent_extensions(thrower)?;
-        registers[THROW_TYPE_ERROR].set(cx.peek(thrower));
-        let getter = cx.function_with("", 0, stack_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
-        registers[STACK_GETTER].set(cx.peek(getter));
-        let setter = cx.function_with("", 1, stack_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
-        registers[STACK_SETTER].set(cx.peek(setter));
-        let absent = cx.function_with("", 0, not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
-        registers[NOT_BUILT].set(cx.peek(absent));
-        let values = cx.function_with("values", 0, values_not_built::<S>, false, cx.at(FUNCTION_PROTO))?;
-        registers[ARRAY_VALUES].set(cx.peek(values));
-        for (at, class) in [(GLOBAL, Class::Global), (ARRAY_PROTO, Class::Array), (SYMBOL_PROTO, Class::Ordinary), (BIGINT_PROTO, Class::Ordinary)] {
-            registers[at].set(self.store.new_object(&registers[OBJECT_PROTO], class, 0).map_err(oom)?);
-        }
-        for (at, class, value) in [
-            (STRING_PROTO, Class::String, cx.key_value(names::EMPTY)?),
-            (NUMBER_PROTO, Class::Number, cx.int(0)),
-            (BOOLEAN_PROTO, Class::Boolean, cx.boolean(false)),
-        ] {
-            registers[at].set(self.store.new_object(&registers[OBJECT_PROTO], class, 1).map_err(oom)?);
-            self.store.set_slot(registers[at].get(), 0, cx.peek(value));
-        }
-        for (i, kind) in ErrorKind::ALL.into_iter().enumerate() {
-            let parent = if i == 0 { OBJECT_PROTO } else { ERROR_PROTO };
-            registers[ERROR_PROTO + i].set(self.store.new_object(&registers[parent], Class::Ordinary, 0).map_err(oom)?);
-            let proto = cx.at(ERROR_PROTO + i);
-            cx.define(proto, names::NAME, cx.string(kind.name())?, Attrs::HIDDEN)?;
-            cx.define(proto, names::MESSAGE, cx.key_value(names::EMPTY)?, Attrs::HIDDEN)?;
-        }
-        let global = cx.at(GLOBAL);
-        cx.define(global, names::GLOBAL_THIS, global, Attrs::HIDDEN)?;
-        cx.define(global, names::INFINITY, cx.number(f64::INFINITY), Attrs::NONE)?;
-        cx.define(global, names::NAN, cx.number(f64::NAN), Attrs::NONE)?;
-        cx.define(global, names::UNDEFINED, cx.undefined(), Attrs::NONE)?;
-        // A shell assigns `print`, so it is enumerable.
-        cx.define(global, names::PRINT, cx.function("print", 0, print::<S>)?, Attrs::DATA)?;
-        Ok(())
     }
 
     /// Stops the program soon after `word` holds `turn` or `u64::MAX`. The same protocol as the Boa fork's.
@@ -291,6 +257,11 @@ impl<S: Store> Vm<S> {
     /// Says who knows the order of texts in a language. Without it a program that needs that stops.
     pub fn set_collate(&self, collate: Collate) {
         self.around.collate.set(Some(collate));
+    }
+
+    /// Installs the English sort provider for comparisons with options.
+    pub fn set_sort_compare(&self, compare: crate::SortCompare) {
+        self.around.sort_compare.set(Some(compare));
     }
 
     /// Says who knows the forms of language tags. Without it a program that needs one stops.
@@ -327,7 +298,11 @@ impl<S: Store> Vm<S> {
             | Op::StoreGlobal { name, .. }
             | Op::StoreGlobalStrict { name, .. }
             | Op::DeclareVar { name }
-            | Op::DeclareFunction { name, .. } = *op
+            | Op::DeclareFunction { name, .. }
+            | Op::CheckGlobalLex { name }
+            | Op::CheckGlobalVar { name, .. }
+            | Op::DeclareGlobalLex { name, .. }
+            | Op::InitGlobalLex { name, .. } = *op
             {
                 let k = &mut consts[usize::from(name)];
                 k.global = self.store.global(k.atom);
@@ -359,8 +334,14 @@ impl<S: Store> Vm<S> {
         Counts { units: self.units.get(), calls: self.calls.get(), ops: if self.counting.get() { self.ops.iter().map(Cell::get).collect() } else { Vec::new() } }
     }
 
-    /// Runs loaded program `main`: its `this` is the global object.
+    /// Runs loaded program `main`: its `this` is the global object. May be called re-entrantly from native code.
     pub fn run(&self, main: u32) -> Result<S::V, Halt> {
+        if self.stack.get() != 0 {
+            if self.too_deep() {
+                return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
+            }
+            self.charge(1)?;
+        }
         let registers = self.store.registers();
         let base = self.store.top();
         debug_assert!(base >= intrinsic::FLOOR);
@@ -399,8 +380,12 @@ impl<S: Store> Vm<S> {
         // A call no instruction made: by native code, a conversion or an accessor. The loop it starts has a budget
         // of its own, so work made only of such calls would never come to the interrupt word.
         self.charge(1)?;
-        match self.store.callable(self.store.registers()[base].get()) {
-            Some(Callable::Script { code, this }) => self.execute(self.loaded(code), this, base, argc, construct),
+        let callee = self.store.registers()[base].get();
+        match self.store.callable(callee) {
+            Some(Callable::Script { code, this, realm }) => {
+                let _guard = RealmGuard::enter(&self.store, u32::from(realm));
+                self.execute(self.loaded(code), this, base, argc, construct)
+            }
             Some(Callable::Native(n)) => self.call_native(n, base, argc, construct),
             None => Err(self.unworded(ErrorKind::Type, "not a function")),
         }
@@ -412,6 +397,7 @@ impl<S: Store> Vm<S> {
     }
 
     pub(crate) fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+        let _realm_guard = RealmGuard::enter(&self.store, self.store.active_realm());
         if self.counting.get() {
             self.interpret::<true>(entry, this, base, argc, construct)
         } else {
@@ -421,6 +407,10 @@ impl<S: Store> Vm<S> {
 
     #[inline(never)]
     pub(crate) fn call_native(&self, n: u32, window: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+        self.invoke_native(n, window, argc, construct, None)
+    }
+
+    fn invoke_native(&self, n: u32, window: usize, argc: usize, construct: bool, trace: Option<&Trace<'_>>) -> Result<S::V, Halt> {
         let (function, constructor) = {
             let natives = self.natives.borrow();
             let native = &natives[n as usize];
@@ -429,8 +419,10 @@ impl<S: Store> Vm<S> {
         if construct && !constructor {
             return Err(self.unworded(ErrorKind::Type, "not a constructor"));
         }
+        let callee_realm = self.store.function_realm(self.store.registers()[window].get());
+        let _guard = RealmGuard::enter(&self.store, callee_realm);
         let scope = Scope::open(self);
-        let result = function(&scope, Args::new(window, argc, construct))?;
+        let result = function(&scope, Args::new(window, argc, construct, trace))?;
         Ok(scope.peek(result))
     }
 
@@ -469,7 +461,7 @@ impl<S: Store> Vm<S> {
             Some(Callable::Native(n)) => self.natives.borrow()[n as usize].constructor,
             Some(Callable::Script { code, .. }) => {
                 let flags = self.loaded(code).f.flags;
-                !flags.arrow && !flags.method && !flags.generator
+                !flags.arrow && !flags.method && !flags.generator && !flags.async_fn
             }
             None => false,
         }
@@ -560,6 +552,31 @@ impl<S: Store> Vm<S> {
         Ok(end)
     }
 
+    /// Prepares a call frame, switching to `callee_realm` when crossing realms and restoring `caller_realm` on error.
+    #[inline(always)]
+    fn prepare_in_realm(
+        &self,
+        callee_realm: u16,
+        next: &Loaded,
+        this: Option<S::V>,
+        from: usize,
+        argc: usize,
+        construct: bool,
+        depth: usize,
+    ) -> Result<(usize, u16), Halt> {
+        let caller_realm = self.store.active_realm() as u16;
+        if callee_realm != caller_realm {
+            realm::switch_realm_cold(&self.store, u32::from(callee_realm));
+        }
+        match self.prepare(next, this, from, argc, construct, depth) {
+            Ok(end) => Ok((end, caller_realm)),
+            Err(e) => {
+                sync_realm(&self.store, caller_realm);
+                Err(e)
+            }
+        }
+    }
+
     /// The rest parameter of the call in the window at `from`: an array of the arguments from `first` on.
     #[inline(never)]
     fn rest(&self, from: usize, first: usize, argc: usize) -> Result<S::V, Halt> {
@@ -635,52 +652,16 @@ impl<S: Store> Vm<S> {
                 set!(d, ok!(store.new_function(number, &r[usize::from(env)], this, &registers[intrinsic::FUNCTION_PROTO])));
                 ok!(self.furnish(&r[usize::from(d)], &next));
             }
-            Op::LoadGlobal { d, name, fb: _ } | Op::LoadGlobalOrUndefined { d, name, fb: _ } => {
-                let k = at.consts[usize::from(name)];
-                let mut v = store.global_get(k.global);
-                if v.kind() == Kind::Hole {
-                    // Missing, an accessor, or inherited by the global object.
-                    let global = &registers[intrinsic::GLOBAL];
-                    if ok!(self.has(global.get(), k.key)) {
-                        v = ok!(self.get(global, k.key));
-                    } else if matches!(*op, Op::LoadGlobal { .. }) {
-                        return Err(self.error_named(ErrorKind::Reference, &at, name, "is not defined"));
-                    } else {
-                        v = S::V::undefined();
-                    }
-                }
-                set!(d, v);
-            }
-            Op::StoreGlobal { name, a, fb: _ } | Op::StoreGlobalStrict { name, a, fb: _ } => {
-                let k = at.consts[usize::from(name)];
-                if !store.global_put(k.global, get!(a)) {
-                    let strict = matches!(*op, Op::StoreGlobalStrict { .. });
-                    let global = &registers[intrinsic::GLOBAL];
-                    if strict && !ok!(self.has(global.get(), k.key)) {
-                        return Err(self.error_named(ErrorKind::Reference, &at, name, "is not defined"));
-                    }
-                    ok!(self.assign(global, k.key, &r[usize::from(a)], strict));
-                }
-            }
-            Op::DeclareVar { name } => {
-                let k = at.consts[usize::from(name)];
-                let global = &registers[intrinsic::GLOBAL];
-                if store.own(global.get(), k.key).is_none() {
-                    ok!(self.declare(global, k.key, None));
-                }
-            }
-            Op::DeclareFunction { name, a } => {
-                let k = at.consts[usize::from(name)];
-                let global = &registers[intrinsic::GLOBAL];
-                let fits = match store.own(global.get(), k.key) {
-                    None => true,
-                    Some(p) => p.attrs.configurable() || p.attrs == Attrs::WRITABLE.with(Attrs::ENUMERABLE),
-                };
-                if !fits {
-                    return Err(self.unworded(ErrorKind::Type, "cannot be redefined"));
-                }
-                ok!(self.declare(global, k.key, Some(&r[usize::from(a)])));
-            }
+            Op::LoadGlobal { .. }
+            | Op::LoadGlobalOrUndefined { .. }
+            | Op::StoreGlobal { .. }
+            | Op::StoreGlobalStrict { .. }
+            | Op::DeclareVar { .. }
+            | Op::DeclareFunction { .. }
+            | Op::CheckGlobalLex { .. }
+            | Op::CheckGlobalVar { .. }
+            | Op::DeclareGlobalLex { .. }
+            | Op::InitGlobalLex { .. } => ok!(self.global_op(op, r, at)),
 
             Op::NewObject { d } => set!(d, ok!(store.new_object(&registers[intrinsic::OBJECT_PROTO], Class::Ordinary, 0))),
             Op::LoadTemplate { d, t } => set!(d, ok!(self.template(at, usize::from(t)))),
@@ -824,6 +805,7 @@ impl<S: Store> Vm<S> {
                     store.set_slot(get!(a), 0, get!(env));
                 }
             }
+            Op::ImportMeta { d, env, depth, slot } => set!(d, ok!(self.import_meta(&r[usize::from(env)], depth, slot))),
             Op::NotBuilt {} => return Err(Halt::Unsupported(at.f.not_built.unwrap_or("a function that is not built"))),
             Op::CheckObject { a } => {
                 let v = get!(a);
@@ -844,17 +826,12 @@ impl<S: Store> Vm<S> {
         let registers = self.store.registers();
         let this = &registers[from + 1];
         if construct {
-            if f.flags.arrow || f.flags.method || f.flags.generator {
+            if f.flags.arrow || f.flags.method || f.flags.generator || f.flags.async_fn {
                 return Err(self.unworded(ErrorKind::Type, "not a constructor"));
             }
-            // The register holds `new.target` until now: the new object's prototype is that function's `prototype`,
-            // which for a function is its own data property.
-            let own = self.store.own(this.get(), names::PROTOTYPE);
-            if own.as_ref().is_some_and(|p| p.attrs.accessor()) {
-                return Err(Halt::Unsupported("a getter for prototype"));
-            }
-            let proto = own.map(|p| p.value).filter(|p| p.is_object());
-            this.set(proto.unwrap_or_else(|| registers[intrinsic::OBJECT_PROTO].get()));
+            // The register holds `new.target` until now: `GetPrototypeFromConstructor` reads its `prototype`.
+            let proto = self.construct_proto(this.get())?;
+            this.set(if proto.is_object() { proto } else { registers[intrinsic::OBJECT_PROTO].get() });
             this.set(self.store.new_object(this, Class::Ordinary, 0).map_err(OutOfMemory::halt)?);
         } else if this.get().is_nullish() {
             this.set(registers[intrinsic::GLOBAL].get());
@@ -1170,13 +1147,11 @@ impl<S: Store> Vm<S> {
                             registers[from + 1].set(registers[from].get());
                         }
                         match store.callable(registers[from].get()) {
-                            Some(Callable::Script { code: number, this }) => {
+                            Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
-                                // The caller's registers above the window stay below `top`: they are scanned again
-                                // when the callee returns, so they must not go stale meanwhile.
-                                let end = ok!(self.prepare(&next, this, from, usize::from(argc), construct, frames.len()));
+                                let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
                                 let caller = std::mem::replace(&mut at, next);
-                                frames.push(Frame { at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing });
+                                frames.push(Frame { at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
                                 (pc, base, constructing) = (0, from, construct);
                                 code = &at.f.code;
                                 feedback = &at.feedback;
@@ -1184,7 +1159,11 @@ impl<S: Store> Vm<S> {
                                 top = top.max(end);
                                 store.set_top(top);
                             }
-                            Some(Callable::Native(n)) => set!(d, ok!(self.call_native(n, from, usize::from(argc), construct))),
+                            Some(Callable::Native(n)) => {
+                                let current = Frame { at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
+                                let trace = Trace { current, callers: &frames };
+                                set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
+                            }
                             None => break 'op self.unworded(ErrorKind::Type, if construct { "not a constructor" } else { "not a function" }),
                         }
                     }
@@ -1221,8 +1200,11 @@ impl<S: Store> Vm<S> {
                         feedback = &at.feedback;
                         r = window(registers, base);
                         if let Some((kind, message)) = refused {
-                            break 'op self.error(kind, message);
+                            let err = self.error(kind, message);
+                            sync_realm(store, caller.realm);
+                            break 'op err;
                         }
+                        sync_realm(store, caller.realm);
                         set!(caller.d, v);
                     }
                     Op::Throw { a } => {
@@ -1240,6 +1222,10 @@ impl<S: Store> Vm<S> {
                     Op::CopyEnv { d, a } => set!(d, ok!(store.copy_env(&r[usize::from(a)]))),
                     Op::LoadEnv { d, env, depth, slot } => set!(d, store.env_get(get!(env), depth, slot)),
                     Op::StoreEnv { env, depth, slot, a } => store.env_set(get!(env), depth, slot, get!(a)),
+                    Op::LoadImport { d, env, depth, slot, name } => {
+                        let v = store.env_get(get!(env), depth, slot);
+                        set!(d, if v.kind() == Kind::Hole { ok!(self.read_import(&r[usize::from(env)], depth, slot, &at, name)) } else { v });
+                    }
 
                     Op::LoadGlobal { d, name, fb: _ } | Op::LoadGlobalOrUndefined { d, name, fb: _ } => {
                         let v = store.global_get(at.consts[usize::from(name)].global);
@@ -1255,7 +1241,9 @@ impl<S: Store> Vm<S> {
                         }
                     }
                     // Everything about objects is out of the loop: see `object_op`.
-                    Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. } | Op::NewObject { .. }
+                    Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. }
+                    | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. }
+                    | Op::NewObject { .. }
                     | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
                     | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
@@ -1263,11 +1251,14 @@ impl<S: Store> Vm<S> {
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
                     | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
-                    | Op::IteratorClose { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    | Op::IteratorClose { .. } | Op::ImportMeta { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::Debugger {} => {}
                     Op::Generator { d, to } => ok!(self.generator_made(&at.f, base, d, to)),
                     Op::Suspend { g, to } => self.generator_kept(&at.f, base, g, to),
                     Op::Resumed { d, m, g } => ok!(self.generator_told(base, d, m, g)),
+                    Op::Async { d } => ok!(self.async_made(base, d)),
+                    Op::Await { d, a, g, to } => ok!(self.async_await(&at.f, base, d, a, g, to)),
+                    Op::AsyncSettle { d, g, a, reject } => ok!(self.async_settle(base, d, g, a, reject)),
                 }
                 continue 'run;
             };
@@ -1288,6 +1279,7 @@ impl<S: Store> Vm<S> {
                     leave!();
                     return Err(halt);
                 };
+                sync_realm(store, caller.realm);
                 (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
                 store.set_top(top);
                 at = caller.at;
@@ -1372,6 +1364,9 @@ impl<S: Store> Vm<S> {
         if loaded.f.flags.generator {
             return self.furnish_generator(&cx, f);
         }
+        if loaded.f.flags.async_fn {
+            return self.furnish_async(&cx, f);
+        }
         // A class's constructor gets the class's prototype object ([`Op::Class`]).
         if !loaded.f.flags.arrow && !loaded.f.flags.method && !loaded.f.flags.class {
             let proto = cx.object()?;
@@ -1388,18 +1383,19 @@ impl<S: Store> Vm<S> {
     /// The change that lets a second program run in a realm (an indirect `eval` is one) must add the check, for
     /// every name before any is made, with cases recorded in Chrome.
     #[inline(never)]
-    fn declare(&self, global: &Cell<S::V>, key: Key, value: Option<&Cell<S::V>>) -> Result<(), Halt> {
+    fn declare(&self, global: &Cell<S::V>, key: Key, value: Option<&Cell<S::V>>, configurable: bool) -> Result<(), Halt> {
+        let fresh = if configurable { Attrs::DATA } else { Attrs::WRITABLE.with(Attrs::ENUMERABLE) };
         let attrs = match self.store.own(global.get(), key) {
             Some(p) if !p.attrs.configurable() => p.attrs,
             // A built-in that is not there yet is a data property in V8, and the function takes its place.
-            Some(p) if p.attrs.accessor() && p.value.bits() == self.store.registers()[intrinsic::NOT_BUILT].get().bits() => Attrs::DATA,
+            Some(p) if p.attrs.accessor() && p.value.bits() == self.store.registers()[intrinsic::NOT_BUILT].get().bits() => fresh,
             Some(p) if p.attrs.accessor() => {
                 // V8 takes a getter or setter away before it puts the function there, so the name moves behind
                 // the others, where a program that lists them finds it.
                 self.store.remove(global.get(), key);
-                Attrs::DATA
+                fresh
             }
-            _ => Attrs::DATA,
+            _ => fresh,
         };
         let cx = Scope::open(self);
         let undefined = cx.cell(cx.undefined())?;

@@ -7,6 +7,9 @@ authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
 [features]
+default = ["boa"]
+boa = ["rustkit-js/boa"]
+sg = ["rustkit-js/sg"]
 # FLIGHT-RECORDER: compile the event recorder in (rustkit-flight).
 flight-recorder = ["rustkit-js/flight-recorder", "rustkit-flight/enabled"]
 profile-bundle = ["rustkit-js/script-phase-tracing"]
@@ -20,7 +23,7 @@ rustkit-flight = { path = "../rustkit-flight" }
 # Core crates
 rustkit-common = { path = "../rustkit-common" }
 rustkit-dom = { path = "../rustkit-dom" }
-rustkit-js = { path = "../rustkit-js" }
+rustkit-js = { path = "../rustkit-js", default-features = false }
 rustkit-core = { path = "../rustkit-core" }
 # Media query evaluation (window.matchMedia shares @media's evaluator)
 rustkit-css = { path = "../rustkit-css" }
@@ -49,7 +52,11 @@ serde_json = "1.0"
 
 [dev-dependencies]
 rustkit-flight = { path = "../rustkit-flight", features = ["enabled"] }
-# Only to force a collection in child_realm_release_tests and node_table_release_tests.
-boa_gc = "0.22"
+rustkit-js = { path = "../rustkit-js", default-features = false, features = ["tape"] }
+sg-builtins = { path = "../sg-builtins" }
+sg-bytecode = { path = "../sg-bytecode" }
+sg-intl = { path = "../sg-intl" }
+sg-store = { path = "../sg-store" }
+sg-vm = { path = "../sg-vm" }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

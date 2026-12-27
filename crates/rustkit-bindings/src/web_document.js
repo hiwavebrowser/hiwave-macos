@@ -251,7 +251,7 @@
         var faces = [], ev = EventTargetLike();
         var set = Object.create(FontFaceSet.prototype);
         var P = FontFaceSet.prototype;
-        function m(name, fn) { Object.defineProperty(P, name, { value: fn, writable: true, configurable: true, enumerable: true }); }
+        var m = function m(name, fn) { Object.defineProperty(P, name, { value: fn, writable: true, configurable: true, enumerable: true }); };
         Object.defineProperty(P, 'size', { get: function () { return faces.length; }, configurable: true, enumerable: true });
         Object.defineProperty(P, 'status', { get: function () { return 'loaded'; }, configurable: true, enumerable: true });
         Object.defineProperty(P, 'ready', { get: function () { return Promise.resolve(set); }, configurable: true, enumerable: true });

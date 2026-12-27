@@ -369,6 +369,10 @@ impl<S: Store> Writer<'_, '_, S> {
         let cx = self.cx.child();
         let store = cx.store();
         let object = self.container(i);
+        if store.class(object) == Class::Proxy {
+            push(out, "'Object'");
+            return Ok(true);
+        }
         let (proto, function, called, name) = match store.class(object) {
             Class::Array => (intrinsic::ARRAY_PROTO, kept::ARRAY, "Array", "'Array'"),
             Class::Arguments => (intrinsic::OBJECT_PROTO, kept::OBJECT, "Object", "'Arguments'"),

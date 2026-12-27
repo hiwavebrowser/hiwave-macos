@@ -311,6 +311,20 @@ classes! {
     Locale,
     /// Slot 0 is the pattern's text as it was given, 1 the flags as a number, 2 the library's.
     RegExp,
+    /// Slot 0 is the target, 1 the handler; both `null` once revoked. Left out of `stores_its_indices`.
+    Proxy,
+    /// Slot 0 is the matcher, `undefined` once finished; 1 the string; 2 flags (bit 0 global, bit 1 unicode).
+    RegExpStringIterator,
+    /// One slot for the locale, type and style of Intl.ListFormat.
+    ListFormat,
+    /// Packed English sort settings and the cached bound comparison.
+    Collator,
+    /// A module's namespace object, which `interp/module/namespace.rs` describes.
+    Namespace,
+    /// Locale, width and numeric option packed in slot zero.
+    RelativeTimeFormat,
+    /// One packed slot for English display name options.
+    DisplayNames,
 }
 
 impl Class {
@@ -334,7 +348,7 @@ impl Class {
         matches!(
             self,
             Ordinary | Array | Function | Error | Boolean | Number | Symbol | BigInt | Global | ArrayIterator
-                | StringIterator | RawJson | Date | Map | Set | MapIterator | SetIterator | IteratorHelper
+                | StringIterator | RegExpStringIterator | RawJson | Date | Map | Set | MapIterator | SetIterator | IteratorHelper
                 | WrappedIterator | ArrayBuffer | Promise
         )
     }
@@ -343,8 +357,9 @@ impl Class {
 /// What calling an object runs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Callable<V> {
-    /// Function `code` of the program. An arrow function brings the `this` it was created with.
-    Script { code: u32, this: Option<V> },
+    /// Function `code` of the program, and the realm it was created in. An arrow function brings the `this` it was
+    /// created with.
+    Script { code: u32, realm: u16, this: Option<V> },
     Native(u32),
 }
 
@@ -540,7 +555,10 @@ pub trait Store {
     /// A function object with no properties. `env` as for [`Store::new_env`].
     fn new_function(&self, code: u32, env: &Cell<Self::V>, this: Option<&Cell<Self::V>>, proto: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
     /// A function object that runs native code, with `slots` internal slots of `undefined`.
-    fn new_native(&self, native: u32, proto: &Cell<Self::V>, slots: u8) -> Result<Self::V, OutOfMemory>;
+    fn new_native(&self, native: u32, proto: &Cell<Self::V>, slots: u8) -> Result<Self::V, OutOfMemory> {
+        self.new_native_as(native, proto, Class::Function, slots)
+    }
+    fn new_native_as(&self, native: u32, proto: &Cell<Self::V>, class: Class, slots: u8) -> Result<Self::V, OutOfMemory>;
     fn callable(&self, object: Self::V) -> Option<Callable<Self::V>>;
 
     /// An object with no properties and `slots` internal slots of `undefined`. `proto` holds an object or `null`.
@@ -669,8 +687,99 @@ pub trait Store {
     fn global_get(&self, global: u32) -> Self::V;
     /// Stores into a global that exists as a writable data property; `false` otherwise, and nothing is stored.
     fn global_put(&self, global: u32, value: Self::V) -> bool;
+    /// Whether the active realm has a top-level lexical binding (`let`/`const`/`class`) for `global`.
+    fn global_has_lex(&self, global: u32) -> bool;
+    /// Status of the active realm's global lexical binding: `0` = none, `1` = TDZ (`Hole`), `2` = initialized `const`.
+    fn global_lex_status(&self, global: u32) -> u8;
+    /// Declares a global lexical binding in TDZ (`immutable = true` for `const`).
+    fn global_declare_lex(&self, global: u32, immutable: bool);
+    /// Initializes an existing global lexical binding (including `const`) to `value`.
+    fn global_init_lex(&self, global: u32, value: Self::V);
 
     /// The exception on its way to a handler.
     fn set_pending(&self, value: Self::V);
     fn take_pending(&self) -> Self::V;
+
+    /// Keeps `value` rooted until [`Store::unpin`], returning its handle number.
+    fn pin(&self, value: Self::V) -> u32;
+    /// The value kept under `handle`, updated across collections.
+    fn pinned(&self, handle: u32) -> Self::V;
+    /// Replaces the value kept under `handle`.
+    fn set_pinned(&self, handle: u32, value: Self::V);
+    /// Releases `handle` so the collector no longer roots its value.
+    fn unpin(&self, handle: u32);
+
+    /// The realm a function object (script or native) was created in.
+    fn function_realm(&self, function: Self::V) -> u32;
+    /// The realm currently loaded in registers `0..intrinsic::FLOOR`.
+    fn active_realm(&self) -> u32;
+    /// Allocates a new realm slot with empty per-realm registers and globals, returning its ID.
+    fn new_realm(&self) -> u32;
+    /// Swaps per-realm registers and active globals to `realm`.
+    fn switch_realm(&self, realm: u32);
+    /// Releases `realm`'s registers and globals so GC can reclaim them. Must not be 0 or active.
+    fn drop_realm(&self, realm: u32);
+    /// The `GLOBAL` object of `realm`, whether active or inactive.
+    fn realm_global(&self, realm: u32) -> Self::V;
+
+    /// Allocates an object with an attached Rust payload whose drop is queued until [`Store::release_finalized`].
+    fn alloc_host(
+        &self,
+        proto: &Cell<Self::V>,
+        class: Class,
+        slots: u8,
+        payload: Box<dyn std::any::Any>,
+    ) -> Result<Self::V, OutOfMemory>;
+    /// Borrows the Rust payload attached to `object`, or `None` if it is not a host-data object or was taken.
+    fn with_host_data<R>(&self, object: Self::V, f: impl FnOnce(&dyn std::any::Any) -> R) -> Option<R>;
+    /// Detaches and returns the Rust payload owned by `object`.
+    fn take_host_data(&self, object: Self::V) -> Option<Box<dyn std::any::Any>>;
+    /// How many collected host payloads await safe-point release.
+    fn pending_finalizers(&self) -> usize;
+    /// Drops all collected host payloads at a safe point and returns how many were released.
+    fn release_finalized(&self) -> usize;
+
+    /// Takes ownership of a Rust `Vec<u8>` as a bytes backing without copying.
+    fn take_bytes(&self, bytes: Vec<u8>) -> Result<Self::V, OutOfMemory>;
+    /// Total external buffer bytes currently accounted outside the JS heap spaces.
+    fn external_bytes(&self) -> usize;
+    /// Forces a full garbage collection.
+    fn collect(&self);
+
+    /// WeakMap lookup (returns `None` if absent or if the key was collected).
+    fn weak_map_get(&self, map: Self::V, key: Self::V) -> Option<Self::V>;
+    /// WeakMap insert/update using an ephemeron entry.
+    fn weak_map_set(&self, map: &Cell<Self::V>, key: &Cell<Self::V>, value: &Cell<Self::V>) -> Result<(), OutOfMemory>;
+    /// WeakMap delete; returns whether a live entry existed.
+    fn weak_map_delete(&self, map: Self::V, key: Self::V) -> bool;
+
+    /// WeakSet membership check.
+    fn weak_set_has(&self, set: Self::V, key: Self::V) -> bool;
+    /// WeakSet insert using a weak cell.
+    fn weak_set_add(&self, set: &Cell<Self::V>, key: &Cell<Self::V>) -> Result<(), OutOfMemory>;
+    /// WeakSet delete; returns whether a live entry existed.
+    fn weak_set_delete(&self, set: Self::V, key: Self::V) -> bool;
+
+    /// Allocates a `WeakRef` weak cell for `target` and adds `target` to the current turn's `KeepDuringJob` set.
+    fn new_weak_ref(&self, target: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
+    /// Reads a `WeakRef` cell; if still live, adds its target to `KeepDuringJob` and returns `Some(target)`.
+    fn weak_ref_deref(&self, cell: Self::V) -> Option<Self::V>;
+    /// Clears the `KeepDuringJob` set at the end of a turn.
+    fn clear_kept_objects(&self);
+
+    /// Allocates a `FinalizationRegistry` weak cell (`notify = true`) tracking `target` with `registry` and `held`.
+    fn new_finalizer_cell(
+        &self,
+        target: &Cell<Self::V>,
+        registry: &Cell<Self::V>,
+        held: &Cell<Self::V>,
+    ) -> Result<Self::V, OutOfMemory>;
+    /// Cancels a `FinalizationRegistry` cell (for `unregister`). Returns `true` if it was still active.
+    fn cancel_finalizer_cell(&self, cell: Self::V) -> bool;
+    /// Whether a `FinalizationRegistry` cell is still active (neither cancelled nor drained).
+    fn is_finalizer_live(&self, cell: Self::V) -> bool;
+    /// Drains cleared `notify = true` cells from the heap into the store's GC-rooted pending cleanup queue.
+    fn drain_cleared_finalizers(&self);
+    /// Pops one `(registry, held)` pair from the GC-rooted pending cleanup queue.
+    fn pop_pending_cleanup(&self) -> Option<(Self::V, Self::V)>;
 }

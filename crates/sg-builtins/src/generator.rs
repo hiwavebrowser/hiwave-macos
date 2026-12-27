@@ -24,7 +24,15 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     cx.method(generators, "next", 1, next::<S>)?;
     cx.method(generators, "return", 1, return_::<S>)?;
     cx.method(generators, "throw", 1, throw::<S>)?;
-    cx.define(generators, Key::TO_STRING_TAG, cx.string("Generator")?, Attrs::CONFIGURABLE)
+    cx.define(generators, Key::TO_STRING_TAG, cx.string("Generator")?, Attrs::CONFIGURABLE)?;
+    // `AsyncFunction` is likewise reached through an async function, not a global.
+    let async_proto = cx.object_with(cx.at(intrinsic::FUNCTION_PROTO), Class::Ordinary, 0)?;
+    cx.keep(kept::ASYNC_FUNCTION_PROTO, async_proto);
+    let async_ctor = cx.constructor("AsyncFunction", 1, from_text::<S>)?;
+    cx.set_proto(async_ctor, cx.at(kept::FUNCTION))?;
+    cx.define(async_ctor, cx.key("prototype")?, async_proto, Attrs::NONE)?;
+    cx.define(async_proto, cx.key("constructor")?, async_ctor, Attrs::CONFIGURABLE)?;
+    cx.define(async_proto, Key::TO_STRING_TAG, cx.string("AsyncFunction")?, Attrs::CONFIGURABLE)
 }
 
 /// `GeneratorFunction(...)` makes a function from text, which no part of the engine does yet.

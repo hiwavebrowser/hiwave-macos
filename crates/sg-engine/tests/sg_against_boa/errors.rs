@@ -118,9 +118,6 @@ fn stacks_without_calls_answer_as_chrome_does() {
 
 /// Reading a `stack` that would name the calls under way, or that a function of the program should write.
 const STACK_STOPS: &[&str] = &[
-    "var o = {}; if (Error.captureStackTrace) Error.captureStackTrace(o); print(typeof o.stack);",
-    "Error.stackTraceLimit = 1; print(typeof new Error('m').stack);",
-    "var e = new Error('m'); Error.stackTraceLimit = 0; print(typeof e.stack);",
     "Error.stackTraceLimit = 0; try { null.x; } catch (e) { print(typeof e.stack); }",
     "Error.stackTraceLimit = 0; Error.prepareStackTrace = function () { return 'mine'; }; print(typeof new Error('m').stack);",
     "Error.stackTraceLimit = 0; var e = new Error('m'); e.name = {toString: function () { e.stack = 1; return 'n'; }}; print(e.stack);",
@@ -129,4 +126,9 @@ const STACK_STOPS: &[&str] = &[
 #[test]
 fn a_stack_the_engine_cannot_tell_stops_the_program() {
     must_stop(STACK_STOPS);
+}
+
+#[test]
+fn captured_frames_match_chrome() {
+    as_chrome("ERROR_FRAMES", vec![include_str!("../chrome148/ERROR_FRAMES.js").to_owned()]);
 }

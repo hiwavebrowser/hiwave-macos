@@ -20,22 +20,22 @@ pub enum Sent {
     Throw,
 }
 
-/// The slots of a [`Class::Generator`].
-const STATE: u8 = 0;
+/// The slots of a [`Class::Generator`] (also shared with async function state).
+pub(crate) const STATE: u8 = 0;
 /// The environment with the registers, `undefined` once the generator is done.
-const FRAME: u8 = 1;
+pub(crate) const FRAME: u8 = 1;
 /// The instruction to go on at.
-const PC: u8 = 2;
+pub(crate) const PC: u8 = 2;
 /// How it was told to go on, and with what: read by [`sg_bytecode::Op::Resumed`].
-const HOW: u8 = 3;
-const VALUE: u8 = 4;
+pub(crate) const HOW: u8 = 3;
+pub(crate) const VALUE: u8 = 4;
 const SLOTS: u8 = 5;
 
 /// A generator's states. One that waits at its start has run none of its body.
 const START: i32 = 0;
-const WAITING: i32 = 1;
-const RUNNING: i32 = 2;
-const DONE: i32 = 3;
+pub(crate) const WAITING: i32 = 1;
+pub(crate) const RUNNING: i32 = 2;
+pub(crate) const DONE: i32 = 3;
 
 type R<T> = Result<T, Halt>;
 

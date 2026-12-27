@@ -7,7 +7,7 @@ use crate::host::{Side, TagForm, Zone};
 use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, FUEL, RESERVE};
 use crate::runtime::Descriptor;
 use crate::store::{Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
-use crate::typed::{slots, View};
+use crate::typed::View;
 use sg_bigint::{BigInt, Error, Meter, Ref};
 use std::cell::Cell;
 use std::marker::PhantomData;
@@ -46,12 +46,18 @@ pub struct Args<'s> {
     window: u32,
     len: u32,
     construct: bool,
-    scope: PhantomData<&'s ()>,
+    trace: Option<&'s crate::interp::Trace<'s>>,
 }
 
 impl<'s> Args<'s> {
-    pub(crate) fn new(window: usize, len: usize, construct: bool) -> Self {
-        Args { window: window as u32, len: len as u32, construct, scope: PhantomData }
+    pub(crate) fn new(window: usize, len: usize, construct: bool, trace: Option<&'s crate::interp::Trace<'s>>) -> Self {
+        Args { window: window as u32, len: len as u32, construct, trace }
+    }
+
+    /// The active script call, then its callers. The callee is still rooted in the call window.
+    pub fn frame(&self, depth: usize) -> Option<(Local<'s>, &'s sg_bytecode::Function, u32, bool)> {
+        let (base, function, pc, construct) = self.trace?.frame(depth)?;
+        Some((Local::new(Repr::Slot(base)), function, pc, construct))
     }
 
     /// The function being called: where a bound function or a resolver keeps its state.
@@ -163,12 +169,12 @@ impl<'v, S: Store> Scope<'v, S> {
         Local::new(Repr::Slot(intrinsic as u32))
     }
 
-    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..TEMPLATES`, and the two
+    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..MODULES`, and the two
     /// functions behind an error's `stack`), for the life of the realm: where the library holds an object it must
     /// find again without a property lookup.
     pub fn keep(&self, intrinsic: usize, value: Local) {
         let the_library_s =
-            (intrinsic::ARRAY_VALUES..intrinsic::TEMPLATES).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
+            (intrinsic::ARRAY_VALUES..intrinsic::MODULES).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
         assert!(the_library_s, "not one of the library's registers");
         self.store().registers()[intrinsic].set(self.peek(value));
     }
@@ -383,52 +389,29 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().set_slot(self.peek(object), slot, self.peek(value));
     }
 
+    pub fn fresh(&self, value: Local) -> R<Local<'_>> { self.root(self.peek(value)) }
+    pub fn unwrap_proxy(&self, value: Local) -> R<Local<'_>> { self.root(self.vm.unwrap_proxy_target(self.peek(value))) }
+    pub fn take_refusal(&self) -> Option<crate::Refusal> { self.vm.around.refusal.take() }
+
     /// The prototype: an object or `null`.
     pub fn proto(&self, object: Local) -> R<Local<'_>> {
-        self.root(self.store().proto(self.peek(object)))
+        self.root(self.vm.proto_of(self.peek(object))?)
     }
 
-    // The next four cannot fail yet: they will run a program's code when the object is a proxy.
-
-    /// `[[SetPrototypeOf]]` of an ordinary object: `false` when the object is not extensible or `proto` has
-    /// `object` among its own prototypes. `proto` is an object or `null`.
+    /// `[[SetPrototypeOf]]`: `false` when the object refuses. `proto` is an object or `null`.
     pub fn set_proto(&self, object: Local, proto: Local) -> R<bool> {
-        let store = self.store();
-        let (object, proto) = (self.peek(object), self.peek(proto));
-        if store.proto(object).bits() == proto.bits() {
-            return Ok(true);
-        }
-        if !store.extensible(object) {
-            return Ok(false);
-        }
-        let mut p = proto;
-        while p.is_object() {
-            if p.bits() == object.bits() {
-                return Ok(false);
-            }
-            p = store.proto(p);
-        }
-        store.set_proto(object, proto);
-        Ok(true)
+        self.vm.around.refusal.set(None);
+        self.vm.set_proto_obj(self.cell(object)?, self.cell(proto)?)
     }
 
     pub fn is_extensible(&self, object: Local) -> R<bool> {
-        Ok(self.store().extensible(self.peek(object)))
+        self.vm.is_extensible_obj(self.cell(object)?)
     }
 
-    /// `[[PreventExtensions]]`. `false`, and nothing changes, for a typed array whose length can change with its buffer.
+    /// `[[PreventExtensions]]`.
     pub fn prevent_extensions(&self, object: Local) -> R<bool> {
-        let (store, o) = (self.store(), self.peek(object));
-        if store.class(o).element_size().is_some() && store.bytes_info(store.slot(o, slots::BYTES)).maximum.is_some() {
-            return Ok(false);
-        }
-        store.prevent_extensions(o);
-        Ok(true)
-    }
-
-    /// `IsArray`.
-    pub fn is_array(&self, value: Local) -> R<bool> {
-        Ok(self.is_object(value) && self.class(value) == Class::Array)
+        self.vm.around.refusal.set(None);
+        self.vm.prevent_extensions_obj(self.cell(object)?)
     }
 
     /// An array's `length`. Panics if it is not an array.
@@ -469,6 +452,7 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// `[[Set]]` of an object, for `receiver`: `false` when the assignment cannot be made.
     pub fn set_as(&self, object: Local, key: Key, value: Local, receiver: Local) -> R<bool> {
+        self.vm.around.refusal.set(None);
         self.vm.set(self.cell(object)?, key, self.cell(value)?, self.cell(receiver)?)
     }
 
@@ -504,6 +488,7 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// `[[DefineOwnProperty]]`: `false` when the object refuses.
     pub fn define_own(&self, object: Local, key: Key, property: &Property) -> R<bool> {
+        self.vm.around.refusal.set(None);
         let cell = |local: Option<Local>| local.map(|l| self.cell(l)).transpose();
         let desc = Descriptor {
             value: cell(property.value)?,
@@ -554,6 +539,7 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// `[[Delete]]`.
     pub fn delete(&self, object: Local, key: Key) -> R<bool> {
+        self.vm.around.refusal.set(None);
         self.vm.delete(self.cell(object)?, key)
     }
 
@@ -723,6 +709,13 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.native_name(self.peek(value))
     }
 
+    /// Borrow the definition directly from the loaded script, without consulting JS properties.
+    pub fn function_source(&self, value: Local) -> Option<&str> {
+        let Callable::Script { code, .. } = self.store().callable(self.peek(value))? else { return None };
+        let (text, start, end) = self.vm.loaded(code).f.source.as_ref()?;
+        text.get(*start as usize..*end as usize)
+    }
+
     /// The name a function was made with, a string, found without running any of the program's code or reading `name`:
     /// - a program's function: the one the source gives it, also by what an anonymous function is the value of;
     /// - one in native code: the one it was installed under;
@@ -866,6 +859,10 @@ impl<'v, S: Store> Scope<'v, S> {
     /// The order of two texts in `locale`, where something was given that knows it ([`crate::Vm::set_collate`]).
     pub fn collate(&self, locale: &str, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
         self.vm.around.collate.get()?(locale, a, b)
+    }
+
+    pub fn sort_compare(&self, options: crate::Collation, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
+        self.vm.around.sort_compare.get()?(options, a, b)
     }
 
     /// A language tag in one of its forms, where something was given that knows them ([`crate::Vm::set_retag`]).

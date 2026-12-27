@@ -261,6 +261,7 @@ impl Engine {
     }
 
     /// The document's `<style>` sheets for `view` (see the ctx's).
+    #[cfg(test)]
     pub(crate) fn inline_sheets(&self, document: &Document, view: Option<EngineViewId>) -> Vec<Rc<Stylesheet>> {
         let lay = view.and_then(|id| self.views.get(&id)).map(|v| &*v.lay);
         self.lctx
@@ -2436,6 +2437,11 @@ impl Engine {
                 self.note_relayout_cause(id, RelayoutCause::FontLoaded);
             }
             self.relayout(id)?;
+        }
+        // The first frame of a stylesheet page is ready here. Yield so the load's poll loop
+        // publishes it before an image wait or a script serves the window's input.
+        if deferred {
+            tokio::task::yield_now().await;
         }
 
         // Load images

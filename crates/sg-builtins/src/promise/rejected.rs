@@ -29,10 +29,12 @@ const FIRST: u8 = 1;
 const FEW: i32 = 32;
 
 pub(super) fn install<S: Store>(cx: &Scope<'_, S>) -> Result<(), Halt> {
-    let lists = cx.object_with(cx.null(), Class::Ordinary, HANDLED + 1)?;
-    cx.keep(kept::REJECTED, lists);
-    count(cx, LISTED, 0);
-    count(cx, HANDLED, 0);
+    if cx.is_undefined(cx.at(kept::REJECTED)) {
+        let lists = cx.object_with(cx.null(), Class::Ordinary, HANDLED + 1)?;
+        cx.keep(kept::REJECTED, lists);
+        count(cx, LISTED, 0);
+        count(cx, HANDLED, 0);
+    }
     Ok(())
 }
 

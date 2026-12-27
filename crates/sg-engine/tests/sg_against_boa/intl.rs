@@ -107,10 +107,7 @@ const MUST_STOP: &[&str] = &[
     "print(Intl.getCanonicalLocales('en-u-nu-latn'));",
     "print(new Intl.Locale('en-u-ca-buddhist').calendar);",
     "print(new Intl.Locale('en', {hourCycle: 'h12'}).hourCycle);",
-    "print(typeof Intl.Locale.prototype.getWeekInfo);",
-    "print(typeof Intl.NumberFormat.prototype.formatRange);",
-    "new Intl.NumberFormat('en', {style: 'unit', unit: 'mile-per-hour'});",
-    "print(typeof Intl.PluralRules.prototype.selectRange);",
+    "new Intl.Locale('en-GB').getWeekInfo?.();",
     "new Intl.PluralRules('de');",
     "new Intl.PluralRules('en', {notation: 'scientific'});",
     "print(new Intl.NumberFormat().format(5));",
@@ -120,7 +117,7 @@ const MUST_STOP: &[&str] = &[
     "print((5).toLocaleString('en-GB'));",
     "print((5).toLocaleString(['de', 'en']));",
     "print((5).toLocaleString('en-u-nu-latn'));",
-    "print((5).toLocaleString('en', {roundingMode: 'floor'}));",
+    "print((5).toLocaleString('en', {roundingPriority: 'lessPrecision'}));",
     "try { (5).toLocaleString('\\ud800'); } catch (e) { print(e.message); }",
 ];
 
@@ -199,14 +196,72 @@ fn what_is_not_built_stops_the_program() {
     must_stop(MUST_STOP);
 }
 
-/// Boa throws on this option, so test SG's reason for stopping directly.
 #[test]
-fn currency_names_stop_as_unsupported() {
-    on_script_thread(|| {
-        let source = "new Intl.NumberFormat('en', {style: 'currency', currency: 'USD', currencyDisplay: 'name'});";
-        for stress in [0, 1] {
-            let reason = SgEngine::with_stress(stress).try_run(source).err();
-            assert_eq!(reason.as_deref(), Some("the names of currencies"));
-        }
-    });
+fn currency_names_match_chrome() {
+    as_chrome_unmoved("CURRENCY_NAMES", vec![include_str!("../chrome148/CURRENCY_NAMES.js").to_owned()]);
+}
+
+#[test]
+fn unit_pairs_match_chrome() {
+    as_chrome_unmoved("UNIT_PAIRS", vec![include_str!("../chrome148/UNIT_PAIRS.js").to_owned()]);
+}
+
+#[test]
+fn style_parts_match_chrome() {
+    as_chrome("STYLE_PARTS", vec![include_str!("../chrome148/STYLE_PARTS.js").to_owned()]);
+}
+
+#[test]
+fn supported_values_match_chrome() {
+    as_chrome("SUPPORTED_VALUES", vec![include_str!("../chrome148/SUPPORTED_VALUES.js").to_owned()]);
+}
+
+#[test]
+fn list_format_matches_chrome() {
+    as_chrome("LIST_FORMAT", vec![include_str!("../chrome148/LIST_FORMAT.js").to_owned()]);
+}
+
+#[test]
+fn plural_ranges_match_chrome() {
+    as_chrome("PLURAL_RANGE", vec![include_str!("../chrome148/PLURAL_RANGE.js").to_owned()]);
+}
+
+#[test]
+fn number_ranges_match_chrome() {
+    as_chrome("NUMBER_RANGES", vec![include_str!("../chrome148/NUMBER_RANGES.js").to_owned()]);
+}
+
+#[test]
+fn collator_matches_chrome() {
+    as_chrome("COLLATOR", vec![include_str!("../chrome148/COLLATOR.js").to_owned()]);
+}
+
+#[test]
+fn relative_time_matches_chrome() {
+    as_chrome("RELATIVE_TIME", vec![include_str!("../chrome148/RELATIVE_TIME.js").to_owned()]);
+}
+
+#[test]
+fn locale_info_matches_chrome() {
+    as_chrome("LOCALE_INFO", vec![include_str!("../chrome148/LOCALE_INFO.js").to_owned()]);
+}
+
+#[test]
+fn display_names_match_chrome() {
+    as_chrome("DISPLAY_NAMES", vec![include_str!("../chrome148/DISPLAY_NAMES.js").to_owned()]);
+}
+
+#[test]
+fn rounding_modes_match_chrome() {
+    as_chrome("ROUNDING_MODE", vec![include_str!("../chrome148/ROUNDING_MODE.js").to_owned()]);
+}
+
+#[test]
+fn trailing_zeros_match_chrome() {
+    as_chrome("TRAILING_ZERO", vec![include_str!("../chrome148/TRAILING_ZERO.js").to_owned()]);
+}
+
+#[test]
+fn rounding_increments_match_chrome() {
+    as_chrome("ROUNDING_INCREMENT", vec![include_str!("../chrome148/ROUNDING_INCREMENT.js").to_owned()]);
 }

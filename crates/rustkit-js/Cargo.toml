@@ -12,7 +12,11 @@ flight-recorder = ["rustkit-flight/enabled"]
 default = ["boa"]
 # Use Boa (pure Rust, lightweight, good for development)
 boa = ["boa_engine", "rustkit-wasm"]
+# Use Striped Gorilla (in-tree JS engine, mutually exclusive with `boa`)
+sg = ["sg-bytecode", "sg-builtins", "sg-intl", "sg-store", "sg-vm"]
 script-phase-tracing = ["boa"]
+# Test-only script/answer recorder for replaying browser setup on another JS engine.
+tape = []
 # Use V8 (production-ready, requires native build)
 # v8 = ["v8"]
 
@@ -24,6 +28,12 @@ rustkit-flight = { path = "../rustkit-flight" }
 boa_engine = { version = "0.22", optional = true, features = ["annex-b", "intl_bundled"] }
 # WebAssembly (WASM W1): the wasmi side, behind the same feature as Boa.
 rustkit-wasm = { path = "../rustkit-wasm", optional = true }
+# Striped Gorilla (in-tree JS engine, behind feature `sg`).
+sg-bytecode = { path = "../sg-bytecode", optional = true }
+sg-builtins = { path = "../sg-builtins", optional = true }
+sg-intl = { path = "../sg-intl", optional = true }
+sg-store = { path = "../sg-store", optional = true }
+sg-vm = { path = "../sg-vm", optional = true }
 
 # Module specifier resolution (module.rs)
 url = "2.5"

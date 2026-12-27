@@ -194,7 +194,7 @@ fn join<'s, S: Store>(cx: &'s Scope<'_, S>, pieces: &[Piece<'s>]) -> Out<'s> {
 }
 
 /// Strings gathered in an array, for as many as there are, to be put together at the end.
-struct Gathered<'s> {
+pub(crate) struct Gathered<'s> {
     list: Local<'s>,
     count: u32,
     len: usize,
@@ -202,11 +202,11 @@ struct Gathered<'s> {
 }
 
 impl<'s> Gathered<'s> {
-    fn new<S: Store>(cx: &'s Scope<'_, S>) -> Result<Self, Halt> {
+    pub(crate) fn new<S: Store>(cx: &'s Scope<'_, S>) -> Result<Self, Halt> {
         Ok(Gathered { list: cx.array()?, count: 0, len: 0, wide: false })
     }
 
-    fn push<S: Store>(&mut self, cx: &Scope<'_, S>, text: Local) -> Result<(), Halt> {
+    pub(crate) fn push<S: Store>(&mut self, cx: &Scope<'_, S>, text: Local) -> Result<(), Halt> {
         let len = length(cx, text);
         if len == 0 {
             return Ok(());
@@ -221,7 +221,7 @@ impl<'s> Gathered<'s> {
         Ok(())
     }
 
-    fn finish<S: Store>(self, cx: &'s Scope<'_, S>) -> Out<'s> {
+    pub(crate) fn finish<S: Store>(self, cx: &'s Scope<'_, S>) -> Out<'s> {
         fill(cx, self.len, self.wide, |out| {
             for i in 0..self.count {
                 let each = cx.child();
@@ -651,8 +651,8 @@ fn by_pattern<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, name: &str, k
             return cx.call(method, pattern, &[this]);
         }
     }
-    cx.to_string(this)?;
-    Err(Halt::Unsupported("String.prototype.match, matchAll or search without RegExp"))
+    let text = cx.to_string(this)?;
+    crate::regexp::by_pattern(cx, text, pattern, key, name == "matchAll")
 }
 
 fn match_<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -941,7 +941,7 @@ fn english_order(a: Lent, b: Lent) -> Option<std::cmp::Ordering> {
 const ENGLISH_LOCALES: [&str; 2] = ["en", "en-US"];
 
 /// The longest text the order of a whole language is asked for: nothing can interrupt that.
-const LONGEST: usize = 1 << 20;
+pub(crate) const LONGEST: usize = 1 << 20;
 
 /// The order of two texts in English where [`english_order`] has none, if the realm was given one that knows it.
 fn in_full<S: Store>(cx: &Scope<'_, S>, a: Lent, b: Lent) -> Option<std::cmp::Ordering> {
@@ -962,7 +962,7 @@ fn locale_compare<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s>
         cx.kind(named) == Kind::String && lend(cx, named, |l| ENGLISH_LOCALES.iter().any(|name| l.same(Lent::One(name.as_bytes()))))
     };
     if !cx.is_undefined(args.get(2)) || !(english || cx.is_undefined(named)) {
-        return Err(Halt::Unsupported("String.prototype.localeCompare with a locale"));
+        return crate::intl::collator::compare_with(cx, text, other, named, args.get(2));
     }
     cx.charge(work(length(cx, text)).saturating_add(work(length(cx, other))))?;
     let order = lend(cx, text, |a| {

@@ -1,6 +1,7 @@
 //! What the engine asks of the program around it: the clock, the local time zone and the locale. The engine has no tables of time
 //! zones; the host answers from its system's.
 use crate::interp::Halt;
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -47,6 +48,17 @@ pub trait Host {
 /// The order of two texts in a locale, or `None` where it is not known.
 pub type Collate = fn(locale: &str, a: &[u16], b: &[u16]) -> Option<Ordering>;
 
+/// English sort options, supplied by the builtins to the installed collation provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Collation {
+    pub sensitivity: &'static str,
+    pub case_first: &'static str,
+    pub numeric: bool,
+    pub ignore_punctuation: bool,
+}
+
+pub type SortCompare = fn(Collation, &[u16], &[u16]) -> Option<Ordering>;
+
 /// The forms of a language tag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TagForm {
@@ -65,8 +77,12 @@ pub type Retag = fn(form: TagForm, tag: &str) -> Option<String>;
 #[derive(Default)]
 pub(crate) struct Around {
     pub(crate) host: Option<Box<dyn Host>>,
+    pub(crate) state: Option<Box<dyn Any>>,
     pub(crate) collate: Cell<Option<Collate>>,
+    pub(crate) sort_compare: Cell<Option<SortCompare>>,
     pub(crate) retag: Cell<Option<Retag>>,
+    pub(crate) refusal: Cell<Option<crate::proxy::Refusal>>,
+    pub(crate) allow_global_names: Cell<bool>,
     utc: RefCell<Option<Zone>>,
     local: RefCell<Option<Zone>>,
 }

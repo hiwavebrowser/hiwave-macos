@@ -33,6 +33,7 @@ mod message;
 mod number;
 mod object;
 mod promise;
+mod proxy;
 mod reflect;
 mod regexp;
 mod set;
@@ -40,6 +41,7 @@ mod sort;
 mod string;
 mod symbol;
 mod typed;
+pub use typed::{blank_pixels, host_buffer, host_byte_array};
 mod weak;
 
 pub use promise::{announce, end_of_turn, late_handlers, queue_call, queue_microtask};
@@ -66,7 +68,9 @@ const GLOBALS: &[&str] = &[
 /// Adds the library to `vm`'s realm. Call it once, before any program runs.
 pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     let cx = vm.scope();
-    cx.keep(kept::JOINING, cx.array()?);
+    if cx.is_undefined(cx.at(kept::JOINING)) {
+        cx.keep(kept::JOINING, cx.array()?);
+    }
     let global = cx.at(intrinsic::GLOBAL);
     for name in GLOBALS {
         let key = cx.key(name)?;
@@ -100,6 +104,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     map::install(&cx)?;
     number::install(&cx)?;
     promise::install(&cx)?;
+    proxy::install(&cx)?;
     reflect::install(&cx)?;
     regexp::install(&cx)?;
     set::install(&cx)?;
@@ -133,6 +138,9 @@ fn absent_keys<S: Store>(cx: &Scope<'_, S>, object: Local, keys: &[Key]) -> Resu
 
 /// Whether `object`'s own property `key` stands for a built-in that is not there yet.
 fn is_absent<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key) -> Result<bool, Halt> {
+    if cx.class(object) == sg_vm::Class::Proxy {
+        return Ok(false);
+    }
     let scope = cx.child();
     Ok(matches!(scope.own(object, key)?, Some((attrs, getter, _)) if attrs.accessor() && scope.same(getter, scope.at(intrinsic::NOT_BUILT))))
 }
@@ -145,7 +153,7 @@ fn absent_write<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let holder = cx.slot(args.callee(), 0)?;
     let key = cx.to_key(cx.slot(args.callee(), 1)?)?;
     let receiver = args.this();
-    let done = if !cx.is_object(receiver) {
+    let done = if !cx.is_object(receiver) || cx.class(receiver) == sg_vm::Class::Proxy {
         false
     } else if cx.same(receiver, holder) {
         let own = cx.own(holder, key)?.map(|(attrs, ..)| attrs);

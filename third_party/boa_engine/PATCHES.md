@@ -61,6 +61,7 @@ on a stale index or a `## Patch` section here.
 - [ic-mono](patches/ic-mono.md): a monomorphic property read is one address compare, and borrows its receiver (`ic-mono`, `ic-hit`)
 - [ic-proto-chain](patches/ic-proto-chain.md): a read found two or more prototype levels up is cached behind a chain guard (`ic-proto-chain`)
 - [ic-set-dedupe](patches/ic-set-dedupe.md): one inline cache entry per shape (`ic-set-dedupe`)
+- [import-contextual-keywords](patches/import-contextual-keywords.md): contextual keywords `of` and `async` in import specifiers (`import-contextual-keywords`)
 - [interrupt](patches/interrupt.md): a cross-thread interrupt word
 - [intl-default-locale](patches/intl-default-locale.md): Intl's DefaultLocale is the embedder's, en-US until set (`intl-default-locale`)
 - [js-perf1](patches/js-perf1.md): whole-number double keys without a string (`js-perf1`)

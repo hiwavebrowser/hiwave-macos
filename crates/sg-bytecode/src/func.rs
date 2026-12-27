@@ -73,6 +73,10 @@ pub struct Flags {
     pub number_key: bool,
     /// A generator function: a call makes a generator, and it cannot be constructed.
     pub generator: bool,
+    /// An async function: a call returns a promise, and it cannot be constructed.
+    pub async_fn: bool,
+    /// A classic `<script>` entry function: top-level `var` and `function` declarations are non-configurable.
+    pub script: bool,
 }
 
 /// Registers on entry: the callee in 0, `this` in 1, the parameters from 2, then `undefined`. A function that uses
@@ -80,6 +84,8 @@ pub struct Flags {
 /// ([`Flags::new_target`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Function {
+    /// One shared script and the byte range of this definition. Absent for synthetic functions.
+    pub source: Option<(Rc<str>, u32, u32)>,
     pub name: String,
     /// Parameters that get a register. Arguments past them are dropped.
     pub params: u8,

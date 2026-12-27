@@ -9,16 +9,43 @@
 //! 3. **Safe interop**: Controlled boundary between Rust and JS
 //! 4. **Async support**: Event loop integration
 
+#[cfg(all(feature = "boa", feature = "sg"))]
+compile_error!("rustkit-js: enable either `boa` or `sg`, not both");
+
+mod boa_stats;
 pub mod control;
+#[cfg(feature = "sg")]
+mod sg_backend;
+#[cfg(feature = "tape")]
+#[doc(hidden)]
+pub mod tape;
+mod error_names;
 mod import_map;
+mod limits;
 #[cfg(feature = "boa")]
 mod module;
-#[cfg(feature = "boa")]
-pub use import_map::ImportMap;
-pub use module::{DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, WantedModule};
+mod module_rules;
+mod types;
+
+pub use boa_stats::*;
 pub use control::{mono_us, ThreadStamp, ViewControl, Watchdog};
+pub use error_names::{standard_name, STANDARD_ERROR_NAMES};
+pub use import_map::ImportMap;
+pub use limits::{
+    diag_job, diag_nav, diag_turn, interrupt_attribution, outside_script_us, reentry_stack_used, set_diag_job,
+    set_diag_nav, set_diag_turn, set_thread_native_stack_budget, DiagJob, DiagTurn,
+};
+pub use module_rules::{DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, WantedModule};
+pub use types::{
+    spawn_script_thread, ConsoleHandler, ConsoleLive, ConsoleStacks, ErrorReport, GcWork, GroupFunction,
+    HandleFunction, HandleGroup, HostFunction, HostFunctionWithCaller, HostFunctionWithStack, JsError,
+    JsRuntimeConfig, JsValue, KeptFunction, LogLevel, RealmId, ScriptFrame, ScriptPosition, TimerCallback, TimerId,
+    DEFAULT_MAX_JOB_ITERATIONS, SCRIPT_THREAD_STACK_SIZE,
+};
 #[cfg(feature = "boa")]
 pub use bytes::PixelSlot;
+#[cfg(feature = "sg")]
+pub use sg_backend::PixelSlot;
 #[cfg(feature = "boa")]
 mod executor;
 #[cfg(feature = "boa")]
@@ -38,742 +65,25 @@ mod bytes;
 #[cfg(feature = "boa")]
 pub mod handle;
 mod source_context;
-#[cfg(feature = "boa")]
-pub use diag::{standard_name, STANDARD_ERROR_NAMES};
 #[cfg(all(test, feature = "boa"))]
 mod module_tests;
 #[cfg(all(test, feature = "boa"))]
 mod wasm_tests;
 
-use std::cell::Cell;
+#[cfg(feature = "boa")]
+use limits::{note_deadline_trip, reentry_note, reentry_reset, NATIVE_STACK_BUDGET, OUTSIDE_SCRIPT_US};
+use limits::{clear_deadline_trip, ExecutionDeadline, DIAG_CONTROL, DIAG_STAMP};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use thiserror::Error;
 use tracing::{debug, info, trace};
-
-thread_local! {
-    static DIAG_TURN: Cell<&'static str> = const { Cell::new("") };
-    static DIAG_JOB: Cell<&'static str> = const { Cell::new("") };
-    static DIAG_NAV: Cell<u64> = const { Cell::new(0) };
-}
-
-/// The locale the engine's Intl answers `DefaultLocale ( )` with, for every context of the process (`en-US` until set; the embedder
-/// maps the host's locale itself: rustkit-common's `host_intl_locale`). `false`, and no change, for a tag that is not a well-formed
-/// locale identifier, and with the engine built without Boa.
-pub fn set_intl_default_locale(tag: &str) -> bool {
-    #[cfg(feature = "boa")]
-    {
-        boa_engine::builtins::intl::set_default_locale(tag)
-    }
-    #[cfg(not(feature = "boa"))]
-    {
-        let _ = tag;
-        false
-    }
-}
-
-/// The kind of turn whose script is running: `load`, `live`, `navigation-teardown`.
-/// Empty when no turn has been marked. Restored when the guard drops.
-pub fn set_diag_turn(turn: &'static str) {
-    DIAG_TURN.with(|cell| cell.set(turn));
-}
-
-pub fn diag_turn() -> &'static str {
-    DIAG_TURN.with(Cell::get)
-}
-
-/// The job inside the turn: `timer`, `microtask`, or empty.
-pub fn set_diag_job(job: &'static str) {
-    DIAG_JOB.with(|cell| cell.set(job));
-}
-
-pub fn diag_job() -> &'static str {
-    DIAG_JOB.with(Cell::get)
-}
-
-/// Navigation id of the document the window thread is loading or showing.
-pub fn set_diag_nav(nav: u64) {
-    DIAG_NAV.with(|cell| cell.set(nav));
-}
-
-pub fn diag_nav() -> u64 {
-    DIAG_NAV.with(Cell::get)
-}
-
-thread_local! {
-    static DIAG_CONTROL: std::cell::RefCell<Option<Arc<control::ViewControl>>> =
-        const { std::cell::RefCell::new(None) };
-    static DIAG_STAMP: std::cell::RefCell<Option<Arc<control::ThreadStamp>>> =
-        const { std::cell::RefCell::new(None) };
-    static DEADLINE_TRIP_US: Cell<u64> = const { Cell::new(0) };
-    /// SYNC-XHR: microseconds this thread has spent inside script waiting outside it (a
-    /// synchronous request's network wait), ever; see [`outside_script_us`].
-    static OUTSIDE_SCRIPT_US: Cell<u64> = const { Cell::new(0) };
-}
-
-/// SYNC-XHR: microseconds this thread has spent, while running script, waiting outside it (a
-/// synchronous request's network wait), counted since the thread started. An embedder that
-/// charges script time reads it before and after an execution and leaves the difference out.
-pub fn outside_script_us() -> u64 {
-    OUTSIDE_SCRIPT_US.with(Cell::get)
-}
-
-fn note_deadline_trip() {
-    DEADLINE_TRIP_US.with(|at| at.set(control::mono_us()));
-}
-
-fn clear_deadline_trip() {
-    DEADLINE_TRIP_US.with(|at| at.set(0));
-}
-
-/// `word=… turn_id=… setter=… setter_target=… setter_age_us=… wall_us=… turn_budget_us=… deadline_age_us=… depth=… host_depth=… recursion_limit=… host_limit=… max_depth=…`
-/// for an interrupt log. Empty clocks read as `-` or zero when nothing is armed.
-/// `depth` is the JavaScript frame count at the last recursion check, and
-/// `recursion_limit` is the frame cap that check used.
-pub fn interrupt_attribution() -> String {
-    let (word, setter, setter_at, setter_target) = DIAG_CONTROL.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .map(|control| control.word_writer())
-            .unwrap_or((0, "-", 0, 0))
-    });
-    let (turn, wall, turn_budget) = DIAG_STAMP.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .map(|stamp| stamp.timing())
-            .unwrap_or((0, 0, 0))
-    });
-    let now = control::mono_us();
-    let setter_age = if setter_at == 0 {
-        0
-    } else {
-        now.saturating_sub(setter_at)
-    };
-    let deadline_age = DEADLINE_TRIP_US.with(|at| {
-        let tripped = at.get();
-        if tripped == 0 {
-            None
-        } else {
-            Some(now.saturating_sub(tripped))
-        }
-    });
-    let target = if setter_target == control::ALL {
-        "all".to_string()
-    } else {
-        setter_target.to_string()
-    };
-    let deadline = deadline_age
-        .map(|age| age.to_string())
-        .unwrap_or_else(|| "-".to_string());
-    #[cfg(feature = "boa")]
-    let depth = recursion_depth_log();
-    #[cfg(not(feature = "boa"))]
-    let depth = "depth=- host_depth=- recursion_limit=- host_limit=- max_depth=-".to_string();
-    format!(
-        "word={word} turn_id={turn} setter={setter} setter_target={target} setter_age_us={setter_age} wall_us={wall} turn_budget_us={turn_budget} deadline_age_us={deadline} {depth}"
-    )
-}
-
-/// Sets [`diag_turn`] and puts the previous kind back on drop.
-pub struct DiagTurn {
-    prev: &'static str,
-}
-
-impl DiagTurn {
-    pub fn enter(turn: &'static str) -> Self {
-        let prev = diag_turn();
-        set_diag_turn(turn);
-        Self { prev }
-    }
-}
-
-impl Drop for DiagTurn {
-    fn drop(&mut self) {
-        set_diag_turn(self.prev);
-    }
-}
-
-/// Sets [`diag_job`] and puts the previous job back on drop.
-pub struct DiagJob {
-    prev: &'static str,
-}
-
-impl DiagJob {
-    pub fn enter(job: &'static str) -> Self {
-        let prev = diag_job();
-        set_diag_job(job);
-        Self { prev }
-    }
-}
-
-impl Drop for DiagJob {
-    fn drop(&mut self) {
-        set_diag_job(self.prev);
-    }
-}
-
-/// HIWAVE PATCH (vm-stats): the interpreter's counters as text (opcode counts, inline-cache misses
-/// by site, receiver kind and identifier-like property name), collected when `RUSTKIT_VM_STATS=1` is
-/// set in the environment; empty otherwise. Diagnostic only.
-#[cfg(feature = "boa")]
-pub fn vm_stats_report() -> String {
-    boa_engine::vm_stats::report()
-}
-
-/// Without the Boa engine there is nothing to report.
-#[cfg(not(feature = "boa"))]
-pub fn vm_stats_report() -> String {
-    String::new()
-}
-
-/// Units of JavaScript work this thread has run (HIWAVE PATCH (work count): one per function call
-/// and one per loop back-edge), wrapping. The same script on the same input counts the same units on
-/// any machine, so a capture's script budget can be charged in them (CAPTURE-SCRIPT-BUDGET).
-#[cfg(feature = "boa")]
-pub fn work_units() -> u64 {
-    boa_engine::vm_stats::work_units()
-}
-
-/// Without the Boa engine no script runs.
-#[cfg(not(feature = "boa"))]
-pub fn work_units() -> u64 {
-    0
-}
-
-/// P4 work counters: bytecode ops this thread has run, wrapping (take the difference of two
-/// readings), with `RUSTKIT_WORK_COUNTERS=1` (or `RUSTKIT_VM_STATS=1`); `None` with the counters
-/// off. HIWAVE PATCH (work counters) in Boa.
-#[cfg(feature = "boa")]
-pub fn bytecode_ops() -> Option<u64> {
-    boa_engine::vm_stats::opcodes_run()
-}
-
-/// Without the Boa engine there are no counters.
-#[cfg(not(feature = "boa"))]
-pub fn bytecode_ops() -> Option<u64> {
-    None
-}
-
-/// P4 work counters part 2: the garbage collector's work on one thread so far, wrapping (take the
-/// difference of two readings with [`GcWork::since`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct GcWork {
-    /// Values the collector allocated (`Gc`, ephemerons).
-    pub allocations: u64,
-    /// The bytes those allocations took (their boxes' sizes).
-    pub allocated_bytes: u64,
-    /// Collections run.
-    pub collections: u64,
-    /// The bytes each collection left alive, summed over the collections (the heap they marked).
-    pub survivor_bytes: u64,
-    /// The most bytes any one collection left alive since the thread started: a maximum, which
-    /// [`GcWork::since`] keeps as it is rather than subtracting.
-    pub peak_survivor_bytes: u64,
-}
-
-impl GcWork {
-    /// What was added since `before` (an earlier reading on the same thread).
-    #[must_use]
-    pub fn since(&self, before: &Self) -> Self {
-        Self {
-            allocations: self.allocations.wrapping_sub(before.allocations),
-            allocated_bytes: self.allocated_bytes.wrapping_sub(before.allocated_bytes),
-            collections: self.collections.wrapping_sub(before.collections),
-            survivor_bytes: self.survivor_bytes.wrapping_sub(before.survivor_bytes),
-            peak_survivor_bytes: self.peak_survivor_bytes,
-        }
-    }
-}
-
-/// P4 work counters part 2: the garbage collector's work on this thread so far, with the work
-/// counters on (as [`bytecode_ops`]); `None` with them off. HIWAVE PATCH (work counters) in boa_gc.
-#[cfg(feature = "boa")]
-pub fn gc_work() -> Option<GcWork> {
-    bytecode_ops()?;
-    let w = boa_engine::gc::work_counts();
-    Some(GcWork {
-        allocations: w.allocations,
-        allocated_bytes: w.allocated_bytes,
-        collections: w.collections,
-        survivor_bytes: w.survivor_bytes,
-        peak_survivor_bytes: w.peak_survivor_bytes,
-    })
-}
-
-/// Without the Boa engine there are no counters.
-#[cfg(not(feature = "boa"))]
-pub fn gc_work() -> Option<GcWork> {
-    None
-}
-
-/// P4 work counters: one full collection now, with the work counters on, and the bytes it left
-/// alive (this thread's live GC heap); `None` with the counters off. A harness runs it once at its
-/// end (jsbench after its iterations, parity-capture through the engine) after reading its other
-/// counters: what a page or program keeps alive is what is still alive then.
-pub fn gc_final_live_bytes() -> Option<u64> {
-    bytecode_ops()?;
-    gc_collect_live_bytes()
-}
-
-/// One full collection on this thread now, and the bytes it left alive (boa_gc's own count, HIWAVE
-/// PATCH (work counters), kept whatever the flag). For [`gc_final_live_bytes`] and the engine's
-/// final collection, which gate it on their own flags; `None` without the Boa engine.
-#[cfg(feature = "boa")]
-pub fn gc_collect_live_bytes() -> Option<u64> {
-    let before = boa_engine::gc::work_counts().survivor_bytes;
-    boa_engine::gc::force_collect();
-    Some(boa_engine::gc::work_counts().survivor_bytes.wrapping_sub(before))
-}
-
-/// Without the Boa engine there is no collector.
-#[cfg(not(feature = "boa"))]
-pub fn gc_collect_live_bytes() -> Option<u64> {
-    None
-}
-
-/// HIWAVE PATCH (vm-stats): how many times the opcode named `name` ran on this thread, with
-/// `RUSTKIT_VM_STATS=1`; `None` when the counters are off or `name` is no opcode. Diagnostic only.
-#[cfg(feature = "boa")]
-pub fn vm_stats_opcode_count(name: &str) -> Option<u64> {
-    boa_engine::vm_stats::opcode_count(name)
-}
-
-/// Without the Boa engine there are no counters.
-#[cfg(not(feature = "boa"))]
-pub fn vm_stats_opcode_count(_name: &str) -> Option<u64> {
-    None
-}
-
-/// HIWAVE PATCH (sg-bench): every non-zero `(opcode_name, count)` on this thread when work
-/// counters or vm-stats are enabled; `None` when counters are off.
-#[cfg(feature = "boa")]
-pub fn vm_stats_opcodes() -> Option<Vec<(&'static str, u64)>> {
-    boa_engine::vm_stats::opcodes_snapshot()
-}
-
-/// Without the Boa engine there are no counters.
-#[cfg(not(feature = "boa"))]
-pub fn vm_stats_opcodes() -> Option<Vec<(&'static str, u64)>> {
-    None
-}
-
-/// HIWAVE PATCH (sg-bench): inline-cache misses summed by site on this thread when
-/// `RUSTKIT_VM_STATS=1`; `None` when vm-stats is off.
-#[cfg(feature = "boa")]
-pub fn vm_stats_ic_misses() -> Option<Vec<(&'static str, u64)>> {
-    boa_engine::vm_stats::ic_misses_by_site()
-}
-
-/// Without the Boa engine there are no counters.
-#[cfg(not(feature = "boa"))]
-pub fn vm_stats_ic_misses() -> Option<Vec<(&'static str, u64)>> {
-    None
-}
-
-/// The interpreter's code-block flags that are not one bit or share a bit with another, and how
-/// many flags there are (two patches once took the same bits). Tests.
-#[cfg(feature = "boa")]
-#[doc(hidden)]
-pub fn code_block_flag_clashes() -> (Vec<&'static str>, usize) {
-    boa_engine::vm::code_block_flag_clashes()
-}
-
-/// HIWAVE PATCH (func-env-alloc): the eval-added lists function environments made on this thread so
-/// far (a call with no direct eval makes none). Tests.
-#[cfg(feature = "boa")]
-#[doc(hidden)]
-pub fn function_env_eval_lists_made() -> u64 {
-    boa_engine::environments::eval_lists_made()
-}
-
-/// HIWAVE PATCH (ic-mono): inline-cache lookups that walked an entry list so far in this process,
-/// counted with `RUSTKIT_VM_STATS=1` (a monomorphic hit does not walk it). Tests.
-#[cfg(feature = "boa")]
-pub fn vm_stats_ic_list_lookups() -> u64 {
-    boa_engine::vm_stats::ic_list_lookups()
-}
-
-/// Without the Boa engine there are no caches.
-#[cfg(not(feature = "boa"))]
-pub fn vm_stats_ic_list_lookups() -> u64 {
-    0
-}
-
-/// HIWAVE PATCH (ic-proto-chain): `GetPropertyByName` inline-cache misses so far in this process,
-/// counted with `RUSTKIT_VM_STATS=1`. Tests.
-#[cfg(feature = "boa")]
-pub fn vm_stats_get_by_name_misses() -> u64 {
-    boa_engine::vm_stats::get_by_name_misses()
-}
-
-/// Without the Boa engine there are no caches.
-#[cfg(not(feature = "boa"))]
-pub fn vm_stats_get_by_name_misses() -> u64 {
-    0
-}
-
-/// HIWAVE PATCH (ic-hit-handle): `GetPropertyByName` reads that cloned the receiver's register
-/// so far in this process, counted with `RUSTKIT_VM_STATS=1`. Tests.
-#[cfg(feature = "boa")]
-pub fn vm_stats_get_by_name_handle_clones() -> u64 {
-    boa_engine::vm_stats::get_by_name_handle_clones()
-}
-
-/// Without the Boa engine there are no caches.
-#[cfg(not(feature = "boa"))]
-pub fn vm_stats_get_by_name_handle_clones() -> u64 {
-    0
-}
-
-/// HIWAVE PATCH (ic-mono-epoch): monomorphic inline-cache hits that checked their shape's weak
-/// reference so far in this process, counted with `RUSTKIT_VM_STATS=1`. Tests.
-#[cfg(feature = "boa")]
-pub fn vm_stats_ic_mono_weak_checks() -> u64 {
-    boa_engine::vm_stats::ic_mono_weak_checks()
-}
-
-/// Without the Boa engine there are no caches.
-#[cfg(not(feature = "boa"))]
-pub fn vm_stats_ic_mono_weak_checks() -> u64 {
-    0
-}
-
-/// HIWAVE PATCH (regex-exec-result): in this process, `(allocations, one-at-a-time property
-/// definitions)` that `RegExp.prototype.exec` made building its result objects. Tests.
-#[cfg(feature = "boa")]
-#[doc(hidden)]
-pub fn regexp_exec_result_counts() -> (u64, u64) {
-    boa_engine::vm_stats::regexp_exec_result_counts()
-}
-
-/// Without the Boa engine nothing is counted.
-#[cfg(not(feature = "boa"))]
-#[doc(hidden)]
-pub fn regexp_exec_result_counts() -> (u64, u64) {
-    (0, 0)
-}
-
-/// How many times a regular expression match has read the interrupt word in this process: once for every few
-/// thousand steps of the matcher. Tests.
-#[cfg(feature = "boa")]
-#[doc(hidden)]
-pub fn regexp_polls() -> u64 {
-    boa_engine::vm_stats::regexp_polls()
-}
-
-/// Without the Boa engine nothing is matched here.
-#[cfg(not(feature = "boa"))]
-#[doc(hidden)]
-pub fn regexp_polls() -> u64 {
-    0
-}
-
-/// How many times a regular expression pattern has been compiled to a matcher in this process (a
-/// regex literal evaluated again, `new RegExp(...)`, `RegExp.prototype.compile`). Diagnostic and tests.
-#[cfg(feature = "boa")]
-pub fn regexp_compile_count() -> u64 {
-    boa_engine::vm_stats::regexp_compiles()
-}
-
-/// Without the Boa engine nothing is compiled here.
-#[cfg(not(feature = "boa"))]
-pub fn regexp_compile_count() -> u64 {
-    0
-}
-
-/// Install the function Boa calls when an interrupt path fires. A null hook
-/// leaves those paths silent. The hook itself decides whether to write.
-#[cfg(feature = "boa")]
-pub fn set_interrupt_diag(hook: Option<boa_engine::interrupt_diag::InterruptDiag>) {
-    boa_engine::interrupt_diag::set_interrupt_diag(hook);
-}
-
-#[cfg(not(feature = "boa"))]
-pub fn set_interrupt_diag(_hook: Option<fn(&'static str, &'static str, &'static str)>) {}
-
-/// Install the function Boa calls the first time a host-reentry climb crosses
-/// 256, 512, or 1000. A null hook leaves the climb silent.
-#[cfg(feature = "boa")]
-pub fn set_host_stack_diag(hook: Option<boa_engine::host_stack::HostStackDiag>) {
-    boa_engine::host_stack::set_host_stack_diag(hook);
-}
-
-#[cfg(not(feature = "boa"))]
-pub fn set_host_stack_diag(_hook: Option<fn(usize, &str, &str)>) {}
-
-/// Record host-reentry names only while this is set.
-#[cfg(feature = "boa")]
-pub fn set_host_stack_armed(on: bool) {
-    boa_engine::host_stack::set_host_stack_armed(on);
-}
-
-#[cfg(not(feature = "boa"))]
-pub fn set_host_stack_armed(_on: bool) {}
-
-/// Move the first host-stack log mark. `None` restores 256.
-#[cfg(feature = "boa")]
-pub fn set_host_stack_first_mark(mark: Option<usize>) {
-    boa_engine::host_stack::set_host_stack_first_mark(mark);
-}
-
-#[cfg(not(feature = "boa"))]
-pub fn set_host_stack_first_mark(_mark: Option<usize>) {}
-
-/// Errors that can occur in JS operations.
-#[derive(Error, Debug)]
-pub enum JsError {
-    #[error("Execution error: {0}")]
-    ExecutionError(String),
-
-    #[error("Parse error: {0}")]
-    ParseError(String),
-
-    #[error("Type error: {0}")]
-    TypeError(String),
-
-    #[error("Engine not initialized")]
-    NotInitialized,
-}
-
-/// Unique identifier for a timer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct TimerId(u64);
-
-impl TimerId {
-    fn new() -> Self {
-        static COUNTER: AtomicU64 = AtomicU64::new(1);
-        Self(COUNTER.fetch_add(1, Ordering::Relaxed))
-    }
-
-    pub fn raw(&self) -> u64 {
-        self.0
-    }
-}
-
-/// A JavaScript value.
-#[derive(Debug, Clone)]
-pub enum JsValue {
-    Undefined,
-    Null,
-    Boolean(bool),
-    Number(f64),
-    String(String),
-    Object,
-    Array,
-    Function,
-}
-
-impl JsValue {
-    pub fn is_truthy(&self) -> bool {
-        match self {
-            JsValue::Undefined | JsValue::Null => false,
-            JsValue::Boolean(b) => *b,
-            JsValue::Number(n) => *n != 0.0 && !n.is_nan(),
-            JsValue::String(s) => !s.is_empty(),
-            _ => true,
-        }
-    }
-}
-
-/// Console log levels.
-#[derive(Debug, Clone, Copy)]
-pub enum LogLevel {
-    Log,
-    Info,
-    Warn,
-    Error,
-    Debug,
-}
-
-/// Where in a script something happened: the path the script was evaluated
-/// under ([`JsRuntime::evaluate_script_named`], a module's URL) and a
-/// 1-based line and column.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScriptPosition {
-    pub path: String,
-    pub line: u32,
-    pub column: u32,
-}
-
-/// One of the page's frames on a stack: its position, and the function's
-/// name only when error text is kept ([`JsRuntime::set_error_reports`]; a
-/// name is the page's text).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ScriptFrame {
-    pub function: Option<String>,
-    pub at: ScriptPosition,
-}
-
-/// The stacks of a `console.error` call (with error reports on; empty
-/// otherwise), innermost first.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ConsoleStacks {
-    /// The page's frames that made the call.
-    pub caller: Vec<ScriptFrame>,
-    /// The first error argument's own frames: where it was made (a page
-    /// that catches an error and logs it, as frameworks do, logs this).
-    pub error: Vec<ScriptFrame>,
-}
-
-/// Console output handler: the level, the arguments formatted and joined,
-/// the calling script's position when the caller was in a named script,
-/// and a `console.error`'s stacks.
-pub type ConsoleHandler = Box<dyn Fn(LogLevel, &str, Option<&ScriptPosition>, &ConsoleStacks) + Send + Sync>;
-
-/// Whether console calls reach the handler as they are made
-/// ([`JsRuntime::set_console_live`]).
-pub type ConsoleLive = Box<dyn Fn() -> bool + Send + Sync>;
-
-/// A page error for diagnostics: an exception no script caught (in a
-/// script, a module, a listener or a timer) or a promise rejected with no
-/// handler. By default it holds no text the page chose (see `diag`): the
-/// thrown value's type, a standard error name, a message's length, and the
-/// positions of the page's frames.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ErrorReport {
-    /// What was thrown: `error`, `string`, `number`, `bigint`, `boolean`,
-    /// `symbol`, `null`, `undefined`, `object`, `array` or `function`.
-    pub value: &'static str,
-    /// An error's `name` when it is a standard one, else `Error`; `None`
-    /// for a value that is not an error.
-    pub name: Option<&'static str>,
-    /// The message text: only with error text kept
-    /// ([`JsRuntime::set_error_reports`]). Never chosen by what the text
-    /// says: an error that reached page script is the page's.
-    pub message: Option<String>,
-    /// The message's length in characters (an error's `message`, a thrown
-    /// string).
-    pub message_len: Option<usize>,
-    /// The page's frames, innermost first: only positions in scripts the
-    /// engine evaluated, never a function name.
-    pub frames: Vec<ScriptPosition>,
-    /// Each of `frames`' function names, in step with it, only with error
-    /// text kept (else empty); `None` for top-level code or a function
-    /// with no name.
-    pub functions: Vec<Option<String>>,
-    /// The first of `frames` is where it was thrown. Not so when the
-    /// innermost page code is in no script of its own (`eval` code, an
-    /// `on*` attribute's handler): it then has no position, and is never
-    /// given its caller's.
-    pub located: bool,
-    /// A promise rejected with no handler.
-    pub rejection: bool,
-    /// A module that threw after a top-level `await` outlived the step that
-    /// ran it: its path.
-    pub module: Option<String>,
-    /// The page cancelled the event fired for it (`error`: `window.onerror`
-    /// returned true, or a listener called `preventDefault`;
-    /// `unhandledrejection` likewise). A console
-    /// shows no such error; a record of what a page threw still has it.
-    pub canceled: bool,
-}
-
-/// Timer callback.
-pub type TimerCallback = Box<dyn FnOnce() + Send + 'static>;
-
-/// A Rust function callable from script. It sees its arguments as plain
-/// values (objects arrive as the payload-less `Object`/`Array`/`Function`),
-/// and whatever it returns other than a primitive reaches script as
-/// `undefined`. That keeps every Boa-managed value on the Boa side: a host
-/// function can capture Rust state freely but can never hold a JS object.
-pub type HostFunction = Box<dyn Fn(&[JsValue]) -> JsValue>;
-
-/// A function answering with a native handle's value
-/// ([`JsRuntime::register_handle_function`]); `None` answers `null`.
-pub type HandleFunction = Box<dyn Fn(&[JsValue]) -> Option<Box<dyn std::any::Any>>>;
-
-/// One group for a [`GroupFunction`]: the keys of the objects that go to a group's token, and
-/// the Rust value the token's own handle owns (DOM-NODE-TABLE: a detached tree's root, its
-/// wrapped nodes, and the root's pin).
-pub struct HandleGroup {
-    pub key: u32,
-    pub members: Vec<u32>,
-    pub payload: Box<dyn std::any::Any>,
-}
-
-/// The groups a [`JsRuntime::register_group_function`] call moves.
-pub type GroupFunction = Box<dyn Fn(&[JsValue]) -> Vec<HandleGroup>>;
-
-/// A [`HostFunction`] that is also handed the page's frames that led to the call,
-/// innermost first ([`JsRuntime::register_host_function_with_stack`]).
-pub type HostFunctionWithStack = Box<dyn Fn(&[JsValue], Vec<ScriptFrame>) -> JsValue>;
-
-/// A [`HostFunction`] that is also told where in the page's script it was
-/// called from ([`JsRuntime::register_host_function_with_caller`]).
-pub type HostFunctionWithCaller = Box<dyn Fn(&[JsValue], Option<ScriptPosition>) -> JsValue>;
-
-thread_local! {
-    static NATIVE_STACK_BUDGET: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-/// Tell runtimes made on this thread how much native stack a script turn may use before a
-/// built-in that recurses in Rust (JSON.stringify of nested arrays, `flat`, a Proxy chain, the
-/// parser) throws a `RangeError` instead of overflowing the thread. Call it first thing on a
-/// thread whose stack size you chose; about half of it leaves room for the host's own frames. A
-/// thread that never calls it gets Boa's 1 MiB, which fits any 2 MiB thread.
-pub fn set_thread_native_stack_budget(bytes: Option<usize>) {
-    NATIVE_STACK_BUDGET.with(|budget| budget.set(bytes));
-}
-
-fn stack_addr() -> usize {
-    let slot = 0u8;
-    &slot as *const u8 as usize
-}
-
-thread_local! {
-    static REENTRY_ORIGIN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-static REENTRY_USED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-fn reentry_reset() {
-    REENTRY_ORIGIN.with(|origin| origin.set(stack_addr()));
-    REENTRY_USED.store(0, std::sync::atomic::Ordering::Relaxed);
-}
-
-fn reentry_note(_depth: usize) {
-    let used = REENTRY_ORIGIN.with(|origin| origin.get().saturating_sub(stack_addr()));
-    REENTRY_USED.fetch_max(used, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Native-stack bytes the re-entry probe has climbed on this process.
-/// Zero until a test installs the probe and runs it.
-pub fn reentry_stack_used() -> usize {
-    REENTRY_USED.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// Pending timer.
-#[allow(dead_code)]
-struct PendingTimer {
-    callback: String, // JS code to execute
-    delay: Duration,
-    repeat: bool,
-}
+use types::{next_runtime_id, PendingTimer};
 
 /// Most rounds of rejection events one turn's end announces: the first is
 /// everything the turn left pending, each later one what the listeners of
 /// the one before rejected ([`JsRuntime::set_rejection_events`]).
 #[cfg(feature = "boa")]
 const MAX_REJECTION_ROUNDS: usize = 16;
-
-/// Default maximum number of loop iterations/pumps per `run_jobs` call.
-pub const DEFAULT_MAX_JOB_ITERATIONS: u64 = 10_000;
-
-/// A function the embedder keeps in a runtime ([`JsRuntime::keep_function`]) and calls by handle. The
-/// handle names the runtime that issued it; another runtime refuses it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KeptFunction {
-    runtime: u64,
-    index: usize,
-}
-
-/// A process-wide id for each runtime, which its kept-function handles carry.
-fn next_runtime_id() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.fetch_add(1, Ordering::Relaxed)
-}
 
 /// Whether an error `run_jobs` handed back from a script's jobs fails the script that drained them: an engine
 /// runtime limit (loop iterations, recursion, stack size, the interrupt), found by its kind, and the executor's
@@ -786,70 +96,6 @@ fn job_error_fails_the_script(err: &boa_engine::JsError) -> bool {
         || err.to_string().contains("Job queue")
 }
 
-/// JavaScript runtime configuration.
-#[derive(Clone, Debug)]
-pub struct JsRuntimeConfig {
-    /// Enable strict mode.
-    pub strict_mode: bool,
-    /// Maximum execution time for script evaluation and job processing.
-    pub timeout: Option<Duration>,
-    /// Maximum number of job iterations per `run_jobs` call before halting runaway recursion.
-    pub max_job_iterations: u64,
-}
-
-impl Default for JsRuntimeConfig {
-    fn default() -> Self {
-        Self {
-            strict_mode: false,
-            timeout: None,
-            max_job_iterations: DEFAULT_MAX_JOB_ITERATIONS,
-        }
-    }
-}
-
-/// A wall-clock time after which the host stops answering script (see
-/// [`JsRuntime::set_execution_deadline`]), and whether that has happened.
-#[derive(Default)]
-struct ExecutionDeadline {
-    at: std::cell::Cell<Option<std::time::Instant>>,
-    hit: std::cell::Cell<bool>,
-    /// How long after `at` the first refused host call came.
-    late: std::cell::Cell<Option<std::time::Duration>>,
-    /// The view's interrupt word ([`JsRuntime::set_view_control`]), which
-    /// another thread may set. Boa reads it itself, at every call
-    /// (host calls included) and loop back-edge; this copy says whether it
-    /// was what stopped the script.
-    control: std::cell::RefCell<Option<Arc<control::ViewControl>>>,
-    /// The turn running now ([`JsRuntime::begin_turn`]); 0 = none.
-    turn: std::cell::Cell<u64>,
-    /// Whether Boa compares the word with `turn` now: not during
-    /// bookkeeping ([`JsRuntime::evaluate_bookkeeping`]).
-    armed: std::cell::Cell<bool>,
-    /// The stamp the open turn is on, for the grace turn after a stop.
-    stamp: std::cell::RefCell<Option<Arc<control::ThreadStamp>>>,
-    /// Whether this turn's grace turn has been opened.
-    graced: std::cell::Cell<bool>,
-}
-
-impl ExecutionDeadline {
-    /// Whether the view's interrupt word stops the running turn.
-    fn interrupted(&self) -> bool {
-        self.control
-            .borrow()
-            .as_ref()
-            .is_some_and(|control| control.stops(self.turn.get()))
-    }
-}
-
-/// One global environment of a [`JsRuntime`]: its own global object, its own
-/// `Object`, `Array` and every other intrinsic. A runtime starts with one
-/// ([`RealmId::MAIN`]); a same-origin nested document gets another
-/// ([`JsRuntime::create_realm`]). Realms of one runtime share its heap, its
-/// job queue and its limits, so their objects can hold each other and call
-/// each other directly (HTML: one agent, several realms).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct RealmId(usize);
-
 /// The most host-script bodies kept compiled for one realm (see
 /// `JsRuntime::host_fns`). The engine's fixed bodies are a few dozen; a body
 /// with a value written into it is compiled again for each value, and the
@@ -857,13 +103,11 @@ pub struct RealmId(usize);
 #[cfg(feature = "boa")]
 const HOST_FN_CAP: usize = 256;
 
-impl RealmId {
-    /// The realm the runtime was created with.
-    pub const MAIN: RealmId = RealmId(0);
-}
-
 /// JavaScript runtime that wraps the underlying engine.
 pub struct JsRuntime {
+    /// Striped Gorilla backend when Cargo feature `sg` is enabled.
+    #[cfg(feature = "sg")]
+    sg: sg_backend::SgRuntime,
     /// The realms made so far, by id; `None` once dropped. `[0]` is the
     /// main realm.
     #[cfg(feature = "boa")]
@@ -939,11 +183,11 @@ pub struct JsRuntime {
     pixel_slot: bytes::PixelSlot,
     /// SYNC-XHR: the embedder's handler for a synchronous network request
     /// (`__rk.netSync`), shared by every realm of this runtime.
-    #[cfg(feature = "boa")]
+    #[cfg(any(feature = "boa", feature = "sg"))]
     sync_net: SyncNet,
     /// DIALOGS: the embedder's handler for an alert, confirm or prompt
     /// (`__rk.modal`), shared by every realm of this runtime.
-    #[cfg(feature = "boa")]
+    #[cfg(any(feature = "boa", feature = "sg"))]
     modal: Modal,
     /// What stands behind the page's blob URLs (see `bytes::Blobs`).
     #[cfg(feature = "boa")]
@@ -1005,22 +249,21 @@ fn script_phase<T>(phase: &'static str, bytes: usize, run: impl FnOnce() -> T) -
 pub struct BlobUrls {
     #[cfg(feature = "boa")]
     blobs: bytes::Blobs,
-    #[cfg(feature = "boa")]
+    #[cfg(feature = "sg")]
+    blobs: sg_backend::convert::Blobs,
+    #[cfg(any(feature = "boa", feature = "sg"))]
     realm: RealmId,
 }
 
 impl BlobUrls {
     /// Whether something is behind `url` (its fragment is not part of the name).
     pub fn has(&self, url: &str) -> bool {
-        #[cfg(feature = "boa")]
+        #[cfg(any(feature = "boa", feature = "sg"))]
         {
             self.blobs.borrow().get(self.realm.0, url.split('#').next().unwrap_or(url)).is_some()
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = url;
-            false
-        }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = url; false }
     }
 
     /// The bytes behind `url` and the Blob's type.
@@ -1031,11 +274,14 @@ impl BlobUrls {
             let record = store.get(self.realm.0, url.split('#').next().unwrap_or(url))?;
             Some((record.bytes.clone(), record.kind.clone()))
         }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
         {
-            let _ = url;
-            None
+            let store = self.blobs.borrow();
+            let record = store.get(self.realm.0, url.split('#').next().unwrap_or(url))?;
+            Some((record.bytes.clone(), record.mime.clone()))
         }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = url; None }
     }
 }
 
@@ -1090,10 +336,15 @@ impl JsRuntime {
         let blobs = bytes::Blobs::default();
         #[cfg(feature = "boa")]
         let pixel_slot = bytes::PixelSlot::default();
+        #[cfg(any(feature = "boa", feature = "sg"))]
         let sync_net = SyncNet::default();
+        #[cfg(any(feature = "boa", feature = "sg"))]
         let modal = Modal::default();
         let script_filter = ScriptFilter::default();
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
+        let kept_owner = next_runtime_id();
+        #[cfg(feature = "sg")]
+        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), kept_owner)?;
         #[cfg(feature = "boa")]
         let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &script_filter, &deadline, &mut context);
         // One object every realm's host object holds as `shared`:
@@ -1109,6 +360,8 @@ impl JsRuntime {
         }
 
         let mut runtime = Self {
+            #[cfg(feature = "sg")]
+            sg,
             #[cfg(feature = "boa")]
             realms: vec![Some(context.realm().clone())],
             current_realm: RealmId::MAIN,
@@ -1148,7 +401,9 @@ impl JsRuntime {
             byte_stash,
             #[cfg(feature = "boa")]
             pixel_slot,
+            #[cfg(any(feature = "boa", feature = "sg"))]
             sync_net,
+            #[cfg(any(feature = "boa", feature = "sg"))]
             modal,
             #[cfg(feature = "boa")]
             blobs,
@@ -1158,7 +413,7 @@ impl JsRuntime {
             embedder_parses: 0,
             #[cfg(feature = "boa")]
             kept: Vec::new(),
-            kept_owner: next_runtime_id(),
+            kept_owner,
         };
 
         // Set up built-in APIs
@@ -1197,7 +452,9 @@ impl JsRuntime {
             console?;
             Ok(id)
         }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        return self.sg.create_realm();
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         Err(JsError::NotInitialized)
     }
 
@@ -1219,6 +476,11 @@ impl JsRuntime {
             Some(None) => self.current_realm = realm,
             None => {}
         }
+        #[cfg(feature = "sg")]
+        {
+            self.sg.enter_realm(realm);
+            self.current_realm = realm;
+        }
         outer
     }
 
@@ -1229,6 +491,8 @@ impl JsRuntime {
         if matches!(self.realms.get(self.current_realm.0), Some(None)) {
             return Err(JsError::ExecutionError("the realm was dropped".into()));
         }
+        #[cfg(feature = "sg")]
+        self.sg.realm_gone()?;
         Ok(())
     }
 
@@ -1259,11 +523,10 @@ impl JsRuntime {
             self.enter_realm(outer);
             set.map(|_| ()).map_err(|e| JsError::ExecutionError(e.to_string()))
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = (holder, name, target);
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        return self.sg.expose_realm_global(holder, name, target);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = (holder, name, target); Err(JsError::NotInitialized) }
     }
 
     /// Forget a realm this runtime made (never the main one, never the
@@ -1292,6 +555,9 @@ impl JsRuntime {
             }
             return dropped.is_some();
         }
+        #[cfg(feature = "sg")]
+        { self.sg.drop_realm(realm) }
+        #[cfg(not(feature = "sg"))]
         false
     }
 
@@ -1325,18 +591,21 @@ impl JsRuntime {
             self.notify_rejections();
             result.map_err(|e| JsError::ExecutionError(e.to_string()))
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            Ok(())
-        }
+        #[cfg(feature = "sg")]
+        { self.sg.run_jobs() }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { Ok(()) }
     }
 
     /// Set the console output handler. From now on each console call also
     /// notes where it was called from (one walk of the call stack per call).
     pub fn set_console_handler(&mut self, handler: ConsoleHandler) {
-        self.console_handler = Some(Arc::new(handler));
+        let handler = Arc::new(handler);
+        self.console_handler = Some(handler.clone());
         #[cfg(feature = "boa")]
         self.diag.console_capturing.set(true);
+        #[cfg(feature = "sg")]
+        self.sg.set_console_handler(handler);
         self.rebuild_console_live();
     }
 
@@ -1393,7 +662,7 @@ impl JsRuntime {
             *self.diag.console_held.borrow_mut() = counter;
         }
         #[cfg(not(feature = "boa"))]
-        let _ = counter;
+        { let _ = counter; }
     }
 
     /// Hand the handler each console argument's type, and a string's length,
@@ -1514,6 +783,7 @@ impl JsRuntime {
     /// With no answer at all (no page script threw it, and it is no page
     /// script's own failure) the error is the host's: reported, with no
     /// event at the page.
+    #[cfg(feature = "boa")]
     pub(crate) fn uncaught_error_or(&mut self, error: &boa_engine::JsError, announce: bool, unraised: Option<bool>) {
         let events = announce && self.diag.error_events.get() && !self.deadline.hit.get();
         if !events && !self.diag.on.get() {
@@ -1706,9 +976,7 @@ impl JsRuntime {
             reports
         }
         #[cfg(not(feature = "boa"))]
-        {
-            Vec::new()
-        }
+        { Vec::new() }
     }
 
     /// What listeners and timers threw since the last call (reported by
@@ -1721,9 +989,7 @@ impl JsRuntime {
             self.diag.take_reported_texts()
         }
         #[cfg(not(feature = "boa"))]
-        {
-            Vec::new()
-        }
+        { Vec::new() }
     }
 
     /// Unimplemented members the embedder's scripts reported page script
@@ -1736,9 +1002,7 @@ impl JsRuntime {
             self.diag.take_unsupported()
         }
         #[cfg(not(feature = "boa"))]
-        {
-            Vec::new()
-        }
+        { Vec::new() }
     }
 
     /// Evaluate one of the embedder's own scripts (never page script) as
@@ -1806,22 +1070,25 @@ impl JsRuntime {
     /// (`__rk.net ? ... : ...`) is then always an own property. A name the
     /// host already has is left alone.
     pub fn reserve_host_slots(&mut self, names: &[&str]) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Slots { shared: false, names: tape::names(names) });
         self.realm_gone()?;
         #[cfg(feature = "boa")]
         {
             let host = self.entered_host();
             self.reserve_slots(&host, names)
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = names;
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { self.sg.reserve_slots(false, names) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = names; Err(JsError::NotInitialized) }
     }
 
     /// Give the entered realm's host object a symbol under each name that no page can come by:
     /// properties it keys are in no list of keys and reach no proxy trap.
     pub fn define_private_symbols(&mut self, names: &[&str]) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Symbols(tape::names(names)));
         self.realm_gone()?;
         #[cfg(feature = "boa")]
         {
@@ -1835,11 +1102,10 @@ impl JsRuntime {
             }
             Ok(())
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = names;
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { self.sg.define_private_symbols(names) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = names; Err(JsError::NotInitialized) }
     }
 
     /// [`reserve_host_slots`](Self::reserve_host_slots) for the object
@@ -1847,6 +1113,8 @@ impl JsRuntime {
     /// property of it from now on. A name it already has (a later realm
     /// reserving again) is left alone.
     pub fn reserve_shared_slots(&mut self, names: &[&str]) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Slots { shared: true, names: tape::names(names) });
         #[cfg(feature = "boa")]
         {
             let shared = self
@@ -1858,11 +1126,10 @@ impl JsRuntime {
             };
             self.reserve_slots(&shared.clone(), names)
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = names;
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { self.sg.reserve_slots(true, names) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = names; Err(JsError::NotInitialized) }
     }
 
     /// The host object of the realm entered.
@@ -1916,13 +1183,11 @@ impl JsRuntime {
     #[doc(hidden)]
     pub fn host_script_compiles(&self) -> u64 {
         #[cfg(feature = "boa")]
-        {
-            self.host_compiles
-        }
-        #[cfg(not(feature = "boa"))]
-        {
-            0
-        }
+        { self.host_compiles }
+        #[cfg(feature = "sg")]
+        { self.sg.host_script_compiles() }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { 0 }
     }
 
     /// The function `wrapped` (a function expression of one of the
@@ -1990,6 +1255,8 @@ impl JsRuntime {
         if let Some(tap) = self.source_tap.as_ref() {
             tap(source);
         }
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Script { text: source.to_owned(), host: true, args: tape::names(args), kept: false });
         #[cfg(feature = "boa")]
         {
             let wrapped = format!("(function (__rk, __a, __realm) {{\n{source}\n}})");
@@ -2048,11 +1315,10 @@ impl JsRuntime {
                 }
             }
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = (source, args, turn);
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { let _ = (turn, install); self.sg.call_with_host(source, args, true) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = (source, args, turn, install); Err(JsError::NotInitialized) }
     }
 
     /// Set up console API: `console.log`, `info`, `warn`, `error` and
@@ -2210,6 +1476,8 @@ impl JsRuntime {
         if let Some(tap) = self.source_tap.as_ref() {
             tap(source);
         }
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Script { text: source.to_owned(), host: false, args: Vec::new(), kept: false });
 
         #[cfg(feature = "boa")]
         {
@@ -2259,11 +1527,10 @@ impl JsRuntime {
             script_phase("settle", source.len(), || self.settle_evaluation(result, path))
         }
 
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = path;
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { let _ = (path, install); self.sg.evaluate_script(source, true) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = (path, install); Err(JsError::NotInitialized) }
     }
 
     /// What follows a script or a kept call: the interrupt state, the microtask drain, console output and
@@ -2315,6 +1582,8 @@ impl JsRuntime {
         #[cfg(feature = "boa")]
         {
             use boa_engine::Source;
+            #[cfg(feature = "tape")]
+            tape::note(|| tape::Entry::Script { text: source.to_owned(), host: false, args: Vec::new(), kept: true });
             let value = match self
                 .context
                 .eval(Source::from_bytes(source).with_path(std::path::Path::new(diag::EMBEDDER_PATH)))
@@ -2328,11 +1597,14 @@ impl JsRuntime {
             self.kept.push(function.clone());
             Ok(KeptFunction { runtime: self.kept_owner, index: self.kept.len() - 1 })
         }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
         {
-            let _ = source;
-            Err(JsError::NotInitialized)
+            #[cfg(feature = "tape")]
+            tape::note(|| tape::Entry::Script { text: source.to_owned(), host: false, args: Vec::new(), kept: true });
+            self.sg.keep_function(source)
         }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = source; Err(JsError::NotInitialized) }
     }
 
     /// Call a function kept with [`Self::keep_function`], with string, number, boolean or null arguments
@@ -2362,11 +1634,10 @@ impl JsRuntime {
             let result = callee.call(&BoaValue::undefined(), &args, &mut self.context);
             self.settle_evaluation(result, None)
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = (function, args);
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { self.sg.call_kept(function, args) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = (function, args); Err(JsError::NotInitialized) }
     }
 
     /// Bound how long any one loop may run: past `max_iterations` it throws
@@ -2411,6 +1682,8 @@ impl JsRuntime {
         #[cfg(feature = "boa")]
         self.context
             .set_interrupt_word(control.as_ref().map(|c| c.word().clone()));
+        #[cfg(feature = "sg")]
+        if let Some(c) = &control { self.sg.set_interrupt(c.word().clone(), self.deadline.turn.get()); }
         DIAG_CONTROL.with(|slot| *slot.borrow_mut() = control.clone());
         *self.deadline.control.borrow_mut() = control;
     }
@@ -2435,7 +1708,10 @@ impl JsRuntime {
     pub fn end_turn(&mut self, stamp: &control::ThreadStamp) {
         // HIWAVE PATCH (regex-input-copy): the engine keeps a copy of the last long Latin-1 regexp
         // input, with the string, between matches; it must not pin the page's string past the turn.
+        #[cfg(feature = "boa")]
         boa_engine::builtins::regexp::release_kept_input();
+        #[cfg(feature = "sg")]
+        self.sg.end_turn();
         if self.deadline.control.borrow().is_none() {
             return;
         }
@@ -2485,6 +1761,8 @@ impl JsRuntime {
         #[cfg(feature = "boa")]
         self.context
             .set_interrupt_turn(if armed { self.deadline.turn.get() } else { 0 });
+        #[cfg(feature = "sg")]
+        if let Some(c) = self.deadline.control.borrow().as_ref() { self.sg.set_interrupt(c.word().clone(), if armed { self.deadline.turn.get() } else { 0 }); }
     }
 
     /// Called each time script returns to Rust. The first time a turn's
@@ -2577,11 +1855,10 @@ impl JsRuntime {
                 Err(err) => Err(JsError::ExecutionError(err.to_string())),
             }
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = (body, args);
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { self.sg.call_with_host(body, args, false) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = (body, args); Err(JsError::NotInitialized) }
     }
 
     /// Evaluate the embedder's own bookkeeping script (reading a queue or a
@@ -2604,11 +1881,10 @@ impl JsRuntime {
                 Err(err) => Err(JsError::ExecutionError(err.to_string())),
             }
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = source;
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { self.sg.evaluate_script(source, false) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = source; Err(JsError::NotInitialized) }
     }
 
     /// How long after the deadline the host call that stopped script came,
@@ -2637,10 +1913,10 @@ impl JsRuntime {
             diag::deliver_console(&handler, self.console_shape_handler.as_ref(), dropped, logs, capped);
         }
 
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = handler;
-        }
+        #[cfg(feature = "sg")]
+        { let _ = handler; self.sg.flush_console(); }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = handler; }
     }
 
     /// Set only the host re-entry cap. The frame cap and the operand-stack
@@ -2696,17 +1972,18 @@ impl JsRuntime {
             .expect("reentry probe");
     }
 
+    #[cfg(not(feature = "boa"))]
+    pub fn install_reentry_probe(&mut self) {}
+
     /// DIALOGS: set the handler `__rk.modal(json)` calls for an alert, confirm or prompt, in every
     /// realm of this runtime: it takes the calling document's origin as the embedder gave it
     /// ([`Self::set_realm_origin`]; `null` if never given) and web_dialogs.js's request JSON, and
     /// returns the answer's JSON, blocking, with the wait outside the script budget (as
     /// `netSync`'s). `None` removes it (`modal` then returns `null`).
     pub fn set_modal_handler(&mut self, handler: Option<std::rc::Rc<dyn Fn(&str, &str) -> String>>) {
-        #[cfg(feature = "boa")]
-        {
-            *self.modal.borrow_mut() = handler;
-        }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(any(feature = "boa", feature = "sg"))]
+        { *self.modal.borrow_mut() = handler; }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = handler;
     }
 
@@ -2714,11 +1991,9 @@ impl JsRuntime {
     /// realm of this runtime: it takes the bridge's request JSON and returns the answer's JSON,
     /// blocking. `None` removes it (`netSync` then returns `null`).
     pub fn set_sync_net_handler(&mut self, handler: Option<std::rc::Rc<dyn Fn(&str) -> String>>) {
-        #[cfg(feature = "boa")]
-        {
-            *self.sync_net.borrow_mut() = handler;
-        }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(any(feature = "boa", feature = "sg"))]
+        { *self.sync_net.borrow_mut() = handler; }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = handler;
     }
 
@@ -2729,7 +2004,9 @@ impl JsRuntime {
     pub fn stash_bytes(&mut self, key: u64, bytes: Vec<u8>) {
         #[cfg(feature = "boa")]
         self.byte_stash.borrow_mut().insert(key, bytes);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.byte_stash.borrow_mut().insert(key, bytes);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = (key, bytes);
     }
 
@@ -2746,11 +2023,10 @@ impl JsRuntime {
                 None => false,
             }
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = (key, base64);
-            false
-        }
+        #[cfg(feature = "sg")]
+        { self.sg.stash_base64(key, base64) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = (key, base64); false }
     }
 
     /// The bytes behind a blob URL (its fragment, if any, is not part of
@@ -2763,21 +2039,22 @@ impl JsRuntime {
             let name = url.split('#').next().unwrap_or(url);
             self.blobs.borrow().get(realm.0, name).map(|record| record.bytes.clone())
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = (realm, url);
-            None
-        }
+        #[cfg(feature = "sg")]
+        return self.sg.blobs.borrow().get(realm.0, url.split('#').next().unwrap_or(url)).map(|r| r.bytes.clone());
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = (realm, url); None }
     }
 
     /// The blob URLs the document in `realm` may read, as a handle of their own.
     pub fn blob_urls(&self, realm: RealmId) -> BlobUrls {
-        #[cfg(not(feature = "boa"))]
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = realm;
         BlobUrls {
             #[cfg(feature = "boa")]
             blobs: self.blobs.clone(),
-            #[cfg(feature = "boa")]
+            #[cfg(feature = "sg")]
+            blobs: self.sg.blobs.clone(),
+            #[cfg(any(feature = "boa", feature = "sg"))]
             realm,
         }
     }
@@ -2788,7 +2065,9 @@ impl JsRuntime {
     pub fn set_realm_origin(&mut self, realm: RealmId, origin: &str) {
         #[cfg(feature = "boa")]
         self.blobs.borrow_mut().set_origin(realm.0, origin);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.blobs.borrow_mut().set_origin(realm.0, origin.to_owned());
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = (realm, origin);
     }
 
@@ -2796,10 +2075,10 @@ impl JsRuntime {
     /// OS random source. Without one, nothing is kept behind a blob URL.
     pub fn set_blob_random(&mut self, random: fn(usize) -> Option<Vec<u8>>) {
         #[cfg(feature = "boa")]
-        {
-            self.blobs.borrow_mut().random = Some(random);
-        }
-        #[cfg(not(feature = "boa"))]
+        { self.blobs.borrow_mut().random = Some(random); }
+        #[cfg(feature = "sg")]
+        { self.sg.blobs.borrow_mut().random = Some(random); }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = random;
     }
 
@@ -2807,25 +2086,38 @@ impl JsRuntime {
     /// default is 256 MiB).
     pub fn set_blob_store_limit(&mut self, bytes: usize) {
         #[cfg(feature = "boa")]
-        {
-            self.blobs.borrow_mut().limit = Some(bytes);
-        }
-        #[cfg(not(feature = "boa"))]
+        { self.blobs.borrow_mut().limit = Some(bytes); }
+        #[cfg(feature = "sg")]
+        { self.sg.blobs.borrow_mut().limit = bytes; }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = bytes;
     }
 
     /// The slot canvas pixels cross in (`__rk.pixelsOut`, `__rk.pixelsIn`):
     /// the embedder's canvas code holds a clone.
-    #[cfg(feature = "boa")]
+    #[cfg(any(feature = "boa", feature = "sg"))]
     pub fn pixel_slot(&self) -> PixelSlot {
-        self.pixel_slot.clone()
+        #[cfg(feature = "boa")]
+        { self.pixel_slot.clone() }
+        #[cfg(feature = "sg")]
+        { self.sg.pixel_slot.clone() }
+    }
+
+    /// Force a full garbage collection on this runtime's heap.
+    pub fn collect_gc(&mut self) {
+        #[cfg(feature = "boa")]
+        boa_stats::collect();
+        #[cfg(feature = "sg")]
+        self.sg.collect();
     }
 
     /// Forget the bytes stashed under `key`, if script did not take them.
     pub fn drop_stashed_bytes(&mut self, key: u64) {
         #[cfg(feature = "boa")]
         self.byte_stash.borrow_mut().remove(&key);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.byte_stash.borrow_mut().remove(&key);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = key;
     }
 
@@ -2856,6 +2148,8 @@ impl JsRuntime {
     /// `[[IsHTMLDDA]]` slot (Annex B.3.6): `typeof` "undefined", falsy, `== null`. This is what `document.all`
     /// is; the page-facing prototype and members are set by script. Each call makes a distinct object.
     pub fn register_html_dda_function(&mut self, name: &str) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Function { name: name.to_owned(), length: 0, kind: "dda" });
         #[cfg(feature = "boa")]
         {
             use boa_engine::{builtins::is_html_dda::IsHTMLDDA, JsObject, JsString, NativeFunction};
@@ -2867,11 +2161,10 @@ impl JsRuntime {
                 .register_global_callable(JsString::from(name), 0, native)
                 .map_err(|e| JsError::ExecutionError(e.to_string()))
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = name;
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { self.sg.register_html_dda(name) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = name; Err(JsError::NotInitialized) }
     }
 
     /// Register `name` in the current realm: a function that answers with a
@@ -2886,11 +2179,15 @@ impl JsRuntime {
         length: usize,
         function: HandleFunction,
     ) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "handle" });
         #[cfg(feature = "boa")]
         {
             use boa_engine::{JsString, NativeFunction};
             // SAFETY: the closure captures only `function`, which sees and returns no GC-managed
             // data (the crate's own `JsValue` in, a Rust value out), and the deadline.
+            #[cfg(feature = "tape")]
+            let noted = name.to_owned();
             let deadline = self.deadline.clone();
             let native = unsafe {
                 NativeFunction::from_closure(move |_this, args, context| {
@@ -2898,7 +2195,10 @@ impl JsRuntime {
                     refuse_past_deadline(&deadline, context)?;
                     let proto = args.last().and_then(boa_engine::JsValue::as_object);
                     let args: Vec<JsValue> = args.iter().map(from_boa_value).collect();
-                    Ok(match function(&args) {
+                    let made = function(&args);
+                    #[cfg(feature = "tape")]
+                    tape::note(|| tape::Entry::Answer { name: noted.clone(), args: args.clone(), value: JsValue::Boolean(made.is_some()) });
+                    Ok(match made {
                         // The shared shape `Object.create(proto)` gives: with a unique shape per
                         // handle, a read site missed its inline cache on every new wrapper.
                         Some(payload) => boa_engine::JsObject::<handle::NativeHandle>::new(
@@ -2916,11 +2216,10 @@ impl JsRuntime {
                 .register_global_callable(JsString::from(name), length, native)
                 .map_err(|e| JsError::ExecutionError(e.to_string()))
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = (name, length, function);
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { self.sg.register_handle(name, length, function) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = (name, length, function); Err(JsError::NotInitialized) }
     }
 
     /// Register `name` in the current realm: the DOM-NODE-TABLE sweep's move, done natively
@@ -2940,6 +2239,8 @@ impl JsRuntime {
         length: usize,
         function: GroupFunction,
     ) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "group" });
         #[cfg(feature = "boa")]
         {
             use boa_engine::object::builtins::JsArray;
@@ -3031,11 +2332,10 @@ impl JsRuntime {
                 .register_global_callable(JsString::from(name), length, native)
                 .map_err(|e| JsError::ExecutionError(e.to_string()))
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = (name, length, function);
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { self.sg.register_group(name, length, function) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = (name, length, function); Err(JsError::NotInitialized) }
     }
 
     /// [`register_host_function`](Self::register_host_function), also
@@ -3062,11 +2362,15 @@ impl JsRuntime {
         length: usize,
         function: HostFunctionWithStack,
     ) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "stack" });
         #[cfg(feature = "boa")]
         {
             use boa_engine::{JsString, NativeFunction};
 
             let slot = host_calls::slot(name);
+            #[cfg(feature = "tape")]
+            let noted = name.to_owned();
             let deadline = self.deadline.clone();
             // SAFETY: as in `register_native`: the closure sees and returns only the
             // crate's own `JsValue` and `ScriptFrame`, which hold no GC-managed data.
@@ -3076,19 +2380,20 @@ impl JsRuntime {
                     let _call = host_calls::enter(slot);
                     let args: Vec<JsValue> = args.iter().map(from_boa_value).collect();
                     let stack = diag::page_stack_for_log(context);
-                    Ok(to_boa_value(function(&args, stack)))
+                    let value = function(&args, stack);
+                    #[cfg(feature = "tape")]
+                    tape::note(|| tape::Entry::Answer { name: noted.clone(), args: args.clone(), value: value.clone() });
+                    Ok(to_boa_value(value))
                 })
             };
             self.context
                 .register_global_callable(JsString::from(name), length, native)
                 .map_err(|e| JsError::ExecutionError(e.to_string()))
         }
-
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = (name, length, function);
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { self.sg.register_stack(name, length, function) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = (name, length, function); Err(JsError::NotInitialized) }
     }
 
     fn register_native(
@@ -3099,6 +2404,8 @@ impl JsRuntime {
         with_caller: bool,
         op_arg: Option<usize>,
     ) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "plain" });
         #[cfg(feature = "boa")]
         {
             use boa_engine::{JsString, NativeFunction};
@@ -3108,6 +2415,8 @@ impl JsRuntime {
             // SAFETY: `HostFunction` only ever sees and returns the
             // crate's own `JsValue`, which holds no GC-managed data, so the
             // closure captures nothing the collector would need to trace.
+            #[cfg(feature = "tape")]
+            let noted = name.to_owned();
             let deadline = self.deadline.clone();
             let native = unsafe {
                 NativeFunction::from_closure(move |_this, args, context| {
@@ -3126,19 +2435,20 @@ impl JsRuntime {
                         true => diag::caller_position(context, true),
                         false => None,
                     };
-                    Ok(to_boa_value(function(&args, caller)))
+                    let value = function(&args, caller);
+                    #[cfg(feature = "tape")]
+                    tape::note(|| tape::Entry::Answer { name: noted.clone(), args: args.clone(), value: value.clone() });
+                    Ok(to_boa_value(value))
                 })
             };
             self.context
                 .register_global_callable(JsString::from(name), length, native)
                 .map_err(|e| JsError::ExecutionError(e.to_string()))
         }
-
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = (name, length, function, with_caller, op_arg);
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { let _ = (with_caller, op_arg); self.sg.register_plain(name, length, function) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = (name, length, function, with_caller, op_arg); Err(JsError::NotInitialized) }
     }
 
     /// Register `name` in the current realm: a function that runs its first
@@ -3155,6 +2465,8 @@ impl JsRuntime {
     /// scripts, as in Chrome. The running script's deadline applies: past it,
     /// the call is refused like any host call.
     pub fn register_script_runner(&mut self, name: &str) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Function { name: name.to_owned(), length: 1, kind: "runner" });
         #[cfg(feature = "boa")]
         {
             use boa_engine::{JsString, NativeFunction, Script, Source};
@@ -3185,11 +2497,10 @@ impl JsRuntime {
                 .register_global_callable(JsString::from(name), 1, native)
                 .map_err(|e| JsError::ExecutionError(e.to_string()))
         }
-        #[cfg(not(feature = "boa"))]
-        {
-            let _ = name;
-            Err(JsError::NotInitialized)
-        }
+        #[cfg(feature = "sg")]
+        { self.sg.register_script_runner(name) }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        { let _ = name; Err(JsError::NotInitialized) }
     }
 
     /// Convert Boa value to JsValue.
@@ -3200,6 +2511,8 @@ impl JsRuntime {
 
     /// Set a global variable.
     pub fn set_global(&mut self, name: &str, value: JsValue) -> Result<(), JsError> {
+        #[cfg(feature = "tape")]
+        tape::note(|| tape::Entry::Global(name.to_owned(), value.clone()));
         self.globals.insert(name.to_string(), value.clone());
 
         // Set in the JS context
@@ -3319,6 +2632,7 @@ fn refuse_past_deadline(deadline: &ExecutionDeadline, context: &boa_engine::Cont
     Ok(())
 }
 
+#[cfg(feature = "boa")]
 fn to_boa_value(value: JsValue) -> boa_engine::JsValue {
     use boa_engine::{JsString, JsValue as BoaValue};
 
@@ -3334,7 +2648,7 @@ fn to_boa_value(value: JsValue) -> boa_engine::JsValue {
 }
 
 /// SYNC-XHR: the slot behind `__rk.netSync` (see [`JsRuntime::set_sync_net_handler`]).
-#[cfg(feature = "boa")]
+#[cfg(any(feature = "boa", feature = "sg"))]
 type SyncNet = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) -> String>>>>;
 
 /// Run `wait` (a wait for the embedder, not script): the open turn's watchdog stamp is paused
@@ -3362,7 +2676,7 @@ fn outside_script<T>(open: &ExecutionDeadline, wait: impl FnOnce() -> T) -> T {
 type ScriptFilter = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
 
 /// DIALOGS: the slot behind `__rk.modal` (see [`JsRuntime::set_modal_handler`]).
-#[cfg(feature = "boa")]
+#[cfg(any(feature = "boa", feature = "sg"))]
 type Modal = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str, &str) -> String>>>>;
 
 /// Whether a shield script filter keeps `source` from running ([`JsRuntime::set_script_filter`]).
@@ -3574,50 +2888,11 @@ impl Default for JsRuntime {
     }
 }
 
-/// `depth=`, the host depth, both configured limits, and the deepest frame
-/// count since this script started.
-///
-/// The interrupt log appends this. The check records it on the thread
-/// because the interrupt hook has no context.
-#[cfg(feature = "boa")]
-#[must_use]
-pub fn recursion_depth_log() -> String {
-    let sample = boa_engine::vm::recursion_sample();
-    format!(
-        "depth={} host_depth={} recursion_limit={} host_limit={} max_depth={}",
-        sample.frames, sample.host, sample.recursion_limit, sample.host_limit, sample.max_frames
-    )
-}
-
-/// Native stack for a thread that runs page script: 16MB.
-///
-/// Set on the thread itself so a shipped binary does not depend on
-/// `RUST_MIN_STACK` from the cargo config.
-pub const SCRIPT_THREAD_STACK_SIZE: usize = 16 * 1024 * 1024;
-
-/// Start a thread that will run page script, with
-/// [`SCRIPT_THREAD_STACK_SIZE`] of stack.
-///
-/// Boa re-enters the VM on the native stack for every host callback (a
-/// setter, a getter, `call` from a native), so a deep chain of those needs
-/// a bigger stack than Rust's 2MB default for spawned threads.
-pub fn spawn_script_thread<F, T>(name: &str, f: F) -> std::io::Result<std::thread::JoinHandle<T>>
-where
-    F: FnOnce() -> T + Send + 'static,
-    T: Send + 'static,
-{
-    std::thread::Builder::new()
-        .name(name.into())
-        .stack_size(SCRIPT_THREAD_STACK_SIZE)
-        .spawn(move || {
-            set_thread_native_stack_budget(Some(SCRIPT_THREAD_STACK_SIZE / 2));
-            f()
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "boa")]
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     /// WASM-HASHSET-TSF residual: a thread that set its native-stack budget before
     /// `JsRuntime::new` must see that budget on the context; clearing it restores Boa's 1 MiB.
@@ -4777,93 +4052,5 @@ mod tests {
         assert!(recursion_depth_log().contains("recursion_limit=4000"), "{}", recursion_depth_log());
         first.evaluate_script(recurse).unwrap();
         assert!(recursion_depth_log().contains("recursion_limit=3000"), "{}", recursion_depth_log());
-    }
-}
-
-#[cfg(all(test, feature = "boa"))]
-mod pixel_slot_tests {
-    use super::*;
-
-    fn text(runtime: &mut JsRuntime, body: &str) -> String {
-        match runtime.evaluate_with_host(body).unwrap() {
-            JsValue::String(s) => s,
-            other => panic!("{body} evaluated to {other:?}"),
-        }
-    }
-
-    /// `pixelsOut` makes the realm's own `Uint8ClampedArray` of exactly the
-    /// length asked for, from the slot when the slot holds that many bytes,
-    /// and empties the slot; it takes a whole number in range and nothing
-    /// else, whatever the page did to the global or its prototype.
-    #[test]
-    fn pixels_out_hands_the_slots_bytes_once_as_the_realms_own_array() {
-        let mut runtime = JsRuntime::new().unwrap();
-        let slot = runtime.pixel_slot();
-        runtime
-            .evaluate_script(
-                "var Real = Uint8ClampedArray, ran = 0; Uint8ClampedArray = function () { ran++; }; \
-                 Real.prototype.constructor = function () { ran++; }; \
-                 Object.defineProperty(Real, Symbol.species, { get: function () { ran++; return Array; } });",
-            )
-            .unwrap();
-        slot.put(vec![1, 2, 3, 250]);
-        assert_eq!(
-            text(&mut runtime, "var a = __rk.pixelsOut(4, false); return [a instanceof Real, Object.getPrototypeOf(a) === Real.prototype, a[0], a[1], a[2], a[3], a.length, ran].join();"),
-            "true,true,1,2,3,250,4,0"
-        );
-        assert!(slot.take().is_none(), "the slot is emptied");
-        // Nothing left, another length, or `fresh`: zeros, and the slot is emptied.
-        assert_eq!(text(&mut runtime, "var a = __rk.pixelsOut(4, false); return [a[0], a[3], a.length].join();"), "0,0,4");
-        slot.put(vec![9; 8]);
-        assert_eq!(text(&mut runtime, "var a = __rk.pixelsOut(4, false); return [a[0], a.length].join();"), "0,4");
-        assert!(slot.take().is_none());
-        slot.put(vec![9; 4]);
-        assert_eq!(text(&mut runtime, "var a = __rk.pixelsOut(4, true); return [a[0], a.length].join();"), "0,4");
-        assert!(slot.take().is_none());
-        assert_eq!(text(&mut runtime, "return String(__rk.pixelsOut(0, true).length);"), "0");
-        for bad in ["-1", "1.5", "NaN", "Infinity", "'4'", "{ valueOf: function () { ran++; return 4; } }", "undefined", "16384 * 16384 * 4 + 1"] {
-            slot.put(vec![9; 4]);
-            assert_eq!(
-                text(&mut runtime, &format!("try {{ __rk.pixelsOut({bad}, false); return 'made'; }} catch (e) {{ return e.name + ' ' + ran; }}")),
-                "RangeError 0",
-                "{bad}"
-            );
-            assert!(slot.take().is_none(), "{bad}: the slot is emptied");
-        }
-    }
-
-    /// `pixelsIn` answers for a `Uint8ClampedArray` on a live buffer only,
-    /// reads no property of what it is given, and leaves a copy of exactly
-    /// the array's own bytes in the slot when asked to.
-    #[test]
-    fn pixels_in_reads_a_clamped_arrays_own_bytes_and_nothing_else() {
-        let mut runtime = JsRuntime::new().unwrap();
-        let slot = runtime.pixel_slot();
-        runtime
-            .evaluate_script(
-                "var ran = 0, proto = Object.getPrototypeOf(Uint8ClampedArray.prototype); \
-                 ['length', 'byteLength', 'byteOffset', 'buffer'].forEach(function (k) { Object.defineProperty(proto, k, { get: function () { ran++; return 1; }, configurable: true }); }); \
-                 var whole = new Uint8ClampedArray([5, 6, 7, 8]), base = new ArrayBuffer(8), part = new Uint8ClampedArray(base, 2, 4); \
-                 new Uint8Array(base).set([0, 1, 2, 3, 4, 5, 6, 7]);",
-            )
-            .unwrap();
-        assert_eq!(text(&mut runtime, "return [__rk.pixelsIn(whole, false), ran].join();"), "4,0");
-        assert!(slot.take().is_none(), "nothing is kept unless asked");
-        assert_eq!(text(&mut runtime, "return [__rk.pixelsIn(whole, true), ran].join();"), "4,0");
-        assert_eq!(slot.take(), Some(vec![5, 6, 7, 8]));
-        assert_eq!(text(&mut runtime, "return [__rk.pixelsIn(part, true), ran].join();"), "4,0");
-        assert_eq!(slot.take(), Some(vec![2, 3, 4, 5]), "a view's own part of its buffer");
-        for other in [
-            "new Uint8Array(4)", "new Int8Array(4)", "new ArrayBuffer(4)", "new DataView(new ArrayBuffer(4))", "[1, 2, 3, 4]", "'abcd'", "4", "null", "undefined",
-            "Object.create(whole)", "new Proxy(whole, {})", "{ length: 4, get buffer() { ran++; return whole.buffer; } }",
-        ] {
-            assert_eq!(text(&mut runtime, &format!("return [__rk.pixelsIn({other}, true), ran].join();")), "-2,0", "{other}");
-            assert!(slot.take().is_none(), "{other}");
-        }
-        assert_eq!(
-            text(&mut runtime, "var left = new ArrayBuffer(4), gone = new Uint8ClampedArray(left); left.transfer(); return [__rk.pixelsIn(gone, true), ran].join();"),
-            "-1,0"
-        );
-        assert!(slot.take().is_none());
     }
 }
