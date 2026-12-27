@@ -414,10 +414,11 @@ impl<S: Store> Vm<S> {
 
     pub(crate) fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
         let _realm_guard = RealmGuard::enter(&self.store, self.store.active_realm());
-        if self.counting.get() {
-            self.interpret::<true>(entry, this, base, argc, construct)
-        } else {
-            self.interpret::<false>(entry, this, base, argc, construct)
+        match (self.counting.get(), self.loop_limit != u64::MAX) {
+            (true, true) => self.interpret::<true, true>(entry, this, base, argc, construct),
+            (true, false) => self.interpret::<true, false>(entry, this, base, argc, construct),
+            (false, true) => self.interpret::<false, true>(entry, this, base, argc, construct),
+            (false, false) => self.interpret::<false, false>(entry, this, base, argc, construct),
         }
     }
 
@@ -864,7 +865,7 @@ impl<S: Store> Vm<S> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn interpret<const COUNT: bool>(&self, entry: &Loaded, this: Option<S::V>, start: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
+    fn interpret<const COUNT: bool, const BOUNDED: bool>(&self, entry: &Loaded, this: Option<S::V>, start: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
         let store = &self.store;
         let registers = store.registers();
         let mut frames: Vec<Frame> = Vec::new();
@@ -1111,8 +1112,10 @@ impl<S: Store> Vm<S> {
 
                     Op::Jump { to } => pc = to as usize,
                     Op::Loop { to } => {
-                        let Some(next) = remaining.checked_sub(1) else { break 'op Halt::Interrupted };
-                        remaining = next;
+                        if BOUNDED {
+                            let Some(next) = remaining.checked_sub(1) else { break 'op Halt::Interrupted };
+                            remaining = next;
+                        }
                         charge!();
                         pc = to as usize;
                     }
@@ -1176,8 +1179,8 @@ impl<S: Store> Vm<S> {
                                 let next = self.loaded(number);
                                 let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
                                 let caller = std::mem::replace(&mut at, next);
-                                frames.push(Frame { remaining, at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
-                                remaining = self.loop_limit;
+                                frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: caller, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
+                                if BOUNDED { remaining = self.loop_limit; }
                                 (pc, base, constructing) = (0, from, construct);
                                 code = &at.f.code;
                                 feedback = &at.feedback;
@@ -1186,7 +1189,7 @@ impl<S: Store> Vm<S> {
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => {
-                                let current = Frame { remaining, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
+                                let current = Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
                                 let trace = Trace { current, callers: &frames };
                                 set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
                             }
@@ -1219,7 +1222,7 @@ impl<S: Store> Vm<S> {
                                 None => Ok(v),
                             };
                         };
-                        remaining = caller.remaining;
+                        if BOUNDED { remaining = caller.remaining; }
                         (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
                         store.set_top(top);
                         at = caller.at;
@@ -1307,7 +1310,7 @@ impl<S: Store> Vm<S> {
                     return Err(halt);
                 };
                 sync_realm(store, caller.realm);
-                remaining = caller.remaining;
+                if BOUNDED { remaining = caller.remaining; }
                 (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
                 store.set_top(top);
                 at = caller.at;
