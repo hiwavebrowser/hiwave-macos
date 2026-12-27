@@ -1,0 +1,62 @@
+==== sg-case 905d0f62e9787f08
+auto
+other other other other other other other other other other other other other other other other other other other other
+one other other one other other other other other other one two few other one other other other other other
+auto
+-1.00|-0.00|0.00|1.00|1.20|1.23|10.00|11.00|12.00|13.00|21.00|22.00|23.00|100.00|101.00|111.00|112.00|113.00|1,000.00|100,000,000,000,000,000,000.00
+1.00–1.20 [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"}]
+auto
+-1.00 US dollars|-0.00 US dollars|0.00 US dollars|1.00 US dollars|1.20 US dollars|1.23 US dollars|10.00 US dollars|11.00 US dollars|12.00 US dollars|13.00 US dollars|21.00 US dollars|22.00 US dollars|23.00 US dollars|100.00 US dollars|101.00 US dollars|111.00 US dollars|112.00 US dollars|113.00 US dollars|1,000.00 US dollars|100,000,000,000,000,000,000.00 US dollars
+1.00–1.20 US dollars [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"},{"type":"literal","value":" "},{"type":"currency","value":"US dollars"}]
+auto
+-1.00E0|-0.00E0|4.00E-3|1.00E0|1.20E0|1.23E0|1.00E1|1.10E1|1.20E1|1.30E1|2.10E1|2.20E1|2.30E1|1.00E2|1.01E2|1.11E2|1.12E2|1.13E2|1.00E3|1.00E20
+1.00E0 – 1.20E0 [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"},{"type":"exponentSeparator","value":"E"},{"type":"exponentInteger","value":"0"}]
+auto
+-1.00|-0.00|0.00|1.00|1.20|1.23|10.00|11.00|12.00|13.00|21.00|22.00|23.00|100.00|101.00|111.00|112.00|113.00|1.00K|100,000,000.00T
+1.00–1.20 [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"}]
+auto
+other other other other other other other other other other other other other other other other other other other other
+one other other one other other other other other other one two few other one other other other other other
+auto
+-1.00|-0.00|0.00400|1.00|1.20|1.23|10.0|11.0|12.0|13.0|21.0|22.0|23.0|100|101|111|112|113|1,000|100,000,000,000,000,000,000
+1.00–1.20 [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"}]
+auto
+-1.00 US dollars|-0.00 US dollars|0.00400 US dollars|1.00 US dollars|1.20 US dollars|1.23 US dollars|10.0 US dollars|11.0 US dollars|12.0 US dollars|13.0 US dollars|21.0 US dollars|22.0 US dollars|23.0 US dollars|100 US dollars|101 US dollars|111 US dollars|112 US dollars|113 US dollars|1,000 US dollars|100,000,000,000,000,000,000 US dollars
+1.00–1.20 US dollars [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"},{"type":"literal","value":" "},{"type":"currency","value":"US dollars"}]
+auto
+-1.00E0|-0.00E0|4.00E-3|1.00E0|1.20E0|1.23E0|1.00E1|1.10E1|1.20E1|1.30E1|2.10E1|2.20E1|2.30E1|1.00E2|1.01E2|1.11E2|1.12E2|1.13E2|1.00E3|1.00E20
+1.00E0 – 1.20E0 [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"},{"type":"exponentSeparator","value":"E"},{"type":"exponentInteger","value":"0"}]
+auto
+-1.00|-0.00|0.00400|1.00|1.20|1.23|10.0|11.0|12.0|13.0|21.0|22.0|23.0|100|101|111|112|113|1.00K|100,000,000T
+1.00–1.20 [{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"00"}]
+stripIfInteger
+one other other one other other other other other other other other other other other other other other other other
+one other other one other other other other other other one two few other one other other other other other
+stripIfInteger
+-1|-0|0|1|1.20|1.23|10|11|12|13|21|22|23|100|101|111|112|113|1,000|100,000,000,000,000,000,000
+1–1.20 [{"type":"integer","value":"1"}]
+stripIfInteger
+-1 US dollar|-0 US dollars|0 US dollars|1 US dollar|1.20 US dollars|1.23 US dollars|10 US dollars|11 US dollars|12 US dollars|13 US dollars|21 US dollars|22 US dollars|23 US dollars|100 US dollars|101 US dollars|111 US dollars|112 US dollars|113 US dollars|1,000 US dollars|100,000,000,000,000,000,000 US dollars
+1–1.20 US dollars [{"type":"integer","value":"1"},{"type":"literal","value":" "},{"type":"currency","value":"US dollar"}]
+stripIfInteger
+-1E0|-0E0|4E-3|1E0|1.20E0|1.23E0|1E1|1.10E1|1.20E1|1.30E1|2.10E1|2.20E1|2.30E1|1E2|1.01E2|1.11E2|1.12E2|1.13E2|1E3|1E20
+1E0 – 1.20E0 [{"type":"integer","value":"1"},{"type":"exponentSeparator","value":"E"},{"type":"exponentInteger","value":"0"}]
+stripIfInteger
+-1|-0|0|1|1.20|1.23|10|11|12|13|21|22|23|100|101|111|112|113|1K|100,000,000T
+1–1.20 [{"type":"integer","value":"1"}]
+stripIfInteger
+one other other one other other other other other other other other other other other other other other other other
+one other other one other other other other other other one two few other one other other other other other
+stripIfInteger
+-1|-0|0.00400|1|1.20|1.23|10|11|12|13|21|22|23|100|101|111|112|113|1,000|100,000,000,000,000,000,000
+1–1.20 [{"type":"integer","value":"1"}]
+stripIfInteger
+-1 US dollar|-0 US dollars|0.00400 US dollars|1 US dollar|1.20 US dollars|1.23 US dollars|10 US dollars|11 US dollars|12 US dollars|13 US dollars|21 US dollars|22 US dollars|23 US dollars|100 US dollars|101 US dollars|111 US dollars|112 US dollars|113 US dollars|1,000 US dollars|100,000,000,000,000,000,000 US dollars
+1–1.20 US dollars [{"type":"integer","value":"1"},{"type":"literal","value":" "},{"type":"currency","value":"US dollar"}]
+stripIfInteger
+-1E0|-0E0|4E-3|1E0|1.20E0|1.23E0|1E1|1.10E1|1.20E1|1.30E1|2.10E1|2.20E1|2.30E1|1E2|1.01E2|1.11E2|1.12E2|1.13E2|1E3|1E20
+1E0 – 1.20E0 [{"type":"integer","value":"1"},{"type":"exponentSeparator","value":"E"},{"type":"exponentInteger","value":"0"}]
+stripIfInteger
+-1|-0|0.00400|1|1.20|1.23|10|11|12|13|21|22|23|100|101|111|112|113|1K|100,000,000T
+1–1.20 [{"type":"integer","value":"1"}]
+# ok
