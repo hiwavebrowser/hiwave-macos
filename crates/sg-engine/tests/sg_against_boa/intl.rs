@@ -245,3 +245,8 @@ fn relative_time_matches_chrome() {
 fn locale_info_matches_chrome() {
     as_chrome("LOCALE_INFO", vec![include_str!("../chrome148/LOCALE_INFO.js").to_owned()]);
 }
+
+#[test]
+fn display_names_match_chrome() {
+    as_chrome("DISPLAY_NAMES", vec![include_str!("../chrome148/DISPLAY_NAMES.js").to_owned()]);
+}
