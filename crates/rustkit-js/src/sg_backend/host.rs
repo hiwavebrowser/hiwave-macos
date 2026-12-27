@@ -427,18 +427,48 @@ fn rk_utf8_encode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Lo
 }
 
 fn rk_utf8_decode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(bytes) = read_bytes_from(cx, args.get(0))? else {
-        return cx.string("");
-    };
-    let fatal = cx.to_boolean(args.get(1));
-    if fatal {
-        match String::from_utf8(bytes) {
-            Ok(s) => cx.string(&s),
-            Err(_) => Err(cx.type_error("The encoded data was not valid for encoding utf-8")),
+    let bytes = read_bytes_from(cx, args.get(0))?.unwrap_or_default();
+    let finish = cx.to_boolean(args.get(1));
+    let mut text = String::new();
+    let mut used = 0usize;
+    let mut malformed = false;
+    let mut rest = bytes.as_slice();
+    while !rest.is_empty() {
+        match std::str::from_utf8(rest) {
+            Ok(valid) => {
+                text.push_str(valid);
+                used += rest.len();
+                break;
+            }
+            Err(err) => {
+                let good = err.valid_up_to();
+                if good > 0 {
+                    text.push_str(std::str::from_utf8(&rest[..good]).unwrap_or_default());
+                    used += good;
+                }
+                match err.error_len() {
+                    Some(bad) => {
+                        malformed = true;
+                        text.push('\u{FFFD}');
+                        used += bad;
+                        rest = &rest[good + bad..];
+                    }
+                    None => {
+                        if finish {
+                            malformed = true;
+                            text.push('\u{FFFD}');
+                            used += rest.len() - good;
+                        }
+                        break;
+                    }
+                }
+            }
         }
-    } else {
-        cx.string(&String::from_utf8_lossy(&bytes))
     }
+    let t = cx.string(&text)?;
+    let u = cx.number(used as f64);
+    let m = cx.boolean(malformed);
+    cx.array_of(&[t, u, m])
 }
 
 fn rk_binary_decode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
