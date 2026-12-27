@@ -117,7 +117,7 @@ const MUST_STOP: &[&str] = &[
     "print((5).toLocaleString('en-GB'));",
     "print((5).toLocaleString(['de', 'en']));",
     "print((5).toLocaleString('en-u-nu-latn'));",
-    "print((5).toLocaleString('en', {roundingMode: 'floor'}));",
+    "print((5).toLocaleString('en', {roundingPriority: 'lessPrecision'}));",
     "try { (5).toLocaleString('\\ud800'); } catch (e) { print(e.message); }",
 ];
 
@@ -249,4 +249,9 @@ fn locale_info_matches_chrome() {
 #[test]
 fn display_names_match_chrome() {
     as_chrome("DISPLAY_NAMES", vec![include_str!("../chrome148/DISPLAY_NAMES.js").to_owned()]);
+}
+
+#[test]
+fn rounding_modes_match_chrome() {
+    as_chrome("ROUNDING_MODE", vec![include_str!("../chrome148/ROUNDING_MODE.js").to_owned()]);
 }

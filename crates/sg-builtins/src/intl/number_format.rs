@@ -69,6 +69,7 @@ pub(super) struct Settings {
     /// The least number of digits before the point.
     pub(super) whole: u32,
     pub(super) digits: Digits,
+    pub(super) rounding: usize,
 }
 
 pub(super) const NOTATIONS: [&str; 4] = ["standard", "compact", "scientific", "engineering"];
@@ -82,12 +83,12 @@ const ALWAYS_GROUPED: usize = 1;
 const TWO_BEFORE_A_GROUP: usize = 2;
 const NOT_GROUPED: usize = 3;
 const SIGNS: [&str; 5] = ["auto", "never", "always", "exceptZero", "negative"];
-const ROUNDINGS: [&str; 9] =
+pub(super) const ROUNDINGS: [&str; 9] =
     ["halfExpand", "ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfTrunc", "halfEven"];
 const INCREMENTS: [u32; 15] = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000];
 
 /// The bits [`Settings::packed`] gives each of its numbers.
-const WIDTHS: [u32; 8] = [1, 3, 2, 3, 5, 2, 7, 7];
+const WIDTHS: [u32; 5] = [1, 5, 2, 8, 14];
 
 impl Settings {
     pub(super) const fn plain(locale: usize) -> Settings {
@@ -97,6 +98,7 @@ impl Settings {
             notation: 0,
             grouping: 0,
             sign: 0,
+            rounding: 0,
             whole: 1,
             digits: Digits::Fraction { least: 0, most: 3 },
         }
@@ -109,14 +111,15 @@ impl Settings {
         let style = Style::read(cx, options)?;
         let mut notation = options.one_of("notation", &NOTATIONS)?;
         let whole = options.number("minimumIntegerDigits", 1, 21)?.unwrap_or(1);
-        let digits = read_digits(cx, options, style, notation)?;
+        let mut rounding = 0;
+        let digits = read_digits(cx, options, style, notation, &mut rounding)?;
         let long = options.one_of("compactDisplay", &["short", "long"])? == 1;
         let grouping = grouping(cx, options)?.unwrap_or(if notation == COMPACT { TWO_BEFORE_A_GROUP } else { 0 });
         let sign = options.one_of("signDisplay", &SIGNS)?;
         if notation == COMPACT && long {
             notation = COMPACT_LONG;
         }
-        Ok(Settings { locale, style, notation, grouping, sign, whole, digits })
+        Ok(Settings { locale, style, notation, grouping, sign, whole, digits, rounding })
     }
 
     /// The 30 shared settings bits and 20 style bits fit exactly in a single JS number.
@@ -136,20 +139,18 @@ impl Settings {
 
     /// All of it but the style in one number that is not negative.
     pub(super) fn packed(&self) -> i32 {
-        let (kind, least, most) = match self.digits {
-            Digits::Fraction { least, most } => (0, least, most),
-            Digits::Significant { least, most } => (1, least, most),
-            Digits::Short => (2, 0, 0),
+        // 101² fraction pairs and 22² significant pairs leave room for compact in 14 bits.
+        let digits = match self.digits {
+            Digits::Fraction { least, most } => least * 101 + most,
+            Digits::Significant { least, most } => 10201 + least * 22 + most,
+            Digits::Short => 10201 + 484,
         };
         let parts = [
             self.locale as u32,
-            self.notation as u32,
+            (self.notation * 5 + self.sign) as u32,
             self.grouping as u32,
-            self.sign as u32,
-            self.whole,
-            kind,
-            least,
-            most,
+            self.whole * 9 + self.rounding as u32,
+            digits,
         ];
         parts.iter().zip(WIDTHS).fold(0, |all, (part, width)| all << width | part) as i32
     }
@@ -161,19 +162,20 @@ impl Settings {
             *part = rest & ((1 << width) - 1);
             rest >>= width;
         }
-        let [locale, notation, grouping, sign, whole, kind, least, most] = parts;
-        let digits = match kind {
-            0 => Digits::Fraction { least, most },
-            1 => Digits::Significant { least, most },
+        let [locale, format, grouping, precision, pair] = parts;
+        let digits = match pair {
+            0..=10200 => Digits::Fraction { least: pair / 101, most: pair % 101 },
+            10201..=10684 => Digits::Significant { least: (pair - 10201) / 22, most: (pair - 10201) % 22 },
             _ => Digits::Short,
         };
         Settings {
             locale: locale as usize,
             style: Style::Decimal,
-            notation: notation as usize,
+            notation: (format / 5) as usize,
             grouping: grouping as usize,
-            sign: sign as usize,
-            whole,
+            sign: (format % 5) as usize,
+            whole: precision / 9,
+            rounding: (precision % 9) as usize,
             digits,
         }
     }
@@ -205,6 +207,7 @@ pub(super) fn read_digits<S: Store>(
     options: &Options<'_, '_, S>,
     style: Style,
     notation: usize,
+    rounding: &mut usize,
 ) -> Result<Digits, Halt> {
     const FRACTION: [&str; 2] = ["minimumFractionDigits", "maximumFractionDigits"];
     const SIGNIFICANT: [&str; 2] = ["minimumSignificantDigits", "maximumSignificantDigits"];
@@ -214,8 +217,8 @@ pub(super) fn read_digits<S: Store>(
     if !INCREMENTS.contains(&increment) {
         return Err(cx.range_error("roundingIncrement value is out of range."));
     }
-    let otherwise = options.one_of("roundingMode", &ROUNDINGS)?
-        + options.one_of("roundingPriority", &["auto", "morePrecision", "lessPrecision"])?
+    *rounding = options.one_of("roundingMode", &ROUNDINGS)?;
+    let otherwise = options.one_of("roundingPriority", &["auto", "morePrecision", "lessPrecision"])?
         + options.one_of("trailingZeroDisplay", &["auto", "stripIfInteger"])?;
     if otherwise != 0 || increment != 1 {
         return Err(Halt::Unsupported("a number rounded in another way than usual"));
@@ -272,7 +275,7 @@ fn grouping<S: Store>(cx: &Scope<'_, S>, options: &Options<'_, '_, S>) -> Result
 
 /// A number to be written: whether a minus sign goes with it, which it does with negative zero, and how large it is.
 pub(super) struct Number {
-    negative: bool,
+    pub(super) negative: bool,
     pub(super) size: Size,
 }
 
@@ -335,18 +338,18 @@ impl Settings {
     }
 
     /// Rounds `number`, and says how many digits it has to show after the point.
-    fn round(&self, number: &mut Decimal) -> usize {
+    fn round(&self, number: &mut Decimal, negative: bool) -> usize {
         let least = match self.digits {
             Digits::Fraction { least, most } => {
-                number.round(-i64::from(most));
+                number.round(-i64::from(most), ROUNDINGS[self.rounding], negative);
                 i64::from(least)
             }
             Digits::Significant { least, most } => {
-                number.round(number.magnitude() + 1 - i64::from(most));
+                number.round(number.magnitude() + 1 - i64::from(most), ROUNDINGS[self.rounding], negative);
                 i64::from(least) - 1 - number.magnitude()
             }
             Digits::Short => {
-                number.round((number.magnitude() - 1).min(0));
+                number.round((number.magnitude() - 1).min(0), ROUNDINGS[self.rounding], negative);
                 0
             }
         };
@@ -355,31 +358,31 @@ impl Settings {
 
     /// Rounds `number`, which the compact notation counts in thousands, millions and so on: gives how many times a
     /// thousand was taken out of it, and how many digits it has to show after the point.
-    pub(super) fn scale(&self, number: &mut Decimal) -> (i64, usize) {
+    pub(super) fn scale(&self, number: &mut Decimal, negative: bool) -> (i64, usize) {
         if !self.is_compact() {
-            return (0, self.round(number));
+            return (0, self.round(number, negative));
         }
         let most = THOUSANDS.len() as i64;
         let power = (number.magnitude() / 3).clamp(0, most);
         number.shift(-3 * power);
-        let after = self.round(number);
+        let after = self.round(number, negative);
         // Rounded up to a thousand of a thing, it is one of the next: 999,999 is `1M`.
         if number.magnitude() == 3 && power < most {
             number.shift(-3);
-            return (power + 1, self.round(number));
+            return (power + 1, self.round(number, negative));
         }
         (power, after)
     }
 
     /// Scale the significand and account for a carry across the exponent boundary.
-    fn scientific(&self, number: &mut Decimal) -> (i64, usize) {
+    fn scientific(&self, number: &mut Decimal, negative: bool) -> (i64, usize) {
         let step = if self.notation == ENGINEERING { 3 } else { 1 };
         let exponent = number.magnitude().div_euclid(step) * step;
         number.shift(-exponent);
-        let after = self.round(number);
+        let after = self.round(number, negative);
         if number.magnitude() == step {
             number.shift(-step);
-            return (exponent + step, self.round(number));
+            return (exponent + step, self.round(number, negative));
         }
         (exponent, after)
     }
@@ -395,7 +398,7 @@ impl Settings {
                 if self.style == Style::Percent {
                     n.shift(2);
                 }
-                (power, after) = if scientific { self.scientific(n) } else { self.scale(n) };
+                (power, after) = if scientific { self.scientific(n, number.negative) } else { self.scale(n, number.negative) };
                 n.is_zero()
             }
         };
@@ -650,7 +653,7 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
     }
     say("signDisplay", SIGNS[settings.sign])?;
     count("roundingIncrement", 1)?;
-    say("roundingMode", "halfExpand")?;
+    say("roundingMode", ROUNDINGS[settings.rounding])?;
     say("roundingPriority", if settings.digits == Digits::Short { "morePrecision" } else { "auto" })?;
     say("trailingZeroDisplay", "auto")?;
     Ok(found)
@@ -669,6 +672,7 @@ mod tests {
             notation: 2,
             grouping: 3,
             sign: 4,
+            rounding: 8,
             whole: 21,
             digits: Digits::Fraction { least: 99, most: 100 },
         };

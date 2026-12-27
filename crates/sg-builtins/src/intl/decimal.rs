@@ -62,29 +62,47 @@ impl Decimal {
         }
     }
 
-    /// Rounds to a multiple of `10^last`, a half away from zero.
-    pub(super) fn round(&mut self, last: i64) {
-        self.round_at(last, false);
-    }
-
     /// ICU relative time uses three places and rounds a tie to the even digit.
     pub(super) fn round_time(&mut self) {
-        self.round_at(-3, true);
+        self.round(-3, "halfEven", false);
     }
 
     pub(super) fn is_one(&self) -> bool {
         self.point == 1 && self.digits == [1]
     }
 
-    fn round_at(&mut self, last: i64, ties_even: bool) {
+    /// The digits store the magnitude. Directed modes also need the original sign.
+    pub(super) fn round(&mut self, last: i64, mode: &str, negative: bool) {
+        if self.is_zero() {
+            return;
+        }
+        let away = match mode {
+            "ceil" => !negative,
+            "floor" => negative,
+            "expand" => true,
+            _ => false,
+        };
         let Ok(keep) = usize::try_from(self.point - last) else {
-            *self = Decimal::default();
+            // Even the first discarded place is zero. Reuse the digit buffer.
+            self.digits.clear();
+            if away {
+                self.digits.push(1);
+                self.point = last + 1;
+            } else {
+                self.point = 0;
+            }
             return;
         };
-        let Some(next) = self.digits.get(keep) else { return };
-        let tie = *next == 5 && self.digits.len() == keep + 1;
-        let even = keep == 0 || self.digits[keep - 1] % 2 == 0;
-        let up = *next >= 5 && !(ties_even && tie && even);
+        let Some(&next) = self.digits.get(keep) else { return };
+        let up = match mode {
+            "ceil" | "floor" | "expand" | "trunc" => away,
+            _ if next != 5 || self.digits.len() > keep + 1 => next >= 5,
+            "halfCeil" => !negative,
+            "halfFloor" => negative,
+            "halfTrunc" => false,
+            "halfEven" => keep > 0 && self.digits[keep - 1] % 2 != 0,
+            _ => true,
+        };
         self.digits.truncate(keep);
         if up {
             while self.digits.last() == Some(&9) {
@@ -129,7 +147,7 @@ mod tests {
 
     fn rounded(text: &str, last: i64) -> (String, String) {
         let mut number = Decimal::parse(text.as_bytes()).unwrap();
-        number.round(last);
+        number.round(last, "halfExpand", false);
         number.text(1, 0)
     }
 

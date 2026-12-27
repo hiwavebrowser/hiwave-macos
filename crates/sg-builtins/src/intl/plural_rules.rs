@@ -44,7 +44,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     let long = options.one_of("compactDisplay", &["short", "long"])? == 1;
     settings.whole = options.number("minimumIntegerDigits", 1, 21)?.unwrap_or(1);
-    settings.digits = read_digits(cx, &options, Style::Decimal, settings.notation)?;
+    settings.digits = read_digits(cx, &options, Style::Decimal, settings.notation, &mut settings.rounding)?;
     if settings.notation == COMPACT && long {
         settings.notation = COMPACT_LONG;
     }
@@ -69,8 +69,9 @@ fn rules_of<S: Store>(cx: &Scope<'_, S>, this: Local, method: &str) -> Result<(S
 
 /// The form that goes with `number` as `settings` would write it: `1.0 days`, but `1 day`.
 fn form(settings: Settings, ordinal: bool, number: Number) -> &'static str {
+    let negative = number.negative;
     let Size::Finite(mut number) = number.size else { return "other" };
-    let (power, after) = settings.scale(&mut number);
+    let (power, after) = settings.scale(&mut number, negative);
     number.shift(3 * power);
     let (whole, fraction) = number.text(1, if power == 0 { after } else { 0 });
     if !ordinal {
@@ -143,7 +144,7 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
     }
     put("pluralCategories", list)?;
     count("roundingIncrement", 1)?;
-    say("roundingMode", "halfExpand")?;
+    say("roundingMode", super::number_format::ROUNDINGS[settings.rounding])?;
     say("roundingPriority", if settings.digits == Digits::Short { "morePrecision" } else { "auto" })?;
     say("trailingZeroDisplay", "auto")?;
     Ok(found)
