@@ -319,3 +319,12 @@ fn html_document_interface_chrome_148() {
     assert_eq!(thrown(&b, "new HTMLDocument()"), "TypeError");
     assert_eq!(thrown(&b, "HTMLDocument()"), "TypeError");
 }
+
+/// Chrome for Testing 148.0.7778.216 keeps the XML factory separate.
+#[test]
+fn html_document_interface_excludes_xml_factory() {
+    let b = bound();
+    assert_eq!(ev(&b, "var x = document.implementation.createDocument(null, 'x'); \
+        [x instanceof HTMLDocument, x instanceof XMLDocument, x instanceof Document].join()"),
+        "false,true,true");
+}
