@@ -637,6 +637,12 @@
         'min-inline-size': sizeOk('min'), 'min-block-size': sizeOk('min'),
         'max-inline-size': sizeOk('max'), 'max-block-size': sizeOk('max'),
         display: displayOk,
+        'white-space': function (v) {
+            if (/^(normal|pre|pre-wrap|pre-line)$/.test(v)) return true;
+            var parts = v.split(/\s+/), wrap = /^(wrap|nowrap)$/, spaces = /^(collapse|preserve|preserve-breaks|break-spaces)$/;
+            if (parts.length === 1) return wrap.test(v) || spaces.test(v);
+            return parts.length === 2 && (wrap.test(parts[0]) && spaces.test(parts[1]) || spaces.test(parts[0]) && wrap.test(parts[1]));
+        },
         'text-wrap-mode': function (v) { return /^(wrap|nowrap)$/.test(v); },
         'text-wrap': function (v) { return /^(wrap|nowrap)$/.test(v); },
         'white-space-collapse': function (v) { return /^(collapse|preserve|preserve-breaks|break-spaces)$/.test(v); },
