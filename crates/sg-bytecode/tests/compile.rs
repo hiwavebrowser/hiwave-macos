@@ -113,9 +113,9 @@ fn not_built(f: &sg_bytecode::Function) -> Option<&'static str> {
 #[test]
 fn a_function_with_something_not_built_is_made_and_stops_when_called() {
     for (source, what, name, length) in [
-        ("var o = { m(a, b) { if (false) import('./a.js', { with: { type: 'json' } }); } };", "import attributes", "m", 2),
-        ("class A { m() { if (false) import('./a.js', { with: { type: 'json' } }); } }", "import attributes", "m", 0),
-        ("function f(a) { if (false) import('./a.js', { with: { type: 'json' } }); }", "import attributes", "f", 1),
+        ("var o = { m(a, b) { delete a; } };", "delete of a name", "m", 2),
+        ("class A { m() { delete this?.a; } }", "delete of an optional chain", "m", 0),
+        ("function f(a) { delete this?.a; }", "delete of an optional chain", "f", 1),
         ("var h = function (a, b, c) { delete a; };", "delete of a name", "h", 3),
         ("var k = (a = 1, b) => { delete a; };", "delete of a name", "k", 0),
     ] {
