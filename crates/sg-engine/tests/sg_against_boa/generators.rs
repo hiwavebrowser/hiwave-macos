@@ -124,12 +124,17 @@ fn generator_methods_and_block_declarations_work() {
             typeof g,
         );
     ";
-    for stress in [0, 1] {
-        assert_eq!(
-            sg_engine::SgEngine::with_stress(stress).try_run(program).as_deref(),
-            Ok("10,20 m 42 comp b,1 2 3 7,8 9 undefined\n# ok\n")
-        );
-    }
+    super::on_script_thread(move || {
+        for stress in [0, 1] {
+            assert_eq!(
+                sg_engine::SgEngine::with_stress(stress)
+                    .try_run(program)
+                    .map(|o| o.render())
+                    .as_deref(),
+                Ok("10,20 m 42 comp b,1 2 3 7,8 9 undefined\n# ok\n")
+            );
+        }
+    });
 }
 
 /// What is not built yet: each stops the program, where it is created or where it is first used.
