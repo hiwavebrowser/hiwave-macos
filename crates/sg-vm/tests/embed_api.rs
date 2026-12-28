@@ -222,3 +222,56 @@ fn annex_b_direct_eval_and_classic_script_hoisting() {
         assert_eq!(cx.peek(gef).as_int32(), Some(42));
     }
 }
+
+#[test]
+fn direct_eval_super_private_new_target_and_strict_errors() {
+    let mut vm = Vm::new(Model::new(4096, 1)).unwrap();
+    vm.set_native_stack(128 << 10);
+    {
+        let cx = vm.scope();
+        let global = cx.at(intrinsic::GLOBAL);
+        let eval_fn = cx.function("eval", 1, stub_eval::<Model>).unwrap();
+        cx.define(global, cx.key("eval").unwrap(), eval_fn, Attrs::DATA).unwrap();
+        cx.keep(sg_vm::kept::EVAL, eval_fn);
+    }
+
+    let source = r#"
+        class Base {
+            constructor(v) { this.v = v; }
+            greet() { return 'base:' + this.v; }
+            static tag() { return 'BASE'; }
+        }
+        class Sub extends Base {
+            #secret = 41;
+            field = eval('new.target') === undefined && eval('this.#secret') === 41 && eval('super.greet()') === 'base:7';
+            static sfield = eval('super.tag()') + ':' + (eval('new.target') === undefined);
+            constructor(v) {
+                var beforeErr = '';
+                try { eval('this'); } catch (e) { beforeErr = e.name; }
+                eval('super(v)');
+                this.beforeErr = beforeErr;
+                this.nt = eval('new.target') === Sub;
+                this.priv = eval('this.#secret + 1');
+                this.sup = eval('super.greet()');
+            }
+            readPriv() { return eval('this.#secret'); }
+        }
+        var s = new Sub(7);
+        var errs = '';
+        try { (function () { 'use strict'; eval('var eval = 1;'); })(); } catch (e) { errs += e.name + ','; }
+        try { eval('super.x'); } catch (e) { errs += e.name + ','; }
+        try { eval('super()'); } catch (e) { errs += e.name + ','; }
+        try { eval('new.target'); } catch (e) { errs += e.name + ','; }
+        try { eval('this.#secret'); } catch (e) { errs += e.name + ','; }
+        try { class Bad { x = eval('arguments'); } new Bad(); } catch (e) { errs += e.name; }
+        globalThis.__out = s.beforeErr + '|' + s.nt + '|' + s.priv + '|' + s.sup + '|' + s.field + '|' + Sub.sfield + '|' + s.readPriv() + '|' + errs;
+    "#;
+    let prog = vm.load(&sg_bytecode::compile_script(source, 4 << 20).unwrap()).unwrap();
+    vm.run(prog).unwrap();
+    let cx = vm.scope();
+    let out = cx.get_named(cx.at(intrinsic::GLOBAL), "__out").unwrap();
+    assert_eq!(
+        String::from_utf16_lossy(&cx.units(out)),
+        "ReferenceError|true|42|base:7|true|BASE:true|41|SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError"
+    );
+}

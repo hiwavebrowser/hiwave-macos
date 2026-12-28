@@ -301,6 +301,8 @@ struct Context {
     bound_this: bool,
     /// That class has fields, which `super(...)` gives the object it returns.
     fields: bool,
+    /// Inside a class field initializer or static initialization block (forbids direct `eval("arguments")`).
+    in_field_init: bool,
 }
 
 struct Unit<'a> {
@@ -1016,7 +1018,7 @@ impl<'a> Body<'a, '_> {
         let (proto, f) = (self.temp()?, self.temp()?);
         self.asm.emit(Op::NewObject { d: proto });
         let flags = Flags { strict: true, class: true, derived, number_key, ..Flags::default() };
-        let in_constructor = Context { home: Home::Prototype, bound_this: derived, fields: has_fields };
+        let in_constructor = Context { home: Home::Prototype, bound_this: derived, fields: has_fields, in_field_init: false };
         let name = c.name;
         let constructor = match c.constructor {
             Some(k) => self.nest(c.span, |unit, chain| {
@@ -1184,7 +1186,7 @@ impl<'a> Body<'a, '_> {
             let method = Flags { strict: true, method: true, ..Flags::default() };
             let fields = self.nest(None, |unit, chain| {
                 unit.inner(chain, String::new(), method, 0, 0, |b| {
-                    b.ctx = Context { home: Home::Prototype, ..Context::default() };
+                    b.ctx = Context { home: Home::Prototype, in_field_init: true, ..Context::default() };
                     b.fields(elements, &given)
                 })
             })?;
@@ -1224,9 +1226,11 @@ impl<'a> Body<'a, '_> {
                             // The key is its argument: a function or class with no name is named after it.
                             let value = self.nest(None, |unit, chain| {
                                 unit.inner(chain, String::new(), method, 1, 0, |b| {
-                                    b.ctx = Context { home: Home::Class, ..Context::default() };
+                                    b.ctx = Context { home: Home::Class, in_field_init: true, ..Context::default() };
+                                    let has_eval = contains(init, ContainsSymbol::DirectEval);
+                                    b.has_direct_eval = has_eval;
                                     let t = b.temp()?;
-                                    b.no_new_target(contains(init, ContainsSymbol::NewTarget))?;
+                                    b.no_new_target(has_eval || contains(init, ContainsSymbol::NewTarget))?;
                                     b.named_value(init, 2, is_number(field.name()), t)?;
                                     b.asm.emit(Op::Return { a: t });
                                     Ok(())
@@ -1250,9 +1254,11 @@ impl<'a> Body<'a, '_> {
                         Some(init) => {
                             let value = self.nest(None, |unit, chain| {
                                 unit.inner(chain, String::new(), method, 1, 0, |b| {
-                                    b.ctx = Context { home: Home::Class, ..Context::default() };
+                                    b.ctx = Context { home: Home::Class, in_field_init: true, ..Context::default() };
+                                    let has_eval = contains(init, ContainsSymbol::DirectEval);
+                                    b.has_direct_eval = has_eval;
                                     let t = b.temp()?;
-                                    b.no_new_target(contains(init, ContainsSymbol::NewTarget))?;
+                                    b.no_new_target(has_eval || contains(init, ContainsSymbol::NewTarget))?;
                                     b.named_value(init, 2, false, t)?;
                                     b.asm.emit(Op::Return { a: t });
                                     Ok(())
@@ -1272,7 +1278,7 @@ impl<'a> Body<'a, '_> {
                 ClassElement::StaticBlock(block) => {
                     let (w, this) = (self.temp()?, self.temp()?);
                     let none = FormalParameterList::default();
-                    let in_class = Context { home: Home::Class, ..Context::default() };
+                    let in_class = Context { home: Home::Class, in_field_init: true, ..Context::default() };
                     let run = self.nest(None, |unit, chain| nested(unit, chain, String::new(), method, in_class, None, &none, block.statements(), block.scopes(), None))?;
                     let env = self.env();
                     self.asm.emit(Op::Closure { d: w, f: run, env });
@@ -1295,12 +1301,18 @@ impl<'a> Body<'a, '_> {
     /// The body of the function that gives a new object, its `this`, a class's fields.
     /// `given` are the class's private methods and accessors, as its `%methods` array holds them.
     fn fields(&mut self, elements: &[ClassElement], given: &[(Sym, bool)]) -> R {
+        let has_eval = elements.iter().any(|e| match e {
+            ClassElement::FieldDefinition(f) => f.initializer().is_some_and(|i| contains(i, ContainsSymbol::DirectEval)),
+            ClassElement::PrivateFieldDefinition(f) => f.initializer().is_some_and(|i| contains(i, ContainsSymbol::DirectEval)),
+            _ => false,
+        });
+        self.has_direct_eval = has_eval;
         let reads_target = |e: &ClassElement| match e {
             ClassElement::FieldDefinition(f) => f.initializer().is_some_and(|i| contains(i, ContainsSymbol::NewTarget)),
             ClassElement::PrivateFieldDefinition(f) => f.initializer().is_some_and(|i| contains(i, ContainsSymbol::NewTarget)),
             _ => false,
         };
-        self.no_new_target(elements.iter().any(reads_target))?;
+        self.no_new_target(has_eval || elements.iter().any(reads_target))?;
         self.uses_this = true;
         if !given.is_empty() {
             let top = self.top;
@@ -2802,7 +2814,9 @@ impl<'a> Body<'a, '_> {
                     self.emit_delete_elem(d, v, k);
                 }
             },
-            OptionalOperationKind::PrivatePropertyAccess { .. } => return unsupported("private name"),
+            OptionalOperationKind::PrivatePropertyAccess { .. } => {
+                return Err(CompileError::Syntax("Private fields can not be deleted".to_owned()));
+            }
             OptionalOperationKind::Call { args } => {
                 let top = self.top;
                 let argc = self.arguments(args)?;

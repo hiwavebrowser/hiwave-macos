@@ -110,14 +110,26 @@ pub struct EvalScope {
     pub block_lex: bool,
     /// Static bindings stored in this scope's heap `Env` slots.
     pub bindings: Vec<EvalBinding>,
+    /// Private names (`#x` descriptions) stored in this scope's heap `Env` slots.
+    pub private: Vec<(String, u16)>,
 }
 
 /// Static lexical/variable environment snapshot at a direct `eval(...)` call site.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EvalSite {
     pub strict: bool,
     pub in_function: bool,
     pub arrow: bool,
+    /// `0` = none, `1` = prototype (`super.x` via `%home`), `2` = class (`super.x` via `%class`).
+    pub home: u8,
+    /// True inside a derived class constructor (where `super(...)` is allowed and `this` is in `%this`).
+    pub bound_this: bool,
+    /// True when the enclosing derived class has instance fields to install after `super(...)`.
+    pub fields: bool,
+    /// True when `new.target` is syntactically permitted at the `eval` site.
+    pub allow_new_target: bool,
+    /// True inside a class field initializer or static initialization block (forbids `arguments`).
+    pub in_field_init: bool,
     /// Enclosing heap environments ordered outermost to innermost, matching the runtime `Env` chain.
     pub scopes: Vec<EvalScope>,
 }
