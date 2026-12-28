@@ -25,6 +25,7 @@ unsafe impl Word for Value {
         Value::from_bits(bits)
     }
 
+    #[inline]
     fn pointer(kind: u16, addr: u64) -> Value {
         match kind & BIGINT {
             STRING => Value::string(addr),
@@ -34,6 +35,7 @@ unsafe impl Word for Value {
         }
     }
 
+    #[inline]
     fn addr(self) -> Option<u64> {
         self.is_heap_pointer().then_some(self.payload())
     }
