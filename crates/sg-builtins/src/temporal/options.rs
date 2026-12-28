@@ -176,7 +176,18 @@ pub(crate) fn get_relative_to<S: Store>(
         let zdt: ZonedDateTime = get_temporal(cx, v, Class::TemporalZonedDateTime, "Temporal.ZonedDateTime")?;
         return Ok(Some(RelativeTo::ZonedDateTime(zdt)));
     }
-    Err(cx.range_error("Unsupported relativeTo object"))
+    if cx.class(v) == Class::TemporalPlainDateTime {
+        let pdt: temporal_rs::PlainDateTime =
+            get_temporal(cx, v, Class::TemporalPlainDateTime, "Temporal.PlainDateTime")?;
+        return Ok(Some(RelativeTo::PlainDate(pdt.to_plain_date())));
+    }
+    let tz_val = cx.get_named(v, "timeZone")?;
+    if !cx.is_undefined(tz_val) {
+        let zdt = super::zoned_date_time::to_zoned_date_time(cx, v, cx.undefined())?;
+        return Ok(Some(RelativeTo::ZonedDateTime(zdt)));
+    }
+    let pd = super::plain_date::to_plain_date(cx, v, None)?;
+    Ok(Some(RelativeTo::PlainDate(pd)))
 }
 
 pub(crate) fn to_i64_if_integral<S: Store>(cx: &Scope<'_, S>, val: Local, name: &str) -> Result<i64, Halt> {

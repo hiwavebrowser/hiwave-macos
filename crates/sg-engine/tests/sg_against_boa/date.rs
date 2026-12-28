@@ -344,6 +344,22 @@ fn temporal_core_works() {
             "var errs = []; try { Temporal.Instant(0n); } catch (e) { errs.push(e.name); } try { Temporal.Instant.fromEpochMilliseconds(0).valueOf(); } catch (e) { errs.push(e.name); } try { new Temporal.Duration(1, -1); } catch (e) { errs.push(e.name); } print(errs.join(','), Temporal.Now.timeZoneId());",
             "TypeError,TypeError,RangeError UTC\n# ok\n",
         ),
+        (
+            "var d = Temporal.PlainDate.from('2024-02-28').add({days: 2}); print(d.toString(), d.year, d.month, d.day, d.inLeapYear, d.daysInMonth, d.toPlainYearMonth().toString(), d.toPlainMonthDay().toString());",
+            "2024-03-01 2024 3 1 true 31 2024-03 03-01\n# ok\n",
+        ),
+        (
+            "var t = Temporal.PlainTime.from('14:30:45.5').add({hours: 2, minutes: 45}); print(t.toString(), t.hour, t.minute, t.second, t.millisecond, t.round('minute').toString());",
+            "17:15:45.5 17 15 45 500 17:16:00\n# ok\n",
+        ),
+        (
+            "var dt = Temporal.PlainDateTime.from('2024-07-04T12:30:00'); var zdt = dt.toZonedDateTime('America/New_York'); print(dt.toString(), zdt.toString(), zdt.offset, zdt.hoursInDay, zdt.withTimeZone('UTC').hour);",
+            "2024-07-04T12:30:00 2024-07-04T12:30:00-04:00[America/New_York] -04:00 24 16\n# ok\n",
+        ),
+        (
+            "var ym = Temporal.PlainYearMonth.from('2024-02'); var md = Temporal.PlainMonthDay.from('07-04'); print(ym.daysInMonth, ym.add({months: 1}).toString(), md.toPlainDate({year: 2026}).toString(), new Intl.DurationFormat('en', {style: 'short'}).format(Temporal.Duration.from({hours: 1, minutes: 30})));",
+            "29 2024-03 2026-07-04 1 hr, 30 min\n# ok\n",
+        ),
     ];
     on_script_thread(move || {
         for (source, expected) in cases {

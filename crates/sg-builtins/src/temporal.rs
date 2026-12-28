@@ -1,10 +1,17 @@
 //! `Temporal` (ECMA-262 / TC39 Temporal) backed by `temporal_rs` + `timezone_provider`.
 pub(crate) mod duration;
+pub(crate) mod fields;
 pub(crate) mod instant;
 mod now;
 pub(crate) mod options;
+pub(crate) mod plain_date;
+pub(crate) mod plain_date_time;
+pub(crate) mod plain_month_day;
+pub(crate) mod plain_time;
+pub(crate) mod plain_year_month;
+pub(crate) mod zoned_date_time;
 
-use crate::{absent, global, Out};
+use crate::{global, Out};
 use sg_bigint::BigInt;
 use sg_vm::{kept, names, Args, Attrs, Class, ErrorKind, Halt, Key, Local, NativeFn, Scope, Store};
 use temporal_rs::error::ErrorKind as TErrorKind;
@@ -48,7 +55,13 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
             "Now" => now::install(&cx, ns)?,
             "Instant" => instant::install(&cx, ns)?,
             "Duration" => duration::install(&cx, ns)?,
-            _ => absent(&cx, ns, &[name])?,
+            "PlainDate" => plain_date::install(&cx, ns)?,
+            "PlainTime" => plain_time::install(&cx, ns)?,
+            "PlainDateTime" => plain_date_time::install(&cx, ns)?,
+            "PlainYearMonth" => plain_year_month::install(&cx, ns)?,
+            "PlainMonthDay" => plain_month_day::install(&cx, ns)?,
+            "ZonedDateTime" => zoned_date_time::install(&cx, ns)?,
+            _ => {}
         }
     }
     cx.define(ns, Key::TO_STRING_TAG, cx.string("Temporal")?, Attrs::CONFIGURABLE)?;

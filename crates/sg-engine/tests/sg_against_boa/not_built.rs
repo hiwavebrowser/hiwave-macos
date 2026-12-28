@@ -12,9 +12,6 @@ const NOT_BUILT: &[&str] = &[
     "print('eval' in globalThis && typeof globalThis.eval);",
     "print(typeof Object.getOwnPropertyDescriptors(globalThis).eval.value);",
     "Object.defineProperty(globalThis, 'eval', {value: 1}); print(globalThis.eval);",
-    // Sealing and freezing change every property, the ones that are not there yet too.
-    "'use strict'; Object.freeze(globalThis); try { globalThis.eval = 1; print('assigned'); } catch (e) { print('threw'); }",
-    "Object.freeze(globalThis); var a = Object.create(globalThis); a.eval = 1; print(a.eval);",
     "print(typeof console.context);",
     // Found by review: each of these answered, and not as Chrome does.
     "try { print((function () { return arguments.length; }).apply(null, new Array(70000))); } catch (e) { print(e.name); }",

@@ -213,6 +213,35 @@ fn check_dtf<S: Store>(cx: &Scope<'_, S>, this: Local, method: &str) -> Result<(
 }
 
 fn time_arg<S: Store>(cx: &Scope<'_, S>, val: Local) -> Result<i64, Halt> {
+    if cx.is_object(val) {
+        let epoch_ms: Option<i64> = match cx.class(val) {
+            Class::TemporalInstant => cx.with_host_data(val, |a| {
+                a.downcast_ref::<temporal_rs::Instant>().map(|i| i.epoch_milliseconds())
+            }).flatten(),
+            Class::TemporalPlainDate => cx.with_host_data(val, |a| {
+                a.downcast_ref::<temporal_rs::PlainDate>().map(|d| (d.epoch_ns_for_utc().0 / 1_000_000) as i64)
+            }).flatten(),
+            Class::TemporalPlainTime => cx.with_host_data(val, |a| {
+                a.downcast_ref::<temporal_rs::PlainTime>().map(|t| (t.epoch_ns_for_utc().0 / 1_000_000) as i64)
+            }).flatten(),
+            Class::TemporalPlainDateTime => cx.with_host_data(val, |a| {
+                a.downcast_ref::<temporal_rs::PlainDateTime>().map(|d| (d.epoch_ns_for_utc().0 / 1_000_000) as i64)
+            }).flatten(),
+            Class::TemporalPlainYearMonth => cx.with_host_data(val, |a| {
+                a.downcast_ref::<temporal_rs::PlainYearMonth>().map(|d| (d.epoch_ns_for_utc().0 / 1_000_000) as i64)
+            }).flatten(),
+            Class::TemporalPlainMonthDay => cx.with_host_data(val, |a| {
+                a.downcast_ref::<temporal_rs::PlainMonthDay>().map(|d| (d.epoch_ns_for_utc().0 / 1_000_000) as i64)
+            }).flatten(),
+            Class::TemporalZonedDateTime => {
+                return Err(cx.type_error("Intl.DateTimeFormat cannot format Temporal.ZonedDateTime directly"));
+            }
+            _ => None,
+        };
+        if let Some(ms) = epoch_ms {
+            return Ok(ms);
+        }
+    }
     let ms = if cx.is_undefined(val) { cx.now()? } else { cx.to_number(val)? };
     if !ms.is_finite() || ms.abs() > FURTHEST {
         return Err(cx.range_error("Invalid time value"));
