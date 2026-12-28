@@ -163,7 +163,10 @@ fn import_attributes_and_shadow_realm_work() {
             try { r.evaluate("({})"); print("bad"); } catch (e) { print(e instanceof TypeError); }
             try { r.evaluate("let ="); print("bad"); } catch (e) { print(e instanceof SyntaxError); }
         "#;
-        assert_eq!(SgEngine::with_stress(0).try_run(src).as_deref(), Ok("3\nfunction 42\ntrue\ntrue\n# ok\n"));
+        assert_eq!(
+            SgEngine::with_stress(0).try_run(src).map(|o| o.render()).as_deref(),
+            Ok("3\nfunction 42\ntrue\ntrue\n# ok\n")
+        );
         let mod_src = "//// m.js\nimport a from './a.js' with {type: 'json'}; print(a);\n//// a.js\nexport default 7;";
         assert_eq!(SgEngine::with_stress(0).try_run_modules(&files(mod_src)).as_deref(), Ok("7\n# ok\n"));
     });
