@@ -6,12 +6,12 @@
 use crate::iterator::wrong_receiver;
 use crate::message::{tell, Part};
 use crate::typed::{detached_error, getter, MOST_INDEX};
-use crate::{built, constructor, create_from, kept, lacking, link, members, Out};
+use crate::{built, constructor, create_from, kept, link, members, Out};
 use sg_vm::typed::slots::{BUFFER, BYTES, LENGTH, OFFSET};
 use sg_vm::{Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope, Store};
 
 /// The names of a kind's two methods in errors, and the typed array with such elements.
-const KINDS: [(&str, &str, Class); 9] = [
+const KINDS: [(&str, &str, Class); 11] = [
     ("DataView.prototype.getInt8", "DataView.prototype.setInt8", Class::Int8Array),
     ("DataView.prototype.getUint8", "DataView.prototype.setUint8", Class::Uint8Array),
     ("DataView.prototype.getInt16", "DataView.prototype.setInt16", Class::Int16Array),
@@ -21,6 +21,8 @@ const KINDS: [(&str, &str, Class); 9] = [
     ("DataView.prototype.getFloat32", "DataView.prototype.setFloat32", Class::Float32Array),
     ("DataView.prototype.getFloat64", "DataView.prototype.setFloat64", Class::Float64Array),
     ("DataView.prototype.getFloat16", "DataView.prototype.setFloat16", Class::Float16Array),
+    ("DataView.prototype.getBigInt64", "DataView.prototype.setBigInt64", Class::BigInt64Array),
+    ("DataView.prototype.getBigUint64", "DataView.prototype.setBigUint64", Class::BigUint64Array),
 ];
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
@@ -49,10 +51,10 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         built("setFloat32", 2, set::<6, S>),
         built("getFloat64", 1, get::<7, S>),
         built("setFloat64", 2, set::<7, S>),
-        lacking("getBigInt64"),
-        lacking("setBigInt64"),
-        lacking("getBigUint64"),
-        lacking("setBigUint64"),
+        built("getBigInt64", 1, get::<9, S>),
+        built("setBigInt64", 2, set::<9, S>),
+        built("getBigUint64", 1, get::<10, S>),
+        built("setBigUint64", 2, set::<10, S>),
         built("getFloat16", 1, get::<8, S>),
         built("setFloat16", 2, set::<8, S>),
     ];
@@ -84,7 +86,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         return Err(cx.type_error("Constructor DataView requires 'new'"));
     }
     let buffer = args.get(0);
-    if !cx.is_object(buffer) || cx.class(buffer) != Class::ArrayBuffer {
+    if !cx.is_object(buffer) || !matches!(cx.class(buffer), Class::ArrayBuffer | Class::SharedArrayBuffer) {
         return Err(cx.type_error("First argument to DataView constructor must be an ArrayBuffer"));
     }
     let bytes = cx.slot(buffer, 0)?;
@@ -186,9 +188,16 @@ fn set<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) ->
     let (_, method, class) = KINDS[KIND];
     let this = this_view(cx, &args, method)?;
     let position = position(cx, args.get(0))?;
-    let value = cx.to_number(args.get(1))?;
-    let at = place(cx, this, position, class, method)?;
-    if cx.write_as(class, cx.slot(this, BYTES)?, at, value, cx.to_boolean(args.get(2))) {
+    let written = if class.is_bigint_typed() {
+        let bits = cx.to_bigint_bits(args.get(1))?;
+        let at = place(cx, this, position, class, method)?;
+        cx.write_bigint_as(cx.slot(this, BYTES)?, at, bits, cx.to_boolean(args.get(2)))
+    } else {
+        let value = cx.to_number(args.get(1))?;
+        let at = place(cx, this, position, class, method)?;
+        cx.write_as(class, cx.slot(this, BYTES)?, at, value, cx.to_boolean(args.get(2)))
+    };
+    if written {
         Ok(cx.undefined())
     } else {
         Err(Halt::Unsupported("a number of a DataView that is not all there"))

@@ -108,8 +108,14 @@ impl<S: Store> Vm<S> {
             }
             Op::DeclareVar { name } => {
                 let k = at.consts[usize::from(name)];
-                if store.own(global.get(), k.key).is_none() {
+                if !store.global_has_lex(k.global) && store.own(global.get(), k.key).is_none() {
                     self.declare(global, k.key, None, !at.f.flags.script)?;
+                }
+            }
+            Op::StoreGlobalVar { name, a } => {
+                let k = at.consts[usize::from(name)];
+                if !store.global_has_lex(k.global) {
+                    self.assign(global, k.key, &r[usize::from(a)], false)?;
                 }
             }
             Op::DeclareFunction { name, a } => {
@@ -153,6 +159,15 @@ impl<S: Store> Vm<S> {
             Op::InitGlobalLex { name, a } => {
                 let k = at.consts[usize::from(name)];
                 store.global_init_lex(k.global, r[usize::from(a)].get());
+            }
+            Op::DeleteGlobal { d, name } => {
+                let k = at.consts[usize::from(name)];
+                let deleted = if store.global_has_lex(k.global) {
+                    false
+                } else {
+                    self.delete_from(global, k.key, at.f.flags.strict)?
+                };
+                r[usize::from(d)].set(S::V::bool(deleted));
             }
             _ => unreachable!("not a global op"),
         }

@@ -1,6 +1,7 @@
 //! A regular expression reads the interrupt word as it works, as a loop does at its back-edges
 //! (third_party/regress/PATCHES.md, `regex-steps`). Each case here takes longer than anyone would wait, so it runs
 //! on its own thread and the test fails if it is still running after ten seconds.
+#![cfg(feature = "boa")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;

@@ -113,11 +113,11 @@ fn not_built(f: &sg_bytecode::Function) -> Option<&'static str> {
 #[test]
 fn a_function_with_something_not_built_is_made_and_stops_when_called() {
     for (source, what, name, length) in [
-        ("var o = { m(a, b) { return super.x; } };", "super", "m", 2),
-        ("class A { m() { super.x += 1; } }", "super", "m", 0),
-        ("function f(a) { async function* g() {} }", "async generator", "f", 1),
-        ("var h = function (a, b, c) { with (a) {} };", "with", "h", 3),
-        ("var k = (a = 1, b) => { async function* z() {} };", "async generator", "k", 0),
+        ("var o = { m(a, b) { import('a', 0); } };", "import attributes", "m", 2),
+        ("class A { m() { import('a', 0); } }", "import attributes", "m", 0),
+        ("function f(a) { import('a', 0); }", "import attributes", "f", 1),
+        ("var h = function (a, b, c) { import('a', 0); };", "import attributes", "h", 3),
+        ("var k = (a = 1, b) => { import('a', 0); };", "import attributes", "k", 0),
     ] {
         let main = compile(source, 1 << 20).expect(source);
         assert_eq!((main.not_built, not_built(&main)), (None, Some(what)), "{source}");
@@ -127,10 +127,13 @@ fn a_function_with_something_not_built_is_made_and_stops_when_called() {
     }
     // The program's own code is not a function a program can leave uncalled.
     let error = |source: &str| compile(source, 1 << 20).unwrap_err();
-    assert_eq!(error("async function* g() {}"), CompileError::Unsupported("async generator"));
-    assert_eq!(error("with (a) {}"), CompileError::Unsupported("with"));
-    // Nor is what a class runs when it is made.
-    assert_eq!(error("class A { *g() {} }"), CompileError::Unsupported("generator"));
+    assert!(compile("async function* g() {}", 1 << 20).is_ok());
+    assert!(compile("class A { *g() {} }", 1 << 20).is_ok());
+    assert!(compile("var o = { m(a, b) { return super.x; } };", 1 << 20).is_ok());
+    assert!(compile("class A { m() { super.x += 1; } }", 1 << 20).is_ok());
+    assert!(compile("delete a", 1 << 20).is_ok());
+    assert!(compile("delete this?.a", 1 << 20).is_ok());
+    assert_eq!(error("import('a', 0)"), CompileError::Unsupported("import attributes"));
 }
 
 #[test]
@@ -138,12 +141,12 @@ fn errors_say_which_kind_they_are() {
     let error = |source: &str| compile(source, 1 << 20).unwrap_err();
     assert!(matches!(error("var = 1"), CompileError::Syntax(_)));
     assert!(matches!(error("let a; let a;"), CompileError::Syntax(_)));
-    assert_eq!(error("class A { *g() {} }"), CompileError::Unsupported("generator"));
+    assert_eq!(error("import('a', 0)"), CompileError::Unsupported("import attributes"));
     // A private name is made once for each time the class is.
     let private = compile("class A { #a = 1; #b() {} }", 1 << 20).expect("compiles").to_string();
     assert_eq!(private.matches("NewPrivate").count(), 2, "{private}");
-    // A class is strict code, and the key is run by a function that is not.
-    assert_eq!(error("class A { [o.k = 1]() {} }"), CompileError::Unsupported("a class's computed key in sloppy code"));
+    // A class is strict code even inside a sloppy function.
+    assert!(compile("class A { [o.k = 1]() {} }", 1 << 20).is_ok());
     assert!(compile("'use strict'; class A { [o.k = 1]() {} }", 1 << 20).is_ok());
     // An array pattern asks its iterator through one instruction for each element, and closes it on both ways out.
     let pattern = compile("var [a, , ...b] = c; var { d, ...e } = f;", 1 << 20).expect("compiles").to_string();

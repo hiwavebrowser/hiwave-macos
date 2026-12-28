@@ -4,7 +4,7 @@
 //! imports are checked and what an error says are Chrome's. Nothing here calls itself, so no graph is too deep for the
 //! native stack.
 use sg_bytecode::{Module, Name, Wanted};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// A module by its number.
@@ -69,6 +69,13 @@ enum State<F> {
         index: u32,
         low: u32,
     },
+    /// DFS completed for this module, and it (or a dependency) is awaiting top-level `await` settlement.
+    EvaluatingAsync {
+        order: u64,
+        pending_deps: u32,
+        parents: Vec<ModuleId>,
+        started: bool,
+    },
     Done,
     Failed(F),
 }
@@ -87,6 +94,7 @@ struct Node<F> {
 /// Every module of a realm.
 pub(super) struct Graph<F> {
     nodes: Vec<Node<F>>,
+    async_order: u64,
 }
 
 /// The question what export `name` of `module` is. `specifier` is what the asking module calls that one.
@@ -119,8 +127,8 @@ pub(super) struct Linked {
 
 /// One evaluation on its way through the graph.
 pub(super) struct Walk<F> {
-    /// The modules waiting for each other, outermost first, each with the next request to look at.
-    path: Vec<(ModuleId, usize)>,
+    /// The modules waiting for each other, outermost first, each with next request index and async deps seen.
+    path: Vec<(ModuleId, usize, Vec<ModuleId>)>,
     /// The modules under way in the order they were reached. Those of a cycle leave together.
     group: Vec<ModuleId>,
     count: u32,
@@ -128,14 +136,16 @@ pub(super) struct Walk<F> {
 }
 
 pub(super) enum Step<F> {
-    /// Run this module's code, then report with [`Graph::ran`].
+    /// Run this synchronous module's code, then report with [`Graph::ran`].
     Run(ModuleId),
+    /// Start this top-level-`await` module's async code, then report with [`Graph::ran_async`].
+    RunAsync(ModuleId),
     End(Result<(), F>),
 }
 
 impl<F: Clone> Graph<F> {
     pub(super) fn new() -> Self {
-        Graph { nodes: Vec::new() }
+        Graph { nodes: Vec::new(), async_order: 1 }
     }
 
     /// `None` when there are more modules than numbers.
@@ -324,7 +334,7 @@ impl<F: Clone> Graph<F> {
         match &self.node(root).state {
             State::New => self.reach(&mut walk, root),
             State::Failed(how) => walk.failed = Some(how.clone()),
-            State::Done | State::Under { .. } => {}
+            State::Done | State::Under { .. } | State::EvaluatingAsync { .. } => {}
         }
         walk
     }
@@ -332,8 +342,14 @@ impl<F: Clone> Graph<F> {
     fn reach(&mut self, walk: &mut Walk<F>, module: ModuleId) {
         self.node_mut(module).state = State::Under { index: walk.count, low: walk.count };
         walk.count += 1;
-        walk.path.push((module, 0));
+        walk.path.push((module, 0, Vec::new()));
         walk.group.push(module);
+    }
+
+    fn next_order(&mut self) -> u64 {
+        let o = self.async_order;
+        self.async_order += 1;
+        o
     }
 
     /// `module` leads back to the module with index `to`.
@@ -348,9 +364,19 @@ impl<F: Clone> Graph<F> {
             if let Some(how) = walk.failed.take() {
                 return Step::End(Err(how));
             }
-            let Some((module, at)) = walk.path.last_mut() else { return Step::End(Ok(())) };
+            let Some((module, at, _)) = walk.path.last_mut() else { return Step::End(Ok(())) };
             let module = *module;
-            let Some(target) = self.node(module).targets.get(*at).copied() else { return Step::Run(module) };
+            let Some(target) = self.node(module).targets.get(*at).copied() else {
+                let has_async_deps = !walk.path.last().map_or(true, |(_, _, deps)| deps.is_empty());
+                if has_async_deps {
+                    self.defer_async(walk);
+                    continue;
+                }
+                if self.node(module).code.has_tla {
+                    return Step::RunAsync(module);
+                }
+                return Step::Run(module);
+            };
             *at += 1;
             // Linking has seen to it that every request has its module.
             let Some(target) = target else { continue };
@@ -359,6 +385,13 @@ impl<F: Clone> Graph<F> {
                 State::Under { index, .. } => {
                     let index = *index;
                     self.lower(module, index);
+                }
+                State::EvaluatingAsync { .. } => {
+                    if let Some((_, _, deps)) = walk.path.last_mut() {
+                        if !deps.contains(&target) {
+                            deps.push(target);
+                        }
+                    }
                 }
                 State::Done => {}
                 State::Failed(how) => {
@@ -369,16 +402,36 @@ impl<F: Clone> Graph<F> {
         }
     }
 
+    /// Transitions a module with pending async dependencies into `EvaluatingAsync` (deferred until deps settle).
+    fn defer_async(&mut self, walk: &mut Walk<F>) {
+        let Some((module, _, deps)) = walk.path.pop() else { return };
+        let order = self.next_order();
+        let pending_deps = deps.len() as u32;
+        self.finish_scc_async(walk, module, order, pending_deps, false);
+        for dep in deps {
+            if let State::EvaluatingAsync { parents, .. } = &mut self.node_mut(dep).state {
+                if !parents.contains(&module) {
+                    parents.push(module);
+                }
+            }
+        }
+        if let Some((_, _, parent_deps)) = walk.path.last_mut() {
+            if !parent_deps.contains(&module) {
+                parent_deps.push(module);
+            }
+        }
+    }
+
     /// The code of the module [`Step::Run`] named has ended.
     pub(super) fn ran(&mut self, walk: &mut Walk<F>, end: Result<(), F>) {
         if let Err(how) = end {
             return self.fail(walk, how);
         }
-        let Some((module, _)) = walk.path.pop() else { return };
+        let Some((module, _, _)) = walk.path.pop() else { return };
         let State::Under { index, low } = self.node(module).state else { return };
         if low < index {
             // Part of a cycle that an earlier module closes.
-            if let Some((parent, _)) = walk.path.last() {
+            if let Some((parent, _, _)) = walk.path.last() {
                 self.lower(*parent, low);
             }
             return;
@@ -387,6 +440,93 @@ impl<F: Clone> Graph<F> {
             self.node_mut(member).state = State::Done;
             if member == module {
                 break;
+            }
+        }
+    }
+
+    /// The top-level-`await` module [`Step::RunAsync`] named has started its Promise.
+    pub(super) fn ran_async(&mut self, walk: &mut Walk<F>, end: Result<(), F>) {
+        if let Err(how) = end {
+            return self.fail(walk, how);
+        }
+        let Some((module, _, _)) = walk.path.pop() else { return };
+        let order = self.next_order();
+        self.finish_scc_async(walk, module, order, 0, true);
+        if let Some((_, _, parent_deps)) = walk.path.last_mut() {
+            if !parent_deps.contains(&module) {
+                parent_deps.push(module);
+            }
+        }
+    }
+
+    fn finish_scc_async(&mut self, walk: &mut Walk<F>, module: ModuleId, order: u64, pending_deps: u32, started: bool) {
+        let was_root = matches!(self.node(module).state, State::Under { index, low } if low == index);
+        let low_opt = match self.node(module).state {
+            State::Under { index, low } if low < index => Some(low),
+            _ => None,
+        };
+        self.node_mut(module).state = State::EvaluatingAsync { order, pending_deps, parents: Vec::new(), started };
+        if let Some(low) = low_opt {
+            if let Some((parent, _, _)) = walk.path.last() {
+                self.lower(*parent, low);
+            }
+            if let Some(pos) = walk.group.iter().rposition(|&m| m == module) {
+                walk.group.remove(pos);
+            }
+        } else if was_root {
+            while let Some(member) = walk.group.pop() {
+                if member == module {
+                    break;
+                }
+                if matches!(self.node(member).state, State::Under { .. }) {
+                    self.node_mut(member).state = State::Done;
+                }
+            }
+        }
+    }
+
+    pub(super) fn is_evaluating_async(&self, module: ModuleId) -> bool {
+        matches!(self.node(module).state, State::EvaluatingAsync { .. })
+    }
+
+    pub(super) fn state_result(&self, module: ModuleId) -> Option<Result<(), F>> {
+        match &self.node(module).state {
+            State::Done => Some(Ok(())),
+            State::Failed(how) => Some(Err(how.clone())),
+            _ => None,
+        }
+    }
+
+    pub(super) fn async_mark_started(&mut self, module: ModuleId) {
+        if let State::EvaluatingAsync { started, .. } = &mut self.node_mut(module).state {
+            *started = true;
+        }
+    }
+
+    /// Marks `module` `Done` and adds any newly unblocked parents (keyed by async order) to `ready`.
+    pub(super) fn async_fulfilled(&mut self, module: ModuleId, ready: &mut BTreeMap<u64, ModuleId>) {
+        let prev = std::mem::replace(&mut self.node_mut(module).state, State::Done);
+        let State::EvaluatingAsync { parents, .. } = prev else { return };
+        for parent in parents {
+            if let State::EvaluatingAsync { order, pending_deps, started, .. } = &mut self.node_mut(parent).state {
+                *pending_deps = pending_deps.saturating_sub(1);
+                if *pending_deps == 0 && !*started {
+                    ready.insert(*order, parent);
+                }
+            }
+        }
+    }
+
+    /// Marks `module` and all transitive `EvaluatingAsync` parents as `Failed(how)`.
+    pub(super) fn async_rejected(&mut self, module: ModuleId, how: F) {
+        let mut stack = vec![module];
+        while let Some(m) = stack.pop() {
+            if matches!(self.node(m).state, State::Done | State::Failed(_)) {
+                continue;
+            }
+            let prev = std::mem::replace(&mut self.node_mut(m).state, State::Failed(how.clone()));
+            if let State::EvaluatingAsync { parents, .. } = prev {
+                stack.extend(parents);
             }
         }
     }

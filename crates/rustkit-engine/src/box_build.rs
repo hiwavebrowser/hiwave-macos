@@ -691,13 +691,17 @@ impl layout_ctx::LayoutCtx {
                         // expander measured ~113px for "▾" (Chromium 15.7).
                         let text = match style.white_space {
                             rustkit_css::WhiteSpace::Normal
-                            | rustkit_css::WhiteSpace::Nowrap
-                            | rustkit_css::WhiteSpace::PreLine => {
+                            | rustkit_css::WhiteSpace::Nowrap => {
                                 text.split_whitespace().collect::<Vec<_>>().join(" ")
+                            }
+                            rustkit_css::WhiteSpace::PreLine
+                            | rustkit_css::WhiteSpace::PreserveBreaksNowrap => {
+                                text.split('\n').map(|line| line.split_ascii_whitespace().collect::<Vec<_>>().join(" "))
+                                    .collect::<Vec<_>>().join("\n")
                             }
                             _ => text,
                         };
-                        let label = if text.trim().is_empty() {
+                        let label = if text.is_empty() {
                             // No text, no children: an empty button renders
                             // empty, not a placeholder word.
                             attributes.get("value").cloned().unwrap_or_default()
@@ -1476,13 +1480,7 @@ impl layout_ctx::LayoutCtx {
                         return false;
                     }
                     let at = run.chars().count();
-                    let collapsible = !matches!(
-                        last.style.white_space,
-                        rustkit_css::WhiteSpace::Pre
-                            | rustkit_css::WhiteSpace::PreWrap
-                            | rustkit_css::WhiteSpace::PreLine
-                            | rustkit_css::WhiteSpace::BreakSpaces
-                    );
+                    let collapsible = !last.style.white_space.preserves_breaks();
                     let dropped = usize::from(collapsible && run.ends_with(' ') && next.starts_with(' '));
                     run.push_str(&next[dropped..]);
                     last.append_text_sources(&child.text_sources, at, next.chars().count(), dropped);
@@ -1515,13 +1513,7 @@ impl layout_ctx::LayoutCtx {
                 // it has the sibling context this node-level code lacks.
                 // Pre-family white-space keeps the raw text.
                 let ws = parent_style.map(|p| p.white_space).unwrap_or_default();
-                let collapsible = !matches!(
-                    ws,
-                    rustkit_css::WhiteSpace::Pre
-                        | rustkit_css::WhiteSpace::PreWrap
-                        | rustkit_css::WhiteSpace::PreLine
-                        | rustkit_css::WhiteSpace::BreakSpaces
-                );
+                let collapsible = !ws.preserves_breaks();
                 let content = if collapsible {
                     // Only DOCUMENT white space collapses (css-text §4.1:
                     // space, tab, and the line-ending characters).

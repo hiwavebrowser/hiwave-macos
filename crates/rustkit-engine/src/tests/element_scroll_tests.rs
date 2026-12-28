@@ -489,3 +489,12 @@ fn planning_image_loads_reads_a_panel_edit_without_flattening_it() {
         "planning left the edit as it was"
     );
 }
+
+#[test]
+fn overflow_axis_pairs_reach_computed_style_and_scrolling() {
+    check(
+        "var s = $('s'); s.style.overflow = 'hidden auto'; s.scrollTo(8,8); \
+         var c = getComputedStyle(s); [c.overflowX,c.overflowY,s.scrollLeft,s.scrollTop].join()",
+        "hidden,auto,8,8",
+    );
+}

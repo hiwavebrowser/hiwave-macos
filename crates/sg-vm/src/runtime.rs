@@ -111,21 +111,30 @@ impl<S: Store> Vm<S> {
     /// The parameter an arguments object's element is: its environment and slot there. From when the function
     /// starts until the element is deleted, made an accessor or made read-only.
     fn shared(&self, object: S::V, key: Key) -> Option<(S::V, u16)> {
-        if !matches!(key, Key::Index(_)) || self.store.class(object) != Class::Arguments {
+        let Key::Index(i) = key else {
+            return None;
+        };
+        if self.store.class(object) != Class::Arguments {
             return None;
         }
         let map = self.store.slot(object, 1);
-        if !map.is_object() {
+        if map.is_undefined() {
             return None;
         }
-        let slot = self.store.own(map, key)?.value.as_int32()?;
+        let len = self.store.env_get(map, 0, 0).as_int32()? as u32;
+        if i >= len {
+            return None;
+        }
+        let slot = self.store.env_get(map, 0, (1 + i) as u16).as_int32()?;
         Some((self.store.slot(object, 0), slot as u16))
     }
 
     /// The element is its own from now on.
     fn unshare(&self, object: S::V, key: Key) {
-        if self.shared(object, key).is_some() {
-            self.store.remove(self.store.slot(object, 1), key);
+        if let Key::Index(i) = key {
+            if self.shared(object, key).is_some() {
+                self.store.env_set(self.store.slot(object, 1), 0, (1 + i) as u16, S::V::undefined());
+            }
         }
     }
 
@@ -145,7 +154,7 @@ impl<S: Store> Vm<S> {
                 }
             }
             class if self.is_element_key(class, key) => {
-                return Ok(self.element_at(o, key).map(|value| Own { attrs: Attrs::DATA, value, setter: S::V::undefined() }));
+                return Ok(self.element_at(o, key)?.map(|value| Own { attrs: Attrs::DATA, value, setter: S::V::undefined() }));
             }
             _ => {}
         }
@@ -189,7 +198,7 @@ impl<S: Store> Vm<S> {
                 }
                 Class::Namespace => return self.namespace_get(o, key),
                 class if self.is_element_key(class, key) => {
-                    return Ok(self.element_at(o, key).unwrap_or(S::V::undefined()));
+                    return Ok(self.element_at(o, key)?.unwrap_or(S::V::undefined()));
                 }
                 _ => {}
             }
@@ -232,21 +241,22 @@ impl<S: Store> Vm<S> {
             }
             if let Key::Index(i) = key {
                 if let Some(unit) = self.store.with_string(v, |s| s.get(i as usize).copied()) {
-                    return self.store.new_string(&[unit]).map_err(OutOfMemory::halt);
+                    return self.single_unit_string(unit);
                 }
             }
         }
         match self.primitive_proto(v.kind()) {
             Some(proto) => self.get_from(self.registers()[proto].get(), key, base),
-            None => Err(self.unworded(ErrorKind::Type, &format!("Cannot read properties of {}", if v.kind() == Kind::Null { "null" } else { "undefined" }))),
+            None => Err(self.nullish_key_error("read", "reading", v, key)),
         }
     }
 
     /// `o[k]`: the object is checked before the key is converted.
     #[inline(never)]
     pub(crate) fn get_element(&self, base: &Cell<S::V>, key: &Cell<S::V>) -> R<S::V> {
-        if base.get().is_nullish() {
-            return Err(self.unworded(ErrorKind::Type, &format!("Cannot read properties of {}", if base.get().kind() == Kind::Null { "null" } else { "undefined" })));
+        let v = base.get();
+        if v.is_nullish() {
+            return Err(self.nullish_val_error("read", "reading", v, key.get()));
         }
         let key = self.to_key(key)?;
         self.get(base, key)
@@ -261,7 +271,7 @@ impl<S: Store> Vm<S> {
         loop {
             match self.store.class(o) {
                 Class::Proxy => return self.proxy_has(o, key),
-                class if self.is_element_key(class, key) => return Ok(self.element_at(o, key).is_some()),
+                class if self.is_element_key(class, key) => return Ok(self.has_element_at(o, key)),
                 Class::String if self.string_unit(o, key).is_some() => return Ok(true),
                 _ => {}
             }
@@ -289,6 +299,7 @@ impl<S: Store> Vm<S> {
         let mut first = true;
         loop {
             match self.store.class(o) {
+                Class::Proxy if matches!(key, Key::Private(_)) => break,
                 Class::Proxy => {
                     let cx = Scope::open(self);
                     let p = cx.root(o)?;
@@ -444,7 +455,7 @@ impl<S: Store> Vm<S> {
             self.set(base, key, value, base)?
         } else {
             match self.primitive_proto(v.kind()) {
-                None => return Err(self.unworded(ErrorKind::Type, &format!("Cannot set properties of {}", if v.kind() == Kind::Null { "null" } else { "undefined" }))),
+                None => return Err(self.nullish_key_error("set", "setting", v, key)),
                 Some(proto) => {
                     let own = v.kind() == Kind::String && (key == names::LENGTH || matches!(key, Key::Index(i) if self.store.with_string(v, |s| (i as usize) < s.len())));
                     !own && self.set(&self.registers()[proto], key, value, base)?
@@ -459,8 +470,9 @@ impl<S: Store> Vm<S> {
 
     #[inline(never)]
     pub(crate) fn set_element(&self, base: &Cell<S::V>, key: &Cell<S::V>, value: &Cell<S::V>, strict: bool) -> R<()> {
-        if base.get().is_nullish() {
-            return Err(self.unworded(ErrorKind::Type, &format!("Cannot set properties of {}", if base.get().kind() == Kind::Null { "null" } else { "undefined" })));
+        let v = base.get();
+        if v.is_nullish() {
+            return Err(self.nullish_val_error("set", "setting", v, key.get()));
         }
         let key = self.to_key(key)?;
         self.assign(base, key, value, strict)
@@ -478,7 +490,7 @@ impl<S: Store> Vm<S> {
             return Ok(false);
         }
         if self.is_element_key(self.store.class(o), key) {
-            return Ok(self.element_at(o, key).is_none());
+            return Ok(!self.has_element_at(o, key));
         }
         match self.own_stored(o, key)? {
             None => Ok(true),
@@ -1047,7 +1059,11 @@ impl<S: Store> Vm<S> {
         let (x, y) = (a.kind(), b.kind());
         let nullish = |k| matches!(k, Kind::Undefined | Kind::Null);
         if nullish(x) || nullish(y) {
-            return Ok(nullish(x) && nullish(y));
+            // Only loose equality extends the null/undefined pair. Optional
+            // chaining and coalescing continue to use the actual value kind.
+            return Ok((nullish(x) && nullish(y))
+                || (x == Kind::Object && self.store.class(a) == Class::HtmlDda)
+                || (y == Kind::Object && self.store.class(b) == Class::HtmlDda));
         }
         if x == y || x == Kind::Int32 && y == Kind::Double || x == Kind::Double && y == Kind::Int32 {
             return self.strict_equal(a, b);

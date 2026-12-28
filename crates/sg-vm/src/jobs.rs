@@ -76,6 +76,12 @@ impl<S: Store> Vm<S> {
     /// - Any other halt: **every job that still waits is dropped.** An endless row of jobs that the interrupt word stopped
     ///   would otherwise go on at the next turn. That turn starts with an empty queue, and jobs added to it run.
     pub fn run_jobs(&self) -> Result<(), Halt> {
+        self.run_jobs_while(|| true)
+    }
+
+    /// Like run_jobs, checking the host budget before each queued job. A false
+    /// result interrupts this drain and discards pending work as for any interrupt.
+    pub fn run_jobs_while(&self, mut allow: impl FnMut() -> bool) -> Result<(), Halt> {
         if self.running_jobs.replace(true) {
             return Ok(());
         }
@@ -84,6 +90,9 @@ impl<S: Store> Vm<S> {
             let cx = self.scope();
             match self.take_job(&cx).and_then(|job| match job {
                 Some(job) => {
+                    if !allow() {
+                        return Err(Halt::Interrupted);
+                    }
                     // A job may call nothing, and a row of them must still come to the interrupt word.
                     cx.charge(1)?;
                     (self.promises.get().run)(&cx, job).map(|()| true)

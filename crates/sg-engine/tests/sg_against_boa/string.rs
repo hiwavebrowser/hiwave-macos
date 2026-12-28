@@ -199,26 +199,46 @@ const STRING_LOCALE: &[&str] = &[
 
 /// What needs a locale's rules or Unicode's data.
 const MUST_STOP: &[&str] = &[
-    r#"print('e\u0301'.normalize());"#,
-    r#"print('\u00e9'.normalize('NFD'));"#,
-    r#"print('\u00bd'.normalize('NFKC'));"#,
     r#"print('a'.localeCompare('b'));"#,
     r#"print('2026-12-24'.localeCompare('2026-1-1'));"#,
     r#"print('1a'.localeCompare('2a'));"#,
-    r#"print('1'.localeCompare('2', 'de'));"#,
+    r#"print('1'.localeCompare('2', 'ko'));"#,
     r#"print('a'.localeCompare('\ud800', 'en'));"#,
     r#"print('\u00e4'.repeat(1100000).localeCompare('b', 'en'));"#,
     r#"print('10'.localeCompare('9', undefined, {numeric: true}));"#,
-    r#"print('\u0100'.normalize());"#,
-    r#"print('\u00c0'.normalize('NFD'));"#,
-    r#"print('\u00a0'.normalize('NFKC'));"#,
-    r#"print('\u00a0'.normalize('NFKD'));"#,
     r#"print('I'.toLocaleLowerCase());"#,
     r#"print('i'.toLocaleUpperCase());"#,
     r#"print('\u00c9'.toLocaleLowerCase());"#,
-    r#"print('abc'.toLocaleUpperCase('en'));"#,
-    r#"print('i'.toLocaleUpperCase('tr'));"#,
 ];
+
+#[test]
+fn normalize_and_locale_case_work() {
+    let cases = [
+        (
+            "print('e\\u0301'.normalize('NFC') === '\\u00e9', '\\u00e9'.normalize('NFD') === 'e\\u0301', '\\u00bd'.normalize('NFKC'), '\\u00a0'.normalize('NFKD') === ' ');",
+            "true true 1\u{2044}2 true\n# ok\n",
+        ),
+        (
+            "print('I'.toLocaleLowerCase('tr') === '\\u0131', 'i'.toLocaleUpperCase('tr') === '\\u0130', 'I\\u0307'.toLocaleLowerCase('tr') === 'i', 'abc'.toLocaleUpperCase('en'), 'I\\u0300'.toLocaleLowerCase('lt') === 'i\\u0307\\u0300', 'άέήίόύώ'.toLocaleUpperCase('el'));",
+            "true true true ABC true ΑΕΗΙΟΥΩ\n# ok\n",
+        ),
+        (
+            "var c = new Intl.Collator('en', {usage: 'search', collation: 'phonebk'}); print(c.resolvedOptions().usage, c.resolvedOptions().collation, c.compare('a', 'b'));",
+            "search default -1\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}
 
 /// The order of texts in English: every pair of the ASCII characters that count, words, and what a locale may be.
 const STRING_ENGLISH: &[&str] = &[

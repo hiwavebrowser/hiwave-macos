@@ -16,7 +16,7 @@ mod sorting;
 mod text;
 
 /// The kinds, each at the number its constructor and the register of its prototype go by.
-const KINDS: [(&str, Class); 10] = [
+const KINDS: [(&str, Class); 12] = [
     ("Uint8Array", Class::Uint8Array),
     ("Int8Array", Class::Int8Array),
     ("Uint16Array", Class::Uint16Array),
@@ -27,6 +27,8 @@ const KINDS: [(&str, Class); 10] = [
     ("Float32Array", Class::Float32Array),
     ("Float64Array", Class::Float64Array),
     ("Float16Array", Class::Float16Array),
+    ("BigInt64Array", Class::BigInt64Array),
+    ("BigUint64Array", Class::BigUint64Array),
 ];
 
 /// The most bytes a buffer can have, were there memory for them.
@@ -96,7 +98,9 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     kind::<6, S>(&cx, typed, proto)?;
     kind::<7, S>(&cx, typed, proto)?;
     kind::<8, S>(&cx, typed, proto)?;
-    kind::<9, S>(&cx, typed, proto)
+    kind::<9, S>(&cx, typed, proto)?;
+    kind::<10, S>(&cx, typed, proto)?;
+    kind::<11, S>(&cx, typed, proto)
 }
 
 pub(crate) fn getter<S: Store>(cx: &Scope<'_, S>, proto: Local, name: &str, function: NativeFn<S>) -> Result<(), Halt> {
@@ -172,7 +176,7 @@ fn construct<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
         allocate(cx, array, length, first)?;
         return Ok(array);
     }
-    if cx.class(first) == Class::ArrayBuffer {
+    if matches!(cx.class(first), Class::ArrayBuffer | Class::SharedArrayBuffer) {
         let array = create()?;
         on_buffer(cx, array, name, first, args.get(1), args.get(2))?;
         return Ok(array);
@@ -185,7 +189,7 @@ fn construct<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
         return Ok(array);
     }
     let iterator = cx.get(first, Key::ITERATOR)?;
-    let late = iterates_unseen(cx, first, iterator)?;
+    let late = !class.is_bigint_typed() && iterates_unseen(cx, first, iterator)?;
     let source = if cx.is_nullish(iterator) || late {
         first
     } else if cx.is_callable(iterator) {
@@ -204,7 +208,7 @@ fn construct<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
         let each = cx.child();
         each.charge(1)?;
         let value = each.get(source, element(&each, i)?)?;
-        each.put_number(array, i as u32, each.to_number(value)?);
+        each.put_typed_element(array, i as u32, value)?;
     }
     Ok(array)
 }
@@ -349,11 +353,15 @@ fn on_buffer<S: Store>(cx: &Scope<'_, S>, array: Local, name: &str, buffer: Loca
 /// `undefined`, made a number.
 fn copy_of<S: Store>(cx: &Scope<'_, S>, array: Local, source: Local, length: u64) -> Result<(), Halt> {
     let Some(view) = cx.view(source) else { return Err(detached_error(cx, "Construct")) };
+    let (src_class, dst_class) = (cx.class(source), cx.class(array));
+    if src_class.is_bigint_typed() != dst_class.is_bigint_typed() {
+        return Err(cx.type_error("Cannot mix BigInt and other types, use explicit conversions"));
+    }
     allocate(cx, array, length, cx.number(length as f64))?;
     let there = view.length.min(length);
-    // Elements are numbers: nothing of the program runs.
-    if cx.class(source) == cx.class(array) {
-        let count = there * u64::from(size_of(cx.class(array)));
+    // Same representation (including BigInt64Array <-> BigUint64Array): copy raw bytes directly.
+    if src_class == dst_class || (src_class.is_bigint_typed() && dst_class.is_bigint_typed()) {
+        let count = there * u64::from(size_of(dst_class));
         if !cx.copy_bytes((cx.slot(source, BYTES)?, view.offset), (cx.slot(array, BYTES)?, 0), count) {
             return Err(Halt::Unsupported("a copy of a typed array that does not fit"));
         }
@@ -367,6 +375,9 @@ fn copy_of<S: Store>(cx: &Scope<'_, S>, array: Local, source: Local, length: u64
     }
     for i in there..length {
         cx.charge(1)?;
+        if dst_class.is_bigint_typed() {
+            return Err(cx.type_error("Cannot convert undefined to a BigInt"));
+        }
         cx.put_number(array, i as u32, f64::NAN);
     }
     Ok(())

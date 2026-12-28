@@ -199,6 +199,7 @@ fn class_name(class: Class) -> &'static str {
         Class::MapIterator => "Map Iterator",
         Class::SetIterator => "Set Iterator",
         Class::ArrayBuffer => "ArrayBuffer",
+        Class::SharedArrayBuffer => "SharedArrayBuffer",
         Class::Uint8Array => "Uint8Array",
         Class::Int8Array => "Int8Array",
         Class::Uint16Array => "Uint16Array",
@@ -209,7 +210,10 @@ fn class_name(class: Class) -> &'static str {
         Class::Float32Array => "Float32Array",
         Class::Float64Array => "Float64Array",
         Class::Float16Array => "Float16Array",
+        Class::BigInt64Array => "BigInt64Array",
+        Class::BigUint64Array => "BigUint64Array",
         Class::ArrayIterator => "Array Iterator",
+        Class::AsyncGenerator => "AsyncGenerator",
         _ => "Object",
     }
 }

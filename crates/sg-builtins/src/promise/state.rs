@@ -26,6 +26,35 @@ const SETTLED: i32 = FULFILLED | REJECTED;
 pub(super) const HANDLED: i32 = 4;
 /// The host has been told that nothing waits for it.
 pub(super) const ANNOUNCED: i32 = 8;
+/// The host requested notification at rejection time. A later handler
+/// updates the lists only for promises actually put on them.
+const TRACKED: i32 = 16;
+/// Set when a page script (rather than host/embedder code) rejected the promise.
+const REJECTION_KNOWN: i32 = 32;
+/// Set when the rejecting script had muted/unknown error detail.
+const REJECTION_MUTED: i32 = 64;
+/// Bits 7..=22 hold the originating `sg_vm::RealmId` (`u16`).
+const REALM_SHIFT: u32 = 7;
+const PROVENANCE_MASK: i32 = REJECTION_KNOWN | REJECTION_MUTED | (0xFFFF << REALM_SHIFT);
+
+pub(super) fn pack_provenance(realm: u16, withheld: Option<bool>) -> i32 {
+    let known = match withheld {
+        None => 0,
+        Some(false) => REJECTION_KNOWN,
+        Some(true) => REJECTION_KNOWN | REJECTION_MUTED,
+    };
+    known | (i32::from(realm) << REALM_SHIFT)
+}
+
+pub(super) fn unpack_provenance(state: i32) -> (u16, Option<bool>) {
+    let realm = ((state >> REALM_SHIFT) & 0xFFFF) as u16;
+    let withheld = if state & REJECTION_KNOWN == 0 {
+        None
+    } else {
+        Some(state & REJECTION_MUTED != 0)
+    };
+    (realm, withheld)
+}
 
 // A reaction's slots. A job is a reaction whose promise is settled, or one for a thenable.
 /// The promise waited for; `undefined` in a job for a thenable, and `null` in one that only calls a function.
@@ -64,7 +93,7 @@ pub(super) fn begin<S: Store>(cx: &Scope<'_, S>, promise: Local) {
 }
 
 /// A pending promise of the realm's own `Promise`.
-pub(super) fn new_promise<'s, S: Store>(cx: &'s Scope<'_, S>) -> Out<'s> {
+pub fn new_promise<'s, S: Store>(cx: &'s Scope<'_, S>) -> Out<'s> {
     let promise = cx.object_with(cx.at(kept::PROMISE), Class::Promise, SLOTS)?;
     begin(cx, promise);
     Ok(promise)
@@ -141,7 +170,7 @@ pub(super) fn then<S: Store>(cx: &Scope<'_, S>, promise: Local, reaction: Reacti
     }
     if state & HANDLED == 0 {
         mark(&scope, promise, state | HANDLED);
-        if state & REJECTED != 0 {
+        if state & TRACKED != 0 {
             rejected::handled(&scope, promise, state)?;
         }
     }
@@ -150,27 +179,46 @@ pub(super) fn then<S: Store>(cx: &Scope<'_, S>, promise: Local, reaction: Reacti
 
 /// Settles a pending promise. The roots are taken first: after them nothing can fail.
 fn settle<S: Store>(cx: &Scope<'_, S>, promise: Local, to: i32, value: Local) -> Result<(), Halt> {
+    settle_with_provenance(cx, promise, to, value, None)
+}
+
+fn settle_with_provenance<S: Store>(
+    cx: &Scope<'_, S>,
+    promise: Local,
+    to: i32,
+    value: Local,
+    provenance: Option<i32>,
+) -> Result<(), Halt> {
     let scope = cx.child();
     let marks = state(&scope, promise)?;
     debug_assert_eq!(marks & SETTLED, PENDING, "a promise is settled once");
     let (first, last) = (scope.slot(promise, VALUE)?, scope.slot(promise, LAST)?);
-    mark(&scope, promise, marks | to);
+    let track = to == REJECTED && marks & HANDLED == 0 && scope.tracks_rejections();
+    let prov = if to == REJECTED {
+        provenance.unwrap_or_else(|| {
+            let withheld = scope.current_origin().and_then(|o| o.withheld);
+            pack_provenance(scope.active_realm_id(), withheld)
+        })
+    } else {
+        0
+    };
+    mark(&scope, promise, marks | to | prov | if track { TRACKED } else { 0 });
     scope.set_slot(promise, VALUE, value);
     scope.set_slot(promise, LAST, scope.undefined());
     if !scope.is_undefined(last) {
         scope.enqueue(first, last);
-    } else if to == REJECTED && marks & HANDLED == 0 {
+    } else if track {
         rejected::add(&scope, promise)?;
     }
     Ok(())
 }
 
-pub(super) fn reject<S: Store>(cx: &Scope<'_, S>, promise: Local, reason: Local) -> Result<(), Halt> {
+pub fn reject<S: Store>(cx: &Scope<'_, S>, promise: Local, reason: Local) -> Result<(), Halt> {
     settle(cx, promise, REJECTED, reason)
 }
 
 /// What the function `resolve` of an executor does. A value with a `then` method is waited for in a job.
-pub(super) fn resolve<S: Store>(cx: &Scope<'_, S>, promise: Local, value: Local) -> Result<(), Halt> {
+pub fn resolve<S: Store>(cx: &Scope<'_, S>, promise: Local, value: Local) -> Result<(), Halt> {
     if !cx.is_object(value) {
         return settle(cx, promise, FULFILLED, value);
     }
@@ -255,24 +303,45 @@ pub(super) fn run<S: Store>(cx: &Scope<'_, S>, job: Local) -> Result<(), Halt> {
     if cx.is_nullish(source) {
         return cx.call(cx.slot(job, CALLS)?, cx.undefined(), &[]).map(|_| ());
     }
-    let fulfilled = state(cx, source)? & SETTLED == FULFILLED;
+    let source_state = state(cx, source)?;
+    let fulfilled = source_state & SETTLED == FULFILLED;
     let value = value(cx, source)?;
     let (on_fulfilled, on_rejected) = (cx.slot(job, ON_FULFILLED)?, cx.slot(job, ON_REJECTED)?);
     if cx.is_nullish(on_rejected) && !cx.is_undefined(on_rejected) {
         return cx.resume(on_fulfilled, value, !fulfilled);
     }
     let handler = if fulfilled { on_fulfilled } else { on_rejected };
-    let end = if !cx.is_undefined(handler) {
-        caught(cx, cx.call(handler, cx.undefined(), &[value]))?
+    let source_prov = (!fulfilled).then(|| unpack_provenance(source_state));
+    let (end, inherited_prov) = if !cx.is_undefined(handler) {
+        let called = if let Some((_, withheld)) = source_prov {
+            cx.with_origin(
+                sg_vm::ScriptOrigin { name: std::rc::Rc::from(""), withheld },
+                || caught(cx, cx.call(handler, cx.undefined(), &[value])),
+            )?
+        } else {
+            caught(cx, cx.call(handler, cx.undefined(), &[value]))?
+        };
+        let prov = if called.is_err() {
+            let withheld = cx
+                .take_throw_site()
+                .and_then(|s| s.origin.withheld)
+                .or_else(|| cx.current_origin().and_then(|o| o.withheld))
+                .or_else(|| source_prov.and_then(|(_, w)| w));
+            let realm = cx.store().function_realm(cx.peek(handler)) as u16;
+            Some(pack_provenance(realm, withheld))
+        } else {
+            None
+        };
+        (called, prov)
     } else if fulfilled {
-        Ok(value)
+        (Ok(value), None)
     } else {
-        Err(value)
+        (Err(value), Some(source_state & PROVENANCE_MASK))
     };
     let settles = cx.slot(job, SETTLES)?;
     match (cx.is_callable(settles), end) {
         (false, Ok(value)) => resolve(cx, settles, value),
-        (false, Err(reason)) => reject(cx, settles, reason),
+        (false, Err(reason)) => settle_with_provenance(cx, settles, REJECTED, reason, inherited_prov),
         // The program sees the functions of a constructor that is not the realm's own being called.
         (true, Ok(value)) => cx.call(settles, cx.undefined(), &[value]).map(|_| ()),
         (true, Err(reason)) => cx.call(cx.slot(job, REJECT)?, cx.undefined(), &[reason]).map(|_| ()),

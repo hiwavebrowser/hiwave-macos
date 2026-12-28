@@ -5,6 +5,7 @@
 use super::*;
 use crate::module::{Import, Indirect, Local, Module, Name, Wanted};
 use boa_ast::declaration::{ExportDeclaration, ImportAttribute, ImportDeclaration, ImportKind, ReExportKind};
+use boa_ast::function::{AsyncFunctionDeclaration, AsyncGeneratorDeclaration, GeneratorDeclaration};
 use boa_ast::visitor::{VisitWith, Visitor};
 use boa_ast::{ModuleItem, ModuleItemList};
 use std::collections::hash_map::Entry;
@@ -23,16 +24,19 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
             CompileError::Syntax(e.to_string())
         }
     })?;
+    let has_eval = contains(&module, ContainsSymbol::DirectEval);
+    let has_tla = module_has_tla(module.items());
     let unit = Unit::new(&mut interner, source);
     let mut parts = Parts {
         unit: &unit,
-        module: Module::default(),
+        module: Module { has_tla, ..Module::default() },
         requests: HashMap::new(),
         imports: HashMap::new(),
         exports: Vec::new(),
         outside: HashSet::new(),
         names: Vec::new(),
         functions: Vec::new(),
+        has_eval,
     };
     parts.names.extend(var_declared_names(&module).into_iter().map(|name| (name, Kind::Var)));
     for item in module.items().items() {
@@ -40,16 +44,28 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
     }
     parts.export_imports();
     parts.members(module.items());
-    let mut inside = Inside { depth: 0, names: &mut parts.outside };
-    let _ = module.items().visit_with(&mut inside);
+    if has_eval {
+        parts.outside.extend(parts.names.iter().map(|(name, _)| *name));
+    } else {
+        let mut inside = Inside { depth: 0, names: &mut parts.outside };
+        let _ = module.items().visit_with(&mut inside);
+    }
     parts.compile(module.items().items())
+}
+
+/// A module-level function, generator, async function, or async generator hoisted on entry.
+enum ModuleFn<'t> {
+    Function(&'t FunctionDeclaration),
+    Generator(&'t GeneratorDeclaration),
+    Async(&'t AsyncFunctionDeclaration),
+    AsyncGenerator(&'t AsyncGeneratorDeclaration),
 }
 
 /// What a module declares, imports and exports.
 struct Parts<'a, 't> {
     unit: &'a Unit<'a>,
     module: Module,
-    requests: HashMap<Sym, u32>,
+    requests: HashMap<(Sym, Vec<(Name, Name)>), u32>,
     /// Where in `module.imports` the import with this local name is.
     imports: HashMap<Sym, u16>,
     /// The module's own bindings that are exported, each with the name it has outside.
@@ -57,7 +73,8 @@ struct Parts<'a, 't> {
     /// The bindings kept in the environment: the exported ones and those a function inside names.
     outside: HashSet<Sym>,
     names: Vec<(Sym, Kind)>,
-    functions: Vec<(Sym, &'t FunctionDeclaration)>,
+    functions: Vec<(Sym, ModuleFn<'t>)>,
+    has_eval: bool,
 }
 
 impl<'a, 't> Parts<'a, 't> {
@@ -66,16 +83,23 @@ impl<'a, 't> Parts<'a, 't> {
     }
 
     fn request(&mut self, specifier: Sym, attributes: &[ImportAttribute]) -> R<u32> {
-        if !attributes.is_empty() {
-            return unsupported("import attributes");
+        let mut attrs: Vec<(Name, Name)> = attributes
+            .iter()
+            .map(|a| (self.name(a.key()), self.name(a.value())))
+            .collect();
+        attrs.sort_by(|x, y| x.0.cmp(&y.0));
+        if attrs.windows(2).any(|w| w[0].0 == w[1].0) {
+            return Err(CompileError::Syntax("Duplicate import attribute key".to_owned()));
         }
-        if let Some(n) = self.requests.get(&specifier) {
+        let key = (specifier, attrs.clone());
+        if let Some(n) = self.requests.get(&key) {
             return Ok(*n);
         }
         let n = self.module.requests.len() as u32;
-        self.requests.insert(specifier, n);
+        self.requests.insert(key, n);
         let specifier = self.name(specifier);
         self.module.requests.push(specifier);
+        self.module.request_attributes.push(attrs);
         Ok(n)
     }
 
@@ -183,27 +207,56 @@ impl<'a, 't> Parts<'a, 't> {
                     self.names.push((Sym::DEFAULT_EXPORT, Kind::Let));
                     Ok(())
                 }
-                ExportDeclaration::DefaultGeneratorDeclaration(_) => unsupported("generator"),
-                ExportDeclaration::DefaultAsyncFunctionDeclaration(_) | ExportDeclaration::DefaultAsyncGeneratorDeclaration(_) => unsupported("async function"),
+                ExportDeclaration::DefaultGeneratorDeclaration(g) => {
+                    self.exports.push((g.name().sym(), Sym::DEFAULT));
+                    self.generator(g);
+                    Ok(())
+                }
+                ExportDeclaration::DefaultAsyncFunctionDeclaration(a) => {
+                    self.exports.push((a.name().sym(), Sym::DEFAULT));
+                    self.async_fn(a);
+                    Ok(())
+                }
+                ExportDeclaration::DefaultAsyncGeneratorDeclaration(g) => {
+                    self.exports.push((g.name().sym(), Sym::DEFAULT));
+                    self.async_generator(g);
+                    Ok(())
+                }
             },
         }
     }
 
     fn function(&mut self, f: &'t FunctionDeclaration) {
         self.names.push((f.name().sym(), Kind::Var));
-        self.functions.push((f.name().sym(), f));
+        self.functions.push((f.name().sym(), ModuleFn::Function(f)));
+    }
+
+    fn generator(&mut self, g: &'t GeneratorDeclaration) {
+        self.names.push((g.name().sym(), Kind::Var));
+        self.functions.push((g.name().sym(), ModuleFn::Generator(g)));
+    }
+
+    fn async_fn(&mut self, a: &'t AsyncFunctionDeclaration) {
+        self.names.push((a.name().sym(), Kind::Var));
+        self.functions.push((a.name().sym(), ModuleFn::Async(a)));
+    }
+
+    fn async_generator(&mut self, g: &'t AsyncGeneratorDeclaration) {
+        self.names.push((g.name().sym(), Kind::Var));
+        self.functions.push((g.name().sym(), ModuleFn::AsyncGenerator(g)));
     }
 
     fn declaration(&mut self, d: &'t Declaration) -> R {
         match d {
             Declaration::FunctionDeclaration(f) => self.function(f),
+            Declaration::GeneratorDeclaration(g) => self.generator(g),
+            Declaration::AsyncFunctionDeclaration(a) => self.async_fn(a),
+            Declaration::AsyncGeneratorDeclaration(g) => self.async_generator(g),
             Declaration::ClassDeclaration(c) => self.names.push((c.name().sym(), Kind::Let)),
             Declaration::Lexical(d) => {
                 let kind = if d.is_const() { Kind::Const } else { Kind::Let };
                 self.names.extend(bound_names(d).into_iter().map(|name| (name, kind)));
             }
-            Declaration::GeneratorDeclaration(_) => return unsupported("generator"),
-            _ => return unsupported("async function"),
         }
         Ok(())
     }
@@ -230,7 +283,7 @@ impl<'a, 't> Parts<'a, 't> {
             self.imports.iter().map(|(name, n)| (*name, binding(Place::Slot(n * Module::IMPORT_SLOTS), Kind::Import))).collect();
         names.insert(unit.own.meta, binding(Place::Slot(count * Module::IMPORT_SLOTS), Kind::Import));
         // `setup` is made in the environment of the imports, which its callee register stands for.
-        let mut chain = vec![ScopeRec { function: 0, env: Some(0), names, private: HashMap::new(), id: 0 }];
+        let mut chain = vec![ScopeRec { function: 0, env: Some(0), names, private: HashMap::new(), id: 0, with_obj: false, eval_vars: false, var_scope: false, block_lex: false }];
         let strict = Flags { strict: true, ..Flags::default() };
         let (outside, functions) = (&self.outside, &self.functions);
         let declare = |kept: bool, s: &mut Vec<Decl>| {
@@ -240,12 +293,20 @@ impl<'a, 't> Parts<'a, 't> {
         let hoist = |f: &mut Body, kept: bool| -> R {
             for (name, d) in functions.iter().filter(|(name, _)| outside.contains(name) == kept) {
                 let r = f.temp()?;
-                f.closure_of(d, r)?;
+                match *d {
+                    ModuleFn::Function(d) => f.closure_of(d, r)?,
+                    ModuleFn::Generator(d) => f.generator_declaration(d, r)?,
+                    ModuleFn::Async(d) => f.async_declaration(d, r)?,
+                    ModuleFn::AsyncGenerator(d) => f.async_generator_declaration(d, r)?,
+                }
                 f.initialise(*name, r)?;
                 f.free(r);
             }
             Ok(())
         };
+        let has_eval = self.has_eval;
+        let has_tla = self.module.has_tla;
+        let code_flags = Flags { strict: true, async_fn: has_tla, ..Flags::default() };
         let slots: RefCell<HashMap<Sym, u16>> = RefCell::new(HashMap::new());
         self.module.setup = unit.function(&mut chain, String::new(), strict, 0, 0, |f| {
             f.enter_with(&|_| true, |_, s| declare(true, s))?;
@@ -253,13 +314,23 @@ impl<'a, 't> Parts<'a, 't> {
             *slots.borrow_mut() = mine.filter_map(|(name, b)| if let Place::Slot(slot) = b.place { Some((*name, slot)) } else { None }).collect();
             hoist(f, true)?;
             let code = f.nest(None, |unit, chain| {
-                unit.function(chain, String::new(), strict, 0, 0, |f| {
+                unit.function(chain, String::new(), code_flags, 0, 0, |f| {
                     // An attempt before this one may have passed the declarations.
                     f.chain.last_mut().into_iter().flat_map(|s| s.names.values_mut()).for_each(|b| b.ready = false);
                     f.module = true;
+                    f.has_direct_eval = has_eval;
+                    let async_start = if has_tla { Some(f.async_start()?) } else { None };
                     f.enter_with(&|_| false, |_, s| declare(false, s))?;
                     hoist(f, false)?;
-                    items.iter().try_for_each(|item| f.module_item(item))
+                    if let Some(has_await) = module_using_mode(items) {
+                        f.with_using_scope(has_await, |f| items.iter().try_for_each(|item| f.module_item(item)))?;
+                    } else {
+                        items.iter().try_for_each(|item| f.module_item(item))?;
+                    }
+                    if let Some(start) = async_start {
+                        f.async_finish(start)?;
+                    }
+                    Ok(())
                 })
             })?;
             let (d, env) = (f.temp()?, f.env());
@@ -271,7 +342,7 @@ impl<'a, 't> Parts<'a, 't> {
         for (name, export) in &self.exports {
             let Some(slot) = slots.get(name) else { return unsupported("an export without a binding") };
             let export = self.name(*export);
-            self.module.locals.push(Local { export, slot: *slot, fixed: !assigned.contains(name) });
+            self.module.locals.push(Local { export, slot: *slot, fixed: !has_eval && !assigned.contains(name) });
         }
         Ok(Rc::new(self.module))
     }
@@ -320,6 +391,20 @@ impl Body<'_, '_> {
         let Some((i, Bound { place: Place::Slot(slot), .. })) = self.find(self.unit.own.meta) else { return unsupported("import.meta") };
         let (env, depth) = self.reach(i)?;
         self.asm.emit(Op::ImportMeta { d, env, depth, slot });
+        Ok(())
+    }
+
+    pub(super) fn import_call(&mut self, call: &boa_ast::expression::ImportCall, d: u8) -> R {
+        if call.phase() != boa_ast::expression::ImportPhase::Evaluation {
+            return unsupported("import phase");
+        }
+        let a = self.expr(call.specifier())?;
+        if let Some(opts) = call.options() {
+            let b = self.expr(opts)?;
+            self.asm.emit(Op::ImportCallWith { d, a, b });
+        } else {
+            self.asm.emit(Op::ImportCall { d, a });
+        }
         Ok(())
     }
 }
@@ -394,4 +479,100 @@ impl<'t> Visitor<'t> for Inside<'_> {
         visit_async_generator_declaration: boa_ast::function::AsyncGeneratorDeclaration,
         visit_async_generator_expression: boa_ast::function::AsyncGeneratorExpression,
     }
+}
+
+/// Returns `Some(has_await_using)` if any top-level declaration in `items` is `using` or `await using`.
+fn module_using_mode(items: &[ModuleItem]) -> Option<bool> {
+    let mut found = false;
+    let mut has_await = false;
+    for item in items {
+        let ModuleItem::StatementListItem(StatementListItem::Declaration(d)) = item else { continue };
+        let Declaration::Lexical(lex) = &**d else { continue };
+        match lex {
+            LexicalDeclaration::Using(_) => found = true,
+            LexicalDeclaration::AwaitUsing(_) => {
+                found = true;
+                has_await = true;
+            }
+            _ => {}
+        }
+    }
+    found.then_some(has_await)
+}
+
+/// Returns whether a module body contains top-level `await`, `for await`, or `await using` outside nested functions.
+fn module_has_tla(items: &ModuleItemList) -> bool {
+    struct HasTla;
+
+    impl<'t> Visitor<'t> for HasTla {
+        type BreakTy = ();
+
+        fn visit_await(&mut self, _: &'t boa_ast::expression::Await) -> ControlFlow<()> {
+            ControlFlow::Break(())
+        }
+
+        fn visit_for_of_loop(&mut self, node: &'t ForOfLoop) -> ControlFlow<()> {
+            if node.r#await() {
+                return ControlFlow::Break(());
+            }
+            node.visit_with(self)
+        }
+
+        fn visit_lexical_declaration(&mut self, node: &'t LexicalDeclaration) -> ControlFlow<()> {
+            if matches!(node, LexicalDeclaration::AwaitUsing(_)) {
+                return ControlFlow::Break(());
+            }
+            node.visit_with(self)
+        }
+
+        fn visit_class_declaration(&mut self, node: &'t ClassDeclaration) -> ControlFlow<()> {
+            visit_class_tla(self, node.super_ref(), node.elements())
+        }
+
+        fn visit_class_expression(&mut self, node: &'t ClassExpression) -> ControlFlow<()> {
+            visit_class_tla(self, node.super_ref(), node.elements())
+        }
+
+        fn visit_object_method_definition(&mut self, node: &'t boa_ast::expression::literal::ObjectMethodDefinition) -> ControlFlow<()> {
+            if let PropertyName::Computed(e) = node.name() {
+                return e.visit_with(self);
+            }
+            ControlFlow::Continue(())
+        }
+
+        fn visit_function_declaration(&mut self, _: &'t FunctionDeclaration) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_function_expression(&mut self, _: &'t FunctionExpression) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_arrow_function(&mut self, _: &'t ArrowFunction) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_generator_declaration(&mut self, _: &'t GeneratorDeclaration) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_generator_expression(&mut self, _: &'t boa_ast::function::GeneratorExpression) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_async_function_declaration(&mut self, _: &'t AsyncFunctionDeclaration) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_async_function_expression(&mut self, _: &'t boa_ast::function::AsyncFunctionExpression) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_async_arrow_function(&mut self, _: &'t boa_ast::function::AsyncArrowFunction) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_async_generator_declaration(&mut self, _: &'t AsyncGeneratorDeclaration) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_async_generator_expression(&mut self, _: &'t boa_ast::function::AsyncGeneratorExpression) -> ControlFlow<()> { ControlFlow::Continue(()) }
+    }
+
+    fn visit_class_tla<'t>(v: &mut HasTla, heritage: Option<&'t Expression>, elements: &'t [ClassElement]) -> ControlFlow<()> {
+        if let Some(h) = heritage {
+            h.visit_with(v)?;
+        }
+        for el in elements {
+            match el {
+                ClassElement::MethodDefinition(m) => {
+                    if let ClassElementName::PropertyName(PropertyName::Computed(e)) = m.name() {
+                        e.visit_with(v)?;
+                    }
+                }
+                ClassElement::FieldDefinition(f) | ClassElement::StaticFieldDefinition(f) => {
+                    if let PropertyName::Computed(e) = f.name() {
+                        e.visit_with(v)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    items.visit_with(&mut HasTla).is_break()
 }

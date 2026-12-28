@@ -2,10 +2,12 @@
 
 use crate::types::JsValue;
 use sg_store::HeapStore;
-use sg_vm::{Class, Halt, Local, Scope, Side, Vm, Zone};
-use std::cell::RefCell;
+use sg_vm::{Class, Halt, Local, Scope, Side, TagForm, Vm, Zone};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Canvas pixels on their way between the embedder and script (`__rk.pixelsOut`, `__rk.pixelsIn`).
@@ -38,8 +40,9 @@ pub(crate) struct BlobStore {
     pub(crate) records: HashMap<String, BlobRecord>,
     pub(crate) origins: HashMap<usize, String>,
     pub(crate) total_bytes: usize,
-    pub(crate) limit: usize,
+    pub(crate) limit: Option<usize>,
     pub(crate) random: Option<fn(usize) -> Option<Vec<u8>>>,
+    last: u64,
 }
 
 impl Default for BlobStore {
@@ -48,8 +51,9 @@ impl Default for BlobStore {
             records: HashMap::new(),
             origins: HashMap::new(),
             total_bytes: 0,
-            limit: MAX_BLOB_STORE_BYTES,
+            limit: None,
             random: None,
+            last: 0,
         }
     }
 }
@@ -63,34 +67,44 @@ impl BlobStore {
         self.origins.get(&realm).map_or("null", String::as_str)
     }
 
-    pub(crate) fn get(&self, realm: usize, url: &str) -> Option<&BlobRecord> {
-        let rec = self.records.get(url)?;
-        let origin = self.origin_of(realm);
-        if rec.realm == realm || (origin != "null" && rec.origin == origin) {
-            Some(rec)
-        } else {
-            None
-        }
+    fn reaches(&self, realm: usize, rec: &BlobRecord) -> bool {
+        rec.realm == realm || (rec.origin != "null" && rec.origin == self.origin_of(realm))
     }
 
-    pub(crate) fn create(&mut self, realm: usize, bytes: Vec<u8>, mime: String) -> Option<String> {
-        if self.total_bytes.saturating_add(bytes.len()) > self.limit {
-            return None;
-        }
+    pub(crate) fn get(&self, realm: usize, url: &str) -> Option<&BlobRecord> {
+        self.records.get(url).filter(|rec| self.reaches(realm, rec))
+    }
+
+    pub(crate) fn make(&mut self, realm: usize, blob: Option<(Vec<u8>, String)>) -> (String, bool) {
         let origin = self.origin_of(realm).to_owned();
-        let id = match self.random.and_then(|r| r(16)) {
-            Some(raw) => raw.iter().map(|b| format!("{b:02x}")).collect::<String>(),
-            None => format!("sg-{}", self.records.len() + 1),
+        let Some(name) = self
+            .random
+            .and_then(|r| r(16))
+            .filter(|b| b.len() == 16)
+            .map(|b| uuid_v4(&b))
+        else {
+            self.last += 1;
+            return (format!("blob:{origin}/{}", self.last), blob.is_none());
         };
-        let url = format!("blob:{origin}/{id}");
+        let url = format!("blob:{origin}/{name}");
+        let Some((bytes, mime)) = blob else {
+            return (url, true);
+        };
+        if self.records.contains_key(&url)
+            || bytes.len() > self.limit.unwrap_or(MAX_BLOB_STORE_BYTES).saturating_sub(self.total_bytes)
+        {
+            return (url, false);
+        }
         self.total_bytes += bytes.len();
         self.records.insert(url.clone(), BlobRecord { realm, origin, bytes, mime });
-        Some(url)
+        (url, true)
     }
 
-    pub(crate) fn revoke(&mut self, url: &str) {
-        if let Some(rec) = self.records.remove(url) {
-            self.total_bytes = self.total_bytes.saturating_sub(rec.bytes.len());
+    pub(crate) fn revoke(&mut self, realm: usize, url: &str) {
+        if self.get(realm, url).is_some() {
+            if let Some(rec) = self.records.remove(url) {
+                self.total_bytes = self.total_bytes.saturating_sub(rec.bytes.len());
+            }
         }
     }
 
@@ -111,16 +125,65 @@ impl BlobStore {
 
 pub(crate) type Blobs = Rc<RefCell<BlobStore>>;
 
-/// System wall clock for `Date.now()` / `Intl`.
-pub(crate) struct SystemClock;
+fn uuid_v4(random: &[u8]) -> String {
+    let mut b = [0u8; 16];
+    b.copy_from_slice(random);
+    b[6] = (b[6] & 0x0F) | 0x40;
+    b[8] = (b[8] & 0x3F) | 0x80;
+    let hex = |r: std::ops::Range<usize>| b[r].iter().map(|x| format!("{x:02x}")).collect::<String>();
+    format!("{}-{}-{}-{}-{}", hex(0..4), hex(4..6), hex(6..8), hex(8..10), hex(10..16))
+}
+
+static LOCALE_GEN: AtomicU64 = AtomicU64::new(0);
+
+fn locale_cell() -> &'static RwLock<String> {
+    static LOCALE: OnceLock<RwLock<String>> = OnceLock::new();
+    LOCALE.get_or_init(|| RwLock::new(String::from("en-US")))
+}
+
+pub(crate) fn set_default_locale(tag: &str) -> bool {
+    let Some(canon) = sg_intl::retag(TagForm::Canonical, tag) else {
+        return false;
+    };
+    let mut guard = locale_cell().write().unwrap_or_else(|e| e.into_inner());
+    *guard = canon;
+    LOCALE_GEN.fetch_add(1, Ordering::Release);
+    true
+}
+
+pub(crate) fn locale_generation() -> u64 {
+    LOCALE_GEN.load(Ordering::Acquire)
+}
+
+/// System wall clock, host locale, and rejection-tracking toggle for `Date.now()` / `Intl` / Promises.
+pub(crate) struct SystemClock {
+    locale: String,
+    pub(crate) tracks_rejections: Rc<Cell<bool>>,
+}
+
+impl SystemClock {
+    pub(crate) fn current(tracks_rejections: Rc<Cell<bool>>) -> (u64, Self) {
+        let generation = locale_generation();
+        let locale = locale_cell().read().unwrap_or_else(|e| e.into_inner()).clone();
+        (generation, Self { locale, tracks_rejections })
+    }
+}
 
 impl sg_vm::Host for SystemClock {
+    fn tracks_rejections(&self) -> bool {
+        self.tracks_rejections.get()
+    }
+
     fn now(&self) -> f64 {
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_millis() as f64)
     }
 
     fn zone(&self, _: i64, _: Side) -> Option<Zone> {
         Some(Zone { offset: 0, name: "Coordinated Universal Time".into(), from: i64::MIN, until: i64::MAX })
+    }
+
+    fn locale(&self) -> Option<&str> {
+        Some(&self.locale)
     }
 }
 

@@ -1,6 +1,6 @@
 //! `Function` and `Function.prototype`.
 use crate::{built, constructor, kept, link, list_from, members, Out};
-use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Kind, Local, Scope, Store};
+use sg_vm::{intrinsic, names, Args, Attrs, Class, DynamicFunctionKind, Halt, Key, Kind, Local, Scope, Store};
 
 /// A bound function's own values: what it calls, the `this` it passes, and an array of the arguments it passes first.
 const TARGET: u8 = 0;
@@ -21,24 +21,107 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     members(&cx, proto, &on_prototype)?;
     let has_instance = cx.has_instance_function()?;
     cx.define(proto, Key::HAS_INSTANCE, has_instance, Attrs::NONE)?;
-    for name in ["arguments", "caller"] {
-        let each = cx.child();
-        let getter = each.function(&format!("get {name}"), 0, caller_or_arguments::<S>)?;
-        let setter = each.function(&format!("set {name}"), 1, caller_or_arguments::<S>)?;
-        each.define_accessor(proto, each.key(name)?, getter, setter, Attrs::CONFIGURABLE)?;
-    }
+    let args_get = cx.function("get arguments", 0, get_arguments::<S>)?;
+    let args_set = cx.function("set arguments", 1, set_caller_or_arguments::<S>)?;
+    cx.define_accessor(proto, cx.key("arguments")?, args_get, args_set, Attrs::CONFIGURABLE)?;
+    let caller_get = cx.function("get caller", 0, get_caller::<S>)?;
+    let caller_set = cx.function("set caller", 1, set_caller_or_arguments::<S>)?;
+    cx.define_accessor(proto, cx.key("caller")?, caller_get, caller_set, Attrs::CONFIGURABLE)?;
     Ok(())
 }
 
-/// `f.caller` and `f.arguments`, read or assigned: in V8 `null` for a sloppy function that is not running, the
-/// caller or the arguments for one that is, and a `TypeError` for the rest. None of that is kept here.
-fn caller_or_arguments<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
-    Err(Halt::Unsupported("a function's caller or arguments"))
+const RESTRICTED: &str =
+    "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
+
+/// `Function.prototype.caller` getter: throws `TypeError` for non-sloppy functions; returns the immediate
+/// non-strict JS caller of the innermost active activation of `this`, or `null` when idle / top-level / strict / native.
+fn get_caller<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let target = args.this();
+    if !cx.is_sloppy_function(target) {
+        return Err(cx.type_error(RESTRICTED));
+    }
+    Ok(cx.active_caller(target).unwrap_or_else(|| cx.null()))
 }
 
-/// `Function(...)` compiles its arguments, and the engine has no compiler at run time yet.
-fn construct<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
-    Err(Halt::Unsupported("the Function constructor"))
+/// `Function.prototype.arguments` getter: throws `TypeError` for non-sloppy functions; returns an arguments object
+/// for the innermost active activation of `this`, or `null` when idle.
+fn get_arguments<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let target = args.this();
+    if !cx.is_sloppy_function(target) {
+        return Err(cx.type_error(RESTRICTED));
+    }
+    let Some((base, f, argc)) = cx.active_arguments(target) else {
+        return Ok(cx.null());
+    };
+    let object = cx.object_with(cx.at(intrinsic::OBJECT_PROTO), Class::Arguments, 2)?;
+    if f.flags.arguments {
+        let existing = cx.register_slot(base + 2 + u32::from(f.params));
+        let len = cx.to_number(cx.get(existing, names::LENGTH)?)? as u32;
+        for i in 0..len {
+            let each = cx.child();
+            let v = each.get(existing, Key::Index(i))?;
+            each.define(object, Key::Index(i), v, Attrs::DATA)?;
+        }
+        cx.define(object, names::LENGTH, cx.int(len as i32), Attrs::HIDDEN)?;
+    } else {
+        let given = argc.min(u32::from(f.params));
+        for i in 0..given {
+            let v = cx.register_slot(base + 2 + i);
+            cx.define(object, Key::Index(i), v, Attrs::DATA)?;
+        }
+        cx.define(object, names::LENGTH, cx.int(argc as i32), Attrs::HIDDEN)?;
+    }
+    cx.define(object, Key::ITERATOR, cx.at(intrinsic::ARRAY_VALUES), Attrs::HIDDEN)?;
+    cx.define(object, names::CALLEE, target, Attrs::HIDDEN)?;
+    Ok(object)
+}
+
+/// `Function.prototype.caller` and `Function.prototype.arguments` setters: throw `TypeError` for non-sloppy
+/// functions, and are a no-op returning `undefined` for sloppy ordinary functions.
+fn set_caller_or_arguments<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    if !cx.is_sloppy_function(args.this()) {
+        return Err(cx.type_error(RESTRICTED));
+    }
+    Ok(cx.undefined())
+}
+
+/// `CreateDynamicFunction` (ECMA-262 §20.2.1.1.1) shared by `Function`, `GeneratorFunction`, `AsyncFunction`, and
+/// `AsyncGeneratorFunction`.
+pub(crate) fn create_dynamic<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    args: &Args<'s>,
+    kind: DynamicFunctionKind,
+) -> Out<'s> {
+    let (params, body) = if args.is_empty() {
+        (String::new(), String::new())
+    } else {
+        let last = args.len() - 1;
+        let mut params = String::new();
+        for i in 0..last {
+            if i > 0 {
+                params.push(',');
+            }
+            let units = cx.to_units(args.get(i))?;
+            params.push_str(&String::from_utf16_lossy(&units));
+        }
+        let body_units = cx.to_units(args.get(last))?;
+        (params, String::from_utf16_lossy(&body_units))
+    };
+    let func = cx.dynamic_function(kind, &params, &body)?;
+    if let Some(new_target) = args.new_target() {
+        if !cx.same(new_target, args.callee()) {
+            let proto = cx.get(new_target, names::PROTOTYPE)?;
+            if cx.is_object(proto) {
+                cx.set_proto(func, proto)?;
+            }
+        }
+    }
+    Ok(func)
+}
+
+/// `Function(...)` / `new Function(...)`.
+fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    create_dynamic(cx, &args, DynamicFunctionKind::Normal)
 }
 
 fn callable<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>, method: &str) -> Result<Local<'s>, Halt> {

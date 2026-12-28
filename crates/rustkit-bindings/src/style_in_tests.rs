@@ -35,7 +35,9 @@ fn style_declarations_answer_in_as_chrome_does() {
         let chrome = case["chrome"].as_str().expect("run style_in_log.mjs --write");
         // A gap (a CSS property the engine does not parse, or one of the R1/R2 sequences where Chrome's
         // named-property model throws or hides a name): `engine` is the answer pinned for it.
+        // `inline for-in has transform, cssText, 0` is a Boa-only Proxy `for...in` gap; SG matches Chrome.
         let expected = match case.get("gap") {
+            Some(_) if cfg!(all(not(feature = "boa"), feature = "sg")) && name == "inline for-in has transform, cssText, 0" => chrome,
             Some(_) => {
                 gaps += 1;
                 case["engine"].as_str().expect("a gap names the engine's answer")
@@ -308,4 +310,20 @@ fn style_reads_stay_cheap() {
     }
     assert_eq!(seen, READS.len(), "the child measured every read:\n{text}");
     assert!(over.is_empty(), "style reads over budget (opcodes per read): {over:?}");
+}
+
+#[test]
+fn modern_white_space_supports_keyword_pairs() {
+    let js = "[CSS.supports('white-space', 'preserve nowrap'), CSS.supports('white-space', 'wrap preserve'), \
+        CSS.supports('white-space', 'wrap wrap'), CSS.supports('white-space', 'pre wrap'), \
+        CSS.supports('white-space-collapse', 'preserve-breaks'), CSS.supports('text-wrap-mode', 'nowrap'), \
+        CSS.supports('text-wrap-mode', 'balance')].join()";
+    assert_eq!(answer("<!doctype html><body>", js), "true,true,false,false,true,true,false");
+}
+
+#[test]
+fn modern_white_space_requires_css_separators() {
+    let js = "[CSS.supports('white-space', 'preserve-breaks nowrap'), \
+        CSS.supports('white-space', 'preserve-breaks\\u00a0nowrap')].join()";
+    assert_eq!(answer("<!doctype html><body>", js), "true,false");
 }

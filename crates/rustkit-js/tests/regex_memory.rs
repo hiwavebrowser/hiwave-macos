@@ -1,5 +1,6 @@
 //! What one match may take to remember its way back, and the memory and the texts a match works in
 //! (third_party/regress/PATCHES.md, `regex-memory` and `regex-one-byte`). The limits here are small ones the tests set.
+#![cfg(feature = "boa")]
 use boa_engine::{Context, Source};
 use regress::{Memory, Regex, Stopped, Text};
 

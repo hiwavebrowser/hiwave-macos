@@ -83,6 +83,10 @@ fn run(graph: &mut Graph<&'static str>, root: u32, bad: Option<u32>) -> (Vec<u32
                 ran.push(id.0);
                 graph.ran(&mut walk, if bad == Some(id.0) { Err("stopped") } else { Ok(()) });
             }
+            Step::RunAsync(id) => {
+                ran.push(id.0);
+                graph.ran_async(&mut walk, if bad == Some(id.0) { Err("stopped") } else { Ok(()) });
+            }
         }
     }
 }

@@ -32,6 +32,11 @@ pub struct Zone {
 }
 
 pub trait Host {
+    /// Whether the embedder consumes the promise rejection tracker. Hosts that
+    /// never drain it can opt out of retaining promises for notification.
+    fn tracks_rejections(&self) -> bool {
+        true
+    }
     /// Whole milliseconds since 1970 began in UTC.
     fn now(&self) -> f64;
     /// The local time zone at `at`; `None` from a host that has no time zone, which stops a program that asks.
@@ -51,11 +56,16 @@ pub type Collate = fn(locale: &str, a: &[u16], b: &[u16]) -> Option<Ordering>;
 /// English sort options, supplied by the builtins to the installed collation provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Collation {
+    pub locale: &'static str,
     pub sensitivity: &'static str,
     pub case_first: &'static str,
     pub numeric: bool,
     pub ignore_punctuation: bool,
 }
+
+/// Locale, granularity and UTF-16 input to increasing segment ends, finishing at input length.
+/// Each pair holds the low 16 and high 15 bits of the end, with bit 15 of the second unit for isWordLike.
+pub type Segment = fn(&str, &str, &[u16]) -> Option<Vec<u16>>;
 
 pub type SortCompare = fn(Collation, &[u16], &[u16]) -> Option<Ordering>;
 
@@ -73,16 +83,22 @@ pub enum TagForm {
 /// A language tag in one of its forms, or `None` where that is not known.
 pub type Retag = fn(form: TagForm, tag: &str) -> Option<String>;
 
+/// Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) over UTF-16 code units.
+pub type Normalize = fn(form: &str, units: &[u16]) -> Option<Vec<u16>>;
+
 /// The host, and its last answer for each side: programs ask about one stretch of time again and again.
 #[derive(Default)]
 pub(crate) struct Around {
     pub(crate) host: Option<Box<dyn Host>>,
     pub(crate) state: Option<Box<dyn Any>>,
     pub(crate) collate: Cell<Option<Collate>>,
+    pub(crate) segment: Cell<Option<Segment>>,
     pub(crate) sort_compare: Cell<Option<SortCompare>>,
     pub(crate) retag: Cell<Option<Retag>>,
+    pub(crate) normalize: Cell<Option<Normalize>>,
     pub(crate) refusal: Cell<Option<crate::proxy::Refusal>>,
     pub(crate) allow_global_names: Cell<bool>,
+    pub(crate) allow_unworded_messages: Cell<bool>,
     utc: RefCell<Option<Zone>>,
     local: RefCell<Option<Zone>>,
 }

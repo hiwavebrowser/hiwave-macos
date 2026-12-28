@@ -3,6 +3,7 @@
 //! [[Set]]. Pins that such adds at one warm site still land: values, key order, and the shape's
 //! version moving once per add. Runs in `cargo test -p rustkit-js`.
 
+#![cfg(feature = "boa")]
 use boa_engine::{Context, JsValue, Source};
 
 #[test]

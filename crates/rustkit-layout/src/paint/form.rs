@@ -261,9 +261,10 @@ impl DisplayList {
                 });
             }
             FormControlType::Button { label, .. } => {
+                let multiline = style.white_space.preserves_breaks() && label.contains('\n');
                 self.commands.push(DisplayCommand::Button {
                     rect,
-                    label: label.clone(),
+                    label: if multiline { String::new() } else { label.clone() },
                     font_size,
                     font_family: font_family.clone(),
                     font_weight,
@@ -288,6 +289,9 @@ impl DisplayList {
                     pressed: false,
                     focused: false,
                 });
+                if multiline {
+                    self.paint_button_lines(layout_box, rect, label, font_size, padding);
+                }
             }
             FormControlType::Checkbox { checked } => {
                 // Draw checkbox as a small rect with optional checkmark
@@ -431,3 +435,37 @@ impl DisplayList {
     }
 }
 
+
+impl DisplayList {
+    /// Center the whole stack vertically and each line horizontally. An empty
+    /// line advances the baseline without emitting a glyph run.
+    fn paint_button_lines(&mut self, b: &LayoutBox, rect: Rect, label: &str, size: f32, pad: [f32; 4]) {
+        let s = &b.style;
+        let pitch = b.get_line_height();
+        let center = rect.x + (rect.width + pad[3] - pad[1]) * 0.5;
+        let top = rect.y + (rect.height + pad[0] - pad[2] - pitch * label.lines().count() as f32) * 0.5;
+        let metrics = crate::measure_text_advanced("Hg", &s.font_family, size, s.font_weight, s.font_style);
+        let ascent = (pitch + metrics.ascent - metrics.descent) * 0.5;
+        for (index, line) in label.lines().enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            let width = crate::measure_text_advanced(line, &s.font_family, size, s.font_weight, s.font_style).width;
+            self.commands.push(DisplayCommand::Text {
+                text: line.to_owned(),
+                x: center - width * 0.5,
+                y: top + index as f32 * pitch,
+                ascent: Some(ascent),
+                color: s.color,
+                font_size: size,
+                font_family: s.font_family.clone(),
+                font_weight: s.font_weight.0,
+                font_style: 0,
+                advances: None,
+                run: None,
+                faces: None,
+                undilated: false,
+            });
+        }
+    }
+}

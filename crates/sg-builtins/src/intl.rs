@@ -1,18 +1,21 @@
 //! `Intl`, as far as it is built, and what its parts have in common: which locale a program asks for, and how it says
 //! what else it wants.
 //!
-//! **English only, by a list.** The answers for `en` and `en-US` were compared with Chrome's. Any other language stops
+//! **Per-service locale lists.** The answers for `en` and `en-US` were compared with Chrome's. An unlisted language stops
 //! the program, because English in its place would be a wrong answer. Without a language a program gets the host's
 //! ([`sg_vm::Host::locale`]); it is never read from the system.
 pub(crate) mod collator;
 mod currency_names;
+pub(crate) mod date_time_format;
 mod decimal;
 mod display_names;
+pub(crate) mod duration_format;
 mod list_format;
 mod locale;
 pub(crate) mod number_format;
 mod plural_rules;
 mod relative_time;
+mod segmenter;
 mod style;
 mod values;
 
@@ -45,11 +48,14 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         match name {
             "getCanonicalLocales" => members(&cx, intl, &[built(name, 1, get_canonical_locales::<S>)])?,
             "supportedValuesOf" => members(&cx, intl, &[built(name, 1, values::supported_values_of::<S>)])?,
+            "DateTimeFormat" => date_time_format::install(&cx, intl)?,
+            "DurationFormat" => duration_format::install(&cx, intl)?,
             "Collator" => collator::install(&cx, intl)?,
             "DisplayNames" => display_names::install(&cx, intl)?,
             "ListFormat" => list_format::install(&cx, intl)?,
             "Locale" => locale::install(&cx, intl)?,
             "NumberFormat" => number_format::install(&cx, intl)?,
+            "Segmenter" => segmenter::install(&cx, intl)?,
             "RelativeTimeFormat" => relative_time::install(&cx, intl)?,
             "PluralRules" => plural_rules::install(&cx, intl)?,
             _ => absent(&cx, intl, &[name])?,
@@ -59,24 +65,79 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     global(&cx, "Intl", intl)
 }
 
-/// The locales there are answers for.
-const ENGLISH: [&str; 2] = ["en", "en-US"];
-const OTHER_LANGUAGE: Halt = Halt::Unsupported("a language other than English");
+// These services use base language data for German and Japanese regions.
+fn resolved_lang(names: &[&'static str], index: usize) -> &'static str {
+    match names[index] {
+        "de-DE" => "de",
+        "ja-JP" => "ja",
+        name => name,
+    }
+}
 
-/// The locale for the `locales` a program gave, as its place in [`ENGLISH`]. Every tag is looked at, as a wrong one is an
-/// error wherever it stands; the first decides.
+/// Default locale list for services with English data.
+const ENGLISH: [&str; 2] = ["en", "en-US"];
+
+/// Strips any singleton extensions (`-u-...`, `-t-...`, `-x-...`, etc.) from a canonical BCP-47 tag.
+pub(super) fn base_locale_of(tag: &str) -> &str {
+    let bytes = tag.as_bytes();
+    let mut i = 0;
+    while i + 2 < bytes.len() {
+        if bytes[i] == b'-' && bytes[i + 2] == b'-' && bytes[i + 1].is_ascii_alphanumeric() {
+            return &tag[..i];
+        }
+        i += 1;
+    }
+    tag
+}
+
+/// BCP-47 `BestAvailableLocale` lookup: strips subtags from right to left (and script subtags if
+/// `<lang>-<region>` is available) to find the best match in `names`.
+pub(super) fn best_available(base: &str, names: &[&str]) -> Option<usize> {
+    let mut candidate = base;
+    loop {
+        if let Some(idx) = names.iter().position(|name| name.eq_ignore_ascii_case(candidate)) {
+            return Some(idx);
+        }
+        let Some((head, _)) = candidate.rsplit_once('-') else {
+            break;
+        };
+        candidate = head;
+    }
+    // Also check `<lang>-<region>` when a script subtag sits between them (e.g. `en-Latn-US` -> `en-US`).
+    let mut parts = base.split('-');
+    if let (Some(lang), Some(script), Some(region)) = (parts.next(), parts.next(), parts.next()) {
+        if is_script(script) && is_region(region) {
+            let short = format!("{lang}-{region}");
+            if let Some(idx) = names.iter().position(|name| name.eq_ignore_ascii_case(&short)) {
+                return Some(idx);
+            }
+        }
+    }
+    None
+}
+
+/// The locale for the `locales` a program gave, as its place in [`ENGLISH`]. Every tag is validated;
+/// the first matching tag wins, otherwise falls back to the host locale.
 fn locale<S: Store>(cx: &Scope<'_, S>, locales: Local) -> Result<usize, Halt> {
-    let mut first = None;
+    service_locale(cx, locales, &ENGLISH)
+}
+
+fn service_locale<S: Store>(cx: &Scope<'_, S>, locales: Local, names: &[&str]) -> Result<usize, Halt> {
+    let mut matched = None;
     each_tag(cx, locales, |cx, tag| {
-        let found = language(cx, tag)?;
-        first.get_or_insert(found);
+        let canon = canonicalize_tag(cx, tag)?;
+        if matched.is_none() {
+            matched = best_available(base_locale_of(&canon), names);
+        }
         Ok(())
     })?;
-    if let Some(first) = first {
-        return first.ok_or(OTHER_LANGUAGE);
+    if let Some(idx) = matched {
+        return Ok(idx);
     }
-    let hosts = cx.locale().and_then(|locale| ENGLISH.iter().position(|name| *name == locale));
-    hosts.ok_or(Halt::Unsupported("the locale of a host that gives none, or another than English"))
+    if let Some(host) = cx.locale() {
+        return Ok(best_available(base_locale_of(host), names).unwrap_or(0));
+    }
+    Err(Halt::Unsupported("the locale of a host that gives none, or another than English"))
 }
 
 /// Hands `visit` the text of every tag in what a program gave as `locales`: nothing, a tag, or a list of them.
@@ -119,58 +180,29 @@ fn each_tag<S: Store>(
     Ok(())
 }
 
-/// What a text is as a language tag.
-enum Tag {
-    /// A language, and perhaps a script and a region.
-    Simple(String),
-    /// No tag at all.
-    Wrong,
-    /// More than that, right or wrong.
-    Other,
-}
-
-impl Tag {
-    fn read(units: &[u16]) -> Tag {
-        let text = String::from_utf16_lossy(units);
-        let mut parts = text.split('-').peekable();
-        if !parts.next().is_some_and(is_language) {
-            return Tag::Wrong;
-        }
-        parts.next_if(|part| is_script(part));
-        parts.next_if(|part| is_region(part));
-        if parts.next().is_some() {
-            Tag::Other
-        } else {
-            Tag::Simple(text)
-        }
-    }
-}
-
-fn is_language(text: &str) -> bool {
+pub(super) fn is_language(text: &str) -> bool {
     matches!(text.len(), 2 | 3 | 5..=8) && text.bytes().all(|c| c.is_ascii_alphabetic())
 }
 
-fn is_script(text: &str) -> bool {
+pub(super) fn is_script(text: &str) -> bool {
     text.len() == 4 && text.bytes().all(|c| c.is_ascii_alphabetic())
 }
 
-fn is_region(text: &str) -> bool {
+pub(super) fn is_region(text: &str) -> bool {
     let all = |is: fn(&u8) -> bool| text.as_bytes().iter().all(is);
     text.len() == 2 && all(u8::is_ascii_alphabetic) || text.len() == 3 && all(u8::is_ascii_digit)
 }
 
-const OTHER_TAG: Halt = Halt::Unsupported("a language tag with more than a language, a script and a region");
-
-/// The place in [`ENGLISH`] of the locale `tag` names, or `None` for another language. Throws for what is no language at
-/// all.
-fn language<S: Store>(cx: &Scope<'_, S>, tag: Local) -> Result<Option<usize>, Halt> {
+/// Canonicalizes a single language tag string using the installed ICU4X tag canonicalizer.
+/// Throws `RangeError` for structurally invalid tags.
+pub(super) fn canonicalize_tag<S: Store>(cx: &Scope<'_, S>, tag: Local) -> Result<String, Halt> {
     cx.charge(work(length(cx, tag)))?;
     let units = cx.units(tag);
-    match Tag::read(&units) {
-        Tag::Simple(text) => Ok(ENGLISH.iter().position(|name| name.eq_ignore_ascii_case(&text))),
-        Tag::Wrong => Err(invalid(cx, "Invalid language tag: ", &units)),
-        Tag::Other => Err(OTHER_TAG),
+    if units.is_empty() || units.iter().any(|&u| u > 0x7f) {
+        return Err(invalid(cx, "Invalid language tag: ", &units));
     }
+    let text: String = units.iter().map(|&u| u as u8 as char).collect();
+    cx.retag(TagForm::Canonical, &text).ok_or_else(|| invalid(cx, "Invalid language tag: ", &units))
 }
 
 /// `tag` in one of its forms, from the one who knows them all.
@@ -179,16 +211,10 @@ fn retag<S: Store>(cx: &Scope<'_, S>, form: TagForm, tag: &str) -> Result<String
 }
 
 /// `CanonicalizeLocaleList`.
-fn canonical_list<S: Store>(cx: &Scope<'_, S>, locales: Local) -> Result<Vec<String>, Halt> {
+pub(crate) fn canonical_list<S: Store>(cx: &Scope<'_, S>, locales: Local) -> Result<Vec<String>, Halt> {
     let mut list = Vec::new();
     each_tag(cx, locales, |cx, tag| {
-        cx.charge(work(length(cx, tag)))?;
-        let units = cx.units(tag);
-        let tag = match Tag::read(&units) {
-            Tag::Simple(text) => retag(cx, TagForm::Canonical, &text)?,
-            Tag::Wrong => return Err(invalid(cx, "Invalid language tag: ", &units)),
-            Tag::Other => return Err(OTHER_TAG),
-        };
+        let tag = canonicalize_tag(cx, tag)?;
         cx.charge(work(list.len()))?;
         if !list.contains(&tag) {
             list.push(tag);
@@ -214,12 +240,30 @@ fn get_canonical_locales<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> 
 /// `supportedLocalesOf` of the constructor whose function `asker` names. Chrome has many languages, so one that is not
 /// English is not left out: it stops the program.
 fn supported_locales_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, asker: &'static str) -> Out<'s> {
+    supported_for(cx, args, asker, &ENGLISH)
+}
+
+fn supported_for<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, asker: &'static str, names: &[&str]) -> Out<'s> {
     let list = canonical_list(cx, args.get(0))?;
     Options::new(cx, args.get(1), asker)?.one_of("localeMatcher", &["best fit", "lookup"])?;
-    if list.iter().any(|tag| !ENGLISH.contains(&tag.as_str())) {
-        return Err(OTHER_LANGUAGE);
-    }
-    array_of(cx, &list)
+    let supported: Vec<String> = list
+        .into_iter()
+        .filter(|tag| best_available(base_locale_of(tag), names).is_some())
+        .collect();
+    array_of(cx, &supported)
+}
+
+fn supported_canonical<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, asker: &'static str) -> Out<'s> {
+    let list = canonical_list(cx, args.get(0))?;
+    Options::new(cx, args.get(1), asker)?.one_of("localeMatcher", &["best fit", "lookup"])?;
+    let supported: Vec<String> = list
+        .into_iter()
+        .filter(|tag| {
+            let lang = base_locale_of(tag).split('-').next().unwrap_or("");
+            !lang.eq_ignore_ascii_case("und") && !lang.eq_ignore_ascii_case("zxx")
+        })
+        .collect();
+    array_of(cx, &supported)
 }
 
 /// The `RangeError` for a text that cannot be what it has to be. Chrome puts it into the message in a way that changes a

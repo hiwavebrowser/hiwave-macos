@@ -37,14 +37,21 @@ mod proxy;
 mod reflect;
 mod regexp;
 mod set;
+mod shadow_realm;
+mod shared_buffer;
 mod sort;
 mod string;
 mod symbol;
+pub(crate) mod temporal;
 mod typed;
+pub use shared_buffer::install as install_shared_array_buffer;
 pub use typed::{blank_pixels, host_buffer, host_byte_array};
 mod weak;
 
-pub use promise::{announce, end_of_turn, late_handlers, queue_call, queue_microtask};
+pub use promise::{
+    announce, announce_one, clear_rejections, end_of_turn, has_pending_rejections, late_handler_one, late_handlers,
+    new_promise, queue_call, queue_microtask, reject_promise, rejection_info, resolve_promise, RejectionInfo,
+};
 use sg_vm::{intrinsic, kept, names, Args, Attrs, Halt, Key, Local, NativeFn, Scope, Store, Vm};
 
 /// What a native function returns.
@@ -71,6 +78,9 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     if cx.is_undefined(cx.at(kept::JOINING)) {
         cx.keep(kept::JOINING, cx.array()?);
     }
+    if cx.is_undefined(cx.at(kept::ATOMICS_WAITERS)) {
+        cx.keep(kept::ATOMICS_WAITERS, cx.array()?);
+    }
     let global = cx.at(intrinsic::GLOBAL);
     for name in GLOBALS {
         let key = cx.key(name)?;
@@ -90,6 +100,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     // The rest have no order among themselves.
     bigint::install(&cx)?;
     buffer::install(&cx)?;
+    shared_buffer::init(&cx)?;
     typed::install(&cx)?;
     dataview::install(&cx)?;
     atomics::install(&cx)?;
@@ -108,7 +119,9 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     reflect::install(&cx)?;
     regexp::install(&cx)?;
     set::install(&cx)?;
+    shadow_realm::install(&cx)?;
     string::install(&cx)?;
+    temporal::install(&cx)?;
     weak::install(&cx)?;
     // The realm made `print` before any of these; a shell adds it after them.
     cx.move_last(global, names::PRINT)
@@ -180,11 +193,6 @@ type Member<'a, S> = (&'a str, Option<(u32, NativeFn<S>)>);
 /// A method that is built.
 fn built<S: Store>(name: &str, length: u32, function: NativeFn<S>) -> Member<'_, S> {
     (name, Some((length, function)))
-}
-
-/// A standard method that is not built yet.
-fn lacking<S: Store>(name: &str) -> Member<'_, S> {
-    (name, None)
 }
 
 /// Gives `object` each of `members`, in that order: the order is V8's, and a program can list an object's names.

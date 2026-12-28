@@ -102,27 +102,93 @@ const TAG_LISTS: &[&str] = &[
 
 /// What is not built.
 const MUST_STOP: &[&str] = &[
-    "print(typeof Intl.DateTimeFormat);",
-    "print(Intl.NumberFormat.supportedLocalesOf('de'));",
-    "print(Intl.getCanonicalLocales('en-u-nu-latn'));",
-    "print(new Intl.Locale('en-u-ca-buddhist').calendar);",
-    "print(new Intl.Locale('en', {hourCycle: 'h12'}).hourCycle);",
-    "new Intl.Locale('en-GB').getWeekInfo?.();",
-    "new Intl.PluralRules('de');",
+    "new Intl.PluralRules('ko');",
     "new Intl.PluralRules('en', {notation: 'scientific'});",
     "print(new Intl.NumberFormat().format(5));",
     "print(new Intl.NumberFormat('en').format('0e99999999999999999999'));",
     "print(new Intl.NumberFormat('en').format('1e-5000'));",
     "print((5).toLocaleString('de'));",
-    "print((5).toLocaleString('en-GB'));",
-    "print((5).toLocaleString(['de', 'en']));",
-    "print((5).toLocaleString('en-u-nu-latn'));",
     "print((5).toLocaleString('en', {roundingPriority: 'lessPrecision'}));",
     "try { (5).toLocaleString('\\ud800'); } catch (e) { print(e.message); }",
 ];
 
+#[test]
+fn date_time_format_and_date_to_locale_work() {
+    let cases = [
+        (
+            "var dtf = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false}); print(dtf.format(0), dtf.resolvedOptions().timeZone, dtf.resolvedOptions().hourCycle, dtf.resolvedOptions().hour12);",
+            "01/01/1970, 00:00:00 UTC h23 false\n# ok\n",
+        ),
+        (
+            "var dtf = new Intl.DateTimeFormat('en-US', {timeZone: 'America/New_York', dateStyle: 'long', timeStyle: 'short'}); print(dtf.format(Date.UTC(2024, 6, 4, 16, 30)), dtf.format(Date.UTC(2024, 0, 15, 16, 30)));",
+            "July 4, 2024 at 12:30 PM January 15, 2024 at 11:30 AM\n# ok\n",
+        ),
+        (
+            "var dtf = new Intl.DateTimeFormat('en-US', {timeZone: '+05:30', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'shortOffset'}); print(dtf.format(0), dtf.formatToParts(0).map(p => p.type).join(','));",
+            "Jan 1, 1970, 5:30 AM GMT+5:30 month,literal,day,literal,year,literal,hour,literal,minute,literal,dayPeriod,literal,timeZoneName\n# ok\n",
+        ),
+        (
+            "var dtf = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC'}); print(dtf.formatRange(0, 86400000), dtf.formatRange(0, 0)); print(new Date(0).toLocaleDateString('en-US', {timeZone: 'UTC'}), new Date(NaN).toLocaleString('en-US', {timeZone: 'UTC'}));",
+            "1/1/1970 \u{2013} 1/2/1970 1/1/1970\n1/1/1970 Invalid Date\n# ok\n",
+        ),
+        (
+            "var errs = []; try { new Intl.DateTimeFormat('en', {dateStyle: 'short', year: 'numeric'}); } catch (e) { errs.push(e.name); } try { new Intl.DateTimeFormat('en', {timeZone: 'Invalid/Zone'}); } catch (e) { errs.push(e.name); } try { new Intl.DateTimeFormat('en', {timeZone: 'UTC'}).format(NaN); } catch (e) { errs.push(e.name); } print(errs.join());",
+            "TypeError,RangeError,RangeError\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn extended_bcp47_tags_and_locale_extensions_work() {
+    let cases = [
+        (
+            "print(Intl.getCanonicalLocales(['en-u-nu-latn', 'EN-us-u-ca-gregory-kn-true', 'de-DE-1996']).join('|'));",
+            "en-u-nu-latn|en-US-u-ca-gregory-kn|de-DE-1996\n# ok\n",
+        ),
+        (
+            "var l = new Intl.Locale('en-US-u-ca-buddhist-hc-h23-kf-upper-kn-nu-arab', {firstDayOfWeek: 'mon'}); print(l.baseName, l.calendar, l.hourCycle, l.caseFirst, l.numeric, l.numberingSystem, l.firstDayOfWeek, l.getCalendars().join(), l.getHourCycles().join(), l.getWeekInfo().firstDay);",
+            "en-US buddhist h23 upper true arab mon buddhist h23 1\n# ok\n",
+        ),
+        (
+            "print(new Intl.Locale('ar-EG').getTextInfo().direction, new Intl.Locale('en-GB').getWeekInfo().firstDay, new Intl.Locale('en-GB').getHourCycles().join(), Intl.NumberFormat.supportedLocalesOf(['de', 'en-GB', 'en-US']).join('|'));",
+            "rtl 1 h23 en-GB|en-US\n# ok\n",
+        ),
+        (
+            "print((5).toLocaleString('en-GB'), (5).toLocaleString(['de', 'en']), (5).toLocaleString('en-u-nu-latn'), new Intl.Segmenter('ko').resolvedOptions().locale);",
+            "5 5 5 ko\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}
+
 fn formats(programs: &[&str]) -> Vec<String> {
     programs.iter().map(|p| format!("{SHOW}{FORMATS}{p}")).collect()
+}
+
+#[test]
+fn segmenter_matches_chrome() {
+    as_chrome("SEGMENTER", vec![include_str!("../chrome148/SEGMENTER.js").to_owned()]);
 }
 
 #[test]
@@ -264,4 +330,58 @@ fn trailing_zeros_match_chrome() {
 #[test]
 fn rounding_increments_match_chrome() {
     as_chrome("ROUNDING_INCREMENT", vec![include_str!("../chrome148/ROUNDING_INCREMENT.js").to_owned()]);
+}
+
+#[test]
+fn locale_services_match_chrome() {
+    as_chrome("LOCALE_SERVICES", vec![include_str!("../chrome148/LOCALE_SERVICES.js").to_owned()]);
+}
+
+#[test]
+fn duration_format_works() {
+    let cases = [
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'long'}); print(df.format({years: 1, months: 2, days: 3, hours: 4, minutes: 5, seconds: 6}));",
+            "1 year, 2 months, 3 days, 4 hours, 5 minutes, 6 seconds\n# ok\n",
+        ),
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'short'}); print(df.format({hours: 2, minutes: 30, seconds: 5}));",
+            "2 hr, 30 min, 5 sec\n# ok\n",
+        ),
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'narrow'}); print(df.format({hours: 1, minutes: 2, seconds: 3}));",
+            "1h 2m 3s\n# ok\n",
+        ),
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'digital'}); print(df.format({hours: 1, minutes: 5, seconds: 9, milliseconds: 250}));",
+            "1:05:09.25\n# ok\n",
+        ),
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'digital', fractionalDigits: 3}); print(df.format('PT1H2M3.4S'));",
+            "1:02:03.400\n# ok\n",
+        ),
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'short'}); var p = df.formatToParts({hours: 1, minutes: 2}); print(p.map((x) => x.type + ':' + x.value + ':' + (x.unit || '')).join('|'));",
+            "integer:1:hour|literal: :hour|unit:hr:hour|literal:, :|integer:2:minute|literal: :minute|unit:min:minute\n# ok\n",
+        ),
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'digital'}); var r = df.resolvedOptions(); print(r.locale, r.style, r.hours, r.minutes, r.seconds, r.milliseconds, 'fractionalDigits' in r);",
+            "en digital numeric 2-digit 2-digit numeric false\n# ok\n",
+        ),
+        (
+            "var errs = []; try { Intl.DurationFormat('en'); } catch (e) { errs.push(e.name); } try { new Intl.DurationFormat('en', {hours: 'numeric', minutes: 'long'}); } catch (e) { errs.push(e.name); } try { new Intl.DurationFormat('en').format({hours: 1, minutes: -1}); } catch (e) { errs.push(e.name); } try { new Intl.DurationFormat('en').format({}); } catch (e) { errs.push(e.name); } print(errs.join(','));",
+            "TypeError,RangeError,RangeError,TypeError\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
 }

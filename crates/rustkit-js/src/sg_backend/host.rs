@@ -2,19 +2,21 @@
 //! synchronous script runner for the Striped Gorilla backend.
 
 use super::convert::{from_sg_value, to_sg_value, Blobs, PixelSlot, Stash};
+use super::events::{dynamic_eval_origin, SgDiag};
+use super::module::SgModuleHost;
 use crate::limits::ExecutionDeadline;
 use crate::types::{
-    ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack,
-    JsValue, LogLevel,
+    ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller,
+    HostFunctionWithStack, JsValue, LogLevel, ScriptPosition,
 };
-use crate::{filtered, Modal, ScriptFilter, SyncNet};
+use crate::{filtered, outside_script, Modal, ScriptFilter, SyncNet};
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD};
 use base64::engine::DecodePaddingMode;
 use base64::Engine as _;
 use sg_bytecode::compile_script;
 use sg_store::HeapStore;
-use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope};
-use std::cell::RefCell;
+use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope, ScriptOrigin, ThrowSite};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -36,19 +38,28 @@ pub(crate) struct SgHostState {
     pub(crate) callbacks: RefCell<HashMap<(sg_vm::RealmId, String), Rc<Callback>>>,
     pub(crate) console_handler: RefCell<Option<Arc<ConsoleHandler>>>,
     pub(crate) console_buffer: RefCell<Vec<(LogLevel, String)>>,
+    pub(crate) console_state: super::console::SgConsoleState,
+    pub(crate) total_parses: Rc<Cell<u64>>,
     pub(crate) byte_stash: Stash,
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
+    pub(crate) modules: Rc<RefCell<SgModuleHost>>,
     pub(crate) sync_net: SyncNet,
     pub(crate) modal: Modal,
     pub(crate) script_filter: ScriptFilter,
     pub(crate) deadline: Rc<ExecutionDeadline>,
+    pub(crate) diag: Rc<SgDiag>,
 }
 
 fn check_deadline(state: &SgHostState) -> Result<(), Halt> {
     if let Some(at) = state.deadline.at.get() {
-        if std::time::Instant::now() >= at {
+        let now = std::time::Instant::now();
+        if now >= at {
             state.deadline.hit.set(true);
+            if state.deadline.late.get().is_none() {
+                state.deadline.late.set(Some(now.saturating_duration_since(at)));
+            }
+            crate::limits::note_deadline_trip();
             return Err(Halt::Interrupted);
         }
     }
@@ -182,7 +193,12 @@ pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'
 }
 
 pub(crate) fn html_dda_native<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
-    cx.object()
+    cx.html_dda(html_all_call)
+}
+
+// As in the existing binding, indexed and named lookups use item and namedItem.
+fn html_all_call<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
+    Ok(cx.null())
 }
 
 /// Synchronous classic script runner for `document.write` (runs in the current realm).
@@ -195,6 +211,7 @@ pub(crate) fn script_runner_native<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<
     }
     let units = cx.to_units(args.get(0))?;
     let source = String::from_utf16_lossy(&units);
+    note_parse(cx);
     let main = compile_script(&source, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
@@ -205,13 +222,7 @@ pub(crate) fn script_runner_native<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<
     cx.run(prog)
 }
 
-fn console_call<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>, level: LogLevel) -> Result<Local<'s>, Halt> {
-    let mut parts = Vec::with_capacity(args.len());
-    for i in 0..args.len() {
-        let s = cx.to_units(args.get(i)).map(|u| String::from_utf16_lossy(&u)).unwrap_or_default();
-        parts.push(s);
-    }
-    let msg = parts.join(" ");
+pub(crate) fn emit_console(cx: &Scope<'_, HeapStore>, level: LogLevel, msg: String) {
     if let Some(state) = cx.host_state::<SgHostState>() {
         if let Some(handler) = state.console_handler.borrow().as_ref() {
             handler(level, &msg, None, &ConsoleStacks::default());
@@ -219,6 +230,21 @@ fn console_call<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>, level: LogLeve
             state.console_buffer.borrow_mut().push((level, msg));
         }
     }
+}
+
+fn note_parse(cx: &Scope<'_, HeapStore>) {
+    if let Some(state) = cx.host_state::<SgHostState>() {
+        state.total_parses.set(state.total_parses.get().wrapping_add(1));
+    }
+}
+
+fn console_call<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>, level: LogLevel) -> Result<Local<'s>, Halt> {
+    let mut parts = Vec::with_capacity(args.len());
+    for i in 0..args.len() {
+        let s = cx.to_units(args.get(i)).map(|u| String::from_utf16_lossy(&u)).unwrap_or_default();
+        parts.push(s);
+    }
+    emit_console(cx, level, parts.join(" "));
     Ok(cx.undefined())
 }
 
@@ -251,13 +277,18 @@ fn global_function_ctor<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Res
         (ps.join(","), body)
     };
     let wrapped = format!("(function anonymous({params}\n) {{\n{body}\n}})");
+    note_parse(cx);
+    let origin = dynamic_eval_origin(cx);
     let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
         sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
         sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
     })?;
-    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    let prog = cx
+        .vm()
+        .load_with_origin(&main, origin)
+        .map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
     cx.run(prog)
 }
 
@@ -270,13 +301,18 @@ fn global_eval<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local
         return Ok(first);
     }
     let source = String::from_utf16_lossy(&cx.units(first));
+    note_parse(cx);
+    let origin = dynamic_eval_origin(cx);
     let main = compile_script(&source, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
         sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
         sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
     })?;
-    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    let prog = cx
+        .vm()
+        .load_with_origin(&main, origin)
+        .map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
     cx.run(prog)
 }
 
@@ -337,15 +373,29 @@ pub(crate) fn install_console(cx: &Scope<'_, HeapStore>) -> Result<(), Halt> {
         let f = e.function(name, 0, func)?;
         e.define(console, e.key(name)?, f, Attrs::HIDDEN)?;
     }
-    for name in [
-        "assert", "clear", "count", "countReset", "dir", "dirxml", "group", "groupCollapsed", "groupEnd", "table",
-        "time", "timeEnd", "timeLog", "trace",
-    ] {
+    let extra: [(&str, sg_vm::NativeFn<HeapStore>); 14] = [
+        ("assert", super::console::c_assert),
+        ("clear", super::console::c_noop),
+        ("count", super::console::c_count),
+        ("countReset", super::console::c_count_reset),
+        ("dir", super::console::c_dir),
+        ("dirxml", super::console::c_dirxml),
+        ("group", super::console::c_group),
+        ("groupCollapsed", super::console::c_group),
+        ("groupEnd", super::console::c_noop),
+        ("table", super::console::c_table),
+        ("time", super::console::c_time),
+        ("timeEnd", super::console::c_time_end),
+        ("timeLog", super::console::c_time_log),
+        ("trace", super::console::c_trace),
+    ];
+    for (name, func) in extra {
         let e = cx.child();
-        let f = e.function(name, 0, rk_noop)?;
+        let f = e.function(name, 0, func)?;
         e.define(console, e.key(name)?, f, Attrs::HIDDEN)?;
     }
     let eval_fn = cx.function("eval", 1, global_eval)?;
+    cx.keep(sg_vm::kept::EVAL, eval_fn);
     cx.define(global, cx.key("eval")?, eval_fn, Attrs::HIDDEN)?;
     let fn_proto = cx.at(intrinsic::FUNCTION_PROTO);
     if cx.is_object(fn_proto) {
@@ -469,35 +519,49 @@ fn rk_base64_encode<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<
 }
 
 fn rk_blob_url<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.undefined()) };
     let realm = cx.to_number(args.get(0)).unwrap_or(0.0) as usize;
-    let Some(bytes) = read_bytes_from(cx, args.get(1))? else { return Ok(cx.null()) };
-    let mime = String::from_utf16_lossy(&cx.to_units(args.get(2))?);
-    match state.blobs.borrow_mut().create(realm, bytes, mime) {
-        Some(url) => cx.string(&url),
-        None => Ok(cx.null()),
-    }
+    let blob = if args.len() > 1 && !cx.is_undefined(args.get(1)) {
+        let Some(bytes) = read_bytes_from(cx, args.get(1))? else {
+            return Err(cx.type_error("expected a buffer"));
+        };
+        let mime = if args.len() > 2 && cx.is_string(args.get(2)) {
+            String::from_utf16_lossy(&cx.units(args.get(2)))
+        } else {
+            String::new()
+        };
+        Some((bytes, mime))
+    } else {
+        None
+    };
+    let (url, done) = state.blobs.borrow_mut().make(realm, blob);
+    let url_val = cx.string(&url)?;
+    let done_val = cx.boolean(done);
+    cx.array_of(&[url_val, done_val])
 }
 
 fn rk_blob_get<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.undefined()) };
     let realm = cx.to_number(args.get(0)).unwrap_or(0.0) as usize;
-    let url = String::from_utf16_lossy(&cx.to_units(args.get(1))?);
+    if !cx.is_string(args.get(1)) {
+        return Err(cx.type_error("expected a string"));
+    }
+    let url = String::from_utf16_lossy(&cx.units(args.get(1)));
     let name = url.split('#').next().unwrap_or(&url);
     let found = state.blobs.borrow().get(realm, name).map(|r| (r.bytes.clone(), r.mime.clone()));
-    let Some((bytes, mime)) = found else { return Ok(cx.null()) };
-    let arr = make_u8_array(cx, bytes)?;
+    let Some((bytes, mime)) = found else { return Ok(cx.undefined()) };
+    let buf = sg_builtins::host_buffer(cx, bytes)?;
     let mime_val = cx.string(&mime)?;
-    let out = cx.object()?;
-    cx.define(out, cx.key("bytes")?, arr, Attrs::DATA)?;
-    cx.define(out, cx.key("type")?, mime_val, Attrs::DATA)?;
-    Ok(out)
+    cx.array_of(&[buf, mime_val])
 }
 
 fn rk_blob_revoke<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     if let Some(state) = cx.host_state::<SgHostState>() {
-        let url = String::from_utf16_lossy(&cx.to_units(args.get(1))?);
-        state.blobs.borrow_mut().revoke(url.split('#').next().unwrap_or(&url));
+        if cx.is_string(args.get(1)) {
+            let realm = cx.to_number(args.get(0)).unwrap_or(0.0) as usize;
+            let url = String::from_utf16_lossy(&cx.units(args.get(1)));
+            state.blobs.borrow_mut().revoke(realm, url.split('#').next().unwrap_or(&url));
+        }
     }
     Ok(cx.undefined())
 }
@@ -546,13 +610,21 @@ fn rk_run_document_script<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> R
             return Ok(cx.undefined());
         }
     }
-    let main = compile_script(&text, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
-        sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
-        sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
-        sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
-        sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+    let doc_origin = ScriptOrigin { name: Rc::from(""), withheld: Some(false) };
+    let main = compile_script(&text, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| {
+        let halt = match e {
+            sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
+            sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
+            sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
+            sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+        };
+        cx.set_throw_site(Some(ThrowSite { origin: doc_origin.clone(), line: 0, column: 0 }));
+        halt
     })?;
-    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    let prog = cx
+        .vm()
+        .load_with_origin(&main, doc_origin)
+        .map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
     cx.run(prog)
 }
 
@@ -563,32 +635,84 @@ fn rk_compile_document_function<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>
     let params = String::from_utf16_lossy(&cx.units(args.get(0)));
     let body = String::from_utf16_lossy(&cx.units(args.get(1)));
     let wrapped = format!("(function({params}) {{\n{body}\n}})");
-    let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
-        sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
-        sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
-        sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
-        sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+    let doc_origin = ScriptOrigin { name: Rc::from(""), withheld: Some(false) };
+    let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| {
+        let halt = match e {
+            sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
+            sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
+            sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
+            sg_bytecode::CompileError::TooLarge => cx.error(ErrorKind::Range, "Script too large"),
+        };
+        cx.set_throw_site(Some(ThrowSite { origin: doc_origin.clone(), line: 0, column: 0 }));
+        halt
     })?;
-    let prog = cx.vm().load(&main).map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
+    let prog = cx
+        .vm()
+        .load_with_origin(&main, doc_origin)
+        .map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
     cx.run(prog)
 }
 
 fn rk_net_sync<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
     let Some(handler) = state.sync_net.borrow().clone() else { return Ok(cx.null()) };
-    let req = String::from_utf16_lossy(&cx.to_units(args.get(0))?);
-    cx.string(&handler(&req))
+    let req = if cx.is_string(args.get(0)) {
+        String::from_utf16_lossy(&cx.units(args.get(0)))
+    } else {
+        String::new()
+    };
+    let answer = outside_script(&state.deadline, || handler(&req));
+    cx.charge(1)?;
+    cx.string(&answer)
 }
 
 fn rk_modal<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
     let Some(handler) = state.modal.borrow().clone() else { return Ok(cx.null()) };
-    let kind = String::from_utf16_lossy(&cx.to_units(args.get(0))?);
-    let body = String::from_utf16_lossy(&cx.to_units(args.get(1))?);
-    cx.string(&handler(&kind, &body))
+    let realm = cx.to_number(args.get(0)).unwrap_or(0.0) as usize;
+    let origin = state.blobs.borrow().origin_of(realm).to_owned();
+    let body = if cx.is_string(args.get(1)) {
+        String::from_utf16_lossy(&cx.units(args.get(1)))
+    } else {
+        String::new()
+    };
+    let answer = outside_script(&state.deadline, || handler(&origin, &body));
+    cx.string(&answer)
 }
 
-fn rk_noop<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
+fn rk_report_error<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.undefined()) };
+    let value = args.get(0);
+    let for_the_page = cx.kind(args.get(1)) == sg_vm::Kind::Bool && cx.to_boolean(args.get(1));
+    let site = if for_the_page { cx.current_page_site() } else { cx.take_throw_site() };
+    let host = if cx.is_object(args.this()) {
+        args.this()
+    } else {
+        let realm = state
+            .diag
+            .realm_index_for_sg(cx.active_realm_id())
+            .unwrap_or(state.diag.current_realm.get());
+        let Some(handle) = state.diag.realm_hosts.borrow().get(&realm).copied() else {
+            return Ok(cx.undefined());
+        };
+        cx.pinned(handle)?
+    };
+    state.diag.handle_reported_error(cx, host, value, site.as_ref(), &state.deadline);
+    Ok(cx.undefined())
+}
+
+fn rk_unsupported<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.undefined()) };
+    if cx.is_string(args.get(0)) && cx.is_string(args.get(1)) {
+        let iface = String::from_utf16_lossy(&cx.units(args.get(0)));
+        let member = String::from_utf16_lossy(&cx.units(args.get(1)));
+        let pos = cx.current_page_site().filter(|s| !s.origin.name.is_empty()).map(|s| ScriptPosition {
+            path: s.origin.name.to_string(),
+            line: s.line,
+            column: s.column,
+        });
+        state.diag.record_unsupported(&iface, &member, pos);
+    }
     Ok(cx.undefined())
 }
 
@@ -613,8 +737,8 @@ pub(crate) fn create_host_object<'s>(cx: &'s Scope<'_, HeapStore>, shared: Local
         ("compileDocumentFunction", 2, rk_compile_document_function),
         ("netSync", 1, rk_net_sync),
         ("modal", 2, rk_modal),
-        ("reportError", 1, rk_noop),
-        ("unsupported", 2, rk_noop),
+        ("reportError", 1, rk_report_error),
+        ("unsupported", 2, rk_unsupported),
     ];
     for (name, len, func) in natives {
         let e = cx.child();

@@ -5,23 +5,14 @@ use boa_ast::function::{AsyncArrowFunction, AsyncFunctionDeclaration, AsyncFunct
 
 impl<'a> Body<'a, '_> {
     pub(super) fn async_declaration(&mut self, f: &AsyncFunctionDeclaration, d: u8) -> R {
-        if f.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
         self.async_fn(Some(f.name().sym()), false, false, f.parameters(), f.body(), f.scopes(), None, f.linear_span(), d)
     }
 
     pub(super) fn async_expression(&mut self, f: &AsyncFunctionExpression, name: Option<Sym>, d: u8) -> R {
-        if f.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
         self.async_fn(name, f.has_binding_identifier(), false, f.parameters(), f.body(), f.scopes(), f.name_scope(), f.linear_span(), d)
     }
 
     pub(super) fn async_arrow(&mut self, f: &AsyncArrowFunction, name: Option<Sym>, d: u8) -> R {
-        if f.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
         self.async_fn(name, false, true, f.parameters(), f.body(), f.scopes(), None, f.linear_span(), d)
     }
 
@@ -65,21 +56,29 @@ impl<'a> Body<'a, '_> {
         Ok(())
     }
 
+    /// Emits `await a` into `d`.
+    pub(super) fn emit_await(&mut self, a: u8, d: u8) -> R {
+        let Some(g) = self.async_ctx else { return unsupported("await") };
+        let tmp = self.temp()?;
+        let on = self.asm.label();
+        self.asm.jump(Op::Await { d: tmp, a, g, to: 0 }, on);
+        self.asm.emit(Op::Return { a: tmp });
+        self.asm.bind(on);
+        self.asm.emit(Op::Resumed { d, m: tmp, g });
+        self.free(tmp);
+        Ok(())
+    }
+
     /// `await e` into `d`.
     pub(super) fn await_(&mut self, aw: &Await, d: u8) -> R {
-        let Some(g) = self.async_ctx else { return unsupported("await") };
         let a = self.temp()?;
         self.expr_to(aw.target(), a)?;
-        let on = self.asm.label();
-        self.asm.jump(Op::Await { d: a, a, g, to: 0 }, on);
-        self.asm.emit(Op::Return { a });
-        self.asm.bind(on);
-        self.asm.emit(Op::Resumed { d, m: a, g });
+        self.emit_await(a, d)?;
         self.free(a);
         Ok(())
     }
 
-    /// `return a;` inside an async function.
+    /// `return a;` inside an async function or async generator.
     pub(super) fn async_return(&mut self, a: Option<u8>) -> R {
         let Some(g) = self.async_ctx else { return Ok(()) };
         let v = self.temp()?;
@@ -87,22 +86,19 @@ impl<'a> Body<'a, '_> {
             Some(a) => self.asm.emit(Op::Move { d: v, a }),
             None => self.undefined(v),
         }
-        self.asm.emit(Op::AsyncSettle { d: v, g, a: v, reject: 0 });
-        self.asm.emit(Op::Return { a: v });
+        if self.flags.generator {
+            self.emit_await(v, v)?;
+            self.asm.emit(Op::Return { a: v });
+        } else {
+            self.asm.emit(Op::AsyncSettle { d: v, g, a: v, reject: 0 });
+            self.asm.emit(Op::Return { a: v });
+        }
         self.free(v);
         Ok(())
     }
 
     /// Compiles an object literal method or accessor definition onto `d`.
     pub(super) fn object_method(&mut self, m: &boa_ast::expression::literal::ObjectMethodDefinition, d: u8) -> R {
-        if m.contains_direct_eval() {
-            return unsupported("direct eval");
-        }
-        match m.kind() {
-            MethodDefinitionKind::Ordinary | MethodDefinitionKind::Get | MethodDefinitionKind::Set | MethodDefinitionKind::Async => {}
-            MethodDefinitionKind::Generator => return unsupported("generator"),
-            MethodDefinitionKind::AsyncGenerator => return unsupported("async generator"),
-        }
         let (k, a) = (self.temp()?, self.temp()?);
         match m.name() {
             PropertyName::Literal(id) => {
@@ -124,10 +120,26 @@ impl<'a> Body<'a, '_> {
         let flags = Flags {
             strict: self.flags.strict || m.body().strict(),
             method: true,
-            async_fn: matches!(m.kind(), MethodDefinitionKind::Async),
+            generator: matches!(m.kind(), MethodDefinitionKind::Generator | MethodDefinitionKind::AsyncGenerator),
+            async_fn: matches!(m.kind(), MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator),
             ..Flags::default()
         };
-        self.function_in(Context::default(), literal, prefix, false, flags, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), a)?;
+        let has_super = contains(m.parameters(), ContainsSymbol::SuperProperty)
+            || contains(m.body(), ContainsSymbol::SuperProperty)
+            || contains(m.parameters(), ContainsSymbol::DirectEval)
+            || contains(m.body(), ContainsSymbol::DirectEval);
+        let ctx = if has_super {
+            let home = self.unit.own.home;
+            self.enter(&[], |_, s| s.push(Decl { name: home, kind: Kind::Var, value: Some(d) }))?;
+            Context { home: Home::Prototype, ..Context::default() }
+        } else {
+            Context::default()
+        };
+        let done = self.function_in(ctx, literal, prefix, false, flags, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), a);
+        if has_super {
+            self.leave();
+        }
+        done?;
         if literal.is_none() {
             self.asm.emit(Op::NameFunction { f: a, k, kind });
         }
@@ -139,41 +151,14 @@ impl<'a> Body<'a, '_> {
         Ok(())
     }
 
-    /// Compiles a block's hoisted function and async function declarations and its body.
+    /// Compiles a block's hoisted function, generator, and async declarations and its body.
     pub(super) fn block_body(&mut self, list: &StatementList, scope: Option<&Scope>) -> R {
-        let mut functions = Vec::new();
-        let mut async_fns = Vec::new();
-        for item in list.statements() {
-            let StatementListItem::Declaration(d) = item else { continue };
-            match &**d {
-                Declaration::FunctionDeclaration(f) => functions.push(f),
-                Declaration::AsyncFunctionDeclaration(a) => async_fns.push(a),
-                Declaration::GeneratorDeclaration(_) => return unsupported("a generator declared in a block"),
-                Declaration::AsyncGeneratorDeclaration(_) => return unsupported("async generator"),
-                _ => {}
-            }
-        }
-        if !functions.is_empty() && !self.flags.strict {
-            return unsupported("a function in a block of sloppy code");
-        }
         let analysed: Vec<&Scope> = scope.into_iter().collect();
-        self.enter(&analysed, |f, s| {
-            s.extend(functions.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
-            s.extend(async_fns.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
-            f.lexical_decls(list, s);
-        })?;
-        for d in functions {
-            let t = self.temp()?;
-            self.closure_of(d, t)?;
-            self.initialise(d.name().sym(), t)?;
-            self.free(t);
+        self.enter_block_decls(&analysed, &[list])?;
+        if let Some(has_await) = using::using_mode(list) {
+            self.with_using_scope(has_await, |f| f.statements(list))
+        } else {
+            self.statements(list)
         }
-        for d in async_fns {
-            let t = self.temp()?;
-            self.async_declaration(d, t)?;
-            self.initialise(d.name().sym(), t)?;
-            self.free(t);
-        }
-        self.statements(list)
     }
 }

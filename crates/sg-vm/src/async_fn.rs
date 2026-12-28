@@ -1,5 +1,5 @@
 //! Async functions and `await`: suspended frame state and resumption through the promise job queue.
-use crate::generator::{Sent, DONE, FRAME, HOW, PC, RUNNING, STATE, VALUE, WAITING};
+use crate::generator::{Sent, DONE, FRAME, HOW, MODULE_WAIT, PC, RUNNING, STATE, VALUE, WAITING};
 use crate::interp::{Failure, Halt, Vm, RESERVE};
 use crate::registers::kept;
 use crate::scope::{Local, Scope};
@@ -54,6 +54,16 @@ impl<S: Store> Vm<S> {
             }
         }
         cx.set_slot(state, PC, cx.int(to as i32));
+        if cx.class(state) == Class::AsyncGenerator {
+            cx.set_slot(state, crate::async_gen::AG_WAIT_KIND, cx.int(crate::async_gen::WAIT_BODY));
+            cx.set_slot(state, STATE, cx.int(crate::async_gen::AG_AWAIT));
+            if let Err(err) = (self.promises.get().wait)(&cx, awaited, state) {
+                cx.set_slot(state, STATE, cx.int(RUNNING));
+                return Err(err);
+            }
+            self.store.registers()[base + usize::from(d)].set(S::V::undefined());
+            return Ok(());
+        }
         cx.set_slot(state, STATE, cx.int(WAITING));
         if let Err(err) = (self.promises.get().wait)(&cx, awaited, state) {
             cx.set_slot(state, STATE, cx.int(RUNNING));
@@ -67,7 +77,7 @@ impl<S: Store> Vm<S> {
     /// [`sg_bytecode::Op::AsyncSettle`]: settles the promise of async state `g` with `a`, drops its frame, and writes
     /// the promise to `d`.
     #[inline(never)]
-    pub(crate) fn async_settle(&self, base: usize, d: u8, g: u8, a: u8, reject: i8) -> R<()> {
+    pub(crate) fn async_settle(&self, origin: &crate::ScriptOrigin, base: usize, d: u8, g: u8, a: u8, reject: i8) -> R<()> {
         let cx = Scope::open(self);
         let (state, value) = {
             let regs = self.store.registers();
@@ -79,6 +89,8 @@ impl<S: Store> Vm<S> {
         if reject == 0 {
             (self.promises.get().resolve)(&cx, promise, value)?;
         } else {
+            let effective = self.origin.take_throw().map(|s| s.origin).unwrap_or_else(|| origin.clone());
+            let _origin_guard = self.origin.enter_origin(effective);
             (self.promises.get().reject)(&cx, promise, value)?;
         }
         self.store.registers()[base + usize::from(d)].set(cx.peek(promise));
@@ -89,6 +101,13 @@ impl<S: Store> Vm<S> {
     fn resume_async(&self, state: &Cell<S::V>, value: &Cell<S::V>, throws: bool) -> R<()> {
         if !state.get().is_object() {
             return Err(Halt::Unsupported("await"));
+        }
+        if self.store.class(state.get()) == Class::AsyncGenerator {
+            return self.resume_async_gen(state, value, throws);
+        }
+        if self.store.slot(state.get(), STATE).as_int32() == Some(MODULE_WAIT) {
+            let id = self.store.slot(state.get(), VALUE).as_int32().unwrap_or(0) as u32;
+            return self.on_module_settled(id, value.get(), throws);
         }
         let store = &self.store;
         if self.too_deep() {

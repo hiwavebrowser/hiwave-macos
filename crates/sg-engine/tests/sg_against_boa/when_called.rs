@@ -25,23 +25,35 @@ fn a_function_with_something_not_built_looks_like_chromes_until_it_is_called() {
     as_chrome("WHEN_CALLED", WHEN_CALLED.iter().map(|p| (*p).to_owned()).collect());
 }
 
+/// These bodies now run. Keep comparing both heap modes, including the getter read after throw.
+#[test]
+fn with_runs_in_called_functions_and_while_naming_a_throw() {
+    let programs = [
+        "var o = { get p() { with (o) { return 1; } } }; print(o.p);",
+        "var a = (x) => { with (x) { return 1; } }; print([1].map(a)[0]);",
+        "var o = { toString() { with (o) {} return 'x'; } }; print('' + o);",
+        "throw { get name() { with (this) { return 'n'; } } };",
+    ];
+    super::same(programs.into_iter().map(str::to_owned).collect());
+}
+
 /// The same kinds of function, called.
 const MUST_STOP: &[&str] = &[
-    "function f(a, b) { async function* g() {} return 1; } print(f.name); f();",
-    "var o = { m(a) { return super.x; } }; print(o.m.length); o.m(1);",
-    "var o = { get p() { with (o) { return 1; } } }; print(1); o.p;",
-    "var o = { set p(v) { async function* z() {} } }; print(1); o.p = 1;",
-    "class A { constructor() { this.g = async function* () {}; } } print(A.name); new A();",
-    "class A { static s() { async function* z() {} return 1; } } print(1); A.s();",
-    "var a = (x) => { with (x) { return 1; } }; print(1); [1].map(a);",
-    "function f() { async function* g() {} } var bound = f.bind(null); print(1); bound();",
-    "function f() { async function* g() {} } print(1); try { f(); } catch (e) { print(2); } print(3);",
-    "function f() { async function* g() {} } print(1); new f();",
-    "function f() { async function* g() {} } print(1); f.call(null);",
-    "function f() { async function* g() {} } print(1); Reflect.apply(f, null, []);",
-    "class B {} class D extends B { constructor() { super(); var g = async function* () {}; } } print(1); new D();",
-    "function f(a = print(1)) { async function* g() {} } f();",
-    "var o = { toString() { with (o) {} return 'x'; } }; print(1); '' + o;",
+    "function f(a, b) { if (false) import('./a.js', { with: { type: 'json' } }); return 1; } print(f.name); f();",
+    "var o = { m(a) { if (false) import('./a.js', { with: { type: 'json' } }); return 1; } }; print(o.m.length); o.m(1);",
+    "var o = { get p() { if (false) import('./a.js', { with: { type: 'json' } }); return 1; } }; print(1); o.p;",
+    "var o = { set p(v) { if (false) import('./a.js', { with: { type: 'json' } }); } }; print(1); o.p = 1;",
+    "class A { constructor() { if (false) import('./a.js', { with: { type: 'json' } }); } } print(A.name); new A();",
+    "class A { static s() { if (false) import('./a.js', { with: { type: 'json' } }); return 1; } } print(1); A.s();",
+    "var a = (x) => { if (false) import('./a.js', { with: { type: 'json' } }); return 1; }; print(1); [1].map(a);",
+    "function f() { if (false) import('./a.js', { with: { type: 'json' } }); } var bound = f.bind(null); print(1); bound();",
+    "function f() { if (false) import('./a.js', { with: { type: 'json' } }); } print(1); try { f(); } catch (e) { print(2); } print(3);",
+    "function f() { if (false) import('./a.js', { with: { type: 'json' } }); } print(1); new f();",
+    "function f() { if (false) import('./a.js', { with: { type: 'json' } }); } print(1); f.call(null);",
+    "function f() { if (false) import('./a.js', { with: { type: 'json' } }); } print(1); Reflect.apply(f, null, []);",
+    "class B {} class D extends B { constructor() { super(); if (false) import('./a.js', { with: { type: 'json' } }); } } print(1); new D();",
+    "function f(a = print(1)) { if (false) import('./a.js', { with: { type: 'json' } }); } f();",
+    "var o = { toString() { if (false) import('./a.js', { with: { type: 'json' } }); return 'x'; } }; print(1); '' + o;",
 ];
 
 #[test]
@@ -51,8 +63,8 @@ fn calling_a_function_with_something_not_built_stops_the_program() {
 
 /// The name of what a program threw is read after the program ended, and that runs the program's code too.
 const NAMED_AFTER: &[&str] = &[
-    "throw { get name() { with (this) { return 'n'; } } };",
-    "function N() {} Object.defineProperty(N.prototype, 'name', { get() { async function* g() {} return 'n'; } }); print(1); throw new N();",
+    "throw { get name() { if (false) import('./a.js', { with: { type: 'json' } }); return 'n'; } };",
+    "function N() {} Object.defineProperty(N.prototype, 'name', { get() { if (false) import('./a.js', { with: { type: 'json' } }); return 'n'; } }); print(1); throw new N();",
 ];
 
 #[test]

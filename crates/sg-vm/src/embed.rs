@@ -1,10 +1,16 @@
 //! Embedder-facing VM helpers: persistent GC-rooted handles, arbitrary host state for natives, re-entrant script
 //! execution from inside a [`Scope`], and multiple realms in one heap.
 
-use crate::interp::{Halt, Vm};
+use crate::interp::{Halt, ModuleId, Vm};
 use crate::scope::{Local, Scope};
 use crate::store::Store;
 use std::any::Any;
+
+/// Host handler for dynamic `import(specifier)`, returning a Promise for the module namespace.
+pub type DynamicImport<S> = for<'s> fn(&'s Scope<'_, S>, Local<'s>) -> Result<Local<'s>, Halt>;
+
+/// Host handler for dynamic `import(specifier, options?)`, returning a Promise for the module namespace.
+pub type DynamicImportWith<S> = for<'s> fn(&'s Scope<'_, S>, Local<'s>, Option<Local<'s>>) -> Result<Local<'s>, Halt>;
 
 /// A GC-rooted handle that outlives a [`Scope`] (for kept JS callbacks and host-held references).
 ///
@@ -19,6 +25,16 @@ pub struct RealmId(pub(crate) u32);
 impl RealmId {
     /// The initial realm created by [`Vm::new`].
     pub const MAIN: RealmId = RealmId(0);
+
+    /// Numeric identifier for storing a realm handle in a JS slot.
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Reconstructs a [`RealmId`] from its numeric slot value.
+    pub const fn from_raw(id: u32) -> Self {
+        RealmId(id)
+    }
 
     pub fn index(self) -> u32 {
         self.0
@@ -70,6 +86,27 @@ impl<S: Store> Vm<S> {
     /// Whether enumerating own property names of the global object is enabled.
     pub fn allow_global_names(&self) -> bool {
         self.around.allow_global_names.get()
+    }
+
+    /// Populates `error.message` with SG's diagnostic wording for VM errors whose exact Chrome wording is not yet
+    /// pinned (disabled by default for bare-VM Chrome-pinning tests so `e.message` stops instead of diverging).
+    pub fn set_allow_unworded_messages(&self, allow: bool) {
+        self.around.allow_unworded_messages.set(allow);
+    }
+
+    /// Whether unworded VM errors expose their diagnostic `message` string instead of a `NOT_BUILT` accessor.
+    pub fn allow_unworded_messages(&self) -> bool {
+        self.around.allow_unworded_messages.get()
+    }
+
+    /// Installs the host handler for dynamic `import(specifier)`.
+    pub fn set_dynamic_import(&self, handler: DynamicImport<S>) {
+        self.dynamic_import.set(Some(handler));
+    }
+
+    /// Installs the host handler for dynamic `import(specifier, options?)` (including import attributes).
+    pub fn set_dynamic_import_with(&self, handler: DynamicImportWith<S>) {
+        self.dynamic_import_with.set(Some(handler));
     }
 
     /// Releases a [`Persistent`] handle so the collector no longer roots its value.
@@ -167,6 +204,7 @@ impl<S: Store> Vm<S> {
             }
         }
         self.release_finalized();
+        self.store.sweep_metadata();
         match first_err {
             Some(err) => Err(err),
             None => Ok(()),
@@ -207,9 +245,46 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(value)
     }
 
+    /// Compiles `source` as an indirect eval script (preserving completion value) and returns its loaded function ID.
+    pub fn compile_script(&self, source: &str) -> Result<u32, Halt> {
+        let stack = self.vm().native_stack.max(4 << 20);
+        let func = sg_bytecode::compile_direct_eval(source, &sg_bytecode::EvalSite::default(), stack).map_err(|e| match e {
+            sg_bytecode::CompileError::Syntax(msg) => self.error(crate::ErrorKind::Syntax, &msg),
+            sg_bytecode::CompileError::Unsupported(what) => Halt::Unsupported(what),
+            sg_bytecode::CompileError::TooDeep => self.range_error("Maximum call stack size exceeded"),
+            sg_bytecode::CompileError::TooLarge => Halt::Unsupported("a script this large"),
+        })?;
+        self.vm().load(&func).map_err(|_| Halt::Unsupported("bytecode verification failed"))
+    }
+
+    /// Compiles and instantiates a dynamic function (`Function`, `GeneratorFunction`, `AsyncFunction`, or
+    /// `AsyncGeneratorFunction`) from validated `params` and `body` strings (ECMA-262 §20.2.1.1.1).
+    pub fn dynamic_function(
+        &self,
+        kind: sg_bytecode::DynamicFunctionKind,
+        params: &str,
+        body: &str,
+    ) -> Result<Local<'_>, Halt> {
+        let stack = self.vm().native_stack.max(4 << 20);
+        let func = sg_bytecode::compile_dynamic_function(kind, params, body, stack).map_err(|e| match e {
+            sg_bytecode::CompileError::Syntax(msg) => self.error(crate::ErrorKind::Syntax, &msg),
+            sg_bytecode::CompileError::Unsupported(what) => Halt::Unsupported(what),
+            sg_bytecode::CompileError::TooDeep => self.range_error("Maximum call stack size exceeded"),
+            sg_bytecode::CompileError::TooLarge => Halt::Unsupported("a function this large"),
+        })?;
+        let id = self.vm().load(&func).map_err(|_| Halt::Unsupported("bytecode verification failed"))?;
+        self.run(id)
+    }
+
     /// Roots the global object (`globalThis`) of `realm` in this scope.
     pub fn realm_global(&self, realm: RealmId) -> Result<Local<'_>, Halt> {
         self.root(self.store().realm_global(realm.0))
+    }
+
+    /// Roots the module namespace object of linked module `id` in this scope.
+    pub fn module_namespace(&self, id: ModuleId) -> Result<Local<'_>, Halt> {
+        let ns = self.vm().namespace(id)?;
+        self.root(ns)
     }
 
     /// Allocates an object with an attached Rust payload whose drop is queued until [`Vm::release_finalized`].

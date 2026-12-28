@@ -4,8 +4,11 @@ mod many;
 mod rejected;
 mod state;
 
-pub use rejected::{announce, end_of_turn, late_handlers};
-pub use state::queue_call;
+pub use rejected::{
+    announce, announce_one, clear_rejections, end_of_turn, has_pending_rejections, late_handler_one, late_handlers,
+    rejection_info, RejectionInfo,
+};
+pub use state::{new_promise, queue_call, reject as reject_promise, resolve as resolve_promise};
 
 use crate::iterator::wrong_receiver;
 use crate::map::species;
@@ -13,7 +16,7 @@ use crate::message::{complain, wrong_value};
 use crate::reflect::not_applicable;
 use crate::{built, constructor, create_from, kept, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, NativeFn, Promises, Scope, Store};
-use state::{caught, is_promise, new_promise, reject, resolve, resolving_pair, then, unused, Reaction};
+use state::{caught, is_promise, reject, resolve, resolving_pair, then, unused, Reaction};
 
 const PROTO: usize = kept::PROMISE;
 const CONSTRUCTOR: usize = kept::PROMISE + 1;
@@ -66,8 +69,9 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     state::begin(cx, promise);
     let (resolve, reject) = resolving_pair(cx, promise)?;
     if let Some(error) = caught(cx, cx.call(executor, cx.undefined(), &[resolve, reject]))?.err() {
+        let thrown = cx.take_throw_site().map(|s| s.origin).unwrap_or_default();
         if unused(cx, reject)? {
-            cx.call(reject, cx.undefined(), &[error])?;
+            cx.with_origin(thrown, || cx.call(reject, cx.undefined(), &[error]))?;
         }
     }
     Ok(promise)
@@ -257,10 +261,16 @@ fn finally<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 /// Calls the program's function without the value and waits for what it returns; `end` then goes on with the value.
 fn finally_then<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, end: NativeFn<S>) -> Out<'s> {
+    let withheld_code = match cx.current_origin().and_then(|o| o.withheld) {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
     let result = cx.call(cx.slot(args.callee(), ON_FINALLY)?, cx.undefined(), &[])?;
     let promise = promise_resolve(cx, cx.slot(args.callee(), OF)?, result)?;
-    let go_on = cx.closure("", 0, end, false, 1)?;
+    let go_on = cx.closure("", 0, end, false, 2)?;
     cx.set_slot(go_on, 0, args.get(0));
+    cx.set_slot(go_on, 1, cx.int(withheld_code));
     invoke_then(cx, promise, &[go_on])
 }
 
@@ -273,7 +283,21 @@ fn then_finally<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn catch_finally<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     fn thrower<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-        Err(cx.throw(cx.slot(args.callee(), 0)?))
+        let code = cx.to_int32(cx.slot(args.callee(), 1)?)?;
+        let withheld = match code {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        };
+        let halt = cx.throw(cx.slot(args.callee(), 0)?);
+        if withheld.is_some() {
+            cx.set_throw_site(Some(sg_vm::ThrowSite {
+                origin: sg_vm::ScriptOrigin { name: std::rc::Rc::from(""), withheld },
+                line: 0,
+                column: 0,
+            }));
+        }
+        Err(halt)
     }
     finally_then(cx, &args, thrower::<S>)
 }

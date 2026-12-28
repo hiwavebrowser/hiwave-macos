@@ -3,12 +3,12 @@
 //! The clock and the local time zone are the host's ([`Scope::now`], [`Scope::zone`]); without a zone what is local
 //! stops the program. What depends on a language's way of writing dates (`toLocaleString` and its two relatives) is
 //! not built, nor is `toTemporalInstant`.
-mod calendar;
+pub(crate) mod calendar;
 mod parse;
 
 use crate::iterator::wrong_receiver;
 use crate::message::complain;
-use crate::{built, constructor, create_from, kept, lacking, link, members, Out};
+use crate::{built, constructor, create_from, kept, link, members, Out};
 use calendar::{day_number, is_leap, weekday, year_month_day, DAY};
 use sg_vm::{names, Args, Attrs, Class, Halt, Hint, Key, Kind, Local, Scope, Side, Store};
 
@@ -78,10 +78,10 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
             built("getYear", 0, get_year::<S>),
             built("setYear", 1, set_year::<S>),
             built("toJSON", 1, to_json::<S>),
-            lacking("toLocaleString"),
-            lacking("toLocaleDateString"),
-            lacking("toLocaleTimeString"),
-            lacking("toTemporalInstant"),
+            built("toLocaleString", 0, to_locale_string::<S>),
+            built("toLocaleDateString", 0, to_locale_date_string::<S>),
+            built("toLocaleTimeString", 0, to_locale_time_string::<S>),
+            built("toTemporalInstant", 0, to_temporal_instant::<S>),
         ],
     )?;
     let to_primitive = cx.function("[Symbol.toPrimitive]", 1, to_primitive::<S>)?;
@@ -426,6 +426,26 @@ fn to_date_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s>
 
 fn to_time_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     cx.string(&text(cx, this_time_of(cx, &args, "toTimeString")?, false, true)?)
+}
+
+fn to_locale_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let time = this_time_of(cx, &args, "toLocaleString")?;
+    crate::intl::date_time_format::date_to_locale(cx, time, args.get(0), args.get(1), crate::intl::date_time_format::DateDefaults::All)
+}
+
+fn to_locale_date_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let time = this_time_of(cx, &args, "toLocaleDateString")?;
+    crate::intl::date_time_format::date_to_locale(cx, time, args.get(0), args.get(1), crate::intl::date_time_format::DateDefaults::Date)
+}
+
+fn to_locale_time_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let time = this_time_of(cx, &args, "toLocaleTimeString")?;
+    crate::intl::date_time_format::date_to_locale(cx, time, args.get(0), args.get(1), crate::intl::date_time_format::DateDefaults::Time)
+}
+
+fn to_temporal_instant<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let time = this_time_of(cx, &args, "toTemporalInstant")?;
+    crate::temporal::instant::from_date_ms(cx, time)
 }
 
 fn to_utc_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {

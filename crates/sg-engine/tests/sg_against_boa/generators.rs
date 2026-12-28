@@ -84,17 +84,145 @@ fn generators_answer_as_chrome_does() {
     as_chrome("GENERATORS", GENERATORS.iter().map(|p| (*p).to_owned()).collect());
 }
 
+#[test]
+fn generator_methods_and_block_declarations_work() {
+    let program = "
+        const k = 'comp';
+        const obj = {
+            v: 10,
+            *m(x) { yield this.v; yield x; },
+            *[k]() { yield 42; },
+        };
+        class Base { baseVal() { return 'b'; } }
+        class Sub extends Base {
+            *inst() { yield super.baseVal(); yield 1; }
+            static *stat() { yield 2; }
+            *#priv() { yield 3; }
+            runPriv() { return [...this.#priv()]; }
+        }
+        const blockOut = [];
+        {
+            function* g() { yield 7; yield 8; }
+            blockOut.push(...g());
+        }
+        let sloppyBlock = [];
+        {
+            function* sg() { yield 9; }
+            sloppyBlock.push(...sg());
+        }
+        const sub = new Sub();
+        print(
+            [...obj.m(20)].join(','),
+            obj.m.name,
+            [...obj.comp()].join(','),
+            obj.comp.name,
+            [...sub.inst()].join(','),
+            [...Sub.stat()].join(','),
+            sub.runPriv().join(','),
+            blockOut.join(','),
+            sloppyBlock.join(','),
+            typeof g,
+        );
+    ";
+    super::on_script_thread(move || {
+        for stress in [0, 1] {
+            assert_eq!(
+                sg_engine::SgEngine::with_stress(stress)
+                    .try_run(program)
+                    .map(|o| o.render())
+                    .as_deref(),
+                Ok("10,20 m 42 comp b,1 2 3 7,8 9 undefined\n# ok\n")
+            );
+        }
+    });
+}
+
+#[test]
+fn yield_star_delegates_sync_and_async_generators() {
+    let program = "
+        function* inner() {
+            const a = yield 1;
+            const b = yield a * 10;
+            return b + 1;
+        }
+        function* outer() {
+            const res = yield* inner();
+            yield res;
+            yield* [100, 200];
+            return 'done';
+        }
+        const it = outer();
+        const seq = [
+            it.next().value,
+            it.next(2).value,
+            it.next(3).value,
+            it.next().value,
+            it.next().value,
+            it.next().value,
+        ];
+
+        // throw() forwarded to inner catch
+        function* catcher() {
+            try { yield 'wait'; } catch (e) { yield 'caught:' + e; }
+            return 'after';
+        }
+        function* wrapCatch() { return yield* catcher(); }
+        const ct = wrapCatch();
+        const c1 = ct.next().value;
+        const c2 = ct.throw('boom').value;
+        const c3 = ct.next().value;
+
+        // throw() when inner lacks .throw closes inner and throws TypeError
+        let closed = false;
+        const noThrow = {
+            [Symbol.iterator]() { return this; },
+            next() { return { value: 'nt', done: false }; },
+            return() { closed = true; return { value: undefined, done: true }; },
+        };
+        function* wrapNoThrow() { yield* noThrow; }
+        const nt = wrapNoThrow();
+        nt.next();
+        let ntErr = '';
+        try { nt.throw('x'); } catch (e) { ntErr = e.name; }
+
+        // return() forwarded to inner + outer finally runs
+        const log = [];
+        function* innerFin() { try { yield 'i1'; } finally { log.push('inner-fin'); } }
+        function* outerFin() { try { yield* innerFin(); } finally { log.push('outer-fin'); } }
+        const ft = outerFin();
+        ft.next();
+        const retRes = ft.return('stop');
+
+        // async generator yield* over both async and sync iterables
+        async function* aInner() { yield await Promise.resolve('a1'); return 'aret'; }
+        async function* aOuter() {
+            const r = yield* aInner();
+            yield r;
+            yield* [Promise.resolve('s1'), 's2'];
+        }
+        (async () => {
+            const ao = [];
+            for await (const v of aOuter()) ao.push(v);
+            print(seq.join(','), c1, c2, c3, closed, ntErr, retRes.value + '/' + retRes.done, log.join(','), ao.join(','));
+        })();
+    ";
+    super::on_script_thread(move || {
+        for stress in [0, 1] {
+            assert_eq!(
+                sg_engine::SgEngine::with_stress(stress)
+                    .try_run(program)
+                    .map(|o| o.render())
+                    .as_deref(),
+                Ok("1,20,4,100,200,done wait caught:boom after true TypeError stop/true inner-fin,outer-fin a1,aret,s1,s2\n# ok\n")
+            );
+        }
+    });
+}
+
 /// What is not built yet: each stops the program, where it is created or where it is first used.
 const MUST_STOP: &[&str] = &[
-    "function* g() { yield* [1, 2]; } print(g().next().value);",
-    "'use strict'; { function* g() { yield 1; } print(g().next().value); }",
-    "var o = { *m() { yield 1; } }; print(o.m().next().value);",
-    "class C { *m() { yield 1; } } print(new C().m().next().value);",
-    "async function* g() { yield 1; } print(typeof g);",
     // The words of the error name the function as the program wrote it.
     "function* g() {} try { new g(); } catch (e) { print(e.message); }",
-    // A function from text.
-    "function* g() {} var G = Object.getPrototypeOf(g).constructor; print(typeof G('yield 1'));",
 ];
 
 #[test]

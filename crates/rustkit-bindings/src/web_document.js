@@ -311,9 +311,14 @@
         __rk.setDocState(d, 'URL', 'about:blank');
         return d;
     });
+    // The factory uses an HTML skeleton internally. Its public interface
+    // is XMLDocument even if script replaces the global constructor.
+    var xmlDocumentPrototype = g.XMLDocument.prototype;
     defDI('createDocument', function createDocument(ns, qname, doctype) {
         var html = '<!DOCTYPE html><html><head></head><body></body></html>';
-        return new g.DOMParser().parseFromString(html, 'text/html');
+        var d = new g.DOMParser().parseFromString(html, 'text/html');
+        Object.setPrototypeOf(d, xmlDocumentPrototype);
+        return d;
     });
     var impl = Object.create(DIP);
     getter('implementation', function () { return impl; });

@@ -49,6 +49,8 @@ pub struct Module {
     pub setup: Rc<Function>,
     /// The specifiers of the modules it needs, each once, in the order of the text.
     pub requests: Vec<Name>,
+    /// Sorted `(key, value)` import attributes parallel to [`Self::requests`].
+    pub request_attributes: Vec<Vec<(Name, Name)>>,
     /// In the order of the text, and then the members of namespaces. Each has [`Module::IMPORT_SLOTS`] slots in the environment of the imports; after them come
     /// `import.meta`, the hole until it is first read, and the module's number.
     pub imports: Vec<Import>,
@@ -57,6 +59,8 @@ pub struct Module {
     pub indirect: Vec<Indirect>,
     /// The requests of `export * from`.
     pub stars: Vec<u32>,
+    /// True if this module contains top-level `await`, `for await`, or `await using`.
+    pub has_tla: bool,
 }
 
 impl Module {

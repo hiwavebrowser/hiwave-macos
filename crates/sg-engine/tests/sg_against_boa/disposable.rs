@@ -103,10 +103,10 @@ const ASYNC_ERRORS: &[&str] = &[
     r#"run({nilafter: function (s) { s.defer(fails(1)); s.use(null); }, nilbefore: function (s) { s.use(null); s.defer(fails(1)); }, nilaround: function (s) { s.use(null); s.defer(fails(1)); s.use(undefined); }, three: function (s) { s.defer(F('d')); s.use(null); s.defer(fails(1)); }, constructor: function (s) { s.defer(F('d')); s.defer(function () { return Object.defineProperty(Promise.resolve(1), 'constructor', {get: function () { throw 7; }}); }); }, then: function (s) { s.defer(F('d')); s.defer(function () { return {get then() { throw 8; }}; }); }, thenable: function (s) { s.defer(F('d')); s.defer(function () { return {then: function () { throw 9; }}; }); }});"#,
 ];
 
-/// What needs a promise, and the declaration.
-const MUST_STOP: &[&str] = &[
-    "async function f() { await using x = null; } f(); print(1);",
-    "{ using x = null; } print(1);",
+/// Null bindings exercise both declaration forms without a disposer.
+const NULL_BINDINGS: &[&str] = &[
+    "async function f() { await using x = null; return x; } f().then(x => print(x)); print(1);",
+    "{ using x = null; print(x); } print(1);",
 ];
 
 fn check(list: &str, programs: &[&str]) {
@@ -139,8 +139,8 @@ fn errors_while_letting_go_are_chromes() {
 }
 
 #[test]
-fn what_is_not_built_stops() {
-    must_stop(MUST_STOP);
+fn null_bindings_complete_in_both_declaration_forms() {
+    same(NULL_BINDINGS.iter().map(|source| (*source).to_owned()).collect());
 }
 
 fn check_later(list: &str, programs: &[&str]) {
@@ -160,4 +160,33 @@ fn each_turn_is_chromes() {
 #[test]
 fn errors_of_later_turns_are_chromes() {
     check_later("ASYNC_ERRORS", ASYNC_ERRORS);
+}
+
+#[test]
+fn for_await_of_supports_using_and_super_targets() {
+    let cases = [
+        (
+            "var log = []; async function* gen() { yield { name: 'a', [Symbol.dispose]() { log.push('sync-a'); } }; yield { name: 'b', [Symbol.dispose]() { log.push('sync-b'); } }; } (async () => { for await (using r of gen()) { log.push('body-' + r.name); } print(log.join()); })();",
+            "body-a,sync-a,body-b,sync-b\n# ok\n",
+        ),
+        (
+            "var log = []; async function* gen() { yield { name: 'a', [Symbol.dispose]() { log.push('sync-a'); } }; yield { name: 'b', [Symbol.dispose]() { log.push('sync-b'); } }; } (async () => { for await (using r of gen()) { log.push('body-' + r.name); if (r.name === 'a') break; } print(log.join()); })();",
+            "body-a,sync-a\n# ok\n",
+        ),
+        (
+            "var log = []; class B {} class D extends B { async run() { async function* g() { yield 1; yield 2; } for await (super.cur of g()) { log.push(this.cur); } } } (async () => { await new D().run(); print(log.join()); })();",
+            "1,2\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
 }

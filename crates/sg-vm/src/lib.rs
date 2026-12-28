@@ -6,8 +6,10 @@
 #![forbid(unsafe_code)]
 
 mod async_fn;
+mod async_gen;
 mod attached;
 mod convert;
+mod dispose;
 mod elements;
 mod embed;
 mod generator;
@@ -29,12 +31,13 @@ mod word_value;
 
 pub use generator::Sent;
 pub use convert::{is_space, number_to_string, string_fits, string_to_number, to_int32, with_number_text, MAX_STRING_LENGTH};
-pub use embed::{Persistent, RealmId};
-pub use host::{Collate, Collation, Host, Retag, Side, SortCompare, TagForm, Zone};
-pub use interp::{Counts, Halt, Hint, ModuleId, NativeFn, Seen, Vm, FUEL};
+pub use embed::{DynamicImport, DynamicImportWith, Persistent, RealmId};
+pub use host::{Collate, Collation, Host, Normalize, Retag, Segment, Side, SortCompare, TagForm, Zone};
+pub use interp::{Counts, ErrorCapture, Halt, Hint, ModuleId, NativeFn, ScriptOrigin, Seen, ThrowSite, Vm, FUEL};
 pub use jobs::{Promises, Resume};
 pub use proxy::Refusal;
 pub use registers::{intrinsic, is_agent_register, kept};
 pub use scope::{Args, Local, Property, Scope};
 pub use store::{index_of, names, Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word, MOST_BYTES};
+pub use sg_bytecode::DynamicFunctionKind;
 pub use typed::View;

@@ -46,6 +46,17 @@ impl<S: Store> Vm<S> {
             Op::CopyProps { o, a } => ok!(self.copy_properties(&r[usize::from(o)], &r[usize::from(a)])),
             Op::CallList { d, f, this, list } => set!(d, ok!(self.call_list(&r[usize::from(f)], &r[usize::from(this)], &r[usize::from(list)]))),
             Op::GetIterator { d, n, a } => ok!(self.get_iterator(&r[usize::from(a)], &r[usize::from(d)], &r[usize::from(n)])),
+            Op::GetAsyncIterator { d, n, a, sync } => ok!(self.get_async_iterator(
+                &r[usize::from(a)],
+                &r[usize::from(d)],
+                &r[usize::from(n)],
+                &r[usize::from(sync)],
+            )),
+            Op::CheckIterResult { a } => {
+                if !r[usize::from(a)].get().is_object() {
+                    return Err(self.unworded(ErrorKind::Type, "Iterator result is not an object"));
+                }
+            }
             Op::IteratorClose { i, quiet } => ok!(self.iterator_close(&r[usize::from(i)], quiet != 0)),
             _ => unreachable!("an instruction the loop runs itself"),
         }
@@ -66,6 +77,35 @@ impl<S: Store> Vm<S> {
         iterator.set(made);
         next.set(S::V::undefined());
         next.set(self.get(iterator, names::NEXT)?);
+        Ok(())
+    }
+
+    /// `GetIterator(value, async)`: prefers `Symbol.asyncIterator`, falling back to `Symbol.iterator` (`sync = true`).
+    #[inline(never)]
+    pub(crate) fn get_async_iterator(
+        &self,
+        value: &Cell<S::V>,
+        iterator: &Cell<S::V>,
+        next: &Cell<S::V>,
+        sync: &Cell<S::V>,
+    ) -> R<()> {
+        let method = if value.get().is_nullish() { S::V::undefined() } else { self.get(value, Key::ASYNC_ITERATOR)? };
+        if method.is_nullish() {
+            self.get_iterator(value, iterator, next)?;
+            sync.set(S::V::bool(true));
+            return Ok(());
+        }
+        if self.store.callable(method).is_none() {
+            return Err(self.unworded(ErrorKind::Type, "The value is not async iterable"));
+        }
+        let made = self.call(method, value, &[])?;
+        if !made.is_object() {
+            return Err(self.unworded(ErrorKind::Type, "Result of the Symbol.asyncIterator method is not an object"));
+        }
+        iterator.set(made);
+        next.set(S::V::undefined());
+        next.set(self.get(iterator, names::NEXT)?);
+        sync.set(S::V::bool(false));
         Ok(())
     }
 

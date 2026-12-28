@@ -71,7 +71,9 @@ mod module_tests;
 mod wasm_tests;
 
 #[cfg(feature = "boa")]
-use limits::{note_deadline_trip, reentry_note, reentry_reset, NATIVE_STACK_BUDGET, OUTSIDE_SCRIPT_US};
+use limits::{note_deadline_trip, reentry_note, reentry_reset, NATIVE_STACK_BUDGET};
+#[cfg(any(feature = "boa", feature = "sg"))]
+use limits::OUTSIDE_SCRIPT_US;
 use limits::{clear_deadline_trip, ExecutionDeadline, DIAG_CONTROL, DIAG_STAMP};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -201,11 +203,13 @@ pub struct JsRuntime {
     script_filter: ScriptFilter,
     /// BINDINGS-PARSE-ONCE: embedder sources (the bindings' own scripts, not a page's) this runtime
     /// parsed from source text so far. A realm build installs the same sources in every realm.
+    #[cfg(feature = "boa")]
     embedder_parses: u64,
     /// Functions the embedder kept ([`JsRuntime::keep_function`]), called by handle.
     #[cfg(feature = "boa")]
     kept: Vec<boa_engine::JsObject>,
     /// This runtime's id, carried by the handles it issues.
+    #[cfg(feature = "boa")]
     kept_owner: u64,
 }
 
@@ -344,7 +348,7 @@ impl JsRuntime {
         let deadline: std::rc::Rc<ExecutionDeadline> = std::rc::Rc::default();
         let kept_owner = next_runtime_id();
         #[cfg(feature = "sg")]
-        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), kept_owner)?;
+        let sg = sg_backend::SgRuntime::new(deadline.clone(), sync_net.clone(), modal.clone(), script_filter.clone(), kept_owner, &config)?;
         #[cfg(feature = "boa")]
         let host = host_object(&diag, &byte_stash, &blobs, &pixel_slot, &sync_net, &modal, &script_filter, &deadline, &mut context);
         // One object every realm's host object holds as `shared`:
@@ -410,9 +414,11 @@ impl JsRuntime {
             sources: source_context::ScriptSources::default(),
             source_tap: None,
             script_filter,
+            #[cfg(feature = "boa")]
             embedder_parses: 0,
             #[cfg(feature = "boa")]
             kept: Vec::new(),
+            #[cfg(feature = "boa")]
             kept_owner,
         };
 
@@ -571,6 +577,8 @@ impl JsRuntime {
         self.config.max_job_iterations = limit;
         #[cfg(feature = "boa")]
         self.executor.set_max_job_iterations(limit);
+        #[cfg(feature = "sg")]
+        self.apply_job_cap(self.deadline.armed.get());
     }
 
     /// Set the timeout for job execution.
@@ -578,6 +586,8 @@ impl JsRuntime {
         self.config.timeout = timeout;
         #[cfg(feature = "boa")]
         self.executor.set_timeout(timeout);
+        #[cfg(feature = "sg")]
+        { self.sg.jobs.timeout = timeout; }
     }
 
     /// Run all currently pending jobs (microtasks and async completions).
@@ -688,7 +698,9 @@ impl JsRuntime {
             self.diag.keep_text.set(keep_text);
             self.rejections.tracking.set(on);
         }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.set_error_reports(on, keep_text);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = (on, keep_text);
     }
 
@@ -710,7 +722,9 @@ impl JsRuntime {
     pub fn set_rejection_events(&mut self, on: bool) {
         #[cfg(feature = "boa")]
         self.rejections.events.set(on);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.set_rejection_events(on);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = on;
     }
 
@@ -729,7 +743,9 @@ impl JsRuntime {
     pub fn set_error_events(&mut self, on: bool) {
         #[cfg(feature = "boa")]
         self.diag.error_events.set(on);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.set_error_events(on);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = on;
     }
 
@@ -749,7 +765,9 @@ impl JsRuntime {
     pub fn register_script(&mut self, name: &str, url: &str, muted: bool) {
         #[cfg(feature = "boa")]
         self.diag.register_script(self.current_realm.0, name, url, muted);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.register_script(name, url, muted);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = (name, url, muted);
     }
 
@@ -759,7 +777,9 @@ impl JsRuntime {
     pub fn set_document_url(&mut self, url: &str) {
         #[cfg(feature = "boa")]
         self.diag.set_document_url(self.current_realm.0, url);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.set_document_url(url);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = url;
     }
 
@@ -975,7 +995,9 @@ impl JsRuntime {
             }
             reports
         }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        { self.sg.take_error_reports() }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         { Vec::new() }
     }
 
@@ -988,7 +1010,9 @@ impl JsRuntime {
         {
             self.diag.take_reported_texts()
         }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        { self.sg.take_reported_errors() }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         { Vec::new() }
     }
 
@@ -1001,7 +1025,9 @@ impl JsRuntime {
         {
             self.diag.take_unsupported()
         }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        { self.sg.take_unsupported() }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         { Vec::new() }
     }
 
@@ -1014,7 +1040,18 @@ impl JsRuntime {
     /// BINDINGS-PARSE-ONCE: embedder sources this runtime has parsed from source text so far
     /// (`evaluate_with_host`, `evaluate_script`): what a realm build costs in parsing.
     pub fn embedder_parses(&self) -> u64 {
-        self.embedder_parses
+        #[cfg(feature = "boa")]
+        {
+            self.embedder_parses
+        }
+        #[cfg(feature = "sg")]
+        {
+            self.sg.embedder_parses()
+        }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
+        {
+            0
+        }
     }
 
     /// Every parse this runtime's context has begun, through any entry point (`parse-count` patch):
@@ -1025,7 +1062,11 @@ impl JsRuntime {
         {
             u64::from(self.context.parses_begun())
         }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        {
+            self.sg.total_parses()
+        }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         {
             0
         }
@@ -1037,7 +1078,11 @@ impl JsRuntime {
         {
             self.context.shared_script_count()
         }
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        {
+            self.sg.kept_parses()
+        }
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         {
             0
         }
@@ -1316,7 +1361,7 @@ impl JsRuntime {
             }
         }
         #[cfg(feature = "sg")]
-        { let _ = (turn, install); self.sg.call_with_host(source, args, true) }
+        { let _ = turn; self.sg.call_with_host(source, args, true, install) }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = (source, args, turn, install); Err(JsError::NotInitialized) }
     }
@@ -1411,7 +1456,7 @@ impl JsRuntime {
             Ok(())
         }
         #[cfg(not(feature = "boa"))]
-        Err(JsError::NotInitialized)
+        self.sg.enable_webassembly()
     }
 
     /// Evaluate JavaScript code as one of the embedder's own scripts: its
@@ -1528,7 +1573,12 @@ impl JsRuntime {
         }
 
         #[cfg(feature = "sg")]
-        { let _ = (path, install); self.sg.evaluate_script(source, true) }
+        {
+            if let Some(path) = path {
+                self.sources.remember(path, source);
+            }
+            self.sg.evaluate_script(source, path, documents, true, install)
+        }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = (path, install); Err(JsError::NotInitialized) }
     }
@@ -1640,16 +1690,16 @@ impl JsRuntime {
         { let _ = (function, args); Err(JsError::NotInitialized) }
     }
 
-    /// Bound how long any one loop may run: past `max_iterations` it throws
-    /// an error the script cannot catch. Page scripts are untrusted, and
-    /// Boa has no wall-clock interrupt, so this is what stops a
-    /// `while (true) {}` from hanging the engine.
+    /// Bound loop iterations within a script frame. A limit stop bypasses
+    /// JavaScript catch handlers. SG counts completed loop back-edges.
     pub fn set_loop_iteration_limit(&mut self, max_iterations: u64) {
         #[cfg(feature = "boa")]
         self.context
             .runtime_limits_mut()
             .set_loop_iteration_limit(max_iterations);
-        #[cfg(not(feature = "boa"))]
+        #[cfg(feature = "sg")]
+        self.sg.set_loop_iteration_limit(max_iterations);
+        #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = max_iterations;
     }
 
@@ -1683,7 +1733,10 @@ impl JsRuntime {
         self.context
             .set_interrupt_word(control.as_ref().map(|c| c.word().clone()));
         #[cfg(feature = "sg")]
-        if let Some(c) = &control { self.sg.set_interrupt(c.word().clone(), self.deadline.turn.get()); }
+        match &control {
+            Some(c) => self.sg.set_interrupt(c.word().clone(), if self.deadline.armed.get() { self.deadline.turn.get() } else { 0 }),
+            None => self.sg.clear_interrupt(),
+        }
         DIAG_CONTROL.with(|slot| *slot.borrow_mut() = control.clone());
         *self.deadline.control.borrow_mut() = control;
     }
@@ -1741,17 +1794,15 @@ impl JsRuntime {
     }
 
     fn apply_job_cap(&mut self, armed: bool) {
+        let cap = if armed {
+            self.config.max_job_iterations.max(self.armed_job_cap)
+        } else {
+            self.config.max_job_iterations
+        };
         #[cfg(feature = "boa")]
-        {
-            let cap = if armed {
-                self.config.max_job_iterations.max(self.armed_job_cap)
-            } else {
-                self.config.max_job_iterations
-            };
-            self.executor.set_max_job_iterations(cap);
-        }
-        #[cfg(not(feature = "boa"))]
-        let _ = armed;
+        self.executor.set_max_job_iterations(cap);
+        #[cfg(feature = "sg")]
+        { self.sg.jobs.limit = cap; }
     }
 
     /// Whether Boa stops the running turn by the word (`ALL` it always does).
@@ -1856,7 +1907,7 @@ impl JsRuntime {
             }
         }
         #[cfg(feature = "sg")]
-        { self.sg.call_with_host(body, args, false) }
+        { self.sg.call_with_host(body, args, false, false) }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = (body, args); Err(JsError::NotInitialized) }
     }
@@ -1882,7 +1933,7 @@ impl JsRuntime {
             }
         }
         #[cfg(feature = "sg")]
-        { self.sg.evaluate_script(source, false) }
+        { self.sg.evaluate_script(source, None, false, false, false) }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         { let _ = source; Err(JsError::NotInitialized) }
     }
@@ -2088,7 +2139,7 @@ impl JsRuntime {
         #[cfg(feature = "boa")]
         { self.blobs.borrow_mut().limit = Some(bytes); }
         #[cfg(feature = "sg")]
-        { self.sg.blobs.borrow_mut().limit = bytes; }
+        { self.sg.blobs.borrow_mut().limit = Some(bytes); }
         #[cfg(not(any(feature = "boa", feature = "sg")))]
         let _ = bytes;
     }
@@ -2654,7 +2705,7 @@ type SyncNet = std::rc::Rc<std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str) ->
 /// Run `wait` (a wait for the embedder, not script): the open turn's watchdog stamp is paused
 /// through it, and the execution's deadline and the engine's charge (`outside_script_us`) are
 /// moved by it.
-#[cfg(feature = "boa")]
+#[cfg(any(feature = "boa", feature = "sg"))]
 fn outside_script<T>(open: &ExecutionDeadline, wait: impl FnOnce() -> T) -> T {
     let stamp = open.stamp.borrow().clone();
     let paused = stamp.as_ref().map_or(0, |stamp| stamp.pause_turn());
@@ -3238,6 +3289,7 @@ mod tests {
         assert!(gap >= std::time::Duration::from_millis(250), "'first' came with the flush: {gap:?} apart");
     }
 
+    #[cfg(feature = "boa")]
     #[test]
     fn with_live_off_the_calls_still_wait_for_the_flush() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3268,6 +3320,7 @@ mod tests {
         assert!(gap >= std::time::Duration::from_millis(250), "'first' came with the flush: {gap:?} apart");
     }
 
+    #[cfg(feature = "boa")]
     #[test]
     fn calls_held_past_the_live_cap_are_counted_while_the_script_hangs() {
         // #810 review: a hot loop past the cap, then a hang. The held calls
@@ -3309,6 +3362,7 @@ mod tests {
         assert_eq!(got.lock().unwrap().len(), 300);
     }
 
+    #[cfg(feature = "boa")]
     #[test]
     fn a_reader_arriving_mid_script_gets_each_call_once_in_order() {
         // T6 R1 condition 4: decided per call. Calls held before the reader
@@ -3327,6 +3381,7 @@ mod tests {
         assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 4, "not asked once per call");
     }
 
+    #[cfg(feature = "boa")]
     #[test]
     fn a_hot_loop_is_capped_and_says_how_many_were_dropped() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3372,6 +3427,7 @@ mod tests {
     /// `table` and `dir` print their data, `assert` prints only when its
     /// condition is false, `count` and `time` keep per-label state, and
     /// `group` prints its label.
+    #[cfg(feature = "boa")]
     #[test]
     fn console_namespace_members_print_as_the_standard_says() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3418,6 +3474,7 @@ mod tests {
         assert_eq!(lines[13].0, "Info");
     }
 
+    #[cfg(feature = "boa")]
     #[test]
     fn console_calls_carry_the_named_scripts_position() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3444,6 +3501,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "boa")]
     #[test]
     fn a_named_script_names_itself_in_its_errors() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3469,6 +3527,7 @@ mod tests {
     /// the string itself), never pretty-printed with its properties, and
     /// keeps its frames; an error-like object (a prototype of
     /// `Error.prototype`) keeps its name and message.
+    #[cfg(feature = "boa")]
     #[test]
     fn a_thrown_non_error_is_described_not_printed() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3490,6 +3549,7 @@ mod tests {
         assert!(err.contains("NotSupportedError: no\n    at <main> (inline#3:3:"), "{err}");
     }
 
+    #[cfg(feature = "boa")]
     #[test]
     fn unhandled_rejections_are_reported_only_when_tracked_and_unhandled() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3511,6 +3571,7 @@ mod tests {
         assert!(runtime.take_error_reports().is_empty(), "taken once");
     }
 
+    #[cfg(feature = "boa")]
     #[test]
     fn console_flush_handles_throwing_tostring_gracefully() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3533,6 +3594,7 @@ mod tests {
     /// The line is built at the call, from the values as they are then, and
     /// none of the page's code runs: not `toString`, not a getter, not a
     /// Proxy trap, neither at the call nor when the engine drains the log.
+    #[cfg(feature = "boa")]
     #[test]
     fn console_lines_run_no_page_code_and_are_built_at_the_call() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3562,6 +3624,7 @@ mod tests {
     /// Nothing page script can reach turns redaction off or writes a line
     /// of its own: the console methods are natives, the flag and the queue
     /// live in Rust, and no prototype the page can patch is used.
+    #[cfg(feature = "boa")]
     #[test]
     fn page_script_cannot_switch_redaction_off_or_forge_console_lines() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3593,6 +3656,7 @@ mod tests {
 
     /// A shape handler gets each call's types and lengths while the console
     /// handler keeps the text, for the same calls in the same order.
+    #[cfg(feature = "boa")]
     #[test]
     fn a_shape_handler_gets_shapes_beside_the_text_line() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3613,6 +3677,7 @@ mod tests {
     }
 
     /// A page that logs without end holds at most 1024 lines between flushes.
+    #[cfg(feature = "boa")]
     #[test]
     fn console_lines_waiting_for_a_flush_are_bounded() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3648,6 +3713,7 @@ mod tests {
 
     /// A rejection's reason is described without its `toString` or a
     /// `stack` getter of the page's.
+    #[cfg(feature = "boa")]
     #[test]
     fn describing_a_rejection_runs_no_page_code() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3674,6 +3740,7 @@ mod tests {
     /// One function declared in `eval` code, which throws after a console
     /// call, called from the page's script `inline#1`: the error's frames
     /// and whether it is located, and the console call's position.
+    #[cfg(feature = "boa")]
     fn eval_declared_throw(declare: &str, call: &str) -> (Vec<ScriptPosition>, bool, Option<ScriptPosition>) {
         let mut runtime = JsRuntime::new().unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -3695,6 +3762,7 @@ mod tests {
     /// and console call have a place, and which, never depends on it. A
     /// function `eval` code declared has no script of its own whatever it
     /// is called, so neither is given its caller's position.
+    #[cfg(feature = "boa")]
     #[test]
     fn a_page_chosen_function_name_never_decides_a_place() {
         let ordinary = eval_declared_throw("function gg() BODY", "gg()");
@@ -3716,6 +3784,7 @@ mod tests {
 
     /// The same names on functions a page script declared: located where
     /// they throw, like any other.
+    #[cfg(feature = "boa")]
     #[test]
     fn a_page_function_named_like_engine_code_is_located_where_it_throws() {
         for (declare, call) in [
@@ -3743,6 +3812,7 @@ mod tests {
 
     /// `eval` code and a function built by `new Function` are in no script
     /// of their own: no place, never their caller's.
+    #[cfg(feature = "boa")]
     #[test]
     fn eval_and_new_function_code_have_no_place() {
         for script in ["1;\neval('console.log(1); null.q');", "1;\nvar f = new Function('console.log(1); null.q');\nf();"] {
@@ -3763,6 +3833,7 @@ mod tests {
     /// The embedder's own scripts are passed over by where they are, not
     /// by what their functions are called: an error a function of theirs
     /// throws is placed at the page's call, whatever the function's name.
+    #[cfg(feature = "boa")]
     #[test]
     fn the_embedders_own_frames_are_passed_over_whatever_their_name() {
         for name in ["glueThrow", "anonymous"] {
@@ -3784,6 +3855,7 @@ mod tests {
     /// An error's message is text page script can choose (a property key in
     /// a native error's message): a position or frame line in it is never
     /// taken for the engine's.
+    #[cfg(feature = "boa")]
     #[test]
     fn a_position_in_an_errors_message_is_never_its_place() {
         use boa_engine::{JsError as BoaError, JsNativeError};
@@ -3800,6 +3872,7 @@ mod tests {
     /// Thirty recursion stops, twenty setter stops and thirty interrupt
     /// stops in one runtime, then a recursion that only fits if every stop
     /// gave the frames and the host depth back.
+    #[cfg(feature = "boa")]
     #[test]
     fn uncatchable_stops_do_not_leak_recursion_depth() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3930,6 +4003,7 @@ mod tests {
     /// A promise job calls the host, and the host queues another job and
     /// asks for a checkpoint. That checkpoint is already running, so the
     /// inner job waits until the host has returned.
+    #[cfg(feature = "boa")]
     #[test]
     fn a_nested_microtask_checkpoint_does_not_reenter() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -3967,6 +4041,7 @@ mod tests {
     /// re-enters the VM on the native stack: the default test thread is 2MB
     /// and overflows near 270 of those, so this runs on an 8MB thread, the
     /// size of the main thread page script uses.
+    #[cfg(feature = "boa")]
     #[test]
     fn a_deep_setter_chain_and_call_fit_the_default_recursion_limit() {
         std::thread::Builder::new()
@@ -3999,6 +4074,7 @@ mod tests {
     /// a debug build), so 1500 links overflow 2MB and 8MB but fit 16MB. The
     /// host limit is raised for this runtime only so the stack, not the
     /// limit, is what the chain meets.
+    #[cfg(feature = "boa")]
     #[test]
     fn a_script_thread_holds_a_setter_chain_deeper_than_8mb() {
         spawn_script_thread("deep-setters", || {
@@ -4016,6 +4092,7 @@ mod tests {
         .expect("deep setter chain");
     }
 
+    #[cfg(feature = "boa")]
     #[test]
     fn the_recursion_log_names_the_depth_and_the_configured_limit() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -4039,6 +4116,7 @@ mod tests {
 
     /// The interrupt hook has no context, so the sample is the thread's: the last check of any
     /// runtime on this thread. Holding it in each VM (RECURSION-SAMPLE) must keep that.
+    #[cfg(feature = "boa")]
     #[test]
     fn the_recursion_log_is_the_last_check_on_the_thread_whichever_runtime_made_it() {
         let mut first = JsRuntime::new().unwrap();

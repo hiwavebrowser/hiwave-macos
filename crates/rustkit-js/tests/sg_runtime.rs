@@ -192,10 +192,202 @@ fn kept_function_console_promises_and_bytes() {
         "10,30,104,105,65,68",
     );
 
+    rt.set_realm_origin(RealmId::MAIN, "https://example.test");
     rt.set_sync_net_handler(Some(Rc::new(|req| format!("net:{req}"))));
-    rt.set_modal_handler(Some(Rc::new(|k, b| format!("{k}:{b}"))));
+    rt.set_modal_handler(Some(Rc::new(|origin, body| format!("{origin}|{body}"))));
     assert_str(
-        rt.evaluate_with_host("return __rk.netSync('ping') + '|' + __rk.modal('alert', 'hi');").unwrap(),
-        "net:ping|alert:hi",
+        rt.evaluate_with_host("return __rk.netSync('ping') + '!' + __rk.modal(0, 'hi');").unwrap(),
+        "net:ping!https://example.test|hi",
     );
+}
+
+#[test]
+fn unobserved_rejections_release_their_reasons() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.evaluate_script(r#"
+        var live, dead, saved;
+        (() => {
+            const a = {}, b = {};
+            live = new WeakRef(a);
+            dead = new WeakRef(b);
+            saved = Promise.reject(a);
+            Promise.reject(b);
+        })();
+    "#).unwrap();
+    rt.collect_gc();
+    let result = rt.evaluate_script("!!live.deref() && dead.deref() === undefined").unwrap();
+    assert!(matches!(result, JsValue::Boolean(true)), "{result:?}");
+    rt.evaluate_script("var seen = false; saved.catch(v => { seen = v === live.deref() }); saved = null").unwrap();
+    assert!(matches!(rt.evaluate_script("seen").unwrap(), JsValue::Boolean(true)));
+    rt.collect_gc();
+    assert!(matches!(rt.evaluate_script("live.deref()").unwrap(), JsValue::Undefined));
+}
+
+#[test]
+fn blobs_error_reporting_unsupported_and_default_locale() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.set_realm_origin(RealmId::MAIN, "https://app.test");
+    rt.set_blob_random(|n| Some(vec![0x42; n]));
+    rt.set_blob_store_limit(16);
+
+    assert_str(
+        rt.evaluate_with_host(
+            "var r = __rk.blobUrl(0, __rk.utf8Encode('hello'), 'text/plain'); \
+             var got = __rk.blobGet(0, r[0]); \
+             var over = __rk.blobUrl(0, new Uint8Array(32), 'application/octet-stream'); \
+             __rk.blobRevoke(0, r[0]); \
+             var after = __rk.blobGet(0, r[0]); \
+             return [r[0].startsWith('blob:https://app.test/'), r[1], got[0].byteLength, got[1], over[1], after === undefined].join(',');",
+        )
+        .unwrap(),
+        "true,true,5,text/plain,false,true",
+    );
+
+    rt.set_error_reports(true, false);
+    rt.evaluate_with_host(
+        "__rk.reportError(new TypeError('secret token')); \
+         __rk.unsupported('Window', 'foo'); \
+         __rk.unsupported('Window', 'foo');",
+    )
+    .unwrap();
+    assert_eq!(rt.take_reported_errors(), vec!["TypeError: secret token".to_owned()]);
+    let reports = rt.take_error_reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].name, Some("TypeError"));
+    assert_eq!(reports[0].message, None);
+    assert_eq!(reports[0].message_len, Some("secret token".len()));
+    let unsup = rt.take_unsupported();
+    assert_eq!(unsup.len(), 1);
+    assert_eq!((unsup[0].0.as_str(), unsup[0].1.as_str(), unsup[0].2), ("Window", "foo", 2));
+
+    assert!(rustkit_js::set_intl_default_locale("en-US"));
+    assert!(!rustkit_js::set_intl_default_locale("not_a_tag!!!"));
+
+    // Repeated locale changes overwrite owned storage (no leak) and propagate to live runtimes.
+    for tag in ["en", "en-US", "en", "en-US"] {
+        assert!(rustkit_js::set_intl_default_locale(tag));
+        assert_str(
+            rt.evaluate_script("new Intl.ListFormat().resolvedOptions().locale").unwrap(),
+            tag,
+        );
+    }
+}
+
+#[test]
+fn wrapped_host_compile_errors_are_parse_errors_and_leave_the_runtime_usable() {
+    let mut rt = JsRuntime::new().unwrap();
+    for result in [rt.install_with_host("let = ;"), rt.evaluate_with_host("let = ;")] {
+        assert!(matches!(result, Err(rustkit_js::JsError::ParseError(_))));
+    }
+    assert_num(rt.install_with_host("return 42;").unwrap(), 42.0);
+    assert_num(rt.evaluate_with_host("return 43;").unwrap(), 43.0);
+}
+
+#[test]
+fn vm_type_errors_expose_messages_and_module_exports_async_and_generators() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.set_error_reports(true, true);
+
+    // Reading e.message and String(e) on VM-thrown TypeErrors must never abort with NOT_BUILT.
+    assert_str(
+        rt.evaluate_script(
+            "(() => {\n\
+                const cases = [\n\
+                    () => { const x = null; return x.prop; },\n\
+                    () => { const f = 1; return f(); },\n\
+                    () => { return new ({})(); },\n\
+                    () => { for (const x of 1) {} },\n\
+                ];\n\
+                return cases.map(fn => {\n\
+                    try { fn(); return 'no-throw'; } catch (e) { return `${e.name}:${e.message.length > 0}:${String(e).includes(e.message)}`; }\n\
+                }).join('|');\n\
+            })()",
+        )
+        .unwrap(),
+        "TypeError:true:true|TypeError:true:true|TypeError:true:true|TypeError:true:true",
+    );
+
+    // Uncaught VM TypeError reports a non-empty message (with property name) to ErrorReport when keep_text is true.
+    let err = rt.evaluate_script("const o = null; o.boom;");
+    assert!(err.is_err());
+    let reports = rt.take_error_reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].name, Some("TypeError"));
+    assert_eq!(
+        reports[0].message.as_deref(),
+        Some("Cannot read properties of null (reading 'boom')"),
+        "expected property-named TypeError message in ErrorReport, got {:?}",
+        reports[0]
+    );
+
+    // Bracket read/write and setting on nullish values include the property name without running key coercion.
+    assert_str(
+        rt.evaluate_script(
+            "(() => {\n\
+                let coerced = false;\n\
+                const k = { toString() { coerced = true; return 'bad'; } };\n\
+                const msgs = [\n\
+                    () => { const u = undefined; return u.foo; },\n\
+                    () => { const u = undefined; return u['bar']; },\n\
+                    () => { const u = undefined; return u[0]; },\n\
+                    () => { const n = null; n.baz = 1; },\n\
+                    () => { const u = undefined; u['qux'] = 1; },\n\
+                    () => { const u = undefined; return u[k]; },\n\
+                ].map(fn => { try { fn(); return ''; } catch (e) { return e.message; } });\n\
+                return msgs.join('|') + '|coerced=' + coerced;\n\
+            })()",
+        )
+        .unwrap(),
+        "Cannot read properties of undefined (reading 'foo')|\
+         Cannot read properties of undefined (reading 'bar')|\
+         Cannot read properties of undefined (reading '0')|\
+         Cannot set properties of null (setting 'baz')|\
+         Cannot set properties of undefined (setting 'qux')|\
+         Cannot read properties of undefined|coerced=false",
+    );
+
+    // ES module exporting default/named async functions, generators, and async generators.
+    let entry = rt
+        .begin_module(
+            "https://example.test/entry.js",
+            "import defAsync, { namedAsync, gen, asyncGen } from './lib.js';\n\
+             import defGen from './g.js';\n\
+             import defAsyncGen from './ag.js';\n\
+             globalThis.__modOut = 'pending';\n\
+             Promise.all([\n\
+                 defAsync(),\n\
+                 namedAsync(),\n\
+                 (async () => { const a = []; for await (const x of asyncGen()) a.push(x); return a.join(','); })(),\n\
+                 (async () => { const a = []; for await (const x of defAsyncGen()) a.push(x); return a.join(','); })(),\n\
+             ]).then(r => { globalThis.__modOut = [...gen(), ...defGen()].join(',') + ':' + r.join('|'); });",
+        )
+        .unwrap();
+    rt.supply_module(
+        "https://example.test/lib.js",
+        Ok(rustkit_js::FetchedModule {
+            source: "export default async function () { return await Promise.resolve('da'); }\n\
+                     export async function namedAsync() { return await Promise.resolve('na'); }\n\
+                     export function* gen() { yield 1; yield 2; }\n\
+                     export async function* asyncGen() { yield await Promise.resolve(3); yield 4; }"
+                .to_owned(),
+            final_url: "https://example.test/lib.js".to_owned(),
+        }),
+    );
+    rt.supply_module(
+        "https://example.test/g.js",
+        Ok(rustkit_js::FetchedModule {
+            source: "export default function* () { yield 5; yield 6; }".to_owned(),
+            final_url: "https://example.test/g.js".to_owned(),
+        }),
+    );
+    rt.supply_module(
+        "https://example.test/ag.js",
+        Ok(rustkit_js::FetchedModule {
+            source: "export default async function* () { yield await Promise.resolve(7); yield 8; }".to_owned(),
+            final_url: "https://example.test/ag.js".to_owned(),
+        }),
+    );
+    assert_eq!(rt.poll_module(&entry), rustkit_js::ModuleState::Done);
+    rt.run_jobs().unwrap();
+    assert_str(rt.evaluate_script("globalThis.__modOut").unwrap(), "1,2,5,6:da|na|3,4|7,8");
 }

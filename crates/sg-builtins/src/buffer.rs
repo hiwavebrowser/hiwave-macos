@@ -10,14 +10,14 @@ use crate::{built, constructor, create_from, kept, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, NativeFn, Scope, Store};
 
 /// The longest buffer there can be, were there memory for it, and the longest maximum. A maximum is held in whole pages.
-const MOST: f64 = 34_359_738_367.0;
-const MOST_MAXIMUM: f64 = 34_359_721_984.0;
-/// The lengths `resize` takes, before it looks at the maximum.
-const INDEX: std::ops::RangeInclusive<f64> = 0.0..=9_007_199_254_740_991.0;
+pub(crate) const MOST: f64 = 34_359_738_367.0;
+pub(crate) const MOST_MAXIMUM: f64 = 34_359_721_984.0;
+/// The lengths `resize` / `grow` take, before it looks at the maximum.
+pub(crate) const INDEX: std::ops::RangeInclusive<f64> = 0.0..=9_007_199_254_740_991.0;
 
-const WRONG_LENGTH: &str = "Invalid array buffer length";
-const WRONG_MAXIMUM: &str = "Invalid array buffer max length";
-const NO_MEMORY: &str = "Array buffer allocation failed";
+pub(crate) const WRONG_LENGTH: &str = "Invalid array buffer length";
+pub(crate) const WRONG_MAXIMUM: &str = "Invalid array buffer max length";
+pub(crate) const NO_MEMORY: &str = "Array buffer allocation failed";
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
@@ -37,7 +37,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     cx.define(proto, Key::TO_STRING_TAG, cx.string("ArrayBuffer")?, Attrs::CONFIGURABLE)
 }
 
-fn getter<S: Store>(cx: &Scope<'_, S>, proto: Local, name: &str, function: NativeFn<S>) -> Result<(), Halt> {
+pub(crate) fn getter<S: Store>(cx: &Scope<'_, S>, proto: Local, name: &str, function: NativeFn<S>) -> Result<(), Halt> {
     let getter = cx.function(&format!("get {name}"), 0, function)?;
     cx.define_accessor(proto, cx.key(name)?, getter, cx.undefined(), Attrs::CONFIGURABLE)
 }
@@ -66,7 +66,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 /// `GetArrayBufferMaxByteLengthOption`, and that it is no less than `length`.
-fn wanted_maximum<S: Store>(cx: &Scope<'_, S>, options: Local, length: f64) -> Result<Option<f64>, Halt> {
+pub(crate) fn wanted_maximum<S: Store>(cx: &Scope<'_, S>, options: Local, length: f64) -> Result<Option<f64>, Halt> {
     if !cx.is_object(options) {
         return Ok(None);
     }
@@ -82,7 +82,7 @@ fn wanted_maximum<S: Store>(cx: &Scope<'_, S>, options: Local, length: f64) -> R
 }
 
 /// Gives a new buffer its bytes, all zero.
-fn fill<S: Store>(cx: &Scope<'_, S>, buffer: Local, length: u64, maximum: Option<u64>) -> Result<(), Halt> {
+pub(crate) fn fill<S: Store>(cx: &Scope<'_, S>, buffer: Local, length: u64, maximum: Option<u64>) -> Result<(), Halt> {
     let Some(bytes) = cx.new_bytes(length, maximum)? else { return Err(cx.range_error(NO_MEMORY)) };
     cx.set_slot(buffer, 0, bytes);
     cx.charge(work(length as usize))
@@ -227,6 +227,9 @@ fn transfer<'s, const FIXED: bool, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s
     let info = cx.bytes_info(bytes);
     if info.detached {
         return Err(detached_error(cx, name));
+    }
+    if !cx.is_bytes_transferable(bytes) {
+        return Err(cx.type_error(&format!("Cannot perform {name} on a non-transferable ArrayBuffer")));
     }
     let length = wanted.map_or(info.length, |length| length as u64);
     let maximum = if FIXED { None } else { info.maximum };

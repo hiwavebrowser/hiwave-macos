@@ -15,6 +15,8 @@ const MESSAGE: u8 = 2;
 const FIRST_LINE: i32 = 1;
 /// In [`KNOWN`]: the stack is what [`STACK`] holds.
 const SETTLED: i32 = 2;
+/// In [`KNOWN`]: `Error.prepareStackTrace` is running for this error.
+const PREPARING: i32 = 3;
 
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
@@ -62,7 +64,13 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     cx.define(proto, names::MESSAGE, cx.key_value(names::EMPTY)?, Attrs::HIDDEN)?;
     cx.keep(intrinsic::STACK_GETTER, cx.function("", 0, stack::<S>)?);
     cx.keep(intrinsic::STACK_SETTER, cx.function("", 1, set_stack::<S>)?);
+    cx.vm().set_error_capture(capture_thrown::<S>);
     Ok(())
+}
+
+/// Captures frames on a VM-created `Error` at its throw site.
+fn capture_thrown<S: Store>(cx: &Scope<'_, S>, error: Local<'_>, args: Option<&Args<'_>>) -> Result<(), Halt> {
+    capture(cx, error, args, None)
 }
 
 /// `Error.isError`: whether the value was made by an error constructor, whatever its prototype is now.
@@ -188,17 +196,15 @@ fn capture<S: Store>(cx: &Scope<'_, S>, slots: Local, args: Option<&Args>, skip:
         None => scope.int(SETTLED),
         Some(limit) if limit >= 1.0 => {
             let mut visited = 0;
-            let frames = args.and_then(|args| frames(&scope, args, skip, limit as usize, &mut visited));
+            let text = args
+                .map(|args| frames(&scope, args, skip, limit as usize, &mut visited))
+                .unwrap_or_default();
             scope.charge(visited)?;
-            if let Some(text) = frames {
-                scope.charge(crate::string::text::work(text.len()))?;
-                if !text.is_empty() {
-                    suffix = scope.string_units(&text)?;
-                }
-                scope.int(FIRST_LINE)
-            } else {
-                scope.undefined()
+            scope.charge(crate::string::text::work(text.len()))?;
+            if !text.is_empty() {
+                suffix = scope.string_units(&text)?;
             }
+            scope.int(FIRST_LINE)
         }
         Some(_) => scope.int(FIRST_LINE),
     };
@@ -234,41 +240,59 @@ fn stack_limit_counts_utf16_units_and_never_splits_a_pair() {
 }
 
 /// Only the suffix survives the native call. No register, closure or script is kept alive by it.
-/// Stop at the script or the requested limit. A native re-entry without enough callers, an
-/// unpositioned instruction or a method needing receiver inference leaves the stack unknown.
+/// Stops at the script, the end of the active call chain, the requested limit, or the 32 KiB text cap.
 fn frames<S: Store>(
     cx: &Scope<'_, S>, args: &Args, mut skip: Option<Local>, mut left: usize, visited: &mut u32,
-) -> Option<Vec<u16>> {
+) -> Vec<u16> {
     use std::fmt::Write;
     let mut text = StackText(Vec::new());
     let mut depth = 0;
+    let mut caller = args;
     while left > 0 {
         *visited += 1;
-        let (callee, f, pc, construct) = args.frame(depth)?;
+        let Some((callee, f, pc, construct)) = caller.frame(depth) else {
+            let Some((method, parent)) = caller.callback_parent() else {
+                break;
+            };
+            caller = parent;
+            depth = 0;
+            if skip.is_none() {
+                if write!(text, "\n    at {method} (<anonymous>)").is_err() {
+                    break;
+                }
+                left -= 1;
+            }
+            continue;
+        };
+        let frame_depth = depth;
         depth += 1;
         let script = cx.is_undefined(callee);
         if let Some(until) = skip {
             if script {
-                return Some(text.0);
+                return text.0;
             }
             if cx.same(until, callee) {
                 skip = None;
             }
             continue;
         }
-        let at = f.position(pc as usize)?;
-        if at.pc != pc || f.flags.method || (!script && f.source.is_none()) {
-            return None;
-        }
+        let file = caller.frame_origin(frame_depth).filter(|s| !s.is_empty()).unwrap_or("<anonymous>");
+        let async_prefix = if !script && f.flags.async_fn { "async " } else { "" };
         let prefix = if construct { "new " } else { "" };
         let (name, open, close) = if script || f.name.is_empty() { ("", "", "") } else { (f.name.as_str(), " (", ")") };
-        write!(text, "\n    at {prefix}{name}{open}<anonymous>:{}:{}{close}", at.line, at.column).ok()?;
+        let wrote = match f.position(pc as usize) {
+            Some(at) => write!(text, "\n    at {async_prefix}{prefix}{name}{open}{file}:{}:{}{close}", at.line, at.column),
+            None => write!(text, "\n    at {async_prefix}{prefix}{name}{open}{file}:1:1{close}"),
+        };
+        if wrote.is_err() {
+            break;
+        }
         left -= 1;
         if script {
             break;
         }
     }
-    Some(text.0)
+    text.0
 }
 
 /// `Error.captureStackTrace(object, constructorOpt)`: omit calls through the given function.
@@ -330,18 +354,35 @@ fn is_known<S: Store>(cx: &Scope<'_, S>, slots: Local, known: i32) -> Result<boo
     Ok(scope.same(scope.slot(slots, KNOWN)?, scope.int(known)))
 }
 
-/// Render the first line lazily. A missing capture still stops the program.
+/// Render the first line (or invoke `Error.prepareStackTrace`) lazily.
 fn stack<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let Some((owner, slots)) = owner_of(cx, args.this())? else { return Ok(cx.undefined()) };
     if is_known(cx, slots, SETTLED)? {
         return cx.slot(slots, STACK);
     }
-    if !is_known(cx, slots, FIRST_LINE)? {
-        return Err(Halt::Unsupported("an error's stack"));
+    if is_known(cx, slots, PREPARING)? {
+        return Ok(cx.undefined());
     }
+    let suffix = cx.slot(slots, STACK)?;
     let prepare = cx.get_named(cx.at(kept::ERROR), "prepareStackTrace")?;
     if cx.is_callable(prepare) {
-        return Err(Halt::Unsupported("Error.prepareStackTrace"));
+        cx.set_slot(slots, KNOWN, cx.int(PREPARING));
+        let sites = build_call_sites(cx, suffix)?;
+        match cx.call(prepare, cx.at(kept::ERROR), &[owner, sites]) {
+            Ok(result) => {
+                if is_known(cx, slots, PREPARING)? {
+                    cx.set_slot(slots, STACK, result);
+                    cx.set_slot(slots, KNOWN, cx.int(SETTLED));
+                }
+                return Ok(result);
+            }
+            Err(halt) => {
+                if is_known(cx, slots, PREPARING)? {
+                    cx.set_slot(slots, KNOWN, cx.int(FIRST_LINE));
+                }
+                return Err(halt);
+            }
+        }
     }
     let mut text = match first_line(cx, owner, slots) {
         Ok(units) => units,
@@ -349,28 +390,28 @@ fn stack<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         Err(Halt::Throw) => {
             let thrown = cx.caught()?;
             let mut units: Vec<u16> = "<error".encode_utf16().collect();
-            if cx.is_object(thrown) {
-                if cx.class(thrown) != Class::Error {
-                    return Err(Halt::Unsupported("the stack of an error whose name throws an object"));
+            if cx.is_object(thrown) && cx.class(thrown) == Class::Error {
+                let formatted = (|| {
+                    let name = text_of(cx, thrown, names::NAME, "Error")?;
+                    let msg = text_of(cx, thrown, names::MESSAGE, "")?;
+                    joined_string(cx, name, msg)
+                })();
+                match formatted {
+                    Ok(text) => {
+                        units.extend(": ".encode_utf16());
+                        units.extend(text);
+                    }
+                    Err(Halt::Throw) => {
+                        let _ = cx.caught()?;
+                    }
+                    Err(halt) => return Err(halt),
                 }
-                let text = || joined_string(cx, text_of(cx, thrown, names::NAME, "Error")?, text_of(cx, thrown, names::MESSAGE, "")?);
-                let text = text().map_err(|halt| match halt {
-                    Halt::Throw => Halt::Unsupported("the stack of an error whose name throws, twice"),
-                    other => other,
-                })?;
-                units.extend(": ".encode_utf16());
-                units.extend(text);
             }
             units.push(u16::from(b'>'));
             units
         }
         Err(halt) => return Err(halt),
     };
-    // Writing the line ran the program's code, which may have given the object another stack meanwhile.
-    if !is_known(cx, slots, FIRST_LINE)? {
-        return Err(Halt::Unsupported("a stack that changes while it is read"));
-    }
-    let suffix = cx.slot(slots, STACK)?;
     if cx.is_string(suffix) {
         cx.charge(crate::string::text::work(crate::string::text::length(cx, suffix)))?;
         cx.store().with_string(cx.peek(suffix), |units| text.extend_from_slice(units));
@@ -379,6 +420,143 @@ fn stack<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     cx.set_slot(slots, STACK, text);
     cx.set_slot(slots, KNOWN, cx.int(SETTLED));
     Ok(text)
+}
+
+// ---- V8 CallSite objects for `Error.prepareStackTrace` ----
+
+const CS_FN_NAME: u8 = 0;
+const CS_FILE: u8 = 1;
+const CS_LINE: u8 = 2;
+const CS_COL: u8 = 3;
+const CS_FLAGS: u8 = 4;
+const CS_RAW: u8 = 5;
+const CS_SLOTS: u8 = 6;
+
+const CS_NATIVE: i32 = 1;
+const CS_CTOR: i32 = 2;
+const CS_TOPLEVEL: i32 = 4;
+const CS_ASYNC: i32 = 8;
+
+fn build_call_sites<'s, S: Store>(cx: &'s Scope<'_, S>, suffix: Local<'s>) -> Out<'s> {
+    let list = cx.array()?;
+    if !cx.is_string(suffix) {
+        return Ok(list);
+    }
+    let proto = call_site_proto(cx)?;
+    let raw = String::from_utf16_lossy(&cx.units(suffix));
+    for (i, line) in raw.strip_prefix("\n    at ").into_iter().flat_map(|s| s.split("\n    at ")).enumerate() {
+        let each = cx.child();
+        let site = make_call_site(&each, proto, line)?;
+        each.define(list, Key::Index(i as u32), site, Attrs::DATA)?;
+    }
+    Ok(list)
+}
+
+fn call_site_proto<'s, S: Store>(cx: &'s Scope<'_, S>) -> Out<'s> {
+    let proto = cx.object_with(cx.at(intrinsic::OBJECT_PROTO), Class::Ordinary, 0)?;
+    members(
+        cx,
+        proto,
+        &[
+            built("getThis", 0, cs_undef::<S>),
+            built("getTypeName", 0, cs_null::<S>),
+            built("getFunction", 0, cs_undef::<S>),
+            built("getFunctionName", 0, cs_slot::<CS_FN_NAME, S>),
+            built("getMethodName", 0, cs_null::<S>),
+            built("getFileName", 0, cs_slot::<CS_FILE, S>),
+            built("getLineNumber", 0, cs_slot::<CS_LINE, S>),
+            built("getColumnNumber", 0, cs_slot::<CS_COL, S>),
+            built("getEvalOrigin", 0, cs_undef::<S>),
+            built("isToplevel", 0, cs_flag::<CS_TOPLEVEL, S>),
+            built("isEval", 0, cs_false::<S>),
+            built("isNative", 0, cs_flag::<CS_NATIVE, S>),
+            built("isConstructor", 0, cs_flag::<CS_CTOR, S>),
+            built("isAsync", 0, cs_flag::<CS_ASYNC, S>),
+            built("isPromiseAll", 0, cs_false::<S>),
+            built("getPromiseIndex", 0, cs_null::<S>),
+            built("toString", 0, cs_slot::<CS_RAW, S>),
+        ],
+    )?;
+    Ok(proto)
+}
+
+fn make_call_site<'s, S: Store>(cx: &'s Scope<'_, S>, proto: Local<'s>, line: &str) -> Out<'s> {
+    let site = cx.object_with(proto, Class::Ordinary, CS_SLOTS)?;
+    let mut rest = line;
+    let mut flags = 0;
+    if let Some(after) = rest.strip_prefix("async ") {
+        flags |= CS_ASYNC;
+        rest = after;
+    }
+    if let Some(after) = rest.strip_prefix("new ") {
+        flags |= CS_CTOR;
+        rest = after;
+    }
+    let (fn_name, file, line_no, col_no) = if let Some(name) = rest.strip_suffix(" (<anonymous>)") {
+        flags |= CS_NATIVE;
+        (if name.is_empty() { None } else { Some(name) }, None, None, None)
+    } else if let Some(inner) = rest.strip_suffix(')') {
+        if let Some((name, loc)) = inner.rsplit_once(" (") {
+            let (f, l, c) = parse_location(loc);
+            (if name.is_empty() { None } else { Some(name) }, Some(f), l, c)
+        } else {
+            let (f, l, c) = parse_location(rest);
+            (None, Some(f), l, c)
+        }
+    } else {
+        let (f, l, c) = parse_location(rest);
+        (None, Some(f), l, c)
+    };
+    if fn_name.is_none() && (flags & (CS_NATIVE | CS_CTOR)) == 0 {
+        flags |= CS_TOPLEVEL;
+    }
+    let fn_val = match fn_name { Some(s) => cx.string(s)?, None => cx.null() };
+    let file_val = match file { Some(s) => cx.string(s)?, None => cx.null() };
+    let line_val = match line_no { Some(n) => cx.int(n), None => cx.null() };
+    let col_val = match col_no { Some(n) => cx.int(n), None => cx.null() };
+    cx.set_slot(site, CS_FN_NAME, fn_val);
+    cx.set_slot(site, CS_FILE, file_val);
+    cx.set_slot(site, CS_LINE, line_val);
+    cx.set_slot(site, CS_COL, col_val);
+    cx.set_slot(site, CS_FLAGS, cx.int(flags));
+    cx.set_slot(site, CS_RAW, cx.string(line)?);
+    Ok(site)
+}
+
+fn parse_location(loc: &str) -> (&str, Option<i32>, Option<i32>) {
+    if let Some((before_col, col_s)) = loc.rsplit_once(':') {
+        if let Ok(col) = col_s.parse::<i32>() {
+            if let Some((file, line_s)) = before_col.rsplit_once(':') {
+                if let Ok(line) = line_s.parse::<i32>() {
+                    return (file, Some(line), Some(col));
+                }
+            }
+        }
+    }
+    (loc, None, None)
+}
+
+fn cs_undef<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> { Ok(cx.undefined()) }
+fn cs_null<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> { Ok(cx.null()) }
+fn cs_false<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> { Ok(cx.boolean(false)) }
+
+fn cs_slot<'s, const SLOT: u8, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let this = args.this();
+    if cx.is_object(this) && cx.class(this) == Class::Ordinary {
+        cx.slot(this, SLOT)
+    } else {
+        Ok(cx.undefined())
+    }
+}
+
+fn cs_flag<'s, const MASK: i32, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let this = args.this();
+    if cx.is_object(this) && cx.class(this) == Class::Ordinary {
+        let bits = cx.to_number(cx.slot(this, CS_FLAGS)?)? as i32;
+        Ok(cx.boolean((bits & MASK) != 0))
+    } else {
+        Ok(cx.boolean(false))
+    }
 }
 
 /// The first line of a stack: the name as it is now, and an error's message as it was when the error was made.

@@ -11,6 +11,7 @@
 //! deadline the process exits non-zero instead of letting the runaway tracer
 //! eat the machine's memory.
 
+#![cfg(feature = "boa")]
 use rustkit_js::JsRuntime;
 use std::sync::mpsc;
 use std::time::Duration;

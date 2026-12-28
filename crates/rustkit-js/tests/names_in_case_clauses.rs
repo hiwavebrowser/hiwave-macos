@@ -2,6 +2,7 @@
 //! script, a module, a block and a function. What the clause's statements declare belongs to the code around the `switch`.
 //!
 //! Taken or refused here as by Chrome for Testing 148.0.7778.216. What such programs do is in sg-engine's `EARLY_RUNS`.
+#![cfg(feature = "boa")]
 use boa_engine::ast::{operations::var_declared_names, scope::Scope};
 use boa_engine::interner::Interner;
 use boa_engine::parser::{Parser, Source};

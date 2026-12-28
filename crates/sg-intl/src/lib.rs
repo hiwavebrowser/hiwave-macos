@@ -1,9 +1,10 @@
 //! What the library needs to know of languages. The library itself has no dependencies; this crate holds ICU4X and the
 //! locale data, and [`install`] gives a realm what it can answer.
 //!
-//! **English only, by a list.** A text in another language gets no answer, which stops the program: English in its place
+//! **Service-specific locale lists.** A text in another language gets no answer, which stops the program: English in its place
 //! would be a wrong answer. What languages are called is known for all of them. Neither the locale nor the time zone is ever read from the system here. They are the host's to give.
 #![forbid(unsafe_code)]
+mod segment;
 mod tags;
 
 pub use tags::retag;
@@ -18,6 +19,8 @@ pub fn install<S: Store>(vm: &Vm<S>) {
     vm.set_collate(compare);
     vm.set_sort_compare(sort_compare);
     vm.set_retag(retag);
+    vm.set_segment(segment::boundaries);
+    vm.set_normalize(normalize);
 }
 
 /// The locales whose answers were compared with Chrome's.
@@ -82,17 +85,36 @@ fn fits(text: &[u16], classes: &CanonicalCombiningClassMapBorrowed) -> bool {
     })
 }
 
-/// The order of two texts in `locale` as `localeCompare` and a collator without options have it. `None` where it is not
-/// known: in another language, for a run of more than [`MARKS`] combining marks, and for half a surrogate pair, which
-/// ICU4X takes for U+FFFD and Chrome does not.
+/// The order of two texts in `locale` as `localeCompare` and a collator without options have it.
+/// Uses the root collator fast-path for English and caches per-locale ICU4X collators for other languages.
 pub fn compare(locale: &str, a: &[u16], b: &[u16]) -> Option<Ordering> {
-    if !ENGLISH.contains(&locale) {
-        return None;
-    }
     ROOT.with(|root| {
         let root = root.as_ref()?;
         let classes = root.classes.as_borrowed();
-        (fits(a, &classes) && fits(b, &classes)).then(|| root.collator.as_borrowed().compare_utf16(a, b))
+        if !fits(a, &classes) || !fits(b, &classes) {
+            return None;
+        }
+        if ENGLISH.contains(&locale) {
+            return Some(root.collator.as_borrowed().compare_utf16(a, b));
+        }
+        thread_local! {
+            static LAST_LOCALE: std::cell::RefCell<Option<(String, Collator)>> = const { std::cell::RefCell::new(None) };
+        }
+        LAST_LOCALE.with(|last| {
+            let mut cache = last.borrow_mut();
+            if cache.as_ref().map(|entry| entry.0.as_str()) != Some(locale) {
+                let parsed = locale.parse::<icu_locale::Locale>().ok()?;
+                let prefs = CollatorPreferences::from(&parsed);
+                let col = Collator::try_new_with_buffer_provider(
+                    &boa_icu_provider::buffer(),
+                    prefs,
+                    CollatorOptions::default(),
+                )
+                .ok()?;
+                *cache = Some((locale.to_owned(), col));
+            }
+            Some(cache.as_ref()?.1.as_borrowed().compare_utf16(a, b))
+        })
     })
 }
 
@@ -121,7 +143,8 @@ fn configured(settings: sg_vm::Collation) -> Option<Collator> {
     use icu_collator::options::{AlternateHandling, CaseLevel, MaxVariable, Strength};
     use icu_collator::preferences::{CollationCaseFirst, CollationNumericOrdering};
 
-    let mut prefs = CollatorPreferences::default();
+    let locale = settings.locale.parse::<icu_locale::Locale>().ok()?;
+    let mut prefs = CollatorPreferences::from(&locale);
     prefs.numeric_ordering = Some(if settings.numeric { CollationNumericOrdering::True } else { CollationNumericOrdering::False });
     prefs.case_first = Some(match settings.case_first {
         "upper" => CollationCaseFirst::Upper,

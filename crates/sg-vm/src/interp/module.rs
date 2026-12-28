@@ -76,6 +76,11 @@ impl<S: Store> Vm<S> {
         self.modules.borrow().graph.code(module).requests.clone()
     }
 
+    /// Sorted `(key, value)` import attributes for each request in [`Self::module_requests`].
+    pub fn module_request_attributes(&self, module: ModuleId) -> Vec<Vec<(Name, Name)>> {
+        self.modules.borrow().graph.code(module).request_attributes.clone()
+    }
+
     /// Says which module request `n` of `module` is. Not after it has been linked.
     pub fn set_module(&self, module: ModuleId, n: usize, target: ModuleId) {
         self.modules.borrow_mut().graph.set_target(module, n, target);
@@ -169,10 +174,25 @@ impl<S: Store> Vm<S> {
                     let end = self.run_module(module);
                     self.modules.borrow_mut().graph.ran(&mut walk, end);
                 }
+                Step::RunAsync(module) => {
+                    let end = self.start_async_module(module);
+                    self.modules.borrow_mut().graph.ran_async(&mut walk, end);
+                }
                 Step::End(end) => break end,
             }
         };
         self.modules.borrow_mut().running = false;
+        self.finish_eval(end)?;
+        if self.modules.borrow().graph.is_evaluating_async(root) {
+            self.run_jobs()?;
+            if let Some(res) = self.modules.borrow().graph.state_result(root) {
+                self.finish_eval(res)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_eval(&self, end: Result<(), Ended>) -> Result<(), Halt> {
         end.map_err(|ended| match ended {
             Ended::Stopped(halt) => halt,
             Ended::Threw(module) => match self.kept(module, Kept::Error) {
@@ -196,6 +216,56 @@ impl<S: Store> Vm<S> {
             }
             Err(halt) => Err(Ended::Stopped(halt)),
         }
+    }
+
+    /// Starts a top-level-`await` module and attaches a waiter notified via [`Vm::on_module_settled`].
+    fn start_async_module(&self, module: ModuleId) -> Result<(), Ended> {
+        let cx = Scope::open(self);
+        let code = self.kept(module, Kept::Code).and_then(|code| cx.root(code)).map_err(Ended::Stopped)?;
+        let promise = match cx.call(code, cx.undefined(), &[]) {
+            Ok(p) => p,
+            Err(Halt::Throw) => {
+                let kept = cx.caught().and_then(|error| cx.define(cx.at(intrinsic::MODULES), Kept::Error.of(module), error, Attrs::DATA));
+                return Err(kept.map_or_else(Ended::Stopped, |()| Ended::Threw(module)));
+            }
+            Err(halt) => return Err(Ended::Stopped(halt)),
+        };
+        let attach = || -> Result<(), Halt> {
+            let waiter = cx.object_with(cx.null(), Class::Ordinary, 5)?;
+            cx.set_slot(waiter, crate::generator::STATE, cx.int(crate::generator::MODULE_WAIT));
+            cx.set_slot(waiter, crate::generator::VALUE, cx.int(module.0 as i32));
+            (self.promises.get().wait)(&cx, promise, waiter)
+        };
+        attach().map_err(Ended::Stopped)
+    }
+
+    /// Called from the promise job queue when a top-level-`await` module's Promise settles.
+    pub(crate) fn on_module_settled(&self, id: u32, value: S::V, throws: bool) -> Result<(), Halt> {
+        let module = ModuleId(id);
+        if throws {
+            let cx = Scope::open(self);
+            let err = cx.root(value)?;
+            cx.define(cx.at(intrinsic::MODULES), Kept::Error.of(module), err, Attrs::DATA)?;
+            self.modules.borrow_mut().graph.async_rejected(module, Ended::Threw(module));
+            return Ok(());
+        }
+        let mut ready = std::collections::BTreeMap::new();
+        self.modules.borrow_mut().graph.async_fulfilled(module, &mut ready);
+        while let Some((_, parent)) = ready.pop_first() {
+            let has_tla = self.modules.borrow().graph.code(parent).has_tla;
+            if has_tla {
+                self.modules.borrow_mut().graph.async_mark_started(parent);
+                if let Err(ended) = self.start_async_module(parent) {
+                    self.modules.borrow_mut().graph.async_rejected(parent, ended);
+                }
+            } else {
+                match self.run_module(parent) {
+                    Ok(()) => self.modules.borrow_mut().graph.async_fulfilled(parent, &mut ready),
+                    Err(ended) => self.modules.borrow_mut().graph.async_rejected(parent, ended),
+                }
+            }
+        }
+        Ok(())
     }
 
     /// An import whose own slot is still the hole, read where the exporting module has it: see [`Module::IMPORT_SLOTS`].
@@ -237,5 +307,35 @@ impl<S: Store> Vm<S> {
         cx.define(meta, cx.key("url")?, cx.string(&url)?, Attrs::DATA)?;
         self.store.env_set(env.get(), depth, slot, cx.peek(meta));
         Ok(cx.peek(meta))
+    }
+
+    /// Dynamic `import(specifier, options?)`: delegates to the host handler installed via
+    /// [`Vm::set_dynamic_import_with`] or [`Vm::set_dynamic_import`].
+    #[cold]
+    pub(super) fn import_call_with(
+        &self,
+        specifier: S::V,
+        options: Option<S::V>,
+        origin: super::ScriptOrigin,
+    ) -> Result<S::V, Halt> {
+        if let Some(handler) = self.dynamic_import_with.get() {
+            let _origin = self.origin.enter_origin(origin);
+            let cx = Scope::open(self);
+            let spec = cx.root(specifier)?;
+            let opts = match options {
+                Some(v) => Some(cx.root(v)?),
+                None => None,
+            };
+            let promise = handler(&cx, spec, opts)?;
+            return Ok(cx.peek(promise));
+        }
+        let Some(handler) = self.dynamic_import.get() else {
+            return Err(Halt::Unsupported("dynamic import"));
+        };
+        let _origin = self.origin.enter_origin(origin);
+        let cx = Scope::open(self);
+        let spec = cx.root(specifier)?;
+        let promise = handler(&cx, spec)?;
+        Ok(cx.peek(promise))
     }
 }

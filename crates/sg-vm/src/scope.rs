@@ -60,6 +60,28 @@ impl<'s> Args<'s> {
         Some((Local::new(Repr::Slot(base)), function, pc, construct))
     }
 
+    /// The script origin name (filename/URL, empty when anonymous) for frame `depth`.
+    pub fn frame_origin(&self, depth: usize) -> Option<&'s str> {
+        self.trace?.frame_origin(depth)
+    }
+
+    /// The register base, bytecode function, and argument count of frame `depth`.
+    pub fn frame_args_info(&self, depth: usize) -> Option<(u32, &'s sg_bytecode::Function, u32)> {
+        self.trace?.frame_args(depth)
+    }
+
+    /// A rooted register slot inside an active frame window.
+    pub fn frame_slot(&self, slot: u32) -> Local<'s> {
+        Local::new(Repr::Slot(slot))
+    }
+
+    /// The native method and its callers during synchronous callback execution.
+    /// Both lifetimes are the active native call's borrow. No caller
+    /// window is retained by the captured string.
+    pub fn callback_parent(&self) -> crate::interp::Bridge<'s> {
+        self.trace?.bridge
+    }
+
     /// The function being called: where a bound function or a resolver keeps its state.
     pub fn callee(&self) -> Local<'s> {
         Local::new(Repr::Slot(self.window))
@@ -323,6 +345,12 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(v)
     }
 
+    /// A host-private symbol hidden from key enumeration and Proxy traps. `description` is a string or `undefined`.
+    pub fn private_symbol(&self, description: Local) -> R<Local<'_>> {
+        let v = self.store().new_private_symbol(self.cell(description)?).map_err(OutOfMemory::halt)?;
+        self.root(v)
+    }
+
     /// The string a symbol was made with, or `undefined`.
     pub fn symbol_description(&self, symbol: Local) -> R<Local<'_>> {
         self.root(self.store().symbol_description(self.peek(symbol)))
@@ -349,6 +377,15 @@ impl<'v, S: Store> Scope<'v, S> {
     /// A new object whose prototype is `Object.prototype`.
     pub fn object(&self) -> R<Local<'_>> {
         self.object_with(self.at(intrinsic::OBJECT_PROTO), Class::Ordinary, 0)
+    }
+
+    /// A host collection with [[IsHTMLDDA]]. Its members come from the
+    /// collection prototype, including length, so give it no function properties.
+    pub fn html_dda(&self, call: NativeFn<S>) -> R<Local<'_>> {
+        let n = self.vm.native(call, "", false, false);
+        let proto = self.cell(self.at(intrinsic::OBJECT_PROTO))?;
+        let v = self.store().new_native_as(n, proto, Class::HtmlDda, 0).map_err(OutOfMemory::halt)?;
+        self.root(v)
     }
 
     /// A new object. `proto` is an object or `null`.
@@ -612,6 +649,15 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().bytes_info(self.peek(bytes))
     }
 
+    pub fn is_bytes_transferable(&self, bytes: Local) -> bool {
+        self.store().is_bytes_transferable(self.peek(bytes))
+    }
+
+    /// Roots a live `S::V` produced by a store helper or `Vm::run` into this scope.
+    pub fn root_value(&self, value: S::V) -> R<Local<'_>> {
+        self.root(value)
+    }
+
     /// Whether they have this length now: not when there is no memory, nor when they cannot be that long.
     pub fn set_bytes_length(&self, bytes: Local, length: u64) -> R<bool> {
         self.charge(FUEL)?;
@@ -637,10 +683,10 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.typed_view(array, self.store().class(array).element_size()?)
     }
 
-    /// Element `i` of a typed array as a number, if there is one: nothing of the program runs.
+    /// Element `i` of a numeric typed array as a number, if there is one: nothing of the program runs.
     pub fn number_at(&self, array: Local, i: u32) -> Option<f64> {
         let array = self.peek(array);
-        let element = self.vm.load_element(array, self.store().class(array), i)?;
+        let element = self.vm.load_element(array, self.store().class(array), i).ok().flatten()?;
         element.as_int32().map(f64::from).or_else(|| element.as_f64())
     }
 
@@ -658,7 +704,7 @@ impl<'v, S: Store> Scope<'v, S> {
     /// The number that the bytes from `at` on are, as an element of a typed array of `class`; `little` says that the
     /// lowest byte is first. `None` if they are not all there.
     pub fn read_as(&self, class: Class, bytes: Local, at: u64, little: bool) -> R<Option<Local<'_>>> {
-        self.vm.read_as(class, self.peek(bytes), at, little).map(|value| self.root(value)).transpose()
+        self.vm.read_as(class, self.peek(bytes), at, little)?.map(|value| self.root(value)).transpose()
     }
 
     /// Stores `d` as [`Scope::read_as`] reads it. `false`, and nothing is stored, if not all of its bytes are there.
@@ -714,6 +760,42 @@ impl<'v, S: Store> Scope<'v, S> {
         let Callable::Script { code, .. } = self.store().callable(self.peek(value))? else { return None };
         let (text, start, end) = self.vm.loaded(code).f.source.as_ref()?;
         text.get(*start as usize..*end as usize)
+    }
+
+    /// Whether `value` is a non-strict ordinary script function (which permits legacy `.caller`/`.arguments`).
+    pub fn is_sloppy_function(&self, value: Local) -> bool {
+        let Some(Callable::Script { code, .. }) = self.store().callable(self.peek(value)) else { return false };
+        let flags = self.vm.loaded(code).f.flags;
+        !flags.strict && !flags.arrow && !flags.method && !flags.class && !flags.generator && !flags.async_fn
+    }
+
+    /// Returns the immediate non-strict JS caller function of the innermost active activation of `target`, if any.
+    pub fn active_caller<'s>(&'s self, target: Local<'s>) -> Option<Local<'s>> {
+        let (_, caller) = self.vm.origin.find_active(self.store(), self.peek(target).bits())?;
+        let caller = caller?;
+        if caller.code == crate::interp::ActiveCall::NATIVE {
+            return None;
+        }
+        let loaded = self.vm.loaded(caller.code);
+        if loaded.f.flags.strict {
+            return None;
+        }
+        if self.store().registers()[caller.base as usize].get().is_undefined() {
+            return None;
+        }
+        Some(Local::new(Repr::Slot(caller.base)))
+    }
+
+    /// Returns `(base, function, argc)` for the innermost active activation of `target`, if any.
+    pub fn active_arguments(&self, target: Local) -> Option<(u32, std::rc::Rc<sg_bytecode::Function>, u32)> {
+        let (call, _) = self.vm.origin.find_active(self.store(), self.peek(target).bits())?;
+        let loaded = self.vm.loaded(call.code);
+        Some((call.base, loaded.f.clone(), call.argc))
+    }
+
+    /// A rooted register slot inside an active call window.
+    pub fn register_slot(&self, slot: u32) -> Local<'_> {
+        Local::new(Repr::Slot(slot))
     }
 
     /// The name a function was made with, a string, found without running any of the program's code or reading `name`:
@@ -812,7 +894,16 @@ impl<'v, S: Store> Scope<'v, S> {
         self.invoke(function, function, args, true)
     }
 
+    /// Borrow the calling method's frames until the callback returns.
+    pub fn callback(&self, parent: &Args, method: &'static str, function: Local, this: Local, args: &[Local]) -> R<Local<'_>> {
+        self.invoke_from(function, this, args, false, Some((method, parent)))
+    }
+
     fn invoke(&self, function: Local, this: Local, args: &[Local], construct: bool) -> R<Local<'_>> {
+        self.invoke_from(function, this, args, construct, None)
+    }
+
+    fn invoke_from(&self, function: Local, this: Local, args: &[Local], construct: bool, bridge: crate::interp::Bridge<'_>) -> R<Local<'_>> {
         assert_eq!(self.vm.scopes.get(), self.depth, "a scope inside this one is still open");
         let registers = self.store().registers();
         let base = self.store().top();
@@ -825,7 +916,7 @@ impl<'v, S: Store> Scope<'v, S> {
             registers[base + 2 + i].set(self.peek(*a));
         }
         self.store().set_top(base + 2 + args.len());
-        match self.vm.call_window(base, args.len(), construct) {
+        match self.vm.call_window_from(base, args.len(), construct, bridge) {
             Ok(v) => {
                 registers[base].set(v);
                 self.store().set_top(base + 1);
@@ -851,6 +942,40 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.around.now()
     }
 
+    /// Standalone runtimes use the built-in rejection tracker by default.
+    pub fn tracks_rejections(&self) -> bool {
+        self.vm.around.host.as_ref().is_none_or(|host| host.tracks_rejections())
+    }
+
+    pub fn active_realm_id(&self) -> u16 {
+        self.store().active_realm() as u16
+    }
+
+    pub fn current_origin(&self) -> Option<crate::ScriptOrigin> {
+        self.vm.current_origin()
+    }
+
+    pub fn current_page_site(&self) -> Option<crate::ThrowSite> {
+        self.vm.current_page_site()
+    }
+
+    pub fn last_throw_site(&self) -> Option<crate::ThrowSite> {
+        self.vm.last_throw_site()
+    }
+
+    pub fn take_throw_site(&self) -> Option<crate::ThrowSite> {
+        self.vm.take_throw_site()
+    }
+
+    pub fn set_throw_site(&self, site: Option<crate::ThrowSite>) {
+        self.vm.set_throw_site(site);
+    }
+
+    pub fn with_origin<T>(&self, origin: crate::ScriptOrigin, f: impl FnOnce() -> T) -> T {
+        let _guard = self.vm.origin.enter_origin(origin);
+        f()
+    }
+
     /// The host's locale, if it has one.
     pub fn locale(&self) -> Option<&str> {
         self.vm.around.host.as_ref()?.locale()
@@ -861,6 +986,11 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.around.collate.get()?(locale, a, b)
     }
 
+    /// End offsets as pairs of UTF-16 units, with word status in the high bit.
+    pub fn segment(&self, locale: &str, kind: &str, text: &[u16]) -> Option<Vec<u16>> {
+        self.vm.around.segment.get()?(locale, kind, text)
+    }
+
     pub fn sort_compare(&self, options: crate::Collation, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
         self.vm.around.sort_compare.get()?(options, a, b)
     }
@@ -868,6 +998,11 @@ impl<'v, S: Store> Scope<'v, S> {
     /// A language tag in one of its forms, where something was given that knows them ([`crate::Vm::set_retag`]).
     pub fn retag(&self, form: TagForm, tag: &str) -> Option<String> {
         self.vm.around.retag.get()?(form, tag)
+    }
+
+    /// Normalizes UTF-16 code units into `NFC`/`NFD`/`NFKC`/`NFKD` ([`crate::Vm::set_normalize`]).
+    pub fn normalize(&self, form: &str, units: &[u16]) -> Option<Vec<u16>> {
+        self.vm.around.normalize.get()?(form, units)
     }
 
     /// Hands `read` the local time zone at `at`, a time on `side`'s clock.

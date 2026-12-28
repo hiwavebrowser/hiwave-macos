@@ -1,24 +1,33 @@
 # Adding a part of the library
 
-A part of the library has one file in `src/`, named after it. These parts are not built yet and have their files
-already: `bigint`, `regexp`. Each has an `install` that marks the standard names that are missing, so that
-a program which reads one stops instead of being told the name does not exist.
+A part of the library has a file or submodule in `src/`, named after it. Standard built-ins (`array`, `bigint`,
+`boolean`, `console`, `dataview`, `date`, `disposable`, `error`, `function`, `generator`, `intl`, `iterator`, `json`,
+`map`, `math`, `number`, `object`, `promise`, `proxy`, `reflect`, `regexp`, `set`, `string`, `symbol`, `typed`,
+`weak`) live here, with their registers reserved in `kept` of `crates/sg-vm/src/registers.rs` (two that overlap do not
+compile).
 
 ## What a part touches
 
-- its file in `src/`;
+- its file or module in `src/`;
 - its file of the same name in `crates/sg-engine/tests/sg_against_boa/`: its lists of programs, and `MUST_STOP`,
   the programs that stop while the part is not built. A program leaves `MUST_STOP` when the part answers it and
   goes into a recorded list;
 - its recorded answers, `crates/sg-engine/tests/chrome148/LIST.txt`;
-- nothing in `src/lib.rs`: its `mod` line and its `install` call are there already. So are its two registers, in the
-  list `kept` of `crates/sg-vm/src/registers.rs`. A part that needs more adds a line there with how many it takes; two
-  that overlap do not compile.
+- `src/lib.rs` (its `mod` line, `install` call, and `GLOBALS` entries) and `crates/sg-vm/src/registers.rs` when adding
+  a new global or intrinsic register slot.
 
-Everything else has no file yet: `Proxy`, the typed arrays' methods and those of 64-bit integers,
-`Temporal`, `WebAssembly`. Their globals are marked as not built by `GLOBALS` in `src/lib.rs`, and the
-parts of `Intl` by its `NAMES`. A part among them starts by asking for its file, its `mod` and `install` lines and its
-registers.
+Built-ins that are not yet built (for example `Temporal`, or optional host-bound APIs such as `WebAssembly` before the
+embedder installs `rustkit-wasm`) are marked as not built by `GLOBALS` in `src/lib.rs`, and missing parts of `Intl` by
+its `NAMES`.
+
+### Standalone vs browser missing-global policy
+
+- **Standalone SG (`sg-builtins::install`)**: reading an unbuilt standard global or member stops immediately with
+  `Halt::Unsupported` so missing coverage is never mistaken for a working answer.
+- **Browser host (`rustkit-js`)**: removes unbuilt global markers on `globalThis` (such as optional `WebAssembly` when
+  the browser flag is off, or unbuilt `Temporal`) so web feature detection (`typeof X === "undefined"`) behaves like a
+  browser without that feature. Removing a marker is never treated as implementing the feature; tests that verify an
+  implemented API must assert its actual behavior rather than feature-detection fallback.
 
 ## The order of work
 

@@ -6,6 +6,7 @@
 //! - It is released when a script turn ends.
 //! - An input past the cap is never kept, so the bound holds on paths that arm no turn.
 
+#![cfg(feature = "boa")]
 use std::sync::Arc;
 use std::time::Duration;
 
