@@ -143,10 +143,6 @@ fn annex_b_block_and_switch_functions_match_chrome() {
         ("print((function (x) { 'use strict'; switch (x) { case 1: function f() { return 1; } return f(); case 2: function* g() { yield 2; } return g().next().value; } })(1), (function (x) { 'use strict'; switch (x) { case 1: function f() { return 1; } return f(); case 2: function* g() { yield 2; } return g().next().value; } })(2));", "1 2\n# ok\n"),
         ("(function (x) { var a = typeof f; switch (x) { case 1: function f() { return 1; } break; case 2: function f() { return 2; } break; } print(a, typeof f, typeof f === 'function' ? f() : -1); })(1);", "undefined function 2\n# ok\n"),
         ("(function (x) { var a = typeof f; switch (x) { case 1: function f() { return 1; } break; } print(a, typeof f); })(2);", "undefined undefined\n# ok\n"),
-        // Sloppy direct eval block function hoisting (global and inside function, including parameter).
-        ("(function (f) { var init, after; eval('init = f; { function f() { return 5; } } after = f();'); print(init, after); })(123);", "123 5\n# ok\n"),
-        ("(function () { eval('{ function ef() { return 6; } }'); print(ef()); })();", "6\n# ok\n"),
-        ("eval('if (true) { function gef() { return 13; } }'); print(gef());", "13\n# ok\n"),
         // Labelled function declarations in sloppy mode.
         ("a: b: function lf() { return 99; } print(lf());", "99\n# ok\n"),
         ("(function () { { a: function bf() { return 77; } print(bf()); } print(typeof bf); })();", "77\nundefined\n# ok\n"),

@@ -162,3 +162,63 @@ fn host_state_and_reentrant_scope_run_work_and_guard_stack_depth() {
         assert_eq!(String::from_utf16_lossy(&cx.units(err)), "RangeError");
     }
 }
+
+fn stub_eval<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    Ok(args.get(0))
+}
+
+#[test]
+fn annex_b_direct_eval_and_classic_script_hoisting() {
+    let mut vm = Vm::new(Model::new(4096, 1)).unwrap();
+    vm.set_native_stack(128 << 10);
+    {
+        let cx = vm.scope();
+        let global = cx.at(intrinsic::GLOBAL);
+        let eval_fn = cx.function("eval", 1, stub_eval::<Model>).unwrap();
+        cx.define(global, cx.key("eval").unwrap(), eval_fn, Attrs::DATA).unwrap();
+        cx.keep(sg_vm::kept::EVAL, eval_fn);
+    }
+
+    // Sloppy direct eval inside a function (including formal parameter) and at global scope.
+    let prog = vm
+        .load(&sg_bytecode::compile_script(
+            "let keepLex = 10; \
+             var r1 = (function (f) { var a; eval('a = f; { function f() { return 5; } }'); return a + ':' + f(); })(123); \
+             var r2 = (function () { eval('{ function ef() { return 6; } }'); return ef(); })(); \
+             eval('if (true) { function gef() { return 13; } }'); \
+             if (true) { function scriptHoist() { return 21; } } \
+             globalThis.__res = r1 + '|' + r2 + '|' + gef() + '|' + scriptHoist();",
+            4 << 20,
+        )
+        .unwrap())
+        .unwrap();
+    vm.run(prog).unwrap();
+    {
+        let cx = vm.scope();
+        let res = cx.get_named(cx.at(intrinsic::GLOBAL), "__res").unwrap();
+        assert_eq!(String::from_utf16_lossy(&cx.units(res)), "123:5|6|13|21");
+    }
+
+    // Second classic script: Annex B block function does not overwrite existing global `let keepLex`.
+    let script2 = vm
+        .load(&sg_bytecode::compile_script("{ function keepLex() { return 99; } } globalThis.__lex = keepLex;", 4 << 20).unwrap())
+        .unwrap();
+    vm.run(script2).unwrap();
+    {
+        let cx = vm.scope();
+        let lex = cx.get_named(cx.at(intrinsic::GLOBAL), "__lex").unwrap();
+        assert_eq!(cx.number_value(lex), Some(10.0));
+    }
+
+    // Second classic script: `let scriptHoist` collides with non-configurable global var from Annex B script hoisting,
+    // while `let gef` succeeds because eval's hoisted binding is configurable.
+    let collide = vm.load(&sg_bytecode::compile_script("let scriptHoist = 1;", 4 << 20).unwrap()).unwrap();
+    assert!(vm.run(collide).is_err());
+    let ok_eval_let = vm.load(&sg_bytecode::compile_script("let gef = 42; globalThis.__gef = gef;", 4 << 20).unwrap()).unwrap();
+    vm.run(ok_eval_let).unwrap();
+    {
+        let cx = vm.scope();
+        let gef = cx.get_named(cx.at(intrinsic::GLOBAL), "__gef").unwrap();
+        assert_eq!(cx.number_value(gef), Some(42.0));
+    }
+}
