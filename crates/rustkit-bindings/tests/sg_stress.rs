@@ -1,7 +1,6 @@
 //! Stress tests for Striped Gorilla (`--no-default-features --features sg`) running full `DomBindings`:
 //! multi-realm churn, DOM/handle GC reclamation, weak collections, large old-space card-table mutations,
 //! bytes/blobs/encoding churn, and ES module graphs.
-#![cfg(feature = "sg")]
 
 use rustkit_bindings::DomBindings;
 use rustkit_dom::Document;

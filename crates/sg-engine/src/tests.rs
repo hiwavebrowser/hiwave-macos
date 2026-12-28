@@ -1,10 +1,9 @@
 use super::*;
 
 fn run(src: &str) -> String {
-    // Boa's realm wants the script thread (its stack and native-stack budget), as every host runs it.
     let src = src.to_owned();
-    rustkit_js::spawn_script_thread("sg-engine-test", move || {
-        BoaEngine::new().expect("engine").run(&src).render()
+    crate::spawn_script_thread("sg-engine-test", move || {
+        SgEngine::new().try_run(&src).expect("supported program").render()
     })
     .expect("thread")
     .join()
@@ -133,7 +132,7 @@ fn global_var_and_function_declarations_are_global_and_lexical_ones_are_local() 
 fn an_empty_entry_and_an_entry_with_a_newline_are_kept_exactly() {
     // Must-fix 1: a lone `print('')` is one empty line (not no lines), and `print('a\nb')` is ONE entry, not two.
     assert_eq!(run("print('')"), "\n# ok\n");
-    let outcome = rustkit_js::spawn_script_thread("sg-engine-test", || BoaEngine::new().expect("engine").run("print('a\\nb'); print('')"))
+    let outcome = crate::spawn_script_thread("sg-engine-test", || SgEngine::new().try_run("print('a\\nb'); print('')").expect("supported program"))
         .expect("thread")
         .join()
         .expect("engine panicked");

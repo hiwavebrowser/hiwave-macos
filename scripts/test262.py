@@ -332,7 +332,6 @@ def area_of(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--engine", choices=("boa", "sg"), default="boa", help="JS engine to test (default: boa)")
     parser.add_argument("--suite", type=pathlib.Path, default=None, help="test262 suite root (default: third_party/test262)")
     parser.add_argument("--area", default="test", help="directory under the suite to run (default: test)")
     parser.add_argument("--jobs", type=int, default=max(1, min(MAX_JOBS, (os.cpu_count() or 2) // 2)))
@@ -354,11 +353,9 @@ def main():
     suite = args.suite.resolve() if args.suite else SUITE
     if not args.no_sync:
         subprocess.run([str(ROOT / "scripts" / "test262_sync.sh")], check=True)
-    example = "test262_sg" if args.engine == "sg" else "test262"
+    example = "test262"
     if not args.no_build:
         cmd = ["cargo", "build", "--release", "-p", "rustkit-js"]
-        if args.engine == "sg":
-            cmd += ["--no-default-features", "--features", "sg"]
         cmd += ["--example", example]
         subprocess.run(cmd, cwd=ROOT, check=True)
     binary = target_dir() / "release" / "examples" / example

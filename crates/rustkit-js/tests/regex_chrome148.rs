@@ -1,8 +1,7 @@
 //! Regular expressions against the answers of Chrome 148.0.7778.216 (`regex_chrome148.txt`: an expression on one
 //! line, `= ` and what Chrome made of it on the next). Characters that differ only in case, classes with `v`, escapes
 //! that are a character only with `u`, surrogates, two groups with one name, names, and loops.
-#![cfg(feature = "boa")]
-use boa_engine::{Context, Source};
+use rustkit_js::{JsRuntime, JsValue};
 
 const HELPERS: &str = r"
 function show(v) { return JSON.stringify(v, function (k, x) { return x === undefined ? 'undefined' : x; }); }
@@ -26,17 +25,12 @@ fn answers_as_chrome_148() {
             panic!("a line without its answer: {pair:?}")
         };
         let answer = answer.strip_prefix("= ").expect("an answer line");
-        let mut context = Context::default();
-        context
-            .eval(Source::from_bytes(HELPERS))
-            .expect("the helpers run");
+        let mut context = JsRuntime::new().unwrap();
+        context.evaluate_script(HELPERS).expect("the helpers run");
         let program = format!("String({expression}).toWellFormed()");
-        let got = match context.eval(Source::from_bytes(program.as_bytes())) {
-            Ok(value) => value
-                .to_string(&mut context)
-                .unwrap()
-                .to_std_string_escaped(),
-            Err(error) => format!("threw {error}"),
+        let got = match context.evaluate_script(&program) {
+            Ok(JsValue::String(value)) => value,
+            other => panic!("{expression}: {other:?}"),
         };
         if got != answer {
             wrong.push(format!("{expression}\n  Chrome {answer}\n  here   {got}"));

@@ -1,7 +1,7 @@
 //! A function whose body has something that is not built is made all the same, and stops the program when it is
 //! called. Before a call a program sees it as Chrome shows it.
 
-use super::{as_chrome, must_stop, on_script_thread, BoaEngine, Engine, SgEngine};
+use super::{as_chrome, must_stop, on_script_thread, SgEngine};
 
 /// Each has functions with something not built that are never called.
 const WHEN_CALLED: &[&str] = &[
@@ -72,9 +72,6 @@ fn a_stop_while_naming_what_was_thrown_stops_the_program() {
     let answered = on_script_thread(|| {
         let mut answered = Vec::new();
         for source in NAMED_AFTER {
-            // The fork runs it and ends with what was thrown, so it is a fair example.
-            let fork = BoaEngine::new().expect("engine").run(source).render();
-            assert!(fork.ends_with("# throw n\n"), "{source}\n{fork}");
             for stress in [0, 1] {
                 if let Ok(outcome) = SgEngine::with_stress(stress).try_run(source) {
                     answered.push(format!("--- stress {stress}\n{source}\n{}", outcome.render()));

@@ -389,7 +389,7 @@ fn array_methods_look_up_no_plain_element() {
     let counted = on_script_thread(|| {
         let lookups = |call: &str, length: u32, lends: bool, puts: bool| {
             let mut vm = Vm::new(Model::new(1 << 17, 0)).unwrap();
-            vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
+            vm.set_native_stack(sg_engine::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
             assert!(sg_builtins::install(&vm).is_ok());
             let run = |source: &str| {
                 let program = vm.load(&sg_bytecode::compile(source, 1 << 20).expect("compiles")).expect("verifies");

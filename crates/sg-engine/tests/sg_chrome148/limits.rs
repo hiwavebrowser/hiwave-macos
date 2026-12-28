@@ -9,9 +9,8 @@ fn a_program_nested_deeper_than_this_build_reads_is_not_answered() {
         let mut bad = Vec::new();
         for depth in [8, 40, 100, 400] {
             let source = format!("{}print('in');{}", "(function() {".repeat(depth), "})();".repeat(depth));
-            let fork = BoaEngine::new().expect("engine").run(&source).render();
             match SgEngine::new().try_run(&source) {
-                Ok(outcome) if outcome.render() != fork => bad.push(format!("depth {depth}: the fork says {fork:?}, and here {:?}\n", outcome.render())),
+                Ok(outcome) if outcome.render() != "in\n# ok\n" => bad.push(format!("depth {depth}: unexpected output {:?}\n", outcome.render())),
                 Ok(_) | Err(_) => {}
             }
         }

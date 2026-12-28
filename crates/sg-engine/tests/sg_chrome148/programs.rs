@@ -114,7 +114,7 @@ const STRING_LIMIT: &[&str] = &[
 ];
 
 /// Ignored in the ordinary run: the process peaks above 3 GB (3.24 GB measured on macOS, 2.6 GB on Linux). The full run on aftermath asks for it by name
-/// (`cargo test -p sg-engine --test sg_against_boa -- --ignored a_string_longer`); the check itself has a test in
+/// (`cargo test -p sg-engine --test sg_chrome148 -- --ignored a_string_longer`); the check itself has a test in
 /// `sg-vm` (`a_string_fits_up_to_the_longest_and_no_further`).
 #[test]
 #[ignore = "holds a string of 2^28 units"]

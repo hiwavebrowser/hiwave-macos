@@ -31,10 +31,6 @@ fn none(bad: Vec<String>) {
     assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.concat());
 }
 
-fn fork(source: &str) -> String {
-    BoaEngine::new().expect("engine").run(source).render()
-}
-
 /// What the forms the parser did not know do when they run.
 const RUNS: &[&str] = &[
     "var f = of => of + 1, g = async => async * 2, h = let => let, u = using => [using], n = of => async => of + async; print(f(1), g(2), h(3), u(4).length, n(5)(6), f.length, g.name);",
@@ -54,13 +50,7 @@ const RUNS: &[&str] = &[
 #[test]
 fn what_the_parser_learned_runs_as_in_chrome() {
     let programs = || RUNS.iter().map(|&program| program.to_owned()).collect();
-    none(wrong("EARLY_RUNS", programs(), |want, source| fork(source) == want));
     none(wrong("EARLY_RUNS", programs(), |want, source| SgEngine::with_stress(1).try_run(source).map_or(true, |outcome| outcome.render() == want)));
-}
-
-#[test]
-fn the_fork_refuses_what_chrome_refuses() {
-    none(wrong("EARLY", in_functions(include_str!("early.txt")), |want, source| fork(source) == want));
 }
 
 /// This engine shares the fork's parser. It may stop at what it has not built, but not answer in another way.
@@ -74,5 +64,5 @@ fn early_errors_are_chromes_or_unsupported() {
 /// A piece that comes right goes over to `early.txt`.
 #[test]
 fn what_is_left_for_later_is_still_wrong() {
-    none(wrong("EARLY_LATER", in_functions(include_str!("later.txt")), |want, source| fork(source) != want));
+    none(wrong("EARLY_LATER", in_functions(include_str!("later.txt")), |want, source| SgEngine::new().try_run(source).map_or(true, |outcome| outcome.render() != want)));
 }

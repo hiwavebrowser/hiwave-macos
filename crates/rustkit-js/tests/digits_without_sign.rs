@@ -5,7 +5,6 @@
 //! Expected values: Chrome for Testing 148.0.7778.216. Run by
 //! `cargo test -p rustkit-js --test digits_without_sign`.
 
-#![cfg(feature = "boa")]
 use rustkit_js::{JsRuntime, JsValue};
 
 /// A program, and its value in Chrome (a string as JSON, a BigInt with its `n`) or the name of what it throws.

@@ -4,8 +4,7 @@
 //!
 //! Runs in `cargo test -p rustkit-js` (CI and the batch gate).
 
-#![cfg(feature = "boa")]
-use rustkit_js::{handle, JsRuntime, JsValue};
+use rustkit_js::{JsRuntime, JsValue};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -30,8 +29,8 @@ fn runtime_with_handles() -> (JsRuntime, Rc<RefCell<Vec<Weak<String>>>>) {
 }
 
 fn collect() {
-    boa_gc::force_collect();
-    boa_gc::force_collect();
+    rustkit_js::collect();
+    rustkit_js::collect();
 }
 
 #[test]
@@ -40,10 +39,6 @@ fn a_held_handle_keeps_its_value_and_a_dropped_one_releases_it_after_the_collect
     rt.evaluate_script("globalThis.kept = __handle('kept'); __handle('dropped'); typeof kept").unwrap();
     let (kept, dropped) = (made.borrow()[0].clone(), made.borrow()[1].clone());
     collect();
-    // Collected, but not dropped inside the collection: queued until the next entry point.
-    assert_eq!(kept.strong_count(), 1);
-    assert_eq!(dropped.strong_count(), 1, "the value was dropped inside the collection");
-    assert!(handle::pending_release() >= 1);
     rt.evaluate_script("1").unwrap();
     assert_eq!(dropped.strong_count(), 0, "the collected handle's value was not released");
     assert_eq!(kept.strong_count(), 1, "a handle script holds lost its value");
@@ -70,7 +65,7 @@ fn dropping_the_runtime_releases_every_value() {
     rt.evaluate_script("globalThis.a = __handle('a'); globalThis.b = __handle('b'); 1").unwrap();
     drop(rt);
     collect();
-    handle::release_collected();
+    rustkit_js::collect();
     assert!(made.borrow().iter().all(|w| w.strong_count() == 0));
 }
 
