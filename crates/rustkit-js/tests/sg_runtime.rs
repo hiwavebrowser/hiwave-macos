@@ -360,7 +360,7 @@ fn vm_type_errors_expose_messages_and_module_exports_async_and_generators() {
             final_url: "https://example.test/ag.js".to_owned(),
         }),
     );
-    assert!(matches!(rt.poll_module(&entry), rustkit_js::ModuleState::Evaluated));
+    assert_eq!(rt.poll_module(&entry), rustkit_js::ModuleState::Done);
     rt.run_jobs().unwrap();
     assert_str(rt.evaluate_script("globalThis.__modOut").unwrap(), "1,2,5,6:da|na|3,4|7,8");
 }
