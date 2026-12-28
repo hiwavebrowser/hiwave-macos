@@ -1805,6 +1805,13 @@ impl EndpointSide {
         }
     }
 
+    /// Takes what came meanwhile behind the rest of the portion, and says whether the page is left by a
+    /// command that waits (a load's safe point may have taken it already, `serve_mid_load`).
+    fn is_left_meanwhile(&mut self) -> bool {
+        self.deferred.extend(self.rx.try_iter());
+        self.deferred.iter().any(PageCmd::leaves_the_page)
+    }
+
     /// The content thread's loop. One current-thread runtime, already
     /// entered by the caller: timers and fetches progress on every idle wait.
     pub(crate) async fn run(&mut self, engine: &mut Engine) {
@@ -1905,11 +1912,17 @@ impl EndpointSide {
             // order (LAT15).
             self.deferred.extend(cmds);
             wake_reason = "after_cmd";
-            while let Some(cmd) = self.deferred.pop_front() {
+            // LEAVING-BETWEEN-COMMANDS: one step can take seconds. The portion ends where a navigation or a
+            // close has come meanwhile: the next one drops the pointer input before it (`coalesce`).
+            for _ in 0..self.deferred.len() {
+                let Some(cmd) = self.deferred.pop_front() else { break };
                 let close = matches!(cmd, PageCmd::Close);
                 self.apply_async(engine, cmd).await;
                 if close {
                     return;
+                }
+                if self.is_left_meanwhile() {
+                    break;
                 }
             }
         }
@@ -2498,6 +2511,13 @@ fn translate_events(
         pending.extend(mapped);
     }
     pending
+}
+
+impl PageCmd {
+    /// Whether the view gets another document, or none, by this one.
+    fn leaves_the_page(&self) -> bool {
+        matches!(self, PageCmd::Navigate { .. } | PageCmd::LoadHtml { .. } | PageCmd::Reload { .. } | PageCmd::Close)
+    }
 }
 
 /// A 60 Hz frame, in microseconds: wheel steps whose marks fall in one
