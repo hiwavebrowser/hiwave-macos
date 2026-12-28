@@ -166,3 +166,35 @@ fn direct_eval_with_primitive_this_stays_rooted_under_gc_stress() {
     ];
     assert_eq!(run_script(HeapStore::new(1 << 14, 1), src), expected);
 }
+
+#[test]
+fn high_arity_calls_and_constructs_compile_and_run_via_list_fallback() {
+    let mut args = String::new();
+    for i in 1..=300 {
+        if i > 1 {
+            args.push(',');
+        }
+        args.push_str(&i.to_string());
+    }
+    let src = format!(
+        "function sum() {{ var t = 0; for (var i = 0; i < arguments.length; i++) t += arguments[i]; return arguments.length + ':' + t; }}\n\
+         var obj = {{ tag: 'M', sum: function() {{ return this.tag + ':' + sum.apply(null, arguments); }} }};\n\
+         class Base {{ constructor() {{ this.n = arguments.length; this.last = arguments[arguments.length - 1]; }} }}\n\
+         class Sub extends Base {{ constructor() {{ super({args}); }} }}\n\
+         print(sum({args}));\n\
+         print(obj.sum({args}));\n\
+         print(obj?.sum({args}));\n\
+         var b = new Base({args});\n\
+         print(b.n + ':' + b.last);\n\
+         var s = new Sub();\n\
+         print(s.n + ':' + s.last);\n"
+    );
+    let expected = vec![
+        "300:45150".to_owned(),
+        "M:300:45150".to_owned(),
+        "M:300:45150".to_owned(),
+        "300:300".to_owned(),
+        "300:300".to_owned(),
+    ];
+    assert_eq!(run_script(HeapStore::new(1 << 14, 0), &src), expected);
+}
