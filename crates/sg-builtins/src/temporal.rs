@@ -9,9 +9,7 @@ use sg_bigint::BigInt;
 use sg_vm::{kept, names, Args, Attrs, Class, ErrorKind, Halt, Key, Local, NativeFn, Scope, Store};
 use temporal_rs::error::ErrorKind as TErrorKind;
 use temporal_rs::TemporalError;
-use timezone_provider::experimental_tzif::ZeroCompiledZoneInfo;
-use timezone_provider::provider::NormalizerAndResolver;
-use timezone_provider::CompiledNormalizer;
+use timezone_provider::experimental_tzif::ZeroCompiledTzdbProvider;
 
 pub(crate) const INSTANT_PROTO: usize = kept::TEMPORAL;
 pub(crate) const DURATION_PROTO: usize = kept::TEMPORAL + 1;
@@ -22,10 +20,8 @@ pub(crate) const PLAIN_YEAR_MONTH_PROTO: usize = kept::TEMPORAL + 5;
 pub(crate) const PLAIN_MONTH_DAY_PROTO: usize = kept::TEMPORAL + 6;
 pub(crate) const ZONED_DATE_TIME_PROTO: usize = kept::TEMPORAL + 7;
 
-pub(crate) type TzProvider = NormalizerAndResolver<CompiledNormalizer, ZeroCompiledZoneInfo>;
-
-pub(crate) fn tz_provider() -> TzProvider {
-    NormalizerAndResolver::new(ZeroCompiledZoneInfo)
+pub(crate) fn tz_provider() -> ZeroCompiledTzdbProvider {
+    ZeroCompiledTzdbProvider::default()
 }
 
 const NAMES: [&str; 9] = [

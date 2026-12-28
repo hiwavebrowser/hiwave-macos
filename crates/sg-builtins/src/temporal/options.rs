@@ -58,11 +58,12 @@ pub(crate) fn get_difference_settings<S: Store>(
     val: Local,
 ) -> Result<DifferenceSettings, Halt> {
     let opts = get_options_object(cx, val)?;
-    let largest_unit = get_string_opt::<S, Unit>(cx, opts, "largestUnit")?;
-    let increment = get_rounding_increment(cx, opts)?;
-    let rounding_mode = get_string_opt::<S, RoundingMode>(cx, opts, "roundingMode")?;
-    let smallest_unit = get_string_opt::<S, Unit>(cx, opts, "smallestUnit")?;
-    Ok(DifferenceSettings { largest_unit, smallest_unit, rounding_mode, increment })
+    let mut settings = DifferenceSettings::default();
+    settings.largest_unit = get_string_opt::<S, Unit>(cx, opts, "largestUnit")?;
+    settings.increment = get_rounding_increment(cx, opts)?;
+    settings.rounding_mode = get_string_opt::<S, RoundingMode>(cx, opts, "roundingMode")?;
+    settings.smallest_unit = get_string_opt::<S, Unit>(cx, opts, "smallestUnit")?;
+    Ok(settings)
 }
 
 pub(crate) fn get_rounding_options<S: Store>(
@@ -77,29 +78,24 @@ pub(crate) fn get_rounding_options<S: Store>(
         let s = String::from_utf16(&cx.units(round_to))
             .map_err(|_| cx.range_error("Invalid rounding unit"))?;
         let unit = Unit::from_str(&s).map_err(|_| cx.range_error("Invalid rounding unit"))?;
-        let opts = RoundingOptions {
-            largest_unit: None,
-            smallest_unit: Some(unit),
-            rounding_mode: None,
-            increment: None,
-        };
+        let mut opts = RoundingOptions::default();
+        opts.smallest_unit = Some(unit);
         return Ok((opts, None));
     }
     let opts = get_options_object(cx, round_to)?;
-    let largest_unit = if allow_largest {
-        get_string_opt::<S, Unit>(cx, opts, "largestUnit")?
-    } else {
-        None
-    };
+    let mut ro = RoundingOptions::default();
+    if allow_largest {
+        ro.largest_unit = get_string_opt::<S, Unit>(cx, opts, "largestUnit")?;
+    }
     let relative_to = if allow_largest {
         get_relative_to(cx, opts)?
     } else {
         None
     };
-    let increment = get_rounding_increment(cx, opts)?;
-    let rounding_mode = get_string_opt::<S, RoundingMode>(cx, opts, "roundingMode")?;
-    let smallest_unit = get_string_opt::<S, Unit>(cx, opts, "smallestUnit")?;
-    Ok((RoundingOptions { largest_unit, smallest_unit, rounding_mode, increment }, relative_to))
+    ro.increment = get_rounding_increment(cx, opts)?;
+    ro.rounding_mode = get_string_opt::<S, RoundingMode>(cx, opts, "roundingMode")?;
+    ro.smallest_unit = get_string_opt::<S, Unit>(cx, opts, "smallestUnit")?;
+    Ok((ro, relative_to))
 }
 
 pub(crate) fn read_fractional_second_digits<S: Store>(

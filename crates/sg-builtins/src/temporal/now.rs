@@ -36,12 +36,15 @@ fn system_time_zone<S: Store>(cx: &Scope<'_, S>, arg: Local) -> Result<TimeZone,
     if !cx.is_undefined(arg) {
         return parse_time_zone(cx, arg);
     }
-    Ok(TimeZone::utc())
+    let provider = tz_provider();
+    Ok(TimeZone::utc_with_provider(&provider))
 }
 
 fn time_zone_id<'s, S: Store>(cx: &'s Scope<'_, S>, _args: Args<'s>) -> Out<'s> {
     let provider = tz_provider();
-    let id = TimeZone::utc().identifier_with_provider(&provider).map_err(|e| to_halt(cx, e))?;
+    let id = TimeZone::utc_with_provider(&provider)
+        .identifier_with_provider(&provider)
+        .map_err(|e| to_halt(cx, e))?;
     cx.string(&id)
 }
 

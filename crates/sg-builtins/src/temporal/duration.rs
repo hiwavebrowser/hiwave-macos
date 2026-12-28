@@ -114,7 +114,14 @@ fn get_seconds<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> { 
 fn get_milliseconds<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> { Ok(cx.number(unwrap(cx, args.this())?.milliseconds() as f64)) }
 fn get_microseconds<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> { Ok(cx.number(unwrap(cx, args.this())?.microseconds() as f64)) }
 fn get_nanoseconds<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> { Ok(cx.number(unwrap(cx, args.this())?.nanoseconds() as f64)) }
-fn get_sign<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> { Ok(cx.int(i32::from(unwrap(cx, args.this())?.sign().as_sign_multiplier()))) }
+fn get_sign<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let s = match unwrap(cx, args.this())?.sign() {
+        temporal_rs::Sign::Negative => -1,
+        temporal_rs::Sign::Zero => 0,
+        temporal_rs::Sign::Positive => 1,
+    };
+    Ok(cx.int(s))
+}
 fn get_blank<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> { Ok(cx.boolean(unwrap(cx, args.this())?.is_zero())) }
 
 fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
