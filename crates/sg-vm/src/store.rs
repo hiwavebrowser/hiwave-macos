@@ -342,6 +342,8 @@ classes! {
     SharedArrayBuffer,
     /// Five slots: packed options, locale, timeZone, calendar|numberingSystem, cached bound format.
     DateTimeFormat,
+    /// Three slots: packed styles/displays/fractionalDigits, locale, numberingSystem.
+    DurationFormat,
 }
 
 impl Class {
