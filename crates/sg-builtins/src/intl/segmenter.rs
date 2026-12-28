@@ -1,6 +1,6 @@
 //! Segment records are made on demand. Iterators retain only their input
 //! collection and position. The collection owns one shared boundary table.
-use super::{array_of, canonical_list, Options, OTHER_LANGUAGE};
+use super::{array_of, base_locale_of, canonical_list, Options};
 use crate::iterator::{result, wrong_receiver};
 use crate::string::text::{fill, lend, length, work, MAX_LENGTH};
 use crate::{kept, link, Out};
@@ -32,16 +32,9 @@ pub(super) fn install<S: Store>(outer: &Scope<'_, S>, intl: Local) -> Result<(),
     cx.define(iter, Key::TO_STRING_TAG, cx.string("Segmenter String Iterator")?, Attrs::CONFIGURABLE)
 }
 
-fn accepts(tag: &str) -> bool {
-    matches!(tag, "en" | "en-US" | "en-GB" | "de" | "de-DE" | "ja" | "ja-JP" | "fr" | "fr-FR")
-}
-
 fn supported<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let list = canonical_list(cx, args.get(0))?;
     Options::new(cx, args.get(1), "Intl.Segmenter.supportedLocalesOf")?.one_of("localeMatcher", &["best fit", "lookup"])?;
-    if !list.iter().all(|tag| accepts(tag)) {
-        return Err(OTHER_LANGUAGE);
-    }
     array_of(cx, &list)
 }
 
@@ -54,7 +47,11 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let list = canonical_list(cx, args.get(0))?;
     let opts = Options::new(cx, args.get(1), "Intl.Segmenter")?;
     opts.one_of("localeMatcher", &["best fit", "lookup"])?;
-    let tag = list.first().map(String::as_str).or_else(|| cx.locale()).filter(|tag| accepts(tag)).ok_or(OTHER_LANGUAGE)?;
+    let tag = list
+        .first()
+        .map(|t| base_locale_of(t))
+        .or_else(|| cx.locale())
+        .ok_or(Halt::Unsupported("the locale of a host that gives none, or another than English"))?;
     let kind = opts.one_of("granularity", &KINDS)?;
     let obj = cx.object_with(if cx.is_object(proto) { proto } else { default }, Class::Segmenter, 2)?;
     cx.set_slot(obj, 0, cx.string(tag)?);

@@ -103,23 +103,48 @@ const TAG_LISTS: &[&str] = &[
 /// What is not built.
 const MUST_STOP: &[&str] = &[
     "print(typeof Intl.DateTimeFormat);",
-    "print(Intl.NumberFormat.supportedLocalesOf('de'));",
-    "print(Intl.getCanonicalLocales('en-u-nu-latn'));",
-    "print(new Intl.Locale('en-u-ca-buddhist').calendar);",
-    "print(new Intl.Locale('en', {hourCycle: 'h12'}).hourCycle);",
-    "new Intl.Locale('en-GB').getWeekInfo?.();",
     "new Intl.PluralRules('ko');",
     "new Intl.PluralRules('en', {notation: 'scientific'});",
     "print(new Intl.NumberFormat().format(5));",
     "print(new Intl.NumberFormat('en').format('0e99999999999999999999'));",
     "print(new Intl.NumberFormat('en').format('1e-5000'));",
     "print((5).toLocaleString('de'));",
-    "print((5).toLocaleString('en-GB'));",
-    "print((5).toLocaleString(['de', 'en']));",
-    "print((5).toLocaleString('en-u-nu-latn'));",
     "print((5).toLocaleString('en', {roundingPriority: 'lessPrecision'}));",
     "try { (5).toLocaleString('\\ud800'); } catch (e) { print(e.message); }",
 ];
+
+#[test]
+fn extended_bcp47_tags_and_locale_extensions_work() {
+    let cases = [
+        (
+            "print(Intl.getCanonicalLocales(['en-u-nu-latn', 'EN-us-u-ca-gregory-kn-true', 'de-DE-1996']).join('|'));",
+            "en-u-nu-latn|en-US-u-ca-gregory-kn|de-DE-1996\n# ok\n",
+        ),
+        (
+            "var l = new Intl.Locale('en-US-u-ca-buddhist-hc-h23-kf-upper-kn-nu-arab', {firstDayOfWeek: 'mon'}); print(l.baseName, l.calendar, l.hourCycle, l.caseFirst, l.numeric, l.numberingSystem, l.firstDayOfWeek, l.getCalendars().join(), l.getHourCycles().join(), l.getWeekInfo().firstDay);",
+            "en-US buddhist h23 upper true arab mon buddhist h23 1\n# ok\n",
+        ),
+        (
+            "print(new Intl.Locale('ar-EG').getTextInfo().direction, new Intl.Locale('en-GB').getWeekInfo().firstDay, new Intl.Locale('en-GB').getHourCycles().join(), Intl.NumberFormat.supportedLocalesOf(['de', 'en-GB', 'en-US']).join('|'));",
+            "rtl 1 h23 en-GB|en-US\n# ok\n",
+        ),
+        (
+            "print((5).toLocaleString('en-GB'), (5).toLocaleString(['de', 'en']), (5).toLocaleString('en-u-nu-latn'), new Intl.Segmenter('ko').resolvedOptions().locale);",
+            "5 5 5 ko\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}
 
 fn formats(programs: &[&str]) -> Vec<String> {
     programs.iter().map(|p| format!("{SHOW}{FORMATS}{p}")).collect()
