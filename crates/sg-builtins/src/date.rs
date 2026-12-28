@@ -3,7 +3,7 @@
 //! The clock and the local time zone are the host's ([`Scope::now`], [`Scope::zone`]); without a zone what is local
 //! stops the program. What depends on a language's way of writing dates (`toLocaleString` and its two relatives) is
 //! not built, nor is `toTemporalInstant`.
-mod calendar;
+pub(crate) mod calendar;
 mod parse;
 
 use crate::iterator::wrong_receiver;
@@ -78,9 +78,9 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
             built("getYear", 0, get_year::<S>),
             built("setYear", 1, set_year::<S>),
             built("toJSON", 1, to_json::<S>),
-            lacking("toLocaleString"),
-            lacking("toLocaleDateString"),
-            lacking("toLocaleTimeString"),
+            built("toLocaleString", 0, to_locale_string::<S>),
+            built("toLocaleDateString", 0, to_locale_date_string::<S>),
+            built("toLocaleTimeString", 0, to_locale_time_string::<S>),
             lacking("toTemporalInstant"),
         ],
     )?;
@@ -426,6 +426,21 @@ fn to_date_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s>
 
 fn to_time_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     cx.string(&text(cx, this_time_of(cx, &args, "toTimeString")?, false, true)?)
+}
+
+fn to_locale_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let time = this_time_of(cx, &args, "toLocaleString")?;
+    crate::intl::date_time_format::date_to_locale(cx, time, args.get(0), args.get(1), crate::intl::date_time_format::DateDefaults::All)
+}
+
+fn to_locale_date_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let time = this_time_of(cx, &args, "toLocaleDateString")?;
+    crate::intl::date_time_format::date_to_locale(cx, time, args.get(0), args.get(1), crate::intl::date_time_format::DateDefaults::Date)
+}
+
+fn to_locale_time_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let time = this_time_of(cx, &args, "toLocaleTimeString")?;
+    crate::intl::date_time_format::date_to_locale(cx, time, args.get(0), args.get(1), crate::intl::date_time_format::DateDefaults::Time)
 }
 
 fn to_utc_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {

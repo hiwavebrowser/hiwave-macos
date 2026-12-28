@@ -12,7 +12,7 @@ const MUST_STOP: &[&str] = &[
     "print(new Date(0).toLocaleString());",
     "print(new Date(0).toLocaleDateString('en-US'));",
     "print(new Date(0).toLocaleTimeString());",
-    "print(typeof Date.prototype.toLocaleString);",
+    "print(typeof Date.prototype.toTemporalInstant);",
     "print(new Date(0).getHours());",
     "print(new Date(0).toString());",
     "print(new Date(0) + '');",

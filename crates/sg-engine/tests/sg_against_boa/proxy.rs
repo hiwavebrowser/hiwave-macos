@@ -141,11 +141,10 @@ fn proxy_rule2_markers_and_global_still_stop() {
         "Reflect.ownKeys(new Proxy(globalThis, {}));",
         "Reflect.ownKeys(new Proxy(globalThis, {ownKeys: function () { return ['a']; }}));",
         // Kept built-in absent markers through trap-free proxies.
-        "new Proxy(Date.prototype, {}).toLocaleString;",
-        "Object.getOwnPropertyDescriptor(new Proxy(Date.prototype, {}), 'toLocaleString');",
         "new Proxy(Date.prototype, {}).toTemporalInstant;",
+        "Object.getOwnPropertyDescriptor(new Proxy(Date.prototype, {}), 'toTemporalInstant');",
         "new Proxy(console, {}).memory;",
-        "new Proxy(Intl, {}).DateTimeFormat;",
+        "new Proxy(Intl, {}).v8BreakIterator;",
     ];
     on_script_thread(move || {
         for source in must_halt {

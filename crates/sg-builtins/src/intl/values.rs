@@ -19,6 +19,92 @@ pub(super) fn supported_values_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args
     Err(invalid(cx, "Invalid key : ", &key))
 }
 
+/// Validates and canonicalizes an IANA or ISO offset time zone identifier (ECMA-402 §6.4).
+pub(super) fn canonical_time_zone(input: &str) -> Option<String> {
+    if input.is_empty() || !input.is_ascii() {
+        return None;
+    }
+    if let Some(offset) = parse_offset_zone(input) {
+        return Some(offset);
+    }
+    if matches!(
+        input.to_ascii_lowercase().as_str(),
+        "utc" | "gmt" | "etc/utc" | "etc/gmt" | "etc/gmt+0" | "etc/gmt-0" | "etc/gmt0"
+            | "etc/greenwich" | "etc/universal" | "etc/zulu" | "etc/uct" | "gmt+0" | "gmt-0"
+            | "gmt0" | "greenwich" | "universal" | "zulu" | "uct"
+    ) {
+        return Some("UTC".to_owned());
+    }
+    let low = input.to_ascii_lowercase();
+    if let Some(rest) = low.strip_prefix("etc/gmt") {
+        let sign = rest.as_bytes().first().copied()?;
+        if sign == b'+' || sign == b'-' {
+            let num: u32 = rest[1..].parse().ok()?;
+            let ok = if sign == b'+' { (1..=12).contains(&num) } else { (1..=14).contains(&num) };
+            if ok && rest[1..].len() == num.to_string().len() {
+                return Some(format!("Etc/GMT{}{num}", sign as char));
+            }
+        }
+        return None;
+    }
+    const LINKS: [(&str, &str); 20] = [
+        ("us/eastern", "America/New_York"),
+        ("us/central", "America/Chicago"),
+        ("us/mountain", "America/Denver"),
+        ("us/pacific", "America/Los_Angeles"),
+        ("us/hawaii", "Pacific/Honolulu"),
+        ("us/alaska", "America/Anchorage"),
+        ("asia/kolkata", "Asia/Calcutta"),
+        ("asia/ho_chi_minh", "Asia/Saigon"),
+        ("europe/kyiv", "Europe/Kiev"),
+        ("america/nuuk", "America/Godthab"),
+        ("asia/kathmandu", "Asia/Katmandu"),
+        ("asia/yangon", "Asia/Rangoon"),
+        ("atlantic/faroe", "Atlantic/Faeroe"),
+        ("pacific/kanton", "Pacific/Enderbury"),
+        ("pacific/pohnpei", "Pacific/Ponape"),
+        ("pacific/chuuk", "Pacific/Truk"),
+        ("america/argentina/buenos_aires", "America/Buenos_Aires"),
+        ("america/indiana/indianapolis", "America/Indianapolis"),
+        ("america/kentucky/louisville", "America/Louisville"),
+        ("asia/chongqing", "Asia/Shanghai"),
+    ];
+    for (alias, target) in LINKS {
+        if low == alias {
+            return Some(target.to_owned());
+        }
+    }
+    for zone in VALUES[3].1.split_ascii_whitespace() {
+        if zone.eq_ignore_ascii_case(input) {
+            return Some(zone.to_owned());
+        }
+    }
+    None
+}
+
+/// Parses an ISO offset time zone (`±HH:MM`, `±HHMM`, or `±HH`) into canonical `±HH:MM`.
+pub(super) fn parse_offset_zone(input: &str) -> Option<String> {
+    let b = input.as_bytes();
+    if b.len() < 3 || (b[0] != b'+' && b[0] != b'-') {
+        return None;
+    }
+    let (h, m) = match b.len() {
+        3 if b[1].is_ascii_digit() && b[2].is_ascii_digit() => (&input[1..3], "00"),
+        5 if b[1..5].iter().all(u8::is_ascii_digit) => (&input[1..3], &input[3..5]),
+        6 if b[3] == b':' && b[1].is_ascii_digit() && b[2].is_ascii_digit() && b[4].is_ascii_digit() && b[5].is_ascii_digit() => {
+            (&input[1..3], &input[4..6])
+        }
+        _ => return None,
+    };
+    let hh: u8 = h.parse().ok()?;
+    let mm: u8 = m.parse().ok()?;
+    if hh > 23 || mm > 59 {
+        return None;
+    }
+    let sign = if hh == 0 && mm == 0 { '+' } else { b[0] as char };
+    Some(format!("{sign}{hh:02}:{mm:02}"))
+}
+
 const VALUES: [(&str, &str); 4] = [
     ("calendar", "
         buddhist chinese coptic dangi ethioaa ethiopic gregory hebrew indian islamic islamic-civil

@@ -340,6 +340,8 @@ classes! {
     SegmentIterator,
     /// Slot 0 is its bytes, see `Store::new_bytes`.
     SharedArrayBuffer,
+    /// Five slots: packed options, locale, timeZone, calendar|numberingSystem, cached bound format.
+    DateTimeFormat,
 }
 
 impl Class {
