@@ -2,13 +2,13 @@
 //! external bytes on [`HeapStore`], backed by `sg-heap`'s ephemerons, weak cells, and queued host finalizers.
 
 use crate::{
-    handle, oom, Global, HeapStore, A, BYTES_KIND, EPHEMERON_KIND, FINALIZER_KIND, FIXED, INLINE, NUMBER, PROTO,
-    WEAK_CELL_KIND, WEAK_TABLE_KIND,
+    attributes, handle, oom, property_key, Global, HeapStore, A, BYTES_KIND, EPHEMERON_KIND, FINALIZER_KIND, FIXED,
+    INLINE, NUMBER, PROTO, WEAK_CELL_KIND, WEAK_TABLE_KIND,
 };
 use sg_heap::{Heap, Local, Scope};
 use sg_object::{object, Root};
 use sg_value::Value;
-use sg_vm::{Attrs, Class, OutOfMemory, Word};
+use sg_vm::{intrinsic, Attrs, Class, Key, OutOfMemory, Word};
 use std::any::Any;
 use std::cell::Cell;
 
@@ -511,6 +511,50 @@ impl HeapStore {
         let entry = pins.get_mut(handle as usize).expect("a live pinned handle");
         assert!(entry.take().is_some(), "a live pinned handle");
         self.roots.free_pins.borrow_mut().push(handle);
+    }
+
+    pub(crate) fn is_live_realm(&self, realm: u32) -> bool {
+        realm == self.roots.active_realm.get()
+            || self.roots.realms.borrow().get(realm as usize).and_then(|r| r.as_ref()).is_some()
+    }
+
+    pub(crate) fn drop_realm_impl(&self, realm: u32) {
+        assert!(realm != 0 && realm != self.roots.active_realm.get(), "cannot drop the main or active realm");
+        let data = self
+            .roots
+            .realms
+            .borrow_mut()
+            .get_mut(realm as usize)
+            .and_then(Option::take)
+            .expect("a live realm");
+        let global = data.regs[intrinsic::GLOBAL];
+        if global.kind() != sg_value::Kind::Object {
+            return;
+        }
+        let mut present: Vec<Global> = data.globals.into_iter().filter(|g| g.present).collect();
+        if present.is_empty() {
+            return;
+        }
+        present.sort_unstable_by_key(|g| g.stamp);
+        let scope = self.heap.scope();
+        let target = handle(&scope, global);
+        let entries: Vec<(u32, Attrs, Local<'_>, Local<'_>)> = present
+            .into_iter()
+            .map(|g| (g.atom, g.attrs, handle(&scope, g.value), handle(&scope, g.setter)))
+            .collect();
+        let mut shapes = self.shapes.borrow_mut();
+        for (atom, attrs, value, setter) in entries {
+            let key = property_key(Key::Name(atom));
+            let prop_attrs = attributes(attrs);
+            let res = if attrs.accessor() {
+                object::define_accessor(&scope, &mut shapes, target, key, prop_attrs, value, setter)
+            } else {
+                object::define_data(&scope, &mut shapes, target, key, prop_attrs, value)
+            };
+            if res.is_err() {
+                break;
+            }
+        }
     }
 
     /// Returns a weak handle to this store's heap for thread-level collection.
