@@ -120,7 +120,8 @@ fn sample(property: &str) -> &'static str {
         "text-decoration" | "text-decoration-line" => "underline",
         "text-decoration-style" => "wavy",
         "text-transform" => "uppercase",
-        "white-space" => "nowrap",
+        "white-space" | "text-wrap" | "text-wrap-mode" => "nowrap",
+        "white-space-collapse" => "preserve",
         "word-break" => "break-all",
         "word-wrap" | "overflow-wrap" => "anywhere",
         "line-break" => "strict",
@@ -278,6 +279,26 @@ fn cascade(css: &str, parent: Option<&ComputedStyle>, tag: &str) -> ComputedStyl
     engine.lctx.compute_style_for_element(
         tag, &rustkit_dom::AttrMap::new(), &[sheet], &HashMap::new(), &[], &[], SiblingContext::SOLE, parent,
     )
+}
+
+/// Chrome for Testing 148.0.7778.216. Each invalid declaration leaves pre-line intact.
+#[test]
+fn modern_white_space_keywords_and_longhands() {
+    use rustkit_css::WhiteSpace::*;
+    for (value, expected) in [
+        ("collapse", Normal), ("wrap", Normal), ("preserve", PreWrap),
+        ("preserve nowrap", Pre), ("wrap preserve", PreWrap),
+        ("preserve-breaks", PreLine), ("collapse nowrap", Nowrap),
+        ("break-spaces wrap", BreakSpaces), ("wrap wrap", PreLine),
+        ("pre wrap", PreLine), ("preserve-spaces", PreLine),
+        ("pre;text-wrap-mode:wrap", PreWrap), ("pre-wrap;text-wrap:nowrap", Pre),
+        ("nowrap;white-space-collapse:preserve", Pre),
+        ("pre;white-space-collapse:initial", Nowrap),
+        ("pre;text-wrap-mode:initial", PreWrap),
+    ] {
+        let style = cascade(&format!("div{{white-space:pre-line;white-space:{value}}}"), None, "div");
+        assert_eq!(style.white_space, expected, "{value}");
+    }
 }
 
 /// `all` covers `writing-mode` and leaves `direction` alone, also for the side

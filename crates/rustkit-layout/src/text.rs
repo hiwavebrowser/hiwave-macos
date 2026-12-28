@@ -1011,11 +1011,11 @@ pub fn collapse_whitespace(text: &str, white_space: WhiteSpace) -> String {
             }
             result.trim().to_string()
         }
-        WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces => {
+        WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces | WhiteSpace::BreakSpacesNowrap => {
             // Preserve whitespace
             text.to_string()
         }
-        WhiteSpace::PreLine => {
+        WhiteSpace::PreLine | WhiteSpace::PreserveBreaksNowrap => {
             // Collapse spaces but preserve newlines
             let mut result = String::with_capacity(text.len());
             let mut last_was_space = false;
