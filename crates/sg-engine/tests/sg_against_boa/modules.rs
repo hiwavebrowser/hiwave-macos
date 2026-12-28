@@ -201,7 +201,7 @@ fn top_level_await_in_modules_matches_spec() {
         // Rejection in TLA dependency skips parent and propagates throw.
         (
             "//// m.js\nimport './bad.js'; print('unreachable');\n//// bad.js\nawait Promise.resolve(); throw new TypeError('tla-boom');",
-            "# throw TypeError\n",
+            "# throw TypeError: tla-boom\n",
         ),
         // Top-level `for await` and `await using` in a module.
         (
