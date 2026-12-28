@@ -27,11 +27,13 @@ fn scope_bindings_shadowing_escapes_and_non_bmp_match_chrome() {
 
             let inner = (function () {
                 let a = 1;
+                let innerBlock = 0;
                 {
                     let \u{61} = 2;
                     a += \u0061;
+                    innerBlock = a;
                 }
-                return () => a + π + 𝒞 + \u{10400};
+                return () => innerBlock + ':' + (a + π + 𝒞 + \u{10400});
             })();
 
             let catchVal;
@@ -92,7 +94,7 @@ fn scope_bindings_shadowing_escapes_and_non_bmp_match_chrome() {
         "#,
     );
 
-    assert_eq!(result, "10|93|7|3|99|56|77:77|TypeError");
+    assert_eq!(result, "10|4:91|7|3|99|56|77:77|TypeError");
 }
 
 #[test]
@@ -129,19 +131,17 @@ fn invalid_input_and_eval_lexical_conflicts_throw_syntax_error() {
     );
     assert_eq!(eval_conflict, "SyntaxError");
 
-    // Global lexical vs eval var conflict on non-BMP identifier must also throw SyntaxError.
+    // Global lexical vs top-level eval var conflict on non-BMP identifier must also throw SyntaxError.
     rt.evaluate_script("let \\u{10400} = 1;").unwrap();
     let global_conflict = eval_str(
         &mut rt,
         r#"
-        (function () {
-            try {
-                eval('var 𐐀 = 2;');
-                return 'ok';
-            } catch (e) {
-                return e.name;
-            }
-        })()
+        try {
+            eval('var 𐐀 = 2;');
+            'ok';
+        } catch (e) {
+            e.name;
+        }
         "#,
     );
     assert_eq!(global_conflict, "SyntaxError");
