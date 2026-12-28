@@ -194,6 +194,21 @@ impl Trace<'_> {
     }
 }
 
+/// Resets `Vm::stack` back to zero when the outermost host entry exits.
+pub(crate) struct StackGuard<'a> {
+    stack: &'a Cell<usize>,
+    owned: bool,
+}
+
+impl Drop for StackGuard<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if self.owned {
+            self.stack.set(0);
+        }
+    }
+}
+
 /// Captures a stack trace on a VM-created `Error` at the throw site (`Vm::set_error_capture`).
 pub type ErrorCapture<S> = for<'v> fn(&Scope<'v, S>, Local<'_>, Option<&Args<'_>>) -> Result<(), Halt>;
 
@@ -447,18 +462,20 @@ impl<S: Store> Vm<S> {
         registers[base].set(S::V::undefined());
         registers[base + 1].set(registers[intrinsic::GLOBAL].get());
         self.store.set_top(base + 2);
-        self.mark_stack();
+        let _stack_guard = self.enter_stack();
         let result = self.execute(self.loaded(main), None, base, 0, false);
         self.store.set_top(base);
         result
     }
 
-    /// Remembers where the native stack was when the host first came in.
+    /// Remembers where the native stack was when the host first came in, resetting on outermost exit.
     #[inline(always)]
-    pub(crate) fn mark_stack(&self) {
-        if self.stack.get() == 0 {
+    pub(crate) fn enter_stack(&self) -> StackGuard<'_> {
+        let owned = self.stack.get() == 0;
+        if owned {
             self.stack.set(stack_address());
         }
+        StackGuard { stack: &self.stack, owned }
     }
 
     /// As `run`, counting every instruction from now on.
@@ -492,7 +509,8 @@ impl<S: Store> Vm<S> {
 
     /// Whether native code is as deep as it may call back in.
     pub(crate) fn too_deep(&self) -> bool {
-        self.stack.get().abs_diff(stack_address()) > self.native_stack
+        let origin = self.stack.get();
+        origin != 0 && origin.abs_diff(stack_address()) > self.native_stack
     }
 
     pub(crate) fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {

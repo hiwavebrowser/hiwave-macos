@@ -114,7 +114,7 @@ impl<S: Store> Vm<S> {
         }
         let source = self.store.with_string(arg0, |units| String::from_utf16_lossy(units));
         let eval_site = &at.f.eval_sites[usize::from(site)];
-        let func = compile_direct_eval(&source, eval_site, self.native_stack.max(4 << 20)).map_err(|e| match e {
+        let func = compile_direct_eval(&source, eval_site, self.native_stack).map_err(|e| match e {
             CompileError::Syntax(msg) => self.error(ErrorKind::Syntax, &msg),
             CompileError::TooDeep => self.error(ErrorKind::Range, "Maximum call stack size exceeded"),
             CompileError::TooLarge => self.error(ErrorKind::Range, "Script too large"),

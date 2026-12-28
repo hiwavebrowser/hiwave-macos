@@ -104,7 +104,7 @@ impl<S: Store> Vm<S> {
                 return Err(text.map_or(Halt::Unsupported("a message with half a character"), |text| self.error(ErrorKind::Syntax, &text)));
             }
         };
-        self.mark_stack();
+        let _stack_guard = self.enter_stack();
         let cx = Scope::open(self);
         for l in &linked {
             self.make(&cx.child(), l.module)?;
@@ -166,7 +166,7 @@ impl<S: Store> Vm<S> {
             modules.running = true;
             modules.graph.walk(root)
         };
-        self.mark_stack();
+        let _stack_guard = self.enter_stack();
         let end = loop {
             // Nothing is borrowed while a module's code runs.
             let step = self.modules.borrow_mut().graph.next(&mut walk);

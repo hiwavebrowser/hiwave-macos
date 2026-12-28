@@ -1,7 +1,8 @@
 //! Value conversions, error formatting, host clock, and pure-Rust byte/blob storage for the Striped Gorilla backend.
 
 use crate::limits::ExecutionDeadline;
-use crate::types::JsValue;
+use crate::types::{JsError, JsValue};
+use sg_bytecode::CompileError;
 use sg_store::HeapStore;
 use sg_vm::{Class, Halt, Local, Scope, Side, TagForm, Vm, Zone};
 use std::cell::{Cell, RefCell};
@@ -22,6 +23,15 @@ impl PixelSlot {
 
     pub fn take(&self) -> Option<Vec<u8>> {
         self.0.borrow_mut().take()
+    }
+}
+
+pub(crate) fn map_compile_err(err: CompileError) -> JsError {
+    match err {
+        CompileError::Syntax(msg) => JsError::ParseError(format!("SyntaxError: {msg}")),
+        CompileError::TooDeep => JsError::ExecutionError("RangeError: Maximum call stack size exceeded".into()),
+        CompileError::Unsupported(what) => JsError::ExecutionError(format!("Unsupported: {what}")),
+        CompileError::TooLarge => JsError::ExecutionError("RangeError: Script too large".into()),
     }
 }
 

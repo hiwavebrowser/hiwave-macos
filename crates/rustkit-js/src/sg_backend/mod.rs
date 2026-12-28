@@ -10,7 +10,7 @@ mod module;
 pub use convert::PixelSlot;
 
 pub(crate) use self::convert::JobBudget;
-use self::convert::{format_halt, from_sg_value, to_sg_value, Blobs, Stash, SystemClock};
+use self::convert::{format_halt, from_sg_value, map_compile_err, to_sg_value, Blobs, Stash, SystemClock};
 use self::events::{build_report, describe_value, format_error_with_frames, notify_rejections, SgDiag};
 use self::host::{
     create_host_object, dispatch_registered, html_dda_native, install_console, script_runner_native, Callback,
@@ -108,15 +108,6 @@ impl Drop for SgRuntime {
             self.vm.unpin(host);
         }
         self.vm.unpin(self.shared);
-    }
-}
-
-fn map_compile_err(err: CompileError) -> JsError {
-    match err {
-        CompileError::Syntax(msg) => JsError::ParseError(format!("SyntaxError: {msg}")),
-        CompileError::TooDeep => JsError::ExecutionError("RangeError: Maximum call stack size exceeded".into()),
-        CompileError::Unsupported(what) => JsError::ExecutionError(format!("Unsupported: {what}")),
-        CompileError::TooLarge => JsError::ExecutionError("RangeError: Script too large".into()),
     }
 }
 
@@ -637,7 +628,7 @@ impl SgRuntime {
             Ok(f) => f,
             Err(CompileError::Syntax(msg)) => {
                 self.report_script_syntax_error(&msg, &origin, realm_idx, announce, drain_jobs);
-                return Err(JsError::ParseError(msg));
+                return Err(JsError::ParseError(format!("SyntaxError: {msg}")));
             }
             Err(err) => return Err(map_compile_err(err)),
         };
@@ -705,7 +696,10 @@ impl SgRuntime {
             }
         });
         let val = val.map_err(JsError::ExecutionError);
-        if drain_jobs {
+        let pending_grace = self.deadline.armed.get()
+            && !self.deadline.graced.get()
+            && (self.deadline.hit.get() || self.deadline.interrupted());
+        if drain_jobs && !pending_grace {
             self.finish_turn(val)
         } else {
             self.sync_work_counters();

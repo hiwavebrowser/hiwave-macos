@@ -173,6 +173,31 @@ opt-level = 2
 [profile.dev.package.rustkit-bindings]
 opt-level = 2
 
+# Striped Gorilla replaced third-party boa_engine (which inherited opt-level = 2 from
+# `[profile.dev.package."*"]`). Keep the SG workspace crates at opt-level = 2 in dev/test builds
+# so generic boa_parser monomorphizations in sg-bytecode stay within the 1 MiB native stack budget
+# on 2 MiB test threads and test suites run at the same speed as before.
+[profile.dev.package.sg-value]
+opt-level = 2
+[profile.dev.package.sg-bigint]
+opt-level = 2
+[profile.dev.package.sg-heap]
+opt-level = 2
+[profile.dev.package.sg-object]
+opt-level = 2
+[profile.dev.package.sg-regexp]
+opt-level = 2
+[profile.dev.package.sg-bytecode]
+opt-level = 2
+[profile.dev.package.sg-vm]
+opt-level = 2
+[profile.dev.package.sg-store]
+opt-level = 2
+[profile.dev.package.sg-intl]
+opt-level = 2
+[profile.dev.package.sg-builtins]
+opt-level = 2
+
 # tiny-skia's 16-lane integer maths wraps on aarch64 (NEON `vsubq_u16`) and in release builds, but on
 # x86-64 it is the plain operator, so a debug build's overflow check panics in it (wide/u16x16_t.rs,
 # `attempt to subtract with overflow`: rustkit-canvas recording_tests, every composite operation),
