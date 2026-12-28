@@ -100,3 +100,17 @@ dropped during a sweep. `heap_threshold()` still reports the boxes' bytes alone.
 
 **Tests.** `crates/rustkit-js/tests/eval_unique_bounded.rs`.
 
+## Patch: array buffers have a charge and a limit of their own (`gc-buffer-bytes`)
+
+**Why.** A dropped buffer can be megabytes behind a box of a hundred bytes, and a collection's time
+follows the boxes. In one threshold with boxes and compiled code, buffers either wait far too long or
+make a page with a large heap collect every few frames.
+
+**What.** `src/lib.rs`: `ExternalBytes` and the new `BufferBytes` are one type, `Charge<KIND>`, with a
+count each; `buffer_bytes()` reads the second. `Allocator::manage_state` also collects when it passes
+`GcConfig::buffer_limit`, which every such collection sets anew (`buffer_limit(boxes, buffers)`).
+`HIWAVE_GC_POLICY` does not change it. Numbers, reasons and the users of the charge:
+`third_party/boa_engine/patches/gc-buffer-bytes.md`.
+
+**Tests.** `src/test/allocation.rs` (`the_buffer_limit_follows_...`) and
+`crates/rustkit-js/tests/array_buffer_{peak,limit,charge}.rs`.
