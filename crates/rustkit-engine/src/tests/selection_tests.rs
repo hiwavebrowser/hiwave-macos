@@ -553,3 +553,25 @@ fn a_click_and_a_drag_land_on_glyphs_drawn_with_spacing_and_transform() {
     }
     assert!(wrong.is_empty(), "clicks off the drawn glyphs:\n{}", wrong.join("\n"));
 }
+
+/// Chrome for Testing 148.0.7778.216, caret after the host's only text.
+#[test]
+fn editable_white_space_pairs_at_the_end_of_text() {
+    for (ws, space) in [("preserve-breaks nowrap", "160"), ("break-spaces nowrap", "32")] {
+        for enter in [false, true] {
+            let html = EDITABLE.replace("font-size:20px;min-height", &format!("white-space:{ws};font-size:20px;min-height"));
+            let (mut engine, view) = page(&html);
+            let (x, y) = char_x(&engine, view, "hi", 2);
+            engine.mouse_down_at_point(view, x + 2.0, y);
+            engine.click_at_point(view, x + 2.0, y);
+            let (key, text) = if enter { (0x0D, "") } else { (0x20, " ") };
+            assert!(engine.handle_text_key(view, key, text, false, false, false));
+            let (expr, expected) = if enter {
+                ("document.getElementById('e').innerHTML", "hi<div><br></div>")
+            } else {
+                ("document.getElementById('e').textContent.charCodeAt(2)", space)
+            };
+            assert_eq!(read(&mut engine, view, expr), expected, "{ws}");
+        }
+    }
+}
