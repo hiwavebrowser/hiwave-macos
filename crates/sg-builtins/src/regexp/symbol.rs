@@ -205,6 +205,8 @@ fn replace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
 
     let mut accumulated = Gathered::new(cx)?;
+    let mut total_len: usize = 0;
+    let mut overflow = false;
     let mut next_source_pos: usize = 0;
     for i in 0..results_len {
         let each = cx.child();
@@ -252,12 +254,29 @@ fn replace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         };
 
         if position >= next_source_pos {
-            accumulated.push(&each, cut(&each, s, next_source_pos, position)?)?;
-            accumulated.push(&each, replacement)?;
+            let prefix_len = position - next_source_pos;
+            let rep_len = length(&each, replacement);
+            match total_len.checked_add(prefix_len).and_then(|n| n.checked_add(rep_len)) {
+                Some(n) if n <= MAX_LENGTH => {
+                    total_len = n;
+                    if !overflow {
+                        accumulated.push(&each, cut(&each, s, next_source_pos, position)?)?;
+                        accumulated.push(&each, replacement)?;
+                    }
+                }
+                _ => overflow = true,
+            }
             next_source_pos = position.saturating_add(match_len);
         }
     }
+    if overflow {
+        return Err(cx.range_error("Invalid string length"));
+    }
     if next_source_pos < len_s {
+        let tail_len = len_s - next_source_pos;
+        if total_len.checked_add(tail_len).is_none_or(|n| n > MAX_LENGTH) {
+            return Err(cx.range_error("Invalid string length"));
+        }
         let tail = cx.child();
         accumulated.push(&tail, cut(&tail, s, next_source_pos, len_s)?)?;
     }

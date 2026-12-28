@@ -205,7 +205,20 @@ pub(super) fn last_index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) 
 
 pub(super) fn join<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let (this, view) = valid_named(cx, &args, "%TypedArray%.prototype.join")?;
-    array::join_in(cx, &args, this, view.length)
+    let sep = if cx.is_undefined(args.get(0)) {
+        vec![u16::from(b',')]
+    } else {
+        cx.to_units(args.get(0))?
+    };
+    if view.length > 0 {
+        let min_len = (view.length - 1)
+            .checked_mul(sep.len() as u64)
+            .and_then(|s| s.checked_add(view.length));
+        if !sg_vm::string_fits(min_len.and_then(|n| usize::try_from(n).ok())) {
+            return Err(cx.range_error("Invalid string length"));
+        }
+    }
+    array::join_with_sep(cx, this, view.length, &sep)
 }
 
 pub(super) fn to_locale_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {

@@ -1,5 +1,6 @@
 //! Value conversions, error formatting, host clock, and pure-Rust byte/blob storage for the Striped Gorilla backend.
 
+use crate::limits::ExecutionDeadline;
 use crate::types::JsValue;
 use sg_store::HeapStore;
 use sg_vm::{Class, Halt, Local, Scope, Side, TagForm, Vm, Zone};
@@ -155,9 +156,31 @@ pub(crate) fn locale_generation() -> u64 {
     LOCALE_GEN.load(Ordering::Acquire)
 }
 
+/// Resolves the process's IANA timezone name from `TZ` or `/etc/localtime`, falling back to `"UTC"`.
+fn process_timezone() -> String {
+    if let Ok(tz) = std::env::var("TZ") {
+        let trimmed = tz.trim().trim_start_matches(':');
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    #[cfg(unix)]
+    if let Ok(link) = std::fs::read_link("/etc/localtime") {
+        if let Some(s) = link.to_str() {
+            if let Some((_, zone)) = s.split_once("zoneinfo/") {
+                if !zone.is_empty() {
+                    return zone.to_owned();
+                }
+            }
+        }
+    }
+    "UTC".to_owned()
+}
+
 /// System wall clock, host locale, and rejection-tracking toggle for `Date.now()` / `Intl` / Promises.
 pub(crate) struct SystemClock {
     locale: String,
+    timezone: String,
     pub(crate) tracks_rejections: Rc<Cell<bool>>,
 }
 
@@ -165,7 +188,8 @@ impl SystemClock {
     pub(crate) fn current(tracks_rejections: Rc<Cell<bool>>) -> (u64, Self) {
         let generation = locale_generation();
         let locale = locale_cell().read().unwrap_or_else(|e| e.into_inner()).clone();
-        (generation, Self { locale, tracks_rejections })
+        let timezone = process_timezone();
+        (generation, Self { locale, timezone, tracks_rejections })
     }
 }
 
@@ -178,7 +202,10 @@ impl sg_vm::Host for SystemClock {
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_millis() as f64)
     }
 
-    fn zone(&self, _: i64, _: Side) -> Option<Zone> {
+    fn zone(&self, at: i64, side: Side) -> Option<Zone> {
+        if let Some(z) = sg_builtins::tzdb_zone(&self.timezone, at, side) {
+            return Some(z);
+        }
         Some(Zone { offset: 0, name: "Coordinated Universal Time".into(), from: i64::MIN, until: i64::MAX })
     }
 
@@ -242,5 +269,48 @@ pub(crate) fn format_halt(vm: &Vm<HeapStore>, halt: Halt) -> String {
         }
         Halt::Interrupted => "Script execution interrupted".to_owned(),
         Halt::Unsupported(what) => format!("Unsupported: {what}"),
+    }
+}
+
+pub(crate) struct JobBudget {
+    pub(crate) limit: u64,
+    pub(crate) timeout: Option<std::time::Duration>,
+}
+
+impl JobBudget {
+    pub(crate) fn drain(&self, vm: &Vm<HeapStore>, deadline: &ExecutionDeadline, explicit: bool) -> Result<(), String> {
+        let timer = self.timeout.map(|limit| (std::time::Instant::now(), limit));
+        let mut left = self.limit;
+        let mut stopped = None;
+        let result = vm.run_jobs_while(|| {
+            if left == 0 {
+                stopped = Some("Job queue iteration limit exceeded");
+                return false;
+            }
+            if timer.is_some_and(|(start, limit)| start.elapsed() >= limit) {
+                stopped = Some("Job queue execution timeout exceeded");
+                return false;
+            }
+            left -= 1;
+            true
+        });
+        let _ = vm.end_of_turn();
+        vm.release_finalized();
+        match result {
+            Err(Halt::Interrupted) => {
+                if let Some(reason) = stopped {
+                    return Err(reason.into());
+                }
+                if deadline.hit.get() || deadline.interrupted() {
+                    deadline.hit.set(true);
+                    crate::limits::note_deadline_trip();
+                    return Err("Script execution interrupted".into());
+                }
+                Err("RuntimeLimitError: Loop iteration limit exceeded".into())
+            }
+            // Only explicit drains report an ordinary job exception to their caller.
+            Err(h) if explicit => Err(format_halt(vm, h)),
+            _ => Ok(()),
+        }
     }
 }

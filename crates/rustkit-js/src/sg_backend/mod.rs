@@ -9,6 +9,7 @@ mod module;
 
 pub use convert::PixelSlot;
 
+pub(crate) use self::convert::JobBudget;
 use self::convert::{format_halt, from_sg_value, to_sg_value, Blobs, Stash, SystemClock};
 use self::events::{build_report, describe_value, format_error_with_frames, notify_rejections, SgDiag};
 use self::host::{
@@ -18,7 +19,7 @@ use self::host::{
 use crate::limits::ExecutionDeadline;
 use crate::types::{
     ConsoleHandler, ConsoleLive, ErrorReport, GroupFunction, HandleFunction, HostFunctionWithCaller,
-    HostFunctionWithStack, JsError, JsValue, KeptFunction, RealmId, ScriptPosition, SCRIPT_THREAD_STACK_SIZE,
+    HostFunctionWithStack, JsError, JsValue, KeptFunction, RealmId, ScriptPosition,
 };
 use crate::module_rules::{FetchedModule, ModuleHandle, ModuleState, WantedModule};
 use crate::{Modal, ScriptFilter, SyncNet};
@@ -35,7 +36,6 @@ use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
 const HOST_FN_CAP: usize = 256;
-pub(crate) const COMPILE_STACK: usize = SCRIPT_THREAD_STACK_SIZE / 2;
 
 thread_local! {
     static SG_COLLECTORS: RefCell<Vec<sg_store::CollectHandle>> = const { RefCell::new(Vec::new()) };
@@ -60,46 +60,6 @@ const B64_LOOSE: GeneralPurpose = GeneralPurpose::new(
     &base64::alphabet::STANDARD,
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
-
-pub(super) struct JobBudget {
-    pub(super) limit: u64,
-    pub(super) timeout: Option<std::time::Duration>,
-}
-
-impl JobBudget {
-    fn drain(&self, vm: &Vm<HeapStore>, deadline: &ExecutionDeadline, explicit: bool) -> Result<(), String> {
-        let timer = self.timeout.map(|limit| (std::time::Instant::now(), limit));
-        let mut left = self.limit;
-        let mut stopped = None;
-        let result = vm.run_jobs_while(|| {
-            if left == 0 {
-                stopped = Some("Job queue iteration limit exceeded");
-                return false;
-            }
-            if timer.is_some_and(|(start, limit)| start.elapsed() >= limit) {
-                stopped = Some("Job queue execution timeout exceeded");
-                return false;
-            }
-            left -= 1;
-            true
-        });
-        let _ = vm.end_of_turn();
-        vm.release_finalized();
-        match result {
-            Err(Halt::Interrupted) => {
-                if let Some(reason) = stopped {
-                    return Err(reason.into());
-                }
-                deadline.hit.set(true);
-                crate::limits::note_deadline_trip();
-                Err("Script execution interrupted".into())
-            }
-            // Only explicit drains report an ordinary job exception to their caller.
-            Err(h) if explicit => Err(format_halt(vm, h)),
-            _ => Ok(()),
-        }
-    }
-}
 
 pub(crate) struct SgRuntime {
     pub(super) jobs: JobBudget,
@@ -153,10 +113,10 @@ impl Drop for SgRuntime {
 
 fn map_compile_err(err: CompileError) -> JsError {
     match err {
-        CompileError::Syntax(msg) => JsError::ParseError(msg),
-        CompileError::TooDeep => JsError::ExecutionError("Maximum call stack size exceeded".into()),
+        CompileError::Syntax(msg) => JsError::ParseError(format!("SyntaxError: {msg}")),
+        CompileError::TooDeep => JsError::ExecutionError("RangeError: Maximum call stack size exceeded".into()),
         CompileError::Unsupported(what) => JsError::ExecutionError(format!("Unsupported: {what}")),
-        CompileError::TooLarge => JsError::ExecutionError("Script too large".into()),
+        CompileError::TooLarge => JsError::ExecutionError("RangeError: Script too large".into()),
     }
 }
 
@@ -181,6 +141,7 @@ impl SgRuntime {
         let diag = Rc::new(SgDiag::new(tracks_rejections.clone()));
         let (locale_gen, clock) = SystemClock::current(tracks_rejections);
         vm.set_host(Box::new(clock));
+        vm.set_native_stack(crate::limits::native_stack_budget());
         vm.set_allow_global_names(true);
         vm.set_allow_unworded_messages(true);
         if counters::work_counters_enabled() {
@@ -428,7 +389,7 @@ impl SgRuntime {
             }
         }
         self.total_parses.set(self.total_parses.get().wrapping_add(1));
-        let func = compile_script(source, COMPILE_STACK)?;
+        let func = compile_script(source, crate::limits::native_stack_budget())?;
         if shared {
             self.embedder_parses += 1;
             self.shared_scripts.insert(source.into(), Rc::clone(&func));
@@ -585,6 +546,65 @@ impl SgRuntime {
         Ok(())
     }
 
+    fn check_entry_interrupt(&self, drain_jobs: bool) -> Result<(), JsError> {
+        if drain_jobs {
+            if self.deadline.interrupted() {
+                self.deadline.hit.set(true);
+                crate::limits::note_deadline_trip();
+                return Err(JsError::ExecutionError("Script execution interrupted".into()));
+            }
+        } else if self
+            .deadline
+            .control
+            .borrow()
+            .as_ref()
+            .is_some_and(|c| c.stops(crate::control::ALL))
+        {
+            self.deadline.hit.set(true);
+            return Err(JsError::ExecutionError("Script execution interrupted".into()));
+        }
+        Ok(())
+    }
+
+    fn report_script_syntax_error(
+        &self,
+        msg: &str,
+        origin: &ScriptOrigin,
+        realm_idx: usize,
+        announce: bool,
+        drain_jobs: bool,
+    ) {
+        if !(announce || self.diag.error_reports_on.get()) || self.deadline.hit.get() {
+            return;
+        }
+        let (Ok(sg_realm), Ok(host_handle)) = (self.current_sg_realm(), self.current_host_handle()) else {
+            return;
+        };
+        let site = ThrowSite { origin: origin.clone(), line: 0, column: 0 };
+        let withheld = origin.withheld.unwrap_or(true);
+        self.vm.with_realm(sg_realm, || {
+            let cx = self.vm.scope();
+            let _ = cx.error(ErrorKind::Syntax, msg);
+            if let Ok(err_val) = cx.caught() {
+                if let Ok(host) = cx.pinned(host_handle) {
+                    let report = build_report(&cx, err_val, Some(&site), &[], &self.diag, false, false);
+                    let canceled = if announce {
+                        self.diag.announce_error(&cx, host, err_val, realm_idx, Some(&site), withheld, &self.deadline)
+                    } else {
+                        false
+                    };
+                    if self.diag.error_reports_on.get() {
+                        self.diag.push_report(ErrorReport { canceled, ..report });
+                    }
+                }
+            }
+        });
+        if drain_jobs {
+            let _ = self.jobs.drain(&self.vm, &self.deadline, false);
+            self.notify_rejections();
+        }
+    }
+
     pub(crate) fn evaluate_script(
         &mut self,
         source: &str,
@@ -595,6 +615,7 @@ impl SgRuntime {
     ) -> Result<JsValue, JsError> {
         self.sync_locale();
         self.vm.release_finalized();
+        self.check_entry_interrupt(drain_jobs)?;
         let realm_idx = self.current_realm.0;
         let announce = path.is_some();
         let origin = match path {
@@ -615,41 +636,7 @@ impl SgRuntime {
         let main = match self.compile_cached(compile_src, install) {
             Ok(f) => f,
             Err(CompileError::Syntax(msg)) => {
-                if (announce || self.diag.error_reports_on.get()) && !self.deadline.hit.get() {
-                    if let (Ok(sg_realm), Ok(host_handle)) = (self.current_sg_realm(), self.current_host_handle()) {
-                        let site = ThrowSite { origin: origin.clone(), line: 0, column: 0 };
-                        let withheld = origin.withheld.unwrap_or(true);
-                        self.vm.with_realm(sg_realm, || {
-                            let cx = self.vm.scope();
-                            let _ = cx.error(ErrorKind::Syntax, &msg);
-                            if let Ok(err_val) = cx.caught() {
-                                if let Ok(host) = cx.pinned(host_handle) {
-                                    let report = build_report(&cx, err_val, Some(&site), &[], &self.diag, false, false);
-                                    let canceled = if announce {
-                                        self.diag.announce_error(
-                                            &cx,
-                                            host,
-                                            err_val,
-                                            realm_idx,
-                                            Some(&site),
-                                            withheld,
-                                            &self.deadline,
-                                        )
-                                    } else {
-                                        false
-                                    };
-                                    if self.diag.error_reports_on.get() {
-                                        self.diag.push_report(ErrorReport { canceled, ..report });
-                                    }
-                                }
-                            }
-                        });
-                        if drain_jobs {
-                            let _ = self.jobs.drain(&self.vm, &self.deadline, false);
-                            self.notify_rejections();
-                        }
-                    }
-                }
+                self.report_script_syntax_error(&msg, &origin, realm_idx, announce, drain_jobs);
                 return Err(JsError::ParseError(msg));
             }
             Err(err) => return Err(map_compile_err(err)),
@@ -703,6 +690,15 @@ impl SgRuntime {
                         Err(format_error_with_frames(&text, &throw_frames))
                     } else {
                         Err("Uncaught exception".to_owned())
+                    }
+                }
+                Err(Halt::Interrupted) => {
+                    if self.deadline.hit.get() || self.deadline.interrupted() {
+                        self.deadline.hit.set(true);
+                        crate::limits::note_deadline_trip();
+                        Err("Script execution interrupted".to_owned())
+                    } else {
+                        Err("RuntimeLimitError: Loop iteration limit exceeded".to_owned())
                     }
                 }
                 Err(h) => Err(format_halt(&self.vm, h)),
@@ -875,7 +871,7 @@ impl SgRuntime {
     }
 
     pub(crate) fn keep_function(&mut self, source: &str) -> Result<KeptFunction, JsError> {
-        let main = compile_script(source, COMPILE_STACK).map_err(map_compile_err)?;
+        let main = compile_script(source, crate::limits::native_stack_budget()).map_err(map_compile_err)?;
         let prog = self
             .vm
             .load(&main)

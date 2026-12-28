@@ -156,6 +156,11 @@ pub fn set_thread_native_stack_budget(bytes: Option<usize>) {
     NATIVE_STACK_BUDGET.with(|budget| budget.set(bytes));
 }
 
+/// Active thread's native stack budget (defaults to 1 MiB to fit standard 2 MiB threads).
+pub(crate) fn native_stack_budget() -> usize {
+    NATIVE_STACK_BUDGET.with(|budget| budget.get().unwrap_or(1 << 20))
+}
+
 /// Native-stack bytes the re-entry probe has climbed on this process.
 /// Zero until a test installs the probe and runs it.
 pub fn reentry_stack_used() -> usize {

@@ -412,40 +412,6 @@ impl<S: Store> Vm<S> {
         Ok(true)
     }
 
-    /// An array's `length = value`.
-    fn set_array_length(&self, array: &Cell<S::V>, value: &Cell<S::V>) -> R<bool> {
-        // Chrome names the array's class in the text: `Array` here, and the program's own for an array of a subclass,
-        // which is not built.
-        let plain = self.store.proto(array.get()).bits() == self.store.registers()[intrinsic::ARRAY_PROTO].get().bits();
-        let refuse = |kind, why: &str| {
-            Err(if plain { self.error(kind, &format!("Failed to set the 'length' property on 'Array': {why}")) } else { self.unworded(kind, why) })
-        };
-        let v = match self.primitive_of(value, Hint::Number)? {
-            Some(v) => v,
-            None => return Err(self.unworded(ErrorKind::Type, "no primitive for an array's length")),
-        };
-        let number = match primitive_number(&self.store, v) {
-            Some(d) => d,
-            None if v.kind() == Kind::BigInt => return refuse(ErrorKind::Type, "Cannot convert a BigInt value to a number"),
-            None => return refuse(ErrorKind::Type, "Cannot convert a Symbol value to a number"),
-        };
-        let length = number as u32;
-        if f64::from(length) != number {
-            return refuse(ErrorKind::Range, "Invalid array length");
-        }
-        let a = array.get();
-        if length == self.store.length(a) {
-            return Ok(true);
-        }
-        if !self.store.length_writable(a) {
-            return Ok(false);
-        }
-        // Elements go from the top down, and the first that cannot be deleted stops it.
-        let stop = self.store.last_fixed_index(a, length).map_or(length, |i| i + 1);
-        self.store.set_length(a, stop);
-        Ok(stop == length)
-    }
-
     /// An assignment to a property of any value. In strict code one that cannot be made throws.
     #[inline(never)]
     pub(crate) fn assign(&self, base: &Cell<S::V>, key: Key, value: &Cell<S::V>, strict: bool) -> R<()> {
@@ -579,6 +545,9 @@ impl<S: Store> Vm<S> {
         let cx = Scope::open(self);
         let (f, target, list) = (cx.root(f.get())?, cx.root(target.get())?, cx.root(list.get())?);
         let length = cx.to_number(cx.get(list, names::LENGTH)?)? as u32;
+        if length > (1 << 17) {
+            return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
+        }
         let mut args = Vec::new();
         for i in 0..length {
             args.push(cx.get(list, Key::Index(i))?);
@@ -868,7 +837,7 @@ impl<S: Store> Vm<S> {
 
     /// As [`Vm::to_primitive`], or nothing where the object gives no primitive: the caller has the error's text.
     #[inline(never)]
-    fn primitive_of(&self, value: &Cell<S::V>, hint: Hint) -> R<Option<S::V>> {
+    pub(crate) fn primitive_of(&self, value: &Cell<S::V>, hint: Hint) -> R<Option<S::V>> {
         if !value.get().is_object() {
             return Ok(Some(value.get()));
         }
@@ -961,6 +930,11 @@ impl<S: Store> Vm<S> {
         if let Some(i) = v.as_int32() {
             if i >= 0 {
                 return Ok(Key::Index(i as u32));
+            }
+        } else if v.kind() == Kind::Double {
+            let d = v.as_double();
+            if d >= 0.0 && d < 4_294_967_295.0 && d.fract() == 0.0 {
+                return Ok(Key::Index(d as u32));
             }
         }
         let units = match v.kind() {

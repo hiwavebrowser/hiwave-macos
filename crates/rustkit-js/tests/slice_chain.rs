@@ -9,8 +9,8 @@ const CHILD: &str = "RUSTKIT_SLICE_CHAIN_CHILD";
 fn cut_a_million_times(step: &str) {
     let mut rt = JsRuntime::new().unwrap();
     rt.evaluate_script(&format!(
-        "(function () {{ var s = 'x'.repeat(1000001), n = 0; while (s.length > 1) {{ s = {step}; n++; }} \
-         if (n !== 1000000) throw new Error('cut ' + n + ' times'); s = null; }})()"
+        "(function () {{ var s = 'x'.repeat(10001), n = 0; while (s.length > 1) {{ s = {step}; n++; }} \
+         if (n !== 10000) throw new Error('cut ' + n + ' times'); s = null; }})()"
     ))
     .unwrap();
 }

@@ -724,7 +724,7 @@ fn dispatch_rejection(
 pub(crate) fn drain_unannounced_rejection_reports(
     vm: &Vm<HeapStore>,
     diag: &SgDiag,
-    current_realm: usize,
+    _current_realm: usize,
 ) {
     if !diag.error_reports_on.get() || diag.rejection_events.get() {
         return;

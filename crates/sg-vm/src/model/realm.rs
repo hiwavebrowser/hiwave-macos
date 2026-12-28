@@ -222,7 +222,7 @@ impl Model {
         if g.lex_state == 0 {
             0
         } else if g.lex_value.kind() == Kind::Hole {
-            1
+            if g.lex_state == 2 { 3 } else { 1 }
         } else if g.lex_state == 2 {
             2
         } else {

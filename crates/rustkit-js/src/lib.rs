@@ -522,7 +522,11 @@ impl JsRuntime {
         }
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Script { text: source.to_owned(), host: true, args: tape::names(args), kept: false });
-        { let _ = turn; self.sg.call_with_host(source, args, true, install) }
+        let result = self.sg.call_with_host(source, args, true, install);
+        if turn {
+            self.consume_interrupt();
+        }
+        result
     }
 
     /// Set up console API: `console.log`, `info`, `warn`, `error` and
@@ -610,6 +614,7 @@ impl JsRuntime {
                 self.sources.remember(path, source);
             }
             let result = self.sg.evaluate_script(source, path, documents, true, install);
+            self.consume_interrupt();
             self.flush_console_logs();
             result
         }
@@ -731,7 +736,35 @@ impl JsRuntime {
     fn arm(&mut self, armed: bool) {
         self.deadline.armed.set(armed);
         self.apply_job_cap(armed);
-        if let Some(c) = self.deadline.control.borrow().as_ref() { self.sg.set_interrupt(c.word().clone(), if armed { self.deadline.turn.get() } else { 0 }); }
+        if let Some(c) = self.deadline.control.borrow().as_ref() {
+            self.sg.set_interrupt(c.word().clone(), if armed { self.deadline.turn.get() } else { 0 });
+        }
+    }
+
+    /// Moves a stopped turn once to a short `STOP_GRACE` turn so queued reactions / finalizers run cleanly.
+    fn consume_interrupt(&mut self) {
+        if !self.deadline.armed.get() || self.deadline.graced.get() {
+            return;
+        }
+        if !(self.deadline.interrupted() || self.deadline.hit.get()) {
+            return;
+        }
+        if self.deadline.control.borrow().as_ref().is_some_and(|c| c.stops(control::ALL)) {
+            return;
+        }
+        self.deadline.hit.set(true);
+        self.deadline.graced.set(true);
+        self.deadline
+            .at
+            .set(Some(std::time::Instant::now() + control::STOP_GRACE));
+        let control = self.deadline.control.borrow().clone();
+        let stamp = self.deadline.stamp.borrow().clone();
+        if let (Some(control), Some(stamp)) = (control, stamp) {
+            stamp.end_turn();
+            let grace = stamp.begin_turn(&control, control::STOP_GRACE);
+            self.set_turn(grace);
+            let _ = self.sg.run_jobs();
+        }
     }
 
     /// [`evaluate_bookkeeping`](Self::evaluate_bookkeeping) for what the

@@ -1009,6 +1009,7 @@ impl<S: Store> Vm<S> {
         let mut remaining = self.loop_limit;
         let mut fuel = FUEL;
         let (mut refuels, mut calls) = (0u64, 0u64);
+        let mut stop_grace: Option<u32> = None;
 
         macro_rules! get {
             ($a:expr) => {
@@ -1050,7 +1051,7 @@ impl<S: Store> Vm<S> {
                         if fuel == 0 {
                             fuel = FUEL;
                             refuels += 1;
-                            if stopped(self.interrupt.as_ref()) {
+                            if self.check_stop(&mut stop_grace) {
                                 break 'op Halt::Interrupted;
                             }
                         }
@@ -1315,26 +1316,15 @@ impl<S: Store> Vm<S> {
                         }
                     }
                     Op::Return { .. } | Op::ReturnUndefined {} | Op::ReturnDerived { .. } => {
-                        let mut v = match *op {
-                            Op::Return { a } | Op::ReturnDerived { a, .. } => get!(a),
-                            _ => S::V::undefined(),
+                        let (v, refused) = match *op {
+                            Op::Return { a } => (if constructing && !get!(a).is_object() { get!(1u8) } else { get!(a) }, None),
+                            Op::ReturnUndefined {} => (if constructing { get!(1u8) } else { S::V::undefined() }, None),
+                            Op::ReturnDerived { a, this } => Self::derived_return(get!(a), get!(this)),
+                            _ => unreachable!(),
                         };
-                        // What a constructor that extends may not return. It is thrown once the frame is gone.
-                        let mut refused = None;
-                        if let Op::ReturnDerived { this, .. } = *op {
-                            if v.is_object() {
-                            } else if !v.is_undefined() {
-                                refused = Some((ErrorKind::Type, "Derived constructors may only return object or undefined"));
-                            } else if get!(this).kind() == Kind::Hole {
-                                refused = Some((ErrorKind::Reference, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"));
-                            } else {
-                                v = get!(this);
-                            }
-                        } else if constructing && !v.is_object() {
-                            v = get!(1u8);
-                        }
                         let Some(caller) = frames.pop() else {
                             leave!();
+                            if stop_grace.is_some() { return Err(Halt::Interrupted); }
                             return match refused {
                                 Some((kind, message)) => Err(self.error(kind, message)),
                                 None => Ok(v),
@@ -1345,9 +1335,7 @@ impl<S: Store> Vm<S> {
                         (pc, base, top, constructing, cur_argc) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct, caller.argc);
                         store.set_top(top);
                         at = caller.at;
-                        code = &at.f.code;
-                        feedback = &at.feedback;
-                        r = window(registers, base);
+                        (code, feedback, r) = (&at.f.code, &at.feedback, window(registers, base));
                         if let Some((kind, message)) = refused {
                             let err = self.error(kind, message);
                             sync_realm(store, caller.realm);
@@ -1357,8 +1345,10 @@ impl<S: Store> Vm<S> {
                         set!(caller.d, v);
                     }
                     Op::Throw { a } => {
+                        let thrown = get!(a);
+                        if thrown.kind() == Kind::Hole && stop_grace.is_some() { break 'op Halt::Interrupted; }
                         self.origin.clear_throw();
-                        store.set_pending(get!(a));
+                        store.set_pending(thrown);
                         break 'op Halt::Throw;
                     }
                     Op::ThrowConst { .. } => break 'op self.error(ErrorKind::Type, "Assignment to constant variable."),
@@ -1429,18 +1419,20 @@ impl<S: Store> Vm<S> {
                 continue 'run;
             };
 
-            // Unwind to a handler. A stop has none.
-            if halt != Halt::Throw {
+            let interrupted = halt == Halt::Interrupted;
+            if (!interrupted && halt != Halt::Throw) || (interrupted && stop_grace == Some(0)) {
                 leave!();
                 return Err(halt);
             }
-            self.origin.record_throw_in(at, pc.saturating_sub(1) as u32, &frames);
-            self.capture_in_frame(at, pc, base, top, constructing, bridge, &frames);
+            if !interrupted {
+                self.origin.record_throw_in(at, pc.saturating_sub(1) as u32, &frames);
+                self.capture_in_frame(at, pc, base, top, constructing, bridge, &frames);
+            }
             loop {
-                if let Some(h) = at.f.handler(pc - 1) {
+                if let Some(h) = if interrupted { at.f.finally_handler(pc - 1) } else { at.f.handler(pc - 1) } {
                     pc = h.target as usize;
                     store.set_top(top);
-                    r[usize::from(h.value)].set(store.take_pending());
+                    r[usize::from(h.value)].set(self.unwind_value(interrupted, &mut stop_grace));
                     break;
                 }
                 let Some(caller) = frames.pop() else {
@@ -1455,9 +1447,43 @@ impl<S: Store> Vm<S> {
                 at = caller.at;
                 r = window(registers, base);
             }
-            code = &at.f.code;
-            feedback = &at.feedback;
+            (code, feedback) = (&at.f.code, &at.feedback);
         }
+    }
+
+    fn derived_return(v: S::V, this: S::V) -> (S::V, Option<(ErrorKind, &'static str)>) {
+        if v.is_object() {
+            (v, None)
+        } else if !v.is_undefined() {
+            (v, Some((ErrorKind::Type, "Derived constructors may only return object or undefined")))
+        } else if this.kind() == Kind::Hole {
+            (v, Some((ErrorKind::Reference, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor")))
+        } else {
+            (this, None)
+        }
+    }
+
+    #[cold]
+    fn unwind_value(&self, interrupted: bool, stop_grace: &mut Option<u32>) -> S::V {
+        if interrupted {
+            stop_grace.get_or_insert(64);
+            S::V::hole()
+        } else {
+            self.store.take_pending()
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn check_stop(&self, stop_grace: &mut Option<u32>) -> bool {
+        if let Some(left) = stop_grace {
+            if *left == 0 {
+                return true;
+            }
+            *left -= 1;
+            return false;
+        }
+        stopped(self.interrupt.as_ref())
     }
 
     /// Throws an error of `kind` whose message is `message`: Chrome's text for this place, word for word, with a

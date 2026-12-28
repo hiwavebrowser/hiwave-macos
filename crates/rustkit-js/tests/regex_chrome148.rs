@@ -6,7 +6,7 @@ use rustkit_js::{JsRuntime, JsValue};
 const HELPERS: &str = r"
 function show(v) { return JSON.stringify(v, function (k, x) { return x === undefined ? 'undefined' : x; }); }
 function run(re, s) { var m = re.exec(s); return show(m && [m.index].concat(Array.from(m), m.groups ? Object.entries(m.groups).flat() : [])); }
-var units = ''; for (var i = 0; i < 65536; i++) units += String.fromCharCode(i);
+var _u = []; for (var i = 0; i < 65536; i++) _u.push(String.fromCharCode(i)); var units = _u.join('');
 function which(re) { var m = units.match(re) || [], h = 5381; for (var i = 0; i < m.length; i++) h = (h * 33 ^ m[i].charCodeAt(0)) | 0; return m.length + ' ' + h; }
 function pairs(wrap) { var n = 0, h = 5381; for (var c = 128; c < 65536; c++) { if (c >= 0xa7ce && c <= 0xa7d5) continue; var s = units[c], l = s.toLowerCase(), u = s.toUpperCase(); if (l === s && u === s) continue;
   var re = new RegExp('^' + wrap.replace('*', s) + '$', 'i'), bits = (l.length === 1 && re.test(l) ? 1 : 0) + (u.length === 1 && re.test(u) ? 2 : 0) + (re.test(l.toUpperCase()) ? 4 : 0) + (re.test(u.toLowerCase()) ? 8 : 0); n++; h = (h * 33 ^ bits) | 0; } return n + ' ' + h; }

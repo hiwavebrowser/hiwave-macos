@@ -681,6 +681,10 @@ pub(crate) fn join_in<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, o: Lo
     joined(cx, o, length, &separator, &|scope, value| scope.to_units(value))
 }
 
+pub(crate) fn join_with_sep<'s, S: Store>(cx: &'s Scope<'_, S>, o: Local, length: u64, separator: &[u16]) -> Out<'s> {
+    joined(cx, o, length, separator, &|scope, value| scope.to_units(value))
+}
+
 fn to_locale_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let o = cx.to_object(args.this())?;
     to_locale_string_in(cx, &args, o, length_of(cx, o)?)

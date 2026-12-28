@@ -754,6 +754,12 @@ impl<'v, S: Store> Scope<'v, S> {
         Ok(f)
     }
 
+    /// Returns the `[[BoundTargetFunction]]` if `value` is a bound function created with [`Scope::standing_for`].
+    pub fn stands_for(&self, value: Local) -> Option<Local<'_>> {
+        let target = self.vm.stands_for(self.peek(value))?;
+        self.root(target).ok()
+    }
+
     /// Whether `value` is a function in native code.
     pub fn is_native(&self, value: Local) -> bool {
         matches!(self.store().callable(self.peek(value)), Some(crate::store::Callable::Native(_)))

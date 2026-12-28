@@ -12,7 +12,7 @@ use crate::{filtered, outside_script, Modal, ScriptFilter, SyncNet};
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD};
 use base64::engine::DecodePaddingMode;
 use base64::Engine as _;
-use sg_bytecode::compile_script;
+use sg_bytecode::{compile_direct_eval, compile_script, EvalSite};
 use sg_store::HeapStore;
 use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope, ScriptOrigin, ThrowSite};
 use std::cell::{Cell, RefCell};
@@ -208,7 +208,7 @@ pub(crate) fn script_runner_native<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<
     let units = cx.to_units(args.get(0))?;
     let source = String::from_utf16_lossy(&units);
     note_parse(cx);
-    let main = compile_script(&source, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
+    let main = compile_script(&source, crate::limits::native_stack_budget()).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
         sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
@@ -265,7 +265,7 @@ fn global_function_ctor<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Res
     let wrapped = format!("(function anonymous({params}\n) {{\n{body}\n}})");
     note_parse(cx);
     let origin = dynamic_eval_origin(cx);
-    let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
+    let main = compile_script(&wrapped, crate::limits::native_stack_budget()).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
         sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
@@ -289,7 +289,7 @@ fn global_eval<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local
     let source = String::from_utf16_lossy(&cx.units(first));
     note_parse(cx);
     let origin = dynamic_eval_origin(cx);
-    let main = compile_script(&source, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
+    let main = compile_direct_eval(&source, &EvalSite::default(), crate::limits::native_stack_budget()).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
         sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
@@ -313,9 +313,10 @@ fn string_normalize<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<
     } else {
         String::from_utf16_lossy(&cx.to_units(args.get(0))?)
     };
-    match sg_intl::normalize(&form, &units) {
-        Some(out) => cx.string_units(&out),
-        None => Err(cx.range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD.")),
+    match sg_intl::normalize_bounded(&form, &units, sg_vm::MAX_STRING_LENGTH) {
+        sg_intl::NormalizeResult::Ok(out) => cx.string_units(&out),
+        sg_intl::NormalizeResult::TooLong => Err(cx.range_error("Invalid string length")),
+        sg_intl::NormalizeResult::BadForm => Err(cx.range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD.")),
     }
 }
 
@@ -597,7 +598,7 @@ fn rk_run_document_script<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> R
         }
     }
     let doc_origin = ScriptOrigin { name: Rc::from(""), withheld: Some(false) };
-    let main = compile_script(&text, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| {
+    let main = compile_script(&text, crate::limits::native_stack_budget()).map_err(|e| {
         let halt = match e {
             sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
             sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
@@ -622,7 +623,7 @@ fn rk_compile_document_function<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>
     let body = String::from_utf16_lossy(&cx.units(args.get(1)));
     let wrapped = format!("(function({params}) {{\n{body}\n}})");
     let doc_origin = ScriptOrigin { name: Rc::from(""), withheld: Some(false) };
-    let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| {
+    let main = compile_script(&wrapped, crate::limits::native_stack_budget()).map_err(|e| {
         let halt = match e {
             sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
             sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),

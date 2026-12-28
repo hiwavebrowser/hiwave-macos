@@ -2028,7 +2028,7 @@ impl<'a> Body<'a, '_> {
         self.asm.emit(Op::LoadInt { d: why, i: 0 });
         self.asm.jump(Op::Jump { to: 0 }, run);
         self.asm.bind(handler);
-        self.asm.handler(start, stop, handler, value);
+        self.asm.finally_handler(start, stop, handler, value);
         self.asm.emit(Op::LoadInt { d: why, i: 1 });
         self.asm.bind(run);
         // A normal finally preserves the pending completion. An abrupt exit

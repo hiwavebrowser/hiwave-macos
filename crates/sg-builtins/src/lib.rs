@@ -45,6 +45,7 @@ mod symbol;
 pub(crate) mod temporal;
 mod typed;
 pub use shared_buffer::install as install_shared_array_buffer;
+pub use temporal::tzdb_zone;
 pub use typed::{blank_pixels, host_buffer, host_byte_array};
 mod weak;
 
@@ -258,12 +259,27 @@ fn list_from<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local, what: &str) -> Re
         return Err(cx.type_error(what));
     }
     let length = length_of(cx, value)?;
-    // Each element takes a register until the call is made. How many a call can take is this build's own limit, so
-    // past it the program stops: a `RangeError` would be an answer, and another engine's limit is not this one.
-    if length > 65_535 {
+    if cx.vm().allow_unworded_messages() {
+        if length > (1 << 27) {
+            return Err(cx.range_error("Invalid array length"));
+        }
+        if length > (1 << 17) {
+            // Read elements up to ~200k so getters run as in Chrome, then throw RangeError.
+            if length <= 200_000 {
+                for i in 0..length {
+                    let each = cx.child();
+                    each.charge(1)?;
+                    let _ = each.get(value, element(&each, i)?)?;
+                }
+            }
+            return Err(cx.range_error("Maximum call stack size exceeded"));
+        }
+    } else if length > 65_535 {
+        // Each element takes a register until the call is made. How many a call can take is this build's own limit, so
+        // past it the program stops: a `RangeError` would be an answer, and another engine's limit is not this one.
         return Err(Halt::Unsupported("more arguments than a call can take"));
     }
-    let mut list = Vec::new();
+    let mut list = Vec::with_capacity(length.min(1024) as usize);
     for i in 0..length {
         cx.charge(1)?;
         list.push(cx.get(value, element(cx, i)?)?);

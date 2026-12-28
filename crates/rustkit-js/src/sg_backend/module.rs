@@ -4,13 +4,12 @@
 
 use super::convert::format_halt;
 use super::host::SgHostState;
-use super::COMPILE_STACK;
 use crate::module_rules::{
     of_realm, DynamicImportFailure, FetchedModule, ModuleHandle, ModuleState, RealmModuleRules, WantedModule,
     ELEMENT_SRC,
 };
 use crate::{JsError, JsRuntime};
-use sg_bytecode::compile_module;
+use sg_bytecode::{compile_module, CompileError};
 use sg_store::HeapStore;
 use sg_vm::{Args, ErrorKind, Halt, Local, ModuleId, Persistent, Scope, Vm};
 use std::cell::RefCell;
@@ -132,7 +131,14 @@ impl SgModuleHost {
         if let Some(existing) = self.modules.get(&(realm, url.to_owned())) {
             return Ok(existing.id);
         }
-        let code = compile_module(source, COMPILE_STACK).map_err(|e| LoadError::Syntax(format!("{e:?}")))?;
+        let code = compile_module(source, crate::limits::native_stack_budget()).map_err(|e| {
+            LoadError::Syntax(match e {
+                CompileError::Syntax(msg) => format!("SyntaxError: {msg}"),
+                CompileError::TooDeep => "RangeError: Maximum call stack size exceeded".to_owned(),
+                CompileError::TooLarge => "RangeError: Script too large".to_owned(),
+                CompileError::Unsupported(what) => format!("Unsupported: {what}"),
+            })
+        })?;
         let id = vm
             .add_module(code, served)
             .map_err(|e| LoadError::Syntax(format!("module verification failed: {e:?}")))?;

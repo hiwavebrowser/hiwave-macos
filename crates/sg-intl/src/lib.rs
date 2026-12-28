@@ -55,6 +55,40 @@ fn root() -> Option<Root> {
     })
 }
 
+/// Result of bounded Unicode normalization.
+pub enum NormalizeResult {
+    Ok(Vec<u16>),
+    BadForm,
+    TooLong,
+}
+
+/// Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) over UTF-16 code units, stopping early past `max_len`.
+pub fn normalize_bounded(form: &str, units: &[u16], max_len: usize) -> NormalizeResult {
+    ROOT.with(|root| {
+        let Some(root) = root.as_ref() else { return NormalizeResult::BadForm };
+        let mut out = Vec::with_capacity(units.len().min(max_len));
+        let push_iter = |iter: &mut dyn Iterator<Item = char>, out: &mut Vec<u16>| -> bool {
+            let mut buf = [0u16; 2];
+            for ch in iter {
+                let slice = ch.encode_utf16(&mut buf);
+                if out.len() + slice.len() > max_len {
+                    return false;
+                }
+                out.extend_from_slice(slice);
+            }
+            true
+        };
+        let ok = match form {
+            "NFC" => push_iter(&mut root.nfc.as_borrowed().normalize_utf16_iter(units), &mut out),
+            "NFD" => push_iter(&mut root.nfd.as_borrowed().normalize_utf16_iter(units), &mut out),
+            "NFKC" => push_iter(&mut root.nfkc.as_borrowed().normalize_utf16_iter(units), &mut out),
+            "NFKD" => push_iter(&mut root.nfkd.as_borrowed().normalize_utf16_iter(units), &mut out),
+            _ => return NormalizeResult::BadForm,
+        };
+        if ok { NormalizeResult::Ok(out) } else { NormalizeResult::TooLong }
+    })
+}
+
 /// Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) over UTF-16 code units.
 pub fn normalize(form: &str, units: &[u16]) -> Option<Vec<u16>> {
     ROOT.with(|root| {
