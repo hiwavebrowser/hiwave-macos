@@ -640,7 +640,7 @@ impl<S: Store> Vm<S> {
     /// Readies the window at `from` to be `next`'s frame and returns the frame's end: `this`, then `undefined` in
     /// every register that is not an argument.
     #[inline(always)]
-    fn prepare(&self, next: &Loaded, this: Option<S::V>, from: usize, argc: usize, construct: bool, frames: usize) -> Result<usize, Halt> {
+    pub(super) fn prepare(&self, next: &Loaded, this: Option<S::V>, from: usize, argc: usize, construct: bool, frames: usize) -> Result<usize, Halt> {
         let registers = self.store.registers();
         let f = &*next.f;
         let end = from + f.frame_size();
@@ -695,7 +695,7 @@ impl<S: Store> Vm<S> {
 
     /// Prepares a call frame, switching to `callee_realm` when crossing realms and restoring `caller_realm` on error.
     #[inline(always)]
-    fn prepare_in_realm(
+    pub(super) fn prepare_in_realm(
         &self,
         callee_realm: u16,
         next: &Loaded,
@@ -1317,11 +1317,11 @@ impl<S: Store> Vm<S> {
                         match store.callable(registers[from].get()) {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
-                                let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
+                                let (call_base, end, caller_realm) = ok!(self.prepare_script_call(at.f.far, realm, &next, this, from, top, usize::from(argc), construct, frames.len()));
                                 frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm, argc: cur_argc });
-                                self.origin.push_call(from as u32, number, u32::from(argc));
+                                self.origin.push_call(call_base as u32, number, u32::from(argc));
                                 if BOUNDED { remaining = self.loop_limit; }
-                                (pc, base, constructing, cur_argc) = (0, from, construct, u32::from(argc));
+                                (pc, base, constructing, cur_argc) = (0, call_base, construct, u32::from(argc));
                                 (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
                                 store.set_top(top);
                             }
@@ -1417,7 +1417,7 @@ impl<S: Store> Vm<S> {
                         charge!(); calls += 1;
                         if let Some((number, eval_base)) = ok!(self.prepare_direct_eval(op, base, top, &at)) {
                             let next = self.loaded(number);
-                            let end = ok!(self.prepare(next, None, eval_base, 0, false, frames.len()));
+                            let end = ok!(self.prepare_eval_frame(next, eval_base, top, frames.len()));
                             frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16, argc: cur_argc });
                             self.origin.push_call(eval_base as u32, number, 0);
                             if BOUNDED { remaining = self.loop_limit; }

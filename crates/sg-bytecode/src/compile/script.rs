@@ -154,7 +154,6 @@ impl Body<'_, '_> {
         if value != result {
             self.asm.emit(Op::Move { d: result, a: value });
         }
-        self.free(value);
         Ok(())
     }
 }

@@ -664,7 +664,7 @@ impl<'a> Body<'a, '_> {
             } else if let Some(r) = d.value {
                 Place::Near(r)
             } else if self.top < LOCAL_LIMIT {
-                clean = self.top >= self.near;
+                clean = self.top >= self.near && !self.asm.has_inline_call();
                 Place::Near(self.temp()?)
             } else {
                 clean = true;

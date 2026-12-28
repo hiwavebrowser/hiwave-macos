@@ -26,6 +26,19 @@ impl<S: Store> Vm<S> {
         }
     }
 
+    /// Roots `closure` and `caller_this` at `eval_base..eval_base + 2` before preparing the direct-eval frame.
+    #[cold]
+    pub(super) fn prepare_eval_frame(&self, next: &Loaded, eval_base: usize, top: usize, depth: usize) -> Result<usize, Halt> {
+        self.store.set_top(eval_base + 2);
+        match self.prepare(next, None, eval_base, 0, false, depth) {
+            Ok(end) => Ok(end),
+            Err(e) => {
+                self.store.set_top(top);
+                Err(e)
+            }
+        }
+    }
+
     /// Allocates a 1-slot heap `Env` inside `outer` whose slot 0 holds a null-prototype object for sloppy direct `eval` `var`s.
     #[cold]
     pub(super) fn eval_var_env(&self, r: &[Cell<S::V>; NEAR], d: u8, outer: u8) -> Result<(), Halt> {
