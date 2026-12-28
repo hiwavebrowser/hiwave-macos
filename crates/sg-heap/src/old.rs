@@ -9,6 +9,7 @@ use crate::host::HostPayloads;
 use crate::space::{self, Space};
 use crate::weak::WeakState;
 use crate::{header_slots, OutOfMemory, HEADER_WORDS, LARGE_BYTES, MARKED, PAGE_BYTES, POISON};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 /// Header bit of a free chunk.
@@ -31,6 +32,9 @@ pub(crate) struct OldSpace {
     /// Both by first address, so the block an address is in can be found.
     pages: BTreeMap<u64, Space>,
     large: BTreeMap<u64, Space>,
+    /// Exact, positive object starts. Zero is never a mapped object. Old objects do
+    /// not move, and only sweep can remove a start or release a mapping.
+    starts: [Cell<u64>; 32],
     /// Free chunks as (address, words), by size class.
     free: [Vec<(u64, usize)>; class(PAGE_WORDS) + 1],
     pub(crate) blocks: Blocks,
@@ -82,9 +86,17 @@ impl OldSpace {
 
     /// Whether an object starts at `addr`, which may be any number. One that is dead and not yet swept counts.
     pub(crate) fn is_start(&self, addr: u64) -> bool {
-        [&self.pages, &self.large]
+        let slot = &self.starts[(addr >> 4) as usize % self.starts.len()];
+        if addr != 0 && slot.get() == addr {
+            return true;
+        }
+        let found = [&self.pages, &self.large]
             .iter()
-            .any(|blocks| blocks.range(..=addr).next_back().is_some_and(|(_, block)| block.is_start(addr)))
+            .any(|blocks| blocks.range(..=addr).next_back().is_some_and(|(_, block)| block.is_start(addr)));
+        if found {
+            slot.set(addr);
+        }
+        found
     }
 
     /// Removes a free chunk of at least `words` words from its list.
@@ -120,6 +132,8 @@ impl OldSpace {
     /// Frees every object without a mark and clears the marks. Pages and mappings with nothing left are returned
     /// to the system. `poison` overwrites the freed memory. Returns the bytes of the freed objects.
     pub(crate) fn sweep(&mut self, poison: bool) -> usize {
+        // Invalidate before clearing any start bit or releasing any mapping.
+        self.starts.fill_with(Cell::default);
         let before = self.used;
         let blocks = self.blocks.sweep();
         self.count_block(-(blocks as isize));
