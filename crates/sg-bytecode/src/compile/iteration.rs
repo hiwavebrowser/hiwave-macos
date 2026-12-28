@@ -687,13 +687,12 @@ pub(super) enum Bind {
     Init,
 }
 
-/// Stops at a parameter's pattern with an expression in it that reads a name, where the parameters have no
-/// default of their own (`split`) to say that they hold expressions.
-pub(super) fn closed_patterns(params: &FormalParameterList, split: bool) -> R {
-    if !split && params.as_ref().iter().any(|p| matches!(p.variable().binding(), Binding::Pattern(pattern) if !pattern_is_closed(pattern))) {
-        return unsupported("an expression that reads a name, inside a parameter's pattern");
-    }
-    Ok(())
+/// Whether any parameter pattern contains a default or computed key expression that may read names or create closures.
+pub(super) fn has_unclosed_pattern(params: &FormalParameterList) -> bool {
+    params
+        .as_ref()
+        .iter()
+        .any(|p| matches!(p.variable().binding(), Binding::Pattern(pattern) if !pattern_is_closed(pattern)))
 }
 
 /// Whether every default and computed key in `pattern` is [`closed`].
