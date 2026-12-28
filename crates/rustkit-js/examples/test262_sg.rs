@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sg_bytecode::{compile_direct_eval, compile_module, compile_script, CompileError, EvalSite};
 use sg_store::HeapStore;
-use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Host, Local, ModuleId, Persistent, RealmId, Scope, Side, Vm, Zone};
+use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Host, Key, Local, ModuleId, Persistent, RealmId, Scope, Side, Vm, Zone};
 
 const ALL: u64 = u64::MAX;
 const COMPILE_STACK: usize = 16 * 1024 * 1024;
