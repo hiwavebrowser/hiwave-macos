@@ -294,7 +294,7 @@ fn host_dynamic_import<'s>(
         specifier: spec_str,
     });
     let drain = cx.function("", 0, drain_dynamic_import)?;
-    sg_builtins::queue_call(cx, drain, cx.undefined(), &[])?;
+    sg_builtins::queue_call(cx, drain)?;
     Ok(promise)
 }
 
