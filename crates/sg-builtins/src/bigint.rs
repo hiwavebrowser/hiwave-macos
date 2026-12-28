@@ -41,7 +41,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 /// `ToBigInt`.
-fn to_bigint<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local<'s>) -> Out<'s> {
+pub(crate) fn to_bigint<'s, S: Store>(cx: &'s Scope<'_, S>, value: Local<'s>) -> Out<'s> {
     let value = cx.to_primitive(value, Hint::Number)?;
     let kind = match cx.kind(value) {
         Kind::BigInt => return Ok(value),

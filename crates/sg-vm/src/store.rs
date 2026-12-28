@@ -344,6 +344,15 @@ classes! {
     DateTimeFormat,
     /// Three slots: packed styles/displays/fractionalDigits, locale, numberingSystem.
     DurationFormat,
+    /// Host-data-backed Temporal built-ins (`temporal_rs`).
+    TemporalInstant,
+    TemporalDuration,
+    TemporalPlainDate,
+    TemporalPlainTime,
+    TemporalPlainDateTime,
+    TemporalPlainYearMonth,
+    TemporalPlainMonthDay,
+    TemporalZonedDateTime,
 }
 
 impl Class {

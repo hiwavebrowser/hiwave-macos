@@ -26,6 +26,23 @@ const FIELDS_ALPHA: [(&str, usize); 10] = [
 ];
 
 pub(super) fn to_duration_record<S: Store>(cx: &Scope<'_, S>, input: Local) -> Result<DurationRecord, Halt> {
+    if cx.is_object(input) && cx.class(input) == sg_vm::Class::TemporalDuration {
+        if let Some(Some(dur)) = cx.with_host_data(input, |a| a.downcast_ref::<temporal_rs::Duration>().cloned()) {
+            let values = [
+                dur.years() as f64,
+                dur.months() as f64,
+                dur.weeks() as f64,
+                dur.days() as f64,
+                dur.hours() as f64,
+                dur.minutes() as f64,
+                dur.seconds() as f64,
+                dur.milliseconds() as f64,
+                dur.microseconds() as f64,
+                dur.nanoseconds() as f64,
+            ];
+            return validate(cx, values);
+        }
+    }
     if cx.is_string(input) {
         let units = cx.units(input);
         let text = String::from_utf16(&units).map_err(|_| cx.range_error("Invalid duration string"))?;

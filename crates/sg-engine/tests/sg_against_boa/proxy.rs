@@ -127,24 +127,22 @@ fn proxy_global_array_json_and_misc_answer_as_chrome() {
 fn proxy_rule2_markers_and_global_still_stop() {
     let must_halt = [
         // Global absent built-ins through a trap-free proxy: read, descriptor, define, assign.
-        "new Proxy(globalThis, {}).Temporal;",
         "new Proxy(globalThis, {}).WebAssembly;",
-        "Object.getOwnPropertyDescriptor(new Proxy(globalThis, {}), 'Temporal');",
-        "Object.defineProperty(new Proxy(globalThis, {}), 'Temporal', {value: 1});",
-        "Reflect.defineProperty(new Proxy(globalThis, {}), 'Temporal', {value: 1});",
-        "new Proxy(globalThis, {}).Temporal = 1;",
+        "Object.getOwnPropertyDescriptor(new Proxy(globalThis, {}), 'WebAssembly');",
+        "Object.defineProperty(new Proxy(globalThis, {}), 'WebAssembly', {value: 1});",
+        "Reflect.defineProperty(new Proxy(globalThis, {}), 'WebAssembly', {value: 1});",
+        "new Proxy(globalThis, {}).WebAssembly = 1;",
         // Nested trap-free proxy around globalThis.
-        "Object.defineProperty(new Proxy(new Proxy(globalThis, {}), {}), 'Temporal', {value: 1});",
+        "Object.defineProperty(new Proxy(new Proxy(globalThis, {}), {}), 'WebAssembly', {value: 1});",
         // Global object ownKeys: without trap and with ownKeys trap.
         "Object.keys(new Proxy(globalThis, {}));",
         "Object.getOwnPropertyNames(new Proxy(globalThis, {}));",
         "Reflect.ownKeys(new Proxy(globalThis, {}));",
         "Reflect.ownKeys(new Proxy(globalThis, {ownKeys: function () { return ['a']; }}));",
         // Kept built-in absent markers through trap-free proxies.
-        "new Proxy(Date.prototype, {}).toTemporalInstant;",
-        "Object.getOwnPropertyDescriptor(new Proxy(Date.prototype, {}), 'toTemporalInstant');",
         "new Proxy(console, {}).memory;",
         "new Proxy(Intl, {}).v8BreakIterator;",
+        "Object.getOwnPropertyDescriptor(new Proxy(Intl, {}), 'v8BreakIterator');",
     ];
     on_script_thread(move || {
         for source in must_halt {

@@ -12,7 +12,6 @@ const MUST_STOP: &[&str] = &[
     "print(new Date(0).toLocaleString());",
     "print(new Date(0).toLocaleDateString('en-US'));",
     "print(new Date(0).toLocaleTimeString());",
-    "print(typeof Date.prototype.toTemporalInstant);",
     "print(new Date(0).getHours());",
     "print(new Date(0).toString());",
     "print(new Date(0) + '');",
@@ -320,4 +319,57 @@ fn local_time_matches_chrome_in_apia() {
 #[test]
 fn local_time_matches_chrome_in_casablanca() {
     local("CASABLANCA", "near(2024, 2, 10, 1); near(2024, 3, 14, 1); near(2018, 9, 28, 1); near(2012, 6, 20, 1); near(2087, 3, 1, 1); near(1913, 9, 26, 0); near(1984, 2, 16, 0);");
+}
+
+#[test]
+fn temporal_core_works() {
+    let cases = [
+        (
+            "var i = Temporal.Instant.from('2024-07-04T12:30:45.123456789Z'); print(i.epochMilliseconds, i.epochNanoseconds, i.toString(), i.toString({timeZone: 'America/New_York', smallestUnit: 'second'}));",
+            "1720096245123 1720096245123456789 2024-07-04T12:30:45.123456789Z 2024-07-04T08:30:45-04:00\n# ok\n",
+        ),
+        (
+            "var a = Temporal.Instant.fromEpochMilliseconds(1000); var b = a.add({seconds: 90}); print(b.epochMilliseconds, a.until(b).toString(), Temporal.Instant.compare(a, b), a.equals(new Date(1000).toTemporalInstant()));",
+            "91000 PT90S -1 true\n# ok\n",
+        ),
+        (
+            "var d = Temporal.Duration.from({hours: 2, minutes: 30, seconds: 15}); print(d.toString(), d.negated().toString(), d.total('minutes'), d.round({largestUnit: 'minutes', smallestUnit: 'minutes'}).toString(), d.sign, d.blank);",
+            "PT2H30M15S -PT2H30M15S 150.25 PT150M 1 false\n# ok\n",
+        ),
+        (
+            "var d = new Temporal.Duration(1, 2, 0, 3); print(d.years, d.months, d.days, d.with({days: 10}).toString(), Temporal.Duration.from('PT0S').blank);",
+            "1 2 3 P1Y2M10D true\n# ok\n",
+        ),
+        (
+            "var errs = []; try { Temporal.Instant(0n); } catch (e) { errs.push(e.name); } try { Temporal.Instant.fromEpochMilliseconds(0).valueOf(); } catch (e) { errs.push(e.name); } try { new Temporal.Duration(1, -1); } catch (e) { errs.push(e.name); } print(errs.join(','), Temporal.Now.timeZoneId());",
+            "TypeError,TypeError,RangeError UTC\n# ok\n",
+        ),
+        (
+            "var d = Temporal.PlainDate.from('2024-02-28').add({days: 2}); print(d.toString(), d.year, d.month, d.day, d.inLeapYear, d.daysInMonth, d.toPlainYearMonth().toString(), d.toPlainMonthDay().toString());",
+            "2024-03-01 2024 3 1 true 31 2024-03 03-01\n# ok\n",
+        ),
+        (
+            "var t = Temporal.PlainTime.from('14:30:45.5').add({hours: 2, minutes: 45}); print(t.toString(), t.hour, t.minute, t.second, t.millisecond, t.round('minute').toString());",
+            "17:15:45.5 17 15 45 500 17:16:00\n# ok\n",
+        ),
+        (
+            "var dt = Temporal.PlainDateTime.from('2024-07-04T12:30:00'); var zdt = dt.toZonedDateTime('America/New_York'); print(dt.toString(), zdt.toString(), zdt.offset, zdt.hoursInDay, zdt.withTimeZone('UTC').hour);",
+            "2024-07-04T12:30:00 2024-07-04T12:30:00-04:00[America/New_York] -04:00 24 16\n# ok\n",
+        ),
+        (
+            "var ym = Temporal.PlainYearMonth.from('2024-02'); var md = Temporal.PlainMonthDay.from('07-04'); print(ym.daysInMonth, ym.add({months: 1}).toString(), md.toPlainDate({year: 2026}).toString(), new Intl.DurationFormat('en', {style: 'short'}).format(Temporal.Duration.from({hours: 1, minutes: 30})));",
+            "29 2024-03 2026-07-04 1 hr, 30 min\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
 }
