@@ -223,8 +223,6 @@ fn yield_star_delegates_sync_and_async_generators() {
 const MUST_STOP: &[&str] = &[
     // The words of the error name the function as the program wrote it.
     "function* g() {} try { new g(); } catch (e) { print(e.message); }",
-    // A function from text.
-    "function* g() {} var G = Object.getPrototypeOf(g).constructor; print(typeof G('yield 1'));",
 ];
 
 #[test]

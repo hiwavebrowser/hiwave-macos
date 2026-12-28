@@ -1,10 +1,11 @@
 //! `%GeneratorFunction.prototype%` and `%GeneratorPrototype%`: what generator functions and the generators they
 //! make inherit. The interpreter makes both kinds of object and runs them; `next`, `return` and `throw` are here.
 
+use crate::function::create_dynamic;
 use crate::iterator::result;
 use crate::message::complain;
 use crate::{kept, Out};
-use sg_vm::{intrinsic, Args, Attrs, Class, Halt, Key, Scope, Sent, Store};
+use sg_vm::{intrinsic, Args, Attrs, Class, DynamicFunctionKind, Halt, Key, Scope, Sent, Store};
 
 /// After `%IteratorPrototype%` is there.
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
@@ -14,7 +15,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     cx.keep(kept::GENERATOR_FUNCTION_PROTO, functions);
     cx.keep(kept::GENERATOR_PROTO, generators);
     // `GeneratorFunction` is no global: a program reaches it through a generator function.
-    let constructor = cx.constructor("GeneratorFunction", 1, from_text::<S>)?;
+    let constructor = cx.constructor("GeneratorFunction", 1, generator_from_text::<S>)?;
     cx.set_proto(constructor, cx.at(kept::FUNCTION))?;
     cx.define(constructor, cx.key("prototype")?, functions, Attrs::NONE)?;
     cx.define(functions, cx.key("constructor")?, constructor, Attrs::CONFIGURABLE)?;
@@ -28,7 +29,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     // `AsyncFunction` is likewise reached through an async function, not a global.
     let async_proto = cx.object_with(cx.at(intrinsic::FUNCTION_PROTO), Class::Ordinary, 0)?;
     cx.keep(kept::ASYNC_FUNCTION_PROTO, async_proto);
-    let async_ctor = cx.constructor("AsyncFunction", 1, from_text::<S>)?;
+    let async_ctor = cx.constructor("AsyncFunction", 1, async_from_text::<S>)?;
     cx.set_proto(async_ctor, cx.at(kept::FUNCTION))?;
     cx.define(async_ctor, cx.key("prototype")?, async_proto, Attrs::NONE)?;
     cx.define(async_proto, cx.key("constructor")?, async_ctor, Attrs::CONFIGURABLE)?;
@@ -42,7 +43,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let ag_proto = cx.object_with(async_iter_proto, Class::Ordinary, 0)?;
     cx.keep(kept::ASYNC_GENERATOR_FUNCTION_PROTO, ag_fns);
     cx.keep(kept::ASYNC_GENERATOR_PROTO, ag_proto);
-    let ag_ctor = cx.constructor("AsyncGeneratorFunction", 1, from_text::<S>)?;
+    let ag_ctor = cx.constructor("AsyncGeneratorFunction", 1, async_generator_from_text::<S>)?;
     cx.set_proto(ag_ctor, cx.at(kept::FUNCTION))?;
     cx.define(ag_ctor, cx.key("prototype")?, ag_fns, Attrs::NONE)?;
     cx.define(ag_fns, cx.key("constructor")?, ag_ctor, Attrs::CONFIGURABLE)?;
@@ -59,9 +60,16 @@ fn async_self<'s, S: Store>(_cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Ok(args.this())
 }
 
-/// `GeneratorFunction(...)` makes a function from text, which no part of the engine does yet.
-fn from_text<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
-    Err(Halt::Unsupported("a function from text"))
+fn generator_from_text<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    create_dynamic(cx, &args, DynamicFunctionKind::Generator)
+}
+
+fn async_from_text<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    create_dynamic(cx, &args, DynamicFunctionKind::Async)
+}
+
+fn async_generator_from_text<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    create_dynamic(cx, &args, DynamicFunctionKind::AsyncGenerator)
 }
 
 fn send<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, method: &str, how: Sent) -> Out<'s> {

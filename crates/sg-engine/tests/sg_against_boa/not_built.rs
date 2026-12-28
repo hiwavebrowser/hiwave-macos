@@ -15,7 +15,6 @@ const NOT_BUILT: &[&str] = &[
     // Sealing and freezing change every property, the ones that are not there yet too.
     "'use strict'; Object.freeze(Date.prototype); try { Date.prototype.toLocaleDateString = 1; print('assigned'); } catch (e) { print('threw'); }",
     "Object.freeze(Date.prototype); var a = Object.create(Date.prototype); a.toLocaleDateString = 1; print(a.toLocaleDateString);",
-    "var f = new Function('return 1'); print(f());",
     "print(typeof console.context);",
     // Found by review: each of these answered, and not as Chrome does.
     "try { print((function () { return arguments.length; }).apply(null, new Array(70000))); } catch (e) { print(e.name); }",

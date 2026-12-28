@@ -137,16 +137,7 @@ const ASYNC_FUNCTIONS: &[&str] = &[
       Sub.stat(99).then(function (v) { print('stat', v); });",
 ];
 
-const MUST_STOP: &[&str] = &[
-    "var AF = Object.getPrototypeOf(async function () {}).constructor; AF('return 1');",
-];
-
 #[test]
 fn async_functions_answer_as_chrome() {
     as_chrome("ASYNC_FUNCTIONS", ASYNC_FUNCTIONS.iter().map(|p| (*p).to_owned()).collect());
-}
-
-#[test]
-fn what_async_lacks_stops_the_program() {
-    must_stop(MUST_STOP);
 }

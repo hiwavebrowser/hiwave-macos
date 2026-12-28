@@ -37,6 +37,7 @@ use std::rc::Rc;
 
 mod annex_b;
 mod async_fn;
+mod dynamic_fn;
 mod eval;
 mod generator;
 mod iteration;
@@ -51,6 +52,7 @@ mod tagged;
 mod using;
 use generator::Hoisted;
 use iteration::Bind;
+pub use dynamic_fn::{compile_dynamic_function, DynamicFunctionKind};
 pub use eval::compile_direct_eval;
 pub use module::compile_module;
 pub use script::compile_script;
