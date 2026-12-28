@@ -72,7 +72,7 @@ impl Body<'_, '_> {
         let key = self.name(name)?;
         let fb = self.asm.feedback()?;
         self.asm.jump(Op::JumpFalse { a: found, to: 0 }, fallback);
-        self.asm.emit(Op::SetProp { o: obj, name: key, a: val, fb });
+        self.emit_set_prop(obj, key, val, fb);
         self.asm.jump(Op::Jump { to: 0 }, done);
         self.asm.bind(fallback);
         self.write_static(name, val)?;
@@ -137,10 +137,16 @@ impl Body<'_, '_> {
 
     pub(super) fn delete_ident(&mut self, name: Sym, d: u8) -> R {
         let scopes = self.dynamic_scopes_above(name);
-        if scopes.is_empty() {
-            return unsupported("delete of a name");
+        if !scopes.is_empty() {
+            return self.with_delete(&scopes, name, d);
         }
-        self.with_delete(&scopes, name, d)
+        if self.find(name).is_some() {
+            self.asm.emit(Op::LoadImm { d, v: Imm::False });
+        } else {
+            let key = self.name(name)?;
+            self.asm.emit(Op::DeleteGlobal { d, name: key });
+        }
+        Ok(())
     }
 
     pub(super) fn try_with_assign(&mut self, name: Sym, a: &Assign, d: Option<u8>) -> R<bool> {
@@ -242,7 +248,7 @@ impl Body<'_, '_> {
         let done = self.asm.label();
         let key = self.name(name)?;
         self.asm.jump(Op::JumpFalse { a: found, to: 0 }, fallback);
-        self.asm.emit(Op::DeleteProp { d, o: obj, name: key });
+        self.emit_delete_prop(d, obj, key);
         self.asm.jump(Op::Jump { to: 0 }, done);
         self.asm.bind(fallback);
         if self.find(name).is_some() {

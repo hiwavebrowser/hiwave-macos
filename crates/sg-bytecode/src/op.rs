@@ -319,8 +319,12 @@ ops! {
     GetProp { d: W, o: R, name: Name, fb: Fb }
     /// An assignment: prototypes are searched for setters and read-only properties. Strict code throws when it fails.
     SetProp { o: R, name: Name, a: R, fb: Fb }
+    /// Always-strict `SetProp` (for strict class heritage / computed keys inside sloppy functions).
+    SetPropStrict { o: R, name: Name, a: R, fb: Fb }
     GetElem { d: W, o: R, k: R, fb: Fb }
     SetElem { o: R, k: R, a: R, fb: Fb }
+    /// Always-strict `SetElem` (for strict class heritage / computed keys inside sloppy functions).
+    SetElemStrict { o: R, k: R, a: R, fb: Fb }
     /// A literal's `name: a`: an own data property, whatever the prototypes hold.
     DefineProp { o: R, name: Name, a: R, fb: Fb }
     DefineElem { o: R, k: R, a: R }
@@ -340,8 +344,10 @@ ops! {
     ProtoOf { d: W, a: R }
     /// `super[k]`: reads `k` from `o`, with `this` for a getter. A `TypeError` when `o` is `null`.
     GetWith { d: W, o: R, k: R, this: R }
-    /// `super[k] = a`: assigns through `o` to `this`, as strict code does.
+    /// `super[k] = a`: assigns through `o` to `this`.
     SetWith { o: R, k: R, a: R, this: R }
+    /// Always-strict `SetWith`.
+    SetWithStrict { o: R, k: R, a: R, this: R }
     /// Constructs `f` with `new.target` `t` and the elements of `list`, an arguments object or an array.
     ConstructList { d: W, f: R, t: R, list: R }
     /// The `ReferenceError` of a second `super(...)`: `a` is `this`, which must still be the hole.
@@ -379,7 +385,11 @@ ops! {
     /// An array literal's missing element.
     PushHole { o: R }
     DeleteProp { d: W, o: R, name: Name }
+    /// Always-strict `DeleteProp`.
+    DeletePropStrict { d: W, o: R, name: Name }
     DeleteElem { d: W, o: R, k: R }
+    /// Always-strict `DeleteElem`.
+    DeleteElemStrict { d: W, o: R, k: R }
     /// `k in o`.
     In { d: W, k: R, o: R }
     InstanceOf { d: W, a: R, b: R }
