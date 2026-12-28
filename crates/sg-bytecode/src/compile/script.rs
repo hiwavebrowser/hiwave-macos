@@ -118,6 +118,11 @@ pub fn compile_script(source: &str, stack: usize) -> R<Rc<Function>> {
                 }
             }
         }
+        if !strict {
+            let annex_b = annex_b_function_declarations_names(&script);
+            let blocked = f.unit.top_lex.clone();
+            annex_b::emit_global_annex_b(f, &annex_b, &blocked, &mut declared)?;
+        }
 
         let result = f.temp()?;
         f.undefined(result);

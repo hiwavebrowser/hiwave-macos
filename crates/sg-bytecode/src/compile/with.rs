@@ -36,6 +36,7 @@ impl Body<'_, '_> {
             with_obj: true,
             eval_vars: false,
             var_scope: false,
+            block_lex: false,
         });
         let res = self.statement(w.statement());
         self.chain.pop();

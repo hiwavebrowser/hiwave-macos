@@ -22,7 +22,8 @@ use boa_ast::function::{
 use boa_ast::pattern::{ArrayPattern, ArrayPatternElement, ObjectPattern, ObjectPatternElement, Pattern};
 use boa_ast::property::{MethodDefinitionKind, PropertyName};
 use boa_ast::operations::{
-    bound_names, contains, lexically_declared_names, var_declared_names, var_scoped_declarations, ContainsSymbol, VarScopedDeclaration,
+    annex_b_function_declarations_names, bound_names, contains, lexically_declared_names, var_declared_names,
+    var_scoped_declarations, ContainsSymbol, VarScopedDeclaration,
 };
 use boa_ast::scope::{FunctionScopes, Scope};
 use boa_ast::statement::iteration::{ForInLoop, ForLoopInitializer, ForOfLoop, IterableLoopInitializer};
@@ -34,6 +35,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+mod annex_b;
 mod async_fn;
 mod eval;
 mod generator;
@@ -142,6 +144,9 @@ pub fn compile(source: &str, stack: usize) -> R<Rc<Function>> {
                     }
                 }
             }
+            let annex_b = annex_b_function_declarations_names(&script);
+            let blocked: HashSet<Sym> = lexically_declared_names(&script).into_iter().collect();
+            annex_b::emit_global_annex_b(f, &annex_b, &blocked, &mut declared)?;
         }
         f.statements(script.statements())
     })
@@ -216,6 +221,8 @@ struct ScopeRec {
     with_obj: bool,
     eval_vars: bool,
     var_scope: bool,
+    /// True for a `Block` or `Switch` lexical scope whose function bindings shadow Annex B hoisting.
+    block_lex: bool,
 }
 
 struct Target {
@@ -379,6 +386,12 @@ struct Body<'a, 'b> {
     /// The code of a module: the bindings of the function around it are its own.
     module: bool,
     has_direct_eval: bool,
+    /// Enclosing `VariableEnvironment` scope index for Annex B.3.2 hoisting (`None` for global scope).
+    fn_var_scope: Option<usize>,
+    /// True when compiling a sloppy direct `eval` inside a function.
+    eval_in_fn: bool,
+    /// Formal parameters (and `arguments` when needed) excluded from Annex B.3.2.1 hoisting in this function.
+    annex_b_blocked: HashSet<Sym>,
 }
 
 /// A property of an object: both in registers, or the name a constant.
@@ -428,6 +441,7 @@ impl<'a> Unit<'a> {
                 jumped_over: false, uses_this: false, fields_first: false, generator: None, async_ctx: None,
                 using_stacks: Vec::new(),
                 ctx: Context::default(), derived: false, number_key: false, module: false, completion: None, has_direct_eval: false,
+                fn_var_scope: None, eval_in_fn: false, annex_b_blocked: HashSet::new(),
             };
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
@@ -692,7 +706,7 @@ impl<'a> Body<'a, '_> {
                 self.free(r);
             }
         }
-        self.chain.push(ScopeRec { function: self.depth, env, names, private, id, with_obj: false, eval_vars: false, var_scope: false });
+        self.chain.push(ScopeRec { function: self.depth, env, names, private, id, with_obj: false, eval_vars: false, var_scope: false, block_lex: false });
         Ok(())
     }
 
@@ -1576,13 +1590,13 @@ impl<'a> Body<'a, '_> {
     ) -> R {
         let parser_split = params.has_expressions();
         let split = parser_split || iteration::has_unclosed_pattern(params);
-        let vars = var_declared_names(body);
         let functions = last_functions(var_scoped_declarations(body))?;
         // `arguments` is the object unless the name is a parameter's, or (with no default expressions) a function's
         // or a `let`'s in the body; an arrow function reads the one outside it.
         let named = |n: Sym| n == Sym::ARGUMENTS;
         let hidden = params.as_ref().iter().any(|p| bound_names(p.variable()).into_iter().any(named))
             || (!split && (functions.iter().any(|d| named(d.name())) || lexically_declared_names(body).into_iter().any(named)));
+        let vars = self.function_vars(params, body, hidden);
         let has_eval = self.init_eval_flags(params, body);
         // Beside default expressions a body `var arguments` is a new variable that starts as the object, so the
         // object is wanted even when no code names the parameters' own `arguments`.
@@ -1752,8 +1766,8 @@ impl<'a> Body<'a, '_> {
 
     fn declaration(&mut self, d: &Declaration) -> R {
         match d {
-            // Created on entry to the function or block.
-            Declaration::FunctionDeclaration(_) => Ok(()),
+            // Created on entry to the function or block; sloppy block/switch decls copy to varEnv here.
+            Declaration::FunctionDeclaration(f) => self.annex_b_copy(f.name().sym()),
             Declaration::Lexical(d) => self.lexical(d),
             Declaration::ClassDeclaration(c) => self.class_declaration(c),
             // Created on entry to the function or block.
@@ -1913,7 +1927,10 @@ impl<'a> Body<'a, '_> {
                 self.labels.push(l.label());
                 match l.item() {
                     LabelledItem::Statement(s) => self.statement(s),
-                    LabelledItem::FunctionDeclaration(_) => unsupported("a labelled function"),
+                    LabelledItem::FunctionDeclaration(_) => {
+                        self.labels.clear();
+                        Ok(())
+                    }
                 }
             }
             Statement::Throw(t) => {
@@ -1958,28 +1975,37 @@ impl<'a> Body<'a, '_> {
         let v = self.temp()?;
         self.expr_to(s.val(), v)?;
         let analysed: Vec<&Scope> = s.scope().into_iter().collect();
-        self.enter(&analysed, |f, d| s.cases().iter().for_each(|c| f.lexical_decls(c.body(), d)))?;
-        if s.cases().iter().flat_map(|c| c.body().statements()).any(|i| matches!(i, StatementListItem::Declaration(d) if !matches!(**d, Declaration::Lexical(_) | Declaration::ClassDeclaration(_)))) {
-            return unsupported("a function in a switch");
-        }
+        let case_bodies: Vec<&StatementList> = s.cases().iter().map(|c| c.body()).collect();
+        self.enter_block_decls(&analysed, &case_bodies)?;
         // A case can be reached without passing the declarations in the cases above it.
         let outer = std::mem::replace(&mut self.jumped_over, true);
         let end = self.asm.label();
         let starts: Vec<Label> = s.cases().iter().map(|_| self.asm.label()).collect();
-        for (case, &start) in s.cases().iter().zip(&starts) {
-            if let Some(e) = case.condition() {
-                let top = self.top;
-                let b = self.expr(e)?;
-                self.compare_branch(RelationalOp::StrictEqual, v, b, start, true)?;
-                self.top = top;
-            }
-        }
-        let default = s.cases().iter().position(|c| c.is_default()).map_or(end, |i| starts[i]);
-        self.asm.jump(Op::Jump { to: 0 }, default);
+        let has_using = case_bodies.iter().filter_map(|b| using::using_mode(b)).fold(None, |a, b| Some(a.unwrap_or(false) || b));
         self.targets.push(Target { labels, plain: true, on_break: end, on_continue: None, finally: None });
-        for (case, &start) in s.cases().iter().zip(&starts) {
-            self.asm.bind(start);
-            self.statements(case.body())?;
+        let run_cases = |f: &mut Self| -> R {
+            let done = f.asm.label();
+            for (case, &start) in s.cases().iter().zip(&starts) {
+                if let Some(e) = case.condition() {
+                    let top = f.top;
+                    let b = f.expr(e)?;
+                    f.compare_branch(RelationalOp::StrictEqual, v, b, start, true)?;
+                    f.top = top;
+                }
+            }
+            let default = s.cases().iter().position(|c| c.is_default()).map_or(done, |i| starts[i]);
+            f.asm.jump(Op::Jump { to: 0 }, default);
+            for (case, &start) in s.cases().iter().zip(&starts) {
+                f.asm.bind(start);
+                f.statements(case.body())?;
+            }
+            f.asm.bind(done);
+            Ok(())
+        };
+        if let Some(has_await) = has_using {
+            self.with_using_scope(has_await, run_cases)?;
+        } else {
+            run_cases(self)?;
         }
         self.targets.pop();
         self.asm.bind(end);

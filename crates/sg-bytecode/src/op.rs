@@ -290,6 +290,9 @@ ops! {
     StoreGlobalStrict { name: Name, a: R, fb: Fb }
     /// A `var`: creates the global as `undefined` if there is none.
     DeclareVar { name: Name }
+    /// Sloppy Annex B block-function assignment directly into the global object record (skipped if shadowed by a
+    /// global lexical binding).
+    StoreGlobalVar { name: Name, a: R }
     DeclareFunction { name: Name, a: R }
     /// Classic script prologue: rejects a top-level lexical binding that clashes with an existing lexical binding or
     /// non-configurable own global property.

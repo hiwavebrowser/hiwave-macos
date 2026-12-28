@@ -138,55 +138,8 @@ impl<'a> Body<'a, '_> {
 
     /// Compiles a block's hoisted function, generator, and async declarations and its body.
     pub(super) fn block_body(&mut self, list: &StatementList, scope: Option<&Scope>) -> R {
-        let mut functions = Vec::new();
-        let mut generators = Vec::new();
-        let mut async_fns = Vec::new();
-        let mut async_gens = Vec::new();
-        for item in list.statements() {
-            let StatementListItem::Declaration(d) = item else { continue };
-            match &**d {
-                Declaration::FunctionDeclaration(f) => functions.push(f),
-                Declaration::GeneratorDeclaration(g) => generators.push(g),
-                Declaration::AsyncFunctionDeclaration(a) => async_fns.push(a),
-                Declaration::AsyncGeneratorDeclaration(g) => async_gens.push(g),
-                _ => {}
-            }
-        }
-        if !functions.is_empty() && !self.flags.strict {
-            return unsupported("a function in a block of sloppy code");
-        }
         let analysed: Vec<&Scope> = scope.into_iter().collect();
-        self.enter(&analysed, |f, s| {
-            s.extend(functions.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
-            s.extend(generators.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
-            s.extend(async_fns.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
-            s.extend(async_gens.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
-            f.lexical_decls(list, s);
-        })?;
-        for d in functions {
-            let t = self.temp()?;
-            self.closure_of(d, t)?;
-            self.initialise(d.name().sym(), t)?;
-            self.free(t);
-        }
-        for d in generators {
-            let t = self.temp()?;
-            self.generator_declaration(d, t)?;
-            self.initialise(d.name().sym(), t)?;
-            self.free(t);
-        }
-        for d in async_fns {
-            let t = self.temp()?;
-            self.async_declaration(d, t)?;
-            self.initialise(d.name().sym(), t)?;
-            self.free(t);
-        }
-        for d in async_gens {
-            let t = self.temp()?;
-            self.async_generator_declaration(d, t)?;
-            self.initialise(d.name().sym(), t)?;
-            self.free(t);
-        }
+        self.enter_block_decls(&analysed, &[list])?;
         if let Some(has_await) = using::using_mode(list) {
             self.with_using_scope(has_await, |f| f.statements(list))
         } else {

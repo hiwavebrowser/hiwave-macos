@@ -349,6 +349,7 @@ impl<S: Store> Vm<S> {
             | Op::StoreGlobal { name, .. }
             | Op::StoreGlobalStrict { name, .. }
             | Op::DeclareVar { name }
+            | Op::StoreGlobalVar { name, .. }
             | Op::DeclareFunction { name, .. }
             | Op::CheckGlobalLex { name }
             | Op::CheckGlobalVar { name, .. }
@@ -724,6 +725,7 @@ impl<S: Store> Vm<S> {
             | Op::StoreGlobal { .. }
             | Op::StoreGlobalStrict { .. }
             | Op::DeclareVar { .. }
+            | Op::StoreGlobalVar { .. }
             | Op::DeclareFunction { .. }
             | Op::CheckGlobalLex { .. }
             | Op::CheckGlobalVar { .. }
@@ -1326,7 +1328,7 @@ impl<S: Store> Vm<S> {
                         }
                     }
                     // Everything about objects is out of the loop: see `object_op`.
-                    Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::DeclareFunction { .. }
+                    Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::StoreGlobalVar { .. } | Op::DeclareFunction { .. }
                     | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. } | Op::DeleteGlobal { .. }
                     | Op::NewObject { .. }
                     | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }

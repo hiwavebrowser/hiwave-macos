@@ -22,15 +22,16 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
 
     let pre_scopes = intern_eval_scopes(&mut interner, &site.scopes);
     let var_decls = var_scoped_declarations(&script);
+    let eval_blocked = eval_lex_blockers(site, &pre_scopes, &script);
     if !eval_strict {
-        check_sloppy_eval_conflicts(site, &pre_scopes, &var_decls, &interner)?;
+        check_sloppy_eval_conflicts(&eval_blocked, &var_decls, &interner)?;
     }
 
     let unit = Unit::new(&mut interner, source);
     let mut chain: Vec<ScopeRec> = pre_scopes
         .into_iter()
         .enumerate()
-        .map(|(idx, (with_obj, eval_vars, var_scope, names))| ScopeRec {
+        .map(|(idx, (with_obj, eval_vars, var_scope, block_lex, names))| ScopeRec {
             function: 0,
             env: Some(0),
             names,
@@ -39,14 +40,18 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
             with_obj,
             eval_vars,
             var_scope,
+            block_lex,
         })
         .collect();
 
     let has_nested_eval = contains(&script, ContainsSymbol::DirectEval);
     let flags = Flags { strict: eval_strict, arrow: site.arrow, ..Flags::default() };
     let eval_in_fn = site.in_function;
+    let annex_b = if eval_strict { Vec::new() } else { annex_b_function_declarations_names(&script) };
     unit.function(&mut chain, String::new(), flags, 0, 0, |f| {
         f.has_direct_eval = has_nested_eval;
+        f.eval_in_fn = eval_in_fn;
+        f.fn_var_scope = if eval_in_fn { f.chain.iter().rposition(|s| s.var_scope) } else { None };
         f.enter(&[&lexical], |f, s| {
             if eval_strict {
                 s.extend(var_declared_names(&script).into_iter().map(|n| Decl { name: n, kind: Kind::Var, value: None }));
@@ -61,9 +66,9 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
                 f.free(r);
             }
         } else if !eval_in_fn {
-            emit_global_eval_decls(f, &var_decls)?;
+            emit_global_eval_decls(f, &var_decls, &annex_b, &eval_blocked)?;
         } else {
-            emit_fn_eval_decls(f, &var_decls)?;
+            emit_fn_eval_decls(f, &var_decls, &annex_b, &eval_blocked)?;
         }
 
         let result = f.temp()?;
@@ -76,7 +81,7 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
     })
 }
 
-fn intern_eval_scopes(interner: &mut Interner, scopes: &[EvalScope]) -> Vec<(bool, bool, bool, HashMap<Sym, Bound>)> {
+fn intern_eval_scopes(interner: &mut Interner, scopes: &[EvalScope]) -> Vec<(bool, bool, bool, bool, HashMap<Sym, Bound>)> {
     scopes
         .iter()
         .map(|scope| {
@@ -92,28 +97,36 @@ fn intern_eval_scopes(interner: &mut Interner, scopes: &[EvalScope]) -> Vec<(boo
                 };
                 names.insert(sym, Bound { kind, place: Place::Slot(b.slot), ready: false });
             }
-            (scope.with_obj, scope.eval_vars, scope.var_scope, names)
+            (scope.with_obj, scope.eval_vars, scope.var_scope, scope.block_lex, names)
         })
         .collect()
 }
 
-/// Sloppy direct `eval` var/lexical conflict check (ECMA-262 §19.2.1.3 step 6).
-fn check_sloppy_eval_conflicts(
+/// Collects lexical names between `var_scope` and the `eval` site (plus `eval`'s own top-level lexicals).
+fn eval_lex_blockers(
     site: &EvalSite,
-    pre_scopes: &[(bool, bool, bool, HashMap<Sym, Bound>)],
-    var_decls: &[VarScopedDeclaration],
-    interner: &Interner,
-) -> R {
+    pre_scopes: &[(bool, bool, bool, bool, HashMap<Sym, Bound>)],
+    script: &boa_ast::Script,
+) -> HashSet<Sym> {
     let var_scope_idx = site.scopes.iter().rposition(|s| s.var_scope);
     let check_from = if site.in_function { var_scope_idx.unwrap_or(site.scopes.len()) } else { 0 };
-    let mut lex_blocked: HashSet<Sym> = HashSet::new();
-    for (_, _, _, names) in pre_scopes.iter().skip(check_from) {
+    let mut lex_blocked: HashSet<Sym> = lexically_declared_names(script).into_iter().collect();
+    for (_, _, _, block_lex, names) in pre_scopes.iter().skip(check_from) {
         for (&sym, b) in names {
-            if matches!(b.kind, Kind::Let | Kind::Const) {
+            if *block_lex || matches!(b.kind, Kind::Let | Kind::Const) {
                 lex_blocked.insert(sym);
             }
         }
     }
+    lex_blocked
+}
+
+/// Sloppy direct `eval` var/lexical conflict check (ECMA-262 §19.2.1.3 step 6).
+fn check_sloppy_eval_conflicts(
+    lex_blocked: &HashSet<Sym>,
+    var_decls: &[VarScopedDeclaration],
+    interner: &Interner,
+) -> R {
     let check_sym = |sym: Sym| -> R {
         if lex_blocked.contains(&sym) {
             return Err(CompileError::Syntax(format!(
@@ -140,7 +153,12 @@ fn check_sloppy_eval_conflicts(
 }
 
 /// Global sloppy direct `eval` declarations: check global lex clashes, then declare configurable globals.
-fn emit_global_eval_decls(f: &mut Body<'_, '_>, var_decls: &[VarScopedDeclaration]) -> R {
+fn emit_global_eval_decls(
+    f: &mut Body<'_, '_>,
+    var_decls: &[VarScopedDeclaration],
+    annex_b: &[Sym],
+    blocked: &HashSet<Sym>,
+) -> R {
     let mut checked = HashSet::new();
     for d in var_decls {
         match d {
@@ -195,11 +213,17 @@ fn emit_global_eval_decls(f: &mut Body<'_, '_>, var_decls: &[VarScopedDeclaratio
             }
         }
     }
+    annex_b::emit_global_annex_b(f, annex_b, blocked, &mut declared)?;
     Ok(())
 }
 
 /// Sloppy function direct `eval` declarations: update existing static var slots or define on `eval_vars`.
-fn emit_fn_eval_decls(f: &mut Body<'_, '_>, var_decls: &[VarScopedDeclaration]) -> R {
+fn emit_fn_eval_decls(
+    f: &mut Body<'_, '_>,
+    var_decls: &[VarScopedDeclaration],
+    annex_b: &[Sym],
+    blocked: &HashSet<Sym>,
+) -> R {
     let var_scope_idx = f.chain.iter().rposition(|s| s.var_scope);
     let dyn_scope_idx = f.chain.iter().rposition(|s| s.eval_vars);
     let mut declared = HashSet::new();
@@ -253,6 +277,7 @@ fn emit_fn_eval_decls(f: &mut Body<'_, '_>, var_decls: &[VarScopedDeclaration]) 
             }
         }
     }
+    annex_b::emit_fn_eval_annex_b(f, annex_b, blocked, &mut declared)?;
     Ok(())
 }
 
@@ -279,16 +304,15 @@ impl Body<'_, '_> {
     }
 
     pub(super) fn mark_var_scope(&mut self) {
-        if !self.flags.arrow {
-            if let Some(last) = self.chain.last_mut() {
-                last.var_scope = true;
-            }
+        if let Some(idx) = self.chain.len().checked_sub(1) {
+            self.chain[idx].var_scope = true;
+            self.fn_var_scope = Some(idx);
         }
     }
 
-    /// For sloppy non-arrow functions that contain direct `eval`, allocates the dynamic `var` object scope.
+    /// For sloppy functions that contain direct `eval`, allocates the dynamic `var` object scope.
     pub(super) fn maybe_enter_eval_vars(&mut self, has_eval: bool) -> R {
-        if !self.flags.strict && !self.flags.arrow && has_eval {
+        if !self.flags.strict && has_eval {
             let (outer, dyn_env) = (self.env(), self.temp()?);
             self.asm.emit(Op::EvalVarEnv { d: dyn_env, outer });
             let id = self.next_scope;
@@ -302,6 +326,7 @@ impl Body<'_, '_> {
                 with_obj: false,
                 eval_vars: true,
                 var_scope: false,
+                block_lex: false,
             });
         }
         Ok(())
@@ -336,6 +361,7 @@ impl Body<'_, '_> {
                 with_obj: s.with_obj,
                 eval_vars: s.eval_vars,
                 var_scope: s.var_scope,
+                block_lex: s.block_lex,
                 bindings,
             });
         }
