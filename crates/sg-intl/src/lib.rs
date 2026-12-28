@@ -20,6 +20,7 @@ pub fn install<S: Store>(vm: &Vm<S>) {
     vm.set_sort_compare(sort_compare);
     vm.set_retag(retag);
     vm.set_segment(segment::boundaries);
+    vm.set_normalize(normalize);
 }
 
 /// The locales whose answers were compared with Chrome's.

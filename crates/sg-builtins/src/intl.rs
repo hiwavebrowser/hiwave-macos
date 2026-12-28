@@ -211,7 +211,7 @@ fn retag<S: Store>(cx: &Scope<'_, S>, form: TagForm, tag: &str) -> Result<String
 }
 
 /// `CanonicalizeLocaleList`.
-fn canonical_list<S: Store>(cx: &Scope<'_, S>, locales: Local) -> Result<Vec<String>, Halt> {
+pub(crate) fn canonical_list<S: Store>(cx: &Scope<'_, S>, locales: Local) -> Result<Vec<String>, Halt> {
     let mut list = Vec::new();
     each_tag(cx, locales, |cx, tag| {
         let tag = canonicalize_tag(cx, tag)?;
@@ -249,6 +249,19 @@ fn supported_for<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, asker: &'s
     let supported: Vec<String> = list
         .into_iter()
         .filter(|tag| best_available(base_locale_of(tag), names).is_some())
+        .collect();
+    array_of(cx, &supported)
+}
+
+fn supported_canonical<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, asker: &'static str) -> Out<'s> {
+    let list = canonical_list(cx, args.get(0))?;
+    Options::new(cx, args.get(1), asker)?.one_of("localeMatcher", &["best fit", "lookup"])?;
+    let supported: Vec<String> = list
+        .into_iter()
+        .filter(|tag| {
+            let lang = base_locale_of(tag).split('-').next().unwrap_or("");
+            !lang.eq_ignore_ascii_case("und") && !lang.eq_ignore_ascii_case("zxx")
+        })
         .collect();
     array_of(cx, &supported)
 }

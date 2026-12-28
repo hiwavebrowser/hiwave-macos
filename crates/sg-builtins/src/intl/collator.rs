@@ -37,26 +37,20 @@ fn read<S: Store>(cx: &Scope<'_, S>, locales: Local, options: Local) -> Result<i
     if !cx.is_undefined(collation) {
         let units = cx.to_units(collation)?;
         let letter = |u: &u16| u8::try_from(*u).is_ok_and(|c| c.is_ascii_alphanumeric());
-        if units.split(|&u| u == 45).any(|p| !(3..=8).contains(&p.len()) || !p.iter().all(letter)) {
+        if units.is_empty() || units.split(|&u| u == 45).any(|p| !(3..=8).contains(&p.len()) || !p.iter().all(letter)) {
             return Err(invalid(cx, "Invalid collation : ", &units));
-        }
-        if !"default".encode_utf16().eq(units) {
-            return Err(Halt::Unsupported("a named collation"));
         }
     }
     let numeric = cx.to_boolean(opts.get("numeric")?);
     let case = opts.one_of("caseFirst", &CASE)?;
     let sensitivity = opts.one_of("sensitivity", &SENSITIVITY)?;
     let ignore = cx.to_boolean(opts.get("ignorePunctuation")?);
-    if usage != 0 {
-        return Err(Halt::Unsupported("search collation"));
-    }
-    Ok(((lang << 6) | (case << 4) | (sensitivity << 2) | ((numeric as usize) << 1) | ignore as usize) as i32)
+    Ok(((usage << 12) | (lang << 6) | (case << 4) | (sensitivity << 2) | ((numeric as usize) << 1) | ignore as usize) as i32)
 }
 
 fn unpack(bits: i32) -> Collation {
     Collation {
-        locale: super::resolved_lang(LANGS, bits as usize >> 6),
+        locale: super::resolved_lang(LANGS, (bits as usize >> 6) & 63),
         numeric: bits & 2 != 0,
         ignore_punctuation: bits & 1 != 0,
         case_first: CASE[(bits as usize >> 4) & 3],
@@ -93,8 +87,8 @@ fn resolved<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let options = unpack(bits);
     let result = cx.object()?;
     let put = |key: &str, value: Local| cx.create(result, cx.key(key)?, value);
-    put("locale", cx.string(super::resolved_lang(LANGS, bits as usize >> 6))?)?;
-    put("usage", cx.string("sort")?)?;
+    put("locale", cx.string(super::resolved_lang(LANGS, (bits as usize >> 6) & 63))?)?;
+    put("usage", cx.string(if (bits >> 12) & 1 != 0 { "search" } else { "sort" })?)?;
     put("sensitivity", cx.string(options.sensitivity)?)?;
     put("ignorePunctuation", cx.boolean(options.ignore_punctuation))?;
     put("collation", cx.string("default")?)?;
@@ -134,7 +128,7 @@ fn order<'s, S: Store>(cx: &'s Scope<'_, S>, a: Local, b: Local, bits: i32) -> O
     cx.charge(work(m).saturating_add(work(n)))?;
     let result = cx.store().with_string(cx.peek(a), |left| {
         cx.store().with_string(cx.peek(b), |right| {
-            if bits & 63 == 0 && bits >> 6 < 2 {
+            if bits & 63 == 0 && ((bits >> 6) & 63) < 2 {
                 cx.collate("en", left, right)
             } else {
                 cx.sort_compare(unpack(bits), left, right)
