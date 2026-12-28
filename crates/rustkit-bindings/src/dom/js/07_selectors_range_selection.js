@@ -153,6 +153,7 @@
     // `new Document()`: a new document with no children.
     MAKE.Document = function () {
         var d = new g.DOMParser().parseFromString('<html></html>', 'text/html');
+        Object.setPrototypeOf(d, Document.prototype);
         while (d.firstChild) d.removeChild(d.firstChild);
         return d;
     };
