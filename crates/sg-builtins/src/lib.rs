@@ -37,10 +37,12 @@ mod proxy;
 mod reflect;
 mod regexp;
 mod set;
+mod shared_buffer;
 mod sort;
 mod string;
 mod symbol;
 mod typed;
+pub use shared_buffer::install as install_shared_array_buffer;
 pub use typed::{blank_pixels, host_buffer, host_byte_array};
 mod weak;
 
@@ -74,6 +76,9 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     if cx.is_undefined(cx.at(kept::JOINING)) {
         cx.keep(kept::JOINING, cx.array()?);
     }
+    if cx.is_undefined(cx.at(kept::ATOMICS_WAITERS)) {
+        cx.keep(kept::ATOMICS_WAITERS, cx.array()?);
+    }
     let global = cx.at(intrinsic::GLOBAL);
     for name in GLOBALS {
         let key = cx.key(name)?;
@@ -93,6 +98,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     // The rest have no order among themselves.
     bigint::install(&cx)?;
     buffer::install(&cx)?;
+    shared_buffer::init(&cx)?;
     typed::install(&cx)?;
     dataview::install(&cx)?;
     atomics::install(&cx)?;

@@ -42,15 +42,15 @@ pub mod intrinsic {
         /// and length that stops the program when it is called.
         ARRAY_VALUES: 21, 1;
         /// An array with what the modules keep, once there is one: see `interp/module.rs`.
-        MODULES: 95, 1;
+        MODULES: 97, 1;
         /// An array of the arrays that tagged templates give their functions, once there is one.
-        TEMPLATES: 96, 1;
+        TEMPLATES: 98, 1;
         /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
-        FIRST_JOB: 97, 1;
-        LAST_JOB: 98, 1;
+        FIRST_JOB: 99, 1;
+        LAST_JOB: 100, 1;
     }
     /// Where the first frame starts.
-    pub const FLOOR: usize = 99;
+    pub const FLOOR: usize = 101;
 }
 
 /// The built-in library's: its own objects that are not reachable from a global. They are between
@@ -125,6 +125,10 @@ pub mod kept {
         LIST_FORMAT_PROTO: 93, 1;
         /// `%AsyncIteratorPrototype%`.
         ASYNC_ITERATOR_PROTO: 94, 1;
+        /// `%SharedArrayBuffer.prototype%`.
+        SHARED_BUFFER: 95, 1;
+        /// Agent-wide `Atomics.waitAsync` waiter list.
+        ATOMICS_WAITERS: 96, 1;
     }
 }
 
@@ -136,6 +140,7 @@ pub const fn is_agent_register(slot: usize) -> bool {
             | kept::SYMBOL_BY_KEY
             | kept::KEY_BY_SYMBOL
             | kept::REJECTED
+            | kept::ATOMICS_WAITERS
             | intrinsic::FIRST_JOB
             | intrinsic::LAST_JOB
     )
