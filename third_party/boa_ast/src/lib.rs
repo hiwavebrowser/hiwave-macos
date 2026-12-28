@@ -25,6 +25,7 @@
 )]
 
 mod module_item_list;
+mod name;
 mod position;
 mod punctuator;
 mod source;
@@ -44,7 +45,6 @@ pub mod statement;
 pub mod visitor;
 
 use boa_interner::{Interner, Sym, ToIndentedString, ToInternedString};
-use boa_string::{JsStr, JsString};
 use expression::Identifier;
 
 pub use self::{
@@ -52,6 +52,7 @@ pub use self::{
     expression::Expression,
     keyword::Keyword,
     module_item_list::{ModuleItem, ModuleItemList},
+    name::AstName,
     position::{
         LinearPosition, LinearSpan, LinearSpanIgnoreEq, Position, PositionGroup, Span, Spanned,
     },
@@ -114,25 +115,24 @@ impl ToStringEscaped for [u16] {
     }
 }
 
-pub(crate) trait ToJsString {
-    fn to_js_string(&self, interner: &Interner) -> JsString;
-}
+/// HIWAVE PATCH (ast-name-utf16): replaces `ToJsString` so scope analysis works
+/// on borrowed UTF-16 slices for lookups and AST-owned [`AstName`]s for stored bindings.
+pub(crate) trait ToAstName {
+    fn as_utf16<'a>(&self, interner: &'a Interner) -> &'a [u16];
 
-impl ToJsString for Sym {
-    #[allow(clippy::cast_possible_truncation)]
-    fn to_js_string(&self, interner: &Interner) -> JsString {
-        let utf16 = interner.resolve_expect(*self).utf16();
-        if interner.is_latin1(*self) {
-            let bytes: Vec<u8> = utf16.iter().map(|&c| c as u8).collect();
-            JsString::from(JsStr::latin1(&bytes))
-        } else {
-            JsString::from(utf16)
-        }
+    fn to_ast_name(&self, interner: &Interner) -> AstName {
+        AstName::from_utf16(self.as_utf16(interner))
     }
 }
 
-impl ToJsString for Identifier {
-    fn to_js_string(&self, interner: &Interner) -> JsString {
-        self.sym().to_js_string(interner)
+impl ToAstName for Sym {
+    fn as_utf16<'a>(&self, interner: &'a Interner) -> &'a [u16] {
+        interner.resolve_expect(*self).utf16()
+    }
+}
+
+impl ToAstName for Identifier {
+    fn as_utf16<'a>(&self, interner: &'a Interner) -> &'a [u16] {
+        self.sym().as_utf16(interner)
     }
 }

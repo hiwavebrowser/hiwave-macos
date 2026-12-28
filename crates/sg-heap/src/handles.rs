@@ -65,11 +65,11 @@ impl<'h, W: Word> Scope<'h, W> {
         Escapable { scope: self.child(), slot }
     }
 
-    fn assert_innermost(&self) {
+    pub(crate) fn assert_innermost(&self) {
         assert_eq!(self.heap.depth.get(), self.depth, "a child of this scope is still open");
     }
 
-    fn root(&self, value: W) -> Local<'_> {
+    pub(crate) fn root(&self, value: W) -> Local<'_> {
         self.assert_innermost();
         let mut roots = self.heap.roots.borrow_mut();
         roots.push(value);

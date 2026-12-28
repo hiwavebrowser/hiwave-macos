@@ -1,15 +1,9 @@
-//! `of` is an ordinary identifier name; Boa 0.20.0's parser rejected it as a
-//! `let` binding (boa-dev/boa#4593, fixed upstream in 0.22.0). Minified React
-//! bundles name variables `of`; github's `react-core.js` and
-//! `landing-pages.js` died on it (Z2-C3 ledger).
-
-use boa_engine::{Context, Module, Source};
-use std::path::Path;
+use rustkit_js::{JsRuntime, JsValue};
 
 fn eval(src: &str) -> Result<String, String> {
-    let mut ctx = Context::default();
-    ctx.eval(Source::from_bytes(src))
-        .map(|v| v.display().to_string())
+    let mut ctx = JsRuntime::new().unwrap();
+    ctx.evaluate_script(src)
+        .map(|v| match v { JsValue::Number(n) => n.to_string(), other => panic!("{other:?}") })
         .map_err(|e| e.to_string())
 }
 
@@ -34,11 +28,7 @@ fn the_other_declaration_forms_and_for_of_still_work() {
     assert_eq!(eval("let get = 1, set = 2, from = 3, as = 4; get + set + from + as"), Ok("10".to_string()));
 }
 
-/// The construct from github's react-core.js (line 4, col 82960), reduced.
 #[test]
-fn the_react_core_construct_parses_as_a_module() {
-    let src = "export const op = {}; op.displayName = \"SoftNavOnlyNavLink\"; let of = e => { let t, r = [1, 2]; if (r) { let t; return t; } return e; }; export { of };";
-    let mut ctx = Context::default();
-    Module::parse(Source::from_bytes(src).with_path(Path::new("react-core.js")), None, &mut ctx)
-        .unwrap_or_else(|e| panic!("{e}"));
+fn of_can_be_exported_by_a_module() {
+    sg_bytecode::compile_module("let of = e => { if (e) { let t; return t; } return e; }; export { of };", 512 * 1024).expect("module");
 }

@@ -217,7 +217,7 @@ impl BigInt {
     }
 
     #[inline]
-    fn from_i128(value: i128) -> BigInt {
+    pub fn from_i128(value: i128) -> BigInt {
         BigInt::from_u128(value < 0, value.unsigned_abs())
     }
 

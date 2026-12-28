@@ -7,12 +7,14 @@ use crate::iterator::{not_iterable, Iteration};
 use crate::map::species;
 use crate::message::{key_text, register, tell, wrong_value, Part};
 use crate::object::{about_key, is_length, is_writable, refused_assignment};
-use crate::{built, constructor, create_from, element, kept, lacking, length_of, link, members, Out};
+use crate::{built, constructor, create_from, element, kept, length_of, link, members, Out};
 use sg_vm::{intrinsic, names, Args, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store, Word};
 
 mod elements;
+mod from_async;
 mod sorting;
 use elements::{find_at, get_at, seek, Answer};
+pub(crate) use sorting::comparison;
 use sorting::{sort, to_sorted};
 
 /// `2^53 - 1`: the longest an array-like may be.
@@ -45,8 +47,12 @@ const UNSCOPABLES: &[&str] = &[
 pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let cx = outer.child();
     let proto = cx.at(intrinsic::ARRAY_PROTO);
-    let statics =
-        [built("isArray", 1, is_array::<S>), built("from", 1, from::<S>), lacking("fromAsync"), built("of", 0, of::<S>)];
+    let statics = [
+        built("isArray", 1, is_array::<S>),
+        built("from", 1, from::<S>),
+        built("fromAsync", 1, from_async::from_async::<S>),
+        built("of", 0, of::<S>),
+    ];
     let array = constructor(&cx, "Array", 1, construct::<S>, proto, &statics)?;
     cx.keep(kept::ARRAY, array);
     species(&cx, array)?;
@@ -114,11 +120,17 @@ fn set_length<S: Store>(cx: &Scope<'_, S>, object: Local, length: u64) -> Result
     set_key(&scope, object, names::LENGTH, scope.number(length as f64))
 }
 
+/// Whether the object is an array with this `length`, and one that can be written.
+fn has_length<S: Store>(cx: &Scope<'_, S>, object: Local, length: u64) -> bool {
+    let (store, o) = (cx.store(), cx.peek(object));
+    store.class(o) == Class::Array && u64::from(store.length(o)) == length && store.length_writable(o)
+}
+
 fn set_key<S: Store>(cx: &Scope<'_, S>, object: Local, key: Key, value: Local) -> Result<(), Halt> {
     if cx.set_as(object, key, value, object)? {
         return Ok(());
     }
-    let length = is_length(cx, object, key) && is_writable(cx, object, key)?;
+    let length = is_length(cx, object, key)? && is_writable(cx, object, key)?;
     Err(refused_assignment(cx, object, key, length))
 }
 
@@ -142,7 +154,7 @@ fn create_at<S: Store>(cx: &Scope<'_, S>, object: Local, index: u64, value: Loca
         Ok(())
     } else if scope.has_own(object, key)? {
         Err(about_key(&scope, "Cannot redefine property: ", key, ""))
-    } else if !scope.is_extensible(object) {
+    } else if !scope.is_extensible(object)? {
         Err(about_key(&scope, "Cannot define property ", key, ", object is not extensible"))
     } else {
         // An element past the end of an array whose length is fixed.
@@ -179,7 +191,7 @@ fn array_of_length<'s, S: Store>(cx: &'s Scope<'_, S>, length: u64) -> Out<'s> {
 
 /// `ArraySpeciesCreate`.
 fn species_create<'s, S: Store>(cx: &'s Scope<'_, S>, original: Local, length: u64) -> Result<Answer<'s>, Halt> {
-    if !cx.is_array(original) {
+    if !cx.is_array(original)? {
         return Answer::plain(cx, length);
     }
     let mut c = cx.get(original, names::CONSTRUCTOR)?;
@@ -207,7 +219,8 @@ fn this_object<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>) -> Out<'s> {
     cx.to_object(args.this())
 }
 
-fn callback<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>) -> Result<Local<'s>, Halt> {
+/// The function to call for each element.
+pub(crate) fn callback<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>) -> Result<Local<'s>, Halt> {
     let f = args.get(0);
     if cx.is_callable(f) {
         Ok(f)
@@ -243,7 +256,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 fn is_array<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    Ok(cx.boolean(cx.is_array(args.get(0))))
+    Ok(cx.boolean(cx.is_array(args.get(0))?))
 }
 
 fn from<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -329,7 +342,7 @@ fn concat<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         let spreads = cx.is_object(item) && {
             let says = cx.get(item, Key::IS_CONCAT_SPREADABLE)?;
             if cx.is_undefined(says) {
-                cx.is_array(item)
+                cx.is_array(item)?
             } else {
                 cx.to_boolean(says)
             }
@@ -387,6 +400,13 @@ fn each<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>, what: Each) -> Out<'
     let length = length_of(cx, o)?;
     let f = callback(cx, &args)?;
     let this = args.get(1);
+    let method = match what {
+        Each::Visit => "Array.forEach",
+        Each::Every => "Array.every",
+        Each::Some => "Array.some",
+        Each::Map => "Array.map",
+        Each::Filter => "Array.filter",
+    };
     let out = match what {
         Each::Map => species_create(cx, o, length)?,
         Each::Filter => species_create(cx, o, 0)?,
@@ -397,7 +417,7 @@ fn each<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>, what: Each) -> Out<'
         let scope = cx.child();
         scope.charge(1)?;
         let Some(value) = find_at(&scope, o, k)? else { continue };
-        let answer = scope.call(f, this, &[value, scope.number(k as f64), o])?;
+        let answer = scope.callback(&args, method, f, this, &[value, scope.number(k as f64), o])?;
         match what {
             Each::Visit => {}
             Each::Every => {
@@ -459,10 +479,21 @@ fn fill<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Ok(o)
 }
 
-/// `FindViaPredicate`: the index and the value, or neither.
 fn find_via<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, backwards: bool, index: bool) -> Out<'s> {
     let o = this_object(cx, args)?;
-    let length = length_of(cx, o)?;
+    find_in(cx, args, o, length_of(cx, o)?, backwards, index)
+}
+
+/// `FindViaPredicate`: the index or the value, or neither. This and the others with a name in `_in` are the rest of a
+/// method of that name, once it is known what it goes through and how far: a typed array's method goes on here too.
+pub(crate) fn find_in<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    args: &Args<'s>,
+    o: Local,
+    length: u64,
+    backwards: bool,
+    index: bool,
+) -> Out<'s> {
     let f = callback(cx, args)?;
     let found = cx.string("")?;
     for i in 0..length {
@@ -549,7 +580,7 @@ fn flatten<S: Store>(
         if let (Some((f, this)), 1) = (map, levels.len()) {
             value = scope.call(f, this, &[value, scope.number(k as f64), source])?;
         }
-        if levels.len() as f64 <= depth && scope.is_array(value) {
+        if levels.len() as f64 <= depth && scope.is_array(value)? {
             if levels.len() == MAX_NESTING {
                 return Err(scope.range_error("Maximum call stack size exceeded"));
             }
@@ -567,7 +598,10 @@ fn flatten<S: Store>(
 
 fn includes<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let o = cx.to_object(args.this())?;
-    let length = length_of(cx, o)?;
+    includes_in(cx, &args, o, length_of(cx, o)?)
+}
+
+pub(crate) fn includes_in<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, o: Local, length: u64) -> Out<'s> {
     if length == 0 {
         return Ok(cx.boolean(false));
     }
@@ -585,7 +619,10 @@ fn includes<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let o = this_object(cx, &args)?;
-    let length = length_of(cx, o)?;
+    index_of_in(cx, &args, o, length_of(cx, o)?)
+}
+
+pub(crate) fn index_of_in<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, o: Local, length: u64) -> Out<'s> {
     if length == 0 {
         return Ok(cx.int(-1));
     }
@@ -606,7 +643,10 @@ fn index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn last_index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let o = cx.to_object(args.this())?;
-    let length = length_of(cx, o)?;
+    last_index_of_in(cx, &args, o, length_of(cx, o)?)
+}
+
+pub(crate) fn last_index_of_in<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, o: Local, length: u64) -> Out<'s> {
     if length == 0 {
         return Ok(cx.int(-1));
     }
@@ -633,14 +673,29 @@ fn last_index_of<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
 
 fn join<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let o = cx.to_object(args.this())?;
-    let length = length_of(cx, o)?;
+    join_in(cx, &args, o, length_of(cx, o)?)
+}
+
+pub(crate) fn join_in<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, o: Local, length: u64) -> Out<'s> {
     let separator = if cx.is_undefined(args.get(0)) { vec![u16::from(b',')] } else { cx.to_units(args.get(0))? };
     joined(cx, o, length, &separator, &|scope, value| scope.to_units(value))
 }
 
+pub(crate) fn join_with_sep<'s, S: Store>(cx: &'s Scope<'_, S>, o: Local, length: u64, separator: &[u16]) -> Out<'s> {
+    joined(cx, o, length, separator, &|scope, value| scope.to_units(value))
+}
+
 fn to_locale_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let o = cx.to_object(args.this())?;
-    let length = length_of(cx, o)?;
+    to_locale_string_in(cx, &args, o, length_of(cx, o)?)
+}
+
+pub(crate) fn to_locale_string_in<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    args: &Args<'s>,
+    o: Local,
+    length: u64,
+) -> Out<'s> {
     let name = cx.key("toLocaleString")?;
     joined(cx, o, length, &[u16::from(b',')], &|scope, value| {
         let method = scope.get(value, name)?;
@@ -690,15 +745,18 @@ fn join_all<'s, S: Store>(
         let scope = cx.child();
         scope.charge(1)?;
         if k > 0 {
+            if !sg_vm::string_fits(text.len().checked_add(separator.len())) {
+                return Err(cx.range_error("Invalid string length"));
+            }
             text.extend(separator);
         }
         let value = get_at(&scope, o, k)?;
         if !scope.is_nullish(value) {
-            text.extend(text_of(&scope, value)?);
-        }
-        // The longest string there can be: past it the result could not be made.
-        if !sg_vm::string_fits(Some(text.len())) {
-            return Err(cx.range_error("Invalid string length"));
+            let part = text_of(&scope, value)?;
+            if !sg_vm::string_fits(text.len().checked_add(part.len())) {
+                return Err(cx.range_error("Invalid string length"));
+            }
+            text.extend(part);
         }
     }
     cx.string_units(&text)
@@ -726,11 +784,23 @@ fn push<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
             "Pushing {count} elements on an array-like of length {length} is disallowed, as the total surpasses 2**53-1"
         )));
     }
+    // Whether the last element went in as one step, after which none of the program's code has run.
+    let mut direct = false;
     for item in args.iter() {
-        set_at(cx, o, length, item)?;
+        cx.charge(1)?;
+        direct = match u32::try_from(length) {
+            Ok(index) if index != u32::MAX => cx.put_element(o, index, item)?,
+            _ => false,
+        };
+        if !direct {
+            set_at(cx, o, length, item)?;
+        }
         length += 1;
     }
-    set_length(cx, o, length)?;
+    // An array whose `length` such a step has made what it is to be needs no assignment, if that would be allowed.
+    if !(direct && has_length(cx, o, length)) {
+        set_length(cx, o, length)?;
+    }
     Ok(cx.number(length as f64))
 }
 

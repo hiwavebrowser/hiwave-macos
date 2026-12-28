@@ -48,8 +48,8 @@ fn text(rt: &mut JsRuntime, script: &str) -> String {
 }
 
 fn collect() {
-    boa_gc::force_collect();
-    boa_gc::force_collect();
+    rustkit_js::collect();
+    rustkit_js::collect();
 }
 
 #[test]

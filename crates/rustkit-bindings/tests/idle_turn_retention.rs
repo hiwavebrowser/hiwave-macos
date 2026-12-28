@@ -120,14 +120,14 @@ fn idle_windows(held: usize) -> Vec<Window> {
     }
     let mut windows = Vec::new();
     for w in 0..4u64 {
-        let (bytes, (gc, _)) = (BYTES.load(Ordering::Relaxed), boa_gc::heap_threshold());
+        let (bytes, (gc, _)) = (BYTES.load(Ordering::Relaxed), rustkit_js::heap_threshold());
         for k in 0..250 {
             idle_turn(&b, 300 + w * 250 + k);
             if held > 0 {
                 std::mem::forget(vec![0u8; held].into_boxed_slice());
             }
         }
-        let (bytes_after, (gc_after, _)) = (BYTES.load(Ordering::Relaxed), boa_gc::heap_threshold());
+        let (bytes_after, (gc_after, _)) = (BYTES.load(Ordering::Relaxed), rustkit_js::heap_threshold());
         windows.push(Window { grew: bytes_after - bytes, counted: gc_after as isize - gc as isize });
     }
     windows

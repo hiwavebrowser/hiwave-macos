@@ -1366,3 +1366,35 @@ fn a_child_that_inherits_a_hovered_property_follows_it() {
         }
     }
 }
+
+#[test]
+fn direct_child_has_hover_only_restyles_the_parent() {
+    let (mut engine, view) = feed_page(20,
+        "body:has(> .btn:hover){background:red} .actions:has(> .btn:hover){background:#fee}");
+    let button = "document.getElementById('p3').querySelector('.btn')";
+    let actions = "document.getElementById('p3').querySelector('.actions')";
+    let at = centre(&mut engine, view, button);
+    clear_miss();
+    hover(&mut engine, view, at);
+    assert_eq!(last_miss(), "");
+    assert_eq!(skipped(&engine, view), 1);
+    assert_eq!(computed(&mut engine, view, actions, "background-color"), "rgb(255, 238, 238)");
+    assert_same(&painted(&engine, view), &painted_by_a_full_relayout(&mut engine, view), "over child");
+
+    hover(&mut engine, view, BESIDE);
+    assert_eq!(skipped(&engine, view), 2);
+    assert_eq!(computed(&mut engine, view, actions, "background-color"), "rgba(0, 0, 0, 0)");
+    assert_same(&painted(&engine, view), &painted_by_a_full_relayout(&mut engine, view), "off child");
+}
+
+#[test]
+fn direct_child_has_hover_keeps_deeper_and_mixed_arguments() {
+    for selector in [".post:has(> .actions .btn:hover)", ".post:has(> .title:hover, .btn:hover)"] {
+        let (mut engine, view) = feed_page(6, &format!("{selector}{{background:#fee}}"));
+        let at = centre(&mut engine, view, "document.getElementById('p3').querySelector('.btn')");
+        hover(&mut engine, view, at);
+        assert_eq!(computed(&mut engine, view, "document.getElementById('p3')", "background-color"),
+            "rgb(255, 238, 238)", "{selector}");
+        assert_same(&painted(&engine, view), &painted_by_a_full_relayout(&mut engine, view), selector);
+    }
+}

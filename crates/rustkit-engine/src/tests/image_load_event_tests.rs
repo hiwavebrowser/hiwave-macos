@@ -665,7 +665,7 @@ fn an_image_nothing_holds_hears_load_while_its_load_is_out() {
     while std::time::Instant::now() < end {
         std::thread::sleep(std::time::Duration::from_millis(20));
         let turn = rt.block_on(page.engine.pump_live(page.view, 16));
-        boa_gc::force_collect();
+        rustkit_js::collect();
         if turn.in_flight == 0 && !turn.yielded_for_frame && page.log().contains("unheld") {
             break;
         }
@@ -686,7 +686,7 @@ fn an_unheld_image_with_nothing_to_load_is_freed() {
         for _ in 0..n {
             std::thread::sleep(std::time::Duration::from_millis(20));
             let _ = rt.block_on(page.engine.pump_live(page.view, 16));
-            boa_gc::force_collect();
+            rustkit_js::collect();
         }
     };
     turns(&mut page, 3);
@@ -717,7 +717,7 @@ fn an_image_in_an_unheld_shadow_tree_hears_load_while_its_load_is_out() {
     while std::time::Instant::now() < end && !page.log().contains("shadow") {
         std::thread::sleep(std::time::Duration::from_millis(20));
         let _ = rt.block_on(page.engine.pump_live(page.view, 16));
-        boa_gc::force_collect();
+        rustkit_js::collect();
     }
     assert!(page.log().contains("shadow.load{true,40,30,/a.png?delay=200}"), "{}", page.log());
 }
@@ -735,7 +735,7 @@ fn an_unheld_image_is_freed_once_its_load_is_done() {
         for _ in 0..n {
             std::thread::sleep(std::time::Duration::from_millis(20));
             let _ = rt.block_on(page.engine.pump_live(page.view, 16));
-            boa_gc::force_collect();
+            rustkit_js::collect();
         }
     };
     turns(&mut page, 3);

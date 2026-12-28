@@ -511,6 +511,8 @@ pub(crate) struct HasPointer {
     pub(crate) subject: AncestorCompound,
     /// The argument's compounds that carry the pseudo-class, marks left out.
     pub(crate) inner: Vec<AncestorCompound>,
+    /// Every relevant member tests the state directly on a single child.
+    pub(crate) child_only: bool,
     /// How many later siblings of a subject the rule can style.
     pub(crate) reach: usize,
 }
@@ -697,6 +699,7 @@ impl PointerReads {
     pub(crate) fn note_has(&mut self, arg: &str, subject: &AncestorCompound, mark: &str, reach: usize) -> usize {
         let name = pointer_mark_name(mark);
         let mut inner = PointerReads::default();
+        let mut child_only = true;
         let mut found = 0;
         for member in SelectorMatcher::split_top_level_commas(arg) {
             let member = member.trim();
@@ -709,6 +712,11 @@ impl PointerReads {
                 continue;
             }
             let prepared = SelectorMatcher.prepared_selector(relative);
+            // A combinator or a state nested in a functional pseudo can
+            // read the state on another node. Keep the ancestor walk then.
+            child_only &= member.starts_with('>') && matches!(&*prepared,
+                PreparedSelector::Complex { compounds, .. } if compounds.len() == 1
+                    && compounds[0].classes.iter().filter(|c| *c == mark).count() == named);
             let filed = inner.note_prepared(&prepared, mark, 0);
             if filed == named && inner.has.is_empty() {
                 found += filed;
@@ -717,6 +725,7 @@ impl PointerReads {
         if found > 0 {
             self.has.push(HasPointer {
                 subject: Self::merged(None, subject),
+                child_only,
                 inner: inner.compounds.into_iter().map(|c| c.compound).collect(),
                 reach,
             });

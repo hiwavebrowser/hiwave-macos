@@ -310,7 +310,7 @@ impl ViewControl {
     }
 
     /// The word itself, for Boa.
-    #[cfg_attr(not(feature = "boa"), allow(dead_code))]
+    #[allow(dead_code)]
     pub(crate) fn word(&self) -> &Arc<AtomicU64> {
         &self.interrupt
     }

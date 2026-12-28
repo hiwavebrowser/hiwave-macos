@@ -2,6 +2,9 @@
 //!
 //! This module provides the macOS-specific implementation of ViewHost,
 //! using NSView for rendering surfaces and TAO window handles.
+//!
+//! objc 0.2's `msg_send!` tests `feature = "cargo-clippy"`, which this toolchain does not declare.
+#![allow(unexpected_cfgs)]
 
 use crate::{Bounds, ViewHostError, ViewId};
 #[cfg(target_os = "macos")]

@@ -17,8 +17,8 @@ use rustkit_js::{JsRuntime, JsValue, ModuleState, RealmId};
 use std::rc::{Rc, Weak};
 
 fn collect() {
-    boa_gc::force_collect();
-    boa_gc::force_collect();
+    rustkit_js::collect();
+    rustkit_js::collect();
 }
 
 /// A child realm with a token-owning native that runs a module root to completion; the realm and

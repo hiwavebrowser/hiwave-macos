@@ -1,6 +1,7 @@
 //! What the library's errors say: V8's messages, which name a value of the program in a way of their own.
 use crate::string::text::{length, work, MAX_LENGTH};
 use crate::{absent, kept, Out};
+use sg_vm::typed::slots::BYTES;
 use sg_vm::{intrinsic, names, Attrs, Class, ErrorKind, Halt, Key, Kind, Local, Scope, Store};
 
 /// Whether a string can hold `name: message` of these lengths, or the one of them that is not empty.
@@ -97,7 +98,7 @@ pub(crate) fn key_text<S: Store>(cx: &Scope<'_, S>, key: Key) -> Result<Vec<u16>
 }
 
 /// `Symbol(description)`, where a description of more than 128 units has lost its middle, as in V8's messages.
-fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<Vec<u16>, Halt> {
+pub(crate) fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<Vec<u16>, Halt> {
     let scope = cx.child();
     let description = scope.symbol_description(symbol)?;
     let mut text: Vec<u16> = "Symbol(".encode_utf16().collect();
@@ -119,6 +120,11 @@ fn symbol_text<S: Store>(cx: &Scope<'_, S>, symbol: Local) -> Result<Vec<u16>, H
 /// here: a function of the program is its source text, which the engine does not keep.
 pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<Vec<u16>>, Halt> {
     let scope = cx.child();
+    let value = if scope.is_object(value) && scope.class(value) == Class::Proxy {
+        scope.unwrap_proxy(value)?
+    } else {
+        value
+    };
     if scope.kind(value) == Kind::Symbol {
         return symbol_text(&scope, value).map(Some);
     }
@@ -163,7 +169,11 @@ pub(crate) fn shown<S: Store>(cx: &Scope<'_, S>, value: Local) -> Result<Option<
         }
     }
     let tag = plain(&scope, value, Key::TO_STRING_TAG)?;
-    let tag = if scope.is_string(tag) { text_of(&scope, tag)? } else { units(class_name(scope.class(value)).to_owned()) };
+    let class = scope.class(value);
+    // A typed array on a resizable buffer is only an object here.
+    let resizable = class.element_size().is_some() && scope.bytes_info(scope.slot(value, BYTES)?).maximum.is_some();
+    let name = class_name(if resizable { Class::Ordinary } else { class });
+    let tag = if scope.is_string(tag) { text_of(&scope, tag)? } else { units(name.to_owned()) };
     let mut text = units("[object ".to_owned());
     text.extend(tag);
     text.push(u16::from(b']'));
@@ -181,12 +191,29 @@ fn class_name(class: Class) -> &'static str {
         Class::BigInt => "BigInt",
         Class::Arguments => "Arguments",
         Class::Date => "Date",
+        Class::RegExp => "RegExp",
         Class::Map => "Map",
         Class::Set => "Set",
+        Class::WeakMap => "WeakMap",
+        Class::WeakSet => "WeakSet",
         Class::MapIterator => "Map Iterator",
         Class::SetIterator => "Set Iterator",
         Class::ArrayBuffer => "ArrayBuffer",
+        Class::SharedArrayBuffer => "SharedArrayBuffer",
+        Class::Uint8Array => "Uint8Array",
+        Class::Int8Array => "Int8Array",
+        Class::Uint16Array => "Uint16Array",
+        Class::Int16Array => "Int16Array",
+        Class::Uint32Array => "Uint32Array",
+        Class::Int32Array => "Int32Array",
+        Class::Uint8ClampedArray => "Uint8ClampedArray",
+        Class::Float32Array => "Float32Array",
+        Class::Float64Array => "Float64Array",
+        Class::Float16Array => "Float16Array",
+        Class::BigInt64Array => "BigInt64Array",
+        Class::BigUint64Array => "BigUint64Array",
         Class::ArrayIterator => "Array Iterator",
+        Class::AsyncGenerator => "AsyncGenerator",
         _ => "Object",
     }
 }
@@ -270,9 +297,7 @@ fn joined(name: Vec<u16>, message: Vec<u16>) -> Vec<u16> {
 
 /// A register that starts with `object` in it, for a walk that puts one object after another there.
 pub(crate) fn register<'s, S: Store>(cx: &'s Scope<'_, S>, object: Local) -> Out<'s> {
-    let register = cx.proto(object)?;
-    cx.assign(register, object);
-    Ok(register)
+    cx.fresh(object)
 }
 
 /// Leaves in the register `at` the object with a property `key`: the one that is there, or the first it inherits
@@ -281,6 +306,9 @@ pub(crate) fn nearest_in<S: Store>(cx: &Scope<'_, S>, at: Local, key: Key) -> Re
     loop {
         let each = cx.child();
         each.charge(1)?;
+        if each.class(at) == Class::Proxy {
+            return Ok(None);
+        }
         if let Some((attrs, ..)) = each.own(at, key)? {
             return Ok(Some(attrs));
         }

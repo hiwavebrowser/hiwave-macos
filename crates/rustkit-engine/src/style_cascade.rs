@@ -1231,6 +1231,7 @@ impl layout_ctx::LayoutCtx {
 
         // Needs all three line-clamp properties, whatever their order.
         style.apply_webkit_box_display();
+        compute_overflow_axes(&mut style);
 
         style.settle_animation_opacity(stylesheets);
 

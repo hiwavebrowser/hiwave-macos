@@ -72,26 +72,11 @@ fn the_wsl_lexer_pattern_reads_the_match_length() {
 /// realm's `RegExp` (frames run in their own realms on the same thread).
 #[test]
 fn a_match_in_one_realm_is_not_visible_from_another() {
-    use boa_engine::{Context, Source};
-    let mut context = Context::default();
-    let other = context.create_realm().expect("realm");
-    context
-        .eval(Source::from_bytes(r#"/se(cr)et/.test("a secret here")"#))
-        .expect("match in the first realm");
-    let outer = context.enter_realm(other);
-    let seen = context
-        .eval(Source::from_bytes("[RegExp.lastMatch, RegExp.input, RegExp.$1].join('|')"))
-        .expect("read in the second realm")
-        .to_string(&mut context)
-        .expect("string")
-        .to_std_string_escaped();
-    context.enter_realm(outer);
-    assert_eq!(seen, "||", "the second realm sees nothing from the first realm's match");
-    let first = context
-        .eval(Source::from_bytes("RegExp.lastMatch"))
-        .expect("read in the first realm")
-        .to_string(&mut context)
-        .expect("string")
-        .to_std_string_escaped();
-    assert_eq!(first, "secret", "the first realm still sees its own match");
+    let mut rt = JsRuntime::new().unwrap();
+    let other = rt.create_realm().unwrap();
+    eval(&mut rt, r#"/se(cr)et/.test("a secret here")"#);
+    let outer = rt.enter_realm(other);
+    assert_eq!(eval_string(&mut rt, "[RegExp.lastMatch, RegExp.input, RegExp.$1].join('|')"), "||");
+    rt.enter_realm(outer);
+    assert_eq!(eval_string(&mut rt, "RegExp.lastMatch"), "secret");
 }

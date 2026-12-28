@@ -9,21 +9,21 @@ license = "AGPL-3.0-or-later"
 [features]
 # FLIGHT-RECORDER: compile the event recorder in (rustkit-flight).
 flight-recorder = ["rustkit-flight/enabled"]
-default = ["boa"]
-# Use Boa (pure Rust, lightweight, good for development)
-boa = ["boa_engine", "rustkit-wasm"]
-script-phase-tracing = ["boa"]
+default = []
+script-phase-tracing = []
+# Test-only script/answer recorder for replaying browser setup on another JS engine.
+tape = []
 # Use V8 (production-ready, requires native build)
 # v8 = ["v8"]
 
 [dependencies]
 rustkit-flight = { path = "../rustkit-flight" }
-# Pure Rust JS engine (default)
-# `annex-b`: ES Annex B (HTML-like comments, the legacy RegExp grammar, web-compat function
-# declarations in blocks), which every browser ships and pages rely on (SCRIPT-ANNEX-B).
-boa_engine = { version = "0.22", optional = true, features = ["annex-b", "intl_bundled"] }
-# WebAssembly (WASM W1): the wasmi side, behind the same feature as Boa.
-rustkit-wasm = { path = "../rustkit-wasm", optional = true }
+rustkit-wasm = { path = "../rustkit-wasm", default-features = false }
+sg-bytecode = { path = "../sg-bytecode" }
+sg-builtins = { path = "../sg-builtins" }
+sg-intl = { path = "../sg-intl" }
+sg-store = { path = "../sg-store" }
+sg-vm = { path = "../sg-vm" }
 
 # Module specifier resolution (module.rs)
 url = "2.5"
@@ -43,10 +43,12 @@ tracing = "0.1"
 # Async
 tokio = { version = "1.42", features = ["sync", "time"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 rustkit-flight = { path = "../rustkit-flight", features = ["enabled"] }
-# Only to force a collection in tests/gc_weak_cycle.rs.
-boa_gc = "0.22"
+# The vendored crate itself, in tests/regex_memory.rs.
+regress = { version = "0.12.0", features = ["utf16"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1.42", features = ["rt-multi-thread", "macros"] }
-

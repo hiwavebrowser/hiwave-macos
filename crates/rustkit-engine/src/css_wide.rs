@@ -387,6 +387,8 @@ pub(crate) fn copy(style: &mut ComputedStyle, from: &ComputedStyle, property: &s
         "-webkit-font-smoothing" | "font-smooth" => take!(font_smoothing),
         "-webkit-text-fill-color" => take!(webkit_text_fill_color),
         "white-space" => take!(white_space),
+        "white-space-collapse" => style.white_space = from.white_space.with_wrap(style.white_space.wraps()),
+        "text-wrap" | "text-wrap-mode" => style.white_space = style.white_space.with_wrap(from.white_space.wraps()),
         "word-break" => take!(word_break),
         "overflow-wrap" | "word-wrap" => take!(overflow_wrap),
         "line-break" => take!(line_break),

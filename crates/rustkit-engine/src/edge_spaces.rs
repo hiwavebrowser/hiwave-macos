@@ -18,6 +18,7 @@ fn collapsible(b: &LayoutBox) -> bool {
     !matches!(
         b.style.white_space,
         rustkit_css::WhiteSpace::Pre | rustkit_css::WhiteSpace::PreWrap | rustkit_css::WhiteSpace::BreakSpaces
+            | rustkit_css::WhiteSpace::BreakSpacesNowrap
     )
 }
 

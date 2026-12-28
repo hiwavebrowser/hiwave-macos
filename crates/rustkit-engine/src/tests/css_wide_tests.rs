@@ -120,7 +120,8 @@ fn sample(property: &str) -> &'static str {
         "text-decoration" | "text-decoration-line" => "underline",
         "text-decoration-style" => "wavy",
         "text-transform" => "uppercase",
-        "white-space" => "nowrap",
+        "white-space" | "text-wrap" | "text-wrap-mode" => "nowrap",
+        "white-space-collapse" => "preserve",
         "word-break" => "break-all",
         "word-wrap" | "overflow-wrap" => "anywhere",
         "line-break" => "strict",
@@ -280,6 +281,26 @@ fn cascade(css: &str, parent: Option<&ComputedStyle>, tag: &str) -> ComputedStyl
     )
 }
 
+/// Chrome for Testing 148.0.7778.216. Each invalid declaration leaves pre-line intact.
+#[test]
+fn modern_white_space_keywords_and_longhands() {
+    use rustkit_css::WhiteSpace::*;
+    for (value, expected) in [
+        ("collapse", Normal), ("wrap", Normal), ("preserve", PreWrap),
+        ("preserve nowrap", Pre), ("wrap preserve", PreWrap),
+        ("preserve-breaks", PreLine), ("collapse nowrap", Nowrap),
+        ("break-spaces wrap", BreakSpaces), ("wrap wrap", PreLine),
+        ("pre wrap", PreLine), ("preserve-spaces", PreLine),
+        ("pre;text-wrap-mode:wrap", PreWrap), ("pre-wrap;text-wrap:nowrap", Pre),
+        ("nowrap;white-space-collapse:preserve", Pre),
+        ("pre;white-space-collapse:initial", Nowrap),
+        ("pre;text-wrap-mode:initial", PreWrap),
+    ] {
+        let style = cascade(&format!("div{{white-space:pre-line;white-space:{value}}}"), None, "div");
+        assert_eq!(style.white_space, expected, "{value}");
+    }
+}
+
 /// `all` covers `writing-mode` and leaves `direction` alone, also for the side
 /// a flow-relative property lands on.
 #[test]
@@ -310,4 +331,26 @@ fn important_keywords_win_over_later_normal_rules() {
     assert_eq!(p.margin_top, rustkit_css::Length::Em(1.0), "the UA's margin");
     let all = cascade("p{all:revert!important} p{display:inline;color:red}", Some(&parent), "p");
     assert_eq!((all.display, all.color), (rustkit_css::Display::Block, parent.color));
+}
+
+/// Chrome for Testing 148.0.7778.216, getComputedStyle on a block.
+#[test]
+fn overflow_axis_pairs_compute_after_the_cascade() {
+    use rustkit_css::Overflow::{Auto, Clip, Hidden, Scroll, Visible};
+    for (decl, x, y) in [
+        ("overflow:hidden auto", Hidden, Auto),
+        ("overflow:auto HIDDEN", Auto, Hidden),
+        ("overflow:visible scroll", Auto, Scroll),
+        ("overflow:clip auto", Hidden, Auto),
+        ("overflow:clip visible", Clip, Visible),
+        ("overflow:visible hidden;overflow-y:visible", Visible, Visible),
+        ("overflow:overlay", Auto, Auto),
+        ("overflow:hidden;overflow:auto wrong", Hidden, Hidden),
+        ("overflow:auto;overflow:clip clip clip", Auto, Auto),
+        ("overflow:hidden;overflow-x:nope", Hidden, Hidden),
+        ("overflow-x:scroll;overflow-y:clip", Scroll, Hidden),
+    ] {
+        let style = cascade(&format!("div{{{decl}}}"), None, "div");
+        assert_eq!((style.overflow_x, style.overflow_y), (x, y), "{decl}");
+    }
 }

@@ -1,9 +1,8 @@
 [workspace]
 resolver = "2"
-# Vendored with a patch, not workspace members (see third_party/boa_engine/PATCHES.md,
-# third_party/regress/PATCHES.md, third_party/boa_gc/PATCHES.md and
-# third_party/boa_string/PATCHES.md).
-exclude = ["third_party/boa_engine", "third_party/regress", "third_party/boa_gc", "third_party/boa_string"]
+# Vendored with a patch, not workspace members (see third_party/boa_interner/PATCHES.md
+# and third_party/regress/PATCHES.md).
+exclude = ["third_party/regress", "third_party/boa_interner"]
 members = [
     "crates/hiwave-core",
     "crates/hiwave-shield",
@@ -37,6 +36,8 @@ members = [
     "crates/sg-bytecode",
     "crates/sg-vm",
     "crates/sg-builtins",
+    "crates/sg-intl",
+    "crates/sg-regexp",
     "crates/sg-bench",
     "crates/rustkit-bindings",
     "crates/rustkit-net",
@@ -171,6 +172,31 @@ opt-level = 2
 [profile.dev.package.rustkit-bindings]
 opt-level = 2
 
+# Striped Gorilla replaced third-party boa_engine (which inherited opt-level = 2 from
+# `[profile.dev.package."*"]`). Keep the SG workspace crates at opt-level = 2 in dev/test builds
+# so generic boa_parser monomorphizations in sg-bytecode stay within the 1 MiB native stack budget
+# on 2 MiB test threads and test suites run at the same speed as before.
+[profile.dev.package.sg-value]
+opt-level = 2
+[profile.dev.package.sg-bigint]
+opt-level = 2
+[profile.dev.package.sg-heap]
+opt-level = 2
+[profile.dev.package.sg-object]
+opt-level = 2
+[profile.dev.package.sg-regexp]
+opt-level = 2
+[profile.dev.package.sg-bytecode]
+opt-level = 2
+[profile.dev.package.sg-vm]
+opt-level = 2
+[profile.dev.package.sg-store]
+opt-level = 2
+[profile.dev.package.sg-intl]
+opt-level = 2
+[profile.dev.package.sg-builtins]
+opt-level = 2
+
 # tiny-skia's 16-lane integer maths wraps on aarch64 (NEON `vsubq_u16`) and in release builds, but on
 # x86-64 it is the plain operator, so a debug build's overflow check panics in it (wide/u16x16_t.rs,
 # `attempt to subtract with overflow`: rustkit-canvas recording_tests, every composite operation),
@@ -199,13 +225,10 @@ lto = false
 codegen-units = 16
 strip = false
 
-# boa_engine 0.22.0 with a cross-thread interrupt word. See third_party/boa_engine/PATCHES.md.
+# Patched parser/AST/interner/regexp dependencies.
 [patch.crates-io]
-boa_engine = { path = "third_party/boa_engine" }
 boa_parser = { path = "third_party/boa_parser" }
 boa_ast = { path = "third_party/boa_ast" }
+# boa_interner 0.22.0 without unused boa_gc traits. See third_party/boa_interner/PATCHES.md.
+boa_interner = { path = "third_party/boa_interner" }
 regress = { path = "third_party/regress" }
-# boa_gc 0.22.0 with a process-wide collection epoch (IC-MONO-V2). See third_party/boa_gc/PATCHES.md.
-boa_gc = { path = "third_party/boa_gc" }
-# boa_string 0.22.0: string building. See third_party/boa_string/PATCHES.md.
-boa_string = { path = "third_party/boa_string" }

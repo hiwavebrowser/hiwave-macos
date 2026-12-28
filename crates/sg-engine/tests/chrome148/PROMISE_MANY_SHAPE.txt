@@ -1,0 +1,43 @@
+==== sg-case ff6225e3f78ae090
+all w-c 1 'all' false
+TypeError
+allSettled w-c 1 'allSettled' false
+TypeError
+any w-c 1 'any' false
+TypeError
+race w-c 1 'race' false
+TypeError
+length,name,prototype,all,allSettled,any,race,resolve,reject,withResolvers,try
+# ok
+==== sg-case 289a99127a776b17
+TypeError: Promise.all called on non-object
+TypeError: Promise.allSettled called on non-object
+TypeError: Promise.any called on non-object
+TypeError: Promise.race called on non-object
+TypeError: Promise.all called on non-object
+TypeError: Promise.allSettled called on non-object
+TypeError: Promise.any called on non-object
+TypeError: Promise.race called on non-object
+TypeError: Promise.all called on non-object
+TypeError: Promise.allSettled called on non-object
+TypeError: Promise.any called on non-object
+TypeError: Promise.race called on non-object
+TypeError: Promise.all called on non-object
+TypeError: Promise.allSettled called on non-object
+TypeError: Promise.any called on non-object
+TypeError: Promise.race called on non-object
+TypeError: #<Object> is not a constructor
+TypeError: #<Object> is not a constructor
+TypeError: #<Object> is not a constructor
+TypeError: #<Object> is not a constructor
+TypeError: [object Array] is not a constructor
+TypeError: [object Array] is not a constructor
+TypeError: [object Array] is not a constructor
+TypeError: [object Array] is not a constructor
+# ok
+==== sg-case 55264a1506d4f68a
+true true true AggregateError: All promises were rejected message w-c,errors w-c
+false false
+true status wec,value wec
+true status wec,reason wec
+# ok

@@ -9,7 +9,6 @@
 //! 3. **Downloads**: safe names, progress, cancel
 //! 4. **fetch() API**: JavaScript-compatible fetch interface
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;

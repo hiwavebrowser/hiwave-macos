@@ -1,0 +1,147 @@
+==== sg-case c0616ef0a22fb3b1
+RelativeTimeFormat 0 length,name,prototype,supportedLocalesOf constructor,resolvedOptions,format,formatToParts
+format 2
+formatToParts 2
+resolvedOptions 0
+["en-US","en"]
+{"locale":"en","style":"long","numeric":"always","numberingSystem":"latn"}
+second 2 seconds ago|1 second ago|0 seconds ago|in 0 seconds|in 1 second|in 2 seconds|in 1 second|in 1 second|in 1.002 seconds|in 2.676 seconds
+[{"type":"integer","value":"1","unit":"second"},{"type":"literal","value":" second ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"second"},{"type":"literal","value":" seconds"}]
+minute 2 minutes ago|1 minute ago|0 minutes ago|in 0 minutes|in 1 minute|in 2 minutes|in 1 minute|in 1 minute|in 1.002 minutes|in 2.676 minutes
+[{"type":"integer","value":"1","unit":"minute"},{"type":"literal","value":" minute ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"minute"},{"type":"literal","value":" minutes"}]
+hour 2 hours ago|1 hour ago|0 hours ago|in 0 hours|in 1 hour|in 2 hours|in 1 hour|in 1 hour|in 1.002 hours|in 2.676 hours
+[{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":" hour ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":" hours"}]
+day 2 days ago|1 day ago|0 days ago|in 0 days|in 1 day|in 2 days|in 1 day|in 1 day|in 1.002 days|in 2.676 days
+[{"type":"integer","value":"1","unit":"day"},{"type":"literal","value":" day ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"day"},{"type":"literal","value":" days"}]
+week 2 weeks ago|1 week ago|0 weeks ago|in 0 weeks|in 1 week|in 2 weeks|in 1 week|in 1 week|in 1.002 weeks|in 2.676 weeks
+[{"type":"integer","value":"1","unit":"week"},{"type":"literal","value":" week ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"week"},{"type":"literal","value":" weeks"}]
+month 2 months ago|1 month ago|0 months ago|in 0 months|in 1 month|in 2 months|in 1 month|in 1 month|in 1.002 months|in 2.676 months
+[{"type":"integer","value":"1","unit":"month"},{"type":"literal","value":" month ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"month"},{"type":"literal","value":" months"}]
+quarter 2 quarters ago|1 quarter ago|0 quarters ago|in 0 quarters|in 1 quarter|in 2 quarters|in 1 quarter|in 1 quarter|in 1.002 quarters|in 2.676 quarters
+[{"type":"integer","value":"1","unit":"quarter"},{"type":"literal","value":" quarter ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"quarter"},{"type":"literal","value":" quarters"}]
+year 2 years ago|1 year ago|0 years ago|in 0 years|in 1 year|in 2 years|in 1 year|in 1 year|in 1.002 years|in 2.676 years
+[{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" year ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"year"},{"type":"literal","value":" years"}]
+[{"type":"integer","value":"1","unit":"day"},{"type":"group","value":",","unit":"day"},{"type":"integer","value":"234","unit":"day"},{"type":"decimal","value":".","unit":"day"},{"type":"fraction","value":"5","unit":"day"},{"type":"literal","value":" days ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"1","unit":"quarter"},{"type":"decimal","value":".","unit":"quarter"},{"type":"fraction","value":"3","unit":"quarter"},{"type":"literal","value":" quarters"}]
+{"locale":"en","style":"long","numeric":"auto","numberingSystem":"latn"}
+second 2 seconds ago|1 second ago|now|now|in 1 second|in 2 seconds|in 1 second|in 1 second|in 1.002 seconds|in 2.676 seconds
+[{"type":"integer","value":"1","unit":"second"},{"type":"literal","value":" second ago"}] [{"type":"literal","value":"now"}]
+minute 2 minutes ago|1 minute ago|this minute|this minute|in 1 minute|in 2 minutes|in 1 minute|in 1 minute|in 1.002 minutes|in 2.676 minutes
+[{"type":"integer","value":"1","unit":"minute"},{"type":"literal","value":" minute ago"}] [{"type":"literal","value":"this minute"}]
+hour 2 hours ago|1 hour ago|this hour|this hour|in 1 hour|in 2 hours|in 1 hour|in 1 hour|in 1.002 hours|in 2.676 hours
+[{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":" hour ago"}] [{"type":"literal","value":"this hour"}]
+day 2 days ago|yesterday|today|today|tomorrow|in 2 days|tomorrow|tomorrow|tomorrow|in 2.676 days
+[{"type":"literal","value":"yesterday"}] [{"type":"literal","value":"today"}]
+week 2 weeks ago|last week|this week|this week|next week|in 2 weeks|next week|next week|next week|in 2.676 weeks
+[{"type":"literal","value":"last week"}] [{"type":"literal","value":"this week"}]
+month 2 months ago|last month|this month|this month|next month|in 2 months|next month|next month|next month|in 2.676 months
+[{"type":"literal","value":"last month"}] [{"type":"literal","value":"this month"}]
+quarter 2 quarters ago|last quarter|this quarter|this quarter|next quarter|in 2 quarters|next quarter|next quarter|next quarter|in 2.676 quarters
+[{"type":"literal","value":"last quarter"}] [{"type":"literal","value":"this quarter"}]
+year 2 years ago|last year|this year|this year|next year|in 2 years|next year|next year|next year|in 2.676 years
+[{"type":"literal","value":"last year"}] [{"type":"literal","value":"this year"}]
+[{"type":"integer","value":"1","unit":"day"},{"type":"group","value":",","unit":"day"},{"type":"integer","value":"234","unit":"day"},{"type":"decimal","value":".","unit":"day"},{"type":"fraction","value":"5","unit":"day"},{"type":"literal","value":" days ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"1","unit":"quarter"},{"type":"decimal","value":".","unit":"quarter"},{"type":"fraction","value":"3","unit":"quarter"},{"type":"literal","value":" quarters"}]
+{"locale":"en","style":"short","numeric":"always","numberingSystem":"latn"}
+second 2 sec. ago|1 sec. ago|0 sec. ago|in 0 sec.|in 1 sec.|in 2 sec.|in 1 sec.|in 1 sec.|in 1.002 sec.|in 2.676 sec.
+[{"type":"integer","value":"1","unit":"second"},{"type":"literal","value":" sec. ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"second"},{"type":"literal","value":" sec."}]
+minute 2 min. ago|1 min. ago|0 min. ago|in 0 min.|in 1 min.|in 2 min.|in 1 min.|in 1 min.|in 1.002 min.|in 2.676 min.
+[{"type":"integer","value":"1","unit":"minute"},{"type":"literal","value":" min. ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"minute"},{"type":"literal","value":" min."}]
+hour 2 hr. ago|1 hr. ago|0 hr. ago|in 0 hr.|in 1 hr.|in 2 hr.|in 1 hr.|in 1 hr.|in 1.002 hr.|in 2.676 hr.
+[{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":" hr. ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":" hr."}]
+day 2 days ago|1 day ago|0 days ago|in 0 days|in 1 day|in 2 days|in 1 day|in 1 day|in 1.002 days|in 2.676 days
+[{"type":"integer","value":"1","unit":"day"},{"type":"literal","value":" day ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"day"},{"type":"literal","value":" days"}]
+week 2 wk. ago|1 wk. ago|0 wk. ago|in 0 wk.|in 1 wk.|in 2 wk.|in 1 wk.|in 1 wk.|in 1.002 wk.|in 2.676 wk.
+[{"type":"integer","value":"1","unit":"week"},{"type":"literal","value":" wk. ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"week"},{"type":"literal","value":" wk."}]
+month 2 mo. ago|1 mo. ago|0 mo. ago|in 0 mo.|in 1 mo.|in 2 mo.|in 1 mo.|in 1 mo.|in 1.002 mo.|in 2.676 mo.
+[{"type":"integer","value":"1","unit":"month"},{"type":"literal","value":" mo. ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"month"},{"type":"literal","value":" mo."}]
+quarter 2 qtrs. ago|1 qtr. ago|0 qtrs. ago|in 0 qtrs.|in 1 qtr.|in 2 qtrs.|in 1 qtr.|in 1 qtr.|in 1.002 qtrs.|in 2.676 qtrs.
+[{"type":"integer","value":"1","unit":"quarter"},{"type":"literal","value":" qtr. ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"quarter"},{"type":"literal","value":" qtrs."}]
+year 2 yr. ago|1 yr. ago|0 yr. ago|in 0 yr.|in 1 yr.|in 2 yr.|in 1 yr.|in 1 yr.|in 1.002 yr.|in 2.676 yr.
+[{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":" yr. ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"year"},{"type":"literal","value":" yr."}]
+[{"type":"integer","value":"1","unit":"day"},{"type":"group","value":",","unit":"day"},{"type":"integer","value":"234","unit":"day"},{"type":"decimal","value":".","unit":"day"},{"type":"fraction","value":"5","unit":"day"},{"type":"literal","value":" days ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"1","unit":"quarter"},{"type":"decimal","value":".","unit":"quarter"},{"type":"fraction","value":"3","unit":"quarter"},{"type":"literal","value":" qtrs."}]
+{"locale":"en","style":"short","numeric":"auto","numberingSystem":"latn"}
+second 2 sec. ago|1 sec. ago|now|now|in 1 sec.|in 2 sec.|in 1 sec.|in 1 sec.|in 1.002 sec.|in 2.676 sec.
+[{"type":"integer","value":"1","unit":"second"},{"type":"literal","value":" sec. ago"}] [{"type":"literal","value":"now"}]
+minute 2 min. ago|1 min. ago|this minute|this minute|in 1 min.|in 2 min.|in 1 min.|in 1 min.|in 1.002 min.|in 2.676 min.
+[{"type":"integer","value":"1","unit":"minute"},{"type":"literal","value":" min. ago"}] [{"type":"literal","value":"this minute"}]
+hour 2 hr. ago|1 hr. ago|this hour|this hour|in 1 hr.|in 2 hr.|in 1 hr.|in 1 hr.|in 1.002 hr.|in 2.676 hr.
+[{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":" hr. ago"}] [{"type":"literal","value":"this hour"}]
+day 2 days ago|yesterday|today|today|tomorrow|in 2 days|tomorrow|tomorrow|tomorrow|in 2.676 days
+[{"type":"literal","value":"yesterday"}] [{"type":"literal","value":"today"}]
+week 2 wk. ago|last wk.|this wk.|this wk.|next wk.|in 2 wk.|next wk.|next wk.|next wk.|in 2.676 wk.
+[{"type":"literal","value":"last wk."}] [{"type":"literal","value":"this wk."}]
+month 2 mo. ago|last mo.|this mo.|this mo.|next mo.|in 2 mo.|next mo.|next mo.|next mo.|in 2.676 mo.
+[{"type":"literal","value":"last mo."}] [{"type":"literal","value":"this mo."}]
+quarter 2 qtrs. ago|last qtr.|this qtr.|this qtr.|next qtr.|in 2 qtrs.|next qtr.|next qtr.|next qtr.|in 2.676 qtrs.
+[{"type":"literal","value":"last qtr."}] [{"type":"literal","value":"this qtr."}]
+year 2 yr. ago|last yr.|this yr.|this yr.|next yr.|in 2 yr.|next yr.|next yr.|next yr.|in 2.676 yr.
+[{"type":"literal","value":"last yr."}] [{"type":"literal","value":"this yr."}]
+[{"type":"integer","value":"1","unit":"day"},{"type":"group","value":",","unit":"day"},{"type":"integer","value":"234","unit":"day"},{"type":"decimal","value":".","unit":"day"},{"type":"fraction","value":"5","unit":"day"},{"type":"literal","value":" days ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"1","unit":"quarter"},{"type":"decimal","value":".","unit":"quarter"},{"type":"fraction","value":"3","unit":"quarter"},{"type":"literal","value":" qtrs."}]
+{"locale":"en","style":"narrow","numeric":"always","numberingSystem":"latn"}
+second 2s ago|1s ago|0s ago|in 0s|in 1s|in 2s|in 1s|in 1s|in 1.002s|in 2.676s
+[{"type":"integer","value":"1","unit":"second"},{"type":"literal","value":"s ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"second"},{"type":"literal","value":"s"}]
+minute 2m ago|1m ago|0m ago|in 0m|in 1m|in 2m|in 1m|in 1m|in 1.002m|in 2.676m
+[{"type":"integer","value":"1","unit":"minute"},{"type":"literal","value":"m ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"minute"},{"type":"literal","value":"m"}]
+hour 2h ago|1h ago|0h ago|in 0h|in 1h|in 2h|in 1h|in 1h|in 1.002h|in 2.676h
+[{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":"h ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"hour"},{"type":"literal","value":"h"}]
+day 2d ago|1d ago|0d ago|in 0d|in 1d|in 2d|in 1d|in 1d|in 1.002d|in 2.676d
+[{"type":"integer","value":"1","unit":"day"},{"type":"literal","value":"d ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"day"},{"type":"literal","value":"d"}]
+week 2w ago|1w ago|0w ago|in 0w|in 1w|in 2w|in 1w|in 1w|in 1.002w|in 2.676w
+[{"type":"integer","value":"1","unit":"week"},{"type":"literal","value":"w ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"week"},{"type":"literal","value":"w"}]
+month 2mo ago|1mo ago|0mo ago|in 0mo|in 1mo|in 2mo|in 1mo|in 1mo|in 1.002mo|in 2.676mo
+[{"type":"integer","value":"1","unit":"month"},{"type":"literal","value":"mo ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"month"},{"type":"literal","value":"mo"}]
+quarter 2q ago|1q ago|0q ago|in 0q|in 1q|in 2q|in 1q|in 1q|in 1.002q|in 2.676q
+[{"type":"integer","value":"1","unit":"quarter"},{"type":"literal","value":"q ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"quarter"},{"type":"literal","value":"q"}]
+year 2y ago|1y ago|0y ago|in 0y|in 1y|in 2y|in 1y|in 1y|in 1.002y|in 2.676y
+[{"type":"integer","value":"1","unit":"year"},{"type":"literal","value":"y ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"0","unit":"year"},{"type":"literal","value":"y"}]
+[{"type":"integer","value":"1","unit":"day"},{"type":"group","value":",","unit":"day"},{"type":"integer","value":"234","unit":"day"},{"type":"decimal","value":".","unit":"day"},{"type":"fraction","value":"5","unit":"day"},{"type":"literal","value":"d ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"1","unit":"quarter"},{"type":"decimal","value":".","unit":"quarter"},{"type":"fraction","value":"3","unit":"quarter"},{"type":"literal","value":"q"}]
+{"locale":"en","style":"narrow","numeric":"auto","numberingSystem":"latn"}
+second 2s ago|1s ago|now|now|in 1s|in 2s|in 1s|in 1s|in 1.002s|in 2.676s
+[{"type":"integer","value":"1","unit":"second"},{"type":"literal","value":"s ago"}] [{"type":"literal","value":"now"}]
+minute 2m ago|1m ago|this minute|this minute|in 1m|in 2m|in 1m|in 1m|in 1.002m|in 2.676m
+[{"type":"integer","value":"1","unit":"minute"},{"type":"literal","value":"m ago"}] [{"type":"literal","value":"this minute"}]
+hour 2h ago|1h ago|this hour|this hour|in 1h|in 2h|in 1h|in 1h|in 1.002h|in 2.676h
+[{"type":"integer","value":"1","unit":"hour"},{"type":"literal","value":"h ago"}] [{"type":"literal","value":"this hour"}]
+day 2d ago|yesterday|today|today|tomorrow|in 2d|tomorrow|tomorrow|tomorrow|in 2.676d
+[{"type":"literal","value":"yesterday"}] [{"type":"literal","value":"today"}]
+week 2w ago|last wk.|this wk.|this wk.|next wk.|in 2w|next wk.|next wk.|next wk.|in 2.676w
+[{"type":"literal","value":"last wk."}] [{"type":"literal","value":"this wk."}]
+month 2mo ago|last mo.|this mo.|this mo.|next mo.|in 2mo|next mo.|next mo.|next mo.|in 2.676mo
+[{"type":"literal","value":"last mo."}] [{"type":"literal","value":"this mo."}]
+quarter 2q ago|last qtr.|this qtr.|this qtr.|next qtr.|in 2q|next qtr.|next qtr.|next qtr.|in 2.676q
+[{"type":"literal","value":"last qtr."}] [{"type":"literal","value":"this qtr."}]
+year 2y ago|last yr.|this yr.|this yr.|next yr.|in 2y|next yr.|next yr.|next yr.|in 2.676y
+[{"type":"literal","value":"last yr."}] [{"type":"literal","value":"this yr."}]
+[{"type":"integer","value":"1","unit":"day"},{"type":"group","value":",","unit":"day"},{"type":"integer","value":"234","unit":"day"},{"type":"decimal","value":".","unit":"day"},{"type":"fraction","value":"5","unit":"day"},{"type":"literal","value":"d ago"}] [{"type":"literal","value":"in "},{"type":"integer","value":"1","unit":"quarter"},{"type":"decimal","value":".","unit":"quarter"},{"type":"fraction","value":"3","unit":"quarter"},{"type":"literal","value":"q"}]
+[object Intl.RelativeTimeFormat]
+today today
+in 0.005 days 0.005 days ago
+in 0.995 days 0.995 days ago
+tomorrow yesterday
+tomorrow yesterday
+in 1.005 days 1.005 days ago
+TypeError Constructor Intl.RelativeTimeFormat requires 'new'
+TypeError Intl.RelativeTimeFormat called on null or undefined
+RangeError Value bad out of range for Intl.RelativeTimeFormat options property style
+RangeError Value bad out of range for Intl.RelativeTimeFormat options property numeric
+RangeError Invalid numberingSystem : x
+RangeError Value bad out of range for Intl.RelativeTimeFormat options property localeMatcher
+TypeError Method Intl.RelativeTimeFormat.prototype.format called on incompatible receiver #<Object>
+RangeError Value need to be finite number for Intl.RelativeTimeFormat.prototype.format()
+RangeError Invalid unit argument for Intl.RelativeTimeFormat.prototype.format() 'undefined'
+RangeError Value need to be finite number for Intl.RelativeTimeFormat.prototype.format()
+RangeError Value need to be finite number for Intl.RelativeTimeFormat.prototype.format()
+RangeError Invalid unit argument for Intl.RelativeTimeFormat.prototype.format() 'DAY'
+TypeError Cannot convert a BigInt value to a number
+TypeError Cannot convert a Symbol value to a string
+TypeError Method Intl.RelativeTimeFormat.prototype.formatToParts called on incompatible receiver #<Object>
+RangeError Value need to be finite number for Intl.RelativeTimeFormat.prototype.formatToParts()
+RangeError Invalid unit argument for Intl.RelativeTimeFormat.prototype.formatToParts() 'undefined'
+RangeError Value need to be finite number for Intl.RelativeTimeFormat.prototype.formatToParts()
+RangeError Value need to be finite number for Intl.RelativeTimeFormat.prototype.formatToParts()
+RangeError Invalid unit argument for Intl.RelativeTimeFormat.prototype.formatToParts() 'DAY'
+TypeError Cannot convert a BigInt value to a number
+TypeError Cannot convert a Symbol value to a string
+RangeError Value need to be finite number for Intl.RelativeTimeFormat.prototype.format()
+localeMatcher,numberingSystem,style,numeric,number,unit
+true in 1 hour
+# ok

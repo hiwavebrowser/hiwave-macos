@@ -29,18 +29,15 @@ fn the_engine_trait_lives_in_a_leaf_crate_with_no_dependencies() {
 }
 
 #[test]
-fn sg_engine_depends_on_the_api_and_keeps_boa() {
+fn sg_engine_depends_on_the_api_without_the_browser_host() {
     let packages = workspace_packages();
     let shell = dependencies_of(&packages, "sg-engine").expect("sg-engine is a workspace member");
     assert!(shell.iter().any(|d| d == "sg-engine-api"), "sg-engine depends on {shell:?}");
-    assert!(shell.iter().any(|d| d == "rustkit-js"), "BoaEngine stays in sg-engine: {shell:?}");
+    assert!(!shell.iter().any(|d| d == "rustkit-js"), "{shell:?}");
 }
 
 #[test]
 fn the_names_sg_engine_exports_are_the_api_crates_types() {
-    // One trait, not two: a type implementing it through either path is the same engine.
-    fn same<T: sg_engine_api::Engine>() {}
-    same::<sg_engine::BoaEngine>();
     let outcome: sg_engine_api::Outcome = sg_engine::Outcome { lines: vec![], end: sg_engine::End::Normal };
     assert_eq!(outcome.render(), "# ok\n");
 }

@@ -1,5 +1,5 @@
 //! Emitting code with labels.
-use crate::func::{Const, Function, Handler, Position};
+use crate::func::{Const, EvalSite, Function, Handler, Part, Position};
 use crate::op::Op;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -14,7 +14,7 @@ pub enum AsmError {
     JumpTooFar,
     /// A label was used and never bound.
     Unbound,
-    /// More than 65 535 constants, functions or feedback slots, or 2^32 instructions.
+    /// More than 65 535 constants, functions, templates or feedback slots, or 2^32 instructions.
     TooLarge,
 }
 
@@ -25,10 +25,12 @@ pub struct Assembler {
     labels: Vec<Option<u32>>,
     /// Jumps to patch: the instruction and its label.
     jumps: Vec<(usize, Label)>,
-    handlers: Vec<(Label, Label, Label, u8)>,
+    handlers: Vec<(Label, Label, Label, u8, bool)>,
     strings: HashMap<Rc<[u16]>, u16>,
     doubles: HashMap<u64, u16>,
     bigints: HashMap<Rc<[u64]>, u16>,
+    /// True once an in-place call/construct has been emitted, which can dirty frame registers past `near`.
+    has_inline_call: bool,
 }
 
 fn index(len: usize) -> Result<u16, AsmError> {
@@ -58,7 +60,14 @@ impl Assembler {
     }
 
     pub fn emit(&mut self, op: Op) {
+        if matches!(op, Op::Call { .. } | Op::Construct { .. } | Op::ConstructAs { .. }) {
+            self.has_inline_call = true;
+        }
         self.function.code.push(op);
+    }
+
+    pub fn has_inline_call(&self) -> bool {
+        self.has_inline_call
     }
 
     /// Emits a jump whose target field is replaced by where `label` ends up.
@@ -66,6 +75,12 @@ impl Assembler {
         assert!(op.target(0).is_some(), "{} is not a jump", op.name());
         self.jumps.push((self.pc(), label));
         self.emit(op);
+    }
+
+    pub fn eval_site(&mut self, site: EvalSite) -> Result<u16, AsmError> {
+        let idx = index(self.function.eval_sites.len())?;
+        self.function.eval_sites.push(site);
+        Ok(idx)
     }
 
     pub fn feedback(&mut self) -> Result<u16, AsmError> {
@@ -112,9 +127,21 @@ impl Assembler {
         Ok(k)
     }
 
+    /// The strings of one tagged template. Every template is one of its own, whatever strings it has.
+    pub fn template(&mut self, parts: Box<[Part]>) -> Result<u16, AsmError> {
+        let t = index(self.function.templates.len())?;
+        self.function.templates.push(parts);
+        Ok(t)
+    }
+
     /// Protects `start..end`. Call for inner ranges first.
     pub fn handler(&mut self, start: Label, end: Label, target: Label, value: u8) {
-        self.handlers.push((start, end, target, value));
+        self.handlers.push((start, end, target, value, false));
+    }
+
+    /// Protects `start..end` with a `finally` handler that also runs while unwinding an uncatchable stop.
+    pub fn finally_handler(&mut self, start: Label, end: Label, target: Label, value: u8) {
+        self.handlers.push((start, end, target, value, true));
     }
 
     /// The instructions from here on come from this place in the source.
@@ -140,8 +167,8 @@ impl Assembler {
             let rel = i16::try_from(i64::from(target) - pc as i64 - 1);
             patch(&mut self.function.code[pc], target, rel.map_err(|_| AsmError::JumpTooFar))?;
         }
-        for (start, end, target, value) in std::mem::take(&mut self.handlers) {
-            let handler = Handler { start: self.at(start)?, end: self.at(end)?, target: self.at(target)?, value };
+        for (start, end, target, value, is_finally) in std::mem::take(&mut self.handlers) {
+            let handler = Handler { start: self.at(start)?, end: self.at(end)?, target: self.at(target)?, value, is_finally };
             if handler.start < handler.end {
                 self.function.handlers.push(handler);
             }
@@ -163,7 +190,10 @@ fn patch(op: &mut Op, target: u32, rel: Result<i16, AsmError>) -> Result<(), Asm
         | Op::JumpNotNullish { to, .. }
         | Op::JumpNotUndefined { to, .. }
         | Op::ForInNext { to, .. }
-        | Op::IteratorStep { to, .. } => *to = target,
+        | Op::IteratorStep { to, .. }
+        | Op::Generator { to, .. }
+        | Op::Suspend { to, .. }
+        | Op::Await { to, .. } => *to = target,
         Op::JumpEq { to, .. }
         | Op::JumpNe { to, .. }
         | Op::JumpStrictEq { to, .. }

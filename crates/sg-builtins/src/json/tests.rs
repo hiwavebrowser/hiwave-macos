@@ -297,7 +297,7 @@ fn both_ways_write_values_no_text_makes() {
         let by_symbol = with("x", one, Attrs::DATA);
         cx.define(by_symbol, cx.to_key(symbol).unwrap(), one, Attrs::DATA).unwrap();
         let frozen = with("x", one, Attrs::ENUMERABLE);
-        cx.prevent_extensions(frozen);
+        cx.prevent_extensions(frozen).unwrap();
         let bare = cx.object_with(cx.null(), Class::Ordinary, 0).unwrap();
         own(bare, "x", one, Attrs::DATA);
         let below = cx.object_with(bare, Class::Ordinary, 0).unwrap();

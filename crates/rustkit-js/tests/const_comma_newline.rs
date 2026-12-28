@@ -2,12 +2,12 @@
 //! `const a = 1\n, b = 2`. Speedometer 3's Lit bundles are written that way; the engine threw
 //! `SyntaxError: unexpected token ','` (STR-5, found by the STRESS1 first run).
 
-use boa_engine::{Context, Source};
+use rustkit_js::{JsRuntime, JsValue};
 
 fn eval(src: &str) -> Result<String, String> {
-    let mut ctx = Context::default();
-    ctx.eval(Source::from_bytes(src))
-        .map(|v| v.display().to_string())
+    let mut ctx = JsRuntime::new().unwrap();
+    ctx.evaluate_script(src)
+        .map(|v| match v { JsValue::Number(n) => n.to_string(), other => panic!("{other:?}") })
         .map_err(|e| e.to_string())
 }
 
@@ -52,4 +52,3 @@ fn a_let_list_continues_across_crlf() {
   , b = 2
   , c = 3; a + b + c"), Ok("6".to_string()));
 }
-

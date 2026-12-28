@@ -6,13 +6,20 @@
 //! that belongs to the object: the object is then old from birth, so it stays where it is, and the sweep that finds
 //! it dead frees the block. Its bytes count as the old space's.
 //!
+//! What the maximums of all objects come to has a limit of its own, `Config::max_all_maximums`: each is counted until
+//! its object is detached or swept.
+//!
 //! Every access is checked against the length here, whatever length the caller goes by. The length is never more than
 //! the room, and the bytes between the two are zero.
 
 use crate::raw::Lent;
-use crate::{space, Heap, Local, OutOfMemory, Scope, Word, BYTES, HEADER_WORDS, LARGE_BYTES, MARKED};
-use std::alloc::{alloc_zeroed, dealloc, Layout};
+use crate::{space, Heap, Local, OutOfMemory, Scope, Word, BORROWED, BYTES, HEADER_WORDS, LARGE_BYTES, MARKED};
+use std::alloc::{alloc_zeroed, dealloc, realloc, Layout};
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::mem::ManuallyDrop;
+use std::ptr::NonNull;
+use std::rc::Rc;
 
 const LENGTH: u64 = 0;
 const MAXIMUM: u64 = 1;
@@ -39,10 +46,69 @@ pub struct BytesInfo {
     pub detached: bool,
 }
 
-/// Bytes outside the spaces, zero to start with.
+/// A proven-valid borrowed external byte span and its liveness gate.
+///
+/// Constructed via [`BorrowedSpan::new`] (`unsafe fn`) where the caller proves the backing memory remains valid,
+/// initialized, and unaliased during transient reads/writes while the returned [`BorrowedGuard`] is live.
+pub struct BorrowedSpan {
+    ptr: *mut u8,
+    len: usize,
+    live: Rc<Cell<bool>>,
+}
+
+/// RAII liveness guard for a [`BorrowedSpan`]. Dropping it or calling [`BorrowedGuard::detach`] immediately marks
+/// any JS `ArrayBuffer` viewing this span detached so no future access can read or write the backing memory.
+pub struct BorrowedGuard {
+    live: Rc<Cell<bool>>,
+}
+
+impl BorrowedGuard {
+    /// Immediately marks the borrowed span detached.
+    pub fn detach(&self) {
+        self.live.set(false);
+    }
+
+    /// Whether the borrowed span is still live.
+    pub fn is_live(&self) -> bool {
+        self.live.get()
+    }
+}
+
+impl Drop for BorrowedGuard {
+    fn drop(&mut self) {
+        self.live.set(false);
+    }
+}
+
+impl BorrowedSpan {
+    /// Creates a borrowed external byte span and its RAII [`BorrowedGuard`].
+    ///
+    /// # Safety
+    /// While the returned [`BorrowedGuard`] has not been dropped or detached:
+    /// - If `len > 0`, `ptr` must point to `len` valid, initialized, writable bytes belonging to a single allocation
+    ///   that outlives the guard and is never reallocated or freed while the guard is live.
+    /// - No Rust `&[u8]` or `&mut [u8]` reference to that memory may coexist with any heap read or write on the
+    ///   bytes object viewing this span.
+    pub unsafe fn new(ptr: *mut u8, len: usize) -> (Self, BorrowedGuard) {
+        let ptr = if len == 0 { NonNull::<u8>::dangling().as_ptr() } else { ptr };
+        let live = Rc::new(Cell::new(true));
+        (BorrowedSpan { ptr, len, live: Rc::clone(&live) }, BorrowedGuard { live })
+    }
+}
+
+/// Backing memory for an external [`Block`]: allocated by the heap, taken over from a Rust `Vec<u8>`, or borrowed
+/// from an external owner gated by a [`BorrowedGuard`].
+/// Kept as raw pointer parts so moving the `Block` inside `BTreeMap` never retags a unique `Box` under Miri.
+enum Backing {
+    Raw { bytes: *mut u8, layout: Layout },
+    Vec { ptr: *mut u8, len: usize, cap: usize },
+    Borrowed { ptr: *mut u8, len: usize, live: Rc<Cell<bool>> },
+}
+
+/// Bytes outside the spaces, zeroed when allocated by the heap, preserving caller contents when taken over, or
+/// viewing externally owned storage while its guard is live.
 struct Block {
-    bytes: *mut u8,
-    layout: Layout,
+    backing: Backing,
 }
 
 impl Block {
@@ -54,35 +120,135 @@ impl Block {
         if bytes.is_null() {
             return Err(OutOfMemory);
         }
-        Ok(Block { bytes, layout })
+        Ok(Block { backing: Backing::Raw { bytes, layout } })
+    }
+
+    /// Takes ownership of a non-empty `Vec<u8>` without copying its buffer.
+    fn from_vec(vec: Vec<u8>) -> Self {
+        debug_assert!(!vec.is_empty() && vec.capacity() > 0);
+        let mut vec = ManuallyDrop::new(vec);
+        let (ptr, len, cap) = (vec.as_mut_ptr(), vec.len(), vec.capacity());
+        Block { backing: Backing::Vec { ptr, len, cap } }
+    }
+
+    /// Wraps a borrowed external span without owning or deallocating its storage.
+    fn borrowed(span: BorrowedSpan) -> Self {
+        Block { backing: Backing::Borrowed { ptr: span.ptr, len: span.len, live: span.live } }
+    }
+
+    fn is_live(&self) -> bool {
+        match &self.backing {
+            Backing::Borrowed { live, .. } => live.get(),
+            Backing::Raw { .. } | Backing::Vec { .. } => true,
+        }
+    }
+
+    /// Initialised byte capacity exposed to JS (`len` for a taken-over `Vec`, so uninit slack is never exposed).
+    fn room(&self) -> usize {
+        match self.backing {
+            Backing::Raw { layout, .. } => layout.size(),
+            Backing::Vec { len, .. } | Backing::Borrowed { len, .. } => len,
+        }
+    }
+
+    /// Total external bytes accounted against the heap and external buffer limit.
+    fn allocated_bytes(&self) -> usize {
+        match self.backing {
+            Backing::Raw { layout, .. } => layout.size(),
+            Backing::Vec { cap, .. } => cap,
+            Backing::Borrowed { .. } => 0,
+        }
+    }
+
+    fn as_mut_ptr(&self) -> *mut u8 {
+        match self.backing {
+            Backing::Raw { bytes, .. } => bytes,
+            Backing::Vec { ptr, .. } | Backing::Borrowed { ptr, .. } => ptr,
+        }
+    }
+
+    /// Gives back what is past the first `room` bytes, which may move. Keeps it all if the system will not have it.
+    fn shrink(&mut self, room: usize) {
+        assert!(0 < room && room <= self.room());
+        match &mut self.backing {
+            Backing::Raw { bytes, layout } => {
+                let next = Layout::from_size_align(room, layout.align()).expect("less than a size that was good");
+                // SAFETY: `bytes` was allocated with `layout`, and `room` is neither 0 nor more than its size. If
+                // this returns null, nothing has changed. If not, the old block is gone and `bytes` is not used again.
+                let moved = unsafe { realloc(*bytes, *layout, room) };
+                if !moved.is_null() {
+                    *bytes = moved;
+                    *layout = next;
+                }
+            }
+            Backing::Vec { ptr, len, cap } => {
+                // SAFETY: `(*ptr, *len, *cap)` came from `ManuallyDrop::new(vec)` and no live slice exists.
+                let mut vec = unsafe { Vec::from_raw_parts(*ptr, *len, *cap) };
+                vec.truncate(room);
+                vec.shrink_to_fit();
+                let mut vec = ManuallyDrop::new(vec);
+                *ptr = vec.as_mut_ptr();
+                *len = vec.len();
+                *cap = vec.capacity();
+            }
+            Backing::Borrowed { .. } => unreachable!("borrowed blocks are not resizable"),
+        }
     }
 
     fn address(&self) -> u64 {
-        self.bytes.expose_provenance() as u64
+        self.as_mut_ptr().expose_provenance() as u64
     }
 }
 
 impl Drop for Block {
     fn drop(&mut self) {
-        // SAFETY: `bytes` was allocated with `layout` in `new` and is freed only here.
-        unsafe { dealloc(self.bytes, self.layout) };
+        match self.backing {
+            Backing::Raw { bytes, layout } => {
+                // SAFETY: `bytes` was allocated with `layout`, in `new` or in `shrink`, and is freed only here.
+                unsafe { dealloc(bytes, layout) };
+            }
+            Backing::Vec { ptr, len, cap } => {
+                // SAFETY: `(ptr, len, cap)` came from a Rust `Vec<u8>` and is reconstructed only here.
+                drop(unsafe { Vec::from_raw_parts(ptr, len, cap) });
+            }
+            Backing::Borrowed { .. } => {}
+        }
     }
 }
 
-/// The blocks, by the address of the object each belongs to.
+/// What an object holds outside the spaces.
 #[derive(Default)]
-pub(crate) struct Blocks(BTreeMap<u64, Block>);
+struct Held {
+    block: Option<Block>,
+    /// Its maximum, once that is counted.
+    maximum: u64,
+}
+
+/// What every object holds that has a block or a maximum, by the object's address.
+#[derive(Default)]
+pub(crate) struct Blocks {
+    held: BTreeMap<u64, Held>,
+    /// The sum of the maximums in `held`.
+    maximums: u64,
+    /// Total bytes held in external blocks (counted separately against `Config::max_external_bytes`).
+    pub(crate) external_bytes: usize,
+}
 
 impl Blocks {
-    /// Frees the blocks of the objects without a mark, before the sweep clears the marks. Returns their bytes.
+    /// Frees what the objects without a mark hold, before the sweep clears the marks. Returns the bytes of their blocks.
     pub(crate) fn sweep(&mut self) -> usize {
         let mut freed = 0;
-        self.0.retain(|&owner, block| {
-            // SAFETY: an owner is an object of the old space. It loses its block in the sweep that finds it dead, so
-            // its header is still there.
+        let maximums = &mut self.maximums;
+        let external = &mut self.external_bytes;
+        self.held.retain(|&owner, held| {
+            // SAFETY: an owner is an object of the old space. It loses its entry in the sweep that finds it dead, so its
+            // header is still there.
             let live = unsafe { space::read(owner) } & MARKED != 0;
             if !live {
-                freed += block.layout.size();
+                let bytes = held.block.as_ref().map_or(0, Block::allocated_bytes);
+                freed += bytes;
+                *external -= bytes;
+                *maximums -= held.maximum;
             }
             live
         });
@@ -108,9 +274,25 @@ impl<W: Word> Heap<W> {
         unsafe { space::write(addr + (HEADER_WORDS as u64 + word) * 8, value) };
     }
 
+    fn borrowed_is_live(&self, addr: u64) -> bool {
+        self.old
+            .borrow()
+            .blocks
+            .held
+            .get(&addr)
+            .and_then(|held| held.block.as_ref())
+            .is_some_and(Block::is_live)
+    }
+
     /// Where `count` bytes from `at` are, if the object is long enough for all of them.
     fn span(&self, object: W, at: u64, count: u64) -> Option<usize> {
-        let addr = self.bytes_at(object)?;
+        let (addr, header) = self.object_at(object)?;
+        if header & BYTES == 0 {
+            return None;
+        }
+        if header & BORROWED != 0 && !self.borrowed_is_live(addr) {
+            return None;
+        }
         if at.checked_add(count)? > self.own(addr, LENGTH) {
             return None;
         }
@@ -122,13 +304,25 @@ impl<W: Word> Heap<W> {
     }
 
     pub fn bytes_info(&self, object: W) -> Option<BytesInfo> {
-        let addr = self.bytes_at(object)?;
+        let (addr, header) = self.object_at(object)?;
+        if header & BYTES == 0 {
+            return None;
+        }
+        if header & BORROWED != 0 && !self.borrowed_is_live(addr) {
+            return Some(BytesInfo { length: 0, maximum: None, detached: true });
+        }
         let maximum = self.own(addr, MAXIMUM);
         Some(BytesInfo {
             length: self.own(addr, LENGTH),
             maximum: (maximum & RESIZABLE != 0).then_some(maximum & !FLAGS),
             detached: maximum & DETACHED != 0,
         })
+    }
+
+    /// Whether JS may detach or transfer this bytes object (`false` for externally borrowed spans such as
+    /// `WebAssembly.Memory.buffer`).
+    pub fn is_bytes_transferable(&self, object: W) -> bool {
+        self.object_at(object).is_some_and(|(_, header)| header & BYTES != 0 && header & BORROWED == 0)
     }
 
     /// The `N` bytes from `at`. `None`, as from every method here, if `object` is not a bytes object or ends before
@@ -195,17 +389,23 @@ impl<W: Word> Heap<W> {
     /// were taken before, or this is no bytes object.
     pub fn detach_bytes(&self, object: W) -> bool {
         self.lent.assert_none("detaching");
-        let Some(addr) = self.bytes_at(object) else { return false };
+        let Some((addr, header)) = self.object_at(object).filter(|(_, h)| h & BYTES != 0) else { return false };
         if self.own(addr, MAXIMUM) & DETACHED != 0 {
             return false;
         }
+        let was_live = header & BORROWED == 0 || self.borrowed_is_live(addr);
         drop(self.take_block(addr));
         self.strip(addr);
-        true
+        was_live
     }
 
-    /// Leaves the object without bytes. A block is no longer in the table.
+    /// Leaves the object without bytes and its maximum no longer counted. A block is no longer in the table.
     fn strip(&self, addr: u64) {
+        let mut old = self.old.borrow_mut();
+        if let Some(held) = old.blocks.held.remove(&addr) {
+            assert!(held.block.is_none(), "a block that is still counted");
+            old.blocks.maximums -= held.maximum;
+        }
         let resizable = self.own(addr, MAXIMUM) & RESIZABLE;
         self.set_own(addr, LENGTH, 0);
         self.set_own(addr, MAXIMUM, DETACHED | resizable);
@@ -215,25 +415,84 @@ impl<W: Word> Heap<W> {
 
     fn take_block(&self, owner: u64) -> Option<Block> {
         let mut old = self.old.borrow_mut();
-        let block = old.blocks.0.remove(&owner)?;
-        old.count_block(-(block.layout.size() as isize));
+        let block = old.blocks.held.get_mut(&owner)?.block.take()?;
+        let bytes = block.allocated_bytes();
+        old.blocks.external_bytes -= bytes;
+        old.count_block(-(bytes as isize));
         Some(block)
     }
 
     /// Gives `owner`, an object of the old space, a block in place of any it has.
     fn give_block(&self, owner: u64, block: Block) {
         drop(self.take_block(owner));
-        let (room, place) = (block.layout.size(), block.address());
+        let (room, allocated, place) = (block.room(), block.allocated_bytes(), block.address());
         let mut old = self.old.borrow_mut();
-        old.count_block(room as isize);
-        old.blocks.0.insert(owner, block);
+        old.blocks.external_bytes += allocated;
+        old.count_block(allocated as isize);
+        old.blocks.held.entry(owner).or_default().block = Some(block);
         self.set_own(owner, ROOM, room as u64);
         self.set_own(owner, PLACE, place);
     }
 
-    /// A block, once there is room for it under the heap's limit. May collect.
+    /// Bytes currently held in external buffer blocks (counted against `Config::max_external_bytes`).
+    pub fn external_bytes(&self) -> usize {
+        self.old.borrow().blocks.external_bytes
+    }
+
+    /// Fails if external buffer bytes cannot grow by `more` within `Config::max_external_bytes`. May collect.
+    fn room_for_external(&self, more: usize) -> Result<(), OutOfMemory> {
+        let limit = self.config.max_external_bytes;
+        let over = || self.old.borrow().blocks.external_bytes.saturating_add(more) > limit;
+        if more > 0 && over() {
+            if more <= limit {
+                self.collect();
+            }
+            if over() {
+                return Err(OutOfMemory);
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes the block of `owner` no longer than its first `room` bytes.
+    fn shrink_block(&self, owner: u64, room: u64) {
+        let Some(mut block) = self.take_block(owner) else { return };
+        if room > 0 {
+            block.shrink(room as usize);
+            self.give_block(owner, block);
+        } else {
+            self.set_own(owner, ROOM, 0);
+            self.set_own(owner, PLACE, 0);
+        }
+    }
+
+    /// Fails if the maximums cannot come to `more` than now. May collect.
+    fn room_for_maximum(&self, more: u64) -> Result<(), OutOfMemory> {
+        let most = self.config.max_all_maximums;
+        let over = || self.old.borrow().blocks.maximums.saturating_add(more) > most;
+        if more > 0 && over() {
+            // Were there no other, it would still be too much.
+            if more <= most {
+                self.collect();
+            }
+            if over() {
+                return Err(OutOfMemory);
+            }
+        }
+        Ok(())
+    }
+
+    /// Counts the maximum of `owner`, a new object of the old space. There was room for it.
+    fn count_maximum(&self, owner: u64, maximum: u64) {
+        let mut old = self.old.borrow_mut();
+        old.blocks.held.entry(owner).or_default().maximum = maximum;
+        old.blocks.maximums += maximum;
+    }
+
+    /// A block, once there is room for it under the heap's limits. May collect.
     fn new_block(&self, room: u64) -> Result<Block, OutOfMemory> {
         let room = usize::try_from(room).map_err(|_| OutOfMemory)?;
+        self.room_for_external(room)?;
         self.make_room(room)?;
         let block = Block::new(room)?;
         let mut counters = self.counters.get();
@@ -245,9 +504,25 @@ impl<W: Word> Heap<W> {
 
 impl<W: Word> Scope<'_, W> {
     /// Allocates a bytes object of `length` zero bytes. With a `maximum` its length can be changed up to that; the
-    /// maximum itself takes no memory. May collect. Fails at the heap's limit, when the system has no memory, and for a
+    /// maximum itself takes no memory. May collect. Fails at the heap's limits, when the system has no memory, and for a
     /// length above the maximum.
     pub fn alloc_bytes(&self, kind: u16, length: u64, maximum: Option<u64>) -> Result<Local<'_>, OutOfMemory> {
+        let heap = self.heap();
+        heap.room_for_maximum(maximum.unwrap_or(0))?;
+        let object = self.alloc_uncounted(kind, length, maximum)?;
+        self.count(object, maximum);
+        Ok(object)
+    }
+
+    fn count(&self, object: Local, maximum: Option<u64>) {
+        if let Some(maximum) = maximum {
+            let heap = self.heap();
+            heap.count_maximum(heap.bytes_at(self.get(object)).expect("a bytes object"), maximum);
+        }
+    }
+
+    /// As [`Scope::alloc_bytes`], but its maximum is not counted yet.
+    fn alloc_uncounted(&self, kind: u16, length: u64, maximum: Option<u64>) -> Result<Local<'_>, OutOfMemory> {
         let limit = maximum.unwrap_or(length);
         if length > limit || limit & FLAGS != 0 {
             return Err(OutOfMemory);
@@ -268,6 +543,68 @@ impl<W: Word> Scope<'_, W> {
         Ok(object)
     }
 
+    /// Takes ownership of a Rust `Vec<u8>` as a bytes object without copying its contents. On `Err`, the caller's
+    /// `Vec<u8>` is returned untouched. Respects both `Config::max_external_bytes` and `Config::max_old_bytes`.
+    pub fn take_bytes(
+        &self,
+        kind: u16,
+        bytes: Vec<u8>,
+        maximum: Option<u64>,
+    ) -> Result<Local<'_>, (OutOfMemory, Vec<u8>)> {
+        let length = bytes.len() as u64;
+        let limit = maximum.unwrap_or(length);
+        if length > limit || limit & FLAGS != 0 {
+            return Err((OutOfMemory, bytes));
+        }
+        let heap = self.heap();
+        if let Err(err) = heap.room_for_maximum(maximum.unwrap_or(0)) {
+            return Err((err, bytes));
+        }
+        if bytes.is_empty() {
+            return match self.alloc_uncounted(kind, 0, maximum) {
+                Ok(object) => {
+                    self.count(object, maximum);
+                    Ok(object)
+                }
+                Err(err) => Err((err, bytes)),
+            };
+        }
+        let cap = bytes.capacity();
+        if let Err(err) = heap.room_for_external(cap).and_then(|()| heap.make_room(cap)) {
+            return Err((err, bytes));
+        }
+        let object = match self.alloc_with(kind, OWN_WORDS as u32, BYTES, true) {
+            Ok(object) => object,
+            Err(err) => return Err((err, bytes)),
+        };
+        let addr = heap.bytes_at(self.get(object)).expect("a new bytes object");
+        heap.set_own(addr, MAXIMUM, limit | if maximum.is_some() { RESIZABLE } else { 0 });
+        heap.give_block(addr, Block::from_vec(bytes));
+        heap.set_own(addr, LENGTH, length);
+        let mut counters = heap.counters.get();
+        counters.allocated_bytes += cap as u64;
+        heap.counters.set(counters);
+        self.count(object, maximum);
+        Ok(object)
+    }
+
+    /// Allocates an old-space non-transferable bytes object viewing externally owned memory in `span`.
+    /// The backing memory is never freed by the heap and automatically appears detached once the span's
+    /// [`BorrowedGuard`] is dropped or detached.
+    pub fn borrow_bytes(&self, kind: u16, span: BorrowedSpan) -> Result<Local<'_>, OutOfMemory> {
+        let heap = self.heap();
+        let len = span.len as u64;
+        if len & FLAGS != 0 {
+            return Err(OutOfMemory);
+        }
+        let object = self.alloc_with(kind, OWN_WORDS as u32, BYTES | BORROWED, true)?;
+        let addr = heap.bytes_at(self.get(object)).expect("a new borrowed bytes object");
+        heap.set_own(addr, MAXIMUM, len);
+        heap.give_block(addr, Block::borrowed(span));
+        heap.set_own(addr, LENGTH, len);
+        Ok(object)
+    }
+
     /// Changes the length. New bytes are zero, also where there were others before. `Ok(false)`, and nothing changes,
     /// for an object that was not made to change, one that is detached, and a length above the maximum. May collect.
     pub fn set_bytes_length(&self, object: Local, length: u64) -> Result<bool, OutOfMemory> {
@@ -283,15 +620,28 @@ impl<W: Word> Scope<'_, W> {
         if length < was {
             heap.lend_bytes_mut(value, length, was - length, |bytes| bytes.fill(0))
                 .expect("the bytes up to the length");
+            // At least half of the block goes back. Small steps give nothing back before a quarter is left: at the half, a
+            // step down and one up again would copy it all each time.
+            if length <= was / 2 || length <= room / 4 {
+                heap.shrink_block(addr, length);
+            }
         } else if length > room {
-            // Twice the room, so that growing in small steps does not copy each time. It is old and does not move.
-            let ample = length.max(room.saturating_mul(2)).min(limit & !FLAGS);
-            let block = heap.new_block(ample).or_else(|_| heap.new_block(length))?;
+            heap.make_room(usize::try_from(length).map_err(|_| OutOfMemory)?)?;
+            // Twice the room, so that growing in small steps does not copy each time. But of what the heap's limit leaves
+            // no more than half: the rest of the program needs memory too, and as every step takes that much, there are
+            // few until one is refused. The object is old and does not move.
+            let left = heap.config.max_old_bytes.saturating_sub(heap.old.borrow().mapped_bytes()) as u64;
+            let ample = room.saturating_mul(2).min(length + left.saturating_sub(length) / 2);
+            let block = heap.new_block(ample.clamp(length, limit & !FLAGS)).or_else(|_| heap.new_block(length))?;
             if was > 0 {
                 let from = heap.span(value, 0, was).expect("the bytes up to the length");
                 // SAFETY: `was` initialised bytes of the object, into a block with room for more than that.
                 unsafe {
-                    std::ptr::copy_nonoverlapping(std::ptr::with_exposed_provenance(from), block.bytes, was as usize)
+                    std::ptr::copy_nonoverlapping(
+                        std::ptr::with_exposed_provenance(from),
+                        block.as_mut_ptr(),
+                        was as usize,
+                    )
                 };
             }
             heap.give_block(addr, block);
@@ -311,17 +661,22 @@ impl<W: Word> Scope<'_, W> {
     ) -> Result<Option<Local<'_>>, OutOfMemory> {
         let heap = self.heap();
         heap.lent.assert_none("detaching");
+        if !heap.is_bytes_transferable(self.get(object)) {
+            return Ok(None);
+        }
         let Some(info) = heap.bytes_info(self.get(object)).filter(|info| !info.detached) else { return Ok(None) };
         if maximum.is_some_and(|maximum| length > maximum) {
             return Err(OutOfMemory);
         }
+        // The old one's goes when this is done.
+        heap.room_for_maximum(maximum.unwrap_or(0).saturating_sub(info.maximum.unwrap_or(0)))?;
         let kind = self.kind(object);
         let from = heap.bytes_at(self.get(object)).expect("it was one just now");
         let room = heap.own(from, ROOM);
         // Not where a small rest would keep a large block.
         if heap.own(from, PLACE) != 0 && length <= room && length >= room / 2 {
             // Made without bytes, and old: it needs no more memory.
-            let to = self.alloc_bytes(kind, 0, Some(maximum.unwrap_or(length)))?;
+            let to = self.alloc_uncounted(kind, 0, Some(maximum.unwrap_or(length)))?;
             if length < info.length {
                 heap.lend_bytes_mut(self.get(object), length, info.length - length, |rest| rest.fill(0));
             }
@@ -334,14 +689,16 @@ impl<W: Word> Scope<'_, W> {
             if maximum.is_none() {
                 heap.set_own(to_at, MAXIMUM, length);
             }
+            self.count(to, maximum);
             return Ok(Some(to));
         }
-        let to = self.alloc_bytes(kind, length, maximum)?;
+        let to = self.alloc_uncounted(kind, length, maximum)?;
         assert!(
             heap.copy_bytes((self.get(object), 0), (self.get(to), 0), length.min(info.length)),
             "both are long enough"
         );
         heap.detach_bytes(self.get(object));
+        self.count(to, maximum);
         Ok(Some(to))
     }
 }

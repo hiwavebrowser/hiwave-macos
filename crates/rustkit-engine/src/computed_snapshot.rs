@@ -1762,7 +1762,10 @@ pub(crate) fn computed_style_lines(b: &LayoutBox) -> String {
         ("text-align", css_keyword(&format!("{:?}", s.text_align))),
         ("direction", css_keyword(&format!("{:?}", s.logical_flow.direction))),
         ("text-transform", css_keyword(&format!("{:?}", s.text_transform))),
-        ("white-space", css_keyword(&format!("{:?}", s.white_space))),
+        ("white-space", s.white_space.css_text().to_string()),
+        ("white-space-collapse", s.white_space.collapse().to_string()),
+        ("text-wrap-mode", if s.white_space.wraps() { "wrap" } else { "nowrap" }.to_string()),
+        ("text-wrap", if s.white_space.wraps() { "wrap" } else { "nowrap" }.to_string()),
         ("flex-direction", css_keyword(&format!("{:?}", s.with_authored_flex().flex_direction))),
         // A string in double quotes, `"` and `\` escaped; `normal` with no
         // string (Chrome 148 reads `none` on an element as `normal` too).

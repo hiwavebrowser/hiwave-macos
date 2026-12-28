@@ -5,19 +5,20 @@
 //! Expected values are Chrome for Testing 148.0.7778.216's answers on the same function bodies:
 //! `docs/diagnostics/2026-11-12/arrow_this_cases.mjs` writes both JSON files used here.
 
-use boa_engine::{Context, Source};
+use rustkit_js::{JsRuntime, JsValue};
 use std::collections::BTreeMap;
 
 const CASES: &str = include_str!("../../../docs/diagnostics/2026-11-12/arrow_this_cases.json");
 const CHROME: &str = include_str!("../../../docs/diagnostics/2026-11-12/arrow_this_cft148.json");
 
 fn run(body: &str) -> String {
-    let mut ctx = Context::default();
+    let mut ctx = JsRuntime::new().unwrap();
     let src = format!(
         "(function () {{ try {{ return String((function () {{ {body} }})()); }} catch (e) {{ return 'ERR:' + e.name; }} }})()"
     );
-    match ctx.eval(Source::from_bytes(&src)) {
-        Ok(v) => v.to_string(&mut ctx).map(|s| s.to_std_string_escaped()).unwrap_or_else(|_| "?".into()),
+    match ctx.evaluate_script(&src) {
+        Ok(JsValue::String(s)) => s,
+        Ok(other) => panic!("{other:?}"),
         Err(e) => format!("PARSE/RUN:{e}"),
     }
 }

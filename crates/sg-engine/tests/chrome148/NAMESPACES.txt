@@ -1,0 +1,205 @@
+==== sg-case 20143a6002db683b
+1 2 object1 d undefined 1 undefined object number 1
+2 2
+2 2 none
+true false 2 undefined P P true
+# ok
+==== sg-case ada90ff9d27b27d4
+9,10,-1,01,Z,default,x,é {"9":1,"10":1,"-1":1,"01":1,"Z":1,"default":1,"x":1,"é":1}
+9,10,-1,01,Z,default,x,é,Symbol(Symbol.toStringTag)
+9 1 true true false
+10 1 true true false
+-1 1 true true false
+01 1 true true false
+Z 1 true true false
+default 1 true true false
+x 1 true true false
+é 1 true true false
+Symbol(Symbol.toStringTag) Module false false false
+9,10,-1,01,Z,default,x,é
+1,1,1,1,1,1,1,1 9,1;10,1;-1,1;01,1;Z,1;default,1;x,1;é,1
+{"9":1,"10":1,"-1":1,"01":1,"Z":1,"default":1,"x":1,"é":1} {"9":1,"10":1,"-1":1,"01":1,"Z":1,"default":1,"x":1,"é":1}
+null false true false [object Module] Module undefined false
+# ok
+==== sg-case 0cdd90e1d71bf917
+1 TypeError
+2 TypeError
+3 TypeError
+4 TypeError
+5 true
+6 TypeError
+7 TypeError
+8 TypeError
+9 TypeError
+10 false
+11 false
+12 false
+13 true
+14 true
+15 false
+16 true
+17 true
+18 false
+19 false
+20 false
+21 false
+22 false
+23 true
+24 false
+25 TypeError
+26 TypeError
+27 true
+28 true
+29 TypeError
+30 false
+31 true
+32 true
+33 false
+34 false
+35 TypeError
+36 true
+1
+# ok
+==== sg-case 619b540af357d4f0
+1 true undefined
+TypeError
+TypeError
+false
+4 0
+up,x
+up
+# ok
+==== sg-case 3ec84b11ecef4750
+1 ReferenceError
+2 ReferenceError
+3 undefined
+4 f
+5 true
+6 ReferenceError
+7 5
+8 ReferenceError
+9 ReferenceError
+10 true
+11 undefined
+12 ReferenceError
+13 ReferenceError
+14 ReferenceError
+15 ReferenceError
+16 false
+17 false
+18 ReferenceError
+19 ReferenceError
+20 undefined
+21 ReferenceError
+22 a,b,f,v
+23 ReferenceError
+24 ReferenceError
+25 ReferenceError
+26 TypeError
+m
+# ok
+==== sg-case f0b11725d9ac954a
+true true true true true
+1
+# ok
+==== sg-case af6d4ecf034131f5
+1 true 1 self,x
+2 2
+# ok
+==== sg-case 8d2dd80bdc19b1bb
+true y x
+b,x
+# ok
+==== sg-case bae0afbaf3b60b42
+own,x,y x y undefined own a undefined false
+# ok
+==== sg-case 33049e20029e4f2f
+# throw SyntaxError: The requested module './b.js' does not provide an export named 'y'
+==== sg-case efc4547906faeef0
+2 number none true t1 3 true
+m17
+true er 21 -7 yes 7,1,2,3 7 7
+42
+7 3
+inner
+param
+# ok
+==== sg-case 718b8f113e2737f0
+1 1 1
+2 2 2
+3 3 3
+2
+x x
+# ok
+==== sg-case 1436f12c747882f4
+a
+0 1 undefined {}
+# ok
+==== sg-case b1b2c8b9b2230387
+TypeError
+TypeError
+1
+true
+true
+false
+TypeError
+TypeError
+TypeError
+1
+ReferenceError
+0
+false
+# ok
+==== sg-case f9b26cb0f9d0cab0
+text text then
+{"ns":{"is":"json"}}
+# ok
+==== sg-case 093c6dcf9960d590
+a
+1 true
+2 true
+3 true
+4 undefined
+5 false
+6 undefined
+# ok
+==== sg-case 9bad4299bf86a1eb
+1 ReferenceError: Failed to read the 'a' property from 'Module': Cannot access 'a' before initialization
+2 ReferenceError: Failed to read the 'a' property from 'Module': Cannot access 'a' before initialization
+3 ReferenceError: Failed to read the 'a' property from 'Module': Cannot access 'a' before initialization
+4 ReferenceError: Failed to read the 'K' property from 'Module': Cannot access 'K' before initialization
+5 ReferenceError: Failed to read the '7' property from 'Module': Cannot access '7' before initialization
+6 ReferenceError: Failed to read the '7' property from 'Module': Cannot access '7' before initialization
+7 ReferenceError: Failed to read the 'K' property from 'Module': Cannot access 'K' before initialization
+8 ReferenceError: Failed to read the 'a' property from 'Module': Cannot access 'a' before initialization
+9 ReferenceError: Failed to read the 'K' property from 'Module': Cannot access 'K' before initialization
+10 ReferenceError: Failed to read the 'default' property from 'Module': Cannot access 'default' before initialization
+11 ReferenceError: Failed to read the 'K' property from 'Module': Cannot access 'K' before initialization
+12 ReferenceError: Failed to read the 'a' property from 'Module': Cannot access 'a' before initialization
+13 ReferenceError: Failed to read the 'a' property from 'Module': Cannot access 'a' before initialization
+14 ReferenceError: Failed to read the 'a' property from 'Module': Cannot access 'a' before initialization
+15 ReferenceError: Failed to read the 'a' property from 'Module': Cannot access 'a' before initialization
+16 true
+m
+# ok
+==== sg-case fd7d51a79bfd1c3e
+1 ReferenceError
+2 ReferenceError
+3 ReferenceError
+4 ReferenceError
+5 ReferenceError
+6 ReferenceError
+7 ReferenceError
+8 ReferenceError
+9 ReferenceError
+10 ReferenceError
+11 TypeError
+12 ReferenceError
+13 ReferenceError
+14 ReferenceError
+15 ReferenceError
+16 ReferenceError
+17 undefined
+18 ReferenceError
+m
+# ok

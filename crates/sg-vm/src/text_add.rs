@@ -1,6 +1,6 @@
 //! `+` on values that are not both numbers, and the room in which two texts are put together.
 use crate::interp::{Failure, Halt, Hint, Vm};
-use crate::numeric::{Operands, Operator};
+use crate::numeric::Operator;
 use crate::scope::Scope;
 use crate::store::{ErrorKind, Kind, OutOfMemory, Store, Word};
 use std::cell::Cell;
@@ -23,10 +23,7 @@ impl<S: Store> Vm<S> {
             b.set(self.to_primitive(b, Hint::Default)?);
         }
         if a.get().kind() != Kind::String && b.get().kind() != Kind::String {
-            return Ok(match self.operands(Operator::Add, a.get(), b.get())? {
-                Operands::Numbers(x, y) => S::V::number(x + y),
-                Operands::Done(v) => v,
-            });
+            return self.arithmetic(Operator::Add, a.get(), b.get());
         }
         // Nothing is added to the other side: it is the answer, as a string.
         let empty = |v: S::V| v.kind() == Kind::String && self.store.with_string(v, <[u16]>::is_empty);
@@ -46,6 +43,9 @@ impl<S: Store> Vm<S> {
         }
         // The copy is work a long loop of small additions never shows otherwise.
         self.charge(1 + ((x + y) >> 6) as u32)?;
+        if sides[0].1.is_none() && sides[1].1.is_none() {
+            return self.store.concat_strings(a, b).map_err(OutOfMemory::halt);
+        }
         let mut joined = self.joined.take();
         joined.reserve(x + y);
         for (v, units) in &sides {

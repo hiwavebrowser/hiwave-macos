@@ -561,6 +561,22 @@ impl ShapeTable {
         }
         dead
     }
+
+    /// Visits every property key referenced by any currently live shape (shared or dictionary).
+    pub fn visit_live_keys(&self, mut visit: impl FnMut(PropertyKey)) {
+        for shape in self.shapes.iter().flatten() {
+            if let Some(dictionary) = &shape.dictionary {
+                for &key in dictionary.entries.keys() {
+                    visit(key);
+                }
+            } else {
+                let keys = shape.keys.borrow();
+                for &(key, _) in &keys.list[..shape.count as usize] {
+                    visit(key);
+                }
+            }
+        }
+    }
 }
 
 impl Root {
