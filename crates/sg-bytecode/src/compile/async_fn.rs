@@ -23,7 +23,10 @@ impl<'a> Body<'a, '_> {
     ) -> R {
         let strict = self.flags.strict || body.strict();
         let flags = Flags { strict, arrow, async_fn: true, ..Flags::default() };
-        self.function_in(Context::default(), name, "", named, flags, params, body, scopes, name_scope, Some(span), d)
+        // Like synchronous arrows, async arrows share the enclosing member's
+        // home object and the derived constructor's binding initialized by super().
+        let ctx = if arrow { self.ctx } else { Context::default() };
+        self.function_in(ctx, name, "", named, flags, params, body, scopes, name_scope, Some(span), d)
     }
 
     /// The start of an async function: creates the promise and suspended state before parameter evaluation so any
