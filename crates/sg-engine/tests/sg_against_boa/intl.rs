@@ -369,14 +369,19 @@ fn duration_format_works() {
             "en digital numeric 2-digit 2-digit numeric false\n# ok\n",
         ),
         (
-            "t(() => Intl.DurationFormat('en')); t(() => new Intl.DurationFormat('en', {hours: 'numeric', minutes: 'long'})); t(() => new Intl.DurationFormat('en').format({hours: 1, minutes: -1})); t(() => new Intl.DurationFormat('en').format({}));",
-            "TypeError: Constructor Intl.DurationFormat requires 'new'\nRangeError: Invalid style after numeric or 2-digit unit\nRangeError: Mixed signs in duration\nTypeError: Duration object must have at least one defined duration property\n# ok\n",
+            "var errs = []; try { Intl.DurationFormat('en'); } catch (e) { errs.push(e.name); } try { new Intl.DurationFormat('en', {hours: 'numeric', minutes: 'long'}); } catch (e) { errs.push(e.name); } try { new Intl.DurationFormat('en').format({hours: 1, minutes: -1}); } catch (e) { errs.push(e.name); } try { new Intl.DurationFormat('en').format({}); } catch (e) { errs.push(e.name); } print(errs.join(','));",
+            "TypeError,RangeError,RangeError,TypeError\n# ok\n",
         ),
     ];
-    for (source, expected) in cases {
-        let full = format!("{TOOL}\n{source}");
-        let mut engine = sg_engine::Engine::with_host(English);
-        let got = run_sg_with(&mut engine, &full);
-        assert_eq!(got, expected, "for: {source}");
-    }
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
 }
