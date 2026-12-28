@@ -257,14 +257,14 @@ fn direct_eval_super_private_new_target_and_strict_errors() {
             readPriv() { return eval('this.#secret'); }
         }
         var s = new Sub(7);
-        var errs = [];
-        try { (function () { 'use strict'; eval('var eval = 1;'); })(); } catch (e) { errs.push(e.name); }
-        try { eval('super.x'); } catch (e) { errs.push(e.name); }
-        try { eval('super()'); } catch (e) { errs.push(e.name); }
-        try { eval('new.target'); } catch (e) { errs.push(e.name); }
-        try { eval('this.#secret'); } catch (e) { errs.push(e.name); }
-        try { class Bad { x = eval('arguments'); } new Bad(); } catch (e) { errs.push(e.name); }
-        globalThis.__out = [s.beforeErr, s.nt, s.priv, s.sup, s.field, Sub.sfield, s.readPriv(), errs.join(',')].join('|');
+        var errs = '';
+        try { (function () { 'use strict'; eval('var eval = 1;'); })(); } catch (e) { errs += e.name + ','; }
+        try { eval('super.x'); } catch (e) { errs += e.name + ','; }
+        try { eval('super()'); } catch (e) { errs += e.name + ','; }
+        try { eval('new.target'); } catch (e) { errs += e.name + ','; }
+        try { eval('this.#secret'); } catch (e) { errs += e.name + ','; }
+        try { class Bad { x = eval('arguments'); } new Bad(); } catch (e) { errs += e.name; }
+        globalThis.__out = s.beforeErr + '|' + s.nt + '|' + s.priv + '|' + s.sup + '|' + s.field + '|' + Sub.sfield + '|' + s.readPriv() + '|' + errs;
     "#;
     let prog = vm.load(&sg_bytecode::compile_script(source, 4 << 20).unwrap()).unwrap();
     vm.run(prog).unwrap();
