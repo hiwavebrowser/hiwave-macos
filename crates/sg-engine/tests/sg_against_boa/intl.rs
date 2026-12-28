@@ -336,3 +336,47 @@ fn rounding_increments_match_chrome() {
 fn locale_services_match_chrome() {
     as_chrome("LOCALE_SERVICES", vec![include_str!("../chrome148/LOCALE_SERVICES.js").to_owned()]);
 }
+
+#[test]
+fn duration_format_works() {
+    let cases = [
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'long'}); print(df.format({years: 1, months: 2, days: 3, hours: 4, minutes: 5, seconds: 6}));",
+            "1 year, 2 months, 3 days, 4 hours, 5 minutes, 6 seconds\n# ok\n",
+        ),
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'short'}); print(df.format({hours: 2, minutes: 30, seconds: 5}));",
+            "2 hr, 30 min, 5 sec\n# ok\n",
+        ),
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'narrow'}); print(df.format({hours: 1, minutes: 2, seconds: 3}));",
+            "1h 2m 3s\n# ok\n",
+        ),
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'digital'}); print(df.format({hours: 1, minutes: 5, seconds: 9, milliseconds: 250}));",
+            "1:05:09.25\n# ok\n",
+        ),
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'digital', fractionalDigits: 3}); print(df.format('PT1H2M3.4S'));",
+            "1:02:03.400\n# ok\n",
+        ),
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'short'}); var p = df.formatToParts({hours: 1, minutes: 2}); print(p.map((x) => x.type + ':' + x.value + ':' + (x.unit || '')).join('|'));",
+            "integer:1:hour|literal: :hour|unit:hr:hour|literal:, :|integer:2:minute|literal: :minute|unit:min:minute\n# ok\n",
+        ),
+        (
+            "var df = new Intl.DurationFormat('en', {style: 'digital'}); var r = df.resolvedOptions(); print(r.locale, r.style, r.hours, r.minutes, r.seconds, r.milliseconds, 'fractionalDigits' in r);",
+            "en digital numeric 2-digit 2-digit numeric false\n# ok\n",
+        ),
+        (
+            "t(() => Intl.DurationFormat('en')); t(() => new Intl.DurationFormat('en', {hours: 'numeric', minutes: 'long'})); t(() => new Intl.DurationFormat('en').format({hours: 1, minutes: -1})); t(() => new Intl.DurationFormat('en').format({}));",
+            "TypeError: Constructor Intl.DurationFormat requires 'new'\nRangeError: Invalid style after numeric or 2-digit unit\nRangeError: Mixed signs in duration\nTypeError: Duration object must have at least one defined duration property\n# ok\n",
+        ),
+    ];
+    for (source, expected) in cases {
+        let full = format!("{TOOL}\n{source}");
+        let mut engine = sg_engine::Engine::with_host(English);
+        let got = run_sg_with(&mut engine, &full);
+        assert_eq!(got, expected, "for: {source}");
+    }
+}
