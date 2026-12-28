@@ -11,6 +11,8 @@ enum Change {
     Ascii,
     /// `len` units, `wide` if one is above 255.
     Other { len: usize, wide: bool },
+    /// Result would exceed `MAX_STRING_LENGTH` (thrown outside `lend` to avoid allocating while lent).
+    TooLong,
 }
 
 /// `text` in upper or lower case. A text that is so already is given back itself.
@@ -44,7 +46,7 @@ pub(super) fn change<'s, S: Store>(cx: &'s Scope<'_, S>, text: Local<'s>, upper:
                 }
                 let len = bytes.len().saturating_add(extra);
                 if len > sg_vm::MAX_STRING_LENGTH {
-                    return Err(cx.range_error("Invalid string length"));
+                    return Ok(Change::TooLong);
                 }
                 return Ok(if changed { Change::Other { len, wide } } else { Change::Nothing });
             }
@@ -62,11 +64,12 @@ pub(super) fn change<'s, S: Store>(cx: &'s Scope<'_, S>, text: Local<'s>, upper:
             }
         })?;
         if overflow {
-            return Err(cx.range_error("Invalid string length"));
+            return Ok(Change::TooLong);
         }
         Ok(if changed || len != t.len() { Change::Other { len, wide } } else { Change::Nothing })
     })?;
     match change {
+        Change::TooLong => Err(cx.range_error("Invalid string length")),
         Change::Nothing => Ok(text),
         Change::Ascii => {
             let len = lend(cx, text, |t| t.len());

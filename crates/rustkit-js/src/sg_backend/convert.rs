@@ -203,6 +203,53 @@ impl SystemClock {
     }
 }
 
+#[cfg(unix)]
+fn unix_utc_offset_ms(at_ms: i64) -> Option<i32> {
+    static TZ_INIT: std::sync::Once = std::sync::Once::new();
+    TZ_INIT.call_once(|| {
+        // SAFETY: POSIX `tzset` initializes process timezone state from `TZ` once per process.
+        unsafe { libc::tzset() };
+    });
+    let secs = at_ms.div_euclid(1000);
+    let t = libc::time_t::try_from(secs).ok()?;
+    let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
+    // SAFETY: `localtime_r` writes into our valid stack `tm` and returns null on failure.
+    let ptr = unsafe { libc::localtime_r(&t, tm.as_mut_ptr()) };
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `localtime_r` succeeded, so `tm` is initialized.
+    let tm = unsafe { tm.assume_init() };
+    i32::try_from(tm.tm_gmtoff.checked_mul(1000)?).ok()
+}
+
+#[cfg(unix)]
+fn unix_zone(tz_name: &str, at: i64, side: Side) -> Option<Zone> {
+    let offset = match side {
+        Side::Utc => unix_utc_offset_ms(at)?,
+        Side::Local => {
+            let day = 86_400_000i64;
+            let before = i64::from(unix_utc_offset_ms(at.saturating_sub(day))?);
+            let after = i64::from(unix_utc_offset_ms(at.saturating_add(day))?);
+            let chosen = if before == after
+                || i64::from(unix_utc_offset_ms(at.saturating_sub(before))?) == before
+                || i64::from(unix_utc_offset_ms(at.saturating_sub(after))?) != after
+            {
+                before
+            } else {
+                after
+            };
+            chosen as i32
+        }
+    };
+    Some(Zone {
+        offset,
+        name: tz_name.into(),
+        from: at,
+        until: at.saturating_add(1),
+    })
+}
+
 impl sg_vm::Host for SystemClock {
     fn tracks_rejections(&self) -> bool {
         self.tracks_rejections.get()
@@ -213,6 +260,10 @@ impl sg_vm::Host for SystemClock {
     }
 
     fn zone(&self, at: i64, side: Side) -> Option<Zone> {
+        #[cfg(unix)]
+        if let Some(z) = unix_zone(&self.timezone, at, side) {
+            return Some(z);
+        }
         if let Some(z) = sg_builtins::tzdb_zone(&self.timezone, at, side) {
             return Some(z);
         }

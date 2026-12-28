@@ -43,6 +43,9 @@ tracing = "0.1"
 # Async
 tokio = { version = "1.42", features = ["sync", "time"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 rustkit-flight = { path = "../rustkit-flight", features = ["enabled"] }
 # The vendored crate itself, in tests/regex_memory.rs.

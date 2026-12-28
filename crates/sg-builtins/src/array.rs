@@ -745,15 +745,18 @@ fn join_all<'s, S: Store>(
         let scope = cx.child();
         scope.charge(1)?;
         if k > 0 {
+            if !sg_vm::string_fits(text.len().checked_add(separator.len())) {
+                return Err(cx.range_error("Invalid string length"));
+            }
             text.extend(separator);
         }
         let value = get_at(&scope, o, k)?;
         if !scope.is_nullish(value) {
-            text.extend(text_of(&scope, value)?);
-        }
-        // The longest string there can be: past it the result could not be made.
-        if !sg_vm::string_fits(Some(text.len())) {
-            return Err(cx.range_error("Invalid string length"));
+            let part = text_of(&scope, value)?;
+            if !sg_vm::string_fits(text.len().checked_add(part.len())) {
+                return Err(cx.range_error("Invalid string length"));
+            }
+            text.extend(part);
         }
     }
     cx.string_units(&text)

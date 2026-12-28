@@ -35,34 +35,25 @@ pub(crate) fn tz_provider() -> ZeroCompiledTzdbProvider<'static> {
 pub fn tzdb_zone(tz_name: &str, at_ms: i64, side: sg_vm::Side) -> Option<sg_vm::Zone> {
     let provider = tz_provider();
     let tzone = temporal_rs::TimeZone::try_from_identifier_str_with_provider(tz_name, &provider).ok()?;
+    let utc_offset = |ms: i64| -> Option<i64> {
+        let inst = temporal_rs::Instant::try_new(i128::from(ms) * 1_000_000).ok()?;
+        let zdt = inst.to_zoned_date_time_iso_with_provider(tzone.clone(), &provider).ok()?;
+        Some(zdt.offset_nanoseconds() / 1_000_000)
+    };
     let offset = match side {
-        sg_vm::Side::Utc => {
-            let inst = temporal_rs::Instant::try_new(i128::from(at_ms) * 1_000_000).ok()?;
-            let zdt = inst.to_zoned_date_time_iso_with_provider(tzone, &provider).ok()?;
-            (zdt.offset_nanoseconds() / 1_000_000) as i32
-        }
+        sg_vm::Side::Utc => utc_offset(at_ms)? as i32,
         sg_vm::Side::Local => {
-            let days = at_ms.div_euclid(86_400_000);
-            let rem = at_ms.rem_euclid(86_400_000);
-            let z = days + 719_468;
-            let era = z.div_euclid(146_097);
-            let doe = z.rem_euclid(146_097) as u64;
-            let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-            let y = yoe as i64 + era * 400;
-            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-            let mp = (5 * doy + 2) / 153;
-            let d = (doy - (153 * mp + 2) / 5 + 1) as u8;
-            let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u8;
-            let y = (y + i64::from(m <= 2)) as i32;
-            let hour = (rem / 3_600_000) as u8;
-            let minute = ((rem % 3_600_000) / 60_000) as u8;
-            let second = ((rem % 60_000) / 1000) as u8;
-            let ms = (rem % 1000) as u16;
-            let pdt = temporal_rs::PlainDateTime::try_new_iso(y, m, d, hour, minute, second, ms, 0, 0).ok()?;
-            let zdt = pdt
-                .to_zoned_date_time_with_provider(tzone, temporal_rs::options::Disambiguation::Compatible, &provider)
-                .ok()?;
-            (zdt.offset_nanoseconds() / 1_000_000) as i32
+            let day = 86_400_000i64;
+            let (before, after) = (utc_offset(at_ms.saturating_sub(day))?, utc_offset(at_ms.saturating_add(day))?);
+            let chosen = if before == after
+                || utc_offset(at_ms.saturating_sub(before))? == before
+                || utc_offset(at_ms.saturating_sub(after))? != after
+            {
+                before
+            } else {
+                after
+            };
+            chosen as i32
         }
     };
     Some(sg_vm::Zone {
