@@ -220,7 +220,7 @@ impl JsRuntime {
         if realm == RealmId::MAIN || realm == self.current_realm {
             return false;
         }
-        { self.sg.drop_realm(realm) }
+        self.sg.drop_realm(realm)
     }
 
     /// Get the runtime configuration.
@@ -237,12 +237,12 @@ impl JsRuntime {
     /// Set the timeout for job execution.
     pub fn set_job_timeout(&mut self, timeout: Option<Duration>) {
         self.config.timeout = timeout;
-        { self.sg.jobs.timeout = timeout; }
+        self.sg.jobs.timeout = timeout;
     }
 
     /// Run all currently pending jobs (microtasks and async completions).
     pub fn run_jobs(&mut self) -> Result<(), JsError> {
-        { self.sg.run_jobs() }
+        self.sg.run_jobs()
     }
 
     /// Set the console output handler. From now on each console call also
@@ -385,7 +385,7 @@ impl JsRuntime {
     /// promises still rejected with no handler. Runs none of the page's
     /// code.
     pub fn take_error_reports(&mut self) -> Vec<ErrorReport> {
-        { self.sg.take_error_reports() }
+        self.sg.take_error_reports()
     }
 
     /// What listeners and timers threw since the last call (reported by
@@ -393,7 +393,7 @@ impl JsRuntime {
     /// `TypeError: x is not a function`, a thrown object as
     /// `[object Object]` (see `describe::text`). Held for at most 1024.
     pub fn take_reported_errors(&mut self) -> Vec<String> {
-        { self.sg.take_reported_errors() }
+        self.sg.take_reported_errors()
     }
 
     /// Unimplemented members the embedder's scripts reported page script
@@ -401,7 +401,7 @@ impl JsRuntime {
     /// `(interface, member, times, first caller's position)`. At most 64
     /// members are held.
     pub fn take_unsupported(&mut self) -> Vec<(String, String, u64, Option<ScriptPosition>)> {
-        { self.sg.take_unsupported() }
+        self.sg.take_unsupported()
     }
 
     /// Evaluate one of the embedder's own scripts (never page script) as
@@ -464,7 +464,7 @@ impl JsRuntime {
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Slots { shared: false, names: tape::names(names) });
         self.realm_gone()?;
-        { self.sg.reserve_slots(false, names) }
+        self.sg.reserve_slots(false, names)
     }
 
     /// Give the entered realm's host object a symbol under each name that no page can come by:
@@ -473,7 +473,7 @@ impl JsRuntime {
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Symbols(tape::names(names)));
         self.realm_gone()?;
-        { self.sg.define_private_symbols(names) }
+        self.sg.define_private_symbols(names)
     }
 
     /// [`reserve_host_slots`](Self::reserve_host_slots) for the object
@@ -483,7 +483,7 @@ impl JsRuntime {
     pub fn reserve_shared_slots(&mut self, names: &[&str]) -> Result<(), JsError> {
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Slots { shared: true, names: tape::names(names) });
-        { self.sg.reserve_slots(true, names) }
+        self.sg.reserve_slots(true, names)
     }
 
     /// Run a function body that holds the host object (`__rk`, as
@@ -506,7 +506,7 @@ impl JsRuntime {
     /// stays in the cache. For tests.
     #[doc(hidden)]
     pub fn host_script_compiles(&self) -> u64 {
-        { self.sg.host_script_compiles() }
+        self.sg.host_script_compiles()
     }
 
     /// `install`: one of the bindings' own install scripts (`install_with_host`), parsed once per
@@ -624,7 +624,7 @@ impl JsRuntime {
     /// (anything else is passed as undefined). It runs as a script does: the microtask drain and the
     /// interrupt state after it, and an exception is an `Err`.
     pub fn call_kept(&mut self, function: KeptFunction, args: &[JsValue]) -> Result<JsValue, JsError> {
-        { self.sg.call_kept(function, args) }
+        self.sg.call_kept(function, args)
     }
 
     /// Bound loop iterations within a script frame. A limit stop bypasses
@@ -722,7 +722,7 @@ impl JsRuntime {
         } else {
             self.config.max_job_iterations
         };
-        { self.sg.jobs.limit = cap; }
+        self.sg.jobs.limit = cap;
     }
 
     /// Whether Boa stops the running turn by the word (`ALL` it always does).
@@ -747,7 +747,7 @@ impl JsRuntime {
     /// compiled once (IDLE-GROWTH).
     pub fn evaluate_host_bookkeeping_with(&mut self, body: &str, args: &[&str]) -> Result<JsValue, JsError> {
         self.realm_gone()?;
-        { self.sg.call_with_host(body, args, false, false) }
+        self.sg.call_with_host(body, args, false, false)
     }
 
     /// Evaluate the embedder's own bookkeeping script (reading a queue or a
@@ -759,7 +759,7 @@ impl JsRuntime {
     /// still stops it.
     pub fn evaluate_bookkeeping(&mut self, source: &str) -> Result<JsValue, JsError> {
         self.realm_gone()?;
-        { self.sg.evaluate_script(source, None, false, false, false) }
+        self.sg.evaluate_script(source, None, false, false, false)
     }
 
     /// How long after the deadline the host call that stopped script came,
@@ -822,7 +822,7 @@ impl JsRuntime {
     /// [`stash_bytes`](Self::stash_bytes) for bytes held as standard
     /// base64. `false` (and nothing stashed) when `base64` is not base64.
     pub fn stash_base64(&mut self, key: u64, base64: &str) -> bool {
-        { self.sg.stash_base64(key, base64) }
+        self.sg.stash_base64(key, base64)
     }
 
     /// The bytes behind a blob URL (its fragment, if any, is not part of
@@ -851,19 +851,19 @@ impl JsRuntime {
     /// Where the random part of a blob URL comes from: `n` bytes of the
     /// OS random source. Without one, nothing is kept behind a blob URL.
     pub fn set_blob_random(&mut self, random: fn(usize) -> Option<Vec<u8>>) {
-        { self.sg.blobs.borrow_mut().random = Some(random); }
+        self.sg.blobs.borrow_mut().random = Some(random);
     }
 
     /// Bound what this runtime's blob URLs keep alive, in bytes (the
     /// default is 256 MiB).
     pub fn set_blob_store_limit(&mut self, bytes: usize) {
-        { self.sg.blobs.borrow_mut().limit = Some(bytes); }
+        self.sg.blobs.borrow_mut().limit = Some(bytes);
     }
 
     /// The slot canvas pixels cross in (`__rk.pixelsOut`, `__rk.pixelsIn`):
     /// the embedder's canvas code holds a clone.
     pub fn pixel_slot(&self) -> PixelSlot {
-        { self.sg.pixel_slot.clone() }
+        self.sg.pixel_slot.clone()
     }
 
     /// Force a full garbage collection on this runtime's heap.
@@ -905,7 +905,7 @@ impl JsRuntime {
     pub fn register_html_dda_function(&mut self, name: &str) -> Result<(), JsError> {
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Function { name: name.to_owned(), length: 0, kind: "dda" });
-        { self.sg.register_html_dda(name) }
+        self.sg.register_html_dda(name)
     }
 
     /// Register `name` in the current realm: a function that answers with a
@@ -922,7 +922,7 @@ impl JsRuntime {
     ) -> Result<(), JsError> {
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "handle" });
-        { self.sg.register_handle(name, length, function) }
+        self.sg.register_handle(name, length, function)
     }
 
     /// Register `name` in the current realm: the DOM-NODE-TABLE sweep's move, done natively
@@ -944,7 +944,7 @@ impl JsRuntime {
     ) -> Result<(), JsError> {
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "group" });
-        { self.sg.register_group(name, length, function) }
+        self.sg.register_group(name, length, function)
     }
 
     /// [`register_host_function`](Self::register_host_function), also
@@ -973,7 +973,7 @@ impl JsRuntime {
     ) -> Result<(), JsError> {
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "stack" });
-        { self.sg.register_stack(name, length, function) }
+        self.sg.register_stack(name, length, function)
     }
 
     fn register_native(
@@ -1005,7 +1005,7 @@ impl JsRuntime {
     pub fn register_script_runner(&mut self, name: &str) -> Result<(), JsError> {
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Function { name: name.to_owned(), length: 1, kind: "runner" });
-        { self.sg.register_script_runner(name) }
+        self.sg.register_script_runner(name)
     }
 
     /// Set a global variable.

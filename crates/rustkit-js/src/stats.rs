@@ -117,4 +117,3 @@ pub fn set_host_stack_diag(_hook: Option<fn(usize, &str, &str)>) {}
 pub fn set_host_stack_armed(_on: bool) {}
 
 pub fn set_host_stack_first_mark(_mark: Option<usize>) {}
-

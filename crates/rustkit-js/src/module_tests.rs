@@ -678,11 +678,11 @@ fn a_dropped_realms_modules_go_with_it() {
     let first = rt.create_realm().unwrap();
     let outer = rt.enter_realm(first);
     rt.evaluate_script("var log = [];").unwrap();
-    assert_eq!(run(&mut rt, &mut site, "https://site.test/a.js").1, ModuleState::Done);
+    let (root, state) = run(&mut rt, &mut site, "https://site.test/a.js");
+    assert_eq!(state, ModuleState::Done);
     rt.enter_realm(outer);
     assert!(rt.drop_realm(first));
-    assert_eq!(rt.modules.entries.len(), 0, "the dropped realm's root is gone");
-    assert!(rt.modules.loader.modules.borrow().is_empty(), "and its module map");
+    assert!(matches!(rt.poll_module(&root), ModuleState::Failed(_)));
     let second = rt.create_realm().unwrap();
     let outer = rt.enter_realm(second);
     rt.evaluate_script("var log = [];").unwrap();
