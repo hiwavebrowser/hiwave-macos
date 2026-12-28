@@ -207,7 +207,7 @@ impl Body<'_, '_> {
     }
 
     fn emit_call_args(&mut self, c: &Call, at: boa_ast::Position, w: u8, this: u8, d: u8) -> R {
-        if Self::spreads(c.args()) {
+        if self.uses_list(c.args()) {
             let list = self.argument_list(c.args())?;
             self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
             self.asm.emit(Op::CallList { d, f: w, this, list });

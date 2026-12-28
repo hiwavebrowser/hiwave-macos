@@ -443,7 +443,7 @@ impl Body<'_, '_> {
         };
         let site = self.asm.eval_site(self.snapshot_eval_site())?;
         let env = self.env();
-        if Self::spreads(c.args()) {
+        if self.uses_list(c.args()) {
             let list = self.argument_list(c.args())?;
             self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
             self.asm.emit(Op::DirectEvalList { d, f: w, list, env, site });
