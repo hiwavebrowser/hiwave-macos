@@ -146,3 +146,8 @@ fn async_functions_answer_as_chrome() {
 fn async_arrows_keep_the_class_receiver() {
     as_chrome("ASYNC_RECEIVER", vec![include_str!("../chrome148/ASYNC_RECEIVER.js").to_owned()]);
 }
+
+#[test]
+fn async_arrows_share_the_derived_instance() {
+    as_chrome("ASYNC_CALLBACK", vec![include_str!("../chrome148/ASYNC_CALLBACK.js").to_owned()]);
+}
