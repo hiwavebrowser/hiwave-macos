@@ -866,8 +866,8 @@ fn is_tag(node: &Node, tag: &str) -> bool {
     node.tag_name().is_some_and(|t| t.eq_ignore_ascii_case(tag))
 }
 
-/// Every `<video>` and `<audio>` element of `document`, in tree order. The walk keeps
-/// its own stack.
+/// Every `<video>` and `<audio>` element of `document`, in shadow-including tree order.
+/// The walk keeps its own stack.
 fn media_elements(document: &Document) -> Vec<Rc<Node>> {
     let mut out = Vec::new();
     let mut stack: Vec<Rc<Node>> = vec![document.root().clone()];
@@ -879,6 +879,9 @@ fn media_elements(document: &Document) -> Vec<Rc<Node>> {
         }
         let children = node.children();
         stack.extend(children.into_iter().rev());
+        if let Some(shadow) = node.shadow_root() {
+            stack.push(shadow);
+        }
     }
     out
 }
