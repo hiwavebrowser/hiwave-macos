@@ -344,8 +344,8 @@ fn super_targets_and_object_literal_super_match_chrome() {
     let cases = [
         // Update, compound assign, and logical assign on super properties (key evaluated once).
         (
-            "var keys = 0; var k = { toString() { keys++; return 'x'; } }; class B { x = 10; } B.prototype.x = 5; class D extends B { m() { var a = super.x++; var b = ++super[k]; super.x += 3; super.y ??= 7; super.y ||= 99; super.y &&= 8; return [a, b, this.x, this.y, keys].join(); } } print(new D().m());",
-            "5,6,8,8,1\n# ok\n",
+            "var keys = 0; var k = { toString() { keys++; return 'x'; } }; class B { x = 10; } B.prototype.x = 5; B.prototype.z = 1; class D extends B { m() { var a = super.x++; var b = ++super[k]; super.x += 3; super.y ??= 7; super.y ||= 99; super.z &&= 8; return [a, b, this.x, this.y, this.z, keys].join(); } } print(new D().m());",
+            "5,6,8,99,8,1\n# ok\n",
         ),
         // Destructuring, for-in, and for-of targeting super properties.
         (

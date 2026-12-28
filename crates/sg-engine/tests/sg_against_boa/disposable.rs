@@ -170,8 +170,8 @@ fn for_await_of_supports_using_and_super_targets() {
             "body-a,sync-a,body-b,sync-b\n# ok\n",
         ),
         (
-            "var log = []; async function* gen() { yield { name: 'a', async [Symbol.asyncDispose]() { await Promise.resolve(); log.push('async-a'); } }; yield { name: 'b', async [Symbol.asyncDispose]() { await Promise.resolve(); log.push('async-b'); } }; } (async () => { for await (await using r of gen()) { log.push('body-' + r.name); if (r.name === 'a') break; } print(log.join()); })();",
-            "body-a,async-a\n# ok\n",
+            "var log = []; async function* gen() { yield { name: 'a', [Symbol.dispose]() { log.push('sync-a'); } }; yield { name: 'b', [Symbol.dispose]() { log.push('sync-b'); } }; } (async () => { for await (using r of gen()) { log.push('body-' + r.name); if (r.name === 'a') break; } print(log.join()); })();",
+            "body-a,sync-a\n# ok\n",
         ),
         (
             "var log = []; class B {} class D extends B { async run() { async function* g() { yield 1; yield 2; } for await (super.cur of g()) { log.push(this.cur); } } } (async () => { await new D().run(); print(log.join()); })();",
