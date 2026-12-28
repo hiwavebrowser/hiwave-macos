@@ -12,9 +12,11 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_core_foundation::{CFDictionary, CFMutableDictionary, CFRetained, CFString};
 use objc2_core_media::{
-    kCMBlockBufferAssureMemoryNowFlag, kCMVideoCodecType_H264, CMBlockBuffer, CMFormatDescription,
-    CMSampleBuffer, CMSampleTimingInfo, CMTime, CMVideoFormatDescriptionCreate,
-    CMVideoFormatDescriptionCreateFromH264ParameterSets, CMVideoFormatDescriptionGetDimensions,
+    kCMBlockBufferAssureMemoryNowFlag, kCMVideoCodecType_H264, kCMVideoCodecType_HEVC,
+    CMBlockBuffer, CMFormatDescription, CMSampleBuffer, CMSampleTimingInfo, CMTime,
+    CMVideoCodecType, CMVideoFormatDescriptionCreate,
+    CMVideoFormatDescriptionCreateFromH264ParameterSets,
+    CMVideoFormatDescriptionCreateFromHEVCParameterSets, CMVideoFormatDescriptionGetDimensions,
 };
 use objc2_core_video::{
     kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2,
@@ -29,7 +31,7 @@ use objc2_foundation::{NSDictionary, NSNumber, NSString};
 use objc2_video_toolbox::{VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionSession};
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Why a decoder could not be made or a frame not decoded.
@@ -49,10 +51,21 @@ pub(crate) fn cm_time(seconds: f64) -> CMTime {
     unsafe { CMTime::new((seconds * TIMESCALE as f64).round() as i64, TIMESCALE) }
 }
 
-/// An H.264 decoder for one stream configuration.
+/// Sentinel in `min_pts_bits` meaning no PTS filter (convert every output frame).
+const NO_MIN_PTS: u64 = f64::NEG_INFINITY.to_bits();
+
+/// A hardware video decoder (H.264 or HEVC) for one stream configuration.
+///
+/// The output queue, error flag, and PTS filter live on the decoder itself rather than
+/// per `decode` call: with B-frame reordering, VideoToolbox retains an earlier frame's
+/// output handler until a later reference frame (or `finish_delayed_frames`) flushes it
+/// from the DPB, so every handler must push into the session-wide queue.
 pub struct VideoDecoder {
     format: CFRetained<CMFormatDescription>,
     session: CFRetained<VTDecompressionSession>,
+    out: Arc<Mutex<Vec<(f64, RgbaFrame)>>>,
+    failed: Arc<AtomicI32>,
+    min_pts_bits: Arc<AtomicU64>,
 }
 
 /// The parameter sets and NAL length size of an AVCDecoderConfigurationRecord
@@ -72,6 +85,31 @@ fn avcc_parameter_sets(avcc: &[u8]) -> Option<(Vec<&[u8]>, i32)> {
         }
     }
     (sets.len() >= 2).then_some((sets, length_size))
+}
+
+/// The parameter sets (VPS/SPS/PPS) and NAL length size of an HEVCDecoderConfigurationRecord
+/// (ISO 14496-15 §8.3.3.1.2).
+fn hvcc_parameter_sets(hvcc: &[u8]) -> Option<(Vec<&[u8]>, i32)> {
+    if hvcc.len() < 23 {
+        return None;
+    }
+    let length_size = i32::from(hvcc[21] & 3) + 1;
+    let num_arrays = usize::from(hvcc[22]);
+    let mut at = 23;
+    let mut sets = Vec::new();
+    for _ in 0..num_arrays {
+        let _header = *hvcc.get(at)?;
+        at += 1;
+        let count = usize::from(u16::from_be_bytes([*hvcc.get(at)?, *hvcc.get(at + 1)?]));
+        at += 2;
+        for _ in 0..count {
+            let len = usize::from(u16::from_be_bytes([*hvcc.get(at)?, *hvcc.get(at + 1)?]));
+            at += 2;
+            sets.push(hvcc.get(at..at + len)?);
+            at += len;
+        }
+    }
+    (sets.len() >= 3).then_some((sets, length_size))
 }
 
 impl VideoDecoder {
@@ -100,7 +138,41 @@ impl VideoDecoder {
                 status,
             ))?;
         // SAFETY: a Create call's result is ours to release.
-        let format = with_default_colour(unsafe { CFRetained::from_raw(format) })?;
+        let format = with_default_colour(unsafe { CFRetained::from_raw(format) }, kCMVideoCodecType_H264)?;
+        Self::from_format(format)
+    }
+
+    /// A decoder for the HEVC stream `hvcc` (the `hvcC` box's payload) configures.
+    pub fn hevc(hvcc: &[u8]) -> Result<VideoDecoder, VtError> {
+        let (sets, length_size) = hvcc_parameter_sets(hvcc).ok_or(VtError::BadConfig)?;
+        let pointers: Vec<NonNull<u8>> = sets.iter().map(|s| NonNull::from(*s).cast()).collect();
+        let sizes: Vec<usize> = sets.iter().map(|s| s.len()).collect();
+        let mut format: *const CMFormatDescription = ptr::null();
+        // SAFETY: `pointers` and `sizes` hold `sets.len()` entries, each pointing at that many
+        // bytes alive for the call; the out-pointer is a local.
+        let status = unsafe {
+            CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                None,
+                sets.len(),
+                NonNull::new_unchecked(pointers.as_ptr() as *mut NonNull<u8>),
+                NonNull::new_unchecked(sizes.as_ptr() as *mut usize),
+                length_size,
+                None,
+                NonNull::from(&mut format),
+            )
+        };
+        let format = NonNull::new(format as *mut CMFormatDescription)
+            .filter(|_| status == 0)
+            .ok_or(VtError::Os(
+                "CMVideoFormatDescriptionCreateFromHEVCParameterSets",
+                status,
+            ))?;
+        // SAFETY: a Create call's result is ours to release.
+        let format = with_default_colour(unsafe { CFRetained::from_raw(format) }, kCMVideoCodecType_HEVC)?;
+        Self::from_format(format)
+    }
+
+    fn from_format(format: CFRetained<CMFormatDescription>) -> Result<VideoDecoder, VtError> {
         let attributes = bgra_attributes();
         // SAFETY: NSDictionary and CFDictionary are toll-free bridged.
         let attributes = unsafe { &*(&*attributes as *const _ as *const CFDictionary) };
@@ -122,22 +194,39 @@ impl VideoDecoder {
             .ok_or(VtError::Os("VTDecompressionSessionCreate", status))?;
         // SAFETY: as above.
         let session = unsafe { CFRetained::from_raw(session) };
-        Ok(VideoDecoder { format, session })
+        Ok(VideoDecoder {
+            format,
+            session,
+            out: Arc::default(),
+            failed: Arc::default(),
+            min_pts_bits: Arc::new(AtomicU64::new(NO_MIN_PTS)),
+        })
     }
 
     /// Decodes `frame` (length-prefixed NAL units, as MP4 stores them) and returns the
     /// pictures it produced, with their presentation times in seconds. Data that does
     /// not decode (the call or a picture fails) is an error.
     pub fn decode(&mut self, frame: &CodedFrame) -> Result<Vec<(f64, RgbaFrame)>, VtError> {
+        self.decode_since(frame, None)
+    }
+
+    /// Like [`Self::decode`], skipping CPU pixel conversion (`bgra_to_rgba`) for any
+    /// emitted picture whose presentation time is strictly below `min_pts`. Used when
+    /// catching up through reference frames so discarded frames do zero pixel copies.
+    pub fn decode_since(
+        &mut self,
+        frame: &CodedFrame,
+        min_pts: Option<f64>,
+    ) -> Result<Vec<(f64, RgbaFrame)>, VtError> {
+        self.min_pts_bits.store(
+            min_pts.map_or(NO_MIN_PTS, f64::to_bits),
+            Ordering::Relaxed,
+        );
+        self.failed.store(0, Ordering::Relaxed);
         let sample = self.sample(frame)?;
-        // Shared with the output handler through thread-safe cells: VideoToolbox runs it
-        // on this thread today (no asynchronous flag), but may release it on its own.
-        let out: Arc<Mutex<Vec<(f64, RgbaFrame)>>> = Arc::default();
-        let sink = out.clone();
-        // A picture that did not decode (bad data: kVTVideoDecoderBadDataErr) reports
-        // its status here, not from the call.
-        let failed: Arc<AtomicI32> = Arc::default();
-        let failure = failed.clone();
+        let sink = self.out.clone();
+        let failure = self.failed.clone();
+        let min_bits = self.min_pts_bits.clone();
         let handler = RcBlock::new(
             move |status: i32,
                   _info: VTDecodeInfoFlags,
@@ -151,11 +240,16 @@ impl VideoDecoder {
                 if image.is_null() {
                     return;
                 }
+                let out_pts = pts.value as f64 / f64::from(pts.timescale);
+                let floor = f64::from_bits(min_bits.load(Ordering::Relaxed));
+                if out_pts < floor {
+                    return;
+                }
                 // SAFETY: VideoToolbox hands a valid image buffer for the handler's duration.
                 if let Some(picture) = unsafe { read_bgra(&*image) } {
                     sink.lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .push((pts.value as f64 / f64::from(pts.timescale), picture));
+                        .push((out_pts, picture));
                 }
             },
         );
@@ -174,11 +268,38 @@ impl VideoDecoder {
         }
         // SAFETY: plain call on a live session.
         unsafe { self.session.wait_for_asynchronous_frames() };
-        let failure = failed.load(Ordering::Relaxed);
+        let failure = self.failed.load(Ordering::Relaxed);
         if failure != 0 {
             return Err(VtError::Os("VTDecompressionOutputHandler", failure));
         }
-        let frames = std::mem::take(&mut *out.lock().unwrap_or_else(|e| e.into_inner()));
+        let frames = std::mem::take(&mut *self.out.lock().unwrap_or_else(|e| e.into_inner()));
+        Ok(frames)
+    }
+
+    /// Flushes any delayed frames held in VideoToolbox's B-frame reorder buffer (at GOP
+    /// end or seek), discarding pictures below `min_pts`.
+    pub fn finish_delayed_frames(
+        &mut self,
+        min_pts: Option<f64>,
+    ) -> Result<Vec<(f64, RgbaFrame)>, VtError> {
+        self.min_pts_bits.store(
+            min_pts.map_or(NO_MIN_PTS, f64::to_bits),
+            Ordering::Relaxed,
+        );
+        self.failed.store(0, Ordering::Relaxed);
+        // SAFETY: plain call on a live session; all retained output handlers write into
+        // `self.out` / `self.failed`.
+        let status = unsafe { self.session.finish_delayed_frames() };
+        if status != 0 {
+            return Err(VtError::Os("VTDecompressionSessionFinishDelayedFrames", status));
+        }
+        // SAFETY: plain call on a live session.
+        unsafe { self.session.wait_for_asynchronous_frames() };
+        let failure = self.failed.load(Ordering::Relaxed);
+        if failure != 0 {
+            return Err(VtError::Os("VTDecompressionOutputHandler", failure));
+        }
+        let frames = std::mem::take(&mut *self.out.lock().unwrap_or_else(|e| e.into_inner()));
         Ok(frames)
     }
 
@@ -270,6 +391,7 @@ impl Drop for VideoDecoder {
 /// for 255 (`docs/diagnostics/2026-12-07/media_mse_cft148.json`, `seek.pixel_at_155`).
 fn with_default_colour(
     format: CFRetained<CMFormatDescription>,
+    codec_type: CMVideoCodecType,
 ) -> Result<CFRetained<CMFormatDescription>, VtError> {
     // SAFETY: the statics are CoreVideo's constant strings; the dictionary is ours, and the
     // values set in it are CFStrings it retains.
@@ -304,7 +426,7 @@ fn with_default_colour(
         let mut out: *const CMFormatDescription = ptr::null();
         let status = CMVideoFormatDescriptionCreate(
             None,
-            kCMVideoCodecType_H264,
+            codec_type,
             size.width,
             size.height,
             Some(&dict),

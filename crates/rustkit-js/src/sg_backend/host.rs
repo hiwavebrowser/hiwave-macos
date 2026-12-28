@@ -37,6 +37,7 @@ pub(crate) struct SgHostState {
     pub(crate) console_state: super::console::SgConsoleState,
     pub(crate) total_parses: Rc<Cell<u64>>,
     pub(crate) byte_stash: Stash,
+    pub(crate) next_stash_key: Cell<u64>,
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
     pub(crate) modules: Rc<RefCell<SgModuleHost>>,
@@ -413,6 +414,15 @@ fn rk_take_bytes<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Loc
     sg_builtins::host_buffer(cx, vec)
 }
 
+fn rk_stash_bytes<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
+    let Some(bytes) = read_bytes_from(cx, args.get(0))? else { return Ok(cx.null()) };
+    let key = state.next_stash_key.get();
+    state.next_stash_key.set(key.wrapping_add(1));
+    state.byte_stash.borrow_mut().insert(key, bytes);
+    Ok(cx.number(key as f64))
+}
+
 fn read_bytes_from<'s>(cx: &'s Scope<'_, HeapStore>, value: Local<'s>) -> Result<Option<Vec<u8>>, Halt> {
     HeapStore::with_buffer_source(cx, value, <[u8]>::to_vec)
 }
@@ -707,8 +717,9 @@ fn rk_unsupported<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Lo
 pub(crate) fn create_host_object<'s>(cx: &'s Scope<'_, HeapStore>, shared: Local<'s>) -> Result<Local<'s>, Halt> {
     let host = cx.object_with(cx.null(), Class::Ordinary, 0)?;
     cx.define(host, cx.key("shared")?, shared, Attrs::DATA)?;
-    let natives: [(&str, u32, sg_vm::NativeFn<HeapStore>); 18] = [
+    let natives: [(&str, u32, sg_vm::NativeFn<HeapStore>); 19] = [
         ("takeBytes", 1, rk_take_bytes),
+        ("stashBytes", 1, rk_stash_bytes),
         ("utf8Encode", 1, rk_utf8_encode),
         ("utf8Decode", 2, rk_utf8_decode),
         ("binaryDecode", 1, rk_binary_decode),

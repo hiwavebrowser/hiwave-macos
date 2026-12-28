@@ -181,11 +181,15 @@ impl VideoFrames {
 
 /// BGRA rows (`stride` bytes apart) to tight RGBA: the copy upload of step 1a.
 pub fn bgra_to_rgba(bgra: &[u8], width: usize, height: usize, stride: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(width * height * 4);
-    for y in 0..height {
-        let row = &bgra[y * stride..y * stride + width * 4];
-        for px in row.chunks_exact(4) {
-            out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+    let row_bytes = width * 4;
+    let mut out = vec![0u8; row_bytes * height];
+    for (y, dst_row) in out.chunks_exact_mut(row_bytes).enumerate() {
+        let src_row = &bgra[y * stride..y * stride + row_bytes];
+        for (dst, src) in dst_row.chunks_exact_mut(4).zip(src_row.chunks_exact(4)) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = src[3];
         }
     }
     out

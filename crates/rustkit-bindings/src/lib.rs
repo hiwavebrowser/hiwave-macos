@@ -3133,7 +3133,7 @@ impl DomBindings {
         &self,
         id: u32,
         t: f64,
-        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame], f64) -> R,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame], usize, f64) -> R,
     ) -> Option<R> {
         self.media.borrow().with_mse_video(id, t, f)
     }

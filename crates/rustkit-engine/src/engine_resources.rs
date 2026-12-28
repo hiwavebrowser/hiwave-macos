@@ -1368,7 +1368,7 @@ impl Engine {
     /// video failed to decode is told, so it takes no more appends.
     pub(crate) fn show_mse(media: &mut media::MediaElements, bindings: &DomBindings) {
         media.show_mse_frames(|source, t, f| {
-            bindings.with_mse_video(source, t, |codec, run, pts| f(codec, run, pts));
+            bindings.with_mse_video(source, t, |codec, gop, shown_idx, pts| f(codec, gop, shown_idx, pts));
         });
         for source in media.take_mse_decode_errors() {
             if let Err(e) = bindings.mse_decode_error(source) {

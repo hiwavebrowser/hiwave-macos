@@ -127,12 +127,14 @@ pub(crate) fn frame_to_upload(key: &str, has_texture: bool) -> Option<Arc<RgbaFr
 /// stream's configuration stays the same.
 #[cfg(target_os = "macos")]
 struct MseDecoder {
-    config: Vec<u8>,
+    config: Codec,
     vt: rustkit_media::vt::VideoDecoder,
     /// The decode time of the sync frame the frames fed so far start at.
     sync_dts: f64,
-    /// How many frames of that run were fed.
+    /// How many frames of that GOP were fed.
     fed: usize,
+    /// Presentation time of the last frame shown from this GOP (detects backward seeks).
+    last_pts: f64,
     /// Pictures out and not shown yet (presentation time, picture): with frames
     /// reordered, a picture comes out before the frames shown ahead of it.
     pictures: Vec<(f64, RgbaFrame)>,
@@ -258,56 +260,89 @@ const MSE_PICTURES_KEPT: usize = 16;
 #[derive(Debug)]
 struct Undecodable;
 
-/// The picture `run` (from a sync frame through the shown frame, in decode order)
-/// shows at `pts`, decoded with `decoder` (made, or remade for a new configuration).
-/// `Ok(None)`: nothing to show (no run, no picture at `pts`); `Err`: the configuration
-/// or a frame does not decode.
+/// Maximum extra frames to feed ahead of `shown_idx` to flush a reordered P-frame
+/// out of VideoToolbox's B-frame DPB before reaching the end of the GOP.
+#[cfg(target_os = "macos")]
+const MSE_REORDER_AHEAD: usize = 8;
+
+/// The picture `gop` (from a sync frame through the end of its GOP, in decode order)
+/// shows at `pts` (decode-order index `shown_idx`), decoded with `decoder` (made, or
+/// remade for a new configuration). `Ok(None)`: nothing to show; `Err`: the
+/// configuration or a frame does not decode.
 #[cfg(target_os = "macos")]
 fn decode_shown(
     decoder: &mut Option<MseDecoder>,
     codec: &Codec,
-    run: &[&CodedFrame],
+    gop: &[&CodedFrame],
+    shown_idx: usize,
     pts: f64,
 ) -> Result<Option<RgbaFrame>, Undecodable> {
-    let Codec::Avc(avcc) = codec else {
+    if !matches!(codec, Codec::Avc(_) | Codec::Hevc(_)) {
+        return Ok(None);
+    }
+    let Some(sync_dts) = gop.first().map(|f| f.dts) else {
         return Ok(None);
     };
-    let Some(sync_dts) = run.first().map(|f| f.dts) else {
-        return Ok(None);
-    };
-    if decoder.as_ref().is_none_or(|d| d.config != *avcc) {
+    if decoder.as_ref().is_none_or(|d| d.config != *codec) {
         *decoder = None;
-        let vt = rustkit_media::vt::VideoDecoder::h264(avcc).map_err(|_| Undecodable)?;
+        let vt = match codec {
+            Codec::Avc(avcc) => rustkit_media::vt::VideoDecoder::h264(avcc),
+            Codec::Hevc(hvcc) => rustkit_media::vt::VideoDecoder::hevc(hvcc),
+            _ => return Ok(None),
+        }
+        .map_err(|_| Undecodable)?;
         *decoder = Some(MseDecoder {
-            config: avcc.clone(),
+            config: codec.clone(),
             vt,
             sync_dts,
             fed: 0,
+            last_pts: f64::NEG_INFINITY,
             pictures: Vec::new(),
         });
     }
     let Some(d) = decoder.as_mut() else {
         return Ok(None);
     };
+    let near = |t: f64| (t - pts).abs() < 1e-3;
     if d.sync_dts != sync_dts {
         d.sync_dts = sync_dts;
         d.fed = 0;
+        d.last_pts = f64::NEG_INFINITY;
         d.pictures.clear();
-    }
-    let near = |t: f64| (t - pts).abs() < 1e-3;
-    // Fed already (a seek back within the run): from its sync frame again.
-    if d.fed >= run.len() && !d.pictures.iter().any(|(t, _)| near(*t)) {
+    } else if (pts + 1e-3 < d.last_pts || d.fed > gop.len())
+        && !d.pictures.iter().any(|(t, _)| near(*t))
+    {
+        // Seek backwards within the same GOP or evicted frames: restart from the sync frame.
         d.fed = 0;
         d.pictures.clear();
     }
-    for frame in &run[d.fed.min(run.len())..] {
-        let out = d.vt.decode(frame);
-        d.fed += 1;
-        match out {
-            Ok(pictures) => d.pictures.extend(pictures),
-            Err(_) => {
-                *decoder = None;
-                return Err(Undecodable);
+    // Fast hit: already decoded and buffered from a prior B-frame reorder.
+    let min_pts = Some(pts - 1e-3);
+    if !d.pictures.iter().any(|(t, _)| near(*t)) {
+        let need = (shown_idx + 1).min(gop.len());
+        let limit = (shown_idx + 1 + MSE_REORDER_AHEAD).min(gop.len());
+        while d.fed < limit {
+            let frame = gop[d.fed];
+            d.fed += 1;
+            match d.vt.decode_since(frame, min_pts) {
+                Ok(pictures) => d.pictures.extend(pictures),
+                Err(_) => {
+                    *decoder = None;
+                    return Err(Undecodable);
+                }
+            }
+            if d.fed >= need && d.pictures.iter().any(|(t, _)| near(*t)) {
+                break;
+            }
+        }
+        // Trailing reference frame at the end of a GOP: flush VideoToolbox's DPB.
+        if !d.pictures.iter().any(|(t, _)| near(*t)) && d.fed >= gop.len() {
+            match d.vt.finish_delayed_frames(min_pts) {
+                Ok(pictures) => d.pictures.extend(pictures),
+                Err(_) => {
+                    *decoder = None;
+                    return Err(Undecodable);
+                }
             }
         }
     }
@@ -320,6 +355,7 @@ fn decode_shown(
         return Ok(None);
     };
     let picture = d.pictures[at].1.clone();
+    d.last_pts = pts;
     // What is behind the shown frame is not shown again going forward.
     d.pictures.retain(|(t, _)| *t > pts + 1e-3);
     if d.pictures.len() > MSE_PICTURES_KEPT {
@@ -333,6 +369,7 @@ fn decode_shown(
     _: &mut Option<MseDecoder>,
     _: &Codec,
     _: &[&CodedFrame],
+    _: usize,
     _: f64,
 ) -> Result<Option<RgbaFrame>, Undecodable> {
     Ok(None)
@@ -1290,7 +1327,7 @@ impl MediaElements {
     /// decode error ([`MediaElements::mse_decode_error`]).
     pub(crate) fn show_mse_frames(
         &mut self,
-        with_video: impl Fn(u32, f64, &mut dyn FnMut(&Codec, &[&CodedFrame], f64)),
+        with_video: impl Fn(u32, f64, &mut dyn FnMut(&Codec, &[&CodedFrame], usize, f64)),
     ) {
         let mut posted = false;
         let mut failed = Vec::new();
@@ -1309,12 +1346,12 @@ impl MediaElements {
             if !e.video || e.state.ready_state < 2 || e.state.error.is_some() {
                 continue;
             }
-            with_video(*id, e.state.current_time, &mut |codec, run, pts| {
+            with_video(*id, e.state.current_time, &mut |codec, gop, shown_idx, pts| {
                 if *shown == Some(pts) {
                     return;
                 }
                 *shown = Some(pts);
-                match decode_shown(decoder, codec, run, pts) {
+                match decode_shown(decoder, codec, gop, shown_idx, pts) {
                     Ok(Some(picture)) => {
                         post_frame(key, picture);
                         *presented = true;
