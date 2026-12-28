@@ -606,11 +606,11 @@ impl layout_ctx::LayoutCtx {
             "img" => {
                 style.display = rustkit_css::Display::Inline;
             }
-            // MEDIA-AVF M1.1 (Chrome 148's UA sheet): `video { object-fit: contain }`,
-            // and an `<audio>` without `controls` is not displayed.
+            // MEDIA-AVF M1.1 (Chrome 148 UA sheet): `video { object-fit: contain; overflow: clip }`.
             "video" => {
                 style.display = rustkit_css::Display::Inline;
                 style.object_fit = "contain".to_string();
+                style.overflow_x = rustkit_css::Overflow::Clip; style.overflow_y = rustkit_css::Overflow::Clip;
             }
             "audio" => {
                 style.display = if attributes.contains_key("controls") {

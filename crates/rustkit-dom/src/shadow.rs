@@ -254,6 +254,14 @@ impl Document {
         self.defined_custom_elements.borrow().clone()
     }
 
+    pub fn has_any_defined_custom_elements(&self) -> bool {
+        !self.defined_custom_elements.borrow().is_empty()
+    }
+
+    pub fn has_defined_custom_element(&self, name: &str) -> bool {
+        self.defined_custom_elements.borrow().contains(name)
+    }
+
     /// A navigation's load has run its scripts and lost at least one (it
     /// was skipped over the script budget, threw, or could not be fetched
     /// or run), so a `customElements.define` the page meant to run may

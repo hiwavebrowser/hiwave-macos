@@ -39,6 +39,8 @@ impl HeapStore {
             slot
         };
         self.meta.pinned_atoms.borrow_mut().insert(atom);
+        drop(atoms);
+        self.note_young_atom(atom, bigint);
         Ok(atom)
     }
 
@@ -78,6 +80,8 @@ impl HeapStore {
             debug_assert_eq!(symbols.len(), slot as usize);
             symbols.push(entry);
         }
+        drop(symbols);
+        self.note_young_symbol(slot, entry);
         Ok(scope.get(symbol))
     }
 
@@ -105,6 +109,8 @@ impl HeapStore {
             slot
         };
         self.atom_numbers.borrow_mut().insert(units.into(), atom);
+        drop(atoms);
+        self.note_young_atom(atom, string);
         Ok(atom)
     }
 
@@ -310,5 +316,196 @@ impl HeapStore {
             }
         }
         freed
+    }
+
+    #[inline]
+    pub(crate) fn note_young_atom(&self, slot: u32, v: Value) {
+        if self.heap.is_young(v) {
+            self.roots.young_atoms.borrow_mut().push(slot);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn note_young_symbol(&self, slot: u32, v: Value) {
+        if self.heap.is_young(v) {
+            self.roots.young_symbols.borrow_mut().push(slot);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn note_young_pin(&self, slot: u32, v: Value) {
+        if self.heap.is_young(v) {
+            self.roots.young_pins.borrow_mut().push(slot);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn note_young_global(&self, realm: u32, slot: u32, v: Value) {
+        if !self.heap.is_young(v) {
+            return;
+        }
+        if realm == self.roots.active_realm.get() {
+            self.roots.young_globals.borrow_mut().push(slot);
+        } else if let Some(r) = self.roots.realms.borrow_mut().get_mut(realm as usize).and_then(|r| r.as_mut()) {
+            r.young_globals.push(slot);
+        }
+    }
+
+    pub(crate) fn switch_realm_impl(&self, realm: u32) {
+        let current = self.roots.active_realm.get();
+        if current == realm {
+            return;
+        }
+        let mut realms = self.roots.realms.borrow_mut();
+        if realms.get(realm as usize).and_then(|r| r.as_ref()).is_none() {
+            return;
+        }
+        let mut active_globals = self.roots.globals.borrow_mut();
+        let mut active_young_globals = self.roots.young_globals.borrow_mut();
+        let regs = &self.roots.registers;
+        if let Some(slot) = realms[current as usize].as_mut() {
+            let mut any_young = false;
+            for i in 0..sg_vm::intrinsic::FLOOR {
+                if !crate::is_agent_register(i) {
+                    let v = regs[i].get();
+                    slot.regs[i] = v;
+                    any_young |= self.heap.is_young(v);
+                }
+            }
+            slot.young_regs = any_young;
+            std::mem::swap(&mut *active_globals, &mut slot.globals);
+            std::mem::swap(&mut *active_young_globals, &mut slot.young_globals);
+        }
+        let target = realms[realm as usize].as_mut().expect("checked live");
+        for i in 0..sg_vm::intrinsic::FLOOR {
+            if !crate::is_agent_register(i) {
+                regs[i].set(target.regs[i]);
+                target.regs[i] = Value::undefined();
+            }
+        }
+        target.young_regs = false;
+        std::mem::swap(&mut *active_globals, &mut target.globals);
+        std::mem::swap(&mut *active_young_globals, &mut target.young_globals);
+        self.roots.active_realm.set(realm);
+    }
+}
+
+impl crate::Roots {
+    pub(crate) fn visit_all(&self, visit: &mut dyn FnMut(Value) -> Value) {
+        for cell in self.registers[..self.top.get()].iter().chain([&self.pending]) {
+            cell.set(visit(cell.get()));
+        }
+        for atom in self.atoms.borrow_mut().iter_mut().chain(self.symbols.borrow_mut().iter_mut()) {
+            *atom = visit(*atom);
+        }
+        for sym in self.shape_symbols.borrow_mut().iter_mut().chain(self.turn_symbols.borrow_mut().iter_mut()) {
+            *sym = visit(*sym);
+        }
+        for global in self.globals.borrow_mut().iter_mut() {
+            global.value = visit(global.value);
+            global.setter = visit(global.setter);
+            global.lex_value = visit(global.lex_value);
+        }
+        let active = self.active_realm.get() as usize;
+        for (idx, realm) in self.realms.borrow_mut().iter_mut().enumerate() {
+            let Some(realm) = realm else { continue };
+            if idx != active {
+                for reg in &mut realm.regs {
+                    *reg = visit(*reg);
+                }
+                for global in &mut realm.globals {
+                    global.value = visit(global.value);
+                    global.setter = visit(global.setter);
+                    global.lex_value = visit(global.lex_value);
+                }
+            }
+        }
+        for pin in self.pins.borrow_mut().iter_mut() {
+            if let Some(value) = pin {
+                *value = visit(*value);
+            }
+        }
+        for kept in self.kept_objects.borrow_mut().iter_mut() {
+            *kept = visit(*kept);
+        }
+        for (reg, held) in self.pending_cleanups.borrow_mut().iter_mut() {
+            *reg = visit(*reg);
+            *held = visit(*held);
+        }
+    }
+
+    pub(crate) fn visit_young_impl(&self, in_to: &dyn Fn(Value) -> bool, visit: &mut dyn FnMut(Value) -> Value) {
+        for cell in self.registers[..self.top.get()].iter().chain([&self.pending]) {
+            cell.set(visit(cell.get()));
+        }
+        {
+            let mut atoms = self.atoms.borrow_mut();
+            self.young_atoms.borrow_mut().retain(|&slot| {
+                let Some(entry) = atoms.get_mut(slot as usize) else { return false };
+                let v = visit(*entry);
+                *entry = v;
+                in_to(v)
+            });
+        }
+        {
+            let mut symbols = self.symbols.borrow_mut();
+            self.young_symbols.borrow_mut().retain(|&slot| {
+                let Some(entry) = symbols.get_mut(slot as usize) else { return false };
+                let v = visit(*entry);
+                *entry = v;
+                in_to(v)
+            });
+        }
+        for sym in self.shape_symbols.borrow_mut().iter_mut().chain(self.turn_symbols.borrow_mut().iter_mut()) {
+            *sym = visit(*sym);
+        }
+        {
+            let mut globals = self.globals.borrow_mut();
+            self.young_globals.borrow_mut().retain(|&slot| {
+                let Some(global) = globals.get_mut(slot as usize) else { return false };
+                global.value = visit(global.value);
+                global.setter = visit(global.setter);
+                global.lex_value = visit(global.lex_value);
+                in_to(global.value) || in_to(global.setter) || in_to(global.lex_value)
+            });
+        }
+        let active = self.active_realm.get() as usize;
+        for (idx, realm) in self.realms.borrow_mut().iter_mut().enumerate() {
+            let Some(realm) = realm else { continue };
+            if idx != active {
+                if realm.young_regs {
+                    let mut any = false;
+                    for reg in &mut realm.regs {
+                        *reg = visit(*reg);
+                        any |= in_to(*reg);
+                    }
+                    realm.young_regs = any;
+                }
+                let globals = &mut realm.globals;
+                realm.young_globals.retain(|&slot| {
+                    let Some(global) = globals.get_mut(slot as usize) else { return false };
+                    global.value = visit(global.value);
+                    global.setter = visit(global.setter);
+                    global.lex_value = visit(global.lex_value);
+                    in_to(global.value) || in_to(global.setter) || in_to(global.lex_value)
+                });
+            }
+        }
+        {
+            let mut pins = self.pins.borrow_mut();
+            self.young_pins.borrow_mut().retain(|&slot| {
+                let Some(Some(value)) = pins.get_mut(slot as usize) else { return false };
+                let v = visit(*value);
+                *value = v;
+                in_to(v)
+            });
+        }
+        for kept in self.kept_objects.borrow_mut().iter_mut() {
+            *kept = visit(*kept);
+        }
+        for (reg, held) in self.pending_cleanups.borrow_mut().iter_mut() {
+            *reg = visit(*reg);
+            *held = visit(*held);
+        }
     }
 }
