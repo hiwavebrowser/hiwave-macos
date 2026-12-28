@@ -437,3 +437,17 @@ fn modern_white_space_buttons_keep_forced_lines() {
         assert_eq!(result, "true,20|true,40|true,60|true,20", "{ws}");
     }
 }
+
+/// Chrome 148: two preserved spaces occupy two monospace cells, two
+/// explicit newlines occupy two lines even without visible characters.
+#[test]
+fn modern_white_space_buttons_with_only_spaces_or_breaks() {
+    for ws in ["preserve-breaks nowrap", "break-spaces nowrap"] {
+        let (mut e, v) = engine_with(&format!("<!doctype html><style>button{{white-space:{ws};\
+            font:16px/20px monospace;margin:0;padding:0;border:0}}</style>\
+            <button>aa</button><button>  </button><button>\n\n</button>"));
+        let result = run(&mut e, v, "var b=document.querySelectorAll('button'); \
+            [b[1].offsetWidth===b[0].offsetWidth,b[2].offsetWidth,b[2].offsetHeight].join()");
+        assert_eq!(result, if ws == "break-spaces nowrap" { "true,0,40" } else { "false,0,40" }, "{ws}");
+    }
+}
