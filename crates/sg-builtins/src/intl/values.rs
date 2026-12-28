@@ -29,9 +29,17 @@ pub(super) fn canonical_time_zone(input: &str) -> Option<String> {
     }
     if matches!(
         input.to_ascii_lowercase().as_str(),
-        "utc" | "gmt" | "etc/utc" | "etc/gmt" | "etc/gmt+0" | "etc/gmt-0" | "etc/gmt0"
-            | "etc/greenwich" | "etc/universal" | "etc/zulu" | "etc/uct" | "gmt+0" | "gmt-0"
-            | "gmt0" | "greenwich" | "universal" | "zulu" | "uct"
+        "utc" | "etc/utc" | "etc/universal" | "etc/zulu" | "etc/uct" | "universal" | "zulu" | "uct"
+    ) {
+        return Some("UTC".to_owned());
+    }
+    if input.eq_ignore_ascii_case("etc/gmt") {
+        return Some("Etc/GMT".to_owned());
+    }
+    if matches!(
+        input.to_ascii_lowercase().as_str(),
+        "gmt" | "etc/gmt+0" | "etc/gmt-0" | "etc/gmt0" | "etc/greenwich" | "gmt+0" | "gmt-0"
+            | "gmt0" | "greenwich"
     ) {
         return Some("UTC".to_owned());
     }
@@ -77,6 +85,12 @@ pub(super) fn canonical_time_zone(input: &str) -> Option<String> {
     for zone in VALUES[3].1.split_ascii_whitespace() {
         if zone.eq_ignore_ascii_case(input) {
             return Some(zone.to_owned());
+        }
+    }
+    let provider = crate::temporal::tz_provider();
+    if let Ok(tz) = temporal_rs::TimeZone::try_from_identifier_str_with_provider(input, &provider) {
+        if let Ok(id) = tz.identifier_with_provider(&provider) {
+            return Some(id);
         }
     }
     None

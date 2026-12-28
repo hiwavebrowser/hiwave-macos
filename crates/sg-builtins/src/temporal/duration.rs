@@ -214,7 +214,6 @@ fn to_json<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 fn to_locale_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let dur = unwrap(cx, args.this())?;
-    let text = dur.as_temporal_string(Default::default()).map_err(|e| to_halt(cx, e))?;
-    cx.string(&text)
+    let _ = unwrap(cx, args.this())?;
+    crate::intl::duration_format::duration_to_locale(cx, args.this(), args.get(0), args.get(1))
 }

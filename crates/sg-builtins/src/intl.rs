@@ -9,7 +9,7 @@ mod currency_names;
 pub(crate) mod date_time_format;
 mod decimal;
 mod display_names;
-mod duration_format;
+pub(crate) mod duration_format;
 mod list_format;
 mod locale;
 pub(crate) mod number_format;

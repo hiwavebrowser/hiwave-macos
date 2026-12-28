@@ -28,9 +28,15 @@ pub(super) struct Config {
     pub(super) tz_name: u8,
     /// `0` = none, `1..=4` = `h11/h12/h23/h24`.
     pub(super) hour_cycle: u8,
+    /// `1` when default date components were filled in because no explicit components/styles were given.
+    pub(super) is_default: u8,
 }
 
 impl Config {
+    pub(super) fn has_date(&self) -> bool {
+        self.date_style != 0 || self.weekday != 0 || self.era != 0 || self.year != 0 || self.month != 0 || self.day != 0
+    }
+
     pub(super) fn has_components(&self) -> bool {
         self.weekday != 0
             || self.era != 0
@@ -51,7 +57,7 @@ impl Config {
 
     pub(super) fn pack(&self) -> f64 {
         let mut bits: u64 = 0;
-        let fields: [(u8, u32); 14] = [
+        let fields: [(u8, u32); 15] = [
             (self.date_style, 3),
             (self.time_style, 3),
             (self.weekday, 2),
@@ -66,6 +72,7 @@ impl Config {
             (self.frac_digits, 2),
             (self.tz_name, 3),
             (self.hour_cycle, 3),
+            (self.is_default, 1),
         ];
         for (val, width) in fields {
             bits = (bits << width) | u64::from(val);
@@ -80,6 +87,7 @@ impl Config {
             bits >>= w;
             v
         };
+        let is_default = take(1);
         let hour_cycle = take(3);
         let tz_name = take(3);
         let frac_digits = take(2);
@@ -95,12 +103,12 @@ impl Config {
         let time_style = take(3);
         let date_style = take(3);
         Config {
-            date_style, time_style, weekday, era, year, month, day, day_period, hour, minute, second, frac_digits, tz_name, hour_cycle,
+            date_style, time_style, weekday, era, year, month, day, day_period, hour, minute, second, frac_digits, tz_name, hour_cycle, is_default,
         }
     }
 
     /// Expands `dateStyle` / `timeStyle` into effective component settings for formatting.
-    fn effective(&self) -> Config {
+    pub(super) fn effective(&self) -> Config {
         if self.date_style == 0 && self.time_style == 0 {
             return *self;
         }
@@ -149,8 +157,20 @@ pub(super) fn zone_info<S: Store>(
         let off = sign * hours * 3_600_000;
         return Ok((off, format_gmt_offset(off, false), format_gmt_offset(off, true)));
     }
-    let (off, short, long) = named_zone_offset(tz, time_ms);
-    Ok((off, short.to_owned(), long.to_owned()))
+    let (fallback_off, short, long) = named_zone_offset(tz, time_ms);
+    let provider = crate::temporal::tz_provider();
+    if let Ok(tzone) = temporal_rs::TimeZone::try_from_identifier_str_with_provider(tz, &provider) {
+        if let Ok(inst) = temporal_rs::Instant::try_new(i128::from(time_ms) * 1_000_000) {
+            if let Ok(zdt) = inst.to_zoned_date_time_iso_with_provider(tzone, &provider) {
+                let off = (zdt.offset_nanoseconds() / 1_000_000) as i64;
+                if off == fallback_off && short != "UTC" {
+                    return Ok((off, short.to_owned(), long.to_owned()));
+                }
+                return Ok((off, format_gmt_offset(off, false), format_gmt_offset(off, true)));
+            }
+        }
+    }
+    Ok((fallback_off, short.to_owned(), long.to_owned()))
 }
 
 fn parse_fixed_offset_ms(tz: &str) -> Option<i64> {
@@ -413,7 +433,11 @@ fn append_time_parts(
             4 => if hour24 == 0 { 24 } else { hour24 },
             _ => hour24,
         };
-        let s = if eff.hour == 2 { format!("{shown_h:02}") } else { format!("{shown_h}") };
+        let s = if eff.hour == 2 || (hc == 3 && (eff.minute != 0 || eff.second != 0)) {
+            format!("{shown_h:02}")
+        } else {
+            format!("{shown_h}")
+        };
         parts.push(("hour", s));
     }
     if eff.minute != 0 {

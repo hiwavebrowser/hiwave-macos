@@ -55,6 +55,17 @@ pub(crate) enum DateDefaults {
     All,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TemporalKind {
+    None,
+    Instant,
+    PlainDate,
+    PlainTime,
+    PlainDateTime,
+    PlainYearMonth,
+    PlainMonthDay,
+}
+
 fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let default = cx.get(args.callee(), names::PROTOTYPE)?;
     let proto = match args.new_target() {
@@ -95,6 +106,54 @@ pub(crate) fn date_to_locale<'s, S: Store>(
     cx.string(&out)
 }
 
+/// Shared `Temporal.{Instant,Plain*}.prototype.toLocaleString` entry point.
+pub(crate) fn temporal_to_locale<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    epoch_ms: i64,
+    kind: TemporalKind,
+    t_cal: Option<&str>,
+    locales: Local<'s>,
+    options: Local<'s>,
+) -> Out<'s> {
+    let (cfg, locale, tz, cal_nu) = init_options(cx, locales, options, DateDefaults::Date)?;
+    let dtf_cal = cal_nu.split_once('|').map(|(c, _)| c).unwrap_or("gregory");
+    let (adj, adj_tz) = adjust_for_temporal(cx, cfg, &locale, tz, dtf_cal, kind, t_cal)?;
+    let parts = format_parts(cx, adj, adj_tz.as_deref(), epoch_ms)?;
+    let mut out = String::new();
+    for (_, v) in parts {
+        out.push_str(&v);
+    }
+    cx.string(&out)
+}
+
+/// `Temporal.ZonedDateTime.prototype.toLocaleString` entry point.
+pub(crate) fn zoned_to_locale<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    epoch_ms: i64,
+    tz_id: &str,
+    cal_id: &str,
+    locales: Local<'s>,
+    options: Local<'s>,
+) -> Out<'s> {
+    let (mut cfg, _, tz_opt, cal_nu) = init_options(cx, locales, options, DateDefaults::All)?;
+    if tz_opt.is_some() {
+        return Err(cx.type_error("timeZone option is not allowed in Temporal.ZonedDateTime.prototype.toLocaleString"));
+    }
+    let dtf_cal = cal_nu.split_once('|').map(|(c, _)| c).unwrap_or("gregory");
+    if cal_id != "iso8601" && canonical_calendar(cal_id) != canonical_calendar(dtf_cal) {
+        return Err(cx.range_error("Temporal.ZonedDateTime calendar does not match DateTimeFormat calendar"));
+    }
+    if cfg.is_default != 0 {
+        cfg.tz_name = 1;
+    }
+    let parts = format_parts(cx, cfg, Some(tz_id), epoch_ms)?;
+    let mut out = String::new();
+    for (_, v) in parts {
+        out.push_str(&v);
+    }
+    cx.string(&out)
+}
+
 fn opt_enum<S: Store>(
     cx: &Scope<'_, S>,
     opts: &Options<'_, '_, S>,
@@ -114,6 +173,61 @@ fn is_bcp47_type(text: &str) -> bool {
         && text.split('-').all(|p| (3..=8).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_alphanumeric()))
 }
 
+fn canonical_calendar(cal: &str) -> &str {
+    match cal {
+        "islamicc" => "islamic-civil",
+        other => other,
+    }
+}
+
+fn supported_calendar(cal: &str) -> &'static str {
+    match canonical_calendar(cal) {
+        "buddhist" => "buddhist",
+        "chinese" => "chinese",
+        "coptic" => "coptic",
+        "dangi" => "dangi",
+        "ethioaa" => "ethioaa",
+        "ethiopic" => "ethiopic",
+        "gregory" => "gregory",
+        "hebrew" => "hebrew",
+        "indian" => "indian",
+        "islamic-civil" => "islamic-civil",
+        "islamic-tbla" => "islamic-tbla",
+        "islamic-umalqura" => "islamic-umalqura",
+        "iso8601" => "iso8601",
+        "japanese" => "japanese",
+        "persian" => "persian",
+        "roc" => "roc",
+        _ => "gregory",
+    }
+}
+
+fn tag_u_ext(tag: &str, key: &str) -> Option<String> {
+    let mut parts = tag.split('-');
+    while let Some(p) = parts.next() {
+        if p.eq_ignore_ascii_case("u") {
+            let mut cur = parts.next();
+            while let Some(k) = cur {
+                if k.len() == 1 { break; }
+                if k.eq_ignore_ascii_case(key) {
+                    let mut vals = Vec::new();
+                    cur = parts.next();
+                    while let Some(v) = cur {
+                        if v.len() <= 2 { break; }
+                        vals.push(v.to_ascii_lowercase());
+                        cur = parts.next();
+                    }
+                    if !vals.is_empty() { return Some(vals.join("-")); }
+                    continue;
+                }
+                cur = parts.next();
+            }
+            break;
+        }
+    }
+    None
+}
+
 fn init_options<S: Store>(
     cx: &Scope<'_, S>,
     locales: Local,
@@ -121,6 +235,7 @@ fn init_options<S: Store>(
     defaults: DateDefaults,
 ) -> Result<(Config, String, Option<String>, String), Halt> {
     let list = canonical_list(cx, locales)?;
+    let raw_tag = list.first().map(String::as_str).unwrap_or("");
     let resolved_locale = list
         .first()
         .map(|t| base_locale_of(t).to_owned())
@@ -129,17 +244,19 @@ fn init_options<S: Store>(
     let opts = Options::new(cx, options, "Intl.DateTimeFormat")?;
     opts.one_of("localeMatcher", &["best fit", "lookup"])?;
 
+    let tag_cal = tag_u_ext(raw_tag, "ca");
     let calendar = match opts.get("calendar")? {
-        v if cx.is_undefined(v) => "gregory".to_owned(),
+        v if cx.is_undefined(v) => tag_cal.as_deref().map(supported_calendar).unwrap_or("gregory").to_owned(),
         v => {
             let units = cx.to_units(v)?;
             let s = String::from_utf16_lossy(&units);
             if !is_bcp47_type(&s) { return Err(invalid(cx, "Invalid calendar : ", &units)); }
-            s.to_ascii_lowercase()
+            supported_calendar(&s.to_ascii_lowercase()).to_owned()
         }
     };
+    let tag_nu = tag_u_ext(raw_tag, "nu");
     let num_sys = match opts.get("numberingSystem")? {
-        v if cx.is_undefined(v) => "latn".to_owned(),
+        v if cx.is_undefined(v) => tag_nu.unwrap_or_else(|| "latn".to_owned()),
         v => {
             let units = cx.to_units(v)?;
             let s = String::from_utf16_lossy(&units);
@@ -149,6 +266,7 @@ fn init_options<S: Store>(
     };
     let hour12_val = opts.get("hour12")?;
     let hour12 = (!cx.is_undefined(hour12_val)).then(|| cx.to_boolean(hour12_val));
+    let tag_hc = tag_u_ext(raw_tag, "hc").and_then(|s| HOUR_CYCLES.iter().position(|h| *h == s).map(|i| i as u8 + 1)).unwrap_or(0);
     let hc_opt = opt_enum(cx, &opts, "hourCycle", &HOUR_CYCLES)?;
 
     let tz_val = opts.get("timeZone")?;
@@ -183,19 +301,22 @@ fn init_options<S: Store>(
         return Err(cx.type_error("Invalid option : option"));
     }
     if cfg.date_style == 0 && cfg.time_style == 0 && !cfg.has_components() {
+        cfg.is_default = 1;
         match defaults {
             DateDefaults::Date => { cfg.year = 1; cfg.month = 1; cfg.day = 1; }
             DateDefaults::Time => { cfg.hour = 1; cfg.minute = 2; cfg.second = 2; }
             DateDefaults::All => { cfg.year = 1; cfg.month = 1; cfg.day = 1; cfg.hour = 1; cfg.minute = 2; cfg.second = 2; }
         }
     }
-    if cfg.has_time() {
-        cfg.hour_cycle = match hour12 {
-            Some(true) => 2,  // h12
-            Some(false) => 3, // h23
-            None if hc_opt != 0 => hc_opt,
-            None => if ENGLISH.iter().any(|e| resolved_locale.eq_ignore_ascii_case(e)) { 2 } else { 3 },
-        };
+    let eff_hc = match hour12 {
+        Some(true) => 2,  // h12
+        Some(false) => 3, // h23
+        None if hc_opt != 0 => hc_opt,
+        None if tag_hc != 0 => tag_hc,
+        None => if ENGLISH.iter().any(|e| resolved_locale.eq_ignore_ascii_case(e)) { 2 } else { 3 },
+    };
+    if cfg.has_time() || hour12.is_some() || hc_opt != 0 {
+        cfg.hour_cycle = eff_hc;
     }
     Ok((cfg, resolved_locale, time_zone, format!("{calendar}|{num_sys}")))
 }
@@ -212,41 +333,145 @@ fn check_dtf<S: Store>(cx: &Scope<'_, S>, this: Local, method: &str) -> Result<(
     Ok((cfg, locale, tz, cal_nu))
 }
 
-fn time_arg<S: Store>(cx: &Scope<'_, S>, val: Local) -> Result<i64, Halt> {
+fn extract_time_arg<S: Store>(cx: &Scope<'_, S>, val: Local) -> Result<(i64, TemporalKind, Option<String>), Halt> {
     if cx.is_object(val) {
-        let epoch_ms: Option<i64> = match cx.class(val) {
+        let info: Option<(i64, TemporalKind, Option<String>)> = match cx.class(val) {
             Class::TemporalInstant => cx.with_host_data(val, |a| {
-                a.downcast_ref::<temporal_rs::Instant>().map(|i| i.epoch_milliseconds())
+                a.downcast_ref::<temporal_rs::Instant>()
+                    .map(|i| (i.epoch_milliseconds(), TemporalKind::Instant, None))
             }).flatten(),
             Class::TemporalPlainDate => cx.with_host_data(val, |a| {
-                a.downcast_ref::<temporal_rs::PlainDate>().map(|d| (d.epoch_ns_for_utc().0 / 1_000_000) as i64)
+                a.downcast_ref::<temporal_rs::PlainDate>()
+                    .map(|d| ((d.epoch_ns_for_utc().0 / 1_000_000) as i64, TemporalKind::PlainDate, Some(d.calendar().identifier().to_owned())))
             }).flatten(),
             Class::TemporalPlainTime => cx.with_host_data(val, |a| {
-                a.downcast_ref::<temporal_rs::PlainTime>().map(|t| (t.epoch_ns_for_utc().0 / 1_000_000) as i64)
+                a.downcast_ref::<temporal_rs::PlainTime>()
+                    .map(|t| ((t.epoch_ns_for_utc().0 / 1_000_000) as i64, TemporalKind::PlainTime, None))
             }).flatten(),
             Class::TemporalPlainDateTime => cx.with_host_data(val, |a| {
-                a.downcast_ref::<temporal_rs::PlainDateTime>().map(|d| (d.epoch_ns_for_utc().0 / 1_000_000) as i64)
+                a.downcast_ref::<temporal_rs::PlainDateTime>()
+                    .map(|d| ((d.epoch_ns_for_utc().0 / 1_000_000) as i64, TemporalKind::PlainDateTime, Some(d.calendar().identifier().to_owned())))
             }).flatten(),
             Class::TemporalPlainYearMonth => cx.with_host_data(val, |a| {
-                a.downcast_ref::<temporal_rs::PlainYearMonth>().map(|d| (d.epoch_ns_for_utc().0 / 1_000_000) as i64)
+                a.downcast_ref::<temporal_rs::PlainYearMonth>()
+                    .map(|d| ((d.epoch_ns_for_utc().0 / 1_000_000) as i64, TemporalKind::PlainYearMonth, Some(d.calendar_id().to_owned())))
             }).flatten(),
             Class::TemporalPlainMonthDay => cx.with_host_data(val, |a| {
-                a.downcast_ref::<temporal_rs::PlainMonthDay>().map(|d| (d.epoch_ns_for_utc().0 / 1_000_000) as i64)
+                a.downcast_ref::<temporal_rs::PlainMonthDay>()
+                    .map(|d| ((d.epoch_ns_for_utc().0 / 1_000_000) as i64, TemporalKind::PlainMonthDay, Some(d.calendar_id().to_owned())))
             }).flatten(),
             Class::TemporalZonedDateTime => {
                 return Err(cx.type_error("Intl.DateTimeFormat cannot format Temporal.ZonedDateTime directly"));
             }
             _ => None,
         };
-        if let Some(ms) = epoch_ms {
-            return Ok(ms);
+        if let Some(hit) = info {
+            return Ok(hit);
         }
     }
     let ms = if cx.is_undefined(val) { cx.now()? } else { cx.to_number(val)? };
     if !ms.is_finite() || ms.abs() > FURTHEST {
         return Err(cx.range_error("Invalid time value"));
     }
-    Ok(ms.trunc() as i64)
+    Ok((ms.trunc() as i64, TemporalKind::None, None))
+}
+
+fn adjust_for_temporal<S: Store>(
+    cx: &Scope<'_, S>,
+    cfg: Config,
+    locale: &str,
+    tz: Option<String>,
+    dtf_cal: &str,
+    kind: TemporalKind,
+    t_cal: Option<&str>,
+) -> Result<(Config, Option<String>), Halt> {
+    if matches!(kind, TemporalKind::None | TemporalKind::Instant) {
+        return Ok((cfg, tz));
+    }
+    if let Some(cal) = t_cal {
+        if cal != "iso8601" && canonical_calendar(cal) != canonical_calendar(dtf_cal) {
+            return Err(cx.range_error("Temporal object calendar does not match DateTimeFormat calendar"));
+        }
+    }
+    let default_hc = if cfg.hour_cycle != 0 {
+        cfg.hour_cycle
+    } else if ENGLISH.iter().any(|e| locale.eq_ignore_ascii_case(e)) {
+        2
+    } else {
+        3
+    };
+    let mut c = cfg;
+    c.tz_name = 0;
+    match kind {
+        TemporalKind::PlainDate => {
+            if c.time_style != 0 {
+                return Err(cx.type_error("timeStyle conflicts with Temporal.PlainDate"));
+            }
+            if c.is_default != 0 {
+                c = Config { year: 1, month: 1, day: 1, ..Config::default() };
+            } else if c.date_style == 0 {
+                if !c.has_date() {
+                    return Err(cx.type_error("No date options available for Temporal.PlainDate"));
+                }
+                c.hour = 0; c.minute = 0; c.second = 0; c.frac_digits = 0; c.day_period = 0;
+            }
+        }
+        TemporalKind::PlainTime => {
+            if c.date_style != 0 || matches!(c.time_style, 1 | 2) {
+                return Err(cx.type_error("dateStyle or full/long timeStyle conflicts with Temporal.PlainTime"));
+            }
+            if c.is_default != 0 {
+                c = Config { hour: 1, minute: 2, second: 2, hour_cycle: default_hc, ..Config::default() };
+            } else if c.time_style == 0 {
+                if !c.has_time() {
+                    return Err(cx.type_error("No time options available for Temporal.PlainTime"));
+                }
+                c.weekday = 0; c.era = 0; c.year = 0; c.month = 0; c.day = 0;
+            }
+        }
+        TemporalKind::PlainDateTime => {
+            if matches!(c.time_style, 1 | 2) {
+                return Err(cx.type_error("full/long timeStyle conflicts with Temporal.PlainDateTime"));
+            }
+            if c.is_default != 0 {
+                c = Config { year: 1, month: 1, day: 1, hour: 1, minute: 2, second: 2, hour_cycle: default_hc, ..Config::default() };
+            }
+        }
+        TemporalKind::PlainYearMonth => {
+            if c.time_style != 0 {
+                return Err(cx.type_error("timeStyle conflicts with Temporal.PlainYearMonth"));
+            }
+            if c.is_default != 0 {
+                c = Config { year: 1, month: 1, ..Config::default() };
+            } else if c.date_style != 0 {
+                c = c.effective();
+                c.date_style = 0; c.day = 0; c.weekday = 0; c.tz_name = 0;
+            } else {
+                if c.year == 0 && c.month == 0 && c.era == 0 {
+                    return Err(cx.type_error("No year/month options available for Temporal.PlainYearMonth"));
+                }
+                c.day = 0; c.weekday = 0; c.hour = 0; c.minute = 0; c.second = 0; c.frac_digits = 0; c.day_period = 0;
+            }
+        }
+        TemporalKind::PlainMonthDay => {
+            if c.time_style != 0 {
+                return Err(cx.type_error("timeStyle conflicts with Temporal.PlainMonthDay"));
+            }
+            if c.is_default != 0 {
+                c = Config { month: 1, day: 1, ..Config::default() };
+            } else if c.date_style != 0 {
+                c = c.effective();
+                c.date_style = 0; c.year = 0; c.era = 0; c.weekday = 0; c.tz_name = 0;
+            } else {
+                if c.month == 0 && c.day == 0 {
+                    return Err(cx.type_error("No month/day options available for Temporal.PlainMonthDay"));
+                }
+                c.year = 0; c.era = 0; c.weekday = 0; c.hour = 0; c.minute = 0; c.second = 0; c.frac_digits = 0; c.day_period = 0;
+            }
+        }
+        TemporalKind::None | TemporalKind::Instant => {}
+    }
+    Ok((c, Some("UTC".to_owned())))
 }
 
 fn format_getter<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -264,9 +489,11 @@ fn format_getter<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
 
 fn bound_format<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let dtf = cx.slot(args.callee(), 0)?;
-    let (cfg, _, tz, _) = check_dtf(cx, dtf, "Intl.DateTimeFormat.prototype.format")?;
-    let ms = time_arg(cx, args.get(0))?;
-    let parts = format_parts(cx, cfg, tz.as_deref(), ms)?;
+    let (cfg, locale, tz, cal_nu) = check_dtf(cx, dtf, "Intl.DateTimeFormat.prototype.format")?;
+    let dtf_cal = cal_nu.split_once('|').map(|(c, _)| c).unwrap_or("gregory");
+    let (ms, kind, t_cal) = extract_time_arg(cx, args.get(0))?;
+    let (adj, adj_tz) = adjust_for_temporal(cx, cfg, &locale, tz, dtf_cal, kind, t_cal.as_deref())?;
+    let parts = format_parts(cx, adj, adj_tz.as_deref(), ms)?;
     let mut out = String::new();
     for (_, v) in parts {
         out.push_str(&v);
@@ -275,9 +502,11 @@ fn bound_format<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 fn format_to_parts<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let (cfg, _, tz, _) = check_dtf(cx, args.this(), "Intl.DateTimeFormat.prototype.formatToParts")?;
-    let ms = time_arg(cx, args.get(0))?;
-    let parts = format_parts(cx, cfg, tz.as_deref(), ms)?;
+    let (cfg, locale, tz, cal_nu) = check_dtf(cx, args.this(), "Intl.DateTimeFormat.prototype.formatToParts")?;
+    let dtf_cal = cal_nu.split_once('|').map(|(c, _)| c).unwrap_or("gregory");
+    let (ms, kind, t_cal) = extract_time_arg(cx, args.get(0))?;
+    let (adj, adj_tz) = adjust_for_temporal(cx, cfg, &locale, tz, dtf_cal, kind, t_cal.as_deref())?;
+    let parts = format_parts(cx, adj, adj_tz.as_deref(), ms)?;
     let list = cx.array()?;
     for (i, (kind, val)) in parts.into_iter().enumerate() {
         let each = cx.child();
@@ -291,15 +520,25 @@ fn format_to_parts<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s
 
 fn format_range<'s, S: Store, const PARTS: bool>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let method = if PARTS { "Intl.DateTimeFormat.prototype.formatRangeToParts" } else { "Intl.DateTimeFormat.prototype.formatRange" };
-    let (cfg, _, tz, _) = check_dtf(cx, args.this(), method)?;
+    let (cfg, locale, tz, cal_nu) = check_dtf(cx, args.this(), method)?;
+    let dtf_cal = cal_nu.split_once('|').map(|(c, _)| c).unwrap_or("gregory");
     let (start, end) = (args.get(0), args.get(1));
     if cx.is_undefined(start) || cx.is_undefined(end) {
         return Err(cx.type_error("startDate and endDate are required"));
     }
-    let s_ms = time_arg(cx, start)?;
-    let e_ms = time_arg(cx, end)?;
-    let sp = format_parts(cx, cfg, tz.as_deref(), s_ms)?;
-    let ep = format_parts(cx, cfg, tz.as_deref(), e_ms)?;
+    let (s_ms, s_kind, s_cal) = extract_time_arg(cx, start)?;
+    let (e_ms, e_kind, e_cal) = extract_time_arg(cx, end)?;
+    if s_kind != e_kind {
+        return Err(cx.type_error("Cannot format range of mismatched Temporal types"));
+    }
+    let (adj, adj_tz) = adjust_for_temporal(cx, cfg, &locale, tz, dtf_cal, s_kind, s_cal.as_deref())?;
+    if let Some(cal) = e_cal.as_deref() {
+        if cal != "iso8601" && canonical_calendar(cal) != canonical_calendar(dtf_cal) {
+            return Err(cx.range_error("Temporal object calendar does not match DateTimeFormat calendar"));
+        }
+    }
+    let sp = format_parts(cx, adj, adj_tz.as_deref(), s_ms)?;
+    let ep = format_parts(cx, adj, adj_tz.as_deref(), e_ms)?;
     let s_text: String = sp.iter().map(|(_, v)| v.as_str()).collect();
     let e_text: String = ep.iter().map(|(_, v)| v.as_str()).collect();
     if !PARTS {
@@ -336,7 +575,7 @@ fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'
     cx.create(out, cx.key("calendar")?, cx.string(calendar)?)?;
     cx.create(out, cx.key("numberingSystem")?, cx.string(numbering_system)?)?;
     cx.create(out, cx.key("timeZone")?, cx.string(tz_name)?)?;
-    if cfg.hour_cycle != 0 {
+    if cfg.has_time() && cfg.hour_cycle != 0 {
         let hc = HOUR_CYCLES[(cfg.hour_cycle - 1) as usize];
         cx.create(out, cx.key("hourCycle")?, cx.string(hc)?)?;
         cx.create(out, cx.key("hour12")?, cx.boolean(matches!(cfg.hour_cycle, 1 | 2)))?;

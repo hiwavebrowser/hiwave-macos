@@ -291,12 +291,13 @@ fn to_json<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn to_locale_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let pd = unwrap(cx, args.this())?;
-    let ms = (pd.epoch_ns_for_utc().0 / 1_000_000) as f64;
-    crate::intl::date_time_format::date_to_locale(
+    let ms = (pd.epoch_ns_for_utc().0 / 1_000_000) as i64;
+    crate::intl::date_time_format::temporal_to_locale(
         cx,
         ms,
+        crate::intl::date_time_format::TemporalKind::PlainDate,
+        Some(pd.calendar().identifier()),
         args.get(0),
         args.get(1),
-        crate::intl::date_time_format::DateDefaults::Date,
     )
 }
