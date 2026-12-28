@@ -5004,7 +5004,12 @@ pub(crate) fn form_control_min_content_width(style: &ComputedStyle, control: &cr
             };
             // Same composition the max-content arm uses, from a narrower
             // advance — deliberately the SAME function, not a second copy.
-            crate::button_border_box_width(style, font_size, text_min_content_width(label, style))
+            let advance = if !style.white_space.wraps() && style.white_space.preserves_breaks() {
+                label.lines().map(|line| spaced_text_width(line, style)).fold(0.0, f32::max)
+            } else {
+                text_min_content_width(label, style)
+            };
+            crate::button_border_box_width(style, font_size, advance)
         }
         crate::FormControlType::TextInput { .. }
         | crate::FormControlType::TextArea { .. }
@@ -5077,7 +5082,7 @@ fn spaced_text_width(text: &str, style: &ComputedStyle) -> f32 {
 /// Min-content width of a text run: the widest unbreakable unit (word).
 /// Under white-space that forbids wrapping, the whole run is unbreakable.
 fn text_min_content_width(text: &str, style: &ComputedStyle) -> f32 {
-    if text.is_empty() || (text.trim().is_empty() && !matches!(style.white_space, WhiteSpace::Pre | WhiteSpace::BreakSpacesNowrap)) {
+    if text.trim().is_empty() {
         return 0.0;
     }
     let measure = |s: &str| spaced_text_width(s, style);
