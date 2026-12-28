@@ -149,5 +149,48 @@ mod tests {
         let stats = CacheStats::default();
         assert!((stats.hit_rate() - 0.0).abs() < 0.001);
     }
-}
 
+    fn raster(name: &str, width: u32) -> Arc<LoadedImage> {
+        let url = Url::parse(&format!("https://image.test/{name}")).unwrap();
+        Arc::new(LoadedImage::new(url, rustkit_codecs::RgbaImage::new(width, 1)))
+    }
+
+    #[test]
+    fn pixel_budget_counts_each_frame_and_releases_replaced_pixels() {
+        let mut cache = ImageCache::new(2);
+        cache.max_memory = 20;
+        let a = raster("a", 2);
+        let b = raster("b", 2);
+        let c = raster("c", 1);
+        cache.insert(a.url.clone(), a.clone());
+        cache.insert(b.url.clone(), b.clone());
+        assert_eq!(cache.stats().memory_bytes, 16);
+        let frames = [1, 2].map(|width| crate::AnimationFrame {
+            image: rustkit_codecs::RgbaImage::new(width, 1),
+            delay_ms: 10,
+        });
+        cache.insert(a.url.clone(), Arc::new(LoadedImage::animated(a.url.clone(), frames.into())));
+        assert_eq!(cache.stats().memory_bytes, 20);
+        cache.insert(c.url.clone(), c.clone());
+        assert!(!cache.contains(&b.url));
+        assert_eq!(cache.stats().memory_bytes, 16);
+        cache.clear();
+        assert_eq!((cache.stats().count, cache.stats().memory_bytes), (0, 0));
+    }
+
+    #[test]
+    fn pixel_budget_trims_multiple_entries_before_the_count_limit() {
+        let mut cache = ImageCache::new(10);
+        cache.max_memory = 16;
+        for name in ["a", "b", "c"] {
+            let image = raster(name, 1);
+            cache.insert(image.url.clone(), image);
+        }
+        let big = raster("big", 4);
+        cache.insert(big.url.clone(), big.clone());
+        assert_eq!(cache.stats().count, 1);
+        assert!(cache.contains(&big.url));
+        assert_eq!(cache.stats().memory_bytes, 16);
+        assert_eq!(cache.changes(), 4);
+    }
+}
