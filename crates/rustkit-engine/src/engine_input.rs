@@ -1229,7 +1229,7 @@ impl Engine {
                 if carried(&ancestor, &has.subject) {
                     changes.push((ancestor.id.raw(), has.reach));
                 }
-                up = ancestor.parent();
+                up = if has.child_only { None } else { ancestor.parent() };
             }
         }
         changes
