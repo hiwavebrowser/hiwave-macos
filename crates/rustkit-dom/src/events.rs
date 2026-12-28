@@ -582,6 +582,35 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn node_table_footprint() {
+        let bytes = std::mem::size_of::<crate::Node>() + 2 * std::mem::size_of::<usize>();
+        eprintln!("node with reference counts: {bytes} bytes");
+        assert!(bytes <= 320, "ordinary node with reference counts: {bytes}");
+    }
+
+    #[test]
+    fn listeners_move_and_release_after_the_last_callback() {
+        let original = EventTarget::new();
+        let replacement = EventTarget::new();
+        let options = AddEventListenerOptions { once: true, ..Default::default() };
+        original.add_event_listener("click", Box::new(|_| {}), options);
+        original.add_event_listener("other", Box::new(|_| {}), Default::default());
+        replacement.adopt_listeners(&original);
+        assert!(!original.has_listeners("click"));
+        let click = DomEvent::mouse("click", true, MouseEventData::default());
+        let indices = replacement.invoke_listeners(&click, EventPhase::AtTarget);
+        assert_eq!(indices, vec![0]);
+        replacement.remove_listeners("click", indices);
+        assert!(!replacement.has_listeners("click"));
+        assert!(replacement.has_listeners("other"));
+        replacement.remove_all_listeners("other");
+        assert!(!replacement.has_listeners("other"));
+        replacement.add_event_listener("again", Box::new(|_| {}), Default::default());
+        assert!(replacement.has_listeners("again"));
+    }
+
+    #[test]
     fn test_event_target_add_listener() {
         let target = EventTarget::new();
 
