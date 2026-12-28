@@ -290,36 +290,8 @@ pub(crate) fn image_paint_quad(
     )
 }
 
-/// Shrink an RGBA image so neither side exceeds `limit`, keeping its aspect.
-/// Box filter: each output pixel is the mean of the source pixels it covers.
-/// Returns `(width, height, pixels)`.
-pub(crate) fn downscale_rgba_to_fit(width: u32, height: u32, data: &[u8], limit: u32) -> (u32, u32, Vec<u8>) {
-    let limit = limit.max(1);
-    let scale = (limit as f64 / width as f64).min(limit as f64 / height as f64).min(1.0);
-    let out_w = ((width as f64 * scale).floor() as u32).clamp(1, limit);
-    let out_h = ((height as f64 * scale).floor() as u32).clamp(1, limit);
-    let mut out = Vec::with_capacity((out_w * out_h * 4) as usize);
-    for oy in 0..out_h {
-        let y0 = (oy as u64 * height as u64 / out_h as u64) as u32;
-        let y1 = (((oy + 1) as u64 * height as u64 / out_h as u64) as u32).max(y0 + 1).min(height);
-        for ox in 0..out_w {
-            let x0 = (ox as u64 * width as u64 / out_w as u64) as u32;
-            let x1 = (((ox + 1) as u64 * width as u64 / out_w as u64) as u32).max(x0 + 1).min(width);
-            let mut acc = [0u64; 4];
-            for y in y0..y1 {
-                let row = (y as usize * width as usize + x0 as usize) * 4;
-                for px in data[row..row + (x1 - x0) as usize * 4].chunks_exact(4) {
-                    for c in 0..4 {
-                        acc[c] += px[c] as u64;
-                    }
-                }
-            }
-            let n = ((y1 - y0) as u64 * (x1 - x0) as u64).max(1);
-            out.extend(acc.iter().map(|&v| ((v + n / 2) / n) as u8));
-        }
-    }
-    (out_w, out_h, out)
-}
+mod image_scale;
+use image_scale::downscale_rgba_to_fit;
 
 /// Texture cache for images.
 pub struct TextureCache {
