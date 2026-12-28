@@ -7,7 +7,7 @@
 //!     --root third_party/test262 --list files.txt
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sg_bytecode::{compile_module, compile_script, CompileError};
 use sg_store::HeapStore;
-use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Host, Local, ModuleId, RealmId, Scope, Side, Vm, Zone};
+use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Host, Local, ModuleId, Persistent, RealmId, Scope, Side, Vm, Zone};
 
 const ALL: u64 = u64::MAX;
 const COMPILE_STACK: usize = 16 * 1024 * 1024;
@@ -193,27 +193,6 @@ fn host_eval<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'
     cx.run(prog)
 }
 
-fn host_function_ctor<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
-    let n = args.len();
-    let (params, body) = if n == 0 {
-        (String::new(), String::new())
-    } else {
-        let mut ps = Vec::with_capacity(n - 1);
-        for i in 0..n - 1 {
-            ps.push(String::from_utf16_lossy(&cx.to_units(args.get(i))?));
-        }
-        let body = String::from_utf16_lossy(&cx.to_units(args.get(n - 1))?);
-        (ps.join(","), body)
-    };
-    let wrapped = format!("(function anonymous({params}\n) {{\n{body}\n}})");
-    let main = compile_script(&wrapped, COMPILE_STACK).map_err(|e| map_compile_halt(cx, e))?;
-    let prog = cx
-        .vm()
-        .load(&main)
-        .map_err(|_| cx.error(ErrorKind::Range, "Script load failed"))?;
-    cx.run(prog)
-}
-
 fn host_string_normalize<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     let this = args.this();
     if cx.is_nullish(this) {
@@ -231,13 +210,148 @@ fn host_string_normalize<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Re
     }
 }
 
-struct RealmTable(RefCell<Vec<RealmId>>);
+struct PendingImport {
+    promise: Persistent,
+    base_dir: PathBuf,
+    specifier: String,
+}
+
+struct HostState {
+    realms: RefCell<Vec<RealmId>>,
+    base_dir: PathBuf,
+    loaded: RefCell<HashMap<PathBuf, ModuleId>>,
+    pending: RefCell<VecDeque<PendingImport>>,
+}
+
+fn load_module_graph_into(
+    vm: &Vm<HeapStore>,
+    path: &Path,
+    source: Option<&str>,
+    loaded: &mut HashMap<PathBuf, ModuleId>,
+    visiting: &mut HashSet<PathBuf>,
+) -> Result<ModuleId, (String, String)> {
+    let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if let Some(&id) = loaded.get(&canon) {
+        return Ok(id);
+    }
+    let text = match source {
+        Some(s) => s.to_owned(),
+        None => std::fs::read_to_string(&canon).map_err(|e| ("TypeError".to_owned(), format!("module read: {e}")))?,
+    };
+    let compiled = compile_module(&text, COMPILE_STACK).map_err(|e| {
+        let (name, desc) = compile_error_info(&e);
+        (name.to_owned(), desc)
+    })?;
+    let url = canon.to_string_lossy();
+    let id = vm
+        .add_module(compiled, &url)
+        .map_err(|_| ("RangeError".to_owned(), "module verify failed".to_owned()))?;
+    loaded.insert(canon.clone(), id);
+    if !visiting.insert(canon.clone()) {
+        return Ok(id);
+    }
+    let base_dir = canon.parent().unwrap_or_else(|| Path::new("."));
+    let reqs = vm.module_requests(id);
+    for (i, req) in reqs.into_iter().enumerate() {
+        let spec = String::from_utf16_lossy(&req);
+        let child_path = base_dir.join(&spec);
+        let child_id = load_module_graph_into(vm, &child_path, None, loaded, visiting)?;
+        vm.set_module(id, i, child_id);
+    }
+    Ok(id)
+}
+
+fn host_dynamic_import<'s>(
+    cx: &'s Scope<'_, HeapStore>,
+    specifier: Local<'s>,
+) -> Result<Local<'s>, Halt> {
+    let promise = sg_builtins::new_promise(cx)?;
+    let spec_str = match cx.to_units(specifier) {
+        Ok(u) => String::from_utf16_lossy(&u),
+        Err(Halt::Throw) => {
+            let reason = cx.caught()?;
+            sg_builtins::reject_promise(cx, promise, reason)?;
+            return Ok(promise);
+        }
+        Err(halt) => return Err(halt),
+    };
+    let Some(state) = cx.host_state::<HostState>() else {
+        let _ = cx.type_error("dynamic import unavailable");
+        let reason = cx.caught()?;
+        sg_builtins::reject_promise(cx, promise, reason)?;
+        return Ok(promise);
+    };
+    let base_dir = cx
+        .vm()
+        .current_origin()
+        .filter(|o| !o.name.is_empty())
+        .and_then(|o| Path::new(o.name.as_ref()).parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| state.base_dir.clone());
+    let pinned = cx.pin(promise);
+    state.pending.borrow_mut().push_back(PendingImport {
+        promise: pinned,
+        base_dir,
+        specifier: spec_str,
+    });
+    let drain = cx.function("", 0, drain_dynamic_import)?;
+    sg_builtins::queue_call(cx, drain)?;
+    Ok(promise)
+}
+
+fn drain_dynamic_import<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
+    let item = cx
+        .host_state::<HostState>()
+        .and_then(|s| s.pending.borrow_mut().pop_front());
+    let Some(PendingImport { promise, base_dir, specifier }) = item else {
+        return Ok(cx.undefined());
+    };
+    let p = cx.pinned(promise)?;
+    cx.vm().unpin(promise);
+    let child_path = base_dir.join(&specifier);
+    let loaded_id = {
+        let Some(state) = cx.host_state::<HostState>() else {
+            return Ok(cx.undefined());
+        };
+        let mut loaded = state.loaded.borrow_mut();
+        let mut visiting = HashSet::new();
+        load_module_graph_into(cx.vm(), &child_path, None, &mut loaded, &mut visiting)
+    };
+    let id = match loaded_id {
+        Ok(id) => id,
+        Err((kind_name, msg)) => {
+            if kind_name == "Unsupported" {
+                return Err(Halt::Unsupported("dynamic import module"));
+            }
+            let kind = match kind_name.as_str() {
+                "SyntaxError" => ErrorKind::Syntax,
+                "RangeError" => ErrorKind::Range,
+                _ => ErrorKind::Type,
+            };
+            let _ = cx.error(kind, &msg);
+            let reason = cx.caught()?;
+            sg_builtins::reject_promise(cx, p, reason)?;
+            return Ok(cx.undefined());
+        }
+    };
+    match cx.vm().link(id).and_then(|()| cx.vm().evaluate(id)) {
+        Ok(()) => {
+            let ns = cx.module_namespace(id)?;
+            sg_builtins::resolve_promise(cx, p, ns)?;
+        }
+        Err(Halt::Throw) => {
+            let reason = cx.caught()?;
+            sg_builtins::reject_promise(cx, p, reason)?;
+        }
+        Err(halt) => return Err(halt),
+    }
+    Ok(cx.undefined())
+}
 
 fn host_create_realm<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
     let vm = cx.vm();
     let realm = vm.new_realm()?;
-    let idx = if let Some(table) = cx.host_state::<RealmTable>() {
-        let mut list = table.0.borrow_mut();
+    let idx = if let Some(state) = cx.host_state::<HostState>() {
+        let mut list = state.realms.borrow_mut();
         let i = list.len();
         list.push(realm);
         i
@@ -246,6 +360,7 @@ fn host_create_realm<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Lo
     };
     let pinned = vm.with_realm(realm, || {
         sg_builtins::install(vm)?;
+        sg_builtins::install_shared_array_buffer(vm)?;
         let child = vm.scope();
         let host = install_realm_host(&child, idx)?;
         Ok(child.pin(host))
@@ -261,7 +376,7 @@ fn host_eval_script<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<
         .get_named(this, "__sg_realm_id__")
         .ok()
         .and_then(|v| cx.to_number(v).ok())
-        .and_then(|n| cx.host_state::<RealmTable>().and_then(|t| t.0.borrow().get(n as usize).copied()))
+        .and_then(|n| cx.host_state::<HostState>().and_then(|s| s.realms.borrow().get(n as usize).copied()))
         .unwrap_or_else(|| cx.vm().active_realm());
     let source = if args.is_empty() {
         String::new()
@@ -334,14 +449,6 @@ fn install_realm_host<'s>(cx: &'s Scope<'_, HeapStore>, realm_idx: usize) -> Res
     let eval_fn = cx.function("eval", 1, host_eval)?;
     cx.keep(sg_vm::kept::EVAL, eval_fn);
     cx.define(global, cx.key("eval")?, eval_fn, Attrs::HIDDEN)?;
-
-    let fn_proto = cx.at(intrinsic::FUNCTION_PROTO);
-    if cx.is_object(fn_proto) {
-        let fn_ctor = cx.constructor("Function", 1, host_function_ctor)?;
-        cx.define(fn_ctor, cx.key("prototype")?, fn_proto, Attrs::NONE)?;
-        cx.define(fn_proto, cx.key("constructor")?, fn_ctor, Attrs::HIDDEN)?;
-        cx.define(global, cx.key("Function")?, fn_ctor, Attrs::HIDDEN)?;
-    }
 
     let str_proto = cx.at(intrinsic::STRING_PROTO);
     if cx.is_object(str_proto) {
@@ -439,45 +546,6 @@ impl Runner {
         outcome
     }
 
-    fn load_module_graph(
-        &self,
-        vm: &Vm<HeapStore>,
-        path: &Path,
-        source: Option<&str>,
-        loaded: &mut HashMap<PathBuf, ModuleId>,
-        visiting: &mut HashSet<PathBuf>,
-    ) -> Result<ModuleId, (String, String)> {
-        let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        if let Some(&id) = loaded.get(&canon) {
-            return Ok(id);
-        }
-        let text = match source {
-            Some(s) => s.to_owned(),
-            None => std::fs::read_to_string(&canon).map_err(|e| ("TypeError".to_owned(), format!("module read: {e}")))?,
-        };
-        let compiled = compile_module(&text, COMPILE_STACK).map_err(|e| {
-            let (name, desc) = compile_error_info(&e);
-            (name.to_owned(), desc)
-        })?;
-        let url = canon.to_string_lossy();
-        let id = vm
-            .add_module(compiled, &url)
-            .map_err(|_| ("RangeError".to_owned(), "module verify failed".to_owned()))?;
-        loaded.insert(canon.clone(), id);
-        if !visiting.insert(canon.clone()) {
-            return Ok(id);
-        }
-        let base_dir = canon.parent().unwrap_or_else(|| Path::new("."));
-        let reqs = vm.module_requests(id);
-        for (i, req) in reqs.into_iter().enumerate() {
-            let spec = String::from_utf16_lossy(&req);
-            let child_path = base_dir.join(&spec);
-            let child_id = self.load_module_graph(vm, &child_path, None, loaded, visiting)?;
-            vm.set_module(id, i, child_id);
-        }
-        Ok(id)
-    }
-
     fn run_inner(&mut self, path: &Path, source: &str, meta: &Meta, strict: bool) -> Outcome {
         let is_module = meta.has("module");
         let raw = meta.has("raw");
@@ -492,12 +560,22 @@ impl Runner {
         vm.set_allow_global_names(true);
         vm.set_allow_unworded_messages(true);
         vm.set_interrupt(self.word.clone(), ALL);
+        vm.set_dynamic_import(host_dynamic_import);
         sg_intl::install(&vm);
         if let Err(h) = sg_builtins::install(&vm) {
             return Outcome::Fail(format!("builtins: {}", describe_halt(&vm, h).1));
         }
+        if let Err(h) = sg_builtins::install_shared_array_buffer(&vm) {
+            return Outcome::Fail(format!("sab: {}", describe_halt(&vm, h).1));
+        }
         let main_realm = vm.main_realm();
-        vm.set_host_state(RealmTable(RefCell::new(vec![main_realm])));
+        let base_dir = path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+        vm.set_host_state(HostState {
+            realms: RefCell::new(vec![main_realm]),
+            base_dir,
+            loaded: RefCell::new(HashMap::new()),
+            pending: RefCell::new(VecDeque::new()),
+        });
         {
             let cx = vm.scope();
             if let Err(h) = install_realm_host(&cx, 0) {
@@ -542,9 +620,21 @@ impl Runner {
         let negative = meta.negative.as_ref();
 
         if is_module {
-            let mut loaded = HashMap::new();
-            let mut visiting = HashSet::new();
-            let root_id = match self.load_module_graph(&vm, path, Some(&text), &mut loaded, &mut visiting) {
+            let root_id = {
+                let mut visiting = HashSet::new();
+                let mut loaded = HashMap::new();
+                let res = load_module_graph_into(&vm, path, Some(&text), &mut loaded, &mut visiting);
+                if let Ok(id) = res {
+                    let cx = vm.scope();
+                    if let Some(state) = cx.host_state::<HostState>() {
+                        state.loaded.borrow_mut().extend(loaded);
+                    }
+                    Ok(id)
+                } else {
+                    res
+                }
+            };
+            let root_id = match root_id {
                 Ok(id) => id,
                 Err((name, desc)) => {
                     return match negative {
