@@ -1,7 +1,7 @@
 //! Shared field-bag and calendar/time parsing helpers for `Temporal`.
 use super::options::parse_time_zone;
 use super::{get_temporal, to_halt};
-use sg_vm::{Class, Halt, Local, Scope, Store};
+use sg_vm::{Class, Halt, Hint, Local, Scope, Store};
 use std::str::FromStr;
 use temporal_rs::fields::{CalendarFields, DateTimeFields, YearMonthCalendarFields, ZonedDateTimeFields};
 use temporal_rs::partial::PartialTime;
@@ -128,15 +128,20 @@ pub(crate) fn read_calendar_opt<S: Store>(cx: &Scope<'_, S>, obj: Local) -> Resu
     parse_calendar(cx, v)
 }
 
+fn to_primitive_string<S: Store>(cx: &Scope<'_, S>, val: Local, name: &str) -> Result<String, Halt> {
+    let prim = cx.to_primitive(val, Hint::String)?;
+    if !cx.is_string(prim) {
+        return Err(cx.type_error(&format!("{name} must be a string")));
+    }
+    String::from_utf16(&cx.units(prim)).map_err(|_| cx.range_error(&format!("Invalid {name}")))
+}
+
 fn read_era<S: Store>(cx: &Scope<'_, S>, obj: Local) -> Result<Option<TinyAsciiStr<19>>, Halt> {
     let v = cx.get_named(obj, "era")?;
     if cx.is_undefined(v) {
         return Ok(None);
     }
-    if !cx.is_string(v) {
-        return Err(cx.type_error("era must be a string"));
-    }
-    let s = String::from_utf16(&cx.units(v)).map_err(|_| cx.range_error("Invalid era"))?;
+    let s = to_primitive_string(cx, v, "era")?;
     TinyAsciiStr::<19>::try_from_str(&s)
         .map(Some)
         .map_err(|_| cx.range_error("Invalid era"))
@@ -147,10 +152,7 @@ fn read_month_code<S: Store>(cx: &Scope<'_, S>, obj: Local) -> Result<Option<Mon
     if cx.is_undefined(v) {
         return Ok(None);
     }
-    if !cx.is_string(v) {
-        return Err(cx.type_error("monthCode must be a string"));
-    }
-    let s = String::from_utf16(&cx.units(v)).map_err(|_| cx.range_error("Invalid monthCode"))?;
+    let s = to_primitive_string(cx, v, "monthCode")?;
     MonthCode::try_from_utf8(s.as_bytes()).map(Some).map_err(|e| to_halt(cx, e))
 }
 
@@ -159,10 +161,7 @@ pub(crate) fn read_utc_offset<S: Store>(cx: &Scope<'_, S>, obj: Local) -> Result
     if cx.is_undefined(v) {
         return Ok(None);
     }
-    if !cx.is_string(v) {
-        return Err(cx.type_error("offset must be a string"));
-    }
-    let s = String::from_utf16(&cx.units(v)).map_err(|_| cx.range_error("Invalid offset"))?;
+    let s = to_primitive_string(cx, v, "offset")?;
     UtcOffset::from_utf8(s.as_bytes()).map(Some).map_err(|e| to_halt(cx, e))
 }
 
