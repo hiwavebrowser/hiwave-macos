@@ -311,3 +311,12 @@ fn style_reads_stay_cheap() {
     assert_eq!(seen, READS.len(), "the child measured every read:\n{text}");
     assert!(over.is_empty(), "style reads over budget (opcodes per read): {over:?}");
 }
+
+#[test]
+fn modern_white_space_supports_keyword_pairs() {
+    let js = "[CSS.supports('white-space', 'preserve nowrap'), CSS.supports('white-space', 'wrap preserve'), \
+        CSS.supports('white-space', 'wrap wrap'), CSS.supports('white-space', 'pre wrap'), \
+        CSS.supports('white-space-collapse', 'preserve-breaks'), CSS.supports('text-wrap-mode', 'nowrap'), \
+        CSS.supports('text-wrap-mode', 'balance')].join()";
+    assert_eq!(answer("<!doctype html><body>", js), "true,true,false,false,true,true,false");
+}
