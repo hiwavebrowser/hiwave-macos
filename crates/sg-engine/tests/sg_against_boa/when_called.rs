@@ -39,21 +39,21 @@ fn with_runs_in_called_functions_and_while_naming_a_throw() {
 
 /// The same kinds of function, called.
 const MUST_STOP: &[&str] = &[
-    "function f(a, b) { class C { *g() {} } return 1; } print(f.name); f();",
+    "function f(a, b) { if (false) import('./a.js', { with: { type: 'json' } }); return 1; } print(f.name); f();",
     "var o = { m(a) { return super.x; } }; print(o.m.length); o.m(1);",
-    "var o = { get p() { class C { *g() {} } return 1; } }; print(1); o.p;",
-    "var o = { set p(v) { class C { *z() {} } } }; print(1); o.p = 1;",
-    "class A { constructor() { this.g = class { *m() {} }; } } print(A.name); new A();",
-    "class A { static s() { class C { *z() {} } return 1; } } print(1); A.s();",
-    "var a = (x) => { class C { *g() {} } return 1; }; print(1); [1].map(a);",
-    "function f() { class C { *g() {} } } var bound = f.bind(null); print(1); bound();",
-    "function f() { class C { *g() {} } } print(1); try { f(); } catch (e) { print(2); } print(3);",
-    "function f() { class C { *g() {} } } print(1); new f();",
-    "function f() { class C { *g() {} } } print(1); f.call(null);",
-    "function f() { class C { *g() {} } } print(1); Reflect.apply(f, null, []);",
-    "class B {} class D extends B { constructor() { super(); var g = class { *m() {} }; } } print(1); new D();",
-    "function f(a = print(1)) { class C { *g() {} } } f();",
-    "var o = { toString() { class C { *g() {} } return 'x'; } }; print(1); '' + o;",
+    "var o = { get p() { if (false) import('./a.js', { with: { type: 'json' } }); return 1; } }; print(1); o.p;",
+    "var o = { set p(v) { if (false) import('./a.js', { with: { type: 'json' } }); } }; print(1); o.p = 1;",
+    "class A { constructor() { if (false) import('./a.js', { with: { type: 'json' } }); } } print(A.name); new A();",
+    "class A { static s() { if (false) import('./a.js', { with: { type: 'json' } }); return 1; } } print(1); A.s();",
+    "var a = (x) => { if (false) import('./a.js', { with: { type: 'json' } }); return 1; }; print(1); [1].map(a);",
+    "function f() { if (false) import('./a.js', { with: { type: 'json' } }); } var bound = f.bind(null); print(1); bound();",
+    "function f() { if (false) import('./a.js', { with: { type: 'json' } }); } print(1); try { f(); } catch (e) { print(2); } print(3);",
+    "function f() { if (false) import('./a.js', { with: { type: 'json' } }); } print(1); new f();",
+    "function f() { if (false) import('./a.js', { with: { type: 'json' } }); } print(1); f.call(null);",
+    "function f() { if (false) import('./a.js', { with: { type: 'json' } }); } print(1); Reflect.apply(f, null, []);",
+    "class B {} class D extends B { constructor() { super(); if (false) import('./a.js', { with: { type: 'json' } }); } } print(1); new D();",
+    "function f(a = print(1)) { if (false) import('./a.js', { with: { type: 'json' } }); } f();",
+    "var o = { toString() { if (false) import('./a.js', { with: { type: 'json' } }); return 'x'; } }; print(1); '' + o;",
 ];
 
 #[test]
@@ -63,8 +63,8 @@ fn calling_a_function_with_something_not_built_stops_the_program() {
 
 /// The name of what a program threw is read after the program ended, and that runs the program's code too.
 const NAMED_AFTER: &[&str] = &[
-    "throw { get name() { class C { *g() {} } return 'n'; } };",
-    "function N() {} Object.defineProperty(N.prototype, 'name', { get() { class C { *g() {} } return 'n'; } }); print(1); throw new N();",
+    "throw { get name() { if (false) import('./a.js', { with: { type: 'json' } }); return 'n'; } };",
+    "function N() {} Object.defineProperty(N.prototype, 'name', { get() { if (false) import('./a.js', { with: { type: 'json' } }); return 'n'; } }); print(1); throw new N();",
 ];
 
 #[test]
