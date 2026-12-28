@@ -70,7 +70,7 @@ pub fn normalize_bounded(form: &str, units: &[u16], max_len: usize) -> Normalize
             return NormalizeResult::BadForm;
         }
         let mut out = Vec::with_capacity(units.len().min(max_len));
-        let mut push_chunk = |chunk: &[u16]| -> bool {
+        let push_chunk = |chunk: &[u16], out: &mut Vec<u16>| -> bool {
             let chars = char::decode_utf16(chunk.iter().copied()).filter_map(Result::ok);
             let mut push = |iter: &mut dyn Iterator<Item = char>| -> bool {
                 let mut buf = [0u16; 2];
@@ -104,7 +104,7 @@ pub fn normalize_bounded(form: &str, units: &[u16], max_len: usize) -> Normalize
                 i += 1;
                 continue;
             }
-            if start < i && !push_chunk(&units[start..i]) {
+            if start < i && !push_chunk(&units[start..i], &mut out) {
                 return NormalizeResult::TooLong;
             }
             if out.len() >= max_len {
@@ -114,7 +114,7 @@ pub fn normalize_bounded(form: &str, units: &[u16], max_len: usize) -> Normalize
             i += 1;
             start = i;
         }
-        if start < units.len() && !push_chunk(&units[start..]) {
+        if start < units.len() && !push_chunk(&units[start..], &mut out) {
             return NormalizeResult::TooLong;
         }
         NormalizeResult::Ok(out)
