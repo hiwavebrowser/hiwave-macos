@@ -1449,7 +1449,7 @@ impl Engine {
             // it out while the element has the attribute.
             let wanting: Vec<usize> = ["video", "audio"]
                 .iter()
-                .flat_map(|tag| document.get_elements_by_tag_name(tag))
+                .flat_map(|tag| document.get_elements_by_tag_name_shadow_including(tag))
                 .filter(|n| n.get_attribute("controls").is_some() && n.shadow_root().is_none())
                 .map(|n| n.id.raw())
                 .collect();
