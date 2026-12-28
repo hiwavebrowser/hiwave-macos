@@ -113,8 +113,8 @@ fn not_built(f: &sg_bytecode::Function) -> Option<&'static str> {
 #[test]
 fn a_function_with_something_not_built_is_made_and_stops_when_called() {
     for (source, what, name, length) in [
-        ("var o = { m(a, b) { return super.x; } };", "super", "m", 2),
-        ("class A { m() { super.x += 1; } }", "super", "m", 0),
+        ("var o = { m(a, b) { if (false) import('./a.js', { with: { type: 'json' } }); } };", "import attributes", "m", 2),
+        ("class A { m() { if (false) import('./a.js', { with: { type: 'json' } }); } }", "import attributes", "m", 0),
         ("function f(a) { if (false) import('./a.js', { with: { type: 'json' } }); }", "import attributes", "f", 1),
         ("var h = function (a, b, c) { delete a; };", "delete of a name", "h", 3),
         ("var k = (a = 1, b) => { delete a; };", "delete of a name", "k", 0),
@@ -129,6 +129,8 @@ fn a_function_with_something_not_built_is_made_and_stops_when_called() {
     let error = |source: &str| compile(source, 1 << 20).unwrap_err();
     assert!(compile("async function* g() {}", 1 << 20).is_ok());
     assert!(compile("class A { *g() {} }", 1 << 20).is_ok());
+    assert!(compile("var o = { m(a, b) { return super.x; } };", 1 << 20).is_ok());
+    assert!(compile("class A { m() { super.x += 1; } }", 1 << 20).is_ok());
     assert_eq!(error("delete a"), CompileError::Unsupported("delete of a name"));
 }
 
