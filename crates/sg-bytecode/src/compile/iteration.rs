@@ -347,7 +347,7 @@ impl<'a> Body<'a, '_> {
     }
 
     /// Emits `AsyncIteratorClose(iterator)` (or sync `IteratorClose` when `sync` is true).
-    fn emit_async_iterator_close(&mut self, iterator: u8, sync: u8, quiet: bool) -> R {
+    pub(super) fn emit_async_iterator_close(&mut self, iterator: u8, sync: u8, quiet: bool) -> R {
         let top = self.top;
         let async_close = self.asm.label();
         let done_close = self.asm.label();
