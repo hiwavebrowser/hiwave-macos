@@ -65,6 +65,16 @@ impl<'s> Args<'s> {
         self.trace?.frame_origin(depth)
     }
 
+    /// The register base, bytecode function, and argument count of frame `depth`.
+    pub fn frame_args_info(&self, depth: usize) -> Option<(u32, &'s sg_bytecode::Function, u32)> {
+        self.trace?.frame_args(depth)
+    }
+
+    /// A rooted register slot inside an active frame window.
+    pub fn frame_slot(&self, slot: u32) -> Local<'s> {
+        Local::new(Repr::Slot(slot))
+    }
+
     /// The native method and its callers during synchronous callback execution.
     /// Both lifetimes are the active native call's borrow. No caller
     /// window is retained by the captured string.
@@ -750,6 +760,13 @@ impl<'v, S: Store> Scope<'v, S> {
         let Callable::Script { code, .. } = self.store().callable(self.peek(value))? else { return None };
         let (text, start, end) = self.vm.loaded(code).f.source.as_ref()?;
         text.get(*start as usize..*end as usize)
+    }
+
+    /// Whether `value` is a non-strict ordinary script function (which permits legacy `.caller`/`.arguments`).
+    pub fn is_sloppy_function(&self, value: Local) -> bool {
+        let Some(Callable::Script { code, .. }) = self.store().callable(self.peek(value)) else { return false };
+        let flags = self.vm.loaded(code).f.flags;
+        !flags.strict && !flags.arrow && !flags.method && !flags.class && !flags.generator && !flags.async_fn
     }
 
     /// The name a function was made with, a string, found without running any of the program's code or reading `name`:

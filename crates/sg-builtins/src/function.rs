@@ -1,6 +1,6 @@
 //! `Function` and `Function.prototype`.
 use crate::{built, constructor, kept, link, list_from, members, Out};
-use sg_vm::{intrinsic, names, Args, Attrs, DynamicFunctionKind, Halt, Key, Kind, Local, Scope, Store};
+use sg_vm::{intrinsic, names, Args, Attrs, Class, DynamicFunctionKind, Halt, Key, Kind, Local, Scope, Store};
 
 /// A bound function's own values: what it calls, the `this` it passes, and an array of the arguments it passes first.
 const TARGET: u8 = 0;
@@ -21,19 +21,99 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     members(&cx, proto, &on_prototype)?;
     let has_instance = cx.has_instance_function()?;
     cx.define(proto, Key::HAS_INSTANCE, has_instance, Attrs::NONE)?;
-    for name in ["arguments", "caller"] {
-        let each = cx.child();
-        let getter = each.function(&format!("get {name}"), 0, caller_or_arguments::<S>)?;
-        let setter = each.function(&format!("set {name}"), 1, caller_or_arguments::<S>)?;
-        each.define_accessor(proto, each.key(name)?, getter, setter, Attrs::CONFIGURABLE)?;
-    }
+    let args_get = cx.function("get arguments", 0, get_arguments::<S>)?;
+    let args_set = cx.function("set arguments", 1, set_caller_or_arguments::<S>)?;
+    cx.define_accessor(proto, cx.key("arguments")?, args_get, args_set, Attrs::CONFIGURABLE)?;
+    let caller_get = cx.function("get caller", 0, get_caller::<S>)?;
+    let caller_set = cx.function("set caller", 1, set_caller_or_arguments::<S>)?;
+    cx.define_accessor(proto, cx.key("caller")?, caller_get, caller_set, Attrs::CONFIGURABLE)?;
     Ok(())
 }
 
-/// `f.caller` and `f.arguments`, read or assigned: in V8 `null` for a sloppy function that is not running, the
-/// caller or the arguments for one that is, and a `TypeError` for the rest. None of that is kept here.
-fn caller_or_arguments<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
-    Err(Halt::Unsupported("a function's caller or arguments"))
+const RESTRICTED: &str =
+    "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
+
+/// Finds the innermost active frame whose callee is `target`, walking across synchronous native callback bridges.
+fn find_active_frame<'s, S: Store>(cx: &Scope<'_, S>, args: &'s Args<'s>, target: Local<'s>) -> Option<(&'s Args<'s>, usize)> {
+    let mut chain = args;
+    let mut depth = 0;
+    loop {
+        if let Some((callee, _, _, _)) = chain.frame(depth) {
+            if cx.same(callee, target) {
+                return Some((chain, depth));
+            }
+            depth += 1;
+        } else if let Some((_, parent)) = chain.callback_parent() {
+            chain = parent;
+            depth = 0;
+        } else {
+            return None;
+        }
+    }
+}
+
+/// `Function.prototype.caller` getter: throws `TypeError` for non-sloppy functions; returns the immediate
+/// non-strict JS caller of the innermost active activation of `this`, or `null` when idle / top-level / strict / native.
+fn get_caller<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let target = args.this();
+    if !cx.is_sloppy_function(target) {
+        return Err(cx.type_error(RESTRICTED));
+    }
+    let Some((chain, depth)) = find_active_frame(cx, &args, target) else {
+        return Ok(cx.null());
+    };
+    let Some((caller_callee, caller_f, _, _)) = chain.frame(depth + 1) else {
+        return Ok(cx.null());
+    };
+    if cx.is_undefined(caller_callee) || caller_f.flags.strict {
+        return Ok(cx.null());
+    }
+    Ok(caller_callee)
+}
+
+/// `Function.prototype.arguments` getter: throws `TypeError` for non-sloppy functions; returns an arguments object
+/// for the innermost active activation of `this`, or `null` when idle.
+fn get_arguments<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let target = args.this();
+    if !cx.is_sloppy_function(target) {
+        return Err(cx.type_error(RESTRICTED));
+    }
+    let Some((chain, depth)) = find_active_frame(cx, &args, target) else {
+        return Ok(cx.null());
+    };
+    let Some((base, f, argc)) = chain.frame_args_info(depth) else {
+        return Ok(cx.null());
+    };
+    let object = cx.object_with(cx.at(intrinsic::OBJECT_PROTO), Class::Arguments, 2)?;
+    if f.flags.arguments {
+        let existing = chain.frame_slot(base + 2 + u32::from(f.params));
+        let len = cx.to_number(cx.get(existing, names::LENGTH)?)? as u32;
+        for i in 0..len {
+            let each = cx.child();
+            let v = each.get(existing, Key::Index(i))?;
+            each.define(object, Key::Index(i), v, Attrs::DATA)?;
+        }
+        cx.define(object, names::LENGTH, cx.int(len as i32), Attrs::HIDDEN)?;
+    } else {
+        let given = argc.min(u32::from(f.params));
+        for i in 0..given {
+            let v = chain.frame_slot(base + 2 + i);
+            cx.define(object, Key::Index(i), v, Attrs::DATA)?;
+        }
+        cx.define(object, names::LENGTH, cx.int(argc as i32), Attrs::HIDDEN)?;
+    }
+    cx.define(object, Key::ITERATOR, cx.at(intrinsic::ARRAY_VALUES), Attrs::HIDDEN)?;
+    cx.define(object, names::CALLEE, target, Attrs::HIDDEN)?;
+    Ok(object)
+}
+
+/// `Function.prototype.caller` and `Function.prototype.arguments` setters: throw `TypeError` for non-sloppy
+/// functions, and are a no-op returning `undefined` for sloppy ordinary functions.
+fn set_caller_or_arguments<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    if !cx.is_sloppy_function(args.this()) {
+        return Err(cx.type_error(RESTRICTED));
+    }
+    Ok(cx.undefined())
 }
 
 /// `CreateDynamicFunction` (ECMA-262 §20.2.1.1.1) shared by `Function`, `GeneratorFunction`, `AsyncFunction`, and

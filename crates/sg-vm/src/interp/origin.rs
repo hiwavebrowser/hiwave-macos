@@ -233,6 +233,7 @@ impl<S: Store> Vm<S> {
             d: 0,
             construct: constructing,
             realm: self.store.active_realm() as u16,
+            argc: 0,
         };
         let trace = Trace { bridge, current, callers: frames };
         self.capture_pending_stack(Some(&trace));
