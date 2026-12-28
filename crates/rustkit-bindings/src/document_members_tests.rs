@@ -293,3 +293,29 @@ fn document_accessors_check_the_receiver_and_domain_refuses_other_documents_and_
     assert_eq!(thrown(&b, "document.domain = 'test';"), "SecurityError");
     assert_eq!(ev(&b, "document.domain = 'b.example.test'; document.domain"), "b.example.test");
 }
+
+/// Chrome for Testing 148.0.7778.216, including the two prototype chains.
+#[test]
+fn html_document_interface_chrome_148() {
+    let b = bound();
+    assert_eq!(ev(&b, "typeof window.HTMLDocument"), "function");
+    let result = ev(&b, r#"(function () {
+        var H = window.HTMLDocument, p = H.prototype, parser = new DOMParser();
+        function flags(o, k) {
+            var d = Object.getOwnPropertyDescriptor(o, k);
+            return [+d.writable, +d.enumerable, +d.configurable].join('');
+        }
+        return [H.name, H.length, Object.getPrototypeOf(H) === Document,
+            Object.getPrototypeOf(p) === Document.prototype, p.constructor === H,
+            Object.getPrototypeOf(document) === p, document instanceof H,
+            document instanceof Document, Object.prototype.toString.call(document),
+            flags(window, 'HTMLDocument'), flags(H, 'prototype'), flags(p, 'constructor'),
+            flags(p, Symbol.toStringTag), document.implementation.createHTMLDocument() instanceof H,
+            parser.parseFromString('', 'text/html') instanceof H,
+            parser.parseFromString('<x/>', 'text/xml') instanceof H,
+            new Document() instanceof H].join();
+    })()"#);
+    assert_eq!(result, "HTMLDocument,0,true,true,true,true,true,true,[object HTMLDocument],101,000,101,001,true,true,false,false");
+    assert_eq!(thrown(&b, "new HTMLDocument()"), "TypeError");
+    assert_eq!(thrown(&b, "HTMLDocument()"), "TypeError");
+}
