@@ -8,7 +8,8 @@ use crate::convert::{number_to_string, string_to_number, to_int32};
 use crate::interp::{primitive_number, Failure, Halt, Hint, Vm};
 use crate::runtime::Descriptor;
 use crate::scope::{Local, Scope};
-use crate::store::{intrinsic, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
+use crate::intrinsic;
+use crate::store::{Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
 use std::cell::Cell;
 
 /// A typed array's slots.
@@ -267,11 +268,11 @@ impl<S: Store> Vm<S> {
     pub(crate) fn set_array_length(&self, array: &Cell<S::V>, value: &Cell<S::V>) -> Result<bool, Halt> {
         let plain = self.store.proto(array.get()).bits() == self.store.registers()[intrinsic::ARRAY_PROTO].get().bits();
         let refuse = |kind, why: &str| {
-            Err(if plain {
+            if plain {
                 self.error(kind, &format!("Failed to set the 'length' property on 'Array': {why}"))
             } else {
                 self.unworded(kind, why)
-            })
+            }
         };
         let to_len_number = |value: &Cell<S::V>| -> Result<f64, Halt> {
             let v = match self.primitive_of(value, Hint::Number)? {
@@ -280,8 +281,8 @@ impl<S: Store> Vm<S> {
             };
             match primitive_number(&self.store, v) {
                 Some(d) => Ok(d),
-                None if v.kind() == Kind::BigInt => refuse(ErrorKind::Type, "Cannot convert a BigInt value to a number"),
-                None => refuse(ErrorKind::Type, "Cannot convert a Symbol value to a number"),
+                None if v.kind() == Kind::BigInt => Err(refuse(ErrorKind::Type, "Cannot convert a BigInt value to a number")),
+                None => Err(refuse(ErrorKind::Type, "Cannot convert a Symbol value to a number")),
             }
         };
         // ECMA-262 §10.4.2.4 ArraySetLength: ToUint32(value) then ToNumber(value).
@@ -289,7 +290,7 @@ impl<S: Store> Vm<S> {
         let length = to_int32(first) as u32;
         let number = if value.get().is_object() { to_len_number(value)? } else { first };
         if f64::from(length) != number {
-            return refuse(ErrorKind::Range, "Invalid array length");
+            return Err(refuse(ErrorKind::Range, "Invalid array length"));
         }
         let a = array.get();
         if length == self.store.length(a) {
@@ -349,20 +350,19 @@ impl<S: Store> Vm<S> {
         Ok(())
     }
 
-/// Converts a non-negative integer-valued `Int32` or `Double` (`< u32::MAX`) to an array/element index without allocating.
-#[inline]
-fn element_index<V: Word>(key: V) -> Option<u32> {
-    if let Some(i) = key.as_int32() {
-        return (i >= 0).then_some(i as u32);
-    }
-    if key.kind() == Kind::Double {
-        let d = key.as_double();
-        if d >= 0.0 && d < 4_294_967_295.0 && d.fract() == 0.0 {
-            return Some(d as u32);
+    /// Converts a non-negative integer-valued `Int32` or `Double` (`< u32::MAX`) to an array/element index without allocating.
+    #[inline]
+    fn element_index(key: S::V) -> Option<u32> {
+        if let Some(i) = key.as_int32() {
+            return (i >= 0).then_some(i as u32);
         }
+        if let Some(d) = key.as_f64() {
+            if d >= 0.0 && d < 4_294_967_295.0 && d.fract() == 0.0 {
+                return Some(d as u32);
+            }
+        }
+        None
     }
-    None
-}
 
     // ---- for the interpreter ----
 
@@ -373,7 +373,7 @@ fn element_index<V: Word>(key: V) -> Option<u32> {
         if !object.is_object() {
             return None;
         }
-        let i = element_index(key)?;
+        let i = Self::element_index(key)?;
         match self.store.class(object) {
             // Its element may be a parameter, which the stored value does not follow.
             Class::Arguments => None,
@@ -392,7 +392,7 @@ fn element_index<V: Word>(key: V) -> Option<u32> {
         if !object.is_object() {
             return false;
         }
-        let Some(i) = element_index(key) else { return false };
+        let Some(i) = Self::element_index(key) else { return false };
         let class = self.store.class(object);
         if class.element_size().is_none() || class.is_bigint_typed() {
             return false;

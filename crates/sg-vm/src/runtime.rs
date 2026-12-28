@@ -931,8 +931,7 @@ impl<S: Store> Vm<S> {
             if i >= 0 {
                 return Ok(Key::Index(i as u32));
             }
-        } else if v.kind() == Kind::Double {
-            let d = v.as_double();
+        } else if let Some(d) = v.as_f64() {
             if d >= 0.0 && d < 4_294_967_295.0 && d.fract() == 0.0 {
                 return Ok(Key::Index(d as u32));
             }
