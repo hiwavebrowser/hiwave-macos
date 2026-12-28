@@ -2090,8 +2090,15 @@ impl<'a> Body<'a, '_> {
 
     // ---- expressions ----
 
+    /// Records the source position of `e` for stack traces and error locations.
+    fn mark(&mut self, e: &Expression) {
+        let at = e.span().start();
+        self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
+    }
+
     /// The value of `e`: a variable's own register, or a new temporary.
     fn expr(&mut self, e: &Expression) -> R<u8> {
+        self.mark(e);
         match e {
             Expression::Parenthesized(p) => self.expr(p.expression()),
             Expression::Identifier(id) => self.read(id.sym(), None),
@@ -2119,6 +2126,7 @@ impl<'a> Body<'a, '_> {
 
     /// Evaluates `e` and drops the value.
     fn effect(&mut self, e: &Expression) -> R {
+        self.mark(e);
         let top = self.top;
         match e {
             Expression::Parenthesized(p) => self.effect(p.expression())?,
@@ -2140,6 +2148,7 @@ impl<'a> Body<'a, '_> {
 
     /// Evaluates `e` into `d`. Unless `writes_last(e)`, `d` may be written early and must not be a variable `e` reads.
     fn expr_to(&mut self, e: &Expression, d: u8) -> R {
+        self.mark(e);
         let top = self.top;
         match e {
             Expression::Parenthesized(p) => self.expr_to(p.expression(), d)?,

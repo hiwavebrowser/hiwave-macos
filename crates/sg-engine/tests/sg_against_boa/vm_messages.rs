@@ -42,7 +42,7 @@ const VM_MESSAGES: &[&str] = &[
 
 /// How many programs of [`VM_MESSAGES`] answer in full. The others stop, because a message in them is not built.
 /// A change that builds messages raises this number, and none may lower it.
-const ANSWERED: usize = 5;
+const ANSWERED: usize = 6;
 
 #[test]
 fn the_interpreters_own_messages_are_chromes_or_not_built() {

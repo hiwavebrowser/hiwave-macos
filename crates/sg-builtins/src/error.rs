@@ -282,7 +282,7 @@ fn frames<S: Store>(
         let (name, open, close) = if script || f.name.is_empty() { ("", "", "") } else { (f.name.as_str(), " (", ")") };
         let wrote = match f.position(pc as usize) {
             Some(at) => write!(text, "\n    at {async_prefix}{prefix}{name}{open}{file}:{}:{}{close}", at.line, at.column),
-            None => write!(text, "\n    at {async_prefix}{prefix}{name}{open}{file}{close}"),
+            None => write!(text, "\n    at {async_prefix}{prefix}{name}{open}{file}:1:1{close}"),
         };
         if wrote.is_err() {
             break;
