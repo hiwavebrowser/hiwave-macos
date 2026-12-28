@@ -217,8 +217,8 @@ fn exercise(b: &DomBindings, doc: &Document, net: bool) {
     let _ = b.set_focus(None);
     let _ = b.wheel_blocks(para);
     let _ = b.fire_wheel_event(para, &mouse, 0.0, 10.0, true);
-    b.notify_scrolled();
-    b.notify_element_scrolled(para);
+    b.notify_scrolled().unwrap();
+    b.notify_element_scrolled(para).unwrap();
     let _ = b.tick_observers();
     let _ = b.fire_media_query_changes();
     let _ = b.fire_script_event(id("img"), "load");
