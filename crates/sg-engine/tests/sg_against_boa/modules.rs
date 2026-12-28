@@ -91,13 +91,53 @@ fn direct_eval_in_modules_compiles_without_compiler_stop() {
     });
 }
 
+/// Exported and top-level `async function`, `function*`, and `async function*` declarations in modules.
+#[test]
+fn exported_async_and_generator_declarations_run() {
+    let program = "\
+//// m.js
+import defAsync, { namedAsync, gen, asyncGen, localCheck } from './a.js';
+import defGen from './b.js';
+import defAsyncGen from './c.js';
+let out = [
+    ...gen(),
+    ...defGen(),
+    ...localCheck(),
+];
+Promise.all([
+    defAsync(),
+    namedAsync(),
+    (async () => { let xs = []; for await (const v of asyncGen()) xs.push(v); return xs.join(','); })(),
+    (async () => { let xs = []; for await (const v of defAsyncGen()) xs.push(v); return xs.join(','); })(),
+]).then(res => print(out.join(','), res.join('|')));
+//// a.js
+export default async function () { return await Promise.resolve('da'); }
+export async function namedAsync() { return await Promise.resolve('na'); }
+export function* gen() { yield 1; yield 2; }
+export async function* asyncGen() { yield await Promise.resolve(3); yield 4; }
+function* localGen() { yield 9; }
+async function localAsync() { return 10; }
+export function localCheck() { return [...localGen(), typeof localAsync]; }
+//// b.js
+export default function* () { yield 5; yield 6; }
+//// c.js
+export default async function* () { yield await Promise.resolve(7); yield 8; }
+";
+    on_script_thread(move || {
+        for stress in [0, 1] {
+            assert_eq!(
+                SgEngine::with_stress(stress).try_run_modules(&files(program)).as_deref(),
+                Ok("1,2,5,6,9,function da|na|3,4|7,8\n# ok\n")
+            );
+        }
+    });
+}
+
 /// What must stop, for what it lacks, instead of answering.
 #[test]
 fn what_modules_lack_stops_the_program() {
     let cases = [
         ("//// m.js\nimport a from './a.js' with {type: 'json'}; print(a);\n//// a.js\n1", "import attributes"),
-        ("//// m.js\nexport default async function () {}", "async function"),
-        ("//// m.js\nexport default function* () {}", "generator"),
     ];
     on_script_thread(move || {
         for (program, why) in cases {

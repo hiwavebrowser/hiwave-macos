@@ -75,6 +75,17 @@ impl<S: Store> Vm<S> {
         self.around.allow_global_names.get()
     }
 
+    /// Populates `error.message` with SG's diagnostic wording for VM errors whose exact Chrome wording is not yet
+    /// pinned (disabled by default for bare-VM Chrome-pinning tests so `e.message` stops instead of diverging).
+    pub fn set_allow_unworded_messages(&self, allow: bool) {
+        self.around.allow_unworded_messages.set(allow);
+    }
+
+    /// Whether unworded VM errors expose their diagnostic `message` string instead of a `NOT_BUILT` accessor.
+    pub fn allow_unworded_messages(&self) -> bool {
+        self.around.allow_unworded_messages.get()
+    }
+
     /// Installs the host handler for dynamic `import(specifier)`.
     pub fn set_dynamic_import(&self, handler: DynamicImport<S>) {
         self.dynamic_import.set(Some(handler));

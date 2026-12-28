@@ -182,6 +182,7 @@ impl SgRuntime {
         let (locale_gen, clock) = SystemClock::current(tracks_rejections);
         vm.set_host(Box::new(clock));
         vm.set_allow_global_names(true);
+        vm.set_allow_unworded_messages(true);
         if counters::work_counters_enabled() {
             vm.set_counting(true);
         }

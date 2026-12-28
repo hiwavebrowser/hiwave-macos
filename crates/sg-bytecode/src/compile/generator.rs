@@ -26,10 +26,14 @@ impl<'a> Body<'a, '_> {
     pub(super) fn hoisted(&mut self, d: &Hoisted, r: u8) -> R {
         match d {
             Hoisted::Function(f) => self.closure_of(f, r),
-            Hoisted::Generator(g) => self.generator(Some(g.name().sym()), false, g.parameters(), g.body(), g.scopes(), None, g.linear_span(), r),
+            Hoisted::Generator(g) => self.generator_declaration(g, r),
             Hoisted::Async(a) => self.async_declaration(a, r),
             Hoisted::AsyncGenerator(g) => self.async_generator_declaration(g, r),
         }
+    }
+
+    pub(super) fn generator_declaration(&mut self, g: &GeneratorDeclaration, d: u8) -> R {
+        self.generator(Some(g.name().sym()), false, g.parameters(), g.body(), g.scopes(), None, g.linear_span(), d)
     }
 
     pub(super) fn async_generator_declaration(&mut self, g: &AsyncGeneratorDeclaration, d: u8) -> R {
