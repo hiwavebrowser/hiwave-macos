@@ -34,24 +34,35 @@ fn destructuring_answers_as_chrome_does() {
 }
 
 /// A default or a computed key inside a parameter's pattern is a parameter expression: the parameters after it are
-/// not ready while it runs and the body's names are not in its scope. The scopes this engine compiles from do not
-/// say so, so one that reads a name stops the program. The fork answers the first seven otherwise than Chrome does
-/// (the fourth with a `ReferenceError`).
-const PARAMETER_PATTERNS: &[&str] = &[
-    "function f({a = b}, b) { return a; } try { print(f({}, 1)); } catch (e) { print(e.name); }",
-    "function f([a = b], b) { return a; } try { print(f([], 1)); } catch (e) { print(e.name); }",
-    "function f({[b]: a}, b) { return a; } try { print(f({k: 5}, 'k')); } catch (e) { print(e.name); }",
-    "var x = 'outer'; function f({a = x}) { var x = 1; return a; } try { print(f({})); } catch (e) { print(e.name); }",
-    "var x = 'outer'; function f({a = x}) { let x = 1; return a; } try { print(f({})); } catch (e) { print(e.name); }",
-    "function f({a, s = () => a}) { var a = 2; return s(); } print(f({a: 1}));",
-    "function f({a, s = () => a}) { function a() {} return typeof s(); } print(f({a: 1}));",
-    "function f({a = function () { return 1; }}) { return a(); } print(f({}));",
-    "var f = ({a = Math.PI}) => a; print(f({}));",
-];
-
+/// not ready while it runs and the body's names are not in its scope. Matches Chrome 148 semantics on all 9 cases.
 #[test]
-fn an_expression_that_reads_a_name_inside_a_parameters_pattern_stops() {
-    must_stop(PARAMETER_PATTERNS);
+fn expressions_inside_parameter_patterns_follow_parameter_scope() {
+    let cases = [
+        ("function f({a = b}, b) { return a; } try { print(f({}, 1)); } catch (e) { print(e.name); }", "ReferenceError\n# ok\n"),
+        ("function f([a = b], b) { return a; } try { print(f([], 1)); } catch (e) { print(e.name); }", "ReferenceError\n# ok\n"),
+        ("function f({[b]: a}, b) { return a; } try { print(f({k: 5}, 'k')); } catch (e) { print(e.name); }", "ReferenceError\n# ok\n"),
+        ("var x = 'outer'; function f({a = x}) { var x = 1; return a; } try { print(f({})); } catch (e) { print(e.name); }", "outer\n# ok\n"),
+        ("var x = 'outer'; function f({a = x}) { let x = 1; return a; } try { print(f({})); } catch (e) { print(e.name); }", "outer\n# ok\n"),
+        ("function f({a, s = () => a}) { var a = 2; return s(); } print(f({a: 1}));", "1\n# ok\n"),
+        ("function f({a, s = () => a}) { function a() {} return typeof s(); } print(f({a: 1}));", "number\n# ok\n"),
+        ("function f({a = function () { return 1; }}) { return a(); } print(f({}));", "1\n# ok\n"),
+        ("var f = ({a = Math.PI}) => a; print(f({}));", "3.141592653589793\n# ok\n"),
+        ("function f([a = () => b], b) { var b = 99; return a(); } print(f([], 7));", "7\n# ok\n"),
+    ];
+    super::on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    sg_engine::SgEngine::with_stress(stress)
+                        .try_run(source)
+                        .map(|o| o.render())
+                        .as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
 }
 
 /// A number as a pattern's first key may have been written `0` or `[0]`: the parser gives both as one, and Chrome

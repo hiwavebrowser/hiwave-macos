@@ -1574,12 +1574,8 @@ impl<'a> Body<'a, '_> {
         &mut self, self_name: Option<Sym>, params: &FormalParameterList, body: &FunctionBody, scopes: &FunctionScopes,
         name_scope: Option<&Scope>,
     ) -> R {
-        let split = params.has_expressions();
-        // The parser's flag is set by a parameter's own default only. A default or a computed key inside a
-        // parameter's pattern is a parameter expression as well: the parameters after it are not ready while it runs,
-        // and the body's names are not in its scope. The scopes this compiles from were made by that flag, so such an
-        // expression is taken only where it reads no name at all, which is where the two cannot differ.
-        iteration::closed_patterns(params, split)?;
+        let parser_split = params.has_expressions();
+        let split = parser_split || iteration::has_unclosed_pattern(params);
         let vars = var_declared_names(body);
         let functions = last_functions(var_scoped_declarations(body))?;
         // `arguments` is the object unless the name is a parameter's, or (with no default expressions) a function's
@@ -1619,7 +1615,15 @@ impl<'a> Body<'a, '_> {
             .into_iter()
             .flatten()
             .collect();
-        let outer = if split { analysed.split_off(usize::from(scopes.lexical_scope().is_some()) + usize::from(scopes.parameters_scope().is_some())) } else { Vec::new() };
+        let outer = if parser_split {
+            analysed.split_off(usize::from(scopes.lexical_scope().is_some()) + usize::from(scopes.parameters_scope().is_some()))
+        } else if split {
+            // The parser did not split scopes because expressions live inside a pattern; keep `analysed` on both
+            // parameter and body scopes so any binding captured by a closure in either scope stays boxed in its env.
+            analysed.clone()
+        } else {
+            Vec::new()
+        };
         let mut param_names = Vec::new();
         for (i, p) in params.as_ref().iter().enumerate() {
             // The frame starts with the rest of the arguments, as an array, in this parameter's register.
