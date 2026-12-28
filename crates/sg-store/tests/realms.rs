@@ -112,8 +112,11 @@ fn held_global_keeps_properties_after_drop_realm() {
 
     let setup = vm
         .load(&compile_ok(
-            "var doc = { title: 'child-title' };\
-             Object.defineProperty(globalThis, 'acc', { get: function () { return doc.title; }, enumerable: true, configurable: true });",
+            "(function (g) {\
+               var d = { title: 'child-title' };\
+               g.doc = d;\
+               Object.defineProperty(g, 'acc', { get: function () { return d.title; }, enumerable: true, configurable: true });\
+             })(globalThis);",
         ))
         .unwrap();
     vm.run_in_realm(child, setup).unwrap();
