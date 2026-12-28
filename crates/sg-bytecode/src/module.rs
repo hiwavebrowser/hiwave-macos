@@ -57,6 +57,8 @@ pub struct Module {
     pub indirect: Vec<Indirect>,
     /// The requests of `export * from`.
     pub stars: Vec<u32>,
+    /// True if this module contains top-level `await`, `for await`, or `await using`.
+    pub has_tla: bool,
 }
 
 impl Module {

@@ -25,10 +25,11 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
         }
     })?;
     let has_eval = contains(&module, ContainsSymbol::DirectEval);
+    let has_tla = module_has_tla(module.items());
     let unit = Unit::new(&mut interner, source);
     let mut parts = Parts {
         unit: &unit,
-        module: Module::default(),
+        module: Module { has_tla, ..Module::default() },
         requests: HashMap::new(),
         imports: HashMap::new(),
         exports: Vec::new(),
@@ -297,6 +298,8 @@ impl<'a, 't> Parts<'a, 't> {
             Ok(())
         };
         let has_eval = self.has_eval;
+        let has_tla = self.module.has_tla;
+        let code_flags = Flags { strict: true, async_fn: has_tla, ..Flags::default() };
         let slots: RefCell<HashMap<Sym, u16>> = RefCell::new(HashMap::new());
         self.module.setup = unit.function(&mut chain, String::new(), strict, 0, 0, |f| {
             f.enter_with(&|_| true, |_, s| declare(true, s))?;
@@ -304,14 +307,23 @@ impl<'a, 't> Parts<'a, 't> {
             *slots.borrow_mut() = mine.filter_map(|(name, b)| if let Place::Slot(slot) = b.place { Some((*name, slot)) } else { None }).collect();
             hoist(f, true)?;
             let code = f.nest(None, |unit, chain| {
-                unit.function(chain, String::new(), strict, 0, 0, |f| {
+                unit.function(chain, String::new(), code_flags, 0, 0, |f| {
                     // An attempt before this one may have passed the declarations.
                     f.chain.last_mut().into_iter().flat_map(|s| s.names.values_mut()).for_each(|b| b.ready = false);
                     f.module = true;
                     f.has_direct_eval = has_eval;
+                    let async_start = if has_tla { Some(f.async_start()?) } else { None };
                     f.enter_with(&|_| false, |_, s| declare(false, s))?;
                     hoist(f, false)?;
-                    items.iter().try_for_each(|item| f.module_item(item))
+                    if let Some(has_await) = module_using_mode(items) {
+                        f.with_using_scope(has_await, |f| items.iter().try_for_each(|item| f.module_item(item)))?;
+                    } else {
+                        items.iter().try_for_each(|item| f.module_item(item))?;
+                    }
+                    if let Some(start) = async_start {
+                        f.async_finish(start)?;
+                    }
+                    Ok(())
                 })
             })?;
             let (d, env) = (f.temp()?, f.env());
@@ -458,4 +470,100 @@ impl<'t> Visitor<'t> for Inside<'_> {
         visit_async_generator_declaration: boa_ast::function::AsyncGeneratorDeclaration,
         visit_async_generator_expression: boa_ast::function::AsyncGeneratorExpression,
     }
+}
+
+/// Returns `Some(has_await_using)` if any top-level declaration in `items` is `using` or `await using`.
+fn module_using_mode(items: &[ModuleItem]) -> Option<bool> {
+    let mut found = false;
+    let mut has_await = false;
+    for item in items {
+        let ModuleItem::StatementListItem(StatementListItem::Declaration(d)) = item else { continue };
+        let Declaration::Lexical(lex) = &**d else { continue };
+        match lex {
+            LexicalDeclaration::Using(_) => found = true,
+            LexicalDeclaration::AwaitUsing(_) => {
+                found = true;
+                has_await = true;
+            }
+            _ => {}
+        }
+    }
+    found.then_some(has_await)
+}
+
+/// Returns whether a module body contains top-level `await`, `for await`, or `await using` outside nested functions.
+fn module_has_tla(items: &ModuleItemList) -> bool {
+    struct HasTla;
+
+    impl<'t> Visitor<'t> for HasTla {
+        type BreakTy = ();
+
+        fn visit_await(&mut self, _: &'t boa_ast::expression::Await) -> ControlFlow<()> {
+            ControlFlow::Break(())
+        }
+
+        fn visit_for_of_loop(&mut self, node: &'t ForOfLoop) -> ControlFlow<()> {
+            if node.r#await() {
+                return ControlFlow::Break(());
+            }
+            node.visit_with(self)
+        }
+
+        fn visit_lexical_declaration(&mut self, node: &'t LexicalDeclaration) -> ControlFlow<()> {
+            if matches!(node, LexicalDeclaration::AwaitUsing(_)) {
+                return ControlFlow::Break(());
+            }
+            node.visit_with(self)
+        }
+
+        fn visit_class_declaration(&mut self, node: &'t ClassDeclaration) -> ControlFlow<()> {
+            visit_class_tla(self, node.super_ref(), node.elements())
+        }
+
+        fn visit_class_expression(&mut self, node: &'t ClassExpression) -> ControlFlow<()> {
+            visit_class_tla(self, node.super_ref(), node.elements())
+        }
+
+        fn visit_object_method_definition(&mut self, node: &'t boa_ast::expression::literal::ObjectMethodDefinition) -> ControlFlow<()> {
+            if let PropertyName::Computed(e) = node.name() {
+                return e.visit_with(self);
+            }
+            ControlFlow::Continue(())
+        }
+
+        fn visit_function_declaration(&mut self, _: &'t FunctionDeclaration) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_function_expression(&mut self, _: &'t FunctionExpression) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_arrow_function(&mut self, _: &'t ArrowFunction) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_generator_declaration(&mut self, _: &'t GeneratorDeclaration) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_generator_expression(&mut self, _: &'t boa_ast::function::GeneratorExpression) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_async_function_declaration(&mut self, _: &'t AsyncFunctionDeclaration) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_async_function_expression(&mut self, _: &'t boa_ast::function::AsyncFunctionExpression) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_async_arrow_function(&mut self, _: &'t boa_ast::function::AsyncArrowFunction) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_async_generator_declaration(&mut self, _: &'t AsyncGeneratorDeclaration) -> ControlFlow<()> { ControlFlow::Continue(()) }
+        fn visit_async_generator_expression(&mut self, _: &'t boa_ast::function::AsyncGeneratorExpression) -> ControlFlow<()> { ControlFlow::Continue(()) }
+    }
+
+    fn visit_class_tla<'t>(v: &mut HasTla, heritage: Option<&'t Expression>, elements: &'t [ClassElement]) -> ControlFlow<()> {
+        if let Some(h) = heritage {
+            h.visit_with(v)?;
+        }
+        for el in elements {
+            match el {
+                ClassElement::MethodDefinition(m) => {
+                    if let ClassElementName::PropertyName(PropertyName::Computed(e)) = m.name() {
+                        e.visit_with(v)?;
+                    }
+                }
+                ClassElement::FieldDefinition(f) | ClassElement::StaticFieldDefinition(f) => {
+                    if let PropertyName::Computed(e) = f.name() {
+                        e.visit_with(v)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        ControlFlow::Continue(())
+    }
+
+    items.visit_with(&mut HasTla).is_break()
 }
