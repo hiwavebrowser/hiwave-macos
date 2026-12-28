@@ -2,7 +2,7 @@
 //! `unhandledrejection` reporting (`P0-3`).
 
 use super::{Loaded, Trace, Vm};
-use crate::store::Store;
+use crate::store::{Store, Word};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -167,5 +167,74 @@ impl<S: Store> Vm<S> {
     pub fn with_origin<R>(&self, origin: ScriptOrigin, f: impl FnOnce() -> R) -> R {
         let _guard = self.origin.enter_origin(origin);
         f()
+    }
+
+    /// Registers the library's stack-trace capturer for VM-created errors.
+    pub fn set_error_capture(&self, capture: super::ErrorCapture<S>) {
+        self.error_capture.set(Some(capture));
+    }
+
+    /// Whether the pending exception is a VM-created `Error` whose stack has not been captured yet.
+    #[inline]
+    pub(super) fn pending_needs_stack(&self) -> bool {
+        if self.error_capture.get().is_none() {
+            return false;
+        }
+        let pending = self.store.take_pending();
+        let needs = pending.is_object()
+            && self.store.class(pending) == crate::store::Class::Error
+            && self.store.slot(pending, 1).is_undefined();
+        self.store.set_pending(pending);
+        needs
+    }
+
+    /// Captures stack frames on a VM-created pending `Error` if it has not been captured yet.
+    #[cold]
+    pub(super) fn capture_pending_stack(&self, trace: Option<&Trace<'_>>) {
+        let Some(capture) = self.error_capture.get() else { return };
+        let pending = self.store.take_pending();
+        let needs = pending.is_object()
+            && self.store.class(pending) == crate::store::Class::Error
+            && self.store.slot(pending, 1).is_undefined();
+        if !needs {
+            self.store.set_pending(pending);
+            return;
+        }
+        let cx = crate::scope::Scope::open(self);
+        let Ok(error) = cx.root(pending) else {
+            self.store.set_pending(pending);
+            return;
+        };
+        let args = trace.map(|t| crate::scope::Args::new(0, 0, false, Some(t)));
+        let _ = capture(&cx, error, args.as_ref());
+        self.store.set_pending(cx.peek(error));
+    }
+
+    #[cold]
+    pub(super) fn capture_in_frame<'a>(
+        &self,
+        at: &'a Loaded,
+        pc: usize,
+        base: usize,
+        top: usize,
+        constructing: bool,
+        bridge: super::Bridge<'a>,
+        frames: &'a [super::Frame<'a>],
+    ) {
+        if !self.pending_needs_stack() {
+            return;
+        }
+        let current = super::Frame {
+            remaining: u64::MAX,
+            at,
+            pc: pc as u32,
+            base: base as u32,
+            top: top as u32,
+            d: 0,
+            construct: constructing,
+            realm: self.store.active_realm() as u16,
+        };
+        let trace = Trace { bridge, current, callers: frames };
+        self.capture_pending_stack(Some(&trace));
     }
 }
