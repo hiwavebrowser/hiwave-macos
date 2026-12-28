@@ -7160,11 +7160,10 @@ impl Renderer {
         self.clip_stack.pop();
     }
 
-    /// Get the current clip rectangle (screen space).
     /// A textured quad (glyph, image) cut to the current clip and taken to
     /// screen space: the four corner positions in emit order (top-left,
     /// top-right, bottom-right, bottom-left) and the texture coordinates of
-    /// the surviving part. `None` when nothing survives. One rule for every
+    /// the surviving part. One rule for every
     /// textured site so text, images and tiles are clipped under a transform
     /// exactly as color quads are.
     ///

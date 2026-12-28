@@ -1,6 +1,6 @@
 //! Clipped image, tile and glyph quads. Keep a single piece inline and reuse
 //! the rounded clipper's own list when it splits a quad across pixel rows.
-use super::{clip_quad_to_rounded, clip_textured_under, quad_corners_under, quad_inside_rounded, ClipEntry, QuadSpace, Rect};
+use super::{clip_quad_to_rounded, clip_textured_under, quad_corners_under, quad_inside_rounded, ClipEntry, QuadSpace, Rect, RectExt};
 
 pub(super) fn corners(
     m: [f32; 6],
