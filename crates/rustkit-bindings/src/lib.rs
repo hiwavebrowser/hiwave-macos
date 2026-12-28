@@ -3017,7 +3017,7 @@ impl DomBindings {
         // Dedicated workers: a thread and a runtime each (worker_host.rs, web_worker.js).
         let workers = worker_host::install(&mut *runtime)?;
         // The structured clone algorithm postMessage uses (structured_clone.js).
-        runtime.install_script(include_str!("structured_clone.js"))?;
+        runtime.install_with_host(include_str!("structured_clone.js"))?;
         // BroadcastChannel: the process-wide hub and the page side (broadcast_host.rs,
         // web_broadcast.js). Before web_worker.js, which takes the clone helper off the global.
         let broadcast = broadcast_host::install(&mut *runtime)?;
