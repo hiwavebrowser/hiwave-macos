@@ -424,3 +424,16 @@ fn modern_white_space_reaches_layout_and_computed_style() {
         s=getComputedStyle(n);return [s.whiteSpace,s.whiteSpaceCollapse,s.textWrapMode,n.offsetHeight].join()}).join('|')");
     assert_eq!(result, "preserve-breaks nowrap,preserve-breaks,nowrap,20|break-spaces nowrap,break-spaces,nowrap,20|pre-wrap,preserve,wrap,40");
 }
+
+/// Chrome for Testing 148.0.7778.216 sizes to the widest forced line.
+#[test]
+fn modern_white_space_buttons_keep_forced_lines() {
+    for ws in ["preserve-breaks nowrap", "break-spaces nowrap"] {
+        let (mut e, v) = engine_with(&format!("<!doctype html><style>button{{white-space:{ws};\
+            font:16px/20px monospace;margin:0;padding:0;border:0}}</style>\
+            <button>aa</button><button>aa\nb</button><button>aa\n\nb</button><button>aa\n</button>"));
+        let result = run(&mut e, v, "var b=document.querySelectorAll('button'); \
+            [0,1,2,3].map(function(i){return [b[i].offsetWidth===b[0].offsetWidth,b[i].offsetHeight].join()}).join('|')");
+        assert_eq!(result, "true,20|true,40|true,60|true,20", "{ws}");
+    }
+}
