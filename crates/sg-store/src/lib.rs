@@ -190,7 +190,7 @@ fn oom(_: sg_heap::OutOfMemory) -> OutOfMemory {
     OutOfMemory
 }
 
-fn property_key(key: Key) -> PropertyKey {
+pub(crate) fn property_key(key: Key) -> PropertyKey {
     match key {
         Key::Index(i) => PropertyKey::index(i).expect("an index is below 2^32 - 1"),
         Key::Name(atom) => PropertyKey::string(atom),
@@ -215,7 +215,7 @@ const ATTRIBUTES: [(Attrs, Attributes); 4] = [
     (Attrs::ACCESSOR, Attributes::ACCESSOR),
 ];
 
-fn attributes(attrs: Attrs) -> Attributes {
+pub(crate) fn attributes(attrs: Attrs) -> Attributes {
     let none = Attributes::DATA.without(Attributes::DATA);
     ATTRIBUTES.iter().filter(|(a, _)| attrs.has(*a)).fold(none, |all, (_, b)| all.with(*b))
 }
@@ -373,10 +373,13 @@ impl HeapStore {
         raw.as_int32().unwrap_or(0) as u32
     }
 
-    /// The `(realm, atom)` of `key` when it names a global: a name, on a global object.
+    /// The `(realm, atom)` of `key` when it names a global: a name, on a live realm's global object.
     fn global_atom(&self, object: Value, key: Key) -> Option<(u32, u32)> {
         match key {
-            Key::Name(atom) if self.class(object) == Class::Global => Some((self.global_realm(object), atom)),
+            Key::Name(atom) if self.class(object) == Class::Global => {
+                let realm = self.global_realm(object);
+                self.is_live_realm(realm).then_some((realm, atom))
+            }
             _ => None,
         }
     }
@@ -1117,6 +1120,11 @@ impl Store for HeapStore {
             return;
         }
         let mut realms = self.roots.realms.borrow_mut();
+        if realms.get(realm as usize).and_then(|r| r.as_ref()).is_none() {
+            // Dropped realm (e.g. a removed iframe whose objects are still held by JS):
+            // stay in the caller's live realm without disturbing its globals or registers.
+            return;
+        }
         let mut active_globals = self.roots.globals.borrow_mut();
         let regs = &self.roots.registers;
         if let Some(slot) = realms[current as usize].as_mut() {
@@ -1127,7 +1135,7 @@ impl Store for HeapStore {
             }
             std::mem::swap(&mut *active_globals, &mut slot.globals);
         }
-        let target = realms.get_mut(realm as usize).and_then(|r| r.as_mut()).expect("a live realm");
+        let target = realms[realm as usize].as_mut().expect("checked live");
         for i in 0..intrinsic::FLOOR {
             if !is_agent_register(i) {
                 regs[i].set(target.regs[i]);
@@ -1139,9 +1147,7 @@ impl Store for HeapStore {
     }
 
     fn drop_realm(&self, realm: u32) {
-        let mut realms = self.roots.realms.borrow_mut();
-        assert!(realm != 0 && realm != self.roots.active_realm.get(), "cannot drop the main or active realm");
-        assert!(realms.get_mut(realm as usize).and_then(Option::take).is_some(), "a live realm");
+        self.drop_realm_impl(realm);
     }
 
     fn realm_global(&self, realm: u32) -> Value {

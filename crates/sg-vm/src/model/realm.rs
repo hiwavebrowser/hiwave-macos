@@ -18,12 +18,13 @@ pub(super) struct Global {
 }
 
 impl Heap {
-    /// The realm and global number a named key of a global object refers to.
+    /// The realm and global number a named key of a live realm's global object refers to.
     pub(super) fn global_of(&self, object: &Obj, key: Key) -> Option<(u32, usize)> {
         match key {
             Key::Name(atom) if object.class == Class::Global => {
                 let realm = object.slots.first().and_then(|v| v.as_int32()).unwrap_or(0) as u32;
-                Some((realm, self.global_numbers.get(&atom).map_or(usize::MAX, |g| *g as usize)))
+                let live = self.realms.get(realm as usize).and_then(|r| r.as_ref()).is_some();
+                live.then(|| (realm, self.global_numbers.get(&atom).map_or(usize::MAX, |g| *g as usize)))
             }
             _ => None,
         }
@@ -138,6 +139,9 @@ impl Model {
         if current == realm {
             return;
         }
+        if heap.realms.get(realm as usize).and_then(|r| r.as_ref()).is_none() {
+            return;
+        }
         if let Some(slot) = heap.realms[current as usize].as_mut() {
             for i in 0..intrinsic::FLOOR {
                 if !is_agent_register(i) {
@@ -145,7 +149,7 @@ impl Model {
                 }
             }
         }
-        let target = heap.realms.get_mut(realm as usize).and_then(|r| r.as_mut()).expect("a live realm");
+        let target = heap.realms[realm as usize].as_mut().expect("checked live");
         for i in 0..intrinsic::FLOOR {
             if !is_agent_register(i) {
                 self.registers[i].set(target.regs[i]);
@@ -158,7 +162,17 @@ impl Model {
     pub(super) fn drop_realm_impl(&self, realm: u32) {
         let mut heap = self.heap.borrow_mut();
         assert!(realm != 0 && realm != heap.active_realm, "cannot drop the main or active realm");
-        assert!(heap.realms.get_mut(realm as usize).and_then(Option::take).is_some(), "a live realm");
+        let data = heap.realms.get_mut(realm as usize).and_then(Option::take).expect("a live realm");
+        let global = data.regs[intrinsic::GLOBAL];
+        if global.kind() != Kind::Object {
+            return;
+        }
+        let mut present: Vec<Global> = data.globals.into_iter().filter(|g| g.present).collect();
+        present.sort_unstable_by_key(|g| g.stamp);
+        let o = heap.obj_mut(global);
+        for g in present {
+            o.props.push(super::Prop { key: Key::Name(g.atom), attrs: g.attrs, value: g.value, setter: g.setter });
+        }
     }
 
     pub(super) fn realm_global_impl(&self, realm: u32) -> Value {
