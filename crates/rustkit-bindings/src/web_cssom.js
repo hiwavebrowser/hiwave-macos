@@ -637,6 +637,9 @@
         'min-inline-size': sizeOk('min'), 'min-block-size': sizeOk('min'),
         'max-inline-size': sizeOk('max'), 'max-block-size': sizeOk('max'),
         display: displayOk,
+        'text-wrap-mode': function (v) { return /^(wrap|nowrap)$/.test(v); },
+        'text-wrap': function (v) { return /^(wrap|nowrap)$/.test(v); },
+        'white-space-collapse': function (v) { return /^(collapse|preserve|preserve-breaks|break-spaces)$/.test(v); },
         'font-variation-settings': function (v) {
             return v === 'normal' ||
                 /^("[ -~]{4}"|'[ -~]{4}')\s*(calc\(.*\)|[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?)(\s*,\s*("[ -~]{4}"|'[ -~]{4}')\s*(calc\(.*\)|[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?))*$/.test(v);

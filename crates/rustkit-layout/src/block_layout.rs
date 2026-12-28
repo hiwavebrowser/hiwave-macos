@@ -1188,10 +1188,7 @@ impl LayoutBox {
         // white-space: nowrap|pre suppress soft-wrapping of inline-level
         // children — the line box grows past container_width and overflow
         // handles any scroll. Captured before the &mut children borrow.
-        let container_allows_wrap = !matches!(
-            self.style.white_space,
-            rustkit_css::WhiteSpace::Nowrap | rustkit_css::WhiteSpace::Pre
-        );
+        let container_allows_wrap = self.style.white_space.wraps();
         // css-text-3 §5.1: an author `width: 0` is a RESOLVED used width, so
         // text in it wraps at every opportunity it has (WPT
         // break-boundary-2-chars-001: `a` / `b` / `c` down a zero-wide

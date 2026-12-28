@@ -692,7 +692,8 @@ impl layout_ctx::LayoutCtx {
                         let text = match style.white_space {
                             rustkit_css::WhiteSpace::Normal
                             | rustkit_css::WhiteSpace::Nowrap
-                            | rustkit_css::WhiteSpace::PreLine => {
+                            | rustkit_css::WhiteSpace::PreLine
+                            | rustkit_css::WhiteSpace::PreserveBreaksNowrap => {
                                 text.split_whitespace().collect::<Vec<_>>().join(" ")
                             }
                             _ => text,
@@ -1476,13 +1477,7 @@ impl layout_ctx::LayoutCtx {
                         return false;
                     }
                     let at = run.chars().count();
-                    let collapsible = !matches!(
-                        last.style.white_space,
-                        rustkit_css::WhiteSpace::Pre
-                            | rustkit_css::WhiteSpace::PreWrap
-                            | rustkit_css::WhiteSpace::PreLine
-                            | rustkit_css::WhiteSpace::BreakSpaces
-                    );
+                    let collapsible = !last.style.white_space.preserves_breaks();
                     let dropped = usize::from(collapsible && run.ends_with(' ') && next.starts_with(' '));
                     run.push_str(&next[dropped..]);
                     last.append_text_sources(&child.text_sources, at, next.chars().count(), dropped);
@@ -1515,13 +1510,7 @@ impl layout_ctx::LayoutCtx {
                 // it has the sibling context this node-level code lacks.
                 // Pre-family white-space keeps the raw text.
                 let ws = parent_style.map(|p| p.white_space).unwrap_or_default();
-                let collapsible = !matches!(
-                    ws,
-                    rustkit_css::WhiteSpace::Pre
-                        | rustkit_css::WhiteSpace::PreWrap
-                        | rustkit_css::WhiteSpace::PreLine
-                        | rustkit_css::WhiteSpace::BreakSpaces
-                );
+                let collapsible = !ws.preserves_breaks();
                 let content = if collapsible {
                     // Only DOCUMENT white space collapses (css-text §4.1:
                     // space, tab, and the line-ending characters).

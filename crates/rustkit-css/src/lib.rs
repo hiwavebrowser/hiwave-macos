@@ -2617,6 +2617,8 @@ pub enum WhiteSpace {
     PreWrap,
     PreLine,
     BreakSpaces,
+    PreserveBreaksNowrap,
+    BreakSpacesNowrap,
 }
 
 /// Word break behavior.
@@ -4538,6 +4540,7 @@ impl Stylesheet {
 
 pub mod background;
 mod color_space;
+mod white_space;
 pub use color_space::{is_modern_color, Interpolation};
 pub mod mask;
 pub use mask::Mask;

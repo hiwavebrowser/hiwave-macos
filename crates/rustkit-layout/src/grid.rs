@@ -4903,7 +4903,7 @@ fn min_content_width_impl(layout_box: &LayoutBox, use_own_width: bool) -> f32 {
     // consecutive inline-level children form one unbreakable run (sum);
     // otherwise every child stands alone (max). A block-level child always
     // interrupts an inline run.
-    let nowrap = matches!(style.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre);
+    let nowrap = !style.white_space.wraps();
     // css-text-3 §4.1 + §4.1.3: inside a run that cannot wrap, the document
     // white space BETWEEN two inline-level boxes collapses to one space and is
     // rendered — it is not a break opportunity, so min-content must carry it.
@@ -5081,7 +5081,7 @@ fn text_min_content_width(text: &str, style: &ComputedStyle) -> f32 {
         return 0.0;
     }
     let measure = |s: &str| spaced_text_width(s, style);
-    if matches!(style.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre) {
+    if !style.white_space.wraps() {
         return measure(text);
     }
     text.split_whitespace().map(measure).fold(0.0f32, f32::max)
@@ -5090,7 +5090,7 @@ fn text_min_content_width(text: &str, style: &ComputedStyle) -> f32 {
 /// How many lines `text` takes in a box `avail` px wide: greedy word wrap, one line when the
 /// white-space value forbids wrapping, and a word wider than the box keeps its own line (it overflows).
 pub(crate) fn wrapped_line_count(text: &str, style: &ComputedStyle, avail: f32) -> usize {
-    if matches!(style.white_space, WhiteSpace::Nowrap | WhiteSpace::Pre) {
+    if !style.white_space.wraps() {
         return 1;
     }
     let mut lines = 1;

@@ -1372,19 +1372,10 @@ impl layout_ctx::LayoutCtx {
                     _ => rustkit_css::TextTransform::None,
                 };
             }
-            "white-space" => {
-                style.white_space = match value.trim().to_lowercase().as_str() {
-                    "pre" => rustkit_css::WhiteSpace::Pre,
-                    "nowrap" => rustkit_css::WhiteSpace::Nowrap,
-                    "pre-wrap" => rustkit_css::WhiteSpace::PreWrap,
-                    "pre-line" => rustkit_css::WhiteSpace::PreLine,
-                    // css-text-3 §3: preserved spaces that also wrap and
-                    // never hang. Unparsed, it fell to `normal` and the
-                    // leading space of WPT word-break-break-all-012's
-                    // " XXXXX" collapsed away.
-                    "break-spaces" => rustkit_css::WhiteSpace::BreakSpaces,
-                    _ => rustkit_css::WhiteSpace::Normal,
-                };
+            "white-space" | "white-space-collapse" | "text-wrap" | "text-wrap-mode" => {
+                if let Some(ws) = style.white_space.parse_declaration(property, value) {
+                    style.white_space = ws;
+                }
             }
             // `word-break` had a full implementation and no producer: the
             // enum, the ComputedStyle field, the CSS->LineBreaker conversion
