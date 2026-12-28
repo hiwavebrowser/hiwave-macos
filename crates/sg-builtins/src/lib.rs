@@ -193,11 +193,6 @@ fn built<S: Store>(name: &str, length: u32, function: NativeFn<S>) -> Member<'_,
     (name, Some((length, function)))
 }
 
-/// A standard method that is not built yet.
-fn lacking<S: Store>(name: &str) -> Member<'_, S> {
-    (name, None)
-}
-
 /// Gives `object` each of `members`, in that order: the order is V8's, and a program can list an object's names.
 fn members<S: Store>(cx: &Scope<'_, S>, object: Local, members: &[Member<'_, S>]) -> Result<(), Halt> {
     for (name, member) in members {

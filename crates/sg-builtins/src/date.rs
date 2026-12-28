@@ -8,7 +8,7 @@ mod parse;
 
 use crate::iterator::wrong_receiver;
 use crate::message::complain;
-use crate::{built, constructor, create_from, kept, lacking, link, members, Out};
+use crate::{built, constructor, create_from, kept, link, members, Out};
 use calendar::{day_number, is_leap, weekday, year_month_day, DAY};
 use sg_vm::{names, Args, Attrs, Class, Halt, Hint, Key, Kind, Local, Scope, Side, Store};
 
