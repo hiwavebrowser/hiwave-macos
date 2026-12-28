@@ -1,11 +1,10 @@
 //! `Temporal.ZonedDateTime`.
 use super::fields::{
-    check_partial_object, parse_calendar, read_calendar_fields, read_calendar_opt,
-    read_partial_time, read_utc_offset,
+    check_partial_object, parse_calendar, parse_calendar_id, read_calendar_opt, read_zoned_fields,
 };
 use super::options::{
     get_difference_settings, get_options_object, get_rounding_options, get_string_opt,
-    get_to_string_rounding_options, parse_time_zone, to_duration,
+    parse_time_zone, read_fractional_second_digits, to_duration,
 };
 use super::{duration, instant, plain_date, plain_date_time, plain_time};
 use super::{
@@ -15,9 +14,9 @@ use super::{
 use crate::{built, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, Scope, Store};
 use std::str::FromStr;
-use temporal_rs::fields::ZonedDateTimeFields;
 use temporal_rs::options::{
-    Disambiguation, DisplayCalendar, DisplayOffset, DisplayTimeZone, OffsetDisambiguation, Overflow,
+    Disambiguation, DisplayCalendar, DisplayOffset, DisplayTimeZone, OffsetDisambiguation,
+    Overflow, RoundingMode, ToStringRoundingOptions, Unit,
 };
 use temporal_rs::partial::PartialZonedDateTime;
 use temporal_rs::provider::TransitionDirection;
@@ -100,34 +99,33 @@ pub(crate) fn to_zoned_date_time<S: Store>(
     val: Local,
     opts_val: Local,
 ) -> Result<ZonedDateTime, Halt> {
-    let opts = get_options_object(cx, opts_val)?;
-    let disambig = get_string_opt::<S, Disambiguation>(cx, opts, "disambiguation")?;
-    let offset_opt = get_string_opt::<S, OffsetDisambiguation>(cx, opts, "offset")?;
-    let overflow = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
     let provider = tz_provider();
     if cx.is_object(val) {
         if cx.class(val) == Class::TemporalZonedDateTime {
-            return unwrap(cx, val);
+            let zdt = unwrap(cx, val)?;
+            let opts = get_options_object(cx, opts_val)?;
+            let _ = get_string_opt::<S, Disambiguation>(cx, opts, "disambiguation")?;
+            let _ = get_string_opt::<S, OffsetDisambiguation>(cx, opts, "offset")?;
+            let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
+            return Ok(zdt);
         }
         let calendar = read_calendar_opt(cx, val)?;
-        let calendar_fields = read_calendar_fields(cx, val)?;
-        let time = read_partial_time(cx, val)?;
-        let offset = read_utc_offset(cx, val)?;
-        let tz_val = cx.get_named(val, "timeZone")?;
-        if cx.is_undefined(tz_val) {
-            return Err(cx.type_error("timeZone property is required"));
-        }
-        let timezone = Some(parse_time_zone(cx, tz_val)?);
-        let partial = PartialZonedDateTime {
-            fields: ZonedDateTimeFields { calendar_fields, time, offset },
-            timezone,
-            calendar,
-        };
+        let (fields, timezone) = read_zoned_fields(cx, val, &calendar, true)?;
+        let timezone = timezone.ok_or_else(|| cx.type_error("timeZone property is required"))?;
+        let opts = get_options_object(cx, opts_val)?;
+        let disambig = get_string_opt::<S, Disambiguation>(cx, opts, "disambiguation")?;
+        let offset_opt = get_string_opt::<S, OffsetDisambiguation>(cx, opts, "offset")?;
+        let overflow = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
+        let partial = PartialZonedDateTime { fields, timezone: Some(timezone), calendar };
         return ZonedDateTime::from_partial_with_provider(partial, overflow, disambig, offset_opt, &provider)
             .map_err(|e| to_halt(cx, e));
     }
     if cx.is_string(val) {
         let s = String::from_utf16(&cx.units(val)).map_err(|_| cx.range_error("Invalid ZonedDateTime string"))?;
+        let opts = get_options_object(cx, opts_val)?;
+        let disambig = get_string_opt::<S, Disambiguation>(cx, opts, "disambiguation")?;
+        let offset_opt = get_string_opt::<S, OffsetDisambiguation>(cx, opts, "offset")?;
+        let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
         return ZonedDateTime::from_utf8_with_provider(
             s.as_bytes(),
             disambig.unwrap_or_default(),
@@ -145,7 +143,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     let ns = bigint_to_i128(cx, args.get(0))?;
     let tz = parse_time_zone(cx, args.get(1))?;
-    let cal = parse_calendar(cx, args.get(2))?;
+    let cal = parse_calendar_id(cx, args.get(2))?;
     let provider = tz_provider();
     let zdt = ZonedDateTime::try_new_with_provider(ns, tz, cal, &provider).map_err(|e| to_halt(cx, e))?;
     let proto = proto_for(cx, &args, ZONED_DATE_TIME_PROTO)?;
@@ -211,11 +209,7 @@ fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let zdt = unwrap(cx, args.this())?;
     let like = args.get(0);
     check_partial_object(cx, like)?;
-    let fields = ZonedDateTimeFields {
-        calendar_fields: read_calendar_fields(cx, like)?,
-        time: read_partial_time(cx, like)?,
-        offset: read_utc_offset(cx, like)?,
-    };
+    let (fields, _) = read_zoned_fields(cx, like, zdt.calendar(), false)?;
     let opts = get_options_object(cx, args.get(1))?;
     let disambig = get_string_opt::<S, Disambiguation>(cx, opts, "disambiguation")?;
     let offset_opt = get_string_opt::<S, OffsetDisambiguation>(cx, opts, "offset")?;
@@ -228,7 +222,7 @@ fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 fn with_plain_time<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let zdt = unwrap(cx, args.this())?;
     let arg = args.get(0);
-    let time = if cx.is_undefined(arg) { None } else { Some(plain_time::to_plain_time(cx, arg, None)?) };
+    let time = if cx.is_undefined(arg) { None } else { Some(plain_time::to_plain_time(cx, arg, cx.undefined())?) };
     let provider = tz_provider();
     wrap(cx, zdt.with_plain_time_and_provider(time, &provider).map_err(|e| to_halt(cx, e))?)
 }
@@ -301,9 +295,12 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let zdt = unwrap(cx, args.this())?;
     let opts = get_options_object(cx, args.get(0))?;
     let cal = get_string_opt::<S, DisplayCalendar>(cx, opts, "calendarName")?.unwrap_or_default();
-    let rounding = get_to_string_rounding_options(cx, opts)?;
+    let precision = read_fractional_second_digits(cx, opts)?;
     let disp_offset = get_string_opt::<S, DisplayOffset>(cx, opts, "offset")?.unwrap_or_default();
+    let rounding_mode = get_string_opt::<S, RoundingMode>(cx, opts, "roundingMode")?;
+    let smallest_unit = get_string_opt::<S, Unit>(cx, opts, "smallestUnit")?;
     let disp_tz = get_string_opt::<S, DisplayTimeZone>(cx, opts, "timeZoneName")?.unwrap_or_default();
+    let rounding = ToStringRoundingOptions { precision, smallest_unit, rounding_mode };
     let provider = tz_provider();
     let text = zdt
         .to_ixdtf_string_with_provider(disp_offset, disp_tz, cal, rounding, &provider)

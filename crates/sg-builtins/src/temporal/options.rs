@@ -181,12 +181,31 @@ pub(crate) fn get_relative_to<S: Store>(
             get_temporal(cx, v, Class::TemporalPlainDateTime, "Temporal.PlainDateTime")?;
         return Ok(Some(RelativeTo::PlainDate(pdt.to_plain_date())));
     }
-    let tz_val = cx.get_named(v, "timeZone")?;
-    if !cx.is_undefined(tz_val) {
-        let zdt = super::zoned_date_time::to_zoned_date_time(cx, v, cx.undefined())?;
+    let calendar = super::fields::read_calendar_opt(cx, v)?;
+    let (zfields, tz) = super::fields::read_zoned_fields(cx, v, &calendar, true)?;
+    if let Some(timezone) = tz {
+        let provider = tz_provider();
+        let partial = temporal_rs::partial::PartialZonedDateTime {
+            fields: zfields,
+            timezone: Some(timezone),
+            calendar,
+        };
+        let zdt = ZonedDateTime::from_partial_with_provider(
+            partial,
+            Some(temporal_rs::options::Overflow::Constrain),
+            Some(temporal_rs::options::Disambiguation::Compatible),
+            Some(temporal_rs::options::OffsetDisambiguation::Reject),
+            &provider,
+        )
+        .map_err(|e| to_halt(cx, e))?;
         return Ok(Some(RelativeTo::ZonedDateTime(zdt)));
     }
-    let pd = super::plain_date::to_plain_date(cx, v, None)?;
+    let partial = temporal_rs::partial::PartialDate {
+        calendar_fields: zfields.calendar_fields,
+        calendar,
+    };
+    let pd = PlainDate::from_partial(partial, Some(temporal_rs::options::Overflow::Constrain))
+        .map_err(|e| to_halt(cx, e))?;
     Ok(Some(RelativeTo::PlainDate(pd)))
 }
 

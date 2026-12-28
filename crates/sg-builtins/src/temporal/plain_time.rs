@@ -58,29 +58,45 @@ fn unwrap<S: Store>(cx: &Scope<'_, S>, val: Local) -> Result<PlainTime, Halt> {
 pub(crate) fn to_plain_time<S: Store>(
     cx: &Scope<'_, S>,
     val: Local,
-    overflow: Option<Overflow>,
+    opts_val: Local,
 ) -> Result<PlainTime, Halt> {
     if cx.is_object(val) {
         match cx.class(val) {
-            Class::TemporalPlainTime => return unwrap(cx, val),
+            Class::TemporalPlainTime => {
+                let pt = unwrap(cx, val)?;
+                let opts = get_options_object(cx, opts_val)?;
+                let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
+                return Ok(pt);
+            }
             Class::TemporalPlainDateTime => {
-                return Ok(get_temporal::<S, PlainDateTime>(cx, val, Class::TemporalPlainDateTime, "Temporal.PlainDateTime")?.to_plain_time());
+                let pt = get_temporal::<S, PlainDateTime>(cx, val, Class::TemporalPlainDateTime, "Temporal.PlainDateTime")?.to_plain_time();
+                let opts = get_options_object(cx, opts_val)?;
+                let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
+                return Ok(pt);
             }
             Class::TemporalZonedDateTime => {
-                return Ok(get_temporal::<S, ZonedDateTime>(cx, val, Class::TemporalZonedDateTime, "Temporal.ZonedDateTime")?.to_plain_time());
+                let pt = get_temporal::<S, ZonedDateTime>(cx, val, Class::TemporalZonedDateTime, "Temporal.ZonedDateTime")?.to_plain_time();
+                let opts = get_options_object(cx, opts_val)?;
+                let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
+                return Ok(pt);
             }
             _ => {
                 let partial = read_partial_time(cx, val)?;
                 if partial.is_empty() {
                     return Err(cx.type_error("PlainTime object must define at least one time field"));
                 }
+                let opts = get_options_object(cx, opts_val)?;
+                let overflow = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
                 return PlainTime::from_partial(partial, overflow).map_err(|e| to_halt(cx, e));
             }
         }
     }
     if cx.is_string(val) {
         let s = String::from_utf16(&cx.units(val)).map_err(|_| cx.range_error("Invalid time string"))?;
-        return PlainTime::from_utf8(s.as_bytes()).map_err(|e| to_halt(cx, e));
+        let pt = PlainTime::from_utf8(s.as_bytes()).map_err(|e| to_halt(cx, e))?;
+        let opts = get_options_object(cx, opts_val)?;
+        let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
+        return Ok(pt);
     }
     Err(cx.type_error("PlainTime must be a string or object"))
 }
@@ -108,14 +124,12 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 fn from<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let opts = get_options_object(cx, args.get(1))?;
-    let overflow = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
-    wrap(cx, to_plain_time(cx, args.get(0), overflow)?)
+    wrap(cx, to_plain_time(cx, args.get(0), args.get(1))?)
 }
 
 fn compare<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let one = to_plain_time(cx, args.get(0), None)?;
-    let two = to_plain_time(cx, args.get(1), None)?;
+    let one = to_plain_time(cx, args.get(0), cx.undefined())?;
+    let two = to_plain_time(cx, args.get(1), cx.undefined())?;
     Ok(cx.int(one.cmp(&two) as i32))
 }
 
@@ -150,14 +164,14 @@ fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn until<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let pt = unwrap(cx, args.this())?;
-    let other = to_plain_time(cx, args.get(0), None)?;
+    let other = to_plain_time(cx, args.get(0), cx.undefined())?;
     let settings = get_difference_settings(cx, args.get(1))?;
     duration::wrap(cx, pt.until(&other, settings).map_err(|e| to_halt(cx, e))?)
 }
 
 fn since<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let pt = unwrap(cx, args.this())?;
-    let other = to_plain_time(cx, args.get(0), None)?;
+    let other = to_plain_time(cx, args.get(0), cx.undefined())?;
     let settings = get_difference_settings(cx, args.get(1))?;
     duration::wrap(cx, pt.since(&other, settings).map_err(|e| to_halt(cx, e))?)
 }
@@ -170,7 +184,7 @@ fn round<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn equals<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let pt = unwrap(cx, args.this())?;
-    let other = to_plain_time(cx, args.get(0), None)?;
+    let other = to_plain_time(cx, args.get(0), cx.undefined())?;
     Ok(cx.boolean(pt == other))
 }
 

@@ -1,7 +1,7 @@
 //! `Temporal.PlainYearMonth`.
 use super::duration;
 use super::fields::{
-    check_partial_object, parse_calendar, read_calendar_fields, read_calendar_opt,
+    check_partial_object, parse_calendar_id, read_calendar_fields, read_calendar_opt,
     read_year_month_fields, to_i32_trunc, to_u8_pos,
 };
 use super::options::{get_difference_settings, get_options_object, get_string_opt, to_duration};
@@ -64,20 +64,28 @@ fn unwrap<S: Store>(cx: &Scope<'_, S>, val: Local) -> Result<PlainYearMonth, Hal
 pub(crate) fn to_plain_year_month<S: Store>(
     cx: &Scope<'_, S>,
     val: Local,
-    overflow: Option<Overflow>,
+    opts_val: Local,
 ) -> Result<PlainYearMonth, Halt> {
     if cx.is_object(val) {
         if cx.class(val) == Class::TemporalPlainYearMonth {
-            return unwrap(cx, val);
+            let ym = unwrap(cx, val)?;
+            let opts = get_options_object(cx, opts_val)?;
+            let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
+            return Ok(ym);
         }
         let calendar = read_calendar_opt(cx, val)?;
-        let calendar_fields = read_year_month_fields(cx, val)?;
+        let calendar_fields = read_year_month_fields(cx, val, &calendar)?;
+        let opts = get_options_object(cx, opts_val)?;
+        let overflow = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
         let partial = PartialYearMonth { calendar_fields, calendar };
         return PlainYearMonth::from_partial(partial, overflow).map_err(|e| to_halt(cx, e));
     }
     if cx.is_string(val) {
         let s = String::from_utf16(&cx.units(val)).map_err(|_| cx.range_error("Invalid year-month string"))?;
-        return PlainYearMonth::from_utf8(s.as_bytes()).map_err(|e| to_halt(cx, e));
+        let ym = PlainYearMonth::from_utf8(s.as_bytes()).map_err(|e| to_halt(cx, e))?;
+        let opts = get_options_object(cx, opts_val)?;
+        let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
+        return Ok(ym);
     }
     Err(cx.type_error("PlainYearMonth must be a string or object"))
 }
@@ -88,7 +96,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     let y = to_i32_trunc(cx, args.get(0), "year")?;
     let m = to_u8_pos(cx, args.get(1), "month")?;
-    let cal = parse_calendar(cx, args.get(2))?;
+    let cal = parse_calendar_id(cx, args.get(2))?;
     let ref_day = if cx.is_undefined(args.get(3)) {
         None
     } else {
@@ -101,14 +109,12 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 fn from<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let opts = get_options_object(cx, args.get(1))?;
-    let overflow = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
-    wrap(cx, to_plain_year_month(cx, args.get(0), overflow)?)
+    wrap(cx, to_plain_year_month(cx, args.get(0), args.get(1))?)
 }
 
 fn compare<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let one = to_plain_year_month(cx, args.get(0), None)?;
-    let two = to_plain_year_month(cx, args.get(1), None)?;
+    let one = to_plain_year_month(cx, args.get(0), cx.undefined())?;
+    let two = to_plain_year_month(cx, args.get(1), cx.undefined())?;
     Ok(cx.int(one.compare_iso(&two) as i32))
 }
 
@@ -131,7 +137,7 @@ fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let ym = unwrap(cx, args.this())?;
     let like = args.get(0);
     check_partial_object(cx, like)?;
-    let fields = read_year_month_fields(cx, like)?;
+    let fields = read_year_month_fields(cx, like, ym.calendar())?;
     let opts = get_options_object(cx, args.get(1))?;
     let overflow = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
     wrap(cx, ym.with(fields, overflow).map_err(|e| to_halt(cx, e))?)
@@ -155,21 +161,21 @@ fn subtract<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn until<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let ym = unwrap(cx, args.this())?;
-    let other = to_plain_year_month(cx, args.get(0), None)?;
+    let other = to_plain_year_month(cx, args.get(0), cx.undefined())?;
     let settings = get_difference_settings(cx, args.get(1))?;
     duration::wrap(cx, ym.until(&other, settings).map_err(|e| to_halt(cx, e))?)
 }
 
 fn since<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let ym = unwrap(cx, args.this())?;
-    let other = to_plain_year_month(cx, args.get(0), None)?;
+    let other = to_plain_year_month(cx, args.get(0), cx.undefined())?;
     let settings = get_difference_settings(cx, args.get(1))?;
     duration::wrap(cx, ym.since(&other, settings).map_err(|e| to_halt(cx, e))?)
 }
 
 fn equals<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let ym = unwrap(cx, args.this())?;
-    let other = to_plain_year_month(cx, args.get(0), None)?;
+    let other = to_plain_year_month(cx, args.get(0), cx.undefined())?;
     Ok(cx.boolean(ym == other))
 }
 
@@ -203,6 +209,6 @@ fn to_plain_date<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
     if !cx.is_object(arg) {
         return Err(cx.type_error("PlainYearMonth.prototype.toPlainDate requires an object"));
     }
-    let day_fields = read_calendar_fields(cx, arg)?;
+    let day_fields = read_calendar_fields(cx, arg, ym.calendar())?;
     plain_date::wrap(cx, ym.to_plain_date(Some(day_fields)).map_err(|e| to_halt(cx, e))?)
 }

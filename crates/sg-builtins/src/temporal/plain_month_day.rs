@@ -1,6 +1,6 @@
 //! `Temporal.PlainMonthDay`.
 use super::fields::{
-    check_partial_object, parse_calendar, read_calendar_fields, read_calendar_opt, to_i32_trunc,
+    check_partial_object, parse_calendar_id, read_calendar_fields, read_calendar_opt, to_i32_trunc,
     to_u8_pos,
 };
 use super::options::{get_options_object, get_string_opt};
@@ -52,20 +52,28 @@ fn unwrap<S: Store>(cx: &Scope<'_, S>, val: Local) -> Result<PlainMonthDay, Halt
 pub(crate) fn to_plain_month_day<S: Store>(
     cx: &Scope<'_, S>,
     val: Local,
-    overflow: Option<Overflow>,
+    opts_val: Local,
 ) -> Result<PlainMonthDay, Halt> {
     if cx.is_object(val) {
         if cx.class(val) == Class::TemporalPlainMonthDay {
-            return unwrap(cx, val);
+            let md = unwrap(cx, val)?;
+            let opts = get_options_object(cx, opts_val)?;
+            let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
+            return Ok(md);
         }
         let calendar = read_calendar_opt(cx, val)?;
-        let calendar_fields = read_calendar_fields(cx, val)?;
+        let calendar_fields = read_calendar_fields(cx, val, &calendar)?;
+        let opts = get_options_object(cx, opts_val)?;
+        let overflow = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
         let partial = PartialDate { calendar_fields, calendar };
         return PlainMonthDay::from_partial(partial, overflow).map_err(|e| to_halt(cx, e));
     }
     if cx.is_string(val) {
         let s = String::from_utf16(&cx.units(val)).map_err(|_| cx.range_error("Invalid month-day string"))?;
-        return PlainMonthDay::from_utf8(s.as_bytes()).map_err(|e| to_halt(cx, e));
+        let md = PlainMonthDay::from_utf8(s.as_bytes()).map_err(|e| to_halt(cx, e))?;
+        let opts = get_options_object(cx, opts_val)?;
+        let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
+        return Ok(md);
     }
     Err(cx.type_error("PlainMonthDay must be a string or object"))
 }
@@ -76,7 +84,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     }
     let m = to_u8_pos(cx, args.get(0), "month")?;
     let d = to_u8_pos(cx, args.get(1), "day")?;
-    let cal = parse_calendar(cx, args.get(2))?;
+    let cal = parse_calendar_id(cx, args.get(2))?;
     let ref_year = if cx.is_undefined(args.get(3)) {
         None
     } else {
@@ -89,9 +97,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 fn from<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let opts = get_options_object(cx, args.get(1))?;
-    let overflow = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
-    wrap(cx, to_plain_month_day(cx, args.get(0), overflow)?)
+    wrap(cx, to_plain_month_day(cx, args.get(0), args.get(1))?)
 }
 
 fn calendar_id<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> { cx.string(unwrap(cx, args.this())?.calendar_id()) }
@@ -102,7 +108,7 @@ fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let md = unwrap(cx, args.this())?;
     let like = args.get(0);
     check_partial_object(cx, like)?;
-    let fields = read_calendar_fields(cx, like)?;
+    let fields = read_calendar_fields(cx, like, md.calendar())?;
     let opts = get_options_object(cx, args.get(1))?;
     let overflow = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
     wrap(cx, md.with(fields, overflow).map_err(|e| to_halt(cx, e))?)
@@ -110,7 +116,7 @@ fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn equals<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let md = unwrap(cx, args.this())?;
-    let other = to_plain_month_day(cx, args.get(0), None)?;
+    let other = to_plain_month_day(cx, args.get(0), cx.undefined())?;
     Ok(cx.boolean(md == other))
 }
 
@@ -144,6 +150,6 @@ fn to_plain_date<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
     if !cx.is_object(arg) {
         return Err(cx.type_error("PlainMonthDay.prototype.toPlainDate requires an object"));
     }
-    let year_fields = read_calendar_fields(cx, arg)?;
+    let year_fields = read_calendar_fields(cx, arg, md.calendar())?;
     plain_date::wrap(cx, md.to_plain_date(Some(year_fields)).map_err(|e| to_halt(cx, e))?)
 }

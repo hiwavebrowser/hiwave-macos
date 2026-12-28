@@ -1,8 +1,8 @@
 //! `Temporal.PlainDateTime`.
 use super::duration;
 use super::fields::{
-    check_partial_object, parse_calendar, read_calendar_fields, read_calendar_opt,
-    read_partial_time, to_i32_trunc, to_u16_nonneg, to_u8_nonneg, to_u8_pos,
+    check_partial_object, parse_calendar, parse_calendar_id, read_calendar_opt,
+    read_date_time_fields, to_i32_trunc, to_u16_nonneg, to_u8_nonneg, to_u8_pos,
 };
 use super::options::{
     get_difference_settings, get_options_object, get_rounding_options, get_string_opt,
@@ -15,7 +15,6 @@ use super::{
 };
 use crate::{built, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, Scope, Store};
-use temporal_rs::fields::DateTimeFields;
 use temporal_rs::options::{Disambiguation, DisplayCalendar, Overflow};
 use temporal_rs::partial::PartialDateTime;
 use temporal_rs::{PlainDate, PlainDateTime, ZonedDateTime};
@@ -85,31 +84,44 @@ fn unwrap<S: Store>(cx: &Scope<'_, S>, val: Local) -> Result<PlainDateTime, Halt
 pub(crate) fn to_plain_date_time<S: Store>(
     cx: &Scope<'_, S>,
     val: Local,
-    overflow: Option<Overflow>,
+    opts_val: Local,
 ) -> Result<PlainDateTime, Halt> {
     if cx.is_object(val) {
         match cx.class(val) {
-            Class::TemporalPlainDateTime => return unwrap(cx, val),
+            Class::TemporalPlainDateTime => {
+                let pdt = unwrap(cx, val)?;
+                let opts = get_options_object(cx, opts_val)?;
+                let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
+                return Ok(pdt);
+            }
             Class::TemporalPlainDate => {
                 let pd: PlainDate = get_temporal(cx, val, Class::TemporalPlainDate, "Temporal.PlainDate")?;
+                let opts = get_options_object(cx, opts_val)?;
+                let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
                 return pd.to_plain_date_time(None).map_err(|e| to_halt(cx, e));
             }
             Class::TemporalZonedDateTime => {
                 let zdt: ZonedDateTime = get_temporal(cx, val, Class::TemporalZonedDateTime, "Temporal.ZonedDateTime")?;
+                let opts = get_options_object(cx, opts_val)?;
+                let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
                 return Ok(zdt.to_plain_date_time());
             }
             _ => {
                 let calendar = read_calendar_opt(cx, val)?;
-                let calendar_fields = read_calendar_fields(cx, val)?;
-                let time = read_partial_time(cx, val)?;
-                let partial = PartialDateTime { fields: DateTimeFields { calendar_fields, time }, calendar };
+                let fields = read_date_time_fields(cx, val, &calendar)?;
+                let opts = get_options_object(cx, opts_val)?;
+                let overflow = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
+                let partial = PartialDateTime { fields, calendar };
                 return PlainDateTime::from_partial(partial, overflow).map_err(|e| to_halt(cx, e));
             }
         }
     }
     if cx.is_string(val) {
         let s = String::from_utf16(&cx.units(val)).map_err(|_| cx.range_error("Invalid datetime string"))?;
-        return PlainDateTime::from_utf8(s.as_bytes()).map_err(|e| to_halt(cx, e));
+        let pdt = PlainDateTime::from_utf8(s.as_bytes()).map_err(|e| to_halt(cx, e))?;
+        let opts = get_options_object(cx, opts_val)?;
+        let _ = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
+        return Ok(pdt);
     }
     Err(cx.type_error("PlainDateTime must be a string or object"))
 }
@@ -134,21 +146,19 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let ms = opt_u16(cx, args.get(6), "millisecond")?;
     let us = opt_u16(cx, args.get(7), "microsecond")?;
     let ns = opt_u16(cx, args.get(8), "nanosecond")?;
-    let cal = parse_calendar(cx, args.get(9))?;
+    let cal = parse_calendar_id(cx, args.get(9))?;
     let pdt = PlainDateTime::try_new(y, m, d, h, mi, s, ms, us, ns, cal).map_err(|e| to_halt(cx, e))?;
     let proto = proto_for(cx, &args, PLAIN_DATE_TIME_PROTO)?;
     alloc_temporal(cx, proto, Class::TemporalPlainDateTime, pdt)
 }
 
 fn from<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let opts = get_options_object(cx, args.get(1))?;
-    let overflow = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
-    wrap(cx, to_plain_date_time(cx, args.get(0), overflow)?)
+    wrap(cx, to_plain_date_time(cx, args.get(0), args.get(1))?)
 }
 
 fn compare<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let one = to_plain_date_time(cx, args.get(0), None)?;
-    let two = to_plain_date_time(cx, args.get(1), None)?;
+    let one = to_plain_date_time(cx, args.get(0), cx.undefined())?;
+    let two = to_plain_date_time(cx, args.get(1), cx.undefined())?;
     Ok(cx.int(one.compare_iso(&two) as i32))
 }
 
@@ -187,7 +197,7 @@ fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let pdt = unwrap(cx, args.this())?;
     let like = args.get(0);
     check_partial_object(cx, like)?;
-    let fields = DateTimeFields { calendar_fields: read_calendar_fields(cx, like)?, time: read_partial_time(cx, like)? };
+    let fields = read_date_time_fields(cx, like, pdt.calendar())?;
     let opts = get_options_object(cx, args.get(1))?;
     let overflow = get_string_opt::<S, Overflow>(cx, opts, "overflow")?;
     wrap(cx, pdt.with(fields, overflow).map_err(|e| to_halt(cx, e))?)
@@ -196,7 +206,7 @@ fn with<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 fn with_plain_time<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let pdt = unwrap(cx, args.this())?;
     let arg = args.get(0);
-    let time = if cx.is_undefined(arg) { None } else { Some(plain_time::to_plain_time(cx, arg, None)?) };
+    let time = if cx.is_undefined(arg) { None } else { Some(plain_time::to_plain_time(cx, arg, cx.undefined())?) };
     wrap(cx, pdt.with_time(time).map_err(|e| to_halt(cx, e))?)
 }
 
@@ -227,14 +237,14 @@ fn subtract<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn until<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let pdt = unwrap(cx, args.this())?;
-    let other = to_plain_date_time(cx, args.get(0), None)?;
+    let other = to_plain_date_time(cx, args.get(0), cx.undefined())?;
     let settings = get_difference_settings(cx, args.get(1))?;
     duration::wrap(cx, pdt.until(&other, settings).map_err(|e| to_halt(cx, e))?)
 }
 
 fn since<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let pdt = unwrap(cx, args.this())?;
-    let other = to_plain_date_time(cx, args.get(0), None)?;
+    let other = to_plain_date_time(cx, args.get(0), cx.undefined())?;
     let settings = get_difference_settings(cx, args.get(1))?;
     duration::wrap(cx, pdt.since(&other, settings).map_err(|e| to_halt(cx, e))?)
 }
@@ -247,7 +257,7 @@ fn round<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn equals<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let pdt = unwrap(cx, args.this())?;
-    let other = to_plain_date_time(cx, args.get(0), None)?;
+    let other = to_plain_date_time(cx, args.get(0), cx.undefined())?;
     Ok(cx.boolean(pdt == other))
 }
 
