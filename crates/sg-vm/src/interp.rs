@@ -168,7 +168,15 @@ impl Trace<'_> {
         let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
         Some((frame.at, frame.pc.saturating_sub(1)))
     }
+
+    pub(crate) fn frame_origin(&self, depth: usize) -> Option<&str> {
+        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
+        Some(frame.at.origin.name.as_ref())
+    }
 }
+
+/// Captures a stack trace on a VM-created `Error` at the throw site (`Vm::set_error_capture`).
+pub type ErrorCapture<S> = for<'v> fn(&Scope<'v, S>, Local<'_>, Option<&Args<'_>>) -> Result<(), Halt>;
 
 /// A function in native code. The arguments are the registers of the call window, so they are rooted; everything it
 /// makes is rooted in `scope`, which ends when it returns.
@@ -217,6 +225,7 @@ pub struct Vm<S: Store> {
     /// The instruction the next run of the loop starts at, when it is a generator going on: its frame is in place.
     pub(crate) resuming: Cell<Option<u32>>,
     pub(crate) resume: Cell<Resume<S>>,
+    pub(crate) error_capture: Cell<Option<ErrorCapture<S>>>,
     pub(crate) dynamic_import: Cell<Option<crate::embed::DynamicImport<S>>>,
     pub(crate) running_jobs: Cell<bool>,
     pub(crate) attached: Attached,
@@ -255,6 +264,7 @@ impl<S: Store> Vm<S> {
             promises: Cell::new(Promises::missing()),
             resuming: Cell::new(None),
             resume: Cell::new(async_resume::<S>),
+            error_capture: Cell::new(None),
             dynamic_import: Cell::new(None),
             running_jobs: Cell::new(false),
             attached: Attached::default(),
@@ -465,12 +475,16 @@ impl<S: Store> Vm<S> {
 
     fn execute_from(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
         let _realm_guard = RealmGuard::enter(&self.store, self.store.active_realm());
-        match (self.counting.get(), self.loop_limit != u64::MAX) {
+        let result = match (self.counting.get(), self.loop_limit != u64::MAX) {
             (true, true) => self.interpret::<true, true>(entry, this, base, argc, construct, bridge),
             (true, false) => self.interpret::<true, false>(entry, this, base, argc, construct, bridge),
             (false, true) => self.interpret::<false, true>(entry, this, base, argc, construct, bridge),
             (false, false) => self.interpret::<false, false>(entry, this, base, argc, construct, bridge),
+        };
+        if matches!(result, Err(Halt::Throw)) && self.pending_needs_stack() {
+            self.capture_pending_stack(None);
         }
+        result
     }
 
     #[inline(never)]
@@ -485,14 +499,27 @@ impl<S: Store> Vm<S> {
             (native.function, native.constructor)
         };
         if construct && !constructor {
-            return Err(self.unworded(ErrorKind::Type, "not a constructor"));
+            let halt = self.unworded(ErrorKind::Type, "not a constructor");
+            if halt == Halt::Throw && self.pending_needs_stack() {
+                self.capture_pending_stack(trace);
+            }
+            return Err(halt);
         }
         let callee_realm = self.store.function_realm(self.store.registers()[window].get());
         let _guard = RealmGuard::enter(&self.store, callee_realm);
         let _origin_guard = self.origin.enter_trace(trace);
         let scope = Scope::open(self);
-        let result = function(&scope, Args::new(window, argc, construct, trace))?;
-        Ok(scope.peek(result))
+        match function(&scope, Args::new(window, argc, construct, trace)) {
+            Ok(result) => Ok(scope.peek(result)),
+            Err(Halt::Throw) => {
+                drop(scope);
+                if self.pending_needs_stack() {
+                    self.capture_pending_stack(trace);
+                }
+                Err(Halt::Throw)
+            }
+            Err(halt) => Err(halt),
+        }
     }
 
     /// The number of this native code for [`Store::new_native`], registering it the first time. A function made
@@ -1376,6 +1403,7 @@ impl<S: Store> Vm<S> {
                 return Err(halt);
             }
             self.origin.record_throw_in(at, pc.saturating_sub(1) as u32, &frames);
+            self.capture_in_frame(at, pc, base, top, constructing, bridge, &frames);
             loop {
                 if let Some(h) = at.f.handler(pc - 1) {
                     pc = h.target as usize;
@@ -1423,7 +1451,11 @@ impl<S: Store> Vm<S> {
             let proto = cx.at(intrinsic::ERROR_PROTO + ErrorKind::ALL.iter().position(|k| *k == kind).unwrap_or(0));
             let error = cx.error_object(proto)?;
             match message {
-                Some(message) => cx.define(error, names::MESSAGE, cx.string(message)?, Attrs::HIDDEN)?,
+                Some(message) => {
+                    let text = cx.string(message)?;
+                    cx.define(error, names::MESSAGE, text, Attrs::HIDDEN)?;
+                    cx.set_slot(error, 2, text);
+                }
                 None => {
                     let absent = cx.at(intrinsic::NOT_BUILT);
                     cx.define_accessor(error, names::MESSAGE, absent, absent, Attrs::CONFIGURABLE)?;

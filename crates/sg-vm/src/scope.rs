@@ -60,6 +60,11 @@ impl<'s> Args<'s> {
         Some((Local::new(Repr::Slot(base)), function, pc, construct))
     }
 
+    /// The script origin name (filename/URL, empty when anonymous) for frame `depth`.
+    pub fn frame_origin(&self, depth: usize) -> Option<&'s str> {
+        self.trace?.frame_origin(depth)
+    }
+
     /// The native method and its callers during synchronous callback execution.
     /// Both lifetimes are the active native call's borrow. No caller
     /// window is retained by the captured string.
