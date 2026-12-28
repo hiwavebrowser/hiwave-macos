@@ -33,25 +33,6 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
 const RESTRICTED: &str =
     "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
 
-/// Finds the innermost active frame whose callee is `target`, walking across synchronous native callback bridges.
-fn find_active_frame<'s, S: Store>(cx: &Scope<'_, S>, args: Args<'s>, target: Local<'s>) -> Option<(Args<'s>, usize)> {
-    let mut chain = args;
-    let mut depth = 0;
-    loop {
-        if let Some((callee, _, _, _)) = chain.frame(depth) {
-            if cx.same(callee, target) {
-                return Some((chain, depth));
-            }
-            depth += 1;
-        } else if let Some((_, parent)) = chain.callback_parent() {
-            chain = *parent;
-            depth = 0;
-        } else {
-            return None;
-        }
-    }
-}
-
 /// `Function.prototype.caller` getter: throws `TypeError` for non-sloppy functions; returns the immediate
 /// non-strict JS caller of the innermost active activation of `this`, or `null` when idle / top-level / strict / native.
 fn get_caller<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -59,16 +40,7 @@ fn get_caller<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     if !cx.is_sloppy_function(target) {
         return Err(cx.type_error(RESTRICTED));
     }
-    let Some((chain, depth)) = find_active_frame(cx, args, target) else {
-        return Ok(cx.null());
-    };
-    let Some((caller_callee, caller_f, _, _)) = chain.frame(depth + 1) else {
-        return Ok(cx.null());
-    };
-    if cx.is_undefined(caller_callee) || caller_f.flags.strict {
-        return Ok(cx.null());
-    }
-    Ok(caller_callee)
+    Ok(cx.active_caller(target).unwrap_or_else(|| cx.null()))
 }
 
 /// `Function.prototype.arguments` getter: throws `TypeError` for non-sloppy functions; returns an arguments object
@@ -78,15 +50,12 @@ fn get_arguments<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
     if !cx.is_sloppy_function(target) {
         return Err(cx.type_error(RESTRICTED));
     }
-    let Some((chain, depth)) = find_active_frame(cx, args, target) else {
-        return Ok(cx.null());
-    };
-    let Some((base, f, argc)) = chain.frame_args_info(depth) else {
+    let Some((base, f, argc)) = cx.active_arguments(target) else {
         return Ok(cx.null());
     };
     let object = cx.object_with(cx.at(intrinsic::OBJECT_PROTO), Class::Arguments, 2)?;
     if f.flags.arguments {
-        let existing = chain.frame_slot(base + 2 + u32::from(f.params));
+        let existing = cx.register_slot(base + 2 + u32::from(f.params));
         let len = cx.to_number(cx.get(existing, names::LENGTH)?)? as u32;
         for i in 0..len {
             let each = cx.child();
@@ -97,7 +66,7 @@ fn get_arguments<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
     } else {
         let given = argc.min(u32::from(f.params));
         for i in 0..given {
-            let v = chain.frame_slot(base + 2 + i);
+            let v = cx.register_slot(base + 2 + i);
             cx.define(object, Key::Index(i), v, Attrs::DATA)?;
         }
         cx.define(object, names::LENGTH, cx.int(argc as i32), Attrs::HIDDEN)?;

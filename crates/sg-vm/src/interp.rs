@@ -30,6 +30,7 @@ mod with;
 use realm::sync_realm;
 pub use module::ModuleId;
 pub use origin::{ScriptOrigin, ThrowSite};
+pub(crate) use origin::ActiveCall;
 
 /// Back-edges and calls between two looks at the interrupt word.
 pub const FUEL: u32 = 4096;
@@ -80,6 +81,7 @@ pub(crate) struct Loaded {
     /// The function's name, interned.
     pub(crate) name: u32,
     pub(crate) origin: ScriptOrigin,
+    pub(crate) id: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -115,8 +117,9 @@ impl Functions {
         (block, (i - (Self::FIRST << block)) as usize)
     }
 
-    fn push(&self, loaded: Loaded) -> Result<u32, OutOfMemory> {
+    fn push(&self, mut loaded: Loaded) -> Result<u32, OutOfMemory> {
         let n = self.len.get();
+        loaded.id = n;
         let (block, at) = Self::place(n);
         let slots = self.blocks[block].get_or_init(|| (0..Self::FIRST << block).map(|_| OnceCell::new()).collect());
         slots[at].set(loaded).map_err(|_| OutOfMemory)?;
@@ -382,7 +385,7 @@ impl<S: Store> Vm<S> {
         let feedback = (0..f.feedback).map(|_| Cell::new(0)).collect();
         let templates = f.templates.iter().map(|_| Cell::new(None)).collect();
         let nested = f.functions.iter().map(|g| self.add(g, origin)).collect::<Result<Vec<_>, _>>()?;
-        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, templates, name, origin: origin.clone() })
+        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, templates, name, origin: origin.clone(), id: 0 })
     }
 
     #[inline(always)]
@@ -481,6 +484,7 @@ impl<S: Store> Vm<S> {
 
     fn execute_from(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
         let _realm_guard = RealmGuard::enter(&self.store, self.store.active_realm());
+        let _call_guard = self.origin.enter_calls(base as u32, entry.id, argc as u32, bridge.is_some());
         let result = match (self.counting.get(), self.loop_limit != u64::MAX) {
             (true, true) => self.interpret::<true, true>(entry, this, base, argc, construct, bridge),
             (true, false) => self.interpret::<true, false>(entry, this, base, argc, construct, bridge),
@@ -1278,6 +1282,7 @@ impl<S: Store> Vm<S> {
                                 let next = self.loaded(number);
                                 let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
                                 frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm, argc: cur_argc });
+                                self.origin.push_call(from as u32, number, u32::from(argc));
                                 if BOUNDED { remaining = self.loop_limit; }
                                 (pc, base, constructing, cur_argc) = (0, from, construct, u32::from(argc));
                                 (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
@@ -1317,6 +1322,7 @@ impl<S: Store> Vm<S> {
                                 None => Ok(v),
                             };
                         };
+                        self.origin.pop_call();
                         if BOUNDED { remaining = caller.remaining; }
                         (pc, base, top, constructing, cur_argc) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct, caller.argc);
                         store.set_top(top);
@@ -1387,6 +1393,7 @@ impl<S: Store> Vm<S> {
                             let next = self.loaded(number);
                             let end = ok!(self.prepare(next, None, eval_base, 0, false, frames.len()));
                             frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16, argc: cur_argc });
+                            self.origin.push_call(eval_base as u32, number, 0);
                             if BOUNDED { remaining = self.loop_limit; }
                             (pc, base, constructing, cur_argc) = (0, eval_base, false, 0);
                             (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
@@ -1422,6 +1429,7 @@ impl<S: Store> Vm<S> {
                     leave!();
                     return Err(halt);
                 };
+                self.origin.pop_call();
                 sync_realm(store, caller.realm);
                 if BOUNDED { remaining = caller.remaining; }
                 (pc, base, top, constructing, cur_argc) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct, caller.argc);
