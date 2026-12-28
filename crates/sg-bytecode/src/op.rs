@@ -47,6 +47,8 @@ mod kind {
     pub type Name = u16;
     /// An index in the function's nested functions.
     pub type Fun = u16;
+    /// An index in the function's tagged templates.
+    pub type Tpl = u16;
     /// A slot in an environment, or a count of them.
     pub type Slot = u16;
     /// A register past the 256 an instruction can name.
@@ -73,6 +75,7 @@ pub enum Operand {
     K(u16),
     Name(u16),
     Fun(u16),
+    Tpl(u16),
     Slot(u16),
     Far(u16),
     Fb(u16),
@@ -227,6 +230,16 @@ ops! {
     CopyEnv { d: W, a: R }
     LoadEnv { d: W, env: R, depth: Depth, slot: Slot }
     StoreEnv { env: R, depth: Depth, slot: Slot, a: R }
+    /// A module's import, whose [`crate::Module::IMPORT_SLOTS`] slots begin at `slot`. The first has the value, or the hole
+    /// while the exporting module may still change it: then it is read there, and one that has none yet throws a
+    /// ReferenceError with `name`.
+    LoadImport { d: W, env: R, depth: Depth, slot: Slot, name: Name }
+    /// `import.meta`, which `slot` keeps once it is made.
+    ImportMeta { d: W, env: R, depth: Depth, slot: Slot }
+    /// Dynamic `import(a)`, returning a Promise for the module's namespace object.
+    ImportCall { d: W, a: R }
+    /// Dynamic `import(a, b)` with options argument, returning a Promise for the module's namespace object.
+    ImportCallWith { d: W, a: R, b: R }
     /// What a `for (key in a)` loop keeps between turns. `undefined` for `null` and `undefined`, which have no
     /// keys.
     ForInStart { d: W, a: R }
@@ -236,6 +249,11 @@ ops! {
     /// What a `for (x of a)` loop reads from: `a[Symbol.iterator]()` in `d` and that object's `next` in `n`. A
     /// `TypeError` if `a` has no such method or it does not give an object.
     GetIterator { d: W, n: W, a: R }
+    /// What a `for await (x of a)` loop reads from: `a[Symbol.asyncIterator]()` if present (with `sync = false`),
+    /// falling back to `a[Symbol.iterator]()` (with `sync = true`).
+    GetAsyncIterator { d: W, n: W, a: R, sync: W }
+    /// Throws a `TypeError` if `a` is not an object (used by async iterator steps and closes).
+    CheckIterResult { a: R }
     /// Calls `n` on iterator `i`: the next value, or a jump when the iterator says it is done. A `TypeError` if the
     /// call does not give an object.
     IteratorStep { d: W, i: R, n: R, to: To }
@@ -243,6 +261,16 @@ ops! {
     /// `quiet` 0 the loop is leaving in good order: what the call throws is thrown, and so is a `TypeError` if it
     /// does not give an object. With `quiet` 1 the loop is already throwing: whatever the call does is dropped.
     IteratorClose { i: R, quiet: Int8 }
+    /// Adds `a` to the disposable stack array `stack` (`async_mode = 0` for `using`, `1` for `await using`).
+    AddDisposable { stack: R, a: R, async_mode: Int8 }
+    /// Disposes all resources in `stack` synchronously in LIFO order; if `why == 1`, suppresses secondary throws
+    /// against `err` with `SuppressedError` and rethrows the resulting error.
+    DisposeSync { stack: R, err: R, why: R }
+    /// Pops the last `(method, value, mode)` triple from `stack` into `(d, o, mode)`, setting `mode = -1` if empty.
+    DisposePop { d: W, o: W, mode: W, stack: R }
+    /// Combines `new_err` with `prev` into `d`: if `has_err` is truthy, builds `SuppressedError(new_err, prev)`,
+    /// otherwise writes `new_err` directly.
+    SuppressError { d: W, prev: R, new_err: R, has_err: R }
     /// One element of an array pattern. `done` says the iterator is finished, or threw: then `d` is `undefined`
     /// and nothing is asked. Otherwise `done` is true while `next` runs, and false again when it gave a value.
     IteratorNext { d: W, i: R, n: R, done: R }
@@ -264,17 +292,41 @@ ops! {
     StoreGlobalStrict { name: Name, a: R, fb: Fb }
     /// A `var`: creates the global as `undefined` if there is none.
     DeclareVar { name: Name }
+    /// Sloppy Annex B block-function assignment directly into the global object record (skipped if shadowed by a
+    /// global lexical binding).
+    StoreGlobalVar { name: Name, a: R }
     DeclareFunction { name: Name, a: R }
+    /// Classic script prologue: rejects a top-level lexical binding that clashes with an existing lexical binding or
+    /// non-configurable own global property.
+    CheckGlobalLex { name: Name }
+    /// Classic script prologue: rejects a top-level `var` (`func = 0`) or function (`func = 1`) that clashes with an
+    /// existing global lexical binding (or non-redefinable global property for functions).
+    CheckGlobalVar { name: Name, func: Int8 }
+    /// Creates a global lexical binding in TDZ (`immutable = 1` for `const`, `0` for `let`/`class`).
+    DeclareGlobalLex { name: Name, immutable: Int8 }
+    /// Initializes an existing global lexical binding (including `const`) with `a`.
+    InitGlobalLex { name: Name, a: R }
+    /// `delete name` on the global environment: `false` for global lexical bindings, else `[[Delete]]` on `globalThis`.
+    DeleteGlobal { d: W, name: Name }
 
     // Objects. A `Name` is a property's name; a key in a register is any value and is converted when it is used.
     /// A new object whose prototype is `Object.prototype`.
     NewObject { d: W }
     NewArray { d: W }
+    /// A new regular expression: a literal's text and its flags, as `sg_regexp::Flags::bits` gives them.
+    RegExp { d: W, source: Name, flags: Int32 }
+    /// What the function of tagged template `t` is given first: the frozen array of its strings. Each template has one
+    /// array, made when it is first reached and the same ever after.
+    LoadTemplate { d: W, t: Tpl }
     GetProp { d: W, o: R, name: Name, fb: Fb }
     /// An assignment: prototypes are searched for setters and read-only properties. Strict code throws when it fails.
     SetProp { o: R, name: Name, a: R, fb: Fb }
+    /// Always-strict `SetProp` (for strict class heritage / computed keys inside sloppy functions).
+    SetPropStrict { o: R, name: Name, a: R, fb: Fb }
     GetElem { d: W, o: R, k: R, fb: Fb }
     SetElem { o: R, k: R, a: R, fb: Fb }
+    /// Always-strict `SetElem` (for strict class heritage / computed keys inside sloppy functions).
+    SetElemStrict { o: R, k: R, a: R, fb: Fb }
     /// A literal's `name: a`: an own data property, whatever the prototypes hold.
     DefineProp { o: R, name: Name, a: R, fb: Fb }
     DefineElem { o: R, k: R, a: R }
@@ -294,12 +346,16 @@ ops! {
     ProtoOf { d: W, a: R }
     /// `super[k]`: reads `k` from `o`, with `this` for a getter. A `TypeError` when `o` is `null`.
     GetWith { d: W, o: R, k: R, this: R }
-    /// `super[k] = a`: assigns through `o` to `this`, as strict code does.
+    /// `super[k] = a`: assigns through `o` to `this`.
     SetWith { o: R, k: R, a: R, this: R }
+    /// Always-strict `SetWith`.
+    SetWithStrict { o: R, k: R, a: R, this: R }
     /// Constructs `f` with `new.target` `t` and the elements of `list`, an arguments object or an array.
     ConstructList { d: W, f: R, t: R, list: R }
     /// The `ReferenceError` of a second `super(...)`: `a` is `this`, which must still be the hole.
     CheckUnbound { a: R }
+    /// `delete super.x` / `delete super[k]` always throws a `ReferenceError`.
+    DeleteSuper {}
     /// Defines a member of a class on `o`, or throws a `TypeError` if the object refuses: `kind` 0 a method, 1 a
     /// getter, 2 a setter (none of which are enumerable), 3 a field.
     DefineMember { o: R, k: R, a: R, kind: Int8 }
@@ -331,7 +387,11 @@ ops! {
     /// An array literal's missing element.
     PushHole { o: R }
     DeleteProp { d: W, o: R, name: Name }
+    /// Always-strict `DeleteProp`.
+    DeletePropStrict { d: W, o: R, name: Name }
     DeleteElem { d: W, o: R, k: R }
+    /// Always-strict `DeleteElem`.
+    DeleteElemStrict { d: W, o: R, k: R }
     /// `k in o`.
     In { d: W, k: R, o: R }
     InstanceOf { d: W, a: R, b: R }
@@ -343,9 +403,45 @@ ops! {
     ToKey { d: W, a: R }
     /// Throws the `TypeError` of a property read from `undefined` or `null`, before such a key is converted.
     CheckObject { a: R }
+    /// `ToObject(a)`: throws a `TypeError` for `null` or `undefined`, boxes primitives, returns objects as-is.
+    ToObject { d: W, a: R }
+    /// `ObjectEnvironmentRecord.HasBinding(o, name)`: true iff `name in o` and not blocked by `o[Symbol.unscopables]`.
+    WithHas { d: W, o: R, name: Name }
+
+    /// The first instruction of a generator function's body, after its parameters and declarations: makes the
+    /// generator object into `d` and keeps this frame's registers in it, to go on at `to`. The next instruction
+    /// returns `d` to the caller.
+    Generator { d: W, to: To }
+    /// Keeps this frame's registers in the generator `g`, to go on at `to`. The next instruction returns what is
+    /// yielded.
+    Suspend { g: R, to: To }
+    /// Where a generator or async function goes on. `d` gets the value it was resumed with and `m` whether that was
+    /// by `return`; if it was by `throw`, the value is thrown here.
+    Resumed { d: W, m: R, g: R }
+    /// The first instruction of an async function: makes its promise and suspended state into `d`.
+    Async { d: W }
+    /// `await a`: saves this frame's registers into async state `g` to go on at `to`, waits on `a`, and puts the
+    /// function's promise into `d` so the next instruction can return it.
+    Await { d: W, a: R, g: R, to: To }
+    /// Resolves (`reject` 0) or rejects (`reject` 1) the promise of async state `g` with `a`, drops `g`'s frame, and
+    /// puts the promise into `d`.
+    AsyncSettle { d: W, g: R, a: R, reject: Int8 }
 
     /// `debugger;`
     Debugger { }
+    /// Allocates a 1-slot heap `Env` inside `outer` whose slot 0 holds a null-prototype object for sloppy direct `eval` `var`s.
+    EvalVarEnv { d: W, outer: R }
+    /// `true` iff object `o` has an own property `name` (for sloppy direct `eval` dynamic `var` lookup).
+    HasOwnProp { d: W, o: R, name: Name }
+    /// Defines a configurable own data property `name` on sloppy direct `eval`'s dynamic `var` object `o` if absent.
+    DeclareEvalVar { o: R, name: Name }
+    /// Direct `eval(...)` call at `eval_sites[site]`: runs direct eval if `r[w]` is the realm's intrinsic `eval`, else calls `r[w]`.
+    DirectEval { d: W, w: Window, argc: Argc, env: R, site: Slot }
+    /// Direct `eval(...args)` call with spread arguments at `eval_sites[site]`.
+    DirectEvalList { d: W, f: R, list: R, env: R, site: Slot }
+    /// Stops the program as unsupported, with the words of [`crate::Function::not_built`]: the code of a function
+    /// whose body has something the compiler does not have yet.
+    NotBuilt { }
 }
 
 const _: () = assert!(std::mem::size_of::<Op>() == 8);
@@ -366,7 +462,7 @@ impl Op {
     pub fn ends_flow(self) -> bool {
         matches!(
             self,
-            Op::Jump { .. } | Op::Loop { .. } | Op::Return { .. } | Op::ReturnDerived { .. } | Op::ReturnUndefined {} | Op::Throw { .. } | Op::ThrowConst { .. }
+            Op::Jump { .. } | Op::Loop { .. } | Op::Return { .. } | Op::ReturnDerived { .. } | Op::ReturnUndefined {} | Op::Throw { .. } | Op::ThrowConst { .. } | Op::DeleteSuper {}
         )
     }
 }

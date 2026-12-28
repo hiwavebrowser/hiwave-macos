@@ -40,7 +40,7 @@ pub(super) fn raw_json<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Ou
     }
     let raw = cx.object_with(cx.null(), Class::RawJson, 0)?;
     cx.define(raw, cx.key(RAW_JSON)?, string, Attrs::ENUMERABLE)?;
-    cx.prevent_extensions(raw);
+    cx.prevent_extensions(raw)?;
     Ok(raw)
 }
 
@@ -554,7 +554,7 @@ fn revive<'s, S: Store>(cx: &'s Scope<'_, S>, reviver: Local, text: &[u16], log:
             if levels.len() == REVIVE_DEPTH {
                 return Err(too_deep(cx));
             }
-            let keys = if each.is_array(value) { Keys::Below(length_of(&each, value)?) } else { Keys::These(enumerable(&each, value)?) };
+            let keys = if each.is_array(value)? { Keys::Below(length_of(&each, value)?) } else { Keys::These(enumerable(&each, value)?) };
             drop(each);
             open.put(cx, levels.len(), holder)?;
             levels.push((Level { key, keys, at: 0 }, record));

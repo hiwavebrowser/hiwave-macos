@@ -6,6 +6,7 @@
 //! `docs/diagnostics/2026-11-17/class_element_eval_cases.json`, written by
 //! `tools/parity_oracle/js_cases_log.mjs --write`.
 
+#![cfg(feature = "boa")]
 use boa_engine::{Context, Source};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

@@ -1,0 +1,44 @@
+==== sg-case b061f60f97eeea79
+1 queueMicrotask false undefined
+TypeError
+# ok
+==== sg-case 200bd248e7fdbc43
+TypeError: Failed to execute 'queueMicrotask' on 'Window': 1 argument required, but only 0 present.
+TypeError: Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.
+TypeError: Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.
+TypeError: Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.
+TypeError: Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.
+TypeError: Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.
+TypeError: Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.
+TypeError: Failed to execute 'queueMicrotask' on 'Window': parameter 1 is not of type 'Function'.
+undefined
+undefined
+called with undefined
+called with null
+# ok
+==== sg-case 335ade76d50b2dcc
+undefined 0
+true 0
+bound 1
+# ok
+==== sg-case adf77b5d052f746d
+start
+end
+a
+b
+c
+d
+e
+f
+# ok
+==== sg-case 9445bd43010bcd37
+caught
+one
+then
+two
+after
+# ok
+==== sg-case 3e8805c22094bad5
+the same function a thousand times
+100000
+# ok

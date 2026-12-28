@@ -70,7 +70,7 @@ fn a_page_that_used_webassembly_is_released_after_navigation() {
     for _ in 0..3 {
         engine.load_html(view, "<html><body><p>two</p></body></html>").expect("next load");
     }
-    boa_gc::force_collect();
+    rustkit_js::collect();
     assert_eq!(first.strong_count(), 0, "the replaced document is still held after a collection");
 }
 

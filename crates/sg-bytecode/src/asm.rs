@@ -1,5 +1,5 @@
 //! Emitting code with labels.
-use crate::func::{Const, Function, Handler, Position};
+use crate::func::{Const, EvalSite, Function, Handler, Part, Position};
 use crate::op::Op;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -14,7 +14,7 @@ pub enum AsmError {
     JumpTooFar,
     /// A label was used and never bound.
     Unbound,
-    /// More than 65 535 constants, functions or feedback slots, or 2^32 instructions.
+    /// More than 65 535 constants, functions, templates or feedback slots, or 2^32 instructions.
     TooLarge,
 }
 
@@ -68,6 +68,12 @@ impl Assembler {
         self.emit(op);
     }
 
+    pub fn eval_site(&mut self, site: EvalSite) -> Result<u16, AsmError> {
+        let idx = index(self.function.eval_sites.len())?;
+        self.function.eval_sites.push(site);
+        Ok(idx)
+    }
+
     pub fn feedback(&mut self) -> Result<u16, AsmError> {
         let slot = self.function.feedback;
         self.function.feedback = slot.checked_add(1).ok_or(AsmError::TooLarge)?;
@@ -110,6 +116,13 @@ impl Assembler {
         let k = index(self.function.functions.len())?;
         self.function.functions.push(f);
         Ok(k)
+    }
+
+    /// The strings of one tagged template. Every template is one of its own, whatever strings it has.
+    pub fn template(&mut self, parts: Box<[Part]>) -> Result<u16, AsmError> {
+        let t = index(self.function.templates.len())?;
+        self.function.templates.push(parts);
+        Ok(t)
     }
 
     /// Protects `start..end`. Call for inner ranges first.
@@ -163,7 +176,10 @@ fn patch(op: &mut Op, target: u32, rel: Result<i16, AsmError>) -> Result<(), Asm
         | Op::JumpNotNullish { to, .. }
         | Op::JumpNotUndefined { to, .. }
         | Op::ForInNext { to, .. }
-        | Op::IteratorStep { to, .. } => *to = target,
+        | Op::IteratorStep { to, .. }
+        | Op::Generator { to, .. }
+        | Op::Suspend { to, .. }
+        | Op::Await { to, .. } => *to = target,
         Op::JumpEq { to, .. }
         | Op::JumpNe { to, .. }
         | Op::JumpStrictEq { to, .. }

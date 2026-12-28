@@ -13,6 +13,7 @@
 //! The probe is #1558's (`realm_release.rs`): a native registered in the realm owns an `Rc` token,
 //! dropped only when the realm is collected. Runs in `cargo test -p rustkit-js` (CI and the batch).
 
+#![cfg(feature = "boa")]
 use rustkit_js::{JsRuntime, JsValue, ModuleState, RealmId};
 use std::rc::{Rc, Weak};
 

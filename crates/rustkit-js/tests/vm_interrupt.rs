@@ -2,6 +2,7 @@
 //! script that never calls the host is stopped from another thread, cannot
 //! catch the stop, and leaves the context usable.
 
+#![cfg(feature = "boa")]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

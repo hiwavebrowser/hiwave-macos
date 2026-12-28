@@ -46,6 +46,185 @@ pub(super) fn change<'s, S: Store>(cx: &'s Scope<'_, S>, text: Local<'s>, upper:
     }
 }
 
+/// Locale-sensitive case mapping (`String.prototype.toLocale{Lower,Upper}Case`).
+pub(super) fn change_locale<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    text: Local<'s>,
+    upper: bool,
+    lang: &str,
+) -> Out<'s> {
+    match lang {
+        "tr" | "az" => turkic(cx, text, upper),
+        "lt" => lithuanian(cx, text, upper),
+        "el" if upper => greek_upper(cx, text),
+        _ => change(cx, text, upper),
+    }
+}
+
+fn emit_units(out: &mut Vec<u16>, c: char) {
+    let mut buf = [0u16; 2];
+    out.extend_from_slice(c.encode_utf16(&mut buf));
+}
+
+fn emit_turn(out: &mut Vec<u16>, c: char, upper: bool) {
+    turn(c, upper, |ch| emit_units(out, ch));
+}
+
+fn is_combining_above(c: char) -> bool {
+    matches!(c as u32, 0x0300..=0x0314 | 0x033D..=0x0344 | 0x0346 | 0x034A..=0x034C | 0x0350..=0x0352 | 0x0357 | 0x035B | 0x0363..=0x036F)
+}
+
+fn is_combining_non_above(c: char) -> bool {
+    matches!(c as u32, 0x0315..=0x033C | 0x0345 | 0x0347..=0x0349 | 0x034D..=0x034E | 0x0353..=0x0356 | 0x0358..=0x035A | 0x035C..=0x0362)
+}
+
+fn turkic<'s, S: Store>(cx: &'s Scope<'_, S>, text: Local<'s>, upper: bool) -> Out<'s> {
+    let units = cx.units(text);
+    cx.charge(work(units.len()))?;
+    let mut out = Vec::with_capacity(units.len());
+    let mut i = 0;
+    while i < units.len() {
+        let Some(c) = decode_at(&units, i) else {
+            out.push(units[i]);
+            i += 1;
+            continue;
+        };
+        i += c.len_utf16();
+        if upper {
+            if c == 'i' {
+                out.push(0x0130);
+            } else {
+                emit_turn(&mut out, c, true);
+            }
+        } else if c == '\u{0130}' {
+            out.push(b'i' as u16);
+        } else if c == 'I' {
+            let mut j = i;
+            let mut found_dot = None;
+            while j < units.len() {
+                let Some(next) = decode_at(&units, j) else { break };
+                if next == '\u{0307}' {
+                    found_dot = Some(j);
+                    break;
+                }
+                if !is_combining_non_above(next) {
+                    break;
+                }
+                j += next.len_utf16();
+            }
+            if let Some(dot_at) = found_dot {
+                out.push(b'i' as u16);
+                out.extend_from_slice(&units[i..dot_at]);
+                i = dot_at + 1;
+            } else {
+                out.push(0x0131);
+            }
+        } else if c == 'Σ' && lend(cx, text, |t| ends_word(cx, t, i - 1))? {
+            out.push('ς' as u16);
+        } else {
+            emit_turn(&mut out, c, false);
+        }
+    }
+    cx.string_units(&out)
+}
+
+fn lithuanian<'s, S: Store>(cx: &'s Scope<'_, S>, text: Local<'s>, upper: bool) -> Out<'s> {
+    let units = cx.units(text);
+    cx.charge(work(units.len()))?;
+    let mut out = Vec::with_capacity(units.len());
+    let mut i = 0;
+    let mut after_soft_dotted = false;
+    while i < units.len() {
+        let Some(c) = decode_at(&units, i) else {
+            out.push(units[i]);
+            after_soft_dotted = false;
+            i += 1;
+            continue;
+        };
+        i += c.len_utf16();
+        if upper {
+            if after_soft_dotted && c == '\u{0307}' {
+                after_soft_dotted = false;
+                continue;
+            }
+            if matches!(c, 'i' | 'j' | '\u{012F}') {
+                after_soft_dotted = true;
+            } else if !is_combining_non_above(c) {
+                after_soft_dotted = false;
+            }
+            emit_turn(&mut out, c, true);
+        } else {
+            let has_above = next_has_above(&units, i);
+            match c {
+                'I' if has_above => { out.push(b'i' as u16); out.push(0x0307); }
+                'J' if has_above => { out.push(b'j' as u16); out.push(0x0307); }
+                '\u{012E}' if has_above => { out.push(0x012F); out.push(0x0307); }
+                '\u{00CC}' => out.extend_from_slice(&[b'i' as u16, 0x0307, 0x0300]),
+                '\u{00CD}' => out.extend_from_slice(&[b'i' as u16, 0x0307, 0x0301]),
+                '\u{0128}' => out.extend_from_slice(&[b'i' as u16, 0x0307, 0x0303]),
+                'Σ' if lend(cx, text, |t| ends_word(cx, t, i - 1))? => out.push('ς' as u16),
+                _ => emit_turn(&mut out, c, false),
+            }
+        }
+    }
+    cx.string_units(&out)
+}
+
+fn greek_upper<'s, S: Store>(cx: &'s Scope<'_, S>, text: Local<'s>) -> Out<'s> {
+    let units = cx.units(text);
+    cx.charge(work(units.len()))?;
+    let mut out = Vec::with_capacity(units.len());
+    let mut i = 0;
+    while i < units.len() {
+        let Some(c) = decode_at(&units, i) else {
+            out.push(units[i]);
+            i += 1;
+            continue;
+        };
+        i += c.len_utf16();
+        let mapped: Option<&str> = match c {
+            'ά' | 'Ά' => Some("Α"),
+            'έ' | 'Έ' => Some("Ε"),
+            'ή' | 'Ή' => Some("Η"),
+            'ί' | 'Ί' => Some("Ι"),
+            'ό' | 'Ό' => Some("Ο"),
+            'ύ' | 'Ύ' => Some("Υ"),
+            'ώ' | 'Ώ' => Some("Ω"),
+            'ΐ' | 'ϊ' | 'Ϊ' => Some("Ϊ"),
+            'ΰ' | 'ϋ' | 'Ϋ' => Some("Ϋ"),
+            '\u{0301}' => Some(""),
+            _ => None,
+        };
+        if let Some(s) = mapped {
+            for ch in s.chars() {
+                emit_units(&mut out, ch);
+            }
+        } else {
+            emit_turn(&mut out, c, true);
+        }
+    }
+    cx.string_units(&out)
+}
+
+fn decode_at(units: &[u16], at: usize) -> Option<char> {
+    let next = units.get(at + 1).copied().unwrap_or(0);
+    char::decode_utf16([units[at], next]).next()?.ok()
+}
+
+fn next_has_above(units: &[u16], mut j: usize) -> bool {
+    while j < units.len() {
+        let Some(c) = decode_at(units, j) else { return false };
+        if is_combining_above(c) {
+            return true;
+        }
+        if !is_combining_non_above(c) {
+            return false;
+        }
+        j += c.len_utf16();
+    }
+    false
+}
+
 /// Gives `out` each unit of the changed text. Half a surrogate pair stays as it is.
 fn walk<S: Store>(cx: &Scope<'_, S>, text: Lent, upper: bool, mut out: impl FnMut(u16)) -> Result<(), Halt> {
     let mut at = 0;

@@ -116,17 +116,74 @@ fn stacks_without_calls_answer_as_chrome_does() {
     as_chrome("ERROR_STACK", showing(ERROR_STACK));
 }
 
-/// Reading a `stack` that would name the calls under way, or that a function of the program should write.
+/// Reading a `stack` whose VM error message is not built yet stops in default (pinned-message) mode.
 const STACK_STOPS: &[&str] = &[
-    "var o = {}; if (Error.captureStackTrace) Error.captureStackTrace(o); print(typeof o.stack);",
-    "Error.stackTraceLimit = 1; print(typeof new Error('m').stack);",
-    "var e = new Error('m'); Error.stackTraceLimit = 0; print(typeof e.stack);",
     "Error.stackTraceLimit = 0; try { null.x; } catch (e) { print(typeof e.stack); }",
-    "Error.stackTraceLimit = 0; Error.prepareStackTrace = function () { return 'mine'; }; print(typeof new Error('m').stack);",
-    "Error.stackTraceLimit = 0; var e = new Error('m'); e.name = {toString: function () { e.stack = 1; return 'n'; }}; print(e.stack);",
 ];
 
 #[test]
 fn a_stack_the_engine_cannot_tell_stops_the_program() {
     must_stop(STACK_STOPS);
+}
+
+#[test]
+fn captured_frames_match_chrome() {
+    as_chrome("ERROR_FRAMES", vec![include_str!("../chrome148/ERROR_FRAMES.js").to_owned()]);
+}
+
+#[test]
+fn vm_thrown_prepare_stack_trace_and_edge_cases_work() {
+    let cases = [
+        // VM-thrown worded errors capture full frames and honor stackTraceLimit.
+        (
+            "function inner() { undefinedName; } function outer() { inner(); } try { outer(); } catch (e) { var lines = e.stack.split('\\n'); print(lines[0], lines[1].includes('at inner (<anonymous>:'), lines[2].includes('at outer (<anonymous>:')); }",
+            "ReferenceError: undefinedName is not defined true true\n# ok\n",
+        ),
+        (
+            "Error.stackTraceLimit = 0; try { undefinedName; } catch (e) { print(e.stack); }",
+            "ReferenceError: undefinedName is not defined\n# ok\n",
+        ),
+        (
+            "Error.stackTraceLimit = 1; function a() { const c = 1; c = 2; } function b() { a(); } try { b(); } catch (e) { var lines = e.stack.split('\\n'); print(lines.length, lines[0], lines[1].includes('at a (')); }",
+            "2 TypeError: Assignment to constant variable. true\n# ok\n",
+        ),
+        // Error.prepareStackTrace with CallSite objects, caching, and recursion guard.
+        (
+            "Error.stackTraceLimit = 0; Error.prepareStackTrace = function (err, sites) { return ['prep', err.message, Array.isArray(sites), sites.length, this === Error].join('|'); }; var e = new Error('m'); print(e.stack, e.stack);",
+            "prep|m|true|0|true prep|m|true|0|true\n# ok\n",
+        ),
+        (
+            "Error.stackTraceLimit = 5; Error.prepareStackTrace = function (err, sites) { return sites.map(function (s) { return [s.getFunctionName(), s.getFileName(), s.getLineNumber() > 0, s.isConstructor(), s.isNative(), s.isToplevel()].join(':'); }).join(' | '); }; function Ctor() { this.err = new Error('c'); } function run() { return [1].map(function cb() { return new Ctor().err; })[0]; } print(run().stack);",
+            "Ctor:<anonymous>:true:true:false:false | cb:<anonymous>:true:false:false:false | Array.map::false:false:true:false | run:<anonymous>:true:false:false:false | :<anonymous>:true:false:false:true\n# ok\n",
+        ),
+        // Mutating e.stack during e.name.toString() and non-Error / double throw fallback.
+        (
+            "Error.stackTraceLimit = 0; var e = new Error('m'); e.name = {toString: function () { e.stack = 1; return 'n'; }}; print(e.stack, e.stack);",
+            "n: m n: m\n# ok\n",
+        ),
+        (
+            "Error.stackTraceLimit = 0; var e = new Error('m'); e.name = {toString: function () { throw {x: 1}; }}; print(e.stack); var e2 = new Error('m'); e2.name = {toString: function () { var inner = new Error('i'); Object.defineProperty(inner, 'name', {get() { throw new Error('twice'); }}); throw inner; }}; print(e2.stack);",
+            "<error>\n<error>\n# ok\n",
+        ),
+        // Class methods, default constructors, async functions, and promise callbacks all capture stacks without halting.
+        (
+            "class A { m() { return new Error('method').stack; } } class B extends A {} print(new B().m().includes('at m ('));",
+            "true\n# ok\n",
+        ),
+        (
+            "async function af() { await Promise.resolve(1); return new Error('after-await').stack; } af().then(function (s) { print(s.includes('Error: after-await'), s.includes('at async af (')); });",
+            "true true\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
 }

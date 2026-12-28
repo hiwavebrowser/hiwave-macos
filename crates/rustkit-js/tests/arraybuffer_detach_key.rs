@@ -5,6 +5,7 @@
 //! TypeError and leave the buffer attached with its length; `memory.grow()` detaches it (length 0)
 //! and `memory.buffer` is then a new object; a plain ArrayBuffer's `transfer()` still works.
 
+#![cfg(feature = "boa")]
 use boa_engine::{
     Context, JsValue, Source, js_string,
     object::builtins::JsArrayBuffer,

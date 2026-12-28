@@ -994,6 +994,7 @@ impl AppState {
     }
 
     /// Whether the shield lets everything through on the site of `url`.
+    #[cfg(test)]
     pub fn shield_site_allowed(&self, url: &url::Url) -> bool {
         self.shield_exceptions.allows_page(url)
     }

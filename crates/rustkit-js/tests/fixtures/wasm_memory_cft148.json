@@ -1,0 +1,28 @@
+{
+  "exported": 65536,
+  "zero": [
+    1,
+    false,
+    0
+  ],
+  "callback": [
+    1,
+    0,
+    131072,
+    42
+  ],
+  "failed": [
+    "RangeError",
+    true,
+    -1
+  ],
+  "empty": [
+    0,
+    65536
+  ],
+  "instruction": [
+    1,
+    0,
+    131072
+  ]
+}

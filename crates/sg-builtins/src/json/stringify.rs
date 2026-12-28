@@ -18,7 +18,7 @@ pub(super) fn is_raw_json<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) ->
 /// `limit` is an error; only a test gives another limit than [`MAX_LENGTH`].
 pub(super) fn write<'s, const FAST: bool, S: Store>(cx: &'s Scope<'_, S>, value: Local, replacer: Local, space: Local, limit: usize) -> Out<'s> {
     let call = cx.is_callable(replacer);
-    let list = if !call && cx.is_array(replacer) { Some(property_list(cx, replacer)?) } else { None };
+    let list = if !call && cx.is_array(replacer)? { Some(property_list(cx, replacer)?) } else { None };
     let gap = gap(cx, space)?;
     let to_json = cx.key("toJSON")?;
     if FAST && !call && list.is_none() && gap.is_none() {
@@ -291,7 +291,7 @@ impl<S: Store> Writer<'_, '_, S> {
             return Err(self.circle(first, key)?);
         }
         let each = cx.child();
-        let array = each.is_array(self.value);
+        let array = each.is_array(self.value)?;
         let keys = if array {
             Keys::Below(length_of(&each, self.value)?)
         } else {
@@ -369,6 +369,10 @@ impl<S: Store> Writer<'_, '_, S> {
         let cx = self.cx.child();
         let store = cx.store();
         let object = self.container(i);
+        if store.class(object) == Class::Proxy {
+            push(out, "'Object'");
+            return Ok(true);
+        }
         let (proto, function, called, name) = match store.class(object) {
             Class::Array => (intrinsic::ARRAY_PROTO, kept::ARRAY, "Array", "'Array'"),
             Class::Arguments => (intrinsic::OBJECT_PROTO, kept::OBJECT, "Object", "'Arguments'"),

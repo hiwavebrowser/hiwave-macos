@@ -1,6 +1,6 @@
 //! `+` on values that are not both numbers, and the room in which two texts are put together.
 use crate::interp::{Failure, Halt, Hint, Vm};
-use crate::numeric::{Operands, Operator};
+use crate::numeric::Operator;
 use crate::scope::Scope;
 use crate::store::{ErrorKind, Kind, OutOfMemory, Store, Word};
 use std::cell::Cell;
@@ -23,10 +23,7 @@ impl<S: Store> Vm<S> {
             b.set(self.to_primitive(b, Hint::Default)?);
         }
         if a.get().kind() != Kind::String && b.get().kind() != Kind::String {
-            return Ok(match self.operands(Operator::Add, a.get(), b.get())? {
-                Operands::Numbers(x, y) => S::V::number(x + y),
-                Operands::Done(v) => v,
-            });
+            return self.arithmetic(Operator::Add, a.get(), b.get());
         }
         // Nothing is added to the other side: it is the answer, as a string.
         let empty = |v: S::V| v.kind() == Kind::String && self.store.with_string(v, <[u16]>::is_empty);

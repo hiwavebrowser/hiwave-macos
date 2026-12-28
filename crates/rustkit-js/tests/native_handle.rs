@@ -4,6 +4,7 @@
 //!
 //! Runs in `cargo test -p rustkit-js` (CI and the batch gate).
 
+#![cfg(feature = "boa")]
 use rustkit_js::{handle, JsRuntime, JsValue};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};

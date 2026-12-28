@@ -27,7 +27,7 @@ impl LayoutBox {
         let BoxType::Text(text) = &run.box_type else {
             return 0.0;
         };
-        let kept = matches!(run.style.white_space, WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces);
+        let kept = matches!(run.style.white_space, WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces | WhiteSpace::BreakSpacesNowrap);
         if kept || !(if end { text.ends_with(' ') } else { text.starts_with(' ') }) {
             return 0.0;
         }

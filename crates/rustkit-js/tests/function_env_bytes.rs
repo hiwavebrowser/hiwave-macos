@@ -7,6 +7,7 @@
 //!
 //! Runs in: `cargo test -p rustkit-js --test function_env_bytes` (the rustkit-js suite, gate stage 1).
 
+#![cfg(feature = "boa")]
 use rustkit_js::{function_env_eval_lists_made, gc_work, GcWork, JsRuntime};
 
 fn work_for(rt: &mut JsRuntime, n: u32) -> GcWork {

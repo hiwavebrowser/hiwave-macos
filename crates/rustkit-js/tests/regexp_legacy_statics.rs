@@ -6,6 +6,7 @@
 //! Expected values: Chrome for Testing 148.0.7778.216,
 //! docs/diagnostics/2026-11-24/regexp_legacy_statics_cft148.txt.
 
+#![cfg(feature = "boa")]
 use rustkit_js::{JsRuntime, JsValue};
 
 fn eval(rt: &mut JsRuntime, code: &str) -> JsValue {

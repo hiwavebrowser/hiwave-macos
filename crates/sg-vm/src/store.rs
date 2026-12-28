@@ -276,6 +276,85 @@ classes! {
     ArrayBuffer,
     /// Three slots, which `promise/state.rs` in sg-builtins describes.
     Promise,
+    /// Slot 0 is what it will dispose of, as `disposable.rs` in sg-builtins describes, `undefined` once it is disposed.
+    DisposableStack,
+    /// These four are described in `weak.rs` of sg-builtins. One slot each: a map with the entries, a set with them, the
+    /// target, and a set.
+    WeakMap,
+    WeakSet,
+    WeakRef,
+    FinalizationRegistry,
+    /// What a call of a generator function makes: five slots, which `generator.rs` describes.
+    Generator,
+    /// What `console.createTask` makes.
+    ConsoleTask,
+    /// As `DisposableStack`.
+    AsyncDisposableStack,
+    /// The typed arrays: a class for each kind of element. Their slots are in [`crate::typed`].
+    Uint8Array,
+    Int8Array,
+    Uint16Array,
+    Int16Array,
+    Uint32Array,
+    Int32Array,
+    Uint8ClampedArray,
+    Float32Array,
+    Float64Array,
+    Float16Array,
+    /// Two slots, which `intl/number_format.rs` in sg-builtins describes.
+    NumberFormat,
+    /// Its slots are a typed array's; the buffer is always there.
+    DataView,
+    /// Two slots, which `intl/plural_rules.rs` in sg-builtins describes.
+    PluralRules,
+    /// One slot: the language tag, in its canonical form.
+    Locale,
+    /// Slot 0 is the pattern's text as it was given, 1 the flags as a number, 2 the library's.
+    RegExp,
+    /// Slot 0 is the target, 1 the handler; both `null` once revoked. Left out of `stores_its_indices`.
+    Proxy,
+    /// Callable HTML collection with the web legacy [[IsHTMLDDA]] internal slot.
+    HtmlDda,
+    /// Slot 0 is the matcher, `undefined` once finished; 1 the string; 2 flags (bit 0 global, bit 1 unicode).
+    RegExpStringIterator,
+    /// One slot for the locale, type and style of Intl.ListFormat.
+    ListFormat,
+    /// Packed English sort settings and the cached bound comparison.
+    Collator,
+    /// A module's namespace object, which `interp/module/namespace.rs` describes.
+    Namespace,
+    /// Locale, width and numeric option packed in slot zero.
+    RelativeTimeFormat,
+    /// One packed slot for English display name options.
+    DisplayNames,
+    /// 64-bit signed/unsigned BigInt typed arrays.
+    BigInt64Array,
+    BigUint64Array,
+    /// What a call of an `async function*` makes: seven slots, see `async_gen.rs`.
+    AsyncGenerator,
+    /// Locale and granularity.
+    Segmenter,
+    /// Original string, packed boundaries and granularity.
+    Segments,
+    /// Segments and next boundary index.
+    SegmentIterator,
+    /// Slot 0 is its bytes, see `Store::new_bytes`.
+    SharedArrayBuffer,
+    /// Five slots: packed options, locale, timeZone, calendar|numberingSystem, cached bound format.
+    DateTimeFormat,
+    /// Three slots: packed styles/displays/fractionalDigits, locale, numberingSystem.
+    DurationFormat,
+    /// Host-data-backed Temporal built-ins (`temporal_rs`).
+    TemporalInstant,
+    TemporalDuration,
+    TemporalPlainDate,
+    TemporalPlainTime,
+    TemporalPlainDateTime,
+    TemporalPlainYearMonth,
+    TemporalPlainMonthDay,
+    TemporalZonedDateTime,
+    /// Slot 0 is the target realm id (`i32`).
+    ShadowRealm,
 }
 
 impl Class {
@@ -288,13 +367,29 @@ impl Class {
 impl Class {
     /// The slots an error is made with.
     pub const ERROR_SLOTS: u8 = 3;
+    /// The slots of a regular expression.
+    pub const REGEXP_SLOTS: u8 = 3;
+
+    /// Whether the index properties of such an object are the ones stored with it and no others, so that a store that
+    /// finds none stored knows there is none. The classes it is true of are listed, and a new one is not among them
+    /// until somebody adds it: for a proxy or a typed array, nothing stored proves nothing.
+    pub const fn stores_its_indices(self) -> bool {
+        use Class::*;
+        matches!(
+            self,
+            Ordinary | Array | Function | Error | Boolean | Number | Symbol | BigInt | Global | ArrayIterator
+                | StringIterator | RegExpStringIterator | RawJson | Date | Map | Set | MapIterator | SetIterator | IteratorHelper
+                | WrappedIterator | ArrayBuffer | SharedArrayBuffer | Promise
+        )
+    }
 }
 
 /// What calling an object runs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Callable<V> {
-    /// Function `code` of the program. An arrow function brings the `this` it was created with.
-    Script { code: u32, this: Option<V> },
+    /// Function `code` of the program, and the realm it was created in. An arrow function brings the `this` it was
+    /// created with.
+    Script { code: u32, realm: u16, this: Option<V> },
     Native(u32),
 }
 
@@ -344,6 +439,12 @@ names! {
     INPUT = "input",
     JOIN = "join",
     THEN = "then",
+    LAST_INDEX = "lastIndex",
+    EXEC = "exec",
+    SOURCE = "source",
+    FLAGS = "flags",
+    GROUPS = "groups",
+    INDICES = "indices",
 }
 
 /// Where a walk through a table goes on: at the first entry whose number is not below `number`. An entry's number says
@@ -417,6 +518,9 @@ impl Room {
     }
 }
 
+/// The most bytes a store lets one buffer have. A program can see where that ends, so it is the same in every store.
+pub const MOST_BYTES: u64 = 1 << 30;
+
 /// The heap and object model as the interpreter sees them.
 ///
 /// The contract every store keeps, and every caller may rely on:
@@ -433,9 +537,6 @@ pub trait Store {
     /// Whether this store keeps the tables of maps and sets. In one that does not, making a [`Class::Map`] or
     /// [`Class::Set`] stops the program, so its `table_` methods are never called.
     const TABLES: bool;
-    /// Whether it keeps the bytes of buffers. In one that does not, making a [`Class::ArrayBuffer`] stops the program,
-    /// so its `_bytes` methods are never called.
-    const BYTES: bool;
 
     /// The register stack. The collector reads and rewrites the part below `top`, so all of that must be valid.
     fn registers(&self) -> &[Cell<Self::V>];
@@ -460,6 +561,9 @@ pub trait Store {
     /// it (a list of an object's keys while a getter runs, the key of a symbol that only a `@@toPrimitive`
     /// returned), so a key in a caller's hands counts as a use of its number like any value or property does.
     fn new_symbol(&self, description: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
+    /// A host-private symbol whose key is [`Key::Private`]: never listed in `own_keys` and never forwarded to
+    /// Proxy traps. `description` holds a string or `undefined`.
+    fn new_private_symbol(&self, description: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
     /// The key a symbol is as a property's name: the same for the life of the symbol.
     fn symbol_key(&self, symbol: Self::V) -> Key;
     /// The symbol a [`Key::Symbol`] names: for every number `new_symbol` has given, the well-known ones included,
@@ -472,6 +576,10 @@ pub trait Store {
     /// Keeps a string for good and returns its number: the same number for the same units. A string that is an array
     /// index may be interned, but it is never a [`Key::Name`].
     fn intern(&self, units: &[u16]) -> Result<u32, OutOfMemory>;
+    /// Permanently pins `atom` so safe-point metadata sweeps never reclaim it (e.g. bytecode constants and names).
+    fn pin_atom(&self, _atom: u32) {}
+    /// Sweeps dead metadata (shapes, unreferenced dynamic atoms, and collected dynamic symbols) at a safe point.
+    fn sweep_metadata(&self) {}
     /// The string or BigInt kept under this number.
     fn atom(&self, atom: u32) -> Self::V;
 
@@ -484,7 +592,10 @@ pub trait Store {
     /// A function object with no properties. `env` as for [`Store::new_env`].
     fn new_function(&self, code: u32, env: &Cell<Self::V>, this: Option<&Cell<Self::V>>, proto: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
     /// A function object that runs native code, with `slots` internal slots of `undefined`.
-    fn new_native(&self, native: u32, proto: &Cell<Self::V>, slots: u8) -> Result<Self::V, OutOfMemory>;
+    fn new_native(&self, native: u32, proto: &Cell<Self::V>, slots: u8) -> Result<Self::V, OutOfMemory> {
+        self.new_native_as(native, proto, Class::Function, slots)
+    }
+    fn new_native_as(&self, native: u32, proto: &Cell<Self::V>, class: Class, slots: u8) -> Result<Self::V, OutOfMemory>;
     fn callable(&self, object: Self::V) -> Option<Callable<Self::V>>;
 
     /// An object with no properties and `slots` internal slots of `undefined`. `proto` holds an object or `null`.
@@ -505,6 +616,29 @@ pub trait Store {
     fn define_accessor(&self, object: &Cell<Self::V>, key: Key, attrs: Attrs, getter: &Cell<Self::V>, setter: &Cell<Self::V>) -> Result<(), OutOfMemory>;
     /// Changes the value of a data property the object has.
     fn put(&self, object: Self::V, key: Key, value: Self::V);
+    /// `object[index] = value`, for the receiver itself, where a look at the object and at what it inherits from shows
+    /// that nothing but the store of one plain element comes of it. `true` when that is done. `false` when it is not
+    /// so, or the store did not find out: then nothing has changed, and the caller goes the general way. A store may
+    /// always answer `false`, as this body does.
+    ///
+    /// It may answer `true` in two cases only:
+    ///
+    /// - The object has `index` as a data property that is writable, enumerable and configurable. Its value is
+    ///   replaced; what the object inherits is not asked.
+    /// - The object is an array without a property `index`, and `index` is below its `length` or equal to it. The new
+    ///   element gets the attributes an assignment gives, and `length` becomes `index + 1` if it was `index`. For this
+    ///   the array is extensible, its `length` is writable if it has to change, and no object it inherits from has a
+    ///   property `index` or answers for its indices itself. `index` is less than 2^32 - 1.
+    ///
+    /// An object that answers for its indices itself always gets `false`: a string wrapper, an arguments object that
+    /// shares its parameters, a typed array, a proxy. The same goes for an array that inherits from one. Such an object
+    /// may have nothing stored, so each object's class is asked too: [`Class::stores_its_indices`].
+    ///
+    /// It may collect whatever it answers. None of the program's code runs, and apart from making room for the elements
+    /// the work does not depend on how many there are.
+    fn put_element(&self, _object: &Cell<Self::V>, _index: u32, _value: &Cell<Self::V>) -> Result<bool, OutOfMemory> {
+        Ok(false)
+    }
     fn remove(&self, object: Self::V, key: Key);
     /// Indices in order, then names and then symbols, each as they were added.
     fn own_keys(&self, object: Self::V, out: &mut Vec<Key>);
@@ -570,6 +704,8 @@ pub trait Store {
     /// program: the store refuses what is too long for it.
     fn new_bytes(&self, length: u64, maximum: Option<u64>) -> Result<Self::V, OutOfMemory>;
     fn bytes_info(&self, bytes: Self::V) -> BytesInfo;
+    /// Whether JS may detach/transfer these bytes (`false` for externally borrowed memory such as WebAssembly).
+    fn is_bytes_transferable(&self, _bytes: Self::V) -> bool { true }
     /// Changes the length; new bytes are zero, also where there were others before. `Ok(false)`, and nothing changes,
     /// without a maximum, above it, and when they are detached.
     fn set_bytes_length(&self, bytes: &Cell<Self::V>, length: u64) -> Result<bool, OutOfMemory>;
@@ -590,8 +726,99 @@ pub trait Store {
     fn global_get(&self, global: u32) -> Self::V;
     /// Stores into a global that exists as a writable data property; `false` otherwise, and nothing is stored.
     fn global_put(&self, global: u32, value: Self::V) -> bool;
+    /// Whether the active realm has a top-level lexical binding (`let`/`const`/`class`) for `global`.
+    fn global_has_lex(&self, global: u32) -> bool;
+    /// Status of the active realm's global lexical binding: `0` = none, `1` = TDZ (`Hole`), `2` = initialized `const`.
+    fn global_lex_status(&self, global: u32) -> u8;
+    /// Declares a global lexical binding in TDZ (`immutable = true` for `const`).
+    fn global_declare_lex(&self, global: u32, immutable: bool);
+    /// Initializes an existing global lexical binding (including `const`) to `value`.
+    fn global_init_lex(&self, global: u32, value: Self::V);
 
     /// The exception on its way to a handler.
     fn set_pending(&self, value: Self::V);
     fn take_pending(&self) -> Self::V;
+
+    /// Keeps `value` rooted until [`Store::unpin`], returning its handle number.
+    fn pin(&self, value: Self::V) -> u32;
+    /// The value kept under `handle`, updated across collections.
+    fn pinned(&self, handle: u32) -> Self::V;
+    /// Replaces the value kept under `handle`.
+    fn set_pinned(&self, handle: u32, value: Self::V);
+    /// Releases `handle` so the collector no longer roots its value.
+    fn unpin(&self, handle: u32);
+
+    /// The realm a function object (script or native) was created in.
+    fn function_realm(&self, function: Self::V) -> u32;
+    /// The realm currently loaded in registers `0..intrinsic::FLOOR`.
+    fn active_realm(&self) -> u32;
+    /// Allocates a new realm slot with empty per-realm registers and globals, returning its ID.
+    fn new_realm(&self) -> u32;
+    /// Swaps per-realm registers and active globals to `realm`.
+    fn switch_realm(&self, realm: u32);
+    /// Releases `realm`'s registers and globals so GC can reclaim them. Must not be 0 or active.
+    fn drop_realm(&self, realm: u32);
+    /// The `GLOBAL` object of `realm`, whether active or inactive.
+    fn realm_global(&self, realm: u32) -> Self::V;
+
+    /// Allocates an object with an attached Rust payload whose drop is queued until [`Store::release_finalized`].
+    fn alloc_host(
+        &self,
+        proto: &Cell<Self::V>,
+        class: Class,
+        slots: u8,
+        payload: Box<dyn std::any::Any>,
+    ) -> Result<Self::V, OutOfMemory>;
+    /// Borrows the Rust payload attached to `object`, or `None` if it is not a host-data object or was taken.
+    fn with_host_data<R>(&self, object: Self::V, f: impl FnOnce(&dyn std::any::Any) -> R) -> Option<R>;
+    /// Detaches and returns the Rust payload owned by `object`.
+    fn take_host_data(&self, object: Self::V) -> Option<Box<dyn std::any::Any>>;
+    /// How many collected host payloads await safe-point release.
+    fn pending_finalizers(&self) -> usize;
+    /// Drops all collected host payloads at a safe point and returns how many were released.
+    fn release_finalized(&self) -> usize;
+
+    /// Takes ownership of a Rust `Vec<u8>` as a bytes backing without copying.
+    fn take_bytes(&self, bytes: Vec<u8>) -> Result<Self::V, OutOfMemory>;
+    /// Total external buffer bytes currently accounted outside the JS heap spaces.
+    fn external_bytes(&self) -> usize;
+    /// Forces a full garbage collection.
+    fn collect(&self);
+
+    /// WeakMap lookup (returns `None` if absent or if the key was collected).
+    fn weak_map_get(&self, map: Self::V, key: Self::V) -> Option<Self::V>;
+    /// WeakMap insert/update using an ephemeron entry.
+    fn weak_map_set(&self, map: &Cell<Self::V>, key: &Cell<Self::V>, value: &Cell<Self::V>) -> Result<(), OutOfMemory>;
+    /// WeakMap delete; returns whether a live entry existed.
+    fn weak_map_delete(&self, map: Self::V, key: Self::V) -> bool;
+
+    /// WeakSet membership check.
+    fn weak_set_has(&self, set: Self::V, key: Self::V) -> bool;
+    /// WeakSet insert using a weak cell.
+    fn weak_set_add(&self, set: &Cell<Self::V>, key: &Cell<Self::V>) -> Result<(), OutOfMemory>;
+    /// WeakSet delete; returns whether a live entry existed.
+    fn weak_set_delete(&self, set: Self::V, key: Self::V) -> bool;
+
+    /// Allocates a `WeakRef` weak cell for `target` and adds `target` to the current turn's `KeepDuringJob` set.
+    fn new_weak_ref(&self, target: &Cell<Self::V>) -> Result<Self::V, OutOfMemory>;
+    /// Reads a `WeakRef` cell; if still live, adds its target to `KeepDuringJob` and returns `Some(target)`.
+    fn weak_ref_deref(&self, cell: Self::V) -> Option<Self::V>;
+    /// Clears the `KeepDuringJob` set at the end of a turn.
+    fn clear_kept_objects(&self);
+
+    /// Allocates a `FinalizationRegistry` weak cell (`notify = true`) tracking `target` with `registry` and `held`.
+    fn new_finalizer_cell(
+        &self,
+        target: &Cell<Self::V>,
+        registry: &Cell<Self::V>,
+        held: &Cell<Self::V>,
+    ) -> Result<Self::V, OutOfMemory>;
+    /// Cancels a `FinalizationRegistry` cell (for `unregister`). Returns `true` if it was still active.
+    fn cancel_finalizer_cell(&self, cell: Self::V) -> bool;
+    /// Whether a `FinalizationRegistry` cell is still active (neither cancelled nor drained).
+    fn is_finalizer_live(&self, cell: Self::V) -> bool;
+    /// Drains cleared `notify = true` cells from the heap into the store's GC-rooted pending cleanup queue.
+    fn drain_cleared_finalizers(&self);
+    /// Pops one `(registry, held)` pair from the GC-rooted pending cleanup queue.
+    fn pop_pending_cleanup(&self) -> Option<(Self::V, Self::V)>;
 }

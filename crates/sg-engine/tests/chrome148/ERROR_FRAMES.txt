@@ -1,0 +1,49 @@
+==== sg-case 255c521a9de87201
+Renamed: bad
+    at leaf (<anonymous>:10:12)
+    at middle (<anonymous>:13:12)
+Renamed: bad
+    at leaf (<anonymous>:10:12)
+    at middle (<anonymous>:13:12)
+TypeError: bad
+    at leaf (<anonymous>:10:12)
+Error: direct
+    at direct (<anonymous>:21:28)
+Saved: here
+    at take (<anonymous>:17:11)
+Saved: here
+    at via (<anonymous>:20:25)
+Saved: here
+Error: inside
+    at new Builder (<anonymous>:34:35)
+Error
+    at recurse (<anonymous>:36:49)
+    at recurse (<anonymous>:36:34)
+string
+string
+string
+string
+Error: 🌊🌊
+    at wide (<anonymous>:46:47)
+Error: nested
+    at inner (<anonymous>:52:50)
+    at Array.map (<anonymous>)
+    at outer (<anonymous>:52:20)
+    at Array.map (<anonymous>)
+    at nested (<anonymous>:51:16)
+Error: nested
+    at inner (<anonymous>:52:50)
+    at Array.map (<anonymous>)
+Error: nested
+Error: nested
+    at inner (<anonymous>:52:50)
+Error: nested
+    at inner (<anonymous>:52:50)
+    at Array.map (<anonymous>)
+    at outer (<anonymous>:52:20)
+Error: nested
+    at inner (<anonymous>:52:50)
+    at Array.map (<anonymous>)
+    at outer (<anonymous>:52:20)
+    at Array.map (<anonymous>)
+# ok

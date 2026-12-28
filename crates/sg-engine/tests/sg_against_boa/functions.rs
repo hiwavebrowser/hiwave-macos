@@ -113,3 +113,120 @@ fn a_function_that_may_have_a_number_for_its_name_is_not_shown() {
         assert_eq!(answer, Err("the name of a function whose key is a number".to_owned()), "{program}");
     }
 }
+
+#[test]
+fn function_source_matches_chrome() {
+    as_chrome("FUNCTION_SOURCE", vec![include_str!("../chrome148/FUNCTION_SOURCE.js").to_owned()]);
+}
+
+#[test]
+fn annex_b_block_and_switch_functions_match_chrome() {
+    let cases = [
+        // Sloppy block function hoisting in function and global scopes, including non-executed branches.
+        ("(function () { var a = typeof f; { var b = f(); function f() { return 1; } } print(a, b, f()); })();", "undefined 1 1\n# ok\n"),
+        ("(function () { var a = typeof f; if (false) { function f() { return 1; } } print(a, typeof f); })();", "undefined undefined\n# ok\n"),
+        ("var a = typeof gf; { var b = gf(); function gf() { return 7; } } print(a, b, gf());", "undefined 7 7\n# ok\n"),
+        ("if (true) function ifTrue() { return 11; } else function ifFalse() { return 22; } print(ifTrue(), typeof ifFalse);", "11 undefined\n# ok\n"),
+        // Nested block shadowing, duplicate declarations, and block-local reassignment before declaration.
+        ("(function () { { function f() { return 1; } { function f() { return 2; } } } print(f()); })();", "1\n# ok\n"),
+        ("(function () { { var before = f(); f = 42; function f() { return 1; } } print(before, f); })();", "1 42\n# ok\n"),
+        ("(function () { { function f() { return 1; } } { function f() { return 2; } } print(f()); })();", "2\n# ok\n"),
+        // Skipped when shadowed by parameter, `arguments`, `let`/`const`, `for (let)`, or destructuring `catch`.
+        ("(function (f) { var a = f; { function f() { return 9; } } print(a, f); })(123);", "123 123\n# ok\n"),
+        ("(function (f = 5) { var a = f; { function f() { return 9; } } print(a, f); })();", "5 5\n# ok\n"),
+        ("(function () { var a = arguments.length; { var b = arguments(); function arguments() { return 3; } } print(a, arguments.length, b); })(1, 2);", "2 2 3\n# ok\n"),
+        ("(function () { let f = 10; { function f() { return 2; } } print(f); })();", "10\n# ok\n"),
+        ("(function () { try { throw 'err'; } catch (f) { { function f() { return 4; } } print(f); } print(f()); })();", "err\n4\n# ok\n"),
+        ("(function () { try { throw {f: 'err'}; } catch ({f}) { { function f() { return 4; } } print(f); } print(typeof f); })();", "err\nundefined\n# ok\n"),
+        ("(function () { var o = { f: 'with' }; with (o) { { function f() { return 8; } } } print(o.f, f()); })();", "with 8\n# ok\n"),
+        // Switch function and generator declarations (both strict and sloppy).
+        ("print((function (x) { 'use strict'; switch (x) { case 1: function f() { return 1; } return f(); case 2: function* g() { yield 2; } return g().next().value; } })(1), (function (x) { 'use strict'; switch (x) { case 1: function f() { return 1; } return f(); case 2: function* g() { yield 2; } return g().next().value; } })(2));", "1 2\n# ok\n"),
+        ("(function (x) { var a = typeof f; switch (x) { case 1: function f() { return 1; } break; case 2: function f() { return 2; } break; } print(a, typeof f, typeof f === 'function' ? f() : -1); })(1);", "undefined function 2\n# ok\n"),
+        ("(function (x) { var a = typeof f; switch (x) { case 1: function f() { return 1; } break; } print(a, typeof f); })(2);", "undefined undefined\n# ok\n"),
+        // Labelled function declarations in sloppy mode.
+        ("a: b: function lf() { return 99; } print(lf());", "99\n# ok\n"),
+        ("(function () { { a: function bf() { return 77; } print(bf()); } print(typeof bf); })();", "77\nundefined\n# ok\n"),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn dynamic_function_constructors_match_spec() {
+    let cases = [
+        // Normal Function: params, body, name, length, typeof anonymous, toString, subclassing.
+        (
+            "var f = new Function('a', 'b = 2', 'return [a + b, typeof anonymous].join();'); print(f(10), f.name, f.length, f.toString().replace(/\\n/g, '\\\\n'));",
+            "12,undefined anonymous 1 function anonymous(a,b = 2\\n) {\\nreturn [a + b, typeof anonymous].join();\\n}\n# ok\n",
+        ),
+        (
+            "class Sub extends Function {} var s = new Sub('x', 'return x * 3;'); print(s(7), s instanceof Sub, s instanceof Function, Object.getPrototypeOf(s) === Sub.prototype);",
+            "21 true true true\n# ok\n",
+        ),
+        // Parameter/body injection and strict-mode non-simple parameter rejections.
+        (
+            "var errs = []; for (var pair of [['a) { } (function (b', ''], ['', '}); ({'], ['/*', '*/'], ['a = 1', \"'use strict';\"]]) { try { Function(pair[0], pair[1]); errs.push('ok'); } catch (e) { errs.push(e.name); } } print(errs.join());",
+            "SyntaxError,SyntaxError,SyntaxError,SyntaxError\n# ok\n",
+        ),
+        // GeneratorFunction, AsyncFunction, and AsyncGeneratorFunction constructors.
+        (
+            "var GF = Object.getPrototypeOf(function* () {}).constructor; var g = new GF('x', 'yield x; yield x + 1;'); print([...g(5)].join(), g.name, g.length);",
+            "5,6 anonymous 1\n# ok\n",
+        ),
+        (
+            "var AF = Object.getPrototypeOf(async function () {}).constructor; var af = new AF('a', 'return (await Promise.resolve(a)) * 2;'); af(21).then(v => print(v, af.name, af.length));",
+            "42 anonymous 1\n# ok\n",
+        ),
+        (
+            "var AGF = Object.getPrototypeOf(async function* () {}).constructor; var agf = new AGF('a', 'yield await Promise.resolve(a); yield a + 1;'); (async () => { var out = []; for await (var v of agf(9)) out.push(v); print(out.join(), agf.name, agf.length); })();",
+            "9,10 anonymous 1\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn caller_and_arguments_match_v8() {
+    let cases = [
+        // Sloppy idle, active, direct caller, strict caller, native callback caller, and setter no-op.
+        (
+            "function f(a, b) { return [f.caller, f.arguments && f.arguments.length, f.arguments && f.arguments[0], f.arguments && f.arguments[1]]; } function outer() { return f(10, 20); } function strictOuter() { 'use strict'; return f(30, 40); } print(f.caller, f.arguments); f.caller = 1; f.arguments = 2; var r1 = outer(); print(r1[0] === outer, r1[1], r1[2], r1[3]); var r2 = strictOuter(); print(r2[0], r2[1], r2[2]); var r3 = [7].map(f)[0]; print(r3[0], r3[1], r3[2]);",
+            "null null\ntrue 2 10 20\nnull 2 30\nnull 3 7\n# ok\n",
+        ),
+        // Non-sloppy functions and non-functions throw TypeError on both get and set.
+        (
+            "function strictFn() { 'use strict'; } var items = [strictFn, () => 1, ({ m() {} }).m, async function () {}, function* () {}, class C {}, (function () {}).bind(), Math.max, Function.prototype]; var dc = Object.getOwnPropertyDescriptor(Function.prototype, 'caller'); var da = Object.getOwnPropertyDescriptor(Function.prototype, 'arguments'); var ok = true; for (var fn of items) { for (var g of [dc.get, dc.set, da.get, da.set]) { try { g.call(fn, 1); ok = false; } catch (e) { if (e.name !== 'TypeError') ok = false; } } } try { dc.get.call({}); ok = false; } catch (e) { if (e.name !== 'TypeError') ok = false; } print(ok);",
+            "true\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}

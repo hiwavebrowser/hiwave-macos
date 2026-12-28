@@ -5883,6 +5883,7 @@ dependencies = [
  "base64",
  "boa_engine",
  "boa_gc",
+ "regress",
  "rustkit-flight",
  "rustkit-wasm",
  "serde_json",
@@ -6378,6 +6379,7 @@ name = "sg-builtins"
 version = "0.1.0"
 dependencies = [
  "sg-bigint",
+ "sg-regexp",
  "sg-vm",
 ]
 
@@ -6388,6 +6390,7 @@ dependencies = [
  "boa_ast",
  "boa_interner",
  "boa_parser",
+ "sg-regexp",
 ]
 
 [[package]]
@@ -6399,6 +6402,7 @@ dependencies = [
  "sg-builtins",
  "sg-bytecode",
  "sg-engine-api",
+ "sg-intl",
  "sg-vm",
 ]
 
@@ -6415,11 +6419,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "sg-intl"
+version = "0.1.0"
+dependencies = [
+ "boa_icu_provider",
+ "icu_collator",
+ "icu_locale",
+ "icu_normalizer",
+ "icu_segmenter",
+ "sg-vm",
+]
+
+[[package]]
 name = "sg-object"
 version = "0.1.0"
 dependencies = [
  "sg-heap",
  "sg-value",
+]
+
+[[package]]
+name = "sg-regexp"
+version = "0.1.0"
+dependencies = [
+ "regress",
 ]
 
 [[package]]
@@ -6445,6 +6468,7 @@ dependencies = [
  "ryu-js",
  "sg-bigint",
  "sg-bytecode",
+ "sg-value",
 ]
 
 [[package]]

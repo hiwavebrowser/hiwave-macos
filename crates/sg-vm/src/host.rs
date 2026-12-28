@@ -1,7 +1,9 @@
 //! What the engine asks of the program around it: the clock, the local time zone and the locale. The engine has no tables of time
 //! zones; the host answers from its system's.
 use crate::interp::Halt;
-use std::cell::RefCell;
+use std::any::Any;
+use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
 use std::rc::Rc;
 
 /// Which clock a time was read from.
@@ -30,6 +32,11 @@ pub struct Zone {
 }
 
 pub trait Host {
+    /// Whether the embedder consumes the promise rejection tracker. Hosts that
+    /// never drain it can opt out of retaining promises for notification.
+    fn tracks_rejections(&self) -> bool {
+        true
+    }
     /// Whole milliseconds since 1970 began in UTC.
     fn now(&self) -> f64;
     /// The local time zone at `at`; `None` from a host that has no time zone, which stops a program that asks.
@@ -39,12 +46,59 @@ pub trait Host {
     fn locale(&self) -> Option<&str> {
         None
     }
+    /// A call of `console.method` made a message, and this is its text.
+    fn console(&self, _method: &str, _text: &str) {}
 }
+
+/// The order of two texts in a locale, or `None` where it is not known.
+pub type Collate = fn(locale: &str, a: &[u16], b: &[u16]) -> Option<Ordering>;
+
+/// English sort options, supplied by the builtins to the installed collation provider.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Collation {
+    pub locale: &'static str,
+    pub sensitivity: &'static str,
+    pub case_first: &'static str,
+    pub numeric: bool,
+    pub ignore_punctuation: bool,
+}
+
+/// Locale, granularity and UTF-16 input to increasing segment ends, finishing at input length.
+/// Each pair holds the low 16 and high 15 bits of the end, with bit 15 of the second unit for isWordLike.
+pub type Segment = fn(&str, &str, &[u16]) -> Option<Vec<u16>>;
+
+pub type SortCompare = fn(Collation, &[u16], &[u16]) -> Option<Ordering>;
+
+/// The forms of a language tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TagForm {
+    /// The one way to write it: `zh-hant-tw` is `zh-Hant-TW`, and `iw` is `he`.
+    Canonical,
+    /// With the script and the region it most likely has.
+    Likely,
+    /// Without the script and the region it would have anyway.
+    Short,
+}
+
+/// A language tag in one of its forms, or `None` where that is not known.
+pub type Retag = fn(form: TagForm, tag: &str) -> Option<String>;
+
+/// Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) over UTF-16 code units.
+pub type Normalize = fn(form: &str, units: &[u16]) -> Option<Vec<u16>>;
 
 /// The host, and its last answer for each side: programs ask about one stretch of time again and again.
 #[derive(Default)]
 pub(crate) struct Around {
     pub(crate) host: Option<Box<dyn Host>>,
+    pub(crate) state: Option<Box<dyn Any>>,
+    pub(crate) collate: Cell<Option<Collate>>,
+    pub(crate) segment: Cell<Option<Segment>>,
+    pub(crate) sort_compare: Cell<Option<SortCompare>>,
+    pub(crate) retag: Cell<Option<Retag>>,
+    pub(crate) normalize: Cell<Option<Normalize>>,
+    pub(crate) refusal: Cell<Option<crate::proxy::Refusal>>,
+    pub(crate) allow_global_names: Cell<bool>,
+    pub(crate) allow_unworded_messages: Cell<bool>,
     utc: RefCell<Option<Zone>>,
     local: RefCell<Option<Zone>>,
 }
@@ -69,6 +123,12 @@ impl Around {
         let answer = read(&zone);
         *last.borrow_mut() = Some(zone);
         Ok(answer)
+    }
+
+    pub(crate) fn console(&self, method: &str, text: &[u16]) {
+        if let Some(host) = &self.host {
+            host.console(method, &String::from_utf16_lossy(text));
+        }
     }
 
     pub(crate) fn forget(&self) {

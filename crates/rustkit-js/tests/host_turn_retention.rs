@@ -6,6 +6,7 @@
 //! turns, after several hundred MB. No collection is forced here, as none is in the app. Garbage
 //! the collector counts is bounded by its threshold; what idle turns leave live must be that.
 
+#![cfg(feature = "boa")]
 use rustkit_js::JsRuntime;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};

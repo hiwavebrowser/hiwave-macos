@@ -147,6 +147,16 @@ impl JsBigInt {
             string = &string[2..];
         }
 
+        // HIWAVE PATCH (digits-without-sign): the parser below takes a sign after `0x`, `0o` and `0b`, and an
+        // underscore between digits; a StringIntegerLiteral has neither.
+        let digits = match radix {
+            10 => string.strip_prefix(['+', '-']).unwrap_or(string),
+            _ => string,
+        };
+        if !digits.chars().all(|c| c.is_digit(radix)) {
+            return None;
+        }
+
         Self::from_string_radix(string, radix)
     }
 

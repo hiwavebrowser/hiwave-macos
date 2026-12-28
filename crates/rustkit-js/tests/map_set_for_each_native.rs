@@ -4,6 +4,7 @@
 //! one. Upstream's loop `continue`d without advancing its index and spun forever on an empty entry.
 //! Runs in rustkit-js's integration tests (CI and the batch).
 
+#![cfg(feature = "boa")]
 use boa_engine::{
     Context,
     object::builtins::{JsMap, JsSet},

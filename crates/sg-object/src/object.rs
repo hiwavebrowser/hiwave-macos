@@ -65,6 +65,22 @@ pub fn new<'s>(
     Ok(object)
 }
 
+/// An old-space object with no properties, the shape `shape`, `extra` slots of `undefined`, and an attached Rust
+/// `payload` whose drop is queued until safe-point release after collection.
+pub fn new_host<'s>(
+    scope: &'s Scope<Value>,
+    shape: ShapeId,
+    shapes: &ShapeTable,
+    extra: u32,
+    payload: Box<dyn std::any::Any>,
+) -> Result<Local<'s>, OutOfMemory> {
+    assert_eq!(shapes.property_count(shape), 0, "a new object has no properties");
+    let slots = u32::from(shapes.inline_slots(shape)) + 2 + extra;
+    let object = scope.alloc_host(OBJECT_KIND, slots, payload)?;
+    scope.set_shape(object, u64::from(shape.to_bits()));
+    Ok(object)
+}
+
 pub fn shape(scope: &Scope<Value>, object: Local) -> ShapeId {
     ShapeId::from_bits(scope.shape(object) as u32).expect("an object with a shape")
 }

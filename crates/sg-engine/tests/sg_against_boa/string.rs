@@ -197,39 +197,48 @@ const STRING_LOCALE: &[&str] = &[
     r#"var one = String.fromCharCode.apply(null, Array.apply(null, {length: 256}).map(function (x, i) { return i; })); print(one.length, one.normalize() === one, one.normalize('NFC') === one, one.slice(0, 192).normalize('NFD') === one.slice(0, 192), one.slice(0, 160).normalize('NFKC') === one.slice(0, 160), one.slice(0, 160).normalize('NFKD') === one.slice(0, 160)); S('abc'.normalize(), ''.normalize(), 'é'.normalize(undefined), ''.normalize('NFKD'), 'a'.normalize(['NFD'])); var fs = ['nfc', '', null, 'NFX', 'NFC ', 1, Symbol()], r = []; for (var i = 0; i < fs.length; i++) r.push(T(function () { return 'a'.normalize(fs[i]); }), T(function () { return 'e\u0301'.normalize(fs[i]); })); print(r.join(' ')); String.prototype.normalize.call(L('this', 'a'), L('form', 'NFC')); print(log.join(' '));"#,
 ];
 
-/// What needs `RegExp`, a locale's rules or Unicode's data.
+/// What needs a locale's rules or Unicode's data.
 const MUST_STOP: &[&str] = &[
-    r#"print('abc'.match('b'));"#,
-    r#"print('abc'.match());"#,
-    r#"print('abc'.search('b'));"#,
-    r#"print('abc'.matchAll('b'));"#,
-    r#"print('abc'.match({toString: function () { return 'b'; }}));"#,
-    r#"print('abc'.search({[Symbol.search]: null}));"#,
-    r#"print('e\u0301'.normalize());"#,
-    r#"print('\u00e9'.normalize('NFD'));"#,
-    r#"print('\u00bd'.normalize('NFKC'));"#,
     r#"print('a'.localeCompare('b'));"#,
     r#"print('2026-12-24'.localeCompare('2026-1-1'));"#,
     r#"print('1a'.localeCompare('2a'));"#,
-    r#"print('1'.localeCompare('2', 'de'));"#,
-    r#"print('a'.localeCompare('b', ['en']));"#,
-    r#"print('a'.localeCompare('b', 'en', {}));"#,
-    r#"print('a'.localeCompare('\u00e4', 'en'));"#,
-    r#"print('a'.localeCompare('a\u0301', 'en'));"#,
-    r#"print('a'.localeCompare('a\0', 'en'));"#,
+    r#"print('1'.localeCompare('2', 'ko'));"#,
+    r#"print('a'.localeCompare('\ud800', 'en'));"#,
+    r#"print('\u00e4'.repeat(1100000).localeCompare('b', 'en'));"#,
     r#"print('10'.localeCompare('9', undefined, {numeric: true}));"#,
-    r#"print('\u0100'.normalize());"#,
-    r#"print('\u00c0'.normalize('NFD'));"#,
-    r#"print('\u00a0'.normalize('NFKC'));"#,
-    r#"print('\u00a0'.normalize('NFKD'));"#,
     r#"print('I'.toLocaleLowerCase());"#,
     r#"print('i'.toLocaleUpperCase());"#,
     r#"print('\u00c9'.toLocaleLowerCase());"#,
-    r#"print('abc'.toLocaleUpperCase('en'));"#,
-    r#"print('i'.toLocaleUpperCase('tr'));"#,
-    r#"print('abc'.replace(/b/, 'x'));"#,
-    r#"print(String.raw`a\n`);"#,
 ];
+
+#[test]
+fn normalize_and_locale_case_work() {
+    let cases = [
+        (
+            "print('e\\u0301'.normalize('NFC') === '\\u00e9', '\\u00e9'.normalize('NFD') === 'e\\u0301', '\\u00bd'.normalize('NFKC'), '\\u00a0'.normalize('NFKD') === ' ');",
+            "true true 1\u{2044}2 true\n# ok\n",
+        ),
+        (
+            "print('I'.toLocaleLowerCase('tr') === '\\u0131', 'i'.toLocaleUpperCase('tr') === '\\u0130', 'I\\u0307'.toLocaleLowerCase('tr') === 'i', 'abc'.toLocaleUpperCase('en'), 'I\\u0300'.toLocaleLowerCase('lt') === 'i\\u0307\\u0300', 'άέήίόύώ'.toLocaleUpperCase('el'));",
+            "true true true ABC true ΑΕΗΙΟΥΩ\n# ok\n",
+        ),
+        (
+            "var c = new Intl.Collator('en', {usage: 'search', collation: 'phonebk'}); print(c.resolvedOptions().usage, c.resolvedOptions().collation, c.compare('a', 'b'));",
+            "search default -1\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}
 
 /// The order of texts in English: every pair of the ASCII characters that count, words, and what a locale may be.
 const STRING_ENGLISH: &[&str] = &[
@@ -238,6 +247,12 @@ const STRING_ENGLISH: &[&str] = &[
     r#"var c = []; for (var i = 0; i < 128; i++) if (i > 31 && i < 127 || i > 8 && i < 14) c.push(String.fromCharCode(i)); var seed = 9; function rnd(n) { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; } function word(set) { var s = '', n = 1 + rnd(9); while (n--) s += set[rnd(set.length)]; return s; } for (var set of [c, [...'aAbB'], [...'eEtT oO019-']]) { var w = []; for (var i = 0; i < 1000; i++) w.push(word(set)); w.sort((a, b) => a.localeCompare(b, 'en')); print(JSON.stringify(w)); }"#,
     r#"var w = 'resume Resume RESUME re-sume re sume resumes coop co-op co_op CO-OP Coop item1 item10 item2 Item2 item 2 a.b a-b a/b a@b.c A@B.C #tag $5 5 50 5a don\'t dont do Do DO'.split(' '); w.push('', ' ', 'co op', 'new york', 'New York', 'newark'); print(w.slice().sort((a, b) => a.localeCompare(b, 'en')).join('|')); print(w.sort((a, b) => b.localeCompare(a, 'en-US')).join('|')); print('a'.localeCompare('b', 'en', undefined), Object.is('a'.localeCompare('a', 'en'), 0), 'é日'.localeCompare('é日', 'en'), 'nul'.localeCompare(null, 'en'), 'undefined'.localeCompare(undefined, 'en'));"#,
     r#"var long = 'ab '.repeat(5000); print((long + 'x').localeCompare(long + 'X', 'en'), long.localeCompare(long + ' ', 'en'), (long + 'Z').localeCompare(long + 'a', 'en'), ''.localeCompare(long, 'en'));"#,
+];
+
+/// Texts that need the whole collation: accents, scripts, symbols, forms of one character, what counts for nothing.
+const STRING_COLLATE: &[&str] = &[
+    r#"var w = 'Zebra zebra Äpfel äpfel apfel Apfel Émile emile été etE éte ete naïve naive coöperate cooperate co-operate œuvre oeuvre ǆ dž ß ss SS ẞ ñandú nandu ø o Ø å a å Å ﬁ fi ½ 1 ² 2 ₂ １ 三 二 一 东 京 あ ア ぁ ｱ か が ガ 가 각 힣 א ש ا ب я Я ё е Ω ω Ω 😀 😁 🇩🇪 🇫🇷 € $ £ – — - ‐ … ... “ " ‘ \' « ©'.split(' '); w.push('\u00a0', ' ', '\u200b', '', 'a\u0301', 'á', 'a\0'); print(w.slice().sort((a, b) => a.localeCompare(b, 'en') || (a < b ? -1 : a > b ? 1 : 0)).map((x) => JSON.stringify(x)).join(' ')); print(w.slice(1).map((x, i) => x.localeCompare(w[i], 'en-US')).join(' '));"#,
+    r#"print('a\u0301'.localeCompare('\u00e1', 'en'), 'q\u0307\u0323'.localeCompare('q\u0323\u0307', 'en'), '\u1100\u1161'.localeCompare('\uac00', 'en'), 'a\0b'.localeCompare('ab', 'en'), 'a\u00adb'.localeCompare('ab', 'en'), Object.is('\u212b'.localeCompare('\u00c5', 'en'), 0)); print(['a', 'ä', 'z'].includes('ä'), 'réservé'.localeCompare('RESERVE', 'en'), 'réservé'.localeCompare('reserve', 'en'), 'cote'.localeCompare('coté', 'en'), 'coté'.localeCompare('côte', 'en')); print(('é' + 'x'.repeat(100000)).localeCompare('é' + 'x'.repeat(100000) + 'y', 'en'));"#,
 ];
 
 /// The same without naming a locale, for a host that has one.
@@ -257,8 +272,13 @@ fn texts_are_in_the_order_of_chromes_english() {
     as_chrome_unmoved("STRING_ENGLISH", with_help(STRING_ENGLISH));
 }
 
+#[test]
+fn other_texts_are_in_the_order_of_chromes_english_too() {
+    as_chrome("STRING_COLLATE", with_help(STRING_COLLATE));
+}
+
 /// Knows its locale and nothing else.
-struct English;
+pub(crate) struct English;
 
 impl Host for English {
     fn now(&self) -> f64 {

@@ -970,6 +970,9 @@ pub(crate) fn is_inherited_property(property: &str) -> bool {
             | "letter-spacing"
             | "word-spacing"
             | "white-space"
+            | "white-space-collapse"
+            | "text-wrap"
+            | "text-wrap-mode"
             | "word-break"
             | "word-wrap"
             | "overflow-wrap"
@@ -1181,16 +1184,30 @@ pub(crate) fn parse_box_shadow(value: &str) -> Option<rustkit_css::BoxShadow> {
     Some(shadow)
 }
 
-/// Parse an overflow value.
-pub(crate) fn parse_overflow(value: &str) -> rustkit_css::Overflow {
-    match value.trim() {
-        "visible" => rustkit_css::Overflow::Visible,
-        "hidden" => rustkit_css::Overflow::Hidden,
-        "scroll" => rustkit_css::Overflow::Scroll,
-        "auto" => rustkit_css::Overflow::Auto,
-        "clip" => rustkit_css::Overflow::Clip,
-        _ => rustkit_css::Overflow::Visible,
+/// One overflow axis, including the legacy alias for auto.
+pub(crate) fn parse_overflow(value: &str) -> Option<rustkit_css::Overflow> {
+    use rustkit_css::Overflow::*;
+    match value.to_ascii_lowercase().as_str() {
+        "visible" => Some(Visible),
+        "hidden" => Some(Hidden),
+        "scroll" => Some(Scroll),
+        "auto" | "overlay" => Some(Auto),
+        "clip" => Some(Clip),
+        _ => None,
     }
+}
+
+/// CSS Overflow 3 §3. Compute both axes after all longhand overrides.
+pub(crate) fn compute_overflow_axes(style: &mut rustkit_css::ComputedStyle) {
+    use rustkit_css::Overflow::*;
+    let adjust = |axis, other| match (axis, other) {
+        (Visible, Hidden | Scroll | Auto) => Auto,
+        (Clip, Hidden | Scroll | Auto) => Hidden,
+        _ => axis,
+    };
+    let (x, y) = (style.overflow_x, style.overflow_y);
+    style.overflow_x = adjust(x, y);
+    style.overflow_y = adjust(y, x);
 }
 
 /// Parse a CSS time value (e.g., "0.3s", "300ms") into seconds.

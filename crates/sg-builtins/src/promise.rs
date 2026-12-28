@@ -1,17 +1,22 @@
 //! `Promise`: its constructor and methods. What a promise is, and the jobs it makes, are in [`state`]; the promises
 //! rejected without a handler in [`rejected`].
+mod many;
 mod rejected;
 mod state;
 
-pub use rejected::{announce, end_of_turn, late_handlers};
+pub use rejected::{
+    announce, announce_one, clear_rejections, end_of_turn, has_pending_rejections, late_handler_one, late_handlers,
+    rejection_info, RejectionInfo,
+};
+pub use state::{new_promise, queue_call, reject as reject_promise, resolve as resolve_promise};
 
 use crate::iterator::wrong_receiver;
 use crate::map::species;
 use crate::message::{complain, wrong_value};
 use crate::reflect::not_applicable;
-use crate::{built, constructor, create_from, kept, lacking, link, members, Out};
+use crate::{built, constructor, create_from, kept, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, NativeFn, Promises, Scope, Store};
-use state::{caught, is_promise, new_promise, reject, resolve, resolving_pair, then, unused, Reaction};
+use state::{caught, is_promise, reject, resolve, resolving_pair, then, unused, Reaction};
 
 const PROTO: usize = kept::PROMISE;
 const CONSTRUCTOR: usize = kept::PROMISE + 1;
@@ -21,10 +26,10 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
     let proto = cx.object()?;
     cx.keep(PROTO, proto);
     let statics = [
-        lacking("all"),
-        lacking("allSettled"),
-        lacking("any"),
-        lacking("race"),
+        built("all", 1, many::all::<S>),
+        built("allSettled", 1, many::all_settled::<S>),
+        built("any", 1, many::any::<S>),
+        built("race", 1, many::race::<S>),
         built("resolve", 1, resolve_static::<S>),
         built("reject", 1, reject_static::<S>),
         built("withResolvers", 0, with_resolvers::<S>),
@@ -64,8 +69,9 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     state::begin(cx, promise);
     let (resolve, reject) = resolving_pair(cx, promise)?;
     if let Some(error) = caught(cx, cx.call(executor, cx.undefined(), &[resolve, reject]))?.err() {
+        let thrown = cx.take_throw_site().map(|s| s.origin).unwrap_or_default();
         if unused(cx, reject)? {
-            cx.call(reject, cx.undefined(), &[error])?;
+            cx.with_origin(thrown, || cx.call(reject, cx.undefined(), &[error]))?;
         }
     }
     Ok(promise)
@@ -95,6 +101,14 @@ impl<'s> Capability<'s> {
             return Err(cx.type_error("Promise resolve or reject function is not callable"));
         }
         Ok(Capability { promise, functions: Some((resolve, reject)) })
+    }
+
+    /// The functions that settle it, for something that hands them on.
+    fn functions<S: Store>(&self, cx: &'s Scope<'_, S>) -> Result<(Local<'s>, Local<'s>), Halt> {
+        match self.functions {
+            Some(functions) => Ok(functions),
+            None => resolving_pair(cx, self.promise),
+        }
     }
 
     fn settle<S: Store>(&self, cx: &Scope<'_, S>, end: Result<Local, Local>) -> Result<(), Halt> {
@@ -151,10 +165,7 @@ fn reject_static<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
 
 fn with_resolvers<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let made = Capability::new(cx, on_object(cx, &args, "Promise.withResolvers")?)?;
-    let (resolve, reject) = match made.functions {
-        Some(functions) => functions,
-        None => resolving_pair(cx, made.promise)?,
-    };
+    let (resolve, reject) = made.functions(cx)?;
     let result = cx.object()?;
     for (name, value) in [("promise", made.promise), ("resolve", resolve), ("reject", reject)] {
         cx.define(result, cx.key(name)?, value, Attrs::DATA)?;
@@ -250,10 +261,16 @@ fn finally<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 /// Calls the program's function without the value and waits for what it returns; `end` then goes on with the value.
 fn finally_then<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, end: NativeFn<S>) -> Out<'s> {
+    let withheld_code = match cx.current_origin().and_then(|o| o.withheld) {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
     let result = cx.call(cx.slot(args.callee(), ON_FINALLY)?, cx.undefined(), &[])?;
     let promise = promise_resolve(cx, cx.slot(args.callee(), OF)?, result)?;
-    let go_on = cx.closure("", 0, end, false, 1)?;
+    let go_on = cx.closure("", 0, end, false, 2)?;
     cx.set_slot(go_on, 0, args.get(0));
+    cx.set_slot(go_on, 1, cx.int(withheld_code));
     invoke_then(cx, promise, &[go_on])
 }
 
@@ -266,9 +283,45 @@ fn then_finally<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn catch_finally<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     fn thrower<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-        Err(cx.throw(cx.slot(args.callee(), 0)?))
+        let code = cx.to_int32(cx.slot(args.callee(), 1)?)?;
+        let withheld = match code {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        };
+        let halt = cx.throw(cx.slot(args.callee(), 0)?);
+        if withheld.is_some() {
+            cx.set_throw_site(Some(sg_vm::ThrowSite {
+                origin: sg_vm::ScriptOrigin { name: std::rc::Rc::from(""), withheld },
+                line: 0,
+                column: 0,
+            }));
+        }
+        Err(halt)
     }
     finally_then(cx, &args, thrower::<S>)
+}
+
+/// A pending promise of the realm's own `Promise`, for a function of the library that settles it with [`end`].
+pub(crate) fn pending<'s, S: Store>(cx: &'s Scope<'_, S>) -> Out<'s> {
+    new_promise(cx)
+}
+
+/// Settles what [`pending`] made.
+pub(crate) fn end<S: Store>(cx: &Scope<'_, S>, promise: Local, end: Result<Local, Local>) -> Result<(), Halt> {
+    match end {
+        Ok(value) => resolve(cx, promise, value),
+        Err(reason) => reject(cx, promise, reason),
+    }
+}
+
+/// `Await` for a function of the library: one of the two functions is called once `value` is settled.
+pub(crate) fn when<S: Store>(cx: &Scope<'_, S>, value: Local, fulfilled: Local, rejected: Local) -> Result<(), Halt> {
+    let scope = cx.child();
+    let promise = promise_resolve(&scope, scope.at(CONSTRUCTOR), value)?;
+    // Nobody sees what the two return, but the job has a promise to settle with it.
+    let settles = new_promise(&scope)?;
+    then(&scope, promise, Reaction::Handlers { fulfilled, rejected, settles, by: None })
 }
 
 /// `Await`: a promise of the realm's own `Promise` is waited for as it is, whatever its `then` is; any other value
@@ -277,4 +330,18 @@ fn wait<S: Store>(cx: &Scope<'_, S>, value: Local, suspended: Local) -> Result<(
     let scope = cx.child();
     let promise = promise_resolve(&scope, scope.at(CONSTRUCTOR), value)?;
     then(&scope, promise, Reaction::Suspended(suspended))
+}
+
+/// `queueMicrotask`. It is the browser's and not the language's: a page's realm adds it, with length 1, and its errors
+/// name the object it is on there.
+pub fn queue_microtask<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let problem = match args.len() {
+        0 => "1 argument required, but only 0 present.",
+        _ if cx.is_callable(args.get(0)) => {
+            queue_call(cx, args.get(0))?;
+            return Ok(cx.undefined());
+        }
+        _ => "parameter 1 is not of type 'Function'.",
+    };
+    Err(cx.type_error(&format!("Failed to execute 'queueMicrotask' on 'Window': {problem}")))
 }

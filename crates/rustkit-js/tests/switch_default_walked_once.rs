@@ -3,6 +3,7 @@
 //!
 //! `Switch::cases()` holds every clause, the `default` one too. Four passes also asked for `Switch::default()` and
 //! walked that clause a second time, after the others: it was reported twice, out of source order.
+#![cfg(feature = "boa")]
 use boa_engine::ast::operations::{
     annex_b_function_declarations_names, check_labels, var_declared_names, var_scoped_declarations,
 };

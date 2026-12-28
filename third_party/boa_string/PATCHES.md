@@ -18,3 +18,12 @@ never holds a slice.
 
 **Tests.** `crates/rustkit-js/tests/slice_chain.rs` (a string cut many times) and
 `a_slice_of_a_slice_holds_the_original` in `src/tests.rs`.
+
+## Patch: digits have no sign of their own (`digits-without-sign`)
+
+**Why.** `Number("0x+1")` was 1 and `Number("-inf")` was -Infinity; both are NaN.
+
+**What.** `JsStr::to_number` refuses a `+` after `0x`, `0o` and `0b`, and an `i` after a sign. Marked
+`HIWAVE PATCH (digits-without-sign)`; the whole of it is in `third_party/boa_engine/patches/digits-without-sign.md`.
+
+**Tests.** `crates/rustkit-js/tests/digits_without_sign.rs`.

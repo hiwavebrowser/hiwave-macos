@@ -28,9 +28,11 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
         let number = Key::WELL_KNOWN.iter().position(|n| *n == name).expect("a well-known symbol");
         each.define(symbol, each.key(name)?, each.key_value(Key::Symbol(number as u32))?, Attrs::NONE)?;
     }
-    // The registry: a symbol by its key, and the key by its symbol.
-    cx.keep(kept::SYMBOL_BY_KEY, cx.object_with(cx.null(), Class::Ordinary, 0)?);
-    cx.keep(kept::KEY_BY_SYMBOL, cx.object_with(cx.null(), Class::Ordinary, 0)?);
+    // The registry: a symbol by its key, and the key by its symbol (shared across all realms in one agent).
+    if cx.is_undefined(cx.at(kept::SYMBOL_BY_KEY)) {
+        cx.keep(kept::SYMBOL_BY_KEY, cx.object_with(cx.null(), Class::Ordinary, 0)?);
+        cx.keep(kept::KEY_BY_SYMBOL, cx.object_with(cx.null(), Class::Ordinary, 0)?);
+    }
     link(&cx, proto, symbol)?;
     cx.define(proto, Key::TO_STRING_TAG, cx.string("Symbol")?, Attrs::CONFIGURABLE)?;
     members(&cx, proto, &[built("toString", 0, to_string::<S>), built("valueOf", 0, value_of::<S>)])?;

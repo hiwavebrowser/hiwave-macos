@@ -1,5 +1,6 @@
-use crate::codepointset::{CodePointSet, Interval};
+use crate::codepointset::{CodePointSet, Interval, interval_contains};
 use crate::unicodetables::{
+    id_continue_ranges, id_start_ranges,
     FOLDS, TO_UPPERCASE, binary_property_ranges, general_category_property_value_ranges,
     script_extensions_value_ranges, script_value_ranges, string_property_sets,
     unicode_property_binary_from_str, unicode_property_value_general_category_from_str,
@@ -185,7 +186,14 @@ fn uppercase(cu: u32) -> u32 {
         } else {
             TO_UPPERCASE.get(index).expect("Invalid index")
         };
-        fr.apply(cu)
+        // HIWAVE PATCH (regex-case): `Canonicalize` without `u` keeps a character whose upper case is more than
+        // one (these Greek letters with an iota below), or is ASCII when the character is not.
+        let upper = fr.apply(cu);
+        if (upper < 128 && cu >= 128) || matches!(cu, 0x1F80..=0x1FAF | 0x1FB3 | 0x1FC3 | 0x1FF3) {
+            cu
+        } else {
+            upper
+        }
     } else {
         cu
     }
@@ -311,8 +319,8 @@ pub(crate) fn unfold_uppercase_char(c: u32) -> Vec<u32> {
             continue;
         }
         for cp in tr.transformed_from().codepoints() {
-            let tcp = tr.apply(cp);
-            if tcp == fcp {
+            // HIWAVE PATCH (regex-case)
+            if uppercase(cp) == fcp {
                 res.push(cp);
             }
         }
@@ -334,8 +342,76 @@ pub(crate) fn expand_code_point(c: u32, icase: bool, unicode: bool) -> Vec<u32> 
     }
 }
 
+/// HIWAVE PATCH (regex-case): whether all of `range` is in `set`.
+fn covers(set: &CodePointSet, range: Interval) -> bool {
+    let intervals = set.intervals();
+    let next = intervals.partition_point(|iv| iv.last < range.last);
+    intervals.get(next).is_some_and(|iv| iv.first <= range.first)
+}
+
+/// HIWAVE PATCH (regex-case): whether some of `range` is in `set`.
+fn meets(set: &CodePointSet, range: Interval) -> bool {
+    let intervals = set.intervals();
+    let next = intervals.partition_point(|iv| iv.last < range.first);
+    intervals.get(next).is_some_and(|iv| iv.first <= range.last)
+}
+
+/// HIWAVE PATCH (regex-case): as `add_icase_code_points` for a regex without `u` or `v`: adds every character with
+/// the upper case of one in `input`.
+fn add_uppercase_code_points(input: CodePointSet) -> CodePointSet {
+    // No other character has the upper case of an ASCII one.
+    if input.intervals().last().is_none_or(|iv| iv.last < 128) {
+        let mut result = input.clone();
+        for iv in input.intervals() {
+            for (first, last) in [('A', 'Z'), ('a', 'z')] {
+                let (first, last) = (iv.first.max(first.into()), iv.last.min(last.into()));
+                if first <= last {
+                    result.add(Interval { first: first ^ 0x20, last: last ^ 0x20 });
+                }
+            }
+        }
+        return result;
+    }
+    let mut uppers = input.clone();
+    for iv in input.intervals() {
+        let overlaps = TO_UPPERCASE.equal_range_by(|tr| {
+            if tr.first() > iv.last {
+                Ordering::Greater
+            } else if tr.last() < iv.first {
+                Ordering::Less
+            } else {
+                Ordering::Equal
+            }
+        });
+        for tr in &TO_UPPERCASE[overlaps] {
+            if covers(&uppers, tr.transformed_to()) {
+                continue;
+            }
+            for cu in tr.first().max(iv.first)..=tr.last().min(iv.last) {
+                uppers.add_one(uppercase(cu));
+            }
+        }
+    }
+    let mut result = uppers.clone();
+    for tr in TO_UPPERCASE.iter() {
+        // Who keeps its case is in `result` if it is in `uppers`.
+        if covers(&result, tr.transformed_from()) || !meets(&uppers, tr.transformed_to()) {
+            continue;
+        }
+        for cu in tr.transformed_from().codepoints() {
+            if uppers.contains(uppercase(cu)) {
+                result.add_one(cu);
+            }
+        }
+    }
+    result
+}
+
 // Fold every character in \p input, then find all the prefolds.
-pub fn add_icase_code_points(mut input: CodePointSet) -> CodePointSet {
+pub fn add_icase_code_points(mut input: CodePointSet, unicode: bool) -> CodePointSet {
+    if !unicode {
+        return add_uppercase_code_points(input);
+    }
     let mut folded = input.clone();
     for iv in input.intervals() {
         fold_interval(*iv, &mut folded)
@@ -405,6 +481,22 @@ pub(crate) fn unicode_property_from_str(
             ))
         }
     }
+}
+
+/// HIWAVE PATCH (regex-questions): whether `\p{name}` or `\p{name=value}` is there, for one who checks a pattern's syntax:
+/// `Some(true)` for a property of strings, which only `v` has.
+pub fn property_kind(name: &str, value: Option<&str>) -> Option<bool> {
+    let kind = match value {
+        Some(value) => unicode_property_from_str(value, Some(unicode_property_name_from_str(name)?), true),
+        None => unicode_property_from_str(name, None, true),
+    };
+    kind.map(|kind| matches!(kind, PropertyEscapeKind::StringSet(_)))
+}
+
+/// HIWAVE PATCH (regex-questions): whether a group's name may have `c`, as its first character or a later one.
+pub fn is_name_character(c: char, first: bool) -> bool {
+    let ranges = if first { id_start_ranges() } else { id_continue_ranges() };
+    matches!(c, '$' | '_') || (!first && matches!(c, '\u{200C}' | '\u{200D}')) || interval_contains(ranges, c.into())
 }
 
 #[cfg(test)]
@@ -549,9 +641,26 @@ mod tests {
                 }
                 let mut input = CodePointSet::new();
                 input.add(Interval { first, last });
-                let folded = add_icase_code_points(input);
+                let folded = add_icase_code_points(input, true);
                 assert_eq!(folded, expected);
                 from = last;
+            }
+        }
+    }
+
+    /// HIWAVE PATCH (regex-case)
+    #[test]
+    fn test_uppercase_is_the_whole_mapping() {
+        for cu in (0..0xFFFF).filter_map(char::from_u32) {
+            let mut upper = cu.to_uppercase();
+            let one = if upper.len() == 1 { upper.next().unwrap() } else { cu };
+            let expected = if one.is_ascii() && !cu.is_ascii() { cu } else { one };
+            // Letters newer than the standard library's tables.
+            if (0xA7CE..=0xA7D5).contains(&(cu as u32)) {
+                continue;
+            }
+            if uppercase(cu as u32) != cu as u32 || expected == cu {
+                assert_eq!(uppercase(cu as u32), expected as u32, "{:x}", cu as u32);
             }
         }
     }

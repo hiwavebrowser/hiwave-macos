@@ -6,6 +6,7 @@
 //! live memory must stay within a few thresholds however many scripts are evaluated. The policy is
 //! read once per process, so this is the only test in its binary and sets it first.
 
+#![cfg(feature = "boa")]
 use rustkit_js::{JsRuntime, JsValue};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicIsize, Ordering};

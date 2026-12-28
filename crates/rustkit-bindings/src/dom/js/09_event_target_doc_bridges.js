@@ -729,6 +729,17 @@
     __rk.keepCtor('Event', Event);
     __rk.keepCtor('CustomEvent', CustomEvent);
 
+    // HTML documents have a distinct interface. Keep the realm's constructor
+    // even when a script replaces the writable window property.
+    var HTMLDocument = function HTMLDocument() {
+        throw new TypeError("Failed to construct 'HTMLDocument': Illegal constructor");
+    };
+    Object.setPrototypeOf(HTMLDocument, Document);
+    Object.setPrototypeOf(HTMLDocument.prototype, Document.prototype);
+    Object.defineProperty(HTMLDocument, 'prototype', { writable: false });
+    Object.defineProperty(HTMLDocument.prototype, Symbol.toStringTag, { value: 'HTMLDocument', configurable: true });
+    Object.defineProperty(g, 'HTMLDocument', { value: HTMLDocument, writable: true, configurable: true });
+
     // DOMParser (HTML §8.5.1). The XML types go to rustkit-dom's XML parser; their document is an XMLDocument.
     var XMLDocument = function XMLDocument() { throw new TypeError('Illegal constructor'); };
     XMLDocument.prototype = Object.create(Document.prototype, {
@@ -770,7 +781,9 @@
             throw new TypeError("Failed to execute 'parseFromString' on 'DOMParser': The provided value '" +
                 type + "' is not a valid enum value of type DOMParserSupportedType.");
         }
-        return create('document', String(str), 'parseFromString');
+        var parsed = create('document', String(str), 'parseFromString');
+        Object.setPrototypeOf(parsed, HTMLDocument.prototype);
+        return parsed;
     };
     Object.defineProperty(DOMParser.prototype, Symbol.toStringTag, { value: 'DOMParser' });
     g.DOMParser = DOMParser;
@@ -796,7 +809,7 @@
 
     // The global `document` becomes the Document wrapper.
     var doc = g.document;
-    Object.setPrototypeOf(doc, Document.prototype);
+    Object.setPrototypeOf(doc, HTMLDocument.prototype);
     // DOCUMENT-ACCESSORS-ON-PROTOTYPE: readyState, cookie, referrer, URL,
     // domain and lastModified are accessors on Document.prototype, as in
     // Chrome for Testing 148 (enumerable, configurable; cookie and domain
