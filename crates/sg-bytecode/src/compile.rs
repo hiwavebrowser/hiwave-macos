@@ -2831,9 +2831,14 @@ impl<'a> Body<'a, '_> {
             }
             OptionalOperationKind::Call { args } => {
                 let top = self.top;
-                let argc = self.arguments(args)?;
-                let fb = self.asm.feedback()?;
-                self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                if self.uses_list(args) {
+                    let list = self.argument_list(args)?;
+                    self.asm.emit(Op::CallList { d: v, f: v, this, list });
+                } else {
+                    let argc = self.arguments(args)?;
+                    let fb = self.asm.feedback()?;
+                    self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                }
                 self.top = top;
                 self.asm.emit(Op::LoadImm { d, v: Imm::True });
             }
@@ -2893,9 +2898,14 @@ impl<'a> Body<'a, '_> {
             }
             OptionalOperationKind::Call { args } => {
                 let top = self.top;
-                let argc = self.arguments(args)?;
-                let fb = self.asm.feedback()?;
-                self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                if self.uses_list(args) {
+                    let list = self.argument_list(args)?;
+                    self.asm.emit(Op::CallList { d: v, f: v, this, list });
+                } else {
+                    let argc = self.arguments(args)?;
+                    let fb = self.asm.feedback()?;
+                    self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                }
                 self.top = top;
                 self.undefined(this);
             }
