@@ -111,10 +111,7 @@ fn wrap_value<'s, S: Store>(
     let pinned_wf = vm.with_realm(dest_realm, || {
         let dcx = vm.scope();
         let target = dcx.pinned(pinned_target)?;
-        let wrapped = dcx.closure(&name, len.min(u16::MAX as u32) as u16, wrapped_call::<S>, false, 3)?;
-        if len > u16::MAX as u32 {
-            dcx.define(wrapped, names::LENGTH, dcx.number(f64::from(len)), Attrs::CONFIGURABLE)?;
-        }
+        let wrapped = dcx.closure(&name, len, wrapped_call::<S>, false, 3)?;
         dcx.set_slot(wrapped, WF_TARGET, target);
         dcx.set_slot(wrapped, WF_TARGET_REALM, dcx.int(src_realm.raw() as i32));
         dcx.set_slot(wrapped, WF_CALLER_REALM, dcx.int(dest_realm.raw() as i32));
