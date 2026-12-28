@@ -9,10 +9,16 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
     let mut parser = Parser::new(Source::from_bytes(source));
     parser.set_stack_budget(stack);
     parser.set_regexp_by_caller();
+    if site.strict {
+        parser.set_strict();
+    }
     let (mut script, _) = parser
-        .parse_eval(site.in_function, &mut interner)
+        .parse_eval(true, &mut interner)
         .map_err(|e| if e.is_stack_overflow() { CompileError::TooDeep } else { syntax(e.to_string()) })?;
     regexp::check_all(&interner, &script)?;
+
+    let pre_scopes = intern_eval_scopes(&mut interner, &site.scopes);
+    check_eval_early_errors(&script, site, &pre_scopes)?;
 
     let eval_strict = site.strict || script.strict();
     let global = Scope::new_global();
@@ -20,7 +26,6 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
     let vars = if eval_strict { &lexical } else { &global };
     script.analyze_scope_eval(eval_strict, vars, &lexical, &[], &interner).map_err(syntax)?;
 
-    let pre_scopes = intern_eval_scopes(&mut interner, &site.scopes);
     let var_decls = var_scoped_declarations(&script);
     let eval_blocked = eval_lex_blockers(site, &pre_scopes, &script);
     if !eval_strict {
@@ -31,11 +36,11 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
     let mut chain: Vec<ScopeRec> = pre_scopes
         .into_iter()
         .enumerate()
-        .map(|(idx, (with_obj, eval_vars, var_scope, block_lex, names))| ScopeRec {
+        .map(|(idx, (with_obj, eval_vars, var_scope, block_lex, names, private))| ScopeRec {
             function: 0,
             env: Some(0),
             names,
-            private: HashMap::new(),
+            private,
             id: idx,
             with_obj,
             eval_vars,
@@ -47,8 +52,19 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
     let has_nested_eval = contains(&script, ContainsSymbol::DirectEval);
     let flags = Flags { strict: eval_strict, arrow: site.arrow, ..Flags::default() };
     let eval_in_fn = site.in_function;
+    let eval_ctx = Context {
+        home: match site.home {
+            1 => Home::Prototype,
+            2 => Home::Class,
+            _ => Home::None,
+        },
+        bound_this: site.bound_this,
+        fields: site.fields,
+        in_field_init: site.in_field_init,
+    };
     let annex_b = if eval_strict { Vec::new() } else { annex_b_function_declarations_names(&script) };
     unit.function(&mut chain, String::new(), flags, 0, 0, |f| {
+        f.ctx = eval_ctx;
         f.has_direct_eval = has_nested_eval;
         f.eval_in_fn = eval_in_fn;
         f.fn_var_scope = if eval_in_fn { f.chain.iter().rposition(|s| s.var_scope) } else { None };
@@ -81,7 +97,29 @@ pub fn compile_direct_eval(source: &str, site: &EvalSite, stack: usize) -> R<Rc<
     })
 }
 
-fn intern_eval_scopes(interner: &mut Interner, scopes: &[EvalScope]) -> Vec<(bool, bool, bool, bool, HashMap<Sym, Bound>)> {
+type PreScope = (bool, bool, bool, bool, HashMap<Sym, Bound>, HashMap<Sym, u16>);
+
+fn check_eval_early_errors(script: &boa_ast::Script, site: &EvalSite, pre_scopes: &[PreScope]) -> R {
+    if !site.allow_new_target && contains(script, ContainsSymbol::NewTarget) {
+        return Err(CompileError::Syntax("new.target expression is not allowed here".to_owned()));
+    }
+    if site.home == 0 && contains(script, ContainsSymbol::SuperProperty) {
+        return Err(CompileError::Syntax("'super' keyword unexpected here".to_owned()));
+    }
+    if !site.bound_this && contains(script, ContainsSymbol::SuperCall) {
+        return Err(CompileError::Syntax("super() call is only valid in derived class constructors".to_owned()));
+    }
+    if site.in_field_init && boa_ast::operations::contains_arguments(script) {
+        return Err(CompileError::Syntax("'arguments' is not allowed in class field initializer".to_owned()));
+    }
+    let private_syms: Vec<Sym> = pre_scopes.iter().flat_map(|s| s.5.keys().copied()).collect();
+    if !boa_ast::operations::all_private_identifiers_valid(script, private_syms) {
+        return Err(CompileError::Syntax("Private field must be declared in an enclosing class".to_owned()));
+    }
+    Ok(())
+}
+
+fn intern_eval_scopes(interner: &mut Interner, scopes: &[EvalScope]) -> Vec<PreScope> {
     scopes
         .iter()
         .map(|scope| {
@@ -97,7 +135,11 @@ fn intern_eval_scopes(interner: &mut Interner, scopes: &[EvalScope]) -> Vec<(boo
                 };
                 names.insert(sym, Bound { kind, place: Place::Slot(b.slot), ready: false });
             }
-            (scope.with_obj, scope.eval_vars, scope.var_scope, scope.block_lex, names)
+            let mut private = HashMap::with_capacity(scope.private.len());
+            for (name, slot) in &scope.private {
+                private.insert(interner.get_or_intern(name.as_str()), *slot);
+            }
+            (scope.with_obj, scope.eval_vars, scope.var_scope, scope.block_lex, names, private)
         })
         .collect()
 }
@@ -105,13 +147,13 @@ fn intern_eval_scopes(interner: &mut Interner, scopes: &[EvalScope]) -> Vec<(boo
 /// Collects lexical names between `var_scope` and the `eval` site (plus `eval`'s own top-level lexicals).
 fn eval_lex_blockers(
     site: &EvalSite,
-    pre_scopes: &[(bool, bool, bool, bool, HashMap<Sym, Bound>)],
+    pre_scopes: &[PreScope],
     script: &boa_ast::Script,
 ) -> HashSet<Sym> {
     let var_scope_idx = site.scopes.iter().rposition(|s| s.var_scope);
     let check_from = if site.in_function { var_scope_idx.unwrap_or(site.scopes.len()) } else { 0 };
     let mut lex_blocked: HashSet<Sym> = lexically_declared_names(script).into_iter().collect();
-    for (_, _, _, block_lex, names) in pre_scopes.iter().skip(check_from) {
+    for (_, _, _, block_lex, names, _) in pre_scopes.iter().skip(check_from) {
         for (&sym, b) in names {
             if *block_lex || matches!(b.kind, Kind::Let | Kind::Const) {
                 lex_blocked.insert(sym);
@@ -357,19 +399,37 @@ impl Body<'_, '_> {
                 });
             }
             bindings.sort_by_key(|b| b.slot);
+            let mut private: Vec<(String, u16)> = s
+                .private
+                .iter()
+                .map(|(&sym, &slot)| (self.unit.text(sym).to_owned(), slot))
+                .collect();
+            private.sort_by_key(|&(_, slot)| slot);
             scopes.push(EvalScope {
                 with_obj: s.with_obj,
                 eval_vars: s.eval_vars,
                 var_scope: s.var_scope,
                 block_lex: s.block_lex,
                 bindings,
+                private,
             });
         }
         let in_function = self.depth > 0 || self.chain.iter().any(|s| s.var_scope);
+        let allow_new_target = in_function || self.find(self.unit.own.new_target).is_some();
+        let home = match self.ctx.home {
+            Home::None => 0,
+            Home::Prototype => 1,
+            Home::Class => 2,
+        };
         EvalSite {
             strict: self.flags.strict,
             in_function,
             arrow: self.flags.arrow,
+            home,
+            bound_this: self.ctx.bound_this,
+            fields: self.ctx.fields,
+            allow_new_target,
+            in_field_init: self.ctx.in_field_init,
             scopes,
         }
     }

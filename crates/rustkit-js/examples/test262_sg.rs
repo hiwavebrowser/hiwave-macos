@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use sg_bytecode::{compile_module, compile_script, CompileError};
+use sg_bytecode::{compile_direct_eval, compile_module, compile_script, CompileError, EvalSite};
 use sg_store::HeapStore;
 use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Host, Local, ModuleId, Persistent, RealmId, Scope, Side, Vm, Zone};
 
@@ -185,7 +185,8 @@ fn host_eval<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'
         return Ok(first);
     }
     let source = String::from_utf16_lossy(&cx.units(first));
-    let main = compile_script(&source, COMPILE_STACK).map_err(|e| map_compile_halt(cx, e))?;
+    let main = compile_direct_eval(&source, &EvalSite::default(), COMPILE_STACK)
+        .map_err(|e| map_compile_halt(cx, e))?;
     let prog = cx
         .vm()
         .load(&main)
