@@ -1043,7 +1043,22 @@ impl JsRuntime {
     ) -> Result<(), JsError> {
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "plain" });
-        { let _ = (with_caller, op_arg); self.sg.register_plain(name, length, function) }
+        let _ = with_caller;
+        let slot = host_calls::slot(name);
+        let wrapped: HostFunctionWithCaller = Box::new(move |args, caller| {
+            let mut call = host_calls::enter(slot);
+            if call.timed() {
+                if let Some(i) = op_arg {
+                    let op = args.get(i).and_then(|v| match v {
+                        JsValue::String(s) => Some(s.as_str()),
+                        _ => None,
+                    });
+                    call.op(host_calls::op_key(op));
+                }
+            }
+            function(args, caller)
+        });
+        self.sg.register_plain(name, length, wrapped)
     }
 
     /// Register `name` in the current realm: a function that runs its first

@@ -470,22 +470,35 @@ impl HeapStore {
     }
 
     pub(crate) fn global_init_lex_impl(&self, global: u32, value: Value) {
-        let mut globals = self.roots.globals.borrow_mut();
-        if let Some(g) = globals.get_mut(global as usize) {
-            g.lex_value = value;
+        let wrote = {
+            let mut globals = self.roots.globals.borrow_mut();
+            if let Some(g) = globals.get_mut(global as usize) {
+                g.lex_value = value;
+                true
+            } else {
+                false
+            }
+        };
+        if wrote && self.heap.is_young(value) {
+            self.roots.young_globals.borrow_mut().push(global);
         }
     }
 
     pub(crate) fn pin_impl(&self, value: Value) -> u32 {
-        let mut pins = self.roots.pins.borrow_mut();
-        if let Some(slot) = self.roots.free_pins.borrow_mut().pop() {
-            let entry = &mut pins[slot as usize];
-            debug_assert!(entry.is_none());
-            *entry = Some(value);
-            return slot;
-        }
-        let slot = u32::try_from(pins.len()).expect("fewer than 2^32 pinned handles");
-        pins.push(Some(value));
+        let slot = {
+            let mut pins = self.roots.pins.borrow_mut();
+            if let Some(slot) = self.roots.free_pins.borrow_mut().pop() {
+                let entry = &mut pins[slot as usize];
+                debug_assert!(entry.is_none());
+                *entry = Some(value);
+                slot
+            } else {
+                let slot = u32::try_from(pins.len()).expect("fewer than 2^32 pinned handles");
+                pins.push(Some(value));
+                slot
+            }
+        };
+        self.note_young_pin(slot, value);
         slot
     }
 
@@ -500,10 +513,13 @@ impl HeapStore {
     }
 
     pub(crate) fn set_pinned_impl(&self, handle: u32, value: Value) {
-        let mut pins = self.roots.pins.borrow_mut();
-        let entry = pins.get_mut(handle as usize).expect("a live pinned handle");
-        assert!(entry.is_some(), "a live pinned handle");
-        *entry = Some(value);
+        {
+            let mut pins = self.roots.pins.borrow_mut();
+            let entry = pins.get_mut(handle as usize).expect("a live pinned handle");
+            assert!(entry.is_some(), "a live pinned handle");
+            *entry = Some(value);
+        }
+        self.note_young_pin(handle, value);
     }
 
     pub(crate) fn unpin_impl(&self, handle: u32) {

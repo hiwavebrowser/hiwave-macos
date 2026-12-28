@@ -57,12 +57,26 @@ pub trait RootSource<W: Word> {
     /// reading panic. So does `visit` itself for a pointer at no object or one with the wrong tag, and that panic,
     /// inside the collector, ends the process.
     fn visit(&self, visit: &mut dyn FnMut(W) -> W);
+
+    /// Visits every root that may point into the nursery during a minor scavenge, storing what `visit` returns back.
+    /// `in_to(v)` returns true when `v` still resides in the nursery (to-space) after forwarding; once false, the
+    /// root has been promoted to old space (or is non-pointer) and need not be visited again in future scavenges
+    /// until overwritten. Default implementation visits all roots via [`Self::visit`].
+    fn visit_young(&self, _in_to: &dyn Fn(W) -> bool, visit: &mut dyn FnMut(W) -> W) {
+        self.visit(visit);
+    }
 }
 
 impl<W: Word> Heap<W> {
     /// Makes `source` part of the roots from now on, in place of any before it.
     pub fn set_root_source(&self, source: Rc<dyn RootSource<W>>) {
         self.outside.replace(Some(source));
+    }
+
+    /// Whether `value` currently points into the active nursery semispace.
+    #[inline]
+    pub fn is_young(&self, value: W) -> bool {
+        value.addr().is_some_and(|a| self.active.borrow().contains(a))
     }
 
     /// The address and header of the object `value` points at, if it points at one.

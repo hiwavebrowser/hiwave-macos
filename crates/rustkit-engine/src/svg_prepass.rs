@@ -586,6 +586,143 @@ impl SvgPrepass {
     }
 }
 
+/// Subject-key bucket index for `SvgPaintRules::{paint, vars, opaque_vars}` so per-node matching
+/// checks only rules whose subject key matches the element's id/class/tag/attr instead of linearly
+/// scanning hundreds of rules on every relayout.
+#[derive(Default)]
+pub(crate) struct SvgRuleIndex {
+    by_id: HashMap<String, Vec<usize>>,
+    by_class: HashMap<String, Vec<usize>>,
+    by_tag: HashMap<String, Vec<usize>>,
+    by_attr: HashMap<String, Vec<usize>>,
+    universal: Vec<usize>,
+}
+
+impl SvgRuleIndex {
+    pub(crate) fn build<'a>(iter: impl Iterator<Item = &'a [crate::SubjectKey]>) -> Self {
+        let mut idx = Self::default();
+        for (rule_i, keys) in iter.enumerate() {
+            for k in keys {
+                if let Some(id) = &k.id {
+                    idx.by_id.entry(id.clone()).or_default().push(rule_i);
+                } else if let Some(class) = &k.class {
+                    idx.by_class.entry(class.clone()).or_default().push(rule_i);
+                } else if let Some(tag) = &k.tag {
+                    idx.by_tag.entry(tag.to_ascii_lowercase()).or_default().push(rule_i);
+                } else if let Some(attr) = &k.attr {
+                    idx.by_attr.entry(attr.clone()).or_default().push(rule_i);
+                } else {
+                    idx.universal.push(rule_i);
+                }
+            }
+        }
+        idx
+    }
+
+    pub(crate) fn candidates(&self, keyed: &crate::KeyedElement, out: &mut Vec<usize>) {
+        out.clear();
+        if let Some(id) = keyed.id {
+            if let Some(list) = self.by_id.get(id) {
+                out.extend_from_slice(list);
+            }
+        }
+        if let Some(classes) = keyed.class {
+            if !self.by_class.is_empty() {
+                for c in classes.split_whitespace() {
+                    if let Some(list) = self.by_class.get(c) {
+                        out.extend_from_slice(list);
+                    }
+                }
+            }
+        }
+        if !self.by_tag.is_empty() {
+            if let Some(list) = self.by_tag.get(keyed.tag_name) {
+                out.extend_from_slice(list);
+            } else if keyed.tag_name.bytes().any(|b| b.is_ascii_uppercase()) {
+                if let Some(list) = self.by_tag.get(&keyed.tag_name.to_ascii_lowercase()) {
+                    out.extend_from_slice(list);
+                }
+            }
+        }
+        if !self.by_attr.is_empty() {
+            for attr in keyed.attributes.keys() {
+                if let Some(list) = self.by_attr.get(attr.as_str()) {
+                    out.extend_from_slice(list);
+                }
+            }
+        }
+        out.extend_from_slice(&self.universal);
+        if out.len() > 1 {
+            out.sort_unstable();
+            out.dedup();
+        }
+    }
+}
+
+/// One member of a paint rule's selector list, pre-validated and pre-prepared with its specificity
+/// (SVG-PAINT-SELECTOR-CACHE), so per-element matching never re-validates or re-parses selector text.
+pub(crate) struct SelectorMember {
+    pub(crate) valid: bool,
+    pub(crate) prepared: Rc<crate::PreparedSelector>,
+    pub(crate) form_state: bool,
+    pub(crate) carry: bool,
+    pub(crate) reads_siblings: bool,
+    pub(crate) specificity: (usize, usize, usize),
+}
+
+impl SelectorMember {
+    #[inline]
+    pub(crate) fn matches(&self, node: &Rc<Node>, checked: &HashMap<usize, bool>) -> bool {
+        self.valid
+            && crate::SelectorMatcher.node_matches_prepared(
+                node,
+                &self.prepared,
+                self.form_state,
+                self.carry,
+                self.reads_siblings,
+                checked,
+            ) == Some(true)
+    }
+}
+
+/// `selector`'s top-level members, each pre-prepared with its specificity: what an svg paint style's
+/// computation used to work out from the text for every element and every candidate rule.
+/// Read once per kept rule set (`svg_paint_rules`).
+pub(crate) fn selector_members(selector: &str) -> Rc<Vec<SelectorMember>> {
+    #[cfg(test)]
+    crate::SVG_PAINT_SELECTOR_PARSES.with(|c| c.set(c.get() + 1));
+    Rc::new(
+        crate::SelectorMatcher::split_top_level_commas(selector)
+            .into_iter()
+            .map(|member| {
+                #[cfg(test)]
+                crate::SVG_PAINT_SELECTOR_PARSES.with(|c| c.set(c.get() + 1));
+                let trimmed = member.trim();
+                let valid = !trimmed.is_empty() && crate::SelectorMatcher::selector_list_is_valid(trimmed);
+                let prepared = if valid {
+                    crate::SelectorMatcher.prepared_selector(trimmed)
+                } else {
+                    Rc::new(crate::PreparedSelector::Never)
+                };
+                let form_state = crate::mentions_form_state(trimmed);
+                let carry = trimmed.contains(['[', ':']);
+                let reads_siblings = trimmed.contains(['+', '~', '\\'])
+                    || trimmed.contains("child")
+                    || trimmed.contains("of-type")
+                    || trimmed.contains(":has");
+                SelectorMember {
+                    valid,
+                    prepared,
+                    form_state,
+                    carry,
+                    reads_siblings,
+                    specificity: crate::SelectorMatcher.selector_specificity(member),
+                }
+            })
+            .collect(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     //! LAT4b pure helpers: id index referability and `<use>` part collection.

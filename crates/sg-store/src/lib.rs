@@ -75,14 +75,21 @@ fn pack_tag(tag: i32, realm: u32) -> i32 {
     shifted | tag
 }
 
-struct RealmData {
-    regs: [Value; intrinsic::FLOOR],
-    globals: Vec<Global>,
+pub(crate) struct RealmData {
+    pub(crate) regs: [Value; intrinsic::FLOOR],
+    pub(crate) globals: Vec<Global>,
+    pub(crate) young_globals: Vec<u32>,
+    pub(crate) young_regs: bool,
 }
 
 impl Default for RealmData {
     fn default() -> Self {
-        RealmData { regs: [Value::undefined(); intrinsic::FLOOR], globals: Vec::new() }
+        RealmData {
+            regs: [Value::undefined(); intrinsic::FLOOR],
+            globals: Vec::new(),
+            young_globals: Vec::new(),
+            young_regs: false,
+        }
     }
 }
 
@@ -103,9 +110,9 @@ pub(crate) struct Global {
 
 /// What the store keeps outside the heap that a collection must see.
 pub(crate) struct Roots {
-    registers: Box<[Cell<Value>]>,
-    top: Cell<usize>,
-    pending: Cell<Value>,
+    pub(crate) registers: Box<[Cell<Value>]>,
+    pub(crate) top: Cell<usize>,
+    pub(crate) pending: Cell<Value>,
     pub(crate) atoms: RefCell<Vec<Value>>,
     /// Well-known symbols (`0..WELL_KNOWN_SYMBOLS`) as direct values, and dynamic symbols (`>= WELL_KNOWN_SYMBOLS`)
     /// as weak cells (`WEAK_CELL_KIND`) or `Value::undefined()` when freed for reuse.
@@ -115,58 +122,28 @@ pub(crate) struct Roots {
     /// Strong roots for dynamic symbols handed out as `Key::Symbol` during the current turn.
     pub(crate) turn_symbols: RefCell<Vec<Value>>,
     /// The active realm's globals, swapped in O(1) on realm switch so `global_get`/`global_put` stay a single index.
-    globals: RefCell<Vec<Global>>,
-    realms: RefCell<Vec<Option<RealmData>>>,
-    active_realm: Cell<u32>,
+    pub(crate) globals: RefCell<Vec<Global>>,
+    pub(crate) realms: RefCell<Vec<Option<RealmData>>>,
+    pub(crate) active_realm: Cell<u32>,
     pub(crate) global_atoms: RefCell<Vec<u32>>,
-    pins: RefCell<Vec<Option<Value>>>,
-    free_pins: RefCell<Vec<u32>>,
-    kept_objects: RefCell<Vec<Value>>,
-    pending_cleanups: RefCell<VecDeque<(Value, Value)>>,
+    pub(crate) pins: RefCell<Vec<Option<Value>>>,
+    pub(crate) free_pins: RefCell<Vec<u32>>,
+    pub(crate) kept_objects: RefCell<Vec<Value>>,
+    pub(crate) pending_cleanups: RefCell<VecDeque<(Value, Value)>>,
+    /// Slots of `atoms`, `symbols`, `pins`, and active `globals` that may hold nursery pointers.
+    pub(crate) young_atoms: RefCell<Vec<u32>>,
+    pub(crate) young_symbols: RefCell<Vec<u32>>,
+    pub(crate) young_pins: RefCell<Vec<u32>>,
+    pub(crate) young_globals: RefCell<Vec<u32>>,
 }
 
 impl RootSource<Value> for Roots {
     fn visit(&self, visit: &mut dyn FnMut(Value) -> Value) {
-        for cell in self.registers[..self.top.get()].iter().chain([&self.pending]) {
-            cell.set(visit(cell.get()));
-        }
-        for atom in self.atoms.borrow_mut().iter_mut().chain(self.symbols.borrow_mut().iter_mut()) {
-            *atom = visit(*atom);
-        }
-        for sym in self.shape_symbols.borrow_mut().iter_mut().chain(self.turn_symbols.borrow_mut().iter_mut()) {
-            *sym = visit(*sym);
-        }
-        for global in self.globals.borrow_mut().iter_mut() {
-            global.value = visit(global.value);
-            global.setter = visit(global.setter);
-            global.lex_value = visit(global.lex_value);
-        }
-        let active = self.active_realm.get() as usize;
-        for (idx, realm) in self.realms.borrow_mut().iter_mut().enumerate() {
-            let Some(realm) = realm else { continue };
-            if idx != active {
-                for reg in &mut realm.regs {
-                    *reg = visit(*reg);
-                }
-                for global in &mut realm.globals {
-                    global.value = visit(global.value);
-                    global.setter = visit(global.setter);
-                    global.lex_value = visit(global.lex_value);
-                }
-            }
-        }
-        for pin in self.pins.borrow_mut().iter_mut() {
-            if let Some(value) = pin {
-                *value = visit(*value);
-            }
-        }
-        for kept in self.kept_objects.borrow_mut().iter_mut() {
-            *kept = visit(*kept);
-        }
-        for (reg, held) in self.pending_cleanups.borrow_mut().iter_mut() {
-            *reg = visit(*reg);
-            *held = visit(*held);
-        }
+        self.visit_all(visit);
+    }
+
+    fn visit_young(&self, in_to: &dyn Fn(Value) -> bool, visit: &mut dyn FnMut(Value) -> Value) {
+        self.visit_young_impl(in_to, visit);
     }
 }
 
@@ -254,6 +231,10 @@ impl HeapStore {
             free_pins: RefCell::default(),
             kept_objects: RefCell::default(),
             pending_cleanups: RefCell::default(),
+            young_atoms: RefCell::default(),
+            young_symbols: RefCell::default(),
+            young_pins: RefCell::default(),
+            young_globals: RefCell::default(),
         });
         let heap = Rc::new(Heap::new(Config { stress, max_old_bytes: 1 << 30, ..Config::default() }));
         heap.set_root_source(roots.clone());
@@ -468,6 +449,10 @@ impl HeapStore {
             }
             (global.present, global.attrs, global.value, global.setter) = (true, attrs, value, setter);
         });
+        drop(atoms);
+        if self.heap.is_young(value) || self.heap.is_young(setter) {
+            self.note_young_global(realm, number as u32, if self.heap.is_young(value) { value } else { setter });
+        }
     }
 
     fn allocate_env(&self, scope: &Scope<Value>, outer: Local, slots: u32) -> Result<Value, OutOfMemory> {
@@ -847,11 +832,17 @@ impl Store for HeapStore {
     fn put(&self, object: Value, key: Key, value: Value) {
         if let Some((realm, atom)) = self.global_atom(object, key) {
             let number = self.global(atom) as usize;
-            self.with_realm_globals_mut(realm, |globals| {
+            let wrote = self.with_realm_globals_mut(realm, |globals| {
                 if let Some(g) = globals.get_mut(number) {
                     g.value = value;
+                    true
+                } else {
+                    false
                 }
             });
+            if wrote == Some(true) {
+                self.note_young_global(realm, number as u32, value);
+            }
             return;
         }
         let shapes = self.shapes.borrow();
@@ -1062,20 +1053,28 @@ impl Store for HeapStore {
     }
 
     fn global_put(&self, global: u32, value: Value) -> bool {
-        let mut globals = self.roots.globals.borrow_mut();
-        let Some(g) = globals.get_mut(global as usize) else { return false };
-        if g.lex_state != 0 {
-            if g.lex_state == 1 && g.lex_value.kind() != sg_value::Kind::Hole {
-                g.lex_value = value;
-                return true;
+        let wrote = {
+            let mut globals = self.roots.globals.borrow_mut();
+            let Some(g) = globals.get_mut(global as usize) else { return false };
+            if g.lex_state != 0 {
+                if g.lex_state == 1 && g.lex_value.kind() != sg_value::Kind::Hole {
+                    g.lex_value = value;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                let plain = g.present && !g.attrs.accessor() && g.attrs.writable();
+                if plain {
+                    g.value = value;
+                }
+                plain
             }
-            return false;
+        };
+        if wrote && self.heap.is_young(value) {
+            self.roots.young_globals.borrow_mut().push(global);
         }
-        let plain = g.present && !g.attrs.accessor() && g.attrs.writable();
-        if plain {
-            g.value = value;
-        }
-        plain
+        wrote
     }
 
     fn global_has_lex(&self, global: u32) -> bool { self.global_has_lex_impl(global) }
@@ -1115,35 +1114,7 @@ impl Store for HeapStore {
     }
 
     fn switch_realm(&self, realm: u32) {
-        let current = self.roots.active_realm.get();
-        if current == realm {
-            return;
-        }
-        let mut realms = self.roots.realms.borrow_mut();
-        if realms.get(realm as usize).and_then(|r| r.as_ref()).is_none() {
-            // Dropped realm (e.g. a removed iframe whose objects are still held by JS):
-            // stay in the caller's live realm without disturbing its globals or registers.
-            return;
-        }
-        let mut active_globals = self.roots.globals.borrow_mut();
-        let regs = &self.roots.registers;
-        if let Some(slot) = realms[current as usize].as_mut() {
-            for i in 0..intrinsic::FLOOR {
-                if !is_agent_register(i) {
-                    slot.regs[i] = regs[i].get();
-                }
-            }
-            std::mem::swap(&mut *active_globals, &mut slot.globals);
-        }
-        let target = realms[realm as usize].as_mut().expect("checked live");
-        for i in 0..intrinsic::FLOOR {
-            if !is_agent_register(i) {
-                regs[i].set(target.regs[i]);
-                target.regs[i] = Value::undefined();
-            }
-        }
-        std::mem::swap(&mut *active_globals, &mut target.globals);
-        self.roots.active_realm.set(realm);
+        self.switch_realm_impl(realm);
     }
 
     fn drop_realm(&self, realm: u32) {
