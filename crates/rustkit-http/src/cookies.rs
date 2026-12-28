@@ -18,6 +18,10 @@ use crate::same_site::SiteAccess;
 
 /// Most cookies the jar keeps; past it the least recently set go first.
 const MAX_COOKIES: usize = 3000;
+/// Most cookies kept for a single registrable site before evicting its oldest
+/// down to [`PURGE_COOKIES_PER_SITE`] (Chrome 148: 180 -> 150).
+const MAX_COOKIES_PER_SITE: usize = 180;
+const PURGE_COOKIES_PER_SITE: usize = 150;
 /// Largest name plus value kept (RFC 6265 §6.1 asks for at least 4096).
 const MAX_COOKIE_BYTES: usize = 4096;
 /// The longest `Max-Age` kept, in seconds (100 years): a larger one is this long.
@@ -172,6 +176,23 @@ impl CookieJar {
                 set_at: None,
             });
         }
+        let mut over_cap_sites: Vec<String> = Vec::new();
+        let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for c in jar.iter() {
+            let site = cookie_site(&c.domain).to_owned();
+            let n = counts.entry(site.clone()).or_insert(0);
+            *n += 1;
+            if *n == MAX_COOKIES_PER_SITE + 1 {
+                over_cap_sites.push(site);
+            }
+        }
+        for site in over_cap_sites {
+            for evicted in evict_site(jar, &site) {
+                if evicted.persistent() {
+                    dropped.push(evicted.key());
+                }
+            }
+        }
         if jar.len() <= MAX_COOKIES {
             return dropped;
         }
@@ -304,7 +325,13 @@ impl CookieJar {
                 changes.push(CookieChange::Remove(cookie.key()));
             }
         }
+        let site = cookie_site(&cookie.domain).to_owned();
         cookies.push(cookie);
+        for evicted in evict_site(cookies, &site) {
+            if evicted.persistent() && observer.is_some() {
+                changes.push(CookieChange::Remove(evicted.key()));
+            }
+        }
         if cookies.len() > MAX_COOKIES {
             cookies.sort_by_key(|c| c.created);
             let excess = cookies.len() - MAX_COOKIES;
@@ -382,6 +409,46 @@ impl SameSite {
             Self::None => "none",
         }
     }
+}
+
+/// The registrable site key for per-site cookie bounds, or the domain itself
+/// when it has no public suffix (e.g. `localhost` or an IP literal).
+fn cookie_site(domain: &str) -> &str {
+    let trimmed = domain.trim_end_matches('.');
+    psl::domain_str(trimmed).unwrap_or(trimmed)
+}
+
+/// If `site` holds more than [`MAX_COOKIES_PER_SITE`] cookies, remove its
+/// oldest entries down to [`PURGE_COOKIES_PER_SITE`] and return them.
+fn evict_site(cookies: &mut Vec<Cookie>, site: &str) -> Vec<Cookie> {
+    let mut matching: Vec<(u64, usize)> = cookies
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| cookie_site(&c.domain) == site)
+        .map(|(i, c)| (c.created, i))
+        .collect();
+    if matching.len() <= MAX_COOKIES_PER_SITE {
+        return Vec::new();
+    }
+    matching.sort_by_key(|&(created, _)| created);
+    let drop_count = matching.len() - PURGE_COOKIES_PER_SITE;
+    let mut drop_indices: Vec<usize> = matching[..drop_count].iter().map(|&(_, i)| i).collect();
+    drop_indices.sort_unstable();
+    let mut removed = Vec::with_capacity(drop_count);
+    let mut drop_pos = 0;
+    let mut idx = 0;
+    let mut kept = Vec::with_capacity(cookies.len() - drop_count);
+    for c in cookies.drain(..) {
+        if drop_pos < drop_indices.len() && idx == drop_indices[drop_pos] {
+            removed.push(c);
+            drop_pos += 1;
+        } else {
+            kept.push(c);
+        }
+        idx += 1;
+    }
+    *cookies = kept;
+    removed
 }
 
 fn notify(observer: Option<&CookieObserver>, changes: Vec<CookieChange>) {
@@ -777,5 +844,63 @@ mod tests {
         }
         assert_eq!(jar.header_for(&url("https://other.test./"), false, SiteAccess::SameSite), None);
         assert_eq!(jar.header_for(&url("https://a.example.com./"), false, SiteAccess::SameSite), None);
+    }
+
+    #[test]
+    fn per_site_cap_evicts_oldest_within_site_and_keeps_other_sites() {
+        let jar = CookieJar::new();
+        let other = url("https://keep.example/");
+        jar.set(&other, "session=alive; Max-Age=3600", CookieSource::Http, SiteAccess::SameSite);
+
+        let a = url("https://a.flood.test/");
+        let b = url("https://b.flood.test/");
+        for i in 0..3500 {
+            let target = if i % 2 == 0 { &a } else { &b };
+            jar.set(target, &format!("k{i}=v{i}; Max-Age=3600"), CookieSource::Http, SiteAccess::SameSite);
+        }
+
+        // Another site's cookie survives intact despite 3,500 writes on flood.test.
+        assert_eq!(
+            jar.header_for(&other, false, SiteAccess::SameSite).as_deref(),
+            Some("session=alive")
+        );
+        // flood.test stays within the 180-per-site cap and keeps its newest entries.
+        let count = jar
+            .inner
+            .lock()
+            .unwrap()
+            .0
+            .iter()
+            .filter(|c| cookie_site(&c.domain) == "flood.test")
+            .count();
+        assert!(count <= MAX_COOKIES_PER_SITE, "expected <= {MAX_COOKIES_PER_SITE}, got {count}");
+        assert!(count >= PURGE_COOKIES_PER_SITE, "expected >= {PURGE_COOKIES_PER_SITE}, got {count}");
+        let latest_b = jar.header_for(&b, false, SiteAccess::SameSite).unwrap_or_default();
+        assert!(latest_b.contains("k3499=v3499"), "newest cookie kept: {latest_b}");
+        let latest_a = jar.header_for(&a, false, SiteAccess::SameSite).unwrap_or_default();
+        assert!(!latest_a.contains("k0=v0"), "oldest cookie evicted");
+    }
+
+    #[test]
+    fn per_site_eviction_reports_removed_persistent_cookies() {
+        let jar = CookieJar::new();
+        let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::<CookieKey>::new()));
+        let sink = removed.clone();
+        jar.set_observer(Box::new(move |change| {
+            if let CookieChange::Remove(key) = change {
+                sink.lock().unwrap().push(key);
+            }
+        }));
+        let u = url("https://cap.test/");
+        for i in 0..=MAX_COOKIES_PER_SITE {
+            jar.set(&u, &format!("c{i}=1; Max-Age=3600"), CookieSource::Http, SiteAccess::SameSite);
+        }
+        let evicted = removed.lock().unwrap();
+        assert_eq!(
+            evicted.len(),
+            MAX_COOKIES_PER_SITE + 1 - PURGE_COOKIES_PER_SITE,
+            "observer notified for every evicted persistent cookie"
+        );
+        assert_eq!(evicted[0].name, "c0");
     }
 }
