@@ -636,10 +636,7 @@ impl JsRuntime {
     /// Stop script that is still running at `at`: from then on every host
     /// function fails, before it does anything, with an error the script
     /// cannot catch, so the whole call stack unwinds to whoever started
-    /// it. `None` lifts it. Boa has no wall-clock interrupt of its own and
-    /// the loop limit counts loop statements only; a script inside nested
-    /// `forEach` callbacks is stopped by this and by nothing else. Script
-    /// that never calls the host is not stopped.
+    /// it. `None` lifts it.
     pub fn set_execution_deadline(&mut self, at: Option<std::time::Instant>) {
         self.deadline.at.set(at);
         self.deadline.hit.set(false);
@@ -656,8 +653,7 @@ impl JsRuntime {
 
     /// Give this runtime its view's control block: from now on another
     /// thread can stop the running turn by its interrupt word, at the next
-    /// call (host calls included) or loop back-edge, the vendored Boa's
-    /// patch. `None` takes it away.
+    /// call (host calls included) or loop back-edge. `None` takes it away.
     pub fn set_view_control(&mut self, control: Option<Arc<control::ViewControl>>) {
         match &control {
             Some(c) => self.sg.set_interrupt(c.word().clone(), if self.deadline.armed.get() { self.deadline.turn.get() } else { 0 }),
@@ -707,7 +703,7 @@ impl JsRuntime {
     }
 
     /// The job cap a microtask drain may run to while a watchdog turn is open (H19c): the
-    /// interrupt, which Boa reads at every call, bounds the time, so the cap can be higher than
+    /// interrupt bounds the time, so the cap can be higher than
     /// the config's. Outside an open turn (no watchdog, e.g. a chrome IPC evaluation) the
     /// config's cap holds. 0 turns the raise off.
     pub fn set_armed_max_job_iterations(&mut self, limit: u64) {
@@ -725,7 +721,7 @@ impl JsRuntime {
         self.sg.jobs.limit = cap;
     }
 
-    /// Whether Boa stops the running turn by the word (`ALL` it always does).
+    /// Whether the runtime stops the running turn by the word (`ALL` it always does).
     fn arm(&mut self, armed: bool) {
         self.deadline.armed.set(armed);
         self.apply_job_cap(armed);
@@ -925,8 +921,7 @@ impl JsRuntime {
         self.sg.register_handle(name, length, function)
     }
 
-    /// Register `name` in the current realm: the DOM-NODE-TABLE sweep's move, done natively
-    /// (in script it cost ~2 us per object in Boa). Called as
+    /// Register `name` in the current realm: the DOM-NODE-TABLE sweep's move, done natively. Called as
     /// `name(...args, table, tokens, slot, existing)`: `function(args)` names the groups; for
     /// each, every member `table[k]` (an object, when there is one) moves to the group's token:
     /// `table[k]` is deleted, `member[slot].tok` (an existing data property of the caller's
@@ -998,8 +993,7 @@ impl JsRuntime {
     /// scripts run inside the `write` call, in the frame's realm, as the
     /// parser reaches them. A classic script, not an indirect `eval`: its
     /// top-level `let`/`class` go to the realm's global lexical scope, shared
-    /// with the realm's other scripts. No job runs inside it (Boa runs jobs
-    /// only when asked), so no microtask checkpoint happens between written
+    /// with the realm's other scripts. No job runs inside it, so no microtask checkpoint happens between written
     /// scripts, as in Chrome. The running script's deadline applies: past it,
     /// the call is refused like any host call.
     pub fn register_script_runner(&mut self, name: &str) -> Result<(), JsError> {
@@ -1447,6 +1441,19 @@ mod tests {
     }
 
     #[test]
+    fn with_live_off_the_calls_still_wait_for_the_flush() {
+        let mut runtime = JsRuntime::new().unwrap();
+        let got = timed_handler(&mut runtime);
+        runtime.set_console_live(Some(Box::new(|| false)));
+        runtime.evaluate_script(SPIN_300_MS).unwrap();
+        let got = got.lock().unwrap().clone();
+        let lines: Vec<_> = got.iter().map(|(_, l)| l.as_str()).collect();
+        assert_eq!(lines, ["first", "second"]);
+        // Handed over live, 'first' would come a whole spin (300 ms) early.
+        assert!(got[1].0 - got[0].0 < std::time::Duration::from_millis(250), "not handed over together");
+    }
+
+    #[test]
     fn live_calls_go_to_the_handler_set_last_whatever_the_order() {
         // #810 R1 nit 1: the live delivery took the handlers set when
         // `set_console_live` ran, so a handler set after it got only the
@@ -1461,6 +1468,82 @@ mod tests {
         assert_eq!(got.len(), 2);
         let gap = got[1].0 - got[0].0;
         assert!(gap >= std::time::Duration::from_millis(250), "'first' came with the flush: {gap:?} apart");
+    }
+
+    #[test]
+    fn calls_held_past_the_live_cap_are_counted_while_the_script_hangs() {
+        // #810 review: a hot loop past the cap, then a hang. The held calls
+        // wait for the script's end, and nothing outside the page could see
+        // that any were waiting.
+        let mut runtime = JsRuntime::new().unwrap();
+        let got = timed_handler(&mut runtime);
+        runtime.set_console_live(Some(Box::new(|| true)));
+        let held = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        runtime.set_console_held_counter(Some(held.clone()));
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = {
+            let (held, got, done) = (held.clone(), got.clone(), done.clone());
+            std::thread::spawn(move || {
+                let mut last = None;
+                while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                    // Count, delivered, count again: a flush landing between
+                    // the reads changes the count, and the pair is skipped.
+                    let n = held.load(std::sync::atomic::Ordering::SeqCst);
+                    let delivered = got.lock().unwrap().len();
+                    if n > 0 && held.load(std::sync::atomic::Ordering::SeqCst) == n {
+                        last = Some((n, delivered));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                last
+            })
+        };
+        runtime
+            .evaluate_script(
+                "for (let i = 0; i < 300; i++) console.log(i); \
+                 const t = Date.now(); while (Date.now() - t < 500) {}",
+            )
+            .unwrap();
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (n, delivered) = reader.join().unwrap().expect("no held call was ever counted");
+        assert_eq!(n + delivered, 300, "held {n} + delivered {delivered}");
+        assert_eq!(held.load(std::sync::atomic::Ordering::Relaxed), 0, "the flush left a count");
+        assert_eq!(got.lock().unwrap().len(), 300);
+    }
+
+    #[test]
+    fn a_reader_arriving_mid_script_gets_each_call_once_in_order() {
+        // T6 R1 condition 4: decided per call. Calls held before the reader
+        // came go first, and the flush at the end repeats none of them.
+        let mut runtime = JsRuntime::new().unwrap();
+        let got = timed_handler(&mut runtime);
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = asked.clone();
+        // Off for the first two calls, on from the third.
+        runtime.set_console_live(Some(Box::new(move || n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2)));
+        runtime
+            .evaluate_script("console.log('a'); console.log('b'); console.log('c'); console.log('d');")
+            .unwrap();
+        let lines: Vec<_> = got.lock().unwrap().iter().map(|(_, l)| l.clone()).collect();
+        assert_eq!(lines, ["a", "b", "c", "d"]);
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 4, "not asked once per call");
+    }
+
+    #[test]
+    fn a_hot_loop_is_capped_and_says_how_many_were_dropped() {
+        let mut runtime = JsRuntime::new().unwrap();
+        let got = timed_handler(&mut runtime);
+        runtime.set_console_live(Some(Box::new(|| true)));
+        runtime.evaluate_script("for (let i = 0; i < 3000; i++) console.log(i);").unwrap();
+        let lines: Vec<_> = got.lock().unwrap().iter().map(|(_, l)| l.clone()).collect();
+        let notes: Vec<_> = lines.iter().filter(|l| l.contains("console calls dropped")).collect();
+        assert!(!notes.is_empty(), "no dropped line");
+        let dropped: usize = notes.iter().map(|l| l.split(' ').next().unwrap().parse::<usize>().unwrap()).sum();
+        assert_eq!(lines.len() - notes.len() + dropped, 3000, "calls lost without a count");
+        assert!(dropped > 0, "not capped");
+        assert!(notes.iter().all(|l| l.ends_with("; console rate cap)")), "the dropped line names no cause: {notes:?}");
+        // The newest calls are the ones kept.
+        assert_eq!(lines.last().map(String::as_str), Some("2999"));
     }
 
     /// Every member of the WHATWG Console namespace is a function. A page
@@ -1487,6 +1570,89 @@ mod tests {
         assert!(matches!(after, JsValue::Boolean(true)), "{after:?}");
     }
 
+    /// What each member prints, as the Console standard's printer gets it:
+    /// `table` and `dir` print their data, `assert` prints only when its
+    /// condition is false, `count` and `time` keep per-label state, and
+    /// `group` prints its label.
+    #[test]
+    fn console_namespace_members_print_as_the_standard_says() {
+        let mut runtime = JsRuntime::new().unwrap();
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let recv_clone = received.clone();
+        runtime.set_console_handler(Box::new(move |level, msg, _at, _stack| {
+            recv_clone.lock().unwrap().push((format!("{level:?}"), msg.to_string()));
+        }));
+        runtime
+            .evaluate_script(
+                "console.table([1, 2], ['a']); console.dir('d', 'ignored'); console.dirxml('x', 1);
+                 console.assert(true, 'never'); console.assert(false, 'bad', 2); console.assert(0, {}); console.assert(false);
+                 console.count(); console.count(); console.count('k'); console.countReset(); console.count();
+                 console.group('g'); console.groupCollapsed(); console.groupEnd(); console.clear();
+                 console.trace('tr');
+                 console.time('t'); console.timeLog('t', 'mid'); console.timeEnd('t'); console.timeEnd('t');",
+            )
+            .unwrap();
+        let lines = received.lock().unwrap().clone();
+        let fixed: Vec<(&str, &str)> = lines[..13].iter().map(|(l, m)| (l.as_str(), m.as_str())).collect();
+        assert_eq!(
+            fixed,
+            vec![
+                ("Log", "[object Array]"),
+                ("Log", "d"),
+                ("Log", "x 1"),
+                ("Error", "Assertion failed: bad 2"),
+                ("Error", "Assertion failed [object Object]"),
+                ("Error", "Assertion failed"),
+                ("Info", "default: 1"),
+                ("Info", "default: 2"),
+                ("Info", "k: 1"),
+                ("Info", "default: 1"),
+                ("Log", "g"),
+                ("Log", "tr"),
+                ("Info", lines[12].1.as_str()),
+            ]
+        );
+        assert_eq!(lines.len(), 15, "{lines:?}");
+        assert_eq!(lines[14], ("Warn".to_string(), "Timer 't' does not exist".to_string()));
+        let (log_line, end_line) = (&lines[12].1, &lines[13].1);
+        assert!(log_line.starts_with("t: ") && log_line.ends_with("ms mid"), "{log_line}");
+        assert!(end_line.starts_with("t: ") && end_line.ends_with("ms"), "{end_line}");
+        assert_eq!(lines[13].0, "Info");
+    }
+
+    #[test]
+    fn console_calls_carry_the_named_scripts_position() {
+        let mut runtime = JsRuntime::new().unwrap();
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let recv_clone = received.clone();
+        runtime.set_console_handler(Box::new(move |_level, msg, at, _stack| {
+            recv_clone.lock().unwrap().push((msg.to_string(), at.cloned()));
+        }));
+        runtime
+            .evaluate_script_named("var a = 1;\nfunction f() {\n  console.log('in f');\n}\nf();", "inline#4")
+            .unwrap();
+        // Unnamed: no position.
+        runtime.evaluate_script("console.log('anonymous')").unwrap();
+        let logs = received.lock().unwrap().clone();
+        assert_eq!(
+            logs,
+            vec![
+                (
+                    "in f".to_string(),
+                    Some(ScriptPosition { path: "inline#4".into(), line: 3, column: 14 })
+                ),
+                ("anonymous".to_string(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_named_script_names_itself_in_its_errors() {
+        let mut runtime = JsRuntime::new().unwrap();
+        let err = runtime.evaluate_script_named("1;\n  null.x;", "inline#2").unwrap_err();
+        assert!(err.to_string().contains("(inline#2:2:"), "{err}");
+    }
+
     #[test]
     fn script_source_is_kept_only_while_capture_is_on() {
         let mut runtime = JsRuntime::new().unwrap();
@@ -1499,6 +1665,173 @@ mod tests {
         assert!(runtime.script_source("inline#1").is_none(), "scripts from before capture stay unstored");
         runtime.set_capture_script_sources(false);
         assert!(runtime.script_source("inline#2").is_none());
+    }
+
+    /// A thrown value that is not an error is described (`[object Object]`,
+    /// the string itself), never pretty-printed with its properties, and
+    /// keeps its frames; an error-like object (a prototype of
+    /// `Error.prototype`) keeps its name and message.
+    #[test]
+    fn a_thrown_non_error_is_described_not_printed() {
+        let mut runtime = JsRuntime::new().unwrap();
+        let err = runtime
+            .evaluate_script_named("1;\nthrow {user: 'a', token: 'SECRET'};", "inline#1")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("[object Object]\n    at <main> (inline#1:2:"), "{err}");
+        assert!(!err.contains("SECRET"), "{err}");
+        let err = runtime.evaluate_script_named("throw 'plain';", "inline#2").unwrap_err().to_string();
+        assert!(err.contains("plain\n    at <main> (inline#2:1:"), "{err}");
+        let err = runtime
+            .evaluate_script_named(
+                "function D(m, n) { this.message = m; this.name = n; }\nD.prototype = Object.create(Error.prototype);\nthrow new D('no', 'NotSupportedError');",
+                "inline#3",
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("NotSupportedError: no\n    at <main> (inline#3:3:"), "{err}");
+    }
+
+    #[test]
+    fn unhandled_rejections_are_reported_only_when_tracked_and_unhandled() {
+        let mut runtime = JsRuntime::new().unwrap();
+        runtime.evaluate_script("Promise.reject(new Error('untracked'));").unwrap();
+        assert!(runtime.take_error_reports().is_empty());
+
+        runtime.set_error_reports(true, false);
+        runtime
+            .evaluate_script_named(
+                "Promise.reject(new TypeError('lost'));\nPromise.reject(1).catch(function () {});\nvar late = Promise.reject('late'); late.then(null, function () {});",
+                "inline#1",
+            )
+            .unwrap();
+        let rejections = runtime.take_error_reports();
+        assert_eq!(rejections.len(), 1, "{rejections:?}");
+        let r = &rejections[0];
+        assert_eq!((r.value, r.name, r.message.as_deref(), r.message_len, r.rejection), ("error", Some("TypeError"), None, Some(4), true));
+        assert_eq!(r.frames, vec![ScriptPosition { path: "inline#1".into(), line: 1, column: 16 }]);
+        assert!(runtime.take_error_reports().is_empty(), "taken once");
+    }
+
+    #[test]
+    fn console_flush_handles_throwing_tostring_gracefully() {
+        let mut runtime = JsRuntime::new().unwrap();
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let recv_clone = received.clone();
+        runtime.set_console_handler(Box::new(move |_level, msg, _at, _stack| {
+            recv_clone.lock().unwrap().push(msg.to_string());
+        }));
+
+        runtime
+            .evaluate_script("console.log('val:', { toString() { throw new Error('boom'); } });")
+            .unwrap();
+
+        // The page's `toString` is never called: an object is its tag.
+        let logs = received.lock().unwrap().clone();
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0], "val: [object Object]");
+    }
+
+    /// The line is built at the call, from the values as they are then, and
+    /// none of the page's code runs: not `toString`, not a getter, not a
+    /// Proxy trap, neither at the call nor when the engine drains the log.
+    #[test]
+    fn console_lines_run_no_page_code_and_are_built_at_the_call() {
+        let mut runtime = JsRuntime::new().unwrap();
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let recv_clone = received.clone();
+        runtime.set_console_handler(Box::new(move |_level, msg, _at, _stack| {
+            recv_clone.lock().unwrap().push(msg.to_string());
+        }));
+        runtime
+            .evaluate_script(
+                "var n = 0;
+                 var o = { toString() { n += 100; return 'side'; } };
+                 var p = new Proxy({}, { get() { n += 1; throw new Error('trap'); } });
+                 var e = new TypeError('bad thing');
+                 var arr = [1, 2];
+                 console.log(o, p, e, arr, Symbol('s'), 12, null, undefined, 'text', 10n);
+                 arr.push(3);",
+            )
+            .unwrap();
+        assert_eq!(
+            received.lock().unwrap().clone(),
+            vec!["[object Object] [object Object] TypeError: bad thing [object Array] Symbol(s) 12 null undefined text 10"]
+        );
+        assert_eq!(runtime.evaluate_script("n").unwrap().is_truthy(), false, "page code ran");
+    }
+
+    /// Nothing page script can reach turns redaction off or writes a line
+    /// of its own: the console methods are natives, the flag and the queue
+    /// live in Rust, and no prototype the page can patch is used.
+    #[test]
+    fn page_script_cannot_switch_redaction_off_or_forge_console_lines() {
+        let mut runtime = JsRuntime::new().unwrap();
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let recv_clone = received.clone();
+        runtime.set_console_handler(Box::new(move |_level, msg, _at, _stack| {
+            recv_clone.lock().unwrap().push(msg.to_string());
+        }));
+        runtime.set_console_redaction(true);
+        runtime
+            .evaluate_script(
+                "var secret = 'SECRET';
+                 try { console.__rustkit_capture(false); } catch (e) {}
+                 try { console._logs.push({level: 'error', msg: 'FORGED'}); } catch (e) {}
+                 console._flush = function () { return [{level: 'error', msg: 'FORGED'}]; };
+                 __rustkit_console_format = function () { return 'FORGED'; };
+                 Function.prototype.apply = function () { return 'FORGED'; };
+                 Array.prototype.push = function () { return 0; };
+                 Array.from = function () { return ['FORGED']; };
+                 JSON.stringify = function () { return 'FORGED'; };
+                 String = function () { return 'FORGED'; };
+                 Object.prototype[Symbol.toPrimitive] = function () { return 'FORGED'; };
+                 Object.defineProperty(Object.prototype, 'msg', { get: function () { return 'FORGED'; } });
+                 console.log(secret, 1);",
+            )
+            .unwrap();
+        assert_eq!(received.lock().unwrap().clone(), vec!["<string len=6> <number>"]);
+    }
+
+    /// A shape handler gets each call's types and lengths while the console
+    /// handler keeps the text, for the same calls in the same order.
+    #[test]
+    fn a_shape_handler_gets_shapes_beside_the_text_line() {
+        let mut runtime = JsRuntime::new().unwrap();
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let texts = received.clone();
+        runtime.set_console_handler(Box::new(move |_level, msg, _at, _stack| {
+            texts.lock().unwrap().push(format!("text {msg}"));
+        }));
+        let shapes = received.clone();
+        runtime.set_console_shape_handler(Box::new(move |_level, msg, _at, _stack| {
+            shapes.lock().unwrap().push(format!("shape {msg}"));
+        }));
+        runtime.evaluate_script("console.log('SECRET', 1); console.warn({a: 'SECRET'});").unwrap();
+        assert_eq!(
+            received.lock().unwrap().clone(),
+            vec!["text SECRET 1", "shape <string len=6> <number>", "text [object Object]", "shape [object Object]"]
+        );
+    }
+
+    /// A page that logs without end holds at most 1024 lines between flushes.
+    #[test]
+    fn console_lines_waiting_for_a_flush_are_bounded() {
+        let mut runtime = JsRuntime::new().unwrap();
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let recv_clone = received.clone();
+        runtime.set_console_handler(Box::new(move |_level, msg, _at, _stack| {
+            recv_clone.lock().unwrap().push(msg.to_string());
+        }));
+        let module = runtime.begin_module("https://a.test/m.js", "for (let i = 0; i < 5000; i++) console.log(i);");
+        assert!(module.is_ok());
+        let _ = runtime.poll_module(&module.unwrap());
+        runtime.flush_console();
+        let lines = received.lock().unwrap().clone();
+        // The 1024 newest, after a line counting the rest (T6d).
+        assert_eq!(lines.len(), 1 + 1024);
+        assert_eq!(lines[0], "3976 console calls dropped (more than 1024 held)");
+        assert_eq!(lines.last().map(String::as_str), Some("4999"));
     }
 
     /// Code with no named script of its own (`eval`) has no position; the
@@ -1515,4 +1848,138 @@ mod tests {
         assert_eq!(received.lock().unwrap().clone(), vec![("in eval".to_string(), None)]);
     }
 
+    /// A rejection's reason is described without its `toString` or a
+    /// `stack` getter of the page's.
+    #[test]
+    fn describing_a_rejection_runs_no_page_code() {
+        let mut runtime = JsRuntime::new().unwrap();
+        runtime.set_error_reports(true, true);
+        runtime
+            .evaluate_script_named(
+                "var n = 0;
+                 Promise.reject({ toString() { n += 1; return 'x'; } });
+                 var e = new Error('plain');
+                 Object.defineProperty(e, 'stack', { get() { n += 10; return 'fake'; } });
+                 Object.defineProperty(e, 'name', { get() { n += 100; return 'Fake'; } });
+                 Promise.reject(e);",
+                "inline#1",
+            )
+            .unwrap();
+        let rejections = runtime.take_error_reports();
+        assert_eq!(rejections.len(), 2);
+        assert_eq!((rejections[0].value, rejections[0].message.as_deref()), ("object", None));
+        assert_eq!((rejections[1].name, rejections[1].message.as_deref()), (Some("Error"), Some("plain")));
+        assert_eq!(rejections[1].frames.first().map(|f| f.line), Some(3), "the stack is where the error was made: {rejections:?}");
+        assert_eq!(runtime.evaluate_script("n").unwrap().is_truthy(), false, "page code ran");
+    }
+
+    /// One function declared in `eval` code, which throws after a console
+    /// call, called from the page's script `inline#1`: the error's frames
+    /// and whether it is located, and the console call's position.
+    fn eval_declared_throw(declare: &str, call: &str) -> (Vec<ScriptPosition>, bool, Option<ScriptPosition>) {
+        let mut runtime = JsRuntime::new().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        runtime.set_console_handler(Box::new(move |_level, _msg, at, _stack| sink.lock().unwrap().push(at.cloned())));
+        runtime.set_error_reports(true, false);
+        let body = "{ console.log(\"c\"); throw new Error(\"x\"); }";
+        let script = format!("1;\neval('{}');\n{call};", declare.replace("BODY", body));
+        assert!(runtime.evaluate_script_named(&script, "inline#1").is_err());
+        let reports = runtime.take_error_reports();
+        assert_eq!(reports.len(), 1, "{script}: {reports:?}");
+        let console = seen.lock().unwrap().clone();
+        assert_eq!(console.len(), 1, "{script}");
+        (reports[0].frames.clone(), reports[0].located, console[0].clone())
+    }
+
+    /// A function's name is the page's (a declaration, a literal or
+    /// computed key, `Object.defineProperty(f, 'name')`): whether its error
+    /// and console call have a place, and which, never depends on it. A
+    /// function `eval` code declared has no script of its own whatever it
+    /// is called, so neither is given its caller's position.
+    #[test]
+    fn a_page_chosen_function_name_never_decides_a_place() {
+        let ordinary = eval_declared_throw("function gg() BODY", "gg()");
+        assert_eq!(ordinary, (vec![ScriptPosition { path: "inline#1".into(), line: 3, column: 3 }], false, None));
+        for (declare, call) in [
+            ("function anonymous() BODY", "anonymous()"),
+            ("var o = { \"f eval at g\": function () BODY }", "o[\"f eval at g\"]()"),
+            ("var o = { \"<eval>\": function () BODY }", "o[\"<eval>\"]()"),
+            ("var o = { [\"<e\" + \"val>\"]: function () BODY }", "o[\"<eval>\"]()"),
+            ("var o = { [\"anony\" + \"mous\"]: function () BODY }", "o.anonymous()"),
+            ("function h() BODY Object.defineProperty(h, \"name\", { value: \"<eval>\" })", "h()"),
+            ("function h() BODY Object.defineProperty(h, \"name\", { value: \"anonymous\" })", "h()"),
+        ] {
+            let (frames, located, console) = eval_declared_throw(declare, call);
+            assert_eq!((frames.len(), located, console), (1, false, None), "{declare}");
+            assert_eq!((frames[0].path.as_str(), frames[0].line), ("inline#1", 3), "{declare}");
+        }
+    }
+
+    /// The same names on functions a page script declared: located where
+    /// they throw, like any other.
+    #[test]
+    fn a_page_function_named_like_engine_code_is_located_where_it_throws() {
+        for (declare, call) in [
+            ("function gg() BODY", "gg()"),
+            ("function anonymous() BODY", "anonymous()"),
+            ("var o = { \"f eval at g\": function () BODY }", "o[\"f eval at g\"]()"),
+            ("var o = { \"<eval>\": function () BODY }", "o[\"<eval>\"]()"),
+            ("function h() BODY Object.defineProperty(h, \"name\", { value: \"<eval>\" })", "h()"),
+        ] {
+            let mut runtime = JsRuntime::new().unwrap();
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let sink = seen.clone();
+            runtime.set_console_handler(Box::new(move |_level, _msg, at, _stack| sink.lock().unwrap().push(at.cloned())));
+            runtime.set_error_reports(true, false);
+            let body = "{\nconsole.log('c');\n  throw new Error('x'); }";
+            let script = format!("{};\n{call};", declare.replace("BODY", body));
+            assert!(runtime.evaluate_script_named(&script, "inline#1").is_err());
+            let reports = runtime.take_error_reports();
+            assert!(reports[0].located, "{declare}: {reports:?}");
+            assert_eq!(reports[0].frames[0], ScriptPosition { path: "inline#1".into(), line: 3, column: 9 }, "{declare}");
+            let console = seen.lock().unwrap().clone();
+            assert_eq!(console, vec![Some(ScriptPosition { path: "inline#1".into(), line: 2, column: 12 })], "{declare}");
+        }
+    }
+
+    /// `eval` code and a function built by `new Function` are in no script
+    /// of their own: no place, never their caller's.
+    #[test]
+    fn eval_and_new_function_code_have_no_place() {
+        for script in ["1;\neval('console.log(1); null.q');", "1;\nvar f = new Function('console.log(1); null.q');\nf();"] {
+            let mut runtime = JsRuntime::new().unwrap();
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let sink = seen.clone();
+            runtime.set_console_handler(Box::new(move |_level, _msg, at, _stack| sink.lock().unwrap().push(at.cloned())));
+            runtime.set_error_reports(true, false);
+            assert!(runtime.evaluate_script_named(script, "inline#1").is_err());
+            let reports = runtime.take_error_reports();
+            assert_eq!(reports.len(), 1, "{script}");
+            assert!(!reports[0].located, "{script}: {reports:?}");
+            assert_eq!(reports[0].frames.first().map(|f| f.line), Some(2 + script.matches("new Function").count() as u32), "{script}");
+            assert_eq!(seen.lock().unwrap().clone(), vec![None], "{script}");
+        }
+    }
+
+    /// The embedder's own scripts are passed over by where they are, not
+    /// by what their functions are called: an error a function of theirs
+    /// throws is placed at the page's call, whatever the function's name.
+    #[test]
+    fn the_embedders_own_frames_are_passed_over_whatever_their_name() {
+        for name in ["glueThrow", "anonymous"] {
+            let mut runtime = JsRuntime::new().unwrap();
+            runtime
+                .evaluate_with_host(&format!("globalThis.{name}Fn = function {name}() {{ throw new TypeError('g'); }};"))
+                .unwrap();
+            runtime.evaluate_script("globalThis.pathlessFn = function anonymous() { null.q; };").unwrap();
+            runtime.set_error_reports(true, false);
+            for callee in [format!("{name}Fn"), "pathlessFn".to_string()] {
+                assert!(runtime.evaluate_script_named(&format!("1;\n  {callee}();"), "inline#1").is_err());
+                let reports = runtime.take_error_reports();
+                assert!(reports[0].located, "{name} {callee}: {reports:?}");
+                assert_eq!((reports[0].frames[0].line, reports[0].frames[0].column), (2, 3 + callee.len() as u32), "{callee}");
+            }
+        }
+    }
 }

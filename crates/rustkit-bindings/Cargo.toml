@@ -12,6 +12,9 @@ default = []
 flight-recorder = ["rustkit-js/flight-recorder", "rustkit-flight/enabled"]
 profile-bundle = ["rustkit-js/script-phase-tracing"]
 
+[[example]]
+name = "profile_bundle"
+required-features = ["profile-bundle"]
 
 [dependencies]
 rustkit-flight = { path = "../rustkit-flight" }
