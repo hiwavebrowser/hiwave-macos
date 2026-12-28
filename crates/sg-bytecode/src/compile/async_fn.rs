@@ -99,14 +99,6 @@ impl<'a> Body<'a, '_> {
 
     /// Compiles an object literal method or accessor definition onto `d`.
     pub(super) fn object_method(&mut self, m: &boa_ast::expression::literal::ObjectMethodDefinition, d: u8) -> R {
-        match m.kind() {
-            MethodDefinitionKind::Ordinary
-            | MethodDefinitionKind::Get
-            | MethodDefinitionKind::Set
-            | MethodDefinitionKind::Async
-            | MethodDefinitionKind::AsyncGenerator => {}
-            MethodDefinitionKind::Generator => return unsupported("generator"),
-        }
         let (k, a) = (self.temp()?, self.temp()?);
         match m.name() {
             PropertyName::Literal(id) => {
@@ -128,7 +120,7 @@ impl<'a> Body<'a, '_> {
         let flags = Flags {
             strict: self.flags.strict || m.body().strict(),
             method: true,
-            generator: matches!(m.kind(), MethodDefinitionKind::AsyncGenerator),
+            generator: matches!(m.kind(), MethodDefinitionKind::Generator | MethodDefinitionKind::AsyncGenerator),
             async_fn: matches!(m.kind(), MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator),
             ..Flags::default()
         };
@@ -144,18 +136,19 @@ impl<'a> Body<'a, '_> {
         Ok(())
     }
 
-    /// Compiles a block's hoisted function and async function declarations and its body.
+    /// Compiles a block's hoisted function, generator, and async declarations and its body.
     pub(super) fn block_body(&mut self, list: &StatementList, scope: Option<&Scope>) -> R {
         let mut functions = Vec::new();
+        let mut generators = Vec::new();
         let mut async_fns = Vec::new();
         let mut async_gens = Vec::new();
         for item in list.statements() {
             let StatementListItem::Declaration(d) = item else { continue };
             match &**d {
                 Declaration::FunctionDeclaration(f) => functions.push(f),
+                Declaration::GeneratorDeclaration(g) => generators.push(g),
                 Declaration::AsyncFunctionDeclaration(a) => async_fns.push(a),
                 Declaration::AsyncGeneratorDeclaration(g) => async_gens.push(g),
-                Declaration::GeneratorDeclaration(_) => return unsupported("a generator declared in a block"),
                 _ => {}
             }
         }
@@ -165,6 +158,7 @@ impl<'a> Body<'a, '_> {
         let analysed: Vec<&Scope> = scope.into_iter().collect();
         self.enter(&analysed, |f, s| {
             s.extend(functions.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
+            s.extend(generators.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
             s.extend(async_fns.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
             s.extend(async_gens.iter().map(|d| Decl { name: d.name().sym(), kind: Kind::Var, value: None }));
             f.lexical_decls(list, s);
@@ -172,6 +166,12 @@ impl<'a> Body<'a, '_> {
         for d in functions {
             let t = self.temp()?;
             self.closure_of(d, t)?;
+            self.initialise(d.name().sym(), t)?;
+            self.free(t);
+        }
+        for d in generators {
+            let t = self.temp()?;
+            self.generator_declaration(d, t)?;
             self.initialise(d.name().sym(), t)?;
             self.free(t);
         }

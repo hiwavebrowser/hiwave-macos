@@ -115,9 +115,9 @@ fn a_function_with_something_not_built_is_made_and_stops_when_called() {
     for (source, what, name, length) in [
         ("var o = { m(a, b) { return super.x; } };", "super", "m", 2),
         ("class A { m() { super.x += 1; } }", "super", "m", 0),
-        ("function f(a) { class A { *g() {} } }", "generator", "f", 1),
+        ("function* f(a) { yield* a; }", "yield*", "f", 1),
         ("var h = function (a, b, c) { delete a; };", "delete of a name", "h", 3),
-        ("var k = (a = 1, b) => { class A { *z() {} } };", "generator", "k", 0),
+        ("var k = (a = 1, b) => { delete a; };", "delete of a name", "k", 0),
     ] {
         let main = compile(source, 1 << 20).expect(source);
         assert_eq!((main.not_built, not_built(&main)), (None, Some(what)), "{source}");
@@ -128,9 +128,8 @@ fn a_function_with_something_not_built_is_made_and_stops_when_called() {
     // The program's own code is not a function a program can leave uncalled.
     let error = |source: &str| compile(source, 1 << 20).unwrap_err();
     assert!(compile("async function* g() {}", 1 << 20).is_ok());
+    assert!(compile("class A { *g() {} }", 1 << 20).is_ok());
     assert_eq!(error("delete a"), CompileError::Unsupported("delete of a name"));
-    // Nor is what a class runs when it is made.
-    assert_eq!(error("class A { *g() {} }"), CompileError::Unsupported("generator"));
 }
 
 #[test]
@@ -138,7 +137,7 @@ fn errors_say_which_kind_they_are() {
     let error = |source: &str| compile(source, 1 << 20).unwrap_err();
     assert!(matches!(error("var = 1"), CompileError::Syntax(_)));
     assert!(matches!(error("let a; let a;"), CompileError::Syntax(_)));
-    assert_eq!(error("class A { *g() {} }"), CompileError::Unsupported("generator"));
+    assert_eq!(error("delete a"), CompileError::Unsupported("delete of a name"));
     // A private name is made once for each time the class is.
     let private = compile("class A { #a = 1; #b() {} }", 1 << 20).expect("compiles").to_string();
     assert_eq!(private.matches("NewPrivate").count(), 2, "{private}");

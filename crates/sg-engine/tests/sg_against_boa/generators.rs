@@ -84,12 +84,62 @@ fn generators_answer_as_chrome_does() {
     as_chrome("GENERATORS", GENERATORS.iter().map(|p| (*p).to_owned()).collect());
 }
 
+#[test]
+fn generator_methods_and_block_declarations_work() {
+    let program = "
+        const k = 'comp';
+        const obj = {
+            v: 10,
+            *m(x) { yield this.v; yield x; },
+            *[k]() { yield 42; },
+        };
+        class Base { baseVal() { return 'b'; } }
+        class Sub extends Base {
+            *inst() { yield super.baseVal(); yield 1; }
+            static *stat() { yield 2; }
+            *#priv() { yield 3; }
+            runPriv() { return [...this.#priv()]; }
+        }
+        const blockOut = [];
+        {
+            function* g() { yield 7; yield 8; }
+            blockOut.push(...g());
+        }
+        let sloppyBlock = [];
+        {
+            function* sg() { yield 9; }
+            sloppyBlock.push(...sg());
+        }
+        const sub = new Sub();
+        print(
+            [...obj.m(20)].join(','),
+            obj.m.name,
+            [...obj.comp()].join(','),
+            obj.comp.name,
+            [...sub.inst()].join(','),
+            [...Sub.stat()].join(','),
+            sub.runPriv().join(','),
+            blockOut.join(','),
+            sloppyBlock.join(','),
+            typeof g,
+        );
+    ";
+    super::on_script_thread(move || {
+        for stress in [0, 1] {
+            assert_eq!(
+                sg_engine::SgEngine::with_stress(stress)
+                    .try_run(program)
+                    .map(|o| o.render())
+                    .as_deref(),
+                Ok("10,20 m 42 comp b,1 2 3 7,8 9 undefined\n# ok\n")
+            );
+        }
+    });
+}
+
 /// What is not built yet: each stops the program, where it is created or where it is first used.
 const MUST_STOP: &[&str] = &[
     "function* g() { yield* [1, 2]; } print(g().next().value);",
-    "'use strict'; { function* g() { yield 1; } print(g().next().value); }",
-    "var o = { *m() { yield 1; } }; print(o.m().next().value);",
-    "class C { *m() { yield 1; } } print(new C().m().next().value);",
     // The words of the error name the function as the program wrote it.
     "function* g() {} try { new g(); } catch (e) { print(e.message); }",
     // A function from text.

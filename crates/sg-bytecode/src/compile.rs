@@ -967,8 +967,7 @@ impl<'a> Body<'a, '_> {
                         private_methods |= !m.is_static();
                     }
                     match m.kind() {
-                        MethodDefinitionKind::Ordinary | MethodDefinitionKind::Get | MethodDefinitionKind::Set | MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator => {}
-                        MethodDefinitionKind::Generator => return unsupported("generator"),
+                        MethodDefinitionKind::Ordinary | MethodDefinitionKind::Get | MethodDefinitionKind::Set | MethodDefinitionKind::Async | MethodDefinitionKind::Generator | MethodDefinitionKind::AsyncGenerator => {}
                     }
                 }
                 ClassElement::FieldDefinition(f) | ClassElement::StaticFieldDefinition(f) => {
@@ -1113,7 +1112,7 @@ impl<'a> Body<'a, '_> {
                     let ClassElementName::PrivateName(name) = m.name() else { continue };
                     let name = name.description();
                     let ctx = Context { home: if m.is_static() { Home::Class } else { Home::Prototype }, ..Context::default() };
-                    let method = Flags { strict: true, method: true, generator: matches!(m.kind(), MethodDefinitionKind::AsyncGenerator), async_fn: matches!(m.kind(), MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator), ..Flags::default() };
+                    let method = Flags { strict: true, method: true, generator: matches!(m.kind(), MethodDefinitionKind::Generator | MethodDefinitionKind::AsyncGenerator), async_fn: matches!(m.kind(), MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator), ..Flags::default() };
                     let hash = if self.unit.text(name).starts_with('#') { "" } else { "#" };
                     let (k, g, s) = (self.temp()?, self.temp()?, self.temp()?);
                     let accessor = matches!(m.kind(), MethodDefinitionKind::Get | MethodDefinitionKind::Set);
@@ -1177,7 +1176,7 @@ impl<'a> Body<'a, '_> {
                         _ => ("", 0),
                     };
                     let ctx = Context { home: if m.is_static() { Home::Class } else { Home::Prototype }, ..Context::default() };
-                    let method = Flags { strict: true, method: true, generator: matches!(m.kind(), MethodDefinitionKind::AsyncGenerator), async_fn: matches!(m.kind(), MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator), ..Flags::default() };
+                    let method = Flags { strict: true, method: true, generator: matches!(m.kind(), MethodDefinitionKind::Generator | MethodDefinitionKind::AsyncGenerator), async_fn: matches!(m.kind(), MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator), ..Flags::default() };
                     self.number_key = is_number(key);
                     self.function_in(ctx, literal, prefix, false, method, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), a)?;
                     if literal.is_none() {
