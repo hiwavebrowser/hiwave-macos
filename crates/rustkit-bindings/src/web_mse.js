@@ -15,6 +15,7 @@
     delete g.__rustkit_mse_handle;
     var timeRanges = __rk.timeRanges;
     var binary = __rk.binaryDecode;
+    var stashBytes = __rk.stashBytes;
     function task(f) { __rk.queueTask(f); }
     var ET = g.EventTarget;
     var KEY = {};
@@ -183,14 +184,22 @@
             if (!call(0, 0, 'mseEvict', m.id, st.index, m.now || 0, size)) {
                 throw sbError('appendBuffer', 'The SourceBuffer is full, and cannot free space to append additional buffers.', 'QuotaExceededError');
             }
-            var bytes = binary(data);
+            var payload = stashBytes ? stashBytes(data) : binary(data);
+            var isKey = typeof payload === 'number';
             st.updating = true;
             var run = ++st.run;
             task(function () {
+                if (st.run !== run || st.removed) {
+                    if (isKey) call(0, 0, 'mseDropBytes', payload);
+                    return;
+                }
                 fire(sb, 'updatestart');
                 task(function () {
-                    if (st.run !== run || st.removed) return;
-                    var out = call(0, 0, 'mseAppend', m.id, st.index, st.windowStart, st.windowEnd, bytes);
+                    if (st.run !== run || st.removed) {
+                        if (isKey) call(0, 0, 'mseDropBytes', payload);
+                        return;
+                    }
+                    var out = call(0, 0, 'mseAppend', m.id, st.index, st.windowStart, st.windowEnd, payload);
                     if (out === null || out === undefined) {
                         // MSE §3.5.3 append error, then end of stream with "decode".
                         st.updating = false;

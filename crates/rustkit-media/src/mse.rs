@@ -565,6 +565,17 @@ impl SourceBuffer {
     /// as Chrome 148 shows frame 0 at 0 s (media_mse_frame_cft148 seg1); the same in a
     /// small hole before a range ([`range_at`]). None when no range plays at `t`.
     pub fn video_run(&self, t: f64) -> Option<(&Codec, Vec<&CodedFrame>, f64)> {
+        let (codec, gop, at, pts) = self.video_gop(t)?;
+        Some((codec, gop[..=at].to_vec(), pts))
+    }
+
+    /// Full GOP slice containing the video frame at `t`: the decoder configuration, all
+    /// frames from the sync frame through the end of that GOP (before the next sync frame)
+    /// in decode order, the decode-order index of the shown frame within the slice, and
+    /// its presentation time. Keeping the full GOP prevents B-frame reordering from
+    /// shrinking the slice on P-frames and lets the decoder feed ahead to flush reordered
+    /// reference pictures.
+    pub fn video_gop(&self, t: f64) -> Option<(&Codec, Vec<&CodedFrame>, usize, f64)> {
         const EPS: f64 = 1e-6;
         let track = self.tracks.iter().find(|t| t.video)?;
         let frames = &track.frames;
@@ -582,8 +593,12 @@ impl SourceBuffer {
         order.sort_by(|a, b| a.dts.total_cmp(&b.dts));
         let at = order.iter().position(|f| std::ptr::eq(*f, shown))?;
         let start = order[..=at].iter().rposition(|f| f.sync)?;
+        let end = order[start + 1..]
+            .iter()
+            .position(|f| f.sync)
+            .map_or(order.len(), |rel| start + 1 + rel);
         let codec = track.configs.get(shown.config as usize)?;
-        Some((codec, order[start..=at].to_vec(), shown.pts))
+        Some((codec, order[start..end].to_vec(), at - start, shown.pts))
     }
 }
 
@@ -1313,5 +1328,58 @@ mod tests {
     fn a_media_segment_before_any_init_is_an_error() {
         let mut sb = SourceBuffer::new();
         assert!(sb.append(&fixture("av/seg1.m4s")).is_err());
+    }
+
+    #[test]
+    fn video_gop_keeps_full_gop_across_b_frame_reordering() {
+        let mut sb = SourceBuffer::new();
+        sb.tracks.push(TrackBuffer {
+            video: true,
+            codec: Codec::Avc(vec![1, 2, 3]),
+            configs: vec![Codec::Avc(vec![1, 2, 3])],
+            config: 0,
+            id: 1,
+            timescale: 10,
+            edit_start: 0,
+            need_sync: false,
+            longest: 0.0,
+            ranges: vec![],
+            frames: vec![],
+        });
+        let frame = |dts: i64, pts: i64, sync: bool| fmp4::Frame {
+            track: 1,
+            dts,
+            pts,
+            duration: 1,
+            sync,
+            data: 0..1,
+        };
+        // GOP 1 (dts 0..5): I(pts=0), P(pts=3), B(pts=1), B(pts=2), P(pts=4)
+        // GOP 2 (dts 5..7): I(pts=5), P(pts=6)
+        let frames = vec![
+            frame(0, 0, true),
+            frame(1, 3, false),
+            frame(2, 1, false),
+            frame(3, 2, false),
+            frame(4, 4, false),
+            frame(5, 5, true),
+            frame(6, 6, false),
+        ];
+        sb.add_group(&[0], frames).unwrap();
+
+        // Showing B(pts=0.2) is dts index 3 in GOP 1 (len 5).
+        let (_, gop_b, idx_b, pts_b) = sb.video_gop(0.25).expect("B frame");
+        assert_eq!((gop_b.len(), idx_b), (5, 3));
+        assert!((pts_b - 0.2).abs() < 1e-6);
+
+        // Next frame P(pts=0.3) is dts index 1 — full GOP still has len 5 (never shrinks).
+        let (_, gop_p, idx_p, pts_p) = sb.video_gop(0.35).expect("P frame");
+        assert_eq!((gop_p.len(), idx_p), (5, 1));
+        assert!((pts_p - 0.3).abs() < 1e-6);
+
+        // GOP 2 starts cleanly at the next sync frame (len 2).
+        let (_, gop2, idx2, pts2) = sb.video_gop(0.55).expect("GOP 2");
+        assert_eq!((gop2.len(), idx2), (2, 0));
+        assert!((pts2 - 0.5).abs() < 1e-6);
     }
 }

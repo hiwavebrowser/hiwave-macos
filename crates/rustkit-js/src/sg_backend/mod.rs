@@ -152,6 +152,7 @@ impl SgRuntime {
             console_state: console::SgConsoleState::default(),
             total_parses: total_parses.clone(),
             byte_stash: byte_stash.clone(),
+            next_stash_key: Cell::new(1u64 << 40),
             pixel_slot: pixel_slot.clone(),
             blobs: blobs.clone(),
             modules: modules.clone(),

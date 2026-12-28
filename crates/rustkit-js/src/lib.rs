@@ -911,6 +911,13 @@ impl JsRuntime {
         self.sg.byte_stash.borrow_mut().remove(&key);
     }
 
+    /// Shared handle to the runtime's raw byte stash (`__rk.stashBytes` / `__rk.takeBytes`),
+    /// allowing host bindings such as MSE `appendBuffer` to consume binary `ArrayBuffer`
+    /// payloads directly without UTF-16/UTF-8 string conversion.
+    pub fn byte_stash(&self) -> std::rc::Rc<std::cell::RefCell<std::collections::HashMap<u64, Vec<u8>>>> {
+        self.sg.byte_stash.clone()
+    }
+
     /// Define a global function `name` that calls `function`.
     pub fn register_host_function(
         &mut self,
