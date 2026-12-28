@@ -108,6 +108,19 @@ impl HeapStore {
         Ok(atom)
     }
 
+    pub(crate) fn concat_strings_impl(&self, a: &Cell<Value>, b: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        let len_a = self.heap.read_data(a.get(), 0).expect("string a length") as u32;
+        let len_b = self.heap.read_data(b.get(), 0).expect("string b length") as u32;
+        let total = len_a.checked_add(len_b).ok_or(OutOfMemory)?;
+        let scope = self.heap.scope();
+        let dst = scope.alloc_data(crate::STRING_KIND, 1 + total.div_ceil(4)).map_err(crate::oom)?;
+        scope.set_data(dst, 0, total.into());
+        let dst_val = scope.get(dst);
+        assert!(self.heap.copy_units(dst_val, 1, 0, a.get(), 1, len_a), "copy string a");
+        assert!(self.heap.copy_units(dst_val, 1, len_a as usize, b.get(), 1, len_b), "copy string b");
+        Ok(dst_val)
+    }
+
     pub(crate) fn atom_impl(&self, atom: u32) -> Value {
         let value = self.roots.atoms.borrow()[atom as usize];
         debug_assert!(!value.is_undefined(), "reading swept atom {atom}");

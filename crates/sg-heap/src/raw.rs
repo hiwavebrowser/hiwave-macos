@@ -146,6 +146,67 @@ impl<W: Word> Heap<W> {
         Some(f(slice))
     }
 
+    /// Copies `units` directly into a data object starting at `first_word` plus `unit_offset` 16-bit units.
+    pub fn write_units(&self, object: W, first_word: u32, unit_offset: usize, units: &[u16]) -> bool {
+        const { assert!(cfg!(target_endian = "little"), "a word's lowest bits are its first unit") };
+        self.lent.assert_none("a write");
+        let Some((addr, header)) = self.object_at(object) else { return false };
+        let Some(end_units) = unit_offset.checked_add(units.len()) else { return false };
+        let words = u64::from(first_word) + (end_units as u64).div_ceil(4);
+        if header & DATA == 0 || words > header_slots(header) as u64 {
+            return false;
+        }
+        let at = addr + (HEADER_WORDS as u64 + u64::from(first_word)) * 8 + (unit_offset as u64) * 2;
+        // SAFETY: `words <= header_slots(header)` guarantees `[at, at + units.len() * 2)` lies inside this
+        // initialized data object, is 2-byte aligned, has no active loans (`assert_none`), and cannot overlap `units`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                units.as_ptr(),
+                std::ptr::with_exposed_provenance_mut::<u16>(at as usize),
+                units.len(),
+            );
+        }
+        true
+    }
+
+    /// Copies `units` 16-bit units directly from `src` into `dst` without allocating an intermediate buffer.
+    pub fn copy_units(
+        &self,
+        dst: W,
+        dst_first: u32,
+        dst_unit_offset: usize,
+        src: W,
+        src_first: u32,
+        units: u32,
+    ) -> bool {
+        const { assert!(cfg!(target_endian = "little"), "a word's lowest bits are its first unit") };
+        self.lent.assert_none("a write");
+        let Some((dst_addr, dst_header)) = self.object_at(dst) else { return false };
+        let Some((src_addr, src_header)) = self.object_at(src) else { return false };
+        let Some(dst_end) = dst_unit_offset.checked_add(units as usize) else { return false };
+        let dst_words = u64::from(dst_first) + (dst_end as u64).div_ceil(4);
+        let src_words = u64::from(src_first) + u64::from(units).div_ceil(4);
+        if dst_header & DATA == 0
+            || src_header & DATA == 0
+            || dst_words > header_slots(dst_header) as u64
+            || src_words > header_slots(src_header) as u64
+        {
+            return false;
+        }
+        let dst_at = dst_addr + (HEADER_WORDS as u64 + u64::from(dst_first)) * 8 + (dst_unit_offset as u64) * 2;
+        let src_at = src_addr + (HEADER_WORDS as u64 + u64::from(src_first)) * 8;
+        // SAFETY: both ranges were bounds-checked against their respective data objects, are 2-byte aligned,
+        // and no loans exist. `ptr::copy` handles aliasing cleanly if `dst == src`.
+        unsafe {
+            std::ptr::copy(
+                std::ptr::with_exposed_provenance::<u16>(src_at as usize),
+                std::ptr::with_exposed_provenance_mut::<u16>(dst_at as usize),
+                units as usize,
+            );
+        }
+        true
+    }
+
     pub fn shape_of(&self, object: W) -> Option<u64> {
         // SAFETY: the second word of an object is its shape word.
         self.object_at(object).map(|(addr, _)| unsafe { space::read(addr + 8) })

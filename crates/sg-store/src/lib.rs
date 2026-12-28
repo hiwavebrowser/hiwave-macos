@@ -572,11 +572,12 @@ impl Store for HeapStore {
         let scope = self.heap.scope();
         let string = scope.alloc_data(STRING_KIND, 1 + length.div_ceil(4)).map_err(oom)?;
         scope.set_data(string, 0, length.into());
-        for (i, four) in (1..).zip(units.chunks(4)) {
-            let word = four.iter().rev().fold(0, |word, &unit| word << 16 | u64::from(unit));
-            scope.set_data(string, i, word);
-        }
+        assert!(self.heap.write_units(scope.get(string), 1, 0, units), "string units fit");
         Ok(scope.get(string))
+    }
+
+    fn concat_strings(&self, a: &Cell<Value>, b: &Cell<Value>) -> Result<Value, OutOfMemory> {
+        self.concat_strings_impl(a, b)
     }
 
     /// `f` gets the units where they are, so while it runs the store may be read and nothing more: allocating,
