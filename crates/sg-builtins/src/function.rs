@@ -34,7 +34,7 @@ const RESTRICTED: &str =
     "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
 
 /// Finds the innermost active frame whose callee is `target`, walking across synchronous native callback bridges.
-fn find_active_frame<'s, S: Store>(cx: &Scope<'_, S>, args: &'s Args<'s>, target: Local<'s>) -> Option<(&'s Args<'s>, usize)> {
+fn find_active_frame<'s, S: Store>(cx: &Scope<'_, S>, args: Args<'s>, target: Local<'s>) -> Option<(Args<'s>, usize)> {
     let mut chain = args;
     let mut depth = 0;
     loop {
@@ -44,7 +44,7 @@ fn find_active_frame<'s, S: Store>(cx: &Scope<'_, S>, args: &'s Args<'s>, target
             }
             depth += 1;
         } else if let Some((_, parent)) = chain.callback_parent() {
-            chain = parent;
+            chain = *parent;
             depth = 0;
         } else {
             return None;
@@ -59,7 +59,7 @@ fn get_caller<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     if !cx.is_sloppy_function(target) {
         return Err(cx.type_error(RESTRICTED));
     }
-    let Some((chain, depth)) = find_active_frame(cx, &args, target) else {
+    let Some((chain, depth)) = find_active_frame(cx, args, target) else {
         return Ok(cx.null());
     };
     let Some((caller_callee, caller_f, _, _)) = chain.frame(depth + 1) else {
@@ -78,7 +78,7 @@ fn get_arguments<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
     if !cx.is_sloppy_function(target) {
         return Err(cx.type_error(RESTRICTED));
     }
-    let Some((chain, depth)) = find_active_frame(cx, &args, target) else {
+    let Some((chain, depth)) = find_active_frame(cx, args, target) else {
         return Ok(cx.null());
     };
     let Some((base, f, argc)) = chain.frame_args_info(depth) else {
