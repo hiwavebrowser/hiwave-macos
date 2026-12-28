@@ -1936,6 +1936,7 @@ impl Renderer {
             // rest clip to their bounding boxes.
             let mut clip_path_layers = 0usize;
             let mut cleared = false;
+            let mut flat = (!grouped && !has_backdrop && self.defer_layers()).then(DeferredFrame::default);
             let mut layers: Vec<(wgpu::TextureView, LayerEffect)> = Vec::new();
             // One entry per open clip: whether its `PopClip` closes a
             // `PushClipPath` layer.
@@ -2001,11 +2002,14 @@ impl Renderer {
                     continue;
                 }
                 let culled = self.culled(cmd);
-                if self.order_flush_needed(commands, i, culled) {
-                    self.stats.overlap_flushes += 1;
-                    self.flush_mid_stream(target, &layers, &mut cleared)?;
-                } else if !culled && self.batches_full() && !is_decoration(cmd) {
-                    self.flush_mid_stream(target, &layers, &mut cleared)?;
+                let overlap = self.order_flush_needed(commands, i, culled);
+                self.stats.overlap_flushes += u64::from(overlap);
+                if overlap || (!culled && self.batches_full() && !is_decoration(cmd)) {
+                    if let Some(frame) = flat.as_mut() {
+                        self.flush_flat(frame, target, &mut cleared, false);
+                    } else {
+                        self.flush_mid_stream(target, &layers, &mut cleared)?;
+                    }
                 }
                 if culled {
                     continue;
@@ -2021,7 +2025,9 @@ impl Renderer {
             while !layers.is_empty() {
                 self.end_opacity_layer(target, &mut layers, &mut cleared)?;
             }
-            if cleared {
+            if let Some(frame) = flat.as_mut().filter(|frame| frame.base_used) {
+                self.flush_flat(frame, target, &mut cleared, true);
+            } else if cleared {
                 self.flush_batches_to(target, false)?;
             } else {
                 self.flush_to(target)?;
@@ -2140,6 +2146,33 @@ impl Renderer {
             && self.path_vertices.is_empty()
             && self.image_vertices.is_empty()
             && self.color_glyph_vertices.is_empty())
+    }
+
+    /// On one target, paint order requires separate draws, not a new render pass per
+    /// overlap. Record a bounded run together. Once recorded, none of its arena
+    /// slices can be used by a later draw (there are no pending layer composites).
+    fn flush_flat(
+        &mut self,
+        frame: &mut DeferredFrame,
+        target: &wgpu::TextureView,
+        cleared: &mut bool,
+        last: bool,
+    ) {
+        self.defer_flush(frame);
+        if frame.base.is_empty() {
+            return;
+        }
+        if !last && frame.base.len() < 128 {
+            let arena = lock_arena(&self.arena);
+            if arena.buffers.is_empty() && arena.open.len() < 4 * 1024 * 1024 {
+                return;
+            }
+        }
+        let load = if *cleared { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(self.first_clear()) };
+        self.record_pass(target, load, &frame.base);
+        *cleared = true;
+        frame.base.clear();
+        lock_arena(&self.arena).clear();
     }
 
     /// Draw the batches now, into the innermost open opacity layer or, with
