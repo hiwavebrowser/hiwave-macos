@@ -113,11 +113,11 @@ fn not_built(f: &sg_bytecode::Function) -> Option<&'static str> {
 #[test]
 fn a_function_with_something_not_built_is_made_and_stops_when_called() {
     for (source, what, name, length) in [
-        ("var o = { m(a, b) { import('a', 0); } };", "import attributes", "m", 2),
-        ("class A { m() { import('a', 0); } }", "import attributes", "m", 0),
-        ("function f(a) { import('a', 0); }", "import attributes", "f", 1),
-        ("var h = function (a, b, c) { import('a', 0); };", "import attributes", "h", 3),
-        ("var k = (a = 1, b) => { import('a', 0); };", "import attributes", "k", 0),
+        ("var o = { m(a, b) { import.defer('a'); } };", "import phase", "m", 2),
+        ("class A { m() { import.defer('a'); } }", "import phase", "m", 0),
+        ("function f(a) { import.defer('a'); }", "import phase", "f", 1),
+        ("var h = function (a, b, c) { import.defer('a'); };", "import phase", "h", 3),
+        ("var k = (a = 1, b) => { import.defer('a'); };", "import phase", "k", 0),
     ] {
         let main = compile(source, 1 << 20).expect(source);
         assert_eq!((main.not_built, not_built(&main)), (None, Some(what)), "{source}");
@@ -133,7 +133,8 @@ fn a_function_with_something_not_built_is_made_and_stops_when_called() {
     assert!(compile("class A { m() { super.x += 1; } }", 1 << 20).is_ok());
     assert!(compile("delete a", 1 << 20).is_ok());
     assert!(compile("delete this?.a", 1 << 20).is_ok());
-    assert_eq!(error("import('a', 0)"), CompileError::Unsupported("import attributes"));
+    assert!(compile("import('a', 0)", 1 << 20).is_ok());
+    assert_eq!(error("import.defer('a')"), CompileError::Unsupported("import phase"));
 }
 
 #[test]
@@ -141,7 +142,7 @@ fn errors_say_which_kind_they_are() {
     let error = |source: &str| compile(source, 1 << 20).unwrap_err();
     assert!(matches!(error("var = 1"), CompileError::Syntax(_)));
     assert!(matches!(error("let a; let a;"), CompileError::Syntax(_)));
-    assert_eq!(error("import('a', 0)"), CompileError::Unsupported("import attributes"));
+    assert_eq!(error("import.defer('a')"), CompileError::Unsupported("import phase"));
     // A private name is made once for each time the class is.
     let private = compile("class A { #a = 1; #b() {} }", 1 << 20).expect("compiles").to_string();
     assert_eq!(private.matches("NewPrivate").count(), 2, "{private}");
