@@ -18,7 +18,7 @@ checked is in section 7 and in `docs/GATES.md`.
 1. Licences with source or file-level obligations (MPL-2.0)
 2. Works that are not Cargo crates (Chart.js, Unicode CLDR data, SQLite, the Rust standard library)
 3. Vendored and modified source (`third_party/`: Boa, with code ported from V8, atoi_simd and Go; regress), and code adapted from Chromium and Skia in HiWave's own crates
-4. Rust crates in the dependency closure of the `hiwave` binary (421 crates), by licence, with each licence text once
+4. Rust crates in the dependency closure of the `hiwave` binary (376 crates), by licence, with each licence text once
 5. Crates under more than one licence at once, and licence files reproduced in full
 6. What is in the repository but does not ship
 7. How this file was made, and what was not verified
@@ -359,7 +359,7 @@ Chromium 148.0.7778.216. Changes: the parts named were rewritten in Rust, in 202
 
 Every crate `cargo tree -p hiwave-app -e normal` reports for
 `aarch64-apple-darwin` and `x86_64-apple-darwin`, HiWave's own crates left out.
-394 of them are compiled and linked into the binary. The other 27 are
+354 of them are compiled and linked into the binary. The other 22 are
 procedural macros (marked in their entries): they run at build time and are
 not linked, but the code they generate is, so they are listed too.
 
@@ -370,7 +370,7 @@ copied from the licence files inside each published crate; where a crate ships
 none, the entry says so and gives the `authors` field of its `Cargo.toml`
 instead.
 
-### MIT License (`MIT`): 354 crates
+### MIT License (`MIT`): 309 crates
 
 - **addr 0.15.6** (declared `MIT/Apache-2.0`). Copyright (c) 2016 Rushmore Mushambi. <https://github.com/addr-rs/addr>
 - **addr2line 0.25.1** (declared `Apache-2.0 OR MIT`). Copyright (c) 2016-2018 The gimli Developers. <https://github.com/gimli-rs/addr2line>
@@ -380,12 +380,10 @@ instead.
 - **aes-gcm 0.10.3** (declared `Apache-2.0 OR MIT`). Copyright (c) 2019 The RustCrypto Project Developers. <https://github.com/RustCrypto/AEADs>
 - **ahash 0.8.12** (declared `MIT OR Apache-2.0`). Copyright (c) 2018 Tom Kaitchuck. <https://github.com/tkaitchuck/ahash>
 - **aho-corasick 1.1.4** (declared `Unlicense OR MIT`). Copyright (c) 2015 Andrew Gallant. <https://github.com/BurntSushi/aho-corasick>
-- **aligned-vec 0.6.4** (declared `MIT`). Copyright (c) 2022 sarah. <https://github.com/sarah-ek/aligned-vec/>
 - **allocator-api2 0.2.21** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Zakarum. <https://github.com/zakarumych/allocator-api2>
 - **anyhow 1.0.100** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/anyhow>
 - **argon2 0.5.3** (declared `MIT OR Apache-2.0`). Copyright (c) 2021-2024 The RustCrypto Project Developers. <https://github.com/RustCrypto/password-hashes/tree/master/argon2>
 - **arrayvec 0.7.8** (declared `MIT OR Apache-2.0`). Copyright (c) Ulrik Sverdrup "bluss" 2015-2023. <https://github.com/bluss/arrayvec>
-- **async-channel 2.5.0** (declared `Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: Stjepan Glavina. <https://github.com/smol-rs/async-channel>
 - **atomic-waker 1.1.2** (declared `Apache-2.0 OR MIT`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/smol-rs/atomic-waker>
 - **backtrace 0.3.76** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 Alex Crichton. <https://github.com/rust-lang/backtrace-rs>
 - **base64 0.22.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2015 Alice Maz. <https://github.com/marshallpierce/rust-base64>
@@ -399,7 +397,6 @@ instead.
 - **block-buffer 0.10.4** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2019 The RustCrypto Project Developers. <https://github.com/RustCrypto/utils>
 - **block2 0.6.2** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: Mads Marquart. <https://github.com/madsmtm/objc2>
 - **boa_ast 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_ast` and modified by HiWave, see section 3]
-- **boa_engine 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_engine` and modified by HiWave, see section 3]
 - **boa_gc 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_gc` and modified by HiWave, see section 3]
 - **boa_icu_provider 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa>
 - **boa_interner 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa>
@@ -413,7 +410,6 @@ instead.
 - **byteorder-lite 0.1.0** (declared `Unlicense OR MIT`). Copyright (c) 2015 Andrew Gallant. <https://github.com/image-rs/byteorder-lite>
 - **bytes 1.11.1** (declared `MIT`). Copyright (c) 2018 Carl Lerche. <https://github.com/tokio-rs/bytes>
 - **cfg-if 1.0.4** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 Alex Crichton. <https://github.com/rust-lang/cfg-if>
-- **chacha20 0.10.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2019-2026 The RustCrypto Project Developers. <https://github.com/RustCrypto/stream-ciphers>
 - **chrono 0.4.42** (declared `MIT OR Apache-2.0`). Copyright (c) 2014, Kang Seonghoon. <https://github.com/chronotope/chrono>
 - **cipher 0.4.4** (declared `MIT OR Apache-2.0`). Copyright (c) 2016-2020 RustCrypto Developers. <https://github.com/RustCrypto/traits>
 - **cobs 0.3.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2015 The cobs.rs Developers. <https://github.com/jamesmunns/cobs.rs>
@@ -422,7 +418,6 @@ instead.
 - **cocoa-foundation 0.1.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
 - **cocoa-foundation 0.2.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
 - **color_quant 1.1.0** (declared `MIT`). Copyright (c) 2016 PistonDevelopers. <https://github.com/image-rs/color_quant.git>
-- **concurrent-queue 2.5.0** (declared `Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: Stjepan Glavina, Taiki Endo, John Nunley. <https://github.com/smol-rs/concurrent-queue>
 - **core-foundation 0.10.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
 - **core-foundation 0.9.4** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
 - **core-foundation-sys 0.8.7** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
@@ -435,7 +430,6 @@ instead.
 - **core_maths 0.1.1** (declared `MIT`). Copyright (c) 2024 Robert Bastian. <https://github.com/robertbastian/core_maths>
 - **cow-utils 0.1.3** (declared `MIT`). Copyright (c) 2020 Ingvar Stepanyan. <https://github.com/RReverser/cow-utils-rs>
 - **cpufeatures 0.2.17** (declared `MIT OR Apache-2.0`). Copyright (c) 2020-2025 The RustCrypto Project Developers. <https://github.com/RustCrypto/utils>
-- **cpufeatures 0.3.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2020-2026 The RustCrypto Project Developers. <https://github.com/RustCrypto/utils> [x86_64 builds only]
 - **crc32fast 1.5.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors. <https://github.com/srijs/rust-crc32fast>
 - **critical-section 1.2.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2022 The critical-section authors. <https://github.com/rust-embedded/critical-section>
 - **crossbeam-channel 0.5.15** (declared `MIT OR Apache-2.0`). Copyright (c) 2019 The Crossbeam Project Developers; Copyright (c) 2009 The Go Authors. All rights reserved. <https://github.com/crossbeam-rs/crossbeam>
@@ -444,8 +438,6 @@ instead.
 - **crossbeam-utils 0.8.21** (declared `MIT OR Apache-2.0`). Copyright (c) 2019 The Crossbeam Project Developers. <https://github.com/crossbeam-rs/crossbeam>
 - **crypto-common 0.1.7** (declared `MIT OR Apache-2.0`). Copyright (c) 2021 RustCrypto Developers. <https://github.com/RustCrypto/traits>
 - **ctr 0.9.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2022 RustCrypto Developers; Copyright (c) 2018 Artyom Pavlov. <https://github.com/RustCrypto/block-modes>
-- **dashmap 6.2.1** (declared `MIT`). Copyright (c) 2019 Acrimon. <https://github.com/xacrimon/dashmap>
-- **deranged 0.5.8** (declared `MIT OR Apache-2.0`). Copyright 2024 Jacob Pratt et al; Copyright (c) 2024 Jacob Pratt et al. <https://github.com/jhpratt/deranged>
 - **digest 0.10.7** (declared `MIT OR Apache-2.0`). Copyright (c) 2017 Artyom Pavlov. <https://github.com/RustCrypto/traits>
 - **dirs 5.0.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2019 dirs-rs contributors. <https://github.com/soc/dirs-rs>
 - **dirs-sys 0.4.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2019 dirs-rs contributors. <https://github.com/dirs-dev/dirs-sys-rs>
@@ -453,23 +445,15 @@ instead.
 - **dispatch2 0.3.0** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: Mads Marquart, Mary. <https://github.com/madsmtm/objc2>
 - **displaydoc 0.2.5** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Jane Lusby. <https://github.com/yaahc/displaydoc> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **document-features 0.2.12** (declared `MIT OR Apache-2.0`). Copyright (c) 2020 Olivier Goffart <ogoffart@sixtyfps.io>. <https://github.com/slint-ui/document-features> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
-- **dynify 0.1.2** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Loi Chyan. <https://github.com/loichyan/dynify>
-- **dynify-macros 0.1.2** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Loi Chyan. <https://github.com/loichyan/dynify> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **either 1.15.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2015. <https://github.com/rayon-rs/either>
-- **equator 0.4.2** (declared `MIT`). Copyright (c) 2023 sarah. <https://github.com/sarah-ek/equator/>
-- **equator-macro 0.4.2** (declared `MIT`). Copyright (c) 2023 sarah. <https://github.com/sarah-ek/equator/> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **equivalent 1.0.2** (declared `Apache-2.0 OR MIT`). Copyright (c) 2016--2023. <https://github.com/indexmap-rs/equivalent>
 - **erased-serde 0.4.12** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/erased-serde>
-- **event-listener 5.4.1** (declared `Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: Stjepan Glavina, John Nunley. <https://github.com/smol-rs/event-listener>
-- **event-listener-strategy 0.5.4** (declared `Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: John Nunley. <https://github.com/smol-rs/event-listener-strategy>
 - **fallible-iterator 0.3.0** (declared `MIT/Apache-2.0`). Copyright (c) 2015 The rust-openssl-verify Developers. <https://github.com/sfackler/rust-fallible-iterator>
 - **fallible-streaming-iterator 0.1.9** (declared `MIT/Apache-2.0`). Copyright (c) 2016 The fallible-streaming-iterator Developers. <https://github.com/sfackler/fallible-streaming-iterator>
 - **fast-float2 0.2.4** (declared `MIT OR Apache-2.0`). Copyright 2021 Ivan Smirnov. <https://github.com/Alexhuszagh/fast-float-rust>
 - **fastrand 2.3.0** (declared `Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: Stjepan Glavina. <https://github.com/smol-rs/fastrand>
 - **fdeflate 0.3.7** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: The image-rs Developers. <https://github.com/image-rs/fdeflate>
-- **fixedbitset 0.5.7** (declared `MIT OR Apache-2.0`). Copyright (c) 2015-2017. <https://github.com/petgraph/fixedbitset>
 - **flate2 1.1.5** (declared `MIT OR Apache-2.0`). Copyright (c) 2014-2025 Alex Crichton. <https://github.com/rust-lang/flate2-rs>
-- **float16 0.1.7** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Kathryn Long, Alex Huszagh. <https://github.com/Alexhuszagh/float16>
 - **fnv 1.0.7** (declared `Apache-2.0 / MIT`). Copyright (c) 2017 Contributors. <https://github.com/servo/rust-fnv>
 - **foreign-types 0.5.0** (declared `MIT/Apache-2.0`). Copyright (c) 2017 The foreign-types Developers. <https://github.com/sfackler/foreign-types>
 - **foreign-types-macros 0.2.3** (declared `MIT/Apache-2.0`). Copyright (c) 2017 The foreign-types Developers. <https://github.com/sfackler/foreign-types> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
@@ -477,11 +461,9 @@ instead.
 - **form_urlencoded 1.2.3** (declared `MIT OR Apache-2.0`). Copyright (c) 2013-2016 The rust-url developers. <https://github.com/servo/rust-url>
 - **futures 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
 - **futures-channel 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
-- **futures-concurrency 7.7.1** (declared `MIT OR Apache-2.0`). Copyright 2020 Yoshua Wuyts; Copyright (c) 2020 Yoshua Wuyts. <https://github.com/yoshuawuyts/futures-concurrency>
 - **futures-core 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
 - **futures-executor 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
 - **futures-io 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
-- **futures-lite 2.6.1** (declared `Apache-2.0 OR MIT`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/smol-rs/futures-lite>
 - **futures-macro 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **futures-sink 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
 - **futures-task 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
@@ -489,7 +471,6 @@ instead.
 - **fuzzy-matcher 0.3.7** (declared `MIT`). Copyright (c) 2019 Jinzhou Zhang. <https://github.com/lotabout/fuzzy-matcher>
 - **generic-array 0.14.7** (declared `MIT`). Copyright (c) 2015 Bartłomiej Kamiński. <https://github.com/fizyk20/generic-array.git>
 - **getrandom 0.2.16** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2024 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-random/getrandom>
-- **getrandom 0.4.3** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2026 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-random/getrandom>
 - **ghash 0.5.1** (declared `Apache-2.0 OR MIT`). Copyright (c) 2019 RustCrypto Developers. <https://github.com/RustCrypto/universal-hashes>
 - **gif 0.13.3** (declared `MIT OR Apache-2.0`). Copyright (c) 2015 nwin. <https://github.com/image-rs/image-gif>
 - **gimli 0.32.3** (declared `MIT OR Apache-2.0`). Copyright (c) 2015 The Rust Project Developers. <https://github.com/gimli-rs/gimli>
@@ -513,11 +494,9 @@ instead.
 - **image-webp 0.2.4** (declared `MIT OR Apache-2.0`). No copyright line and no authors field in the published crate. <https://github.com/image-rs/image-webp>
 - **indexmap 2.14.2** (declared `Apache-2.0 OR MIT`). Copyright (c) 2016--2017. <https://github.com/indexmap-rs/indexmap>
 - **inout 0.1.4** (declared `MIT OR Apache-2.0`). Copyright (c) 2022 The RustCrypto Project Developers; Copyright (c) 2022 Artyom Pavlov. <https://github.com/RustCrypto/utils>
-- **intrusive-collections 0.10.3** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Amanieu d'Antras. <https://github.com/Amanieu/intrusive-rs>
 - **ipnet 2.11.0** (declared `MIT OR Apache-2.0`). Copyright 2017 Juniper Networks, Inc. <https://github.com/krisprice/ipnet>
 - **iri-string 0.7.10** (declared `MIT OR Apache-2.0`). Copyright 2019-2024 YOSHIOKA Takuma. <https://github.com/lo48576/iri-string>
 - **itertools 0.13.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2015. <https://github.com/rust-itertools/itertools>
-- **itertools 0.15.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2015. <https://github.com/rust-itertools/itertools>
 - **itoa 1.0.18** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/itoa>
 - **jpeg-decoder 0.3.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 The jpeg-decoder Developers. <https://github.com/image-rs/jpeg-decoder>
 - **keyboard-types 0.7.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2017 Pyfisch. <https://github.com/pyfisch/keyboard-types>
@@ -545,13 +524,9 @@ instead.
 - **new_debug_unreachable 1.0.6** (declared `MIT`). Copyright (c) 2015 Jonathan Reem. <https://github.com/mbrubeck/rust-debug-unreachable>
 - **nu-ansi-term 0.50.3** (declared `MIT`). Copyright (c) 2014 Benjamin Sago; Copyright (c) 2021-2022 The Nushell Project Developers. <https://github.com/nushell/nu-ansi-term>
 - **num-bigint 0.5.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-num/num-bigint>
-- **num-conv 0.2.2** (declared `MIT OR Apache-2.0`). Copyright (c) Jacob Pratt. <https://github.com/jhpratt/num-conv>
 - **num-integer 0.1.47** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-num/num-integer>
 - **num-traits 0.2.19** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-num/num-traits>
 - **num_cpus 1.17.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2015-2025 Sean McArthur. <https://github.com/seanmonstar/num_cpus>
-- **num_enum 0.7.6** (declared `BSD-3-Clause OR MIT OR Apache-2.0`). Copyright (c) 2018, Daniel Wagner-Hall. <https://github.com/illicitonion/num_enum>
-- **num_enum_derive 0.7.6** (declared `BSD-3-Clause OR MIT OR Apache-2.0`). Copyright (c) 2018, Daniel Wagner-Hall. <https://github.com/illicitonion/num_enum> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
-- **num_threads 0.1.7** (declared `MIT OR Apache-2.0`). Copyright 2021 Jacob Pratt; Copyright (c) 2021 Jacob Pratt. <https://github.com/jhpratt/num_threads>
 - **objc 0.2.7** (declared `MIT`). Copyright (c) Steven Sheldon. <http://github.com/SSheldon/rust-objc>
 - **objc-sys 0.3.5** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: Mads Marquart. <https://github.com/madsmtm/objc2>
 - **objc2 0.5.2** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: Steven Sheldon, Mads Marquart. <https://github.com/madsmtm/objc2>
@@ -570,9 +545,7 @@ instead.
 - **objc2-video-toolbox 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **object 0.37.3** (declared `Apache-2.0 OR MIT`). Copyright (c) 2015 The Gimli Developers. <https://github.com/gimli-rs/object>
 - **once_cell 1.21.4** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Aleksey Kladov. <https://github.com/matklad/once_cell>
-- **oneshot 0.2.1** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Linus Färnstrand. <https://github.com/faern/oneshot>
 - **opaque-debug 0.3.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2024 The RustCrypto Project Developers. <https://github.com/RustCrypto/utils>
-- **parking 2.2.1** (declared `Apache-2.0 OR MIT`). Copyright 2014-2020 The Rust Project Developers. <https://github.com/smol-rs/parking>
 - **parking_lot 0.12.5** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 The Rust Project Developers. <https://github.com/Amanieu/parking_lot>
 - **parking_lot_core 0.9.12** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 The Rust Project Developers. <https://github.com/Amanieu/parking_lot>
 - **password-hash 0.5.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2020-2023 RustCrypto Developers. <https://github.com/RustCrypto/traits/tree/master/password-hash>
@@ -584,8 +557,6 @@ instead.
 - **phf_macros 0.14.0** (declared `MIT`). Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi. <https://github.com/rust-phf/rust-phf> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **phf_shared 0.11.3** (declared `MIT`). Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi. <https://github.com/rust-phf/rust-phf>
 - **phf_shared 0.14.0** (declared `MIT`). Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi. <https://github.com/rust-phf/rust-phf>
-- **pin-project 1.1.13** (declared `Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/taiki-e/pin-project>
-- **pin-project-internal 1.1.13** (declared `Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/taiki-e/pin-project> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **pin-project-lite 0.2.16** (declared `Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/taiki-e/pin-project-lite>
 - **pin-utils 0.1.0** (declared `MIT OR Apache-2.0`). Copyright 2018 The pin-utils authors; Copyright (c) 2018 The pin-utils authors. <https://github.com/rust-lang-nursery/pin-utils>
 - **png 0.17.16** (declared `MIT OR Apache-2.0`). Copyright (c) 2015 nwin. <https://github.com/image-rs/image-png>
@@ -593,20 +564,16 @@ instead.
 - **polyval 0.6.2** (declared `Apache-2.0 OR MIT`). Copyright (c) 2019-2023 RustCrypto Developers. <https://github.com/RustCrypto/universal-hashes>
 - **portable-atomic 1.15.0** (declared `Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/taiki-e/portable-atomic>
 - **postcard 1.2.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2019 Anthony James Munns. <https://github.com/jamesmunns/postcard>
-- **powerfmt 0.2.0** (declared `MIT OR Apache-2.0`). Copyright 2023 Jacob Pratt et al; Copyright (c) 2023 Jacob Pratt et al. <https://github.com/jhpratt/powerfmt>
 - **ppv-lite86 0.2.21** (declared `MIT OR Apache-2.0`). Copyright 2019 The CryptoCorrosion Contributors; Copyright (c) 2019 The CryptoCorrosion Contributors. <https://github.com/cryptocorrosion/cryptocorrosion>
 - **precomputed-hash 0.1.1** (declared `MIT`). Copyright (c) 2017 Emilio Cobos Álvarez. <https://github.com/emilio/precomputed-hash>
-- **proc-macro-crate 3.4.0** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Bastian Köcher. <https://github.com/bkchr/proc-macro-crate>
 - **proc-macro2 1.0.104** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay, Alex Crichton. <https://github.com/dtolnay/proc-macro2>
 - **profiling 1.0.17** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Philip Degarmo. <https://github.com/aclysma/profiling>
 - **psl 2.1.175** (declared `MIT/Apache-2.0`). Copyright (c) 2016 Rushmore Mushambi. <https://github.com/addr-rs/psl> [the crate's code; the Public Suffix List it compiles in is MPL-2.0 data, see section 1]
 - **psl-types 2.0.11** (declared `MIT/Apache-2.0`). Copyright (c) 2021 Rushmore Mushambi. <https://github.com/addr-rs/psl-types>
 - **quick-error 2.0.1** (declared `MIT/Apache-2.0`). Copyright (c) 2015 The quick-error Developers. <http://github.com/tailhook/quick-error>
 - **quote 1.0.47** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/quote>
-- **rand 0.10.3** (declared `MIT OR Apache-2.0`). Copyrights in the Rand project are retained by their contributors; Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-random/rand>
 - **rand 0.8.5** (declared `MIT OR Apache-2.0`). Copyrights in the Rand project are retained by their contributors; Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-random/rand>
 - **rand_chacha 0.3.1** (declared `MIT OR Apache-2.0`). Copyrights in the Rand project are retained by their contributors; Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-random/rand>
-- **rand_core 0.10.1** (declared `MIT OR Apache-2.0`). Copyrights in the Rand project are retained by their contributors; Copyright (c) 2018-2026 The Rand Project Developers. <https://github.com/rust-random/rand_core>
 - **rand_core 0.6.4** (declared `MIT OR Apache-2.0`). Copyrights in the Rand project are retained by their contributors; Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-random/rand>
 - **raw-window-handle 0.6.2** (declared `MIT OR Apache-2.0 OR Zlib`). Copyright (c) 2019 Osspial; Copyright (c) 2020 Osspial. <https://github.com/rust-windowing/raw-window-handle>
 - **rayon 1.11.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2010 The Rust Project Developers. <https://github.com/rayon-rs/rayon>
@@ -643,7 +610,6 @@ instead.
 - **simdutf8 0.1.5** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Hans Kratz. <https://github.com/rusticstuff/simdutf8>
 - **siphasher 1.0.1** (declared `MIT/Apache-2.0`). Copyright 2012-2016 The Rust Project Developers; Copyright 2016-2024 Frank Denis. <https://github.com/jedisct1/rust-siphash>
 - **slab 0.4.11** (declared `MIT`). Copyright (c) 2019 Carl Lerche. <https://github.com/tokio-rs/slab>
-- **small_btree 0.1.0** (declared `Unlicense OR MIT`). No copyright line in the published crate; Cargo.toml authors: boa-dev. <https://github.com/boa-dev/boa>
 - **smallvec 1.15.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2018 The Servo Project Developers. <https://github.com/servo/rust-smallvec>
 - **socket2 0.6.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 Alex Crichton. <https://github.com/rust-lang/socket2>
 - **spin 0.9.9** (declared `MIT`). Copyright (c) 2014 Mathijs van de Nes. <https://github.com/mvdnes/spin-rs.git>
@@ -660,27 +626,18 @@ instead.
 - **synstructure 0.13.2** (declared `MIT`). Copyright 2016 Nika Layzell. <https://github.com/mystor/synstructure>
 - **synstructure 0.14.0** (declared `MIT`). Copyright 2016 Nika Layzell. <https://github.com/mystor/synstructure>
 - **sys-locale 0.3.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2021 1Password. <https://github.com/1Password/sys-locale>
-- **tag_ptr 0.1.0** (declared `Unlicense OR MIT`). No copyright line in the published crate; Cargo.toml authors: boa-dev. <https://github.com/boa-dev/boa>
-- **tap 1.0.1** (declared `MIT`). Copyright (c) 2017 Elliot Linder <darfink@gmail.com>. <https://github.com/myrrlyn/tap>
 - **temporal_rs 0.2.6** (declared `MIT OR Apache-2.0`). Copyright 2024 Boa; Copyright (c) 2024 Boa. <https://github.com/boa-dev/temporal>
 - **termcolor 1.4.1** (declared `Unlicense OR MIT`). Copyright (c) 2015 Andrew Gallant. <https://github.com/BurntSushi/termcolor>
-- **thin-vec 0.2.20** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Aria Beingessner. <https://github.com/mozilla/thin-vec>
 - **thiserror 1.0.69** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/thiserror>
 - **thiserror 2.0.21** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/thiserror>
 - **thiserror-impl 1.0.69** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/thiserror> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **thiserror-impl 2.0.21** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/thiserror> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **thread_local 1.1.9** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 The Rust Project Developers. <https://github.com/Amanieu/thread_local-rs>
-- **time 0.3.55** (declared `MIT OR Apache-2.0`). Copyright (c) Jacob Pratt et al. <https://github.com/time-rs/time>
-- **time-core 0.1.9** (declared `MIT OR Apache-2.0`). Copyright (c) Jacob Pratt et al. <https://github.com/time-rs/time>
-- **time-macros 0.2.32** (declared `MIT OR Apache-2.0`). Copyright (c) Jacob Pratt et al. <https://github.com/time-rs/time> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **timezone_provider 0.2.6** (declared `MIT OR Apache-2.0`). Copyright 2024 Boa; Copyright (c) 2024 Boa. <https://github.com/boa-dev/temporal>
 - **tokio 1.49.0** (declared `MIT`). Copyright (c) Tokio Contributors. <https://github.com/tokio-rs/tokio>
 - **tokio-macros 2.6.0** (declared `MIT`). Copyright (c) 2019 Yoshua Wuyts; Copyright (c) Tokio Contributors. <https://github.com/tokio-rs/tokio> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **tokio-rustls 0.26.4** (declared `MIT OR Apache-2.0`). Copyright 2017 quininer kel; Copyright (c) 2017 quininer kel. <https://github.com/rustls/tokio-rustls>
 - **tokio-util 0.7.17** (declared `MIT`). Copyright (c) Tokio Contributors. <https://github.com/tokio-rs/tokio>
-- **toml_datetime 0.7.5+spec-1.1.0** (declared `MIT OR Apache-2.0`). Copyright (c) Individual contributors. <https://github.com/toml-rs/toml>
-- **toml_edit 0.23.10+spec-1.0.0** (declared `MIT OR Apache-2.0`). Copyright (c) Individual contributors. <https://github.com/toml-rs/toml>
-- **toml_parser 1.0.6+spec-1.1.0** (declared `MIT OR Apache-2.0`). Copyright (c) Individual contributors. <https://github.com/toml-rs/toml>
 - **tower 0.5.2** (declared `MIT`). Copyright (c) 2019 Tower Contributors. <https://github.com/tower-rs/tower>
 - **tower-http 0.6.8** (declared `MIT`). Copyright (c) 2019-2021 Tower Contributors. <https://github.com/tower-rs/tower-http>
 - **tower-layer 0.3.3** (declared `MIT`). Copyright (c) 2019 Tower Contributors. <https://github.com/tower-rs/tower>
@@ -720,9 +677,7 @@ instead.
 - **wgpu-hal 24.0.4** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: gfx-rs developers. <https://github.com/gfx-rs/wgpu>
 - **wgpu-types 23.0.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2021 The gfx-rs developers. <https://github.com/gfx-rs/wgpu>
 - **wgpu-types 24.0.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2021 The gfx-rs developers. <https://github.com/gfx-rs/wgpu>
-- **winnow 0.7.14** (declared `MIT`). No copyright line and no authors field in the published crate. <https://github.com/winnow-rs/winnow>
 - **write16 1.0.0** (declared `Apache-2.0 OR MIT`). Copyright Mozilla Foundation. <https://github.com/hsivonen/write16>
-- **xsum 0.1.6** (declared `MIT`). Copyright 2015, 2018, 2021, 2024 Radford M. Neal; Copyright 2025 Keita Nonaka. <https://github.com/Gumichocopengin8/xsum.rs>
 - **zerocopy 0.8.31** (declared `BSD-2-Clause OR Apache-2.0 OR MIT`). Copyright 2023 The Fuchsia Authors; Copyright 2019 The Fuchsia Authors. <https://github.com/google/zerocopy>
 - **zeroize 1.8.2** (declared `Apache-2.0 OR MIT`). Copyright (c) 2018-2021 The RustCrypto Project Developers. <https://github.com/RustCrypto/utils>
 - **zmij 1.0.9** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/zmij>
@@ -4291,8 +4246,8 @@ does not repeat that search.
 
 Not verified:
 
-- Copyright lines are what each crate's own licence files say (323 crates).
-  90 crates ship no copyright line; their entries give the `authors` field
+- Copyright lines are what each crate's own licence files say (294 crates).
+  75 crates ship no copyright line; their entries give the `authors` field
   instead, which names authors, not necessarily copyright holders. Their
   upstream repositories were not read, except Boa's.
 - Licence expressions are the crates' own declarations. No crate's source was

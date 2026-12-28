@@ -65,6 +65,16 @@ impl<'s> Args<'s> {
         self.trace?.frame_origin(depth)
     }
 
+    /// The full script origin (name and withheld flag) for frame `depth`.
+    pub fn frame_script_origin(&self, depth: usize) -> Option<&'s crate::ScriptOrigin> {
+        self.trace?.frame_script_origin(depth)
+    }
+
+    /// The call-site source position (1-based line and column) for frame `depth`.
+    pub fn frame_position(&self, depth: usize) -> Option<sg_bytecode::Position> {
+        self.trace?.frame_position(depth)
+    }
+
     /// The register base, bytecode function, and argument count of frame `depth`.
     pub fn frame_args_info(&self, depth: usize) -> Option<(u32, &'s sg_bytecode::Function, u32)> {
         self.trace?.frame_args(depth)
@@ -742,6 +752,12 @@ impl<'v, S: Store> Scope<'v, S> {
         let f = self.function_made("", 0, function, constructor, self.at(intrinsic::FUNCTION_PROTO), slots, true)?;
         self.set_slot(f, 0, target);
         Ok(f)
+    }
+
+    /// Returns the `[[BoundTargetFunction]]` if `value` is a bound function created with [`Scope::standing_for`].
+    pub fn stands_for(&self, value: Local) -> Option<Local<'_>> {
+        let target = self.vm.stands_for(self.peek(value))?;
+        self.root(target).ok()
     }
 
     /// Whether `value` is a function in native code.

@@ -21,7 +21,7 @@
 //! the embedder's own script passes, cut to an identifier (anything else
 //! is `?`). No page content is kept.
 
-#![cfg_attr(not(feature = "boa"), allow(dead_code))]
+#![allow(dead_code)]
 
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
@@ -266,42 +266,6 @@ mod tests {
 
     fn row<'a>(rows: &'a [HostCallRow], name: &str, op: &str) -> Option<&'a HostCallRow> {
         rows.iter().find(|r| r.name == name && r.op == op)
-    }
-
-    /// Script's calls into host functions count per function and, for a
-    /// dispatcher, per operation; with timing off nothing is kept.
-    #[cfg(feature = "boa")]
-    #[test]
-    fn host_calls_from_script_count_per_function_and_operation_only_while_timing_is_on() {
-        use crate::{JsRuntime, JsValue};
-        let mut runtime = JsRuntime::new().unwrap();
-        runtime.register_host_function_by_op("__hc_op", 2, 0, Box::new(|_| JsValue::Undefined)).unwrap();
-        runtime.register_host_function("__hc_plain", 0, Box::new(|_| JsValue::Number(1.0))).unwrap();
-        let script = "for (var i = 0; i < 3; i++) __hc_op('arc', i); __hc_op('fill'); __hc_op('two words'); \
-                      __hc_op(7); __hc_plain(); __hc_plain();";
-        // Off (the default): nothing kept, and no operation key computed.
-        let (rows, totals, keys) = (host_call_rows(), host_call_totals(), OP_KEYS.with(|n| n.get()));
-        runtime.evaluate_script(script).unwrap();
-        assert_eq!(host_call_totals(), totals);
-        assert!(host_call_rows_since(&rows).is_empty());
-        assert_eq!(OP_KEYS.with(|n| n.get()), keys, "an operation key was computed with timing off");
-        set_host_call_timing(true);
-        let (rows, totals) = (host_call_rows(), host_call_totals());
-        runtime.evaluate_script(script).unwrap();
-        let d = host_call_totals().since(&totals);
-        let rows = host_call_rows_since(&rows);
-        set_host_call_timing(false);
-        assert_eq!(d.calls, 8, "{rows:?}");
-        assert!(d.ms >= 0.0);
-        let calls = |name, op| row(&rows, name, op).map(|r| r.calls);
-        assert_eq!(calls("__hc_op", "arc"), Some(3));
-        assert_eq!(calls("__hc_op", "fill"), Some(1));
-        assert_eq!(calls("__hc_op", "?"), Some(1), "an operation that is no identifier");
-        assert_eq!(calls("__hc_op", ""), Some(1), "no operation string");
-        assert_eq!(calls("__hc_plain", ""), Some(2));
-        assert_eq!(rows.len(), 5, "{rows:?}");
-        let sum: f64 = rows.iter().map(|r| r.ms).sum();
-        assert!((sum - d.ms).abs() < 1e-9, "rows {sum} vs total {}", d.ms);
     }
 
     /// A host call inside another is its own row's time, not also its

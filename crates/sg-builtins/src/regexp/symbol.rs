@@ -204,7 +204,9 @@ fn replace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         }
     }
 
-    let mut accumulated = Gathered::new(cx)?;
+    let mut accumulated = Some(Gathered::new(cx)?);
+    let mut total_len: usize = 0;
+    let mut overflow = false;
     let mut next_source_pos: usize = 0;
     for i in 0..results_len {
         let each = cx.child();
@@ -232,7 +234,8 @@ fn replace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         }
 
         let mut named_captures = each.get(result, names::GROUPS)?;
-        let replacement = if functional {
+        let keep = position >= next_source_pos;
+        if functional {
             let mut call_args = Vec::with_capacity(cap_count as usize + 4);
             call_args.push(matched);
             for c in 0..cap_count {
@@ -243,45 +246,130 @@ fn replace<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
             if !each.is_undefined(named_captures) {
                 call_args.push(named_captures);
             }
-            each.to_string(each.call(replace_value, each.undefined(), &call_args)?)?
+            let replacement = each.to_string(each.call(replace_value, each.undefined(), &call_args)?)?;
+            if keep {
+                if !overflow {
+                    let prefix_len = position - next_source_pos;
+                    let rep_len = length(&each, replacement);
+                    match total_len.checked_add(prefix_len).and_then(|n| n.checked_add(rep_len)) {
+                        Some(n) if n <= MAX_LENGTH => {
+                            total_len = n;
+                            if let Some(acc) = accumulated.as_mut() {
+                                acc.push(&each, cut(&each, s, next_source_pos, position)?)?;
+                                acc.push(&each, replacement)?;
+                            }
+                        }
+                        _ => {
+                            overflow = true;
+                            accumulated = None;
+                        }
+                    }
+                }
+                next_source_pos = position.saturating_add(match_len);
+            }
         } else {
             if !each.is_undefined(named_captures) {
                 named_captures = each.to_object(named_captures)?;
             }
-            get_substitution(&each, matched, s, position, captures, cap_count, named_captures, replace_str)?
-        };
-
-        if position >= next_source_pos {
-            accumulated.push(&each, cut(&each, s, next_source_pos, position)?)?;
-            accumulated.push(&each, replacement)?;
-            next_source_pos = position.saturating_add(match_len);
+            if keep && !overflow {
+                let prefix_len = position - next_source_pos;
+                match total_len.checked_add(prefix_len) {
+                    Some(n) if n <= MAX_LENGTH => {
+                        total_len = n;
+                        if let Some(acc) = accumulated.as_mut() {
+                            acc.push(&each, cut(&each, s, next_source_pos, position)?)?;
+                        }
+                    }
+                    _ => {
+                        overflow = true;
+                        accumulated = None;
+                    }
+                }
+            }
+            push_substitution(
+                &each,
+                matched,
+                s,
+                position,
+                captures,
+                cap_count,
+                named_captures,
+                replace_str,
+                keep,
+                &mut accumulated,
+                &mut total_len,
+                &mut overflow,
+            )?;
+            if keep {
+                next_source_pos = position.saturating_add(match_len);
+            }
         }
     }
+    if overflow {
+        return Err(cx.range_error("Invalid string length"));
+    }
+    let mut accumulated = accumulated.expect("accumulated present when not overflowed");
     if next_source_pos < len_s {
+        let tail_len = len_s - next_source_pos;
+        if total_len.checked_add(tail_len).is_none_or(|n| n > MAX_LENGTH) {
+            return Err(cx.range_error("Invalid string length"));
+        }
         let tail = cx.child();
         accumulated.push(&tail, cut(&tail, s, next_source_pos, len_s)?)?;
     }
     accumulated.finish(cx)
 }
 
-/// `GetSubstitution(matched, str, position, captures, namedCaptures, replacementTemplate)`.
+fn push_piece<S: Store>(
+    scope: &Scope<'_, S>,
+    piece: Local,
+    keep: bool,
+    accumulated: &mut Option<Gathered>,
+    total_len: &mut usize,
+    overflow: &mut bool,
+) -> Result<(), Halt> {
+    if !keep || *overflow {
+        return Ok(());
+    }
+    let piece_len = length(scope, piece);
+    match total_len.checked_add(piece_len) {
+        Some(n) if n <= MAX_LENGTH => {
+            *total_len = n;
+            if let Some(acc) = accumulated.as_mut() {
+                acc.push(scope, piece)?;
+            }
+        }
+        _ => {
+            *overflow = true;
+            *accumulated = None;
+        }
+    }
+    Ok(())
+}
+
+/// Streams `GetSubstitution` pieces directly into `accumulated` without building intermediate copies.
+/// When `keep` is false or `overflow` becomes true, side effects (named-capture getters and `ToString`)
+/// still run while output pieces are discarded.
 #[allow(clippy::too_many_arguments)]
-fn get_substitution<'s, S: Store>(
-    cx: &'s Scope<'_, S>,
+fn push_substitution<S: Store>(
+    cx: &Scope<'_, S>,
     matched: Local,
     text: Local,
     position: usize,
     captures: Local,
     cap_count: u32,
     named_captures: Local,
-    template: Local<'s>,
-) -> Out<'s> {
+    template: Local,
+    keep: bool,
+    accumulated: &mut Option<Gathered>,
+    total_len: &mut usize,
+    overflow: &mut bool,
+) -> Result<(), Halt> {
     let units = cx.units(template);
     cx.charge(work(units.len()))?;
     if !units.contains(&u16::from(b'$')) {
-        return Ok(template);
+        return push_piece(cx, template, keep, accumulated, total_len, overflow);
     }
-    let mut out = Gathered::new(cx)?;
     let len = units.len();
     let text_len = length(cx, text);
     let tail_pos = position.saturating_add(length(cx, matched));
@@ -301,27 +389,35 @@ fn get_substitution<'s, S: Store>(
         let next = units[at + 1];
         match u8::try_from(next) {
             Ok(b'$') => {
-                out.push(&each, cut(&each, template, written, at)?)?;
-                out.push(&each, each.string("$")?)?;
+                if keep && !*overflow {
+                    push_piece(&each, cut(&each, template, written, at)?, keep, accumulated, total_len, overflow)?;
+                    push_piece(&each, each.string("$")?, keep, accumulated, total_len, overflow)?;
+                }
                 written = at + 2;
                 i = written;
             }
             Ok(b'&') => {
-                out.push(&each, cut(&each, template, written, at)?)?;
-                out.push(&each, matched)?;
+                if keep && !*overflow {
+                    push_piece(&each, cut(&each, template, written, at)?, keep, accumulated, total_len, overflow)?;
+                    push_piece(&each, matched, keep, accumulated, total_len, overflow)?;
+                }
                 written = at + 2;
                 i = written;
             }
             Ok(b'`') => {
-                out.push(&each, cut(&each, template, written, at)?)?;
-                out.push(&each, cut(&each, text, 0, position)?)?;
+                if keep && !*overflow {
+                    push_piece(&each, cut(&each, template, written, at)?, keep, accumulated, total_len, overflow)?;
+                    push_piece(&each, cut(&each, text, 0, position)?, keep, accumulated, total_len, overflow)?;
+                }
                 written = at + 2;
                 i = written;
             }
             Ok(b'\'') => {
-                out.push(&each, cut(&each, template, written, at)?)?;
-                if tail_pos < text_len {
-                    out.push(&each, cut(&each, text, tail_pos, text_len)?)?;
+                if keep && !*overflow {
+                    push_piece(&each, cut(&each, template, written, at)?, keep, accumulated, total_len, overflow)?;
+                    if tail_pos < text_len {
+                        push_piece(&each, cut(&each, text, tail_pos, text_len)?, keep, accumulated, total_len, overflow)?;
+                    }
                 }
                 written = at + 2;
                 i = written;
@@ -335,10 +431,12 @@ fn get_substitution<'s, S: Store>(
                     _ => None,
                 };
                 if let Some((index, advance)) = chosen {
-                    out.push(&each, cut(&each, template, written, at)?)?;
                     let cap = each.get(captures, Key::Index(index - 1))?;
-                    if !each.is_undefined(cap) {
-                        out.push(&each, cap)?;
+                    if keep && !*overflow {
+                        push_piece(&each, cut(&each, template, written, at)?, keep, accumulated, total_len, overflow)?;
+                        if !each.is_undefined(cap) {
+                            push_piece(&each, cap, keep, accumulated, total_len, overflow)?;
+                        }
                     }
                     written = at + advance;
                     i = written;
@@ -349,12 +447,15 @@ fn get_substitution<'s, S: Store>(
             Ok(b'<') if !each.is_undefined(named_captures) => {
                 if let Some(rel_gt) = units[at + 2..].iter().position(|&u| u == u16::from(b'>')) {
                     let gt = at + 2 + rel_gt;
-                    out.push(&each, cut(&each, template, written, at)?)?;
                     let name = each.string_units(&units[at + 2..gt])?;
                     let key = each.to_key(name)?;
                     let capture = each.get(named_captures, key)?;
-                    if !each.is_undefined(capture) {
-                        out.push(&each, each.to_string(capture)?)?;
+                    let capture_str = if each.is_undefined(capture) { None } else { Some(each.to_string(capture)?) };
+                    if keep && !*overflow {
+                        push_piece(&each, cut(&each, template, written, at)?, keep, accumulated, total_len, overflow)?;
+                        if let Some(s) = capture_str {
+                            push_piece(&each, s, keep, accumulated, total_len, overflow)?;
+                        }
                     }
                     written = gt + 1;
                     i = written;
@@ -365,11 +466,11 @@ fn get_substitution<'s, S: Store>(
             _ => i = at + 1,
         }
     }
-    if written < len {
+    if written < len && keep && !*overflow {
         let tail = cx.child();
-        out.push(&tail, cut(&tail, template, written, len)?)?;
+        push_piece(&tail, cut(&tail, template, written, len)?, keep, accumulated, total_len, overflow)?;
     }
-    out.finish(cx)
+    Ok(())
 }
 
 // ---- [Symbol.search] ----

@@ -183,21 +183,38 @@ fn bind<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     Ok(bound)
 }
 
-/// What a bound function runs.
+/// What a bound function runs. Unwinds chained `.bind()` targets iteratively to avoid Rust stack overflow.
 fn bound<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    let f = args.callee();
-    let target = cx.slot(f, TARGET)?;
-    let this = cx.slot(f, THIS)?;
-    let first = cx.slot(f, ARGUMENTS)?;
+    let mut f = args.callee();
+    let mut target = cx.slot(f, TARGET)?;
+    let mut this = cx.slot(f, THIS)?;
+    let mut chunks = vec![cx.slot(f, ARGUMENTS)?];
+    let mut new_target = args.new_target();
+    if let Some(nt) = new_target {
+        if cx.same(nt, f) {
+            new_target = Some(target);
+        }
+    }
+    while let Some(next_target) = cx.stands_for(target) {
+        cx.charge(1)?;
+        f = target;
+        target = next_target;
+        this = cx.slot(f, THIS)?;
+        chunks.push(cx.slot(f, ARGUMENTS)?);
+        if let Some(nt) = new_target {
+            if cx.same(nt, f) {
+                new_target = Some(target);
+            }
+        }
+    }
     let mut list = Vec::new();
-    for i in 0..cx.array_length(first) {
-        list.push(cx.get(first, Key::Index(i))?);
+    for first in chunks.into_iter().rev() {
+        for i in 0..cx.array_length(first) {
+            list.push(cx.get(first, Key::Index(i))?);
+        }
     }
     list.extend(args.iter());
-    if let Some(new_target) = args.new_target() {
-        // `new` on the bound function itself is `new` on what it stands for; a class that extends it stays the
-        // class.
-        let new_target = if cx.same(new_target, f) { target } else { new_target };
+    if let Some(new_target) = new_target {
         cx.construct_as(target, new_target, &list)
     } else {
         cx.call(target, this, &list)

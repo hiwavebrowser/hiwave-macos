@@ -323,7 +323,7 @@ fn an_unregistered_script_is_reported_without_detail() {
         ev(&b, "seen.join(' ; ')"),
         format!(
             "[object ErrorEvent]|Uncaught Error: early|https://example.test/7.js|1|7|Error|true|true|false|true ; {MUTED} ; {MUTED} ; {MUTED} ; \
-             [object ErrorEvent]|Uncaught the page|{DOC}|0|0|the page|true|true|false|true"
+             [object ErrorEvent]|Uncaught the page|{DOC}|1|118|the page|true|true|false|true"
         )
     );
 }
@@ -484,8 +484,8 @@ fn the_pages_own_code_stays_reported_in_full_beside_another_origins() {
             full("TypeError: ours, later", "https://example.test/own.js", 1, 25, "TypeError"),
             full("TypeError: ours, later", "https://example.test/own.js", 1, 25, "TypeError"),
             full("Error: in a function the page made", DOC, 0, 0, "Error"),
-            full("a string of ours", DOC, 0, 0, "a string of ours"),
-            full("[object Object]", DOC, 0, 0, "[object Object]"),
+            full("a string of ours", DOC, 1, 228, "a string of ours"),
+            full("[object Object]", DOC, 1, 294, "[object Object]"),
         ]
         .join(" ; ")
     );

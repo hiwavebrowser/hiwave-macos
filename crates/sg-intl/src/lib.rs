@@ -55,6 +55,72 @@ fn root() -> Option<Root> {
     })
 }
 
+/// Result of bounded Unicode normalization.
+pub enum NormalizeResult {
+    Ok(Vec<u16>),
+    BadForm,
+    TooLong,
+}
+
+/// Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) over UTF-16 code units, stopping early past `max_len`.
+pub fn normalize_bounded(form: &str, units: &[u16], max_len: usize) -> NormalizeResult {
+    ROOT.with(|root| {
+        let Some(root) = root.as_ref() else { return NormalizeResult::BadForm };
+        if !matches!(form, "NFC" | "NFD" | "NFKC" | "NFKD") {
+            return NormalizeResult::BadForm;
+        }
+        let mut out = Vec::with_capacity(units.len().min(max_len));
+        let push_chunk = |chunk: &[u16], out: &mut Vec<u16>| -> bool {
+            let chars = char::decode_utf16(chunk.iter().copied()).filter_map(Result::ok);
+            let mut push = |iter: &mut dyn Iterator<Item = char>| -> bool {
+                let mut buf = [0u16; 2];
+                for ch in iter {
+                    let slice = ch.encode_utf16(&mut buf);
+                    if out.len() + slice.len() > max_len {
+                        return false;
+                    }
+                    out.extend_from_slice(slice);
+                }
+                true
+            };
+            match form {
+                "NFC" => push(&mut root.nfc.as_borrowed().normalize_iter(chars)),
+                "NFD" => push(&mut root.nfd.as_borrowed().normalize_iter(chars)),
+                "NFKC" => push(&mut root.nfkc.as_borrowed().normalize_iter(chars)),
+                "NFKD" => push(&mut root.nfkd.as_borrowed().normalize_iter(chars)),
+                _ => false,
+            }
+        };
+        let mut start = 0;
+        let mut i = 0;
+        while i < units.len() {
+            let u = units[i];
+            if (0xD800..=0xDBFF).contains(&u) {
+                if i + 1 < units.len() && (0xDC00..=0xDFFF).contains(&units[i + 1]) {
+                    i += 2;
+                    continue;
+                }
+            } else if !(0xDC00..=0xDFFF).contains(&u) {
+                i += 1;
+                continue;
+            }
+            if start < i && !push_chunk(&units[start..i], &mut out) {
+                return NormalizeResult::TooLong;
+            }
+            if out.len() >= max_len {
+                return NormalizeResult::TooLong;
+            }
+            out.push(u);
+            i += 1;
+            start = i;
+        }
+        if start < units.len() && !push_chunk(&units[start..], &mut out) {
+            return NormalizeResult::TooLong;
+        }
+        NormalizeResult::Ok(out)
+    })
+}
+
 /// Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) over UTF-16 code units.
 pub fn normalize(form: &str, units: &[u16]) -> Option<Vec<u16>> {
     ROOT.with(|root| {

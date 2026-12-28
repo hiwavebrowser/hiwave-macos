@@ -1,11 +1,10 @@
 //! The in-tree engine against what Chrome for Testing 148.0.7778.216 printed for the same programs, recorded in
-//! `tests/chrome148/` by `tools/sg/oracle/record.py`: written programs, then generated ones. The Boa fork is still
-//! the measure of what must stop, and of generated programs nobody recorded.
-//! Run by `cargo test -p sg-engine --test sg_against_boa`.
+//! `tests/chrome148/` by `tools/sg/oracle/record.py`: written programs, then generated ones.
+//! Run by `cargo test -p sg-engine --test sg_chrome148`.
 //!
 //! One file per family of lists, each with its programs and tests; a new family adds its file and one `mod` line
 //! here, in alphabetical order. Every part of the library has its file already. This file has what they share.
-use sg_engine::{BoaEngine, Engine, SgEngine};
+use sg_engine::{SgEngine};
 
 mod arguments;
 mod array;
@@ -58,21 +57,18 @@ mod weak;
 mod when_called;
 
 fn on_script_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-    rustkit_js::spawn_script_thread("sg-against-boa", f).expect("thread").join().expect("engine panicked")
+    sg_engine::spawn_script_thread("sg-chrome148", f).expect("thread").join().expect("engine panicked")
 }
 
-/// Every engine's answer must be the fork's, with the heap moving never and at every allocation. Only the generated
-/// programs of a seed nobody recorded go this way: a place where both engines are wrong passes it.
+/// Unrecorded programs must give the same result when every allocation moves the heap.
 fn same(programs: Vec<String>) {
     let bad = on_script_thread(move || {
         let mut bad = Vec::new();
         for source in programs {
-            let want = BoaEngine::new().expect("engine").run(&source).render();
-            for stress in [0, 1] {
-                let got = SgEngine::with_stress(stress).try_run(&source).map(|o| o.render());
-                if got.as_deref() != Ok(&want) {
-                    bad.push(format!("--- stress {stress}\n{source}\n--- boa\n{want}--- sg\n{got:?}\n"));
-                }
+            let want = SgEngine::with_stress(0).try_run(&source).expect("generated program").render();
+            let got = SgEngine::with_stress(1).try_run(&source).map(|o| o.render());
+            if got.as_deref() != Ok(&want) {
+                bad.push(format!("--- program\n{source}\n--- ordinary\n{want}--- stress\n{got:?}\n"));
             }
         }
         bad
@@ -257,18 +253,14 @@ fn showing(programs: &[&str]) -> Vec<String> {
 }
 
 /// Each of `programs` must stop as unsupported, with the heap moving never and at every allocation: an answer is a
-/// failure, whatever it says. The fork must run the program, or it is not a fair example of what is missing.
+/// failure, whatever it says.
 fn must_stop(programs: &'static [&'static str]) {
     let bad = on_script_thread(move || {
         let mut bad = Vec::new();
         for source in programs {
-            let fork = BoaEngine::new().expect("engine").run(source).render();
-            if !fork.ends_with("# ok\n") {
-                bad.push(format!("the fork does not run this, so it is not a fair example:\n{source}\n{fork}"));
-            }
             for stress in [0, 1] {
                 if let Ok(outcome) = SgEngine::with_stress(stress).try_run(source) {
-                    bad.push(format!("--- stress {stress}: answered\n{source}\n--- boa\n{fork}--- sg\n{}", outcome.render()));
+                    bad.push(format!("--- stress {stress}: answered\n{source}\n--- sg\n{}", outcome.render()));
                 }
             }
         }

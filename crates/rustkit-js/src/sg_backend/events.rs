@@ -3,7 +3,7 @@
 use crate::limits::ExecutionDeadline;
 use crate::types::{ErrorReport, ScriptPosition};
 use sg_store::HeapStore;
-use sg_vm::{Class, Halt, Kind, Local, Persistent, RealmId as SgRealmId, Scope, ScriptOrigin, ThrowSite, Vm};
+use sg_vm::{Class, Halt, Kind, Local, Persistent, RealmId as SgRealmId, Scope, ScriptOrigin, ThrowFrame, ThrowSite, Vm};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -274,7 +274,8 @@ impl SgDiag {
     ) {
         let realm = self.realm_index_for_sg(cx.active_realm_id()).unwrap_or(self.current_realm.get());
         let withheld = site.and_then(|s| s.origin.withheld);
-        let report = build_report(cx, value, site, realm, self, false, false);
+        let frames = cx.vm().take_throw_frames();
+        let report = build_report(cx, value, site, &frames, self, false, false);
         if let Some(withheld) = withheld {
             let canceled = self.announce_error(cx, host, value, realm, site, withheld, deadline);
             if canceled {
@@ -291,21 +292,17 @@ impl SgDiag {
     }
 }
 
-/// Formats a JS value as a concise error text (`TypeError: x`, `"a string"`, `"null"`, `"[object Object]"`).
+/// Formats a JS value concisely without running any page code (no `toString`, no getters, no Proxy traps).
 pub(crate) fn describe_value(cx: &Scope<'_, HeapStore>, value: Local) -> String {
     match cx.kind(value) {
-        Kind::Undefined => "undefined".to_owned(),
+        Kind::Undefined | Kind::Hole => "undefined".to_owned(),
         Kind::Null => "null".to_owned(),
         Kind::Bool => if cx.to_boolean(value) { "true" } else { "false" }.to_owned(),
         Kind::String => String::from_utf16_lossy(&cx.units(value)),
-        Kind::Int32 | Kind::Double => cx
+        Kind::Int32 | Kind::Double | Kind::BigInt => cx
             .to_units(value)
             .map(|u| String::from_utf16_lossy(&u))
             .unwrap_or_else(|_| "NaN".to_owned()),
-        Kind::BigInt => cx
-            .to_units(value)
-            .map(|u| format!("{}n", String::from_utf16_lossy(&u)))
-            .unwrap_or_else(|_| "0n".to_owned()),
         Kind::Symbol => {
             let desc = cx.symbol_description(value).ok().filter(|d| cx.is_string(*d));
             match desc {
@@ -315,8 +312,8 @@ pub(crate) fn describe_value(cx: &Scope<'_, HeapStore>, value: Local) -> String 
         }
         Kind::Object => {
             if is_error_like(cx, value) {
-                let name = read_string_prop(cx, value, "name").unwrap_or_else(|| "Error".to_owned());
-                let msg = read_string_prop(cx, value, "message").unwrap_or_default();
+                let name = read_data_string_prop(cx, value, "name").unwrap_or_else(|| "Error".to_owned());
+                let msg = read_data_string_prop(cx, value, "message").unwrap_or_default();
                 return match (name.is_empty(), msg.is_empty()) {
                     (false, false) => format!("{name}: {msg}"),
                     (false, true) => name,
@@ -324,25 +321,61 @@ pub(crate) fn describe_value(cx: &Scope<'_, HeapStore>, value: Local) -> String 
                     (true, true) => "Error".to_owned(),
                 };
             }
+            if cx.class(value) == Class::Array {
+                return "[object Array]".to_owned();
+            }
             if cx.is_callable(value) {
                 return "[object Function]".to_owned();
+            }
+            "[object Object]".to_owned()
+        }
+    }
+}
+
+/// Formats a JS value as its type/length shape only (no page text), running no page code.
+pub(crate) fn redacted_value(cx: &Scope<'_, HeapStore>, value: Local) -> String {
+    match cx.kind(value) {
+        Kind::Undefined | Kind::Hole => "undefined".to_owned(),
+        Kind::Null => "null".to_owned(),
+        Kind::Bool => if cx.to_boolean(value) { "true" } else { "false" }.to_owned(),
+        Kind::String => {
+            let len = String::from_utf16_lossy(&cx.units(value)).chars().count();
+            format!("<string len={len}>")
+        }
+        Kind::Int32 | Kind::Double => "<number>".to_owned(),
+        Kind::BigInt => "<bigint>".to_owned(),
+        Kind::Symbol => "<symbol>".to_owned(),
+        Kind::Object => {
+            if is_error_like(cx, value) {
+                let raw_name = read_data_string_prop(cx, value, "name");
+                let std_name = crate::standard_name(raw_name.as_deref());
+                let len = read_data_string_prop(cx, value, "message").map_or(0, |m| m.chars().count());
+                return format!("<{std_name} message len={len}>");
             }
             if cx.class(value) == Class::Array {
                 return "[object Array]".to_owned();
             }
+            if cx.is_callable(value) {
+                return "[object Function]".to_owned();
+            }
             "[object Object]".to_owned()
         }
-        Kind::Hole => "undefined".to_owned(),
     }
 }
 
 fn is_error_like(cx: &Scope<'_, HeapStore>, obj: Local) -> bool {
+    if cx.class(obj) == Class::Proxy {
+        return false;
+    }
     if cx.class(obj) == Class::Error {
         return true;
     }
     let error_proto = cx.at(sg_vm::intrinsic::ERROR_PROTO);
     let mut cur = obj;
-    for _ in 0..32 {
+    for _ in 0..16 {
+        if cx.class(cur) == Class::Proxy {
+            return false;
+        }
         let Ok(proto) = cx.proto(cur) else { return false };
         if !cx.is_object(proto) {
             return false;
@@ -355,36 +388,106 @@ fn is_error_like(cx: &Scope<'_, HeapStore>, obj: Local) -> bool {
     false
 }
 
-fn read_string_prop(cx: &Scope<'_, HeapStore>, obj: Local, prop: &str) -> Option<String> {
-    let val = cx.get_named(obj, prop).ok()?;
-    if cx.is_undefined(val) {
-        return None;
+/// Reads an own or inherited plain data property as a string without invoking getters or Proxy traps.
+fn read_data_string_prop(cx: &Scope<'_, HeapStore>, obj: Local, prop: &str) -> Option<String> {
+    let key = cx.key(prop).ok()?;
+    let mut cur = obj;
+    for _ in 0..16 {
+        if cx.class(cur) == Class::Proxy {
+            return None;
+        }
+        if let Ok(Some((attrs, val, _))) = cx.own(cur, key) {
+            if !attrs.accessor() {
+                return cx.is_string(val).then(|| String::from_utf16_lossy(&cx.units(val)));
+            }
+        }
+        let proto = cx.proto(cur).ok()?;
+        if !cx.is_object(proto) {
+            return None;
+        }
+        cur = proto;
     }
-    if cx.is_string(val) {
-        return Some(String::from_utf16_lossy(&cx.units(val)));
-    }
-    cx.to_units(val).ok().map(|u| String::from_utf16_lossy(&u))
+    None
 }
 
-fn standard_error_name(name: &str) -> &'static str {
-    match name {
-        "TypeError" => "TypeError",
-        "ReferenceError" => "ReferenceError",
-        "RangeError" => "RangeError",
-        "SyntaxError" => "SyntaxError",
-        "EvalError" => "EvalError",
-        "URIError" => "URIError",
-        "AggregateError" => "AggregateError",
-        "DOMException" => "DOMException",
-        _ => "Error",
+/// Formats an uncaught value with any named page stack frames for script evaluation error text.
+pub(crate) fn format_error_with_frames(text: &str, throw_frames: &[ThrowFrame]) -> String {
+    use std::fmt::Write;
+    let mut out = text.to_owned();
+    for frame in throw_frames {
+        if frame.origin.withheld.is_none() || frame.origin.name.is_empty() {
+            continue;
+        }
+        let fn_name = if frame.function.is_empty() { "<main>" } else { &frame.function };
+        let _ = write!(out, "\n    at {fn_name} ({}:{}:{})", frame.origin.name, frame.line, frame.column);
     }
+    out
+}
+
+/// Parses frames directly from an Error instance's internal `STACK` slot without running any JS getter.
+fn frames_from_error_slot(cx: &Scope<'_, HeapStore>, value: Local) -> (Vec<ScriptPosition>, bool) {
+    if !cx.is_object(value) || cx.class(value) != Class::Error {
+        return (Vec::new(), false);
+    }
+    let Ok(slot) = cx.slot(value, 0) else {
+        return (Vec::new(), false);
+    };
+    if !cx.is_string(slot) {
+        return (Vec::new(), false);
+    }
+    let text = String::from_utf16_lossy(&cx.units(slot));
+    let mut frames = Vec::new();
+    let mut saw_first = false;
+    let mut located = false;
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix("at ") else {
+            continue;
+        };
+        let loc = if let Some(open) = rest.rfind('(') {
+            if rest.ends_with(')') {
+                &rest[open + 1..rest.len() - 1]
+            } else {
+                rest
+            }
+        } else {
+            rest
+        };
+        let Some((before_col, col_s)) = loc.rsplit_once(':') else {
+            continue;
+        };
+        let Ok(column) = col_s.parse::<u32>() else {
+            continue;
+        };
+        let Some((file, line_s)) = before_col.rsplit_once(':') else {
+            continue;
+        };
+        let Ok(line_no) = line_s.parse::<u32>() else {
+            continue;
+        };
+        let anonymous = file.is_empty() || file == "<anonymous>";
+        if !saw_first {
+            saw_first = true;
+            located = !anonymous;
+        }
+        if !anonymous {
+            frames.push(ScriptPosition {
+                path: file.to_owned(),
+                line: line_no,
+                column,
+            });
+            if frames.len() >= 32 {
+                break;
+            }
+        }
+    }
+    (frames, located)
 }
 
 pub(crate) fn build_report(
     cx: &Scope<'_, HeapStore>,
     value: Local,
     site: Option<&ThrowSite>,
-    realm: usize,
+    throw_frames: &[ThrowFrame],
     diag: &SgDiag,
     rejection: bool,
     canceled: bool,
@@ -403,9 +506,9 @@ pub(crate) fn build_report(
             ("string", None, keep.then_some(s), Some(len))
         }
         Kind::Object if is_error_like(cx, value) => {
-            let raw_name = read_string_prop(cx, value, "name").unwrap_or_else(|| "Error".to_owned());
-            let std_name = standard_error_name(&raw_name);
-            let (msg, len) = match read_string_prop(cx, value, "message") {
+            let raw_name = read_data_string_prop(cx, value, "name");
+            let std_name = crate::standard_name(raw_name.as_deref());
+            let (msg, len) = match read_data_string_prop(cx, value, "message") {
                 Some(m) => {
                     let l = m.chars().count();
                     (keep.then_some(m), Some(l))
@@ -418,15 +521,47 @@ pub(crate) fn build_report(
         Kind::Object if cx.class(value) == Class::Array => ("array", None, None, None),
         Kind::Object | Kind::Hole => ("object", None, None, None),
     };
-    let (frames, located) = match site {
-        Some(site) if !site.origin.name.is_empty() => {
-            let path = diag
-                .script(&site.origin.name, realm)
-                .map(|(url, _)| url)
-                .unwrap_or_else(|| site.origin.name.to_string());
-            (vec![ScriptPosition { path, line: site.line, column: site.column }], true)
+    let (frames, located) = if !throw_frames.is_empty() {
+        let mut page_frames = Vec::new();
+        let mut saw_page = false;
+        let mut is_located = false;
+        for f in throw_frames {
+            if f.origin.withheld.is_none() {
+                continue;
+            }
+            if !saw_page {
+                saw_page = true;
+                is_located = !f.origin.name.is_empty();
+            }
+            if !f.origin.name.is_empty() {
+                page_frames.push(ScriptPosition {
+                    path: f.origin.name.to_string(),
+                    line: f.line,
+                    column: f.column,
+                });
+                if page_frames.len() >= 32 {
+                    break;
+                }
+            }
         }
-        _ => (Vec::new(), false),
+        (page_frames, is_located)
+    } else {
+        let (slot_frames, slot_located) = frames_from_error_slot(cx, value);
+        if !slot_frames.is_empty() {
+            (slot_frames, slot_located)
+        } else {
+            match site {
+                Some(site) if !site.origin.name.is_empty() => (
+                    vec![ScriptPosition {
+                        path: site.origin.name.to_string(),
+                        line: site.line,
+                        column: site.column,
+                    }],
+                    true,
+                ),
+                _ => (Vec::new(), false),
+            }
+        }
     };
     ErrorReport {
         value: val_kind,
@@ -507,9 +642,8 @@ pub(crate) fn notify_rejections(
             } else {
                 false
             };
-            let realm_idx = diag.realm_index_for_sg(info.realm).unwrap_or(current_realm);
             if diag.error_reports_on.get() {
-                let report = build_report(cx, reason, None, realm_idx, diag, true, canceled);
+                let report = build_report(cx, reason, None, &[], diag, true, canceled);
                 diag.push_report(report);
             }
             Ok(())
@@ -590,15 +724,14 @@ fn dispatch_rejection(
 pub(crate) fn drain_unannounced_rejection_reports(
     vm: &Vm<HeapStore>,
     diag: &SgDiag,
-    current_realm: usize,
+    _current_realm: usize,
 ) {
     if !diag.error_reports_on.get() || diag.rejection_events.get() {
         return;
     }
     let _ = sg_builtins::end_of_turn(vm);
-    while let Ok(true) = sg_builtins::announce_one(vm, |cx, _promise, reason, info| {
-        let realm_idx = diag.realm_index_for_sg(info.realm).unwrap_or(current_realm);
-        let report = build_report(cx, reason, None, realm_idx, diag, true, false);
+    while let Ok(true) = sg_builtins::announce_one(vm, |cx, _promise, reason, _info| {
+        let report = build_report(cx, reason, None, &[], diag, true, false);
         diag.push_report(report);
         Ok(())
     }) {}

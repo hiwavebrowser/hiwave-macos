@@ -535,7 +535,7 @@ fn a_job_waits_only_once() {
         [(&[0][..], &[0][..]), (&[0, 1], &[0]), (&[0, 1], &[1]), (&[0, 1, 2], &[1]), (&[0, 1], &[2, 0])]
     {
         let twice = move |refused: bool| {
-            rustkit_js::spawn_script_thread("jobs", move || {
+            sg_engine::spawn_script_thread("jobs", move || {
                 let vm = realm(0);
                 let cx = vm.scope();
                 let jobs = [(); 4].map(|()| cx.object_with(cx.null(), sg_vm::Class::Ordinary, 5).unwrap());

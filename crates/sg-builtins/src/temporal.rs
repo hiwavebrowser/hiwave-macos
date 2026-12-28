@@ -31,6 +31,39 @@ pub(crate) fn tz_provider() -> ZeroCompiledTzdbProvider<'static> {
     ZeroCompiledTzdbProvider::default()
 }
 
+/// Resolves an IANA timezone's UTC offset (in ms) at `at_ms` for `Host::zone` (`Date` local time).
+pub fn tzdb_zone(tz_name: &str, at_ms: i64, side: sg_vm::Side) -> Option<sg_vm::Zone> {
+    let provider = tz_provider();
+    let tzone = temporal_rs::TimeZone::try_from_identifier_str_with_provider(tz_name, &provider).ok()?;
+    let utc_offset = |ms: i64| -> Option<i64> {
+        let inst = temporal_rs::Instant::try_new(i128::from(ms) * 1_000_000).ok()?;
+        let zdt = inst.to_zoned_date_time_iso_with_provider(tzone.clone(), &provider).ok()?;
+        Some(zdt.offset_nanoseconds() / 1_000_000)
+    };
+    let offset = match side {
+        sg_vm::Side::Utc => utc_offset(at_ms)? as i32,
+        sg_vm::Side::Local => {
+            let day = 86_400_000i64;
+            let (before, after) = (utc_offset(at_ms.saturating_sub(day))?, utc_offset(at_ms.saturating_add(day))?);
+            let chosen = if before == after
+                || utc_offset(at_ms.saturating_sub(before))? == before
+                || utc_offset(at_ms.saturating_sub(after))? != after
+            {
+                before
+            } else {
+                after
+            };
+            chosen as i32
+        }
+    };
+    Some(sg_vm::Zone {
+        offset,
+        name: tz_name.into(),
+        from: at_ms,
+        until: at_ms.saturating_add(1),
+    })
+}
+
 const NAMES: [&str; 9] = [
     "Now",
     "Instant",

@@ -1,9 +1,7 @@
-//! A function whose body has something that is not built is made all the same, and stops the program when it is
-//! called. Before a call a program sees it as Chrome shows it.
+//! Chrome 148 function metadata and invocation, including unreachable imports.
 
-use super::{as_chrome, must_stop, on_script_thread, BoaEngine, Engine, SgEngine};
+use super::as_chrome;
 
-/// Each has functions with something not built that are never called.
 const WHEN_CALLED: &[&str] = &[
     "function f(a, b) { function* g() { yield 1; } return g; } print(typeof f, f.name, f.length, 'prototype' in f, Object.getOwnPropertyNames(f).sort().join());",
     "var o = { m(a) { return super.x; }, get p() { with (o) { return m; } }, set p(v) { async function z() {} } }; var d = Object.getOwnPropertyDescriptor(o, 'p');
@@ -21,7 +19,7 @@ const WHEN_CALLED: &[&str] = &[
 ];
 
 #[test]
-fn a_function_with_something_not_built_looks_like_chromes_until_it_is_called() {
+fn uncalled_function_metadata_matches_chrome() {
     as_chrome("WHEN_CALLED", WHEN_CALLED.iter().map(|p| (*p).to_owned()).collect());
 }
 
@@ -38,7 +36,7 @@ fn with_runs_in_called_functions_and_while_naming_a_throw() {
 }
 
 /// The same kinds of function, called.
-const MUST_STOP: &[&str] = &[
+const CALLED: &[&str] = &[
     "function f(a, b) { if (false) import('./a.js', { with: { type: 'json' } }); return 1; } print(f.name); f();",
     "var o = { m(a) { if (false) import('./a.js', { with: { type: 'json' } }); return 1; } }; print(o.m.length); o.m(1);",
     "var o = { get p() { if (false) import('./a.js', { with: { type: 'json' } }); return 1; } }; print(1); o.p;",
@@ -56,11 +54,6 @@ const MUST_STOP: &[&str] = &[
     "var o = { toString() { if (false) import('./a.js', { with: { type: 'json' } }); return 'x'; } }; print(1); '' + o;",
 ];
 
-#[test]
-fn calling_a_function_with_something_not_built_stops_the_program() {
-    must_stop(MUST_STOP);
-}
-
 /// The name of what a program threw is read after the program ended, and that runs the program's code too.
 const NAMED_AFTER: &[&str] = &[
     "throw { get name() { if (false) import('./a.js', { with: { type: 'json' } }); return 'n'; } };",
@@ -68,20 +61,6 @@ const NAMED_AFTER: &[&str] = &[
 ];
 
 #[test]
-fn a_stop_while_naming_what_was_thrown_stops_the_program() {
-    let answered = on_script_thread(|| {
-        let mut answered = Vec::new();
-        for source in NAMED_AFTER {
-            // The fork runs it and ends with what was thrown, so it is a fair example.
-            let fork = BoaEngine::new().expect("engine").run(source).render();
-            assert!(fork.ends_with("# throw n\n"), "{source}\n{fork}");
-            for stress in [0, 1] {
-                if let Ok(outcome) = SgEngine::with_stress(stress).try_run(source) {
-                    answered.push(format!("--- stress {stress}\n{source}\n{}", outcome.render()));
-                }
-            }
-        }
-        answered
-    });
-    assert!(answered.is_empty(), "{} answered:\n{}", answered.len(), answered.join("\n"));
+fn unreachable_import_attributes_in_calls_and_throw_names_match_chrome() {
+    as_chrome("IMPORT_IN_BRANCH", CALLED.iter().chain(NAMED_AFTER).map(|s| (*s).to_owned()).collect());
 }

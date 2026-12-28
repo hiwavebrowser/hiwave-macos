@@ -164,7 +164,6 @@ fn direct_eval_this_arguments_new_target_nested_non_string_and_completion() {
     );
 
     // SG also preserves implicit `arguments` for direct `eval` even when the caller never mentions `arguments`.
-    #[cfg(feature = "sg")]
     assert_eq!(
         text(&mut rt, "(function (v) { return eval('arguments[0] + \":\" + v'); })(9);"),
         "9:9"

@@ -16,7 +16,6 @@
 //!
 //! Runs in `cargo test -p rustkit-js` (CI and the batch gate).
 
-#![cfg(feature = "boa")]
 use rustkit_js::{JsRuntime, JsValue, RealmId};
 use std::rc::{Rc, Weak};
 
@@ -49,8 +48,8 @@ fn text(rt: &mut JsRuntime, script: &str) -> String {
 }
 
 fn collect() {
-    boa_gc::force_collect();
-    boa_gc::force_collect();
+    rustkit_js::collect();
+    rustkit_js::collect();
 }
 
 #[test]
