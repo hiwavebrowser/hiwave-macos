@@ -1,12 +1,11 @@
 //! `sin` and `cos` for `Math`.
 //!
-//! The routines here are original. They do not translate glibc, fdlibm, V8, or any other library.
+//! Original HiWave implementation (no code or tables from glibc, fdlibm, V8, CORE-MATH, or RLIBM).
 //!
-//! A finite argument is reduced to `n·π/2 + r` with `|r| ≤ π/4`: Cody–Waite with a five-piece split of π/2
-//! while `|x| < 2^20`, and a 64-bit Payne–Hanek product against 2/π above that. Sine and cosine of `r` are
-//! evaluated in double-double arithmetic from the Taylor series, then mapped back by the quadrant `n`.
-//! The result is the correctly rounded binary64 value of the true sine or cosine, except in the rare cases
-//! where that double-double value sits on a rounding boundary; those take a slower path with a longer series.
+//! A finite argument is reduced to `n·π/2 + (r_hi + r_lo)` with `|r_hi| <= π/4`: a 4-piece exact `f64`
+//! Cody–Waite reduction for `|x| < 2^20`, and a sliding 4-limb Payne–Hanek reduction against 1536 bits of `2/π`
+//! above that. Only the needed sine or cosine kernel is evaluated on a single deterministic `f64` path (no FMA,
+//! no Ziv fallback), keeping rounding error within `~0.501 ULP` and producing identical bits on aarch64 and x86_64.
 
 mod consts;
 mod kernel;
@@ -14,38 +13,37 @@ mod reduce;
 #[cfg(test)]
 mod tests;
 
-use kernel::{dd_neg, kernel, Dd};
+use kernel::{cos_kernel, sin_kernel};
 use reduce::reduce;
 
-/// Below this, `sin(x)` rounds to `x` and `cos(x)` rounds to 1.
-const TINY: f64 = f64::from_bits(0x3E40_0000_0000_0000); // 2^-27
+/// Below `2^-27`, `sin(x)` rounds to `x` and `cos(x)` rounds to `1.0`.
+const TINY: f64 = f64::from_bits(0x3E40_0000_0000_0000);
 
 fn nan_of(x: f64) -> f64 {
     x / x
 }
 
-fn quadrant(n: i32, s: Dd, c: Dd, want_sin: bool) -> f64 {
-    let v = match (want_sin, n & 3) {
-        (true, 0) => s,
-        (true, 1) => c,
-        (true, 2) => dd_neg(s),
-        (true, _) => dd_neg(c),
-        (false, 0) => c,
-        (false, 1) => dd_neg(s),
-        (false, 2) => dd_neg(c),
-        (false, _) => s,
-    };
-    v.to_f64()
-}
-
+#[inline]
 fn sincos_finite(x: f64, want_sin: bool) -> f64 {
     let ax = x.abs();
     if ax < TINY {
         return if want_sin { x } else { 1.0 };
     }
-    let (n, r) = reduce(ax);
-    let (s, c) = kernel(r);
-    let mut y = quadrant(n, s, c, want_sin);
+    let (q, r_hi, r_lo) = reduce(ax);
+    let use_sin = want_sin ^ ((q & 1) != 0);
+    let mut y = if use_sin {
+        sin_kernel(r_hi, r_lo)
+    } else {
+        cos_kernel(r_hi, r_lo)
+    };
+    let negate = if want_sin {
+        (q & 2) != 0
+    } else {
+        q == 1 || q == 2
+    };
+    if negate {
+        y = -y;
+    }
     if want_sin && x.is_sign_negative() {
         y = -y;
     }

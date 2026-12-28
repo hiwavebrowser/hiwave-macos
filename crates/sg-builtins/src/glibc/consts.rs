@@ -1,10 +1,13 @@
 //! Constants for `sin` and `cos`.
 //!
-//! Every number here is derived from π or from the Taylor series of sine and cosine. None of it is taken from
-//! glibc, fdlibm, or V8.
+//! Every constant here is derived directly from π and the Taylor series of sine and cosine (`1 / k!`). None is
+//! taken from glibc, fdlibm, V8, CORE-MATH, or RLIBM.
 
-/// 2/π as 64-bit limbs of the bits after the binary point, most significant first. 2048 bits.
-pub(super) const TWO_OVER_PI: [u64; 32] = [
+/// `2 / π` as 64-bit limbs of the bits after the binary point, most significant first (1536 bits).
+///
+/// The largest finite `f64` has exponent `e = 1023` (`p = e - 52 = 971`), so a 4-limb sliding window starting at
+/// `limb_start = (p - 2) / 64 = 15` reads at most limbs `15..=18`.
+pub(super) const TWO_OVER_PI: [u64; 24] = [
     0xA2F9_836E_4E44_1529,
     0xFC27_57D1_F534_DDC0,
     0xDB62_9599_3C43_9041,
@@ -29,124 +32,51 @@ pub(super) const TWO_OVER_PI: [u64; 32] = [
     0x6599_855F_14A0_6840,
     0x8DFF_D880_4D73_2731,
     0x0606_1556_CA73_A8C9,
-    0x60E2_7BC0_8C6B_47C4,
-    0x19C3_67CD_DCE8_092A,
-    0x8359_C476_8B96_1CA6,
-    0xDDAF_44D1_5719_053E,
-    0xA5FF_0705_3F7E_33E8,
-    0x32C2_DE4F_9832_7DBB,
-    0xC33D_26EF_6B1E_5EF8,
-    0x9F3A_1F35_CAF2_7F1D,
 ];
 
-/// 2/π as a double.
+/// `2 / π` rounded to `f64`.
 pub(super) const TWO_OVER_PI_F64: f64 = f64::from_bits(0x3FE4_5F30_6DC9_C883);
 
-/// π/2 in four 32-bit pieces, high first, plus the leftover tail.
-pub(super) const PIO2_PIECES: [f64; 5] = [
-    f64::from_bits(0x3FF9_21FB_5440_0000),
-    f64::from_bits(0x3DD0_B461_1A60_0000),
-    f64::from_bits(0x3BA3_198A_2E00_0000),
-    f64::from_bits(0x397B_839A_2520_0000),
-    f64::from_bits(0x3712_7044_533E_63A0),
-];
+/// `π / 2` split into three exact 32-bit-mantissa `f64` pieces (each having ≥ 21 trailing zero bits so
+/// `n * piece` is exact for every integer `|n| < 2^20`) plus a 53-bit tail (`~148` bits total).
+pub(super) const PIO2_0: f64 = f64::from_bits(0x3FF9_21FB_5440_0000);
+pub(super) const PIO2_1: f64 = f64::from_bits(0x3DD0_B461_1A60_0000);
+pub(super) const PIO2_2: f64 = f64::from_bits(0x3BA3_198A_2E00_0000);
+pub(super) const PIO2_3: f64 = f64::from_bits(0x397B_839A_2520_49C1);
 
-/// π/2 as a double-double.
+/// `π / 2` as a double-double (`PIO2_HI + PIO2_LO`, ~106 bits).
 pub(super) const PIO2_HI: f64 = f64::from_bits(0x3FF9_21FB_5444_2D18);
 pub(super) const PIO2_LO: f64 = f64::from_bits(0x3C91_A626_3314_5C07);
 
-/// π/4 as a double.
+/// `π / 4` rounded to `f64`.
 pub(super) const PIO4: f64 = f64::from_bits(0x3FE9_21FB_5444_2D18);
 
-/// Double-double coefficients of `(sin(x)/x - 1) / x²`, high then low, for `x²` through the 11th power.
-pub(super) const SIN_DD: [(f64, f64); 11] = [
-    (
-        f64::from_bits(0xBFC5_5555_5555_5555),
-        f64::from_bits(0xBC65_5555_5555_5555),
-    ),
-    (
-        f64::from_bits(0x3F81_1111_1111_1111),
-        f64::from_bits(0x3C01_1111_1111_1111),
-    ),
-    (
-        f64::from_bits(0xBF2A_01A0_1A01_A01A),
-        f64::from_bits(0xBB6A_01A0_1A01_A01A),
-    ),
-    (
-        f64::from_bits(0x3EC7_1DE3_A556_C734),
-        f64::from_bits(0xBB6C_154F_8DDC_6C00),
-    ),
-    (
-        f64::from_bits(0xBE5A_E645_67F5_44E4),
-        f64::from_bits(0x3AFC_062E_06D1_F209),
-    ),
-    (
-        f64::from_bits(0x3DE6_1246_13A8_6D09),
-        f64::from_bits(0x3A8F_28E0_CC74_8EBE),
-    ),
-    (
-        f64::from_bits(0xBD6A_E7F3_E733_B81F),
-        f64::from_bits(0xB9E1_D865_6B0E_E8CB),
-    ),
-    (
-        f64::from_bits(0x3CE9_52C7_7030_AD4A),
-        f64::from_bits(0x398A_C981_465D_DC6C),
-    ),
-    (
-        f64::from_bits(0xBC62_F49B_4681_4157),
-        f64::from_bits(0xB8F2_650F_61DB_DCB4),
-    ),
-    (
-        f64::from_bits(0x3BD7_1B8E_F6DC_F572),
-        f64::from_bits(0xB87D_043A_E40C_4647),
-    ),
-    (
-        f64::from_bits(0xBB47_61B4_1316_381A),
-        f64::from_bits(0x37D3_423C_7D91_404F),
-    ),
+/// `-1 / 3!` split into high + low `f64` (`-1/6`).
+pub(super) const S1_HI: f64 = f64::from_bits(0xBFC5_5555_5555_5555);
+pub(super) const S1_LO: f64 = f64::from_bits(0xBC65_5555_5555_5555);
+
+/// Taylor coefficients of `sin(r)` from `r^5 / 5!` through `r^17 / 17!`.
+pub(super) const SIN_TAIL: [f64; 7] = [
+    f64::from_bits(0x3F81_1111_1111_1111), //  1 / 5!
+    f64::from_bits(0xBF2A_01A0_1A01_A01A), // -1 / 7!
+    f64::from_bits(0x3EC7_1DE3_A556_C734), //  1 / 9!
+    f64::from_bits(0xBE5A_E645_67F5_44E4), // -1 / 11!
+    f64::from_bits(0x3DE6_1246_13A8_6D09), //  1 / 13!
+    f64::from_bits(0xBD6A_E7F3_E733_B81F), // -1 / 15!
+    f64::from_bits(0x3CE9_52C7_7030_AD4A), //  1 / 17!
 ];
 
-/// Double-double coefficients of `(cos(x) - 1) / x²`, high then low.
-pub(super) const COS_DD: [(f64, f64); 11] = [
-    (f64::from_bits(0xBFE0_0000_0000_0000), 0.0),
-    (
-        f64::from_bits(0x3FA5_5555_5555_5555),
-        f64::from_bits(0x3C45_5555_5555_5555),
-    ),
-    (
-        f64::from_bits(0xBF56_C16C_16C1_6C17),
-        f64::from_bits(0x3BEF_49F4_9F49_F49F),
-    ),
-    (
-        f64::from_bits(0x3EFA_01A0_1A01_A01A),
-        f64::from_bits(0x3B3A_01A0_1A01_A01A),
-    ),
-    (
-        f64::from_bits(0xBE92_7E4F_B778_9F5C),
-        f64::from_bits(0xBB3C_BBC0_5B4F_A99A),
-    ),
-    (
-        f64::from_bits(0x3E21_EED8_EFF8_D898),
-        f64::from_bits(0xBAC2_AEC9_59E1_4C06),
-    ),
-    (
-        f64::from_bits(0xBDA9_3974_A8C0_7C9D),
-        f64::from_bits(0xBA30_5D6F_8A2E_FD1F),
-    ),
-    (
-        f64::from_bits(0x3D2A_E7F3_E733_B81F),
-        f64::from_bits(0x39A1_D865_6B0E_E8CB),
-    ),
-    (
-        f64::from_bits(0xBCA6_8278_63B9_7D97),
-        f64::from_bits(0xB94E_EC01_221A_8B0B),
-    ),
-    (
-        f64::from_bits(0x3C1E_542B_A402_0225),
-        f64::from_bits(0x387E_A72B_4AFE_3C2F),
-    ),
-    (
-        f64::from_bits(0xBB90_CE39_6DB7_F853),
-        f64::from_bits(0x383A_EBCD_BD20_331C),
-    ),
+/// `1 / 4!` split into high + low `f64` (`1/24`).
+pub(super) const C2_HI: f64 = f64::from_bits(0x3FA5_5555_5555_5555);
+pub(super) const C2_LO: f64 = f64::from_bits(0x3C45_5555_5555_5555);
+
+/// Taylor coefficients of `cos(r)` from `-r^6 / 6!` through `-r^18 / 18!`.
+pub(super) const COS_TAIL: [f64; 7] = [
+    f64::from_bits(0xBF56_C16C_16C1_6C17), // -1 / 6!
+    f64::from_bits(0x3EFA_01A0_1A01_A01A), //  1 / 8!
+    f64::from_bits(0xBE92_7E4F_B778_9F5C), // -1 / 10!
+    f64::from_bits(0x3E21_EED8_EFF8_D898), //  1 / 12!
+    f64::from_bits(0xBDA9_3974_A8C0_7C9D), // -1 / 14!
+    f64::from_bits(0x3D2A_E7F3_E733_B81F), //  1 / 16!
+    f64::from_bits(0xBCA6_8278_63B9_7D97), // -1 / 18!
 ];

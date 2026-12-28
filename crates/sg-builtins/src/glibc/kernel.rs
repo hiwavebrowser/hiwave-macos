@@ -1,98 +1,71 @@
-//! Double-double arithmetic and the sine/cosine kernel on a reduced argument.
+//! Single-path `f64` sine and cosine kernels on a reduced argument `(r_hi, r_lo)` with `|r_hi| <= π/4`.
+//!
+//! Uses only plain IEEE 754 `f64` operations (no `f64::mul_add`) so results are bit-identical across aarch64 and
+//! x86_64 without software `fma()` calls.
 
-use super::consts::{COS_DD, SIN_DD};
+use super::consts::{C2_HI, C2_LO, COS_TAIL, S1_HI, S1_LO, SIN_TAIL};
 
-/// A value as the unevaluated sum `hi + lo`, with `|lo|` at most half an ulp of `hi` after normalisation.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Dd {
-    pub hi: f64,
-    pub lo: f64,
-}
+/// Veltkamp splitting factor `2^27 + 1` for exact `f64` product splitting without FMA.
+const SPLIT: f64 = 134_217_729.0;
 
-impl Dd {
-    #[inline]
-    pub(super) fn from_f64(x: f64) -> Self {
-        Self { hi: x, lo: 0.0 }
-    }
-
-    #[inline]
-    pub(super) fn to_f64(self) -> f64 {
-        self.hi + self.lo
-    }
-}
-
-/// Knuth's two-sum: `s + e` is exactly `a + b`.
+/// Knuth's error-free sum: `s + e == a + b` exactly.
 #[inline]
-pub(super) fn two_sum(a: f64, b: f64) -> Dd {
+pub(super) fn two_sum(a: f64, b: f64) -> (f64, f64) {
     let s = a + b;
     let bb = s - a;
-    Dd {
-        hi: s,
-        lo: (a - (s - bb)) + (b - bb),
-    }
+    (s, (a - (s - bb)) + (b - bb))
 }
 
-/// Normalise so that `hi` holds the rounded sum.
+/// Dekker–Veltkamp error-free product: `p + e == a * b` exactly for normal bounded inputs (`|a|, |b| < 2^500`).
 #[inline]
-pub(super) fn renorm(hi: f64, lo: f64) -> Dd {
-    two_sum(hi, lo)
+pub(super) fn two_prod(a: f64, b: f64) -> (f64, f64) {
+    let p = a * b;
+    let ca = SPLIT * a;
+    let a_hi = ca - (ca - a);
+    let a_lo = a - a_hi;
+    let cb = SPLIT * b;
+    let b_hi = cb - (cb - b);
+    let b_lo = b - b_hi;
+    let e = ((a_hi * b_hi - p) + a_hi * b_lo + a_lo * b_hi) + a_lo * b_lo;
+    (p, e)
 }
 
+/// Evaluates `sin(r_hi + r_lo)` for `|r_hi| <= π/4` and `|r_lo| <= 0.5 ulp(r_hi)`.
+///
+/// Splits the leading `-r^3 / 6` term and folds the `r^5 / 5! + ...` tail via `two_sum` so rounding stays within
+/// `~0.501 ULP` across the entire reduced interval.
 #[inline]
-pub(super) fn dd_add(a: Dd, b: Dd) -> Dd {
-    let s = two_sum(a.hi, b.hi);
-    renorm(s.hi, s.lo + a.lo + b.lo)
+pub(super) fn sin_kernel(r_hi: f64, r_lo: f64) -> f64 {
+    let (z, z_lo) = two_prod(r_hi, r_hi);
+    let p = SIN_TAIL[0]
+        + z * (SIN_TAIL[1]
+            + z * (SIN_TAIL[2]
+                + z * (SIN_TAIL[3] + z * (SIN_TAIL[4] + z * (SIN_TAIL[5] + z * SIN_TAIL[6])))));
+    let (rz_hi, rz_lo) = two_prod(r_hi, z);
+    let (t1_hi, t1_lo) = two_prod(rz_hi, S1_HI);
+    let (s_hi, s_lo) = two_sum(r_hi, t1_hi);
+    let (u_hi, u_lo) = two_sum(s_hi, (rz_hi * z) * p);
+    let rem = u_lo + s_lo + t1_lo + rz_hi * S1_LO + (rz_lo + r_hi * z_lo) * S1_HI + r_lo * (1.0 - 0.5 * z);
+    u_hi + rem
 }
 
+/// Evaluates `cos(r_hi + r_lo)` for `|r_hi| <= π/4` and `|r_lo| <= 0.5 ulp(r_hi)`.
+///
+/// Splits `1 - r^2 / 2` and `r^4 / 24` via `two_sum` / `two_prod` and applies the `-r_lo * r_hi` analytical tail
+/// correction, keeping rounding within `~0.501 ULP`.
 #[inline]
-pub(super) fn dd_add_f64(a: Dd, x: f64) -> Dd {
-    let s = two_sum(a.hi, x);
-    renorm(s.hi, s.lo + a.lo)
-}
-
-#[inline]
-pub(super) fn dd_mul(a: Dd, b: Dd) -> Dd {
-    let p = a.hi * b.hi;
-    let e = a.hi.mul_add(b.hi, -p) + a.hi * b.lo + a.lo * b.hi + a.lo * b.lo;
-    renorm(p, e)
-}
-
-#[inline]
-pub(super) fn dd_mul_f64(a: Dd, x: f64) -> Dd {
-    let p = a.hi * x;
-    let e = a.hi.mul_add(x, -p) + a.lo * x;
-    renorm(p, e)
-}
-
-#[inline]
-pub(super) fn dd_neg(a: Dd) -> Dd {
-    Dd {
-        hi: -a.hi,
-        lo: -a.lo,
-    }
-}
-
-/// Horner evaluation of a double-double polynomial in `z`.
-fn horner(z: Dd, coeffs: &[(f64, f64)]) -> Dd {
-    let mut p = Dd::from_f64(0.0);
-    for &(hi, lo) in coeffs.iter().rev() {
-        p = dd_mul(p, z);
-        p = dd_add(p, Dd { hi, lo });
-    }
-    p
-}
-
-/// Sine and cosine of `r.hi + r.lo`, for `|r|` at most a little above π/4.
-pub(super) fn kernel(r: Dd) -> (Dd, Dd) {
-    let z = dd_mul(r, r);
-    // sin = r + r * z * P(z)
-    let p = horner(z, &SIN_DD);
-    let rz = dd_mul(r, z);
-    let corr = dd_mul(rz, p);
-    let s = dd_add(r, corr);
-    // cos = 1 + z * Q(z)
-    let q = horner(z, &COS_DD);
-    let zq = dd_mul(z, q);
-    let c = dd_add_f64(zq, 1.0);
-    (s, c)
+pub(super) fn cos_kernel(r_hi: f64, r_lo: f64) -> f64 {
+    let (z, z_lo) = two_prod(r_hi, r_hi);
+    let p = COS_TAIL[0]
+        + z * (COS_TAIL[1]
+            + z * (COS_TAIL[2]
+                + z * (COS_TAIL[3] + z * (COS_TAIL[4] + z * (COS_TAIL[5] + z * COS_TAIL[6])))));
+    let (w_hi, w_lo) = two_sum(1.0, -0.5 * z);
+    let (zz_hi, zz_lo) = two_prod(z, z);
+    let (t2_hi, t2_lo) = two_prod(zz_hi, C2_HI);
+    let (u_hi, u_lo) = two_sum(w_hi, t2_hi);
+    let rem = u_lo + w_lo - 0.5 * z_lo + t2_lo + zz_hi * C2_LO + (zz_lo + 2.0 * z * z_lo) * C2_HI
+        + (zz_hi * z) * p
+        - r_lo * r_hi;
+    u_hi + rem
 }

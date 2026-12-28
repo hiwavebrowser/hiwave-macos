@@ -45,8 +45,31 @@ fn odd_even_and_pythagoras() {
         assert_eq!(bits(cos(-x)), bits(cos(x)), "cos even at {x}");
         let s = sin(x);
         let c = cos(x);
+        assert!(s.abs() <= 1.0 && c.abs() <= 1.0, "out of [-1, 1] at {x}: {s}, {c}");
         let p = s * s + c * c;
         assert!((p - 1.0).abs() < 1e-15, "sin^2+cos^2 at {x}: {p}");
+    }
+}
+
+/// Kahan's worst-case near-multiple of π/2 (`0x1.6ac5b262ca1ffp+849`, ~61 bits of cancellation),
+/// `f64::MAX`, powers of two, and the Cody–Waite / Payne–Hanek handoff boundary at `2^20`.
+#[test]
+fn large_and_cancellation_vectors() {
+    const EXTRA: &[(u64, u64, u64)] = &[
+        (0x7506_AC5B_262C_A1FF, 0x3FF0_0000_0000_0000, 0xBC21_4AE7_2E6B_A22F), // Kahan worst case
+        (0x7FEF_FFFF_FFFF_FFFF, 0x3F74_52FC_98B3_4E97, 0xBFEF_FFE6_2ECF_AB75), // f64::MAX
+        (0x4340_0000_0000_0000, 0xBFEB_2A66_C8F3_5586, 0xBFE0_E991_8BB3_5AAC), // 2^53
+        (0x7FE0_0000_0000_0000, 0x3FE2_0524_8CBD_B760, 0xBFEA_719F_26C2_32BF), // 2^1023
+        (0x4130_0000_0000_0000, 0x3FD5_26CC_B2FC_8656, 0x3FEE_33AD_A92F_E2AE), // 2^20
+        (0x412F_FFFF_FFFF_FFFF, 0x3FD5_26CC_B2DE_52A8, 0x3FEE_33AD_A935_2C61), // 2^20 - 1 ulp
+    ];
+    for &(xb, sb, cb) in EXTRA {
+        let x = f64::from_bits(xb);
+        let got_s = bits(sin(x));
+        let got_c = bits(cos(x));
+        assert_eq!(got_s, sb, "sin({xb:016x}): got {got_s:016x} want {sb:016x}");
+        assert_eq!(got_c, cb, "cos({xb:016x}): got {got_c:016x} want {cb:016x}");
+        assert!(sin(x).abs() <= 1.0 && cos(x).abs() <= 1.0);
     }
 }
 

@@ -1,15 +1,17 @@
-//! Argument reduction: `|x| = n·π/2 + r` with `|r| ≤ π/4`, `n` kept modulo 4.
+//! Argument reduction: `|x| = n·π/2 + (r_hi + r_lo)` with `|r_hi| <= π/4`, returning `(n mod 4, r_hi, r_lo)`.
 
-use super::consts::{PIO2_HI, PIO2_LO, PIO2_PIECES, PIO4, TWO_OVER_PI, TWO_OVER_PI_F64};
-use super::kernel::{dd_add, dd_add_f64, dd_mul, dd_mul_f64, dd_neg, two_sum, Dd};
+use super::consts::{PIO2_0, PIO2_1, PIO2_2, PIO2_3, PIO2_HI, PIO2_LO, PIO4, TWO_OVER_PI, TWO_OVER_PI_F64};
+use super::kernel::{two_prod, two_sum};
 
-/// Cody–Waite is used below this absolute value; above it, Payne–Hanek.
-const MEDIUM_LIMIT: f64 = 1_048_576.0; // 2^20
+/// Below `2^20` we use a 4-piece exact `f64` Cody–Waite reduction; at or above `2^20` we use a sliding 4-limb
+/// Payne–Hanek reduction.
+const MEDIUM_LIMIT: f64 = 1_048_576.0;
 
-/// Reduce a finite positive `x`. Returns `(n mod 4, r)`.
-pub(super) fn reduce(x: f64) -> (i32, Dd) {
+/// Reduce a finite positive `x`. Returns `(n mod 4, r_hi, r_lo)`.
+#[inline]
+pub(super) fn reduce(x: f64) -> (i32, f64, f64) {
     if x <= PIO4 {
-        return (0, Dd::from_f64(x));
+        return (0, x, 0.0);
     }
     if x < MEDIUM_LIMIT {
         cody_waite(x)
@@ -18,211 +20,113 @@ pub(super) fn reduce(x: f64) -> (i32, Dd) {
     }
 }
 
-fn cody_waite(x: f64) -> (i32, Dd) {
-    let n = (x * TWO_OVER_PI_F64).round() as i64;
+/// 4-piece `f64` Cody–Waite reduction for `π/4 < x < 2^20`.
+///
+/// Each of `PIO2_0`, `PIO2_1`, `PIO2_2` has at least 21 trailing zero mantissa bits, so multiplying by any integer
+/// `fn_ < 2^20` is exact in `f64`, and `x - fn_ * PIO2_0` is exact by Sterbenz's Lemma.
+#[inline]
+fn cody_waite(x: f64) -> (i32, f64, f64) {
+    let n = (x * TWO_OVER_PI_F64 + 0.5) as i64;
     let fn_ = n as f64;
-    let mut r = Dd::from_f64(x);
-    for &piece in &PIO2_PIECES {
-        r = dd_add(r, dd_neg(dd_mul_f64(Dd::from_f64(piece), fn_)));
-    }
-    let mut n = n;
-    // A rounded `n` can land one off when `x` is close to a half-integer multiple of π/2.
-    if r.hi > PIO4 {
-        n += 1;
-        r = dd_add(
-            r,
-            dd_neg(Dd {
-                hi: PIO2_HI,
-                lo: PIO2_LO,
-            }),
-        );
-    } else if r.hi < -PIO4 {
-        n -= 1;
-        r = dd_add(
-            r,
-            Dd {
-                hi: PIO2_HI,
-                lo: PIO2_LO,
-            },
-        );
-    }
-    ((n as i32) & 3, r)
+    let t0 = x - fn_ * PIO2_0;
+    let (t1, e1) = two_sum(t0, -(fn_ * PIO2_1));
+    let (t2, e2) = two_sum(t1, -(fn_ * PIO2_2));
+    let tail = (e1 + e2) - fn_ * PIO2_3;
+    let (r_hi, r_lo) = two_sum(t2, tail);
+    ((n as i32) & 3, r_hi, r_lo)
 }
 
-const FRAC_BITS: u32 = 128;
-const LIMBS: usize = 24;
-
-/// First `nbits` of 2/π as a little-endian integer `floor(2/π · 2^nbits)`.
-fn two_over_pi_int(nbits: usize) -> [u64; LIMBS] {
-    let mut out = [0u64; LIMBS];
-    for i in 0..nbits {
-        let src_i = i / 64;
-        let src_off = i % 64;
-        let bit = if src_i < TWO_OVER_PI.len() {
-            (TWO_OVER_PI[src_i] >> (63 - src_off)) & 1
-        } else {
-            0
-        };
-        // bit i of the stream is the bit of weight 2^(nbits-1-i)
-        let weight = nbits - 1 - i;
-        if bit != 0 {
-            out[weight / 64] |= 1u64 << (weight % 64);
-        }
+/// Extracts 64 bits `[pos .. pos + 64)` from a 5-limb little-endian integer. `pos` may be `-1` when the binary
+/// point sits at bit 191, shifting in a single zero bit at the LSB.
+#[inline]
+fn slice64(limbs: &[u64; 5], pos: i32) -> u64 {
+    if pos < 0 {
+        return limbs[0] << ((-pos) as u32);
     }
-    out
-}
-
-fn mul_u53(mant: u64, w: &[u64; LIMBS], nbits: usize) -> [u64; LIMBS] {
-    let used = nbits.div_ceil(64).max(1);
-    let mut out = [0u64; LIMBS];
-    let mut carry = 0u128;
-    for i in 0..used {
-        let p = (mant as u128) * (w[i] as u128) + carry;
-        out[i] = p as u64;
-        carry = p >> 64;
-    }
-    if used < LIMBS {
-        out[used] = carry as u64;
-        if used + 1 < LIMBS {
-            out[used + 1] = (carry >> 64) as u64;
-        }
-    }
-    out
-}
-
-fn shr_bits(src: &[u64; LIMBS], drop: u32) -> [u64; LIMBS] {
-    let mut out = [0u64; LIMBS];
-    if drop == 0 {
-        return *src;
-    }
-    let limb_drop = (drop / 64) as usize;
-    let bit_drop = drop % 64;
-    for i in 0..LIMBS {
-        let lo_i = i + limb_drop;
-        let hi_i = lo_i + 1;
-        let lo = if lo_i < LIMBS { src[lo_i] } else { 0 };
-        let hi = if hi_i < LIMBS { src[hi_i] } else { 0 };
-        out[i] = if bit_drop == 0 {
-            lo
-        } else {
-            (lo >> bit_drop) | (hi << (64 - bit_drop))
-        };
-    }
-    out
-}
-
-fn shl_bits(src: &[u64; LIMBS], up: u32) -> [u64; LIMBS] {
-    let mut out = [0u64; LIMBS];
-    if up == 0 {
-        return *src;
-    }
-    let limb_up = (up / 64) as usize;
-    let bit_up = up % 64;
-    for i in (0..LIMBS).rev() {
-        if i < limb_up {
-            out[i] = 0;
-            continue;
-        }
-        let lo_i = i - limb_up;
-        let hi_i = lo_i.wrapping_sub(1);
-        let lo = src[lo_i];
-        let hi = if lo_i > 0 { src[hi_i] } else { 0 };
-        out[i] = if bit_up == 0 {
-            lo
-        } else {
-            (lo << bit_up) | (hi >> (64 - bit_up))
-        };
-    }
-    out
-}
-
-fn bit(src: &[u64; LIMBS], i: u32) -> u64 {
-    let limb = (i / 64) as usize;
-    if limb >= LIMBS {
-        0
+    let idx = (pos as usize) / 64;
+    let off = (pos as u32) % 64;
+    let lo = if idx < 5 { limbs[idx] } else { 0 };
+    if off == 0 {
+        lo
     } else {
-        (src[limb] >> (i % 64)) & 1
+        let hi = if idx + 1 < 5 { limbs[idx + 1] } else { 0 };
+        (lo >> off) | (hi << (64 - off))
     }
 }
 
-fn u128_to_dd(x: u128) -> Dd {
-    let hi = (x >> 64) as u64;
-    let lo = x as u64;
-    let a = ((hi >> 32) as f64) * 18_446_744_073_709_551_616.0 * 4_294_967_296.0; // 2^64 * 2^32 = 2^96
-    let b = ((hi & 0xffff_ffff) as f64) * 18_446_744_073_709_551_616.0; // 2^64
-    let c = lo as f64;
-    let s = two_sum(a, b);
-    dd_add_f64(s, c)
-}
-
-fn payne_hanek(x: f64) -> (i32, Dd) {
+/// Sliding 4-limb Payne–Hanek reduction for `x >= 2^20`.
+///
+/// Multiplies the 53-bit significand by the 4 consecutive `u64` limbs of `2/π` starting at bit offset `e - 52`
+/// (giving at least 191 fractional bits — over 128 bits of precision left even after Kahan's worst-case 61-bit
+/// cancellation), normalizes the 192-bit fractional magnitude, and scales by `π/2`.
+#[cold]
+#[inline(never)]
+fn payne_hanek(x: f64) -> (i32, f64, f64) {
     let bits = x.to_bits();
-    let biased = ((bits >> 52) & 0x7ff) as i32;
-    let frac = bits & ((1u64 << 52) - 1);
-    let (mant, e) = if biased == 0 {
-        let mut m = frac;
-        let mut exp = -1022;
-        if m == 0 {
-            return (0, Dd::from_f64(0.0));
-        }
-        while m < (1u64 << 52) {
-            m <<= 1;
-            exp -= 1;
-        }
-        (m, exp)
-    } else {
-        (frac | (1u64 << 52), biased - 1023)
-    };
+    let e = (((bits >> 52) & 0x7FF) as i32) - 1023;
+    let mant = (bits & ((1u64 << 52) - 1)) | (1u64 << 52);
 
-    // x = mant · 2^(e-52)
-    // x · 2/π ≈ mant · floor(2/π · 2^N) · 2^(e-52-N)
-    let extra = 64i32;
-    let n_bits = (e - 52 + FRAC_BITS as i32 + extra).max(FRAC_BITS as i32 + extra) as usize;
-    let n_bits = n_bits.min(TWO_OVER_PI.len() * 64);
-    let w = two_over_pi_int(n_bits);
-    let p = mul_u53(mant, &w, n_bits);
+    // x = mant * 2^p with p = e - 52 >= -32. Bits of 2/π at index <= p - 3 only contribute multiples of 4.
+    let p = e - 52;
+    let limb_start = if p > 2 { ((p - 2) / 64) as usize } else { 0 };
+    let bit_shift = p - (limb_start as i32) * 64; // in [-32..=65]
 
-    // Y = x·2/π · 2^FRAC_BITS  ≈  P · 2^(e-52-N+FRAC_BITS)
-    let sh = e - 52 - n_bits as i32 + FRAC_BITS as i32;
-    let y = if sh >= 0 {
-        shl_bits(&p, sh as u32)
-    } else {
-        shr_bits(&p, (-sh) as u32)
-    };
+    let m = mant as u128;
+    let p3 = m * (TWO_OVER_PI[limb_start + 3] as u128);
+    let p2 = m * (TWO_OVER_PI[limb_start + 2] as u128) + (p3 >> 64);
+    let p1 = m * (TWO_OVER_PI[limb_start + 1] as u128) + (p2 >> 64);
+    let p0 = m * (TWO_OVER_PI[limb_start] as u128) + (p1 >> 64);
+    let limbs: [u64; 5] = [p3 as u64, p2 as u64, p1 as u64, p0 as u64, (p0 >> 64) as u64];
 
-    // Low 128 bits of Y are the fractional field; bits 128 and 129 are n mod 4.
-    let frac = (y[0] as u128) | ((y[1] as u128) << 64);
-    let orig = bit(&y, FRAC_BITS) | (bit(&y, FRAC_BITS + 1) << 1);
-    let half = 1u128 << 127;
-    let round_up = if frac > half {
-        true
-    } else if frac < half {
-        false
-    } else {
-        orig & 1 == 1
-    };
-    let n = if round_up { (orig + 1) & 3 } else { orig };
-    let (neg, mag) = if round_up {
-        (true, frac.wrapping_neg())
-    } else {
-        (false, frac)
-    };
+    // Binary point of `x * 2/π` sits at bit `bp = 256 - bit_shift` (in [191..=288]).
+    let bp = 256 - bit_shift;
+    let mut q = (slice64(&limbs, bp) & 3) as i32;
+    let mut f2 = slice64(&limbs, bp - 64);
+    let mut f1 = slice64(&limbs, bp - 128);
+    let mut f0 = slice64(&limbs, bp - 192);
 
-    // mag / 2^128 * π/2
-    let mut r = u128_to_dd(mag);
-    // multiply by 2^{-128}
-    // 2^-128
-    r.hi *= f64::from_bits(0x37F0_0000_0000_0000);
-    r.lo *= f64::from_bits(0x37F0_0000_0000_0000);
-    r = dd_mul(
-        r,
-        Dd {
-            hi: PIO2_HI,
-            lo: PIO2_LO,
-        },
-    );
-    if neg {
-        r = dd_neg(r);
+    let round_up = (f2 >> 63) != 0;
+    if round_up {
+        q = (q + 1) & 3;
+        let (n0, c0) = (!f0).overflowing_add(1);
+        let (n1, c1) = (!f1).overflowing_add(u64::from(c0));
+        let n2 = (!f2).wrapping_add(u64::from(c1));
+        (f2, f1, f0) = (n2, n1, n0);
     }
-    (n as i32, r)
+
+    // Normalize the 192-bit fractional magnitude into the top bits of a u128 so `value == top * 2^exp_shift`.
+    let (top, exp_shift): (u128, i32) = if f2 != 0 {
+        let lz = f2.leading_zeros();
+        let hi = if lz == 0 { f2 } else { (f2 << lz) | (f1 >> (64 - lz)) };
+        let lo = if lz == 0 { f1 } else { (f1 << lz) | (f0 >> (64 - lz)) };
+        (((hi as u128) << 64) | (lo as u128), -(lz as i32) - 128)
+    } else if f1 != 0 {
+        let lz = f1.leading_zeros();
+        let hi = if lz == 0 { f1 } else { (f1 << lz) | (f0 >> (64 - lz)) };
+        let lo = if lz == 0 { f0 } else { f0 << lz };
+        (((hi as u128) << 64) | (lo as u128), -(lz as i32) - 192)
+    } else if f0 != 0 {
+        let lz = f0.leading_zeros();
+        (((f0 << lz) as u128) << 64, -(lz as i32) - 256)
+    } else {
+        return (q, 0.0, 0.0);
+    };
+
+    // Split top 106 bits of `top` into two exact 53-bit `f64` values and scale by powers of two.
+    let hi53 = (top >> 75) as u64;
+    let lo53 = ((top >> 22) & ((1u128 << 53) - 1)) as u64;
+    let scale_hi = f64::from_bits(((1023 + exp_shift + 75) as u64) << 52);
+    let scale_lo = f64::from_bits(((1023 + exp_shift + 22) as u64) << 52);
+    let (f_hi, f_lo) = two_sum((hi53 as f64) * scale_hi, (lo53 as f64) * scale_lo);
+
+    // Multiply `(f_hi + f_lo)` by `π/2 = PIO2_HI + PIO2_LO`.
+    let (pr_hi, pr_e) = two_prod(f_hi, PIO2_HI);
+    let pr_lo = pr_e + f_hi * PIO2_LO + f_lo * PIO2_HI;
+    let (r_hi, r_lo) = two_sum(pr_hi, pr_lo);
+
+    if round_up {
+        (q, -r_hi, -r_lo)
+    } else {
+        (q, r_hi, r_lo)
+    }
 }
