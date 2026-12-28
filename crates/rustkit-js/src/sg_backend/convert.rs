@@ -205,10 +205,13 @@ impl SystemClock {
 
 #[cfg(unix)]
 fn unix_utc_offset_ms(at_ms: i64) -> Option<i32> {
+    extern "C" {
+        fn tzset();
+    }
     static TZ_INIT: std::sync::Once = std::sync::Once::new();
     TZ_INIT.call_once(|| {
         // SAFETY: POSIX `tzset` initializes process timezone state from `TZ` once per process.
-        unsafe { libc::tzset() };
+        unsafe { tzset() };
     });
     let secs = at_ms.div_euclid(1000);
     let t = libc::time_t::try_from(secs).ok()?;
