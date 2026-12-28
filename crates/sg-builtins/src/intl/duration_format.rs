@@ -184,12 +184,9 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let nu_from_opt = nu_opt.as_deref().and_then(supported_nu);
     let nu_from_tag = chosen_tag.and_then(extract_u_nu).and_then(supported_nu);
     let num_sys = nu_from_opt.or(nu_from_tag).unwrap_or("latn").to_owned();
-    let final_locale = if nu_from_opt.is_none() {
-        if let Some(tag_nu) = nu_from_tag {
-            format!("{resolved_locale}-u-nu-{tag_nu}")
-        } else {
-            resolved_locale
-        }
+    let keep_tag_nu = nu_from_tag.is_some() && (nu_from_opt.is_none() || nu_from_opt == nu_from_tag);
+    let final_locale = if keep_tag_nu {
+        format!("{resolved_locale}-u-nu-{}", nu_from_tag.unwrap())
     } else {
         resolved_locale
     };

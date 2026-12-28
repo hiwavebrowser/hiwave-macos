@@ -185,7 +185,9 @@ fn a_run_of_marks_has_a_limit() {
 fn what_is_not_known_has_no_answer() {
     let text = |s: &str| s.encode_utf16().collect::<Vec<_>>();
     assert_eq!(compare("en-US", &text("é"), &text("f")), Some(Ordering::Less));
-    for locale in ["de", "sv", "EN", "en-GB", ""] {
+    assert_eq!(compare("en", &text("ö"), &text("z")), Some(Ordering::Less));
+    assert_eq!(compare("sv", &text("ö"), &text("z")), Some(Ordering::Greater));
+    for locale in ["", "123-bad", "en_US"] {
         assert_eq!(compare(locale, &text("é"), &text("f")), None, "{locale}");
     }
     assert_eq!(compare("en", &[0xD800], &text("a")), None);
