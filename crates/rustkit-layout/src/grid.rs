@@ -5077,7 +5077,7 @@ fn spaced_text_width(text: &str, style: &ComputedStyle) -> f32 {
 /// Min-content width of a text run: the widest unbreakable unit (word).
 /// Under white-space that forbids wrapping, the whole run is unbreakable.
 fn text_min_content_width(text: &str, style: &ComputedStyle) -> f32 {
-    if text.trim().is_empty() {
+    if text.is_empty() || (text.trim().is_empty() && !matches!(style.white_space, WhiteSpace::Pre | WhiteSpace::BreakSpacesNowrap)) {
         return 0.0;
     }
     let measure = |s: &str| spaced_text_width(s, style);

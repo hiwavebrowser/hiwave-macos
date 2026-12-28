@@ -701,7 +701,7 @@ impl layout_ctx::LayoutCtx {
                             }
                             _ => text,
                         };
-                        let label = if text.trim().is_empty() {
+                        let label = if text.is_empty() {
                             // No text, no children: an empty button renders
                             // empty, not a placeholder word.
                             attributes.get("value").cloned().unwrap_or_default()
