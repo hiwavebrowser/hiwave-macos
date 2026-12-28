@@ -106,6 +106,8 @@ pub struct EvalScope {
     pub eval_vars: bool,
     /// True if this scope is the enclosing function's `VariableEnvironment`.
     pub var_scope: bool,
+    /// True if this scope is a `Block` or `Switch` lexical scope whose function bindings block Annex B hoisting.
+    pub block_lex: bool,
     /// Static bindings stored in this scope's heap `Env` slots.
     pub bindings: Vec<EvalBinding>,
 }

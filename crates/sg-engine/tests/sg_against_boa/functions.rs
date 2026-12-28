@@ -118,3 +118,42 @@ fn a_function_that_may_have_a_number_for_its_name_is_not_shown() {
 fn function_source_matches_chrome() {
     as_chrome("FUNCTION_SOURCE", vec![include_str!("../chrome148/FUNCTION_SOURCE.js").to_owned()]);
 }
+
+const ANNEX_B_BLOCK_AND_SWITCH_FUNCTIONS: &[&str] = &[
+    // Sloppy block function hoisting in function and global scopes, including non-executed branches.
+    "(function () { var a = typeof f; { var b = f(); function f() { return 1; } } print(a, b, f()); })();",
+    "(function () { var a = typeof f; if (false) { function f() { return 1; } } print(a, typeof f); })();",
+    "var a = typeof gf; { var b = gf(); function gf() { return 7; } } print(a, b, gf());",
+    "if (true) function ifTrue() { return 11; } else function ifFalse() { return 22; } print(ifTrue(), typeof ifFalse);",
+    // Nested block shadowing, duplicate declarations, and block-local reassignment before declaration.
+    "(function () { { function f() { return 1; } { function f() { return 2; } } } print(f()); })();",
+    "(function () { { var before = f(); f = 42; function f() { return 1; } } print(before, f); })();",
+    "(function () { { function f() { return 1; } } { function f() { return 2; } } print(f()); })();",
+    // Skipped when shadowed by parameter, `arguments`, `let`/`const`, `for (let)`, or destructuring `catch`.
+    "(function (f) { var a = f; { function f() { return 9; } } print(a, f); })(123);",
+    "(function (f = 5) { var a = f; { function f() { return 9; } } print(a, f); })();",
+    "(function () { var a = arguments.length; { var b = arguments(); function arguments() { return 3; } } print(a, arguments.length, b); })(1, 2);",
+    "(function () { let f = 10; { function f() { return 2; } } print(f); })();",
+    "(function () { try { throw 'err'; } catch (f) { { function f() { return 4; } } print(f); } print(f()); })();",
+    "(function () { try { throw {f: 'err'}; } catch ({f}) { { function f() { return 4; } } print(f); } print(typeof f); })();",
+    "(function () { var o = { f: 'with' }; with (o) { { function f() { return 8; } } } print(o.f, f()); })();",
+    // Switch function, generator, and async declarations (both strict and sloppy).
+    "print((function (x) { 'use strict'; switch (x) { case 1: function f() { return 1; } return f(); case 2: function* g() { yield 2; } return g().next().value; } })(1), (function (x) { 'use strict'; switch (x) { case 1: function f() { return 1; } return f(); case 2: function* g() { yield 2; } return g().next().value; } })(2));",
+    "(function (x) { var a = typeof f; switch (x) { case 1: function f() { return 1; } break; case 2: function f() { return 2; } break; } print(a, typeof f, typeof f === 'function' ? f() : -1); })(1);",
+    "(function (x) { var a = typeof f; switch (x) { case 1: function f() { return 1; } break; } print(a, typeof f); })(2);",
+    // Sloppy direct eval block function hoisting (global and inside function, including parameter).
+    "(function (f) { var init, after; eval('init = f; { function f() { return 5; } } after = f();'); print(init, after); })(123);",
+    "(function () { eval('{ function ef() { return 6; } }'); print(ef()); })();",
+    "eval('if (true) { function gef() { return 13; } }'); print(gef());",
+    // Labelled function declarations in sloppy mode.
+    "a: b: function lf() { return 99; } print(lf());",
+    "(function () { { a: function bf() { return 77; } print(bf()); } print(typeof bf); })();",
+];
+
+#[test]
+fn annex_b_block_and_switch_functions_match_chrome() {
+    as_chrome(
+        "ANNEX_B_BLOCK_AND_SWITCH_FUNCTIONS",
+        ANNEX_B_BLOCK_AND_SWITCH_FUNCTIONS.iter().map(|p| (*p).to_owned()).collect(),
+    );
+}
