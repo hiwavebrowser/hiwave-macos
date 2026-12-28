@@ -17,3 +17,4 @@ h19_spin        a long script keeps the window responsive (spin, frame delivery 
 vt_minimise_restore  a minimised window's page is hidden and throttled, and restored paints at once (default app change, #2128)
 vt_hide_show  with the app hidden its page is hidden; shown again ("Show All", no focus; the Dock) it paints at once (#2128)
 w1_post_new_tab a target=_blank POST form sends exactly one POST, plain and with a quick tab switch, flag off and on (#2170)
+w1_window_close a pop-up a page opened closes itself and its opener is shown; a typed tab with two entries stays, flag off and on (WINDOW-CLOSE)

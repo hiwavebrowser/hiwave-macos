@@ -9,17 +9,23 @@
 //! SAFETY comment and runs under the collector's stress mode.
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod bytes;
+mod cards;
 mod handles;
+mod host;
 mod old;
 mod raw;
 mod space;
 mod value;
+mod weak;
 
+pub use bytes::{BorrowedGuard, BorrowedSpan, BytesInfo};
 pub use handles::{Escapable, Local, Scope};
 pub use raw::RootSource;
 pub use value::{BIGINT, OBJECT, STRING, SYMBOL};
 
 use old::OldSpace;
+use raw::Loans;
 use space::Space;
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
@@ -61,6 +67,11 @@ pub struct Config {
     /// Allocation fails when a full collection leaves the old space holding more memory than this, the holes in
     /// its pages included. A scavenge may pass it by what it promotes.
     pub max_old_bytes: usize,
+    /// The most that the maximums of all bytes objects may come to, those of dead ones included until they are swept. A
+    /// maximum takes no memory. At most 2^62.
+    pub max_all_maximums: u64,
+    /// The most bytes held in external buffer blocks at once (counted apart from the JS heap's own objects).
+    pub max_external_bytes: usize,
     /// The old space is first collected when it holds this much. After that, at twice what the last collection
     /// kept, and never below this.
     pub first_old_collection_bytes: usize,
@@ -70,7 +81,14 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { nursery_bytes: 1 << 20, max_old_bytes: 4 << 30, first_old_collection_bytes: 16 << 20, stress: 0 }
+        Config {
+            nursery_bytes: 1 << 20,
+            max_old_bytes: 4 << 30,
+            max_all_maximums: 1 << 40,
+            max_external_bytes: 1 << 30,
+            first_old_collection_bytes: 16 << 20,
+            stress: 0,
+        }
     }
 }
 
@@ -103,12 +121,22 @@ const POISON: u64 = 0xDEAD_BEEF_DEAD_BEEF;
 
 /// Header bits: forwarded (the rest is the new address), then "survived one scavenge", then "in the remembered
 /// set", then "marked", which is set only while a collection runs, then "data": the slots are not values, so the
-/// collector does not read them. `old.rs` has one more. The kind is bits 16 to 31 and the slot count bits 32 to 63.
+/// collector does not read them, then "bytes": as "data", but only `bytes.rs` reads and writes them. `old.rs` has one
+/// more. The kind is bits 16 to 31 and the slot count bits 32 to 63.
 const FORWARDED: u64 = 1;
 const AGED: u64 = 1 << 1;
 const REMEMBERED: u64 = 1 << 2;
 const MARKED: u64 = 1 << 3;
 const DATA: u64 = 1 << 5;
+const BYTES: u64 = 1 << 6;
+const HOST: u64 = 1 << 7;
+const WEAK: u64 = 1 << 8;
+const EPHEMERON: u64 = 1 << 9;
+const WEAK_YOUNG: u64 = 1 << 10;
+const WEAK_NOTIFY: u64 = 1 << 11;
+const WEAK_CLEARED: u64 = 1 << 12;
+const CARDS: u64 = 1 << 13;
+const BORROWED: u64 = 1 << 14;
 
 const fn header(kind: u16, slots: u32) -> u64 {
     (slots as u64) << 32 | (kind as u64) << 16
@@ -124,7 +152,7 @@ const fn header_slots(header: u64) -> usize {
 
 /// How many of the object's slots the collector reads.
 const fn value_slots(header: u64) -> usize {
-    if header & DATA != 0 {
+    if header & (DATA | BYTES) != 0 {
         0
     } else {
         header_slots(header)
@@ -145,10 +173,19 @@ pub struct Heap<W: Word> {
     outside: RefCell<Option<Rc<dyn RootSource<W>>>>,
     /// Set while the collector runs: headers are not all headers then.
     collecting: Cell<bool>,
+    lent: Loans,
     /// Open scopes; only the innermost may add roots.
     depth: Cell<usize>,
     /// Old objects that may point into the nursery, each once (its `REMEMBERED` bit is set).
     remembered: RefCell<Vec<u64>>,
+    /// Large old objects (`value_slots > CARD_SLOTS`) with dirty cards in `OldSpace::cards` (`CARDS` bit set).
+    remembered_cards: RefCell<Vec<u64>>,
+    /// Old weak cells whose weak slot 0 may point into the nursery (`WEAK_YOUNG` bit set).
+    weak_young: RefCell<Vec<u64>>,
+    /// Old ephemerons with any slot that may point into the nursery (`WEAK_YOUNG` bit set).
+    ephemeron_young: RefCell<Vec<u64>>,
+    /// Total old-space slots scanned via remembered objects and dirty cards across all scavenges.
+    remembered_slots_scanned: Cell<u64>,
     counters: Cell<Counters>,
     config: Config,
     until_stress: Cell<u32>,
@@ -158,6 +195,7 @@ pub struct Heap<W: Word> {
 impl<W: Word> Heap<W> {
     /// Panics if the nursery cannot be allocated.
     pub fn new(config: Config) -> Self {
+        assert!(config.max_all_maximums <= 1 << 62, "more than can be counted");
         let words = (config.nursery_bytes / 8).max(HEADER_WORDS);
         let semispace = || RefCell::new(Space::new(words).expect("no memory for the nursery"));
         Heap {
@@ -168,8 +206,13 @@ impl<W: Word> Heap<W> {
             roots: RefCell::new(Vec::new()),
             outside: RefCell::new(None),
             collecting: Cell::new(false),
+            lent: Loans::default(),
             depth: Cell::new(0),
             remembered: RefCell::new(Vec::new()),
+            remembered_cards: RefCell::new(Vec::new()),
+            weak_young: RefCell::new(Vec::new()),
+            ephemeron_young: RefCell::new(Vec::new()),
+            remembered_slots_scanned: Cell::new(0),
             counters: Cell::new(Counters::default()),
             config,
             until_stress: Cell::new(config.stress),
@@ -179,6 +222,11 @@ impl<W: Word> Heap<W> {
 
     pub fn counters(&self) -> Counters {
         self.counters.get()
+    }
+
+    /// Total old-space slots scanned via the remembered set and dirty cards across all young scavenges.
+    pub fn remembered_slots_scanned(&self) -> u64 {
+        self.remembered_slots_scanned.get()
     }
 
     /// Bytes in use in every space, garbage included.
@@ -191,32 +239,47 @@ impl<W: Word> Heap<W> {
         self.old.borrow().mapped_bytes()
     }
 
-    /// Allocates an object and returns its address. Its slots are `EMPTY`, or zero in a data object. May collect.
-    fn alloc_raw(&self, kind: u16, slots: u32, data: bool) -> Result<u64, OutOfMemory> {
+    /// Visits the shape word of every live object of `kind` across the nursery and old space.
+    ///
+    /// Callers sweeping external shape tables should call this immediately after [`Heap::collect`] (or at a safe
+    /// point) so dead objects are not treated as live.
+    pub fn for_each_live_shape(&self, kind: u16, mut visit: impl FnMut(u64)) {
+        assert!(!self.collecting.get(), "shape walk during a collection");
+        let active = self.active.borrow();
+        let mut at = active.start();
+        while at < active.top() {
+            // SAFETY: `at` is the header word of an object placed sequentially in the active semispace.
+            let header = unsafe { space::read(at) };
+            if active.is_start(at) && header_kind(header) == kind {
+                // SAFETY: every live object has a shape word at `at + 8`.
+                visit(unsafe { space::read(at + 8) });
+            }
+            at += (HEADER_WORDS + header_slots(header)) as u64 * 8;
+        }
+        drop(active);
+        self.old.borrow().for_each_live_shape(kind, &mut visit);
+    }
+
+    /// Allocates an object and returns its address. Its slots are `EMPTY`, or zero when `sort` is `DATA` or `BYTES`
+    /// and not 0. An `old` one starts in the old space and so never moves. May collect.
+    fn alloc_raw(&self, kind: u16, slots: u32, sort: u64, old: bool) -> Result<u64, OutOfMemory> {
         assert!(!self.collecting.get(), "allocation during a collection");
+        self.lent.assert_none("allocation");
         let words = HEADER_WORDS + slots as usize;
         if slots > MAX_SLOTS {
             return Err(OutOfMemory);
         }
-        if self.stress_due() || self.old.borrow().used_bytes() > self.collect_at.get() {
-            self.collect();
-        }
-        if self.over_limit(words) {
-            self.collect();
-            if self.over_limit(words) {
-                return Err(OutOfMemory);
-            }
-        }
-        let addr = self.bump(words)?;
+        self.make_room(if words * 8 > LARGE_BYTES { words * 8 } else { 0 })?;
+        let addr = if old { self.old.borrow_mut().alloc(words)? } else { self.bump(words)? };
         let mut counters = self.counters.get();
         counters.allocations += 1;
         counters.allocated_bytes += words as u64 * 8;
         self.counters.set(counters);
-        // SAFETY: `bump` returned `words` unused words at `addr`, inside a space this heap owns.
+        // SAFETY: `bump` or `OldSpace::alloc` returned `words` unused words at `addr`, inside a space this heap owns.
         unsafe {
-            space::write(addr, header(kind, slots) | if data { DATA } else { 0 });
+            space::write(addr, header(kind, slots) | sort);
             space::write(addr + 8, 0);
-            let empty = if data { 0 } else { W::EMPTY.bits() };
+            let empty = if sort & (DATA | BYTES) == 0 { W::EMPTY.bits() } else { 0 };
             for i in HEADER_WORDS..words {
                 space::write(addr + i as u64 * 8, empty);
             }
@@ -224,11 +287,25 @@ impl<W: Word> Heap<W> {
         Ok(addr)
     }
 
-    /// Whether the old space holds more memory than its limit, or would with a large object of `words` words.
-    /// Mapped memory, not live bytes: nothing compacts yet, so a page with one live object is held whole.
-    fn over_limit(&self, words: usize) -> bool {
-        let large = if words * 8 > LARGE_BYTES { words * 8 } else { 0 };
-        self.old.borrow().mapped_bytes() + large > self.config.max_old_bytes
+    /// Collects if it is time to, or if `large` bytes with a mapping of their own would not fit under the limit
+    /// otherwise.
+    fn make_room(&self, large: usize) -> Result<(), OutOfMemory> {
+        if self.stress_due() || self.old.borrow().used_bytes() > self.collect_at.get() {
+            self.collect();
+        }
+        if self.over_limit(large) {
+            self.collect();
+            if self.over_limit(large) {
+                return Err(OutOfMemory);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the old space holds more memory than its limit, or would with `large` bytes more. Mapped memory, not
+    /// live bytes: nothing compacts yet, so a page with one live object is held whole.
+    fn over_limit(&self, large: usize) -> bool {
+        self.old.borrow().mapped_bytes().saturating_add(large) > self.config.max_old_bytes
     }
 
     fn stress_due(&self) -> bool {
@@ -280,11 +357,41 @@ impl<W: Word> Heap<W> {
         let slot = self.slot(object, index);
         // SAFETY: `slot` checked the index.
         unsafe { space::write(slot, value.bits()) };
+        let header = self.header_of(object);
+        if header & EPHEMERON != 0 {
+            let Some(target) = value.addr() else { return };
+            if self.active.borrow().contains(target) && header & WEAK_YOUNG == 0 {
+                // SAFETY: `object` is live, and its header is its first word.
+                unsafe { space::write(object, header | WEAK_YOUNG) };
+                self.ephemeron_young.borrow_mut().push(object);
+            }
+            return;
+        }
+        if header & WEAK != 0 && index == 0 {
+            let mut next = header & !WEAK_CLEARED;
+            let young = value.addr().is_some_and(|t| self.active.borrow().contains(t));
+            if young && next & WEAK_YOUNG == 0 {
+                next |= WEAK_YOUNG;
+                self.weak_young.borrow_mut().push(object);
+            }
+            if next != header {
+                // SAFETY: `object` is live, and its header is its first word.
+                unsafe { space::write(object, next) };
+            }
+            return;
+        }
         let Some(target) = value.addr() else { return };
         let active = self.active.borrow();
         if active.contains(target) && !active.contains(object) {
-            let header = self.header_of(object);
-            if header & REMEMBERED == 0 {
+            let slots = value_slots(header);
+            if slots > cards::CARD_SLOTS {
+                self.old.borrow_mut().cards.mark(object, slots, index as usize);
+                if header & CARDS == 0 {
+                    // SAFETY: `object` is live, and its header is its first word.
+                    unsafe { space::write(object, header | CARDS) };
+                    self.remembered_cards.borrow_mut().push(object);
+                }
+            } else if header & REMEMBERED == 0 {
                 // SAFETY: `object` is live, and its header is its first word.
                 unsafe { space::write(object, header | REMEMBERED) };
                 self.remembered.borrow_mut().push(object);
@@ -297,9 +404,15 @@ impl<W: Word> Heap<W> {
         self.scavenge();
         let guard = AbortOnUnwind;
         self.collecting.set(true);
-        let traced = self.mark();
+        let (traced, unresolved_ephemerons) = self.mark();
+        self.finish_weak_mark(unresolved_ephemerons);
         // A dead holder's memory is about to be free: nothing may scan it again.
         self.remembered.borrow_mut().retain(|&object| self.is_marked(object));
+        self.remembered_cards.borrow_mut().retain(|&object| self.is_marked(object));
+        self.weak_young.borrow_mut().retain(|&object| self.is_marked(object) && self.header_of(object) & WEAK_YOUNG != 0);
+        self.ephemeron_young
+            .borrow_mut()
+            .retain(|&object| self.is_marked(object) && self.header_of(object) & WEAK_YOUNG != 0);
         self.unmark_nursery();
         let mut old = self.old.borrow_mut();
         let swept = old.sweep(self.config.stress != 0);
@@ -315,9 +428,11 @@ impl<W: Word> Heap<W> {
         std::mem::forget(guard);
     }
 
-    /// Marks everything the roots reach, in every space, and returns its bytes.
-    fn mark(&self) -> u64 {
+    /// Marks everything the roots reach (including ephemeron fixpoint), in every space, and returns its bytes plus
+    /// marked ephemerons whose keys remained unmarked.
+    fn mark(&self) -> (u64, Vec<u64>) {
         let mut found: Vec<u64> = Vec::new();
+        let mut pending_ephemerons: Vec<u64> = Vec::new();
         let mut bytes = 0;
         // Borrowed for writing although nothing is written: a shared borrow would let `Scope::get` through.
         let roots = self.roots.borrow_mut();
@@ -335,12 +450,49 @@ impl<W: Word> Heap<W> {
                 value
             });
         }
+        bytes += self.drain_found(&mut found, &mut pending_ephemerons);
+        loop {
+            let mut progress = false;
+            let mut still_pending = Vec::new();
+            for eph in pending_ephemerons {
+                let header = self.header_of(eph);
+                let slots = header_slots(header) as u64;
+                // SAFETY: `eph` is a live marked ephemeron with at least 2 slots.
+                let key = W::from_bits(unsafe { space::read(eph + HEADER_WORDS as u64 * 8) });
+                if key.addr().is_some_and(|addr| self.is_marked(addr)) {
+                    for i in 1..slots {
+                        // SAFETY: slot `i` is inside a live ephemeron.
+                        let value = W::from_bits(unsafe { space::read(eph + (HEADER_WORDS as u64 + i) * 8) });
+                        bytes += mark_target(value, &mut found);
+                    }
+                    progress = true;
+                } else {
+                    still_pending.push(eph);
+                }
+            }
+            pending_ephemerons = still_pending;
+            if !progress {
+                break;
+            }
+            bytes += self.drain_found(&mut found, &mut pending_ephemerons);
+        }
+        (bytes, pending_ephemerons)
+    }
+
+    fn drain_found(&self, found: &mut Vec<u64>, pending_ephemerons: &mut Vec<u64>) -> u64 {
+        let mut bytes = 0;
         while let Some(object) = found.pop() {
-            let slots = value_slots(self.header_of(object)) as u64;
-            for i in 0..slots {
+            let header = self.header_of(object);
+            if header & EPHEMERON != 0 {
+                pending_ephemerons.push(object);
+                continue;
+            }
+            let first = if header & WEAK != 0 { 1 } else { 0 };
+            let slots = value_slots(header) as u64;
+            for i in first..slots {
                 // SAFETY: the slot is inside a live object, and slots always hold the bits of a `W`.
                 let value = W::from_bits(unsafe { space::read(object + (HEADER_WORDS as u64 + i) * 8) });
-                bytes += mark_target(value, &mut found);
+                bytes += mark_target(value, found);
             }
         }
         bytes
@@ -370,12 +522,20 @@ impl<W: Word> Heap<W> {
     /// Aborts the process if there is no memory to promote into: half the objects have moved by then.
     pub fn scavenge(&self) {
         assert!(!self.collecting.get(), "a collection during a collection");
+        self.lent.assert_none("a collection");
         let guard = AbortOnUnwind;
         self.collecting.set(true);
         let from = self.active.borrow();
         let mut to = self.idle.borrow_mut();
-        let mut pass =
-            Scavenge { heap: self, from: &from, to: &mut to, promoted: Vec::new(), copied_bytes: 0, promoted_bytes: 0 };
+        let mut pass = Scavenge {
+            heap: self,
+            from: &from,
+            to: &mut to,
+            promoted: Vec::new(),
+            copied_bytes: 0,
+            promoted_bytes: 0,
+            remembered_slots_scanned: 0,
+        };
         for root in self.roots.borrow_mut().iter_mut() {
             *root = pass.forward(*root);
         }
@@ -397,21 +557,89 @@ impl<W: Word> Heap<W> {
             });
         }
         let mut remembered = self.remembered.take();
-        remembered.retain(|&object| pass.scan_old(object));
+        remembered.retain(|&object| pass.scan_remembered(object));
+        let mut card_bits = self.old.borrow_mut().cards.take_all();
+        let mut remembered_cards = self.remembered_cards.take();
+        remembered_cards.retain(|&object| cards::scan_dirty_cards(&mut pass, &mut card_bits, object));
         let mut scan = pass.to.start();
-        loop {
-            if scan < pass.to.top() {
-                scan = pass.scan(scan).0;
+        let drain_scavenge = |pass: &mut Scavenge<'_, W>,
+                              scan: &mut u64,
+                              remembered: &mut Vec<u64>,
+                              card_bits: &mut std::collections::BTreeMap<u64, Vec<u64>>,
+                              remembered_cards: &mut Vec<u64>| loop {
+            if *scan < pass.to.top() {
+                *scan = pass.scan(*scan).0;
             } else if let Some(object) = pass.promoted.pop() {
-                if pass.scan_old(object) {
-                    remembered.push(object);
-                }
+                cards::scan_promoted(pass, card_bits, remembered, remembered_cards, object);
             } else {
                 break;
             }
+        };
+        drain_scavenge(&mut pass, &mut scan, &mut remembered, &mut card_bits, &mut remembered_cards);
+
+        // Young ephemeron fixpoint: forward dependent values once their key is old or already forwarded.
+        let mut pending_eph = self.ephemeron_young.take();
+        let mut next_eph_young = Vec::new();
+        loop {
+            let mut progress = false;
+            let mut still_pending = Vec::new();
+            for eph in pending_eph {
+                let header = self.header_of(eph);
+                let slots = header_slots(header) as u64;
+                // SAFETY: `eph` is an old-space ephemeron with at least 2 slots.
+                let key = W::from_bits(unsafe { space::read(eph + HEADER_WORDS as u64 * 8) });
+                let key_live = match key.addr() {
+                    None => false,
+                    Some(addr) if !pass.from.contains(addr) => true,
+                    // SAFETY: `addr` was a live nursery object when this scavenge began.
+                    Some(addr) => (unsafe { space::read(addr) } & FORWARDED) != 0,
+                };
+                if !key_live {
+                    still_pending.push(eph);
+                    continue;
+                }
+                let moved_key = pass.forward(key);
+                // SAFETY: `eph` is live in old space; slot 0 is its key.
+                unsafe { space::write(eph + HEADER_WORDS as u64 * 8, moved_key.bits()) };
+                let mut young = moved_key.addr().is_some_and(|a| pass.to.contains(a));
+                for i in 1..slots {
+                    let slot = eph + (HEADER_WORDS as u64 + i) * 8;
+                    // SAFETY: slot `i` is inside `eph`, and `forward` never moves old-space `eph`.
+                    let v = pass.forward(W::from_bits(unsafe { space::read(slot) }));
+                    unsafe { space::write(slot, v.bits()) };
+                    young |= v.addr().is_some_and(|a| pass.to.contains(a));
+                }
+                if young {
+                    next_eph_young.push(eph);
+                } else {
+                    // SAFETY: `eph` is live in old space.
+                    unsafe { space::write(eph, self.header_of(eph) & !WEAK_YOUNG) };
+                }
+                progress = true;
+            }
+            pending_eph = still_pending;
+            if !progress {
+                break;
+            }
+            drain_scavenge(&mut pass, &mut scan, &mut remembered, &mut card_bits, &mut remembered_cards);
         }
-        let (copied, promoted) = (pass.copied_bytes, pass.promoted_bytes);
+        for eph in pending_eph {
+            let header = self.header_of(eph);
+            let slots = header_slots(header) as u64;
+            for i in 0..slots {
+                // SAFETY: clear unresolved ephemeron so no unforwarded nursery pointer remains.
+                unsafe { space::write(eph + (HEADER_WORDS as u64 + i) * 8, W::EMPTY.bits()) };
+            }
+            // SAFETY: `eph` is live in old space.
+            unsafe { space::write(eph, header & !WEAK_YOUNG) };
+        }
+        self.ephemeron_young.replace(next_eph_young);
+        self.finish_weak_young(&mut pass);
+        let (copied, promoted, scanned) = (pass.copied_bytes, pass.promoted_bytes, pass.remembered_slots_scanned);
+        self.old.borrow_mut().cards.restore(card_bits);
         self.remembered.replace(remembered);
+        self.remembered_cards.replace(remembered_cards);
+        self.remembered_slots_scanned.set(self.remembered_slots_scanned.get() + scanned);
 
         let mut counters = self.counters.get();
         counters.collections_young += 1;
@@ -466,19 +694,20 @@ impl Drop for AbortOnUnwind {
 }
 
 /// One scavenge.
-struct Scavenge<'a, W: Word> {
+pub(crate) struct Scavenge<'a, W: Word> {
     heap: &'a Heap<W>,
-    from: &'a Space,
-    to: &'a mut Space,
+    pub(crate) from: &'a Space,
+    pub(crate) to: &'a mut Space,
     /// Promoted objects whose slots are not forwarded yet.
     promoted: Vec<u64>,
     copied_bytes: u64,
     promoted_bytes: u64,
+    pub(crate) remembered_slots_scanned: u64,
 }
 
 impl<W: Word> Scavenge<'_, W> {
     /// `value`, pointing at the object's new place if the object was in the nursery. Moves it on first sight.
-    fn forward(&mut self, value: W) -> W {
+    pub(crate) fn forward(&mut self, value: W) -> W {
         let Some(old) = value.addr() else { return value };
         if !self.from.contains(old) {
             return value;
@@ -521,8 +750,9 @@ impl<W: Word> Scavenge<'_, W> {
         let header = unsafe { space::read(object) };
         let end = object + (HEADER_WORDS + header_slots(header)) as u64 * 8;
         let mut young = false;
-        let mut slot = object + HEADER_WORDS as u64 * 8;
-        let values = slot + value_slots(header) as u64 * 8;
+        let first = if header & WEAK != 0 { 1 } else { 0 };
+        let mut slot = object + (HEADER_WORDS as u64 + first) * 8;
+        let values = object + (HEADER_WORDS as u64 + value_slots(header) as u64) * 8;
         while slot < values {
             // SAFETY: `slot` is inside the object, and slots always hold the bits of a `W`.
             let value = self.forward(W::from_bits(unsafe { space::read(slot) }));
@@ -534,8 +764,17 @@ impl<W: Word> Scavenge<'_, W> {
         (end, young)
     }
 
+    /// Scans an already-remembered old object (counting its slots toward `remembered_slots_scanned`).
+    fn scan_remembered(&mut self, object: u64) -> bool {
+        // SAFETY: `object` is a live old-space object in `remembered`.
+        let header = unsafe { space::read(object) };
+        let first = if header & WEAK != 0 { 1 } else { 0 };
+        self.remembered_slots_scanned += value_slots(header).saturating_sub(first) as u64;
+        self.scan_old(object)
+    }
+
     /// Scans an old object and sets its `REMEMBERED` bit to whether it still points into the nursery.
-    fn scan_old(&mut self, object: u64) -> bool {
+    pub(crate) fn scan_old(&mut self, object: u64) -> bool {
         let young = self.scan(object).1;
         // SAFETY: as in `scan`.
         unsafe {

@@ -5,6 +5,7 @@
 //! was left believing a task was still running once the watchdog stopped
 //! one, and the page never ran another (2026-10-22).
 
+#![cfg(feature = "boa")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

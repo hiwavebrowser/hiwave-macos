@@ -3218,8 +3218,8 @@ SOFTWARE.
 
 For the typed-array sort ported from `src/builtins/typed-array-sort.tq` (section 3).
 Also for the code that follows `src/date/dateparser*` and
-`src/numbers/conversions.cc` (section 3), and for the mathematics translated from
-`src/base/ieee754.cc` and `src/builtins/math.tq` into
+`src/numbers/conversions.cc` (sections 3 and 6), and for the mathematics translated
+from `src/base/ieee754.cc` and `src/builtins/math.tq` into
 `crates/sg-builtins/src/fdlibm/` (section 6).
 
 ````text
@@ -4211,6 +4211,12 @@ is compiled into `hiwave` or copied into an app bundle.
   target-gated dependencies such as wgpu's Vulkan and GLES back ends, the
   quinn family, and other-platform crates. They are in the lock file and not
   in the `cargo tree` output for this package on macOS.
+- **Numbers in bases other than ten, adapted in the `sg-builtins` crate**
+  (`crates/sg-builtins/src/number/radix.rs`): two functions follow V8 14.8's
+  `src/numbers/conversions.cc`, rewritten in Rust. "Copyright 2011 the V8 project
+  authors. All rights reserved." BSD-3-Clause; V8's `LICENSE.v8` is reproduced in
+  full in section 5. The `sg-*` crates are not in the dependency closure of the
+  `hiwave` binary.
 - **Mathematics translated into the `sg-builtins` crate**
   (`crates/sg-builtins/src/fdlibm/`, `crates/sg-builtins/src/glibc/`). The `sg-*`
   crates are not in the dependency closure of the `hiwave` binary. Each file

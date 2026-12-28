@@ -146,6 +146,11 @@ impl TabHistory {
         true
     }
 
+    /// How many entries the tab has (WINDOW-CLOSE: one, and its page may close it).
+    pub(super) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
     /// The path of every entry, and which one is on screen.
     #[cfg(test)]
     pub(super) fn paths(&self) -> (Vec<&str>, usize) {

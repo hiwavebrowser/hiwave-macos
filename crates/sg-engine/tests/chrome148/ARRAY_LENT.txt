@@ -1,0 +1,628 @@
+==== sg-case b7104fb353797d08
+[1, 1, true, true, 3, true, -1, true, 5, 5]
+[-1, false, true, 3, true, -1, true]
+['1', -, '3', 'undefined', 'NaN', '-0', ''x'']
+[1, 3, undefined, NaN, -0, 'x']
+# ok
+==== sg-case be3e7e34ada25094
+[999, 1999, 2999, -1, -1, true, false, false]
+[[1023, true, -1, -1, 1023], [1024, true, 1024, -1, 1024], [2047, true, 2047, 2047, 2047], [2999, true, 2999, 2999, 2999]]
+[-1, true, true, false, 2047, 2999]
+[2999, true, -1, 2999]
+# ok
+==== sg-case c4f72cd6cb062111
+-1
+['a', [1, 2, 'got', 'changed']]
+true
+false
+['1', '2', ''got'', ''changed'', -]
+'1,2,got,changed,'
+[2, 'got', 'changed', -]
+aaaaaaa
+# ok
+==== sg-case c9e06aec910353df
+freeze forEach 0 1 2 3 4 undefined 5
+freeze map 0 1 2 3 4 [0, 1, 2, 3, 4] 5
+freeze filter 0 1 2 3 4 [0, 1, 2, 3, 4] 5
+freeze some 0 1 2 3 4 false 5
+freeze every 0 1 2 3 4 true 5
+freeze find 0 1 2 3 4 undefined 5
+freeze findLastIndex 4 3 2 1 0 -1 5
+freeze flatMap 0 1 2 3 4 [false, false, false, false, false] 5
+freeze reduce 0 1 2 3 4 false 5
+freeze reduceRight 4 3 2 1 0 false 5
+getter forEach 0 1 2 'late' 4 undefined 5
+getter map 0 1 2 'late' 4 [0, 1, 2, 'late', 4] 5
+getter filter 0 1 2 'late' 4 [0, 1, 2, 'late', 4] 5
+getter some 0 1 2 'late' 4 false 5
+getter every 0 1 2 'late' 4 true 5
+getter find 0 1 2 'late' 4 undefined 5
+getter findLastIndex 4 'late' 2 1 0 -1 5
+getter flatMap 0 1 2 'late' 4 [false, false, false, false, false] 5
+getter reduce 0 1 2 'late' 4 false 5
+getter reduceRight 4 'late' 2 1 0 false 5
+hidden forEach 0 1 2 'hidden' 4 undefined 5
+hidden map 0 1 2 'hidden' 4 [0, 1, 2, 'hidden', 4] 5
+hidden filter 0 1 2 'hidden' 4 [0, 1, 2, 'hidden', 4] 5
+hidden some 0 1 2 'hidden' 4 false 5
+hidden every 0 1 2 'hidden' 4 true 5
+hidden find 0 1 2 'hidden' 4 undefined 5
+hidden findLastIndex 4 'hidden' 2 1 0 -1 5
+hidden flatMap 0 1 2 'hidden' 4 [false, false, false, false, false] 5
+hidden reduce 0 1 2 'hidden' 4 false 5
+hidden reduceRight 4 'hidden' 2 1 0 false 5
+shorter forEach 0 1 undefined 2
+shorter map 0 1 [0, 1, -, -, -] 2
+shorter filter 0 1 [0, 1] 2
+shorter some 0 1 false 2
+shorter every 0 1 true 2
+shorter find 0 1 undefined undefined undefined undefined 2
+shorter findLastIndex 4 undefined undefined 1 0 -1 2
+shorter flatMap 0 1 [false, false] 2
+shorter reduce 0 1 false 2
+shorter reduceRight 4 1 0 false 2
+longer forEach 0 1 2 3 4 undefined 7
+longer map 0 1 2 3 4 [0, 1, 2, 3, 4] 7
+longer filter 0 1 2 3 4 [0, 1, 2, 3, 4] 7
+longer some 0 1 2 3 4 false 7
+longer every 0 1 2 3 4 true 7
+longer find 0 1 2 3 4 undefined 7
+longer findLastIndex 4 3 2 1 0 -1 7
+longer flatMap 0 1 2 3 4 [false, false, false, false, false] 7
+longer reduce 0 1 2 3 4 false 7
+longer reduceRight 4 3 2 1 0 false 7
+sparse forEach 0 1 2 3 4 undefined 100001
+sparse map 0 1 2 3 4 [0, 1, 2, 3, 4] 100001
+sparse filter 0 1 2 3 4 [0, 1, 2, 3, 4] 100001
+sparse some 0 1 2 3 4 false 100001
+sparse every 0 1 2 3 4 true 100001
+sparse find 0 1 2 3 4 undefined 100001
+sparse findLastIndex 4 3 2 1 0 -1 100001
+sparse flatMap 0 1 2 3 4 [false, false, false, false, false] 100001
+sparse reduce 0 1 2 3 4 false 100001
+sparse reduceRight 4 3 2 1 0 false 100001
+gone forEach 0 1 2 4 undefined 5
+gone map 0 1 2 4 [0, 1, 2, -, 4] 5
+gone filter 0 1 2 4 [0, 1, 2, 4] 5
+gone some 0 1 2 4 false 5
+gone every 0 1 2 4 true 5
+gone find 0 1 2 undefined 4 undefined 5
+gone findLastIndex 4 undefined 2 1 0 -1 5
+gone flatMap 0 1 2 4 [false, false, false, false] 5
+gone reduce 0 1 2 4 false 5
+gone reduceRight 4 2 1 0 false 5
+other forEach 0 1 2 'written' 4 undefined 5
+other map 0 1 2 'written' 4 [0, 1, 2, 'written', 4] 5
+other filter 0 1 2 'written' 4 [0, 1, 2, 'written', 4] 5
+other some 0 1 2 'written' 4 false 5
+other every 0 1 2 'written' 4 true 5
+other find 0 1 2 'written' 4 undefined 5
+other findLastIndex 4 'written' 2 1 0 -1 5
+other flatMap 0 1 2 'written' 4 [false, false, false, false, false] 5
+other reduce 0 1 2 'written' 4 false 5
+other reduceRight 4 'written' 2 1 0 false 5
+proto forEach 0 1 2 'below' 4 undefined 5
+proto map 0 1 2 'below' 4 [0, 1, 2, 'below', 4] 5
+proto filter 0 1 2 'below' 4 [0, 1, 2, 'below', 4] 5
+proto some 0 1 2 'below' 4 false 5
+proto every 0 1 2 'below' 4 true 5
+proto find 0 1 2 'below' 4 undefined 5
+proto findLastIndex 4 'below' 2 1 0 -1 5
+proto flatMap 0 1 2 'below' 4 [false, false, false, false, false] 5
+proto reduce 0 1 2 'below' 4 false 5
+proto reduceRight 4 'below' 2 1 0 false 5
+# ok
+==== sg-case 452a2b35bedcfea0
+{0: 1, 1: 3, 2: 5}
+TypeError: Cannot define property 1, object is not extensible
+true
+[10, 20, 30, 40]
+[20, 30, 40]
+[30, 40, 40]
+{0: 1, 1: 2, n: undefined, length: 2}
+{0: 1, 1: 2, n: 2, length: 2}
+[1, 2]
+# ok
+==== sg-case 82b8db0464e064ad
+[1, ['1', ''two'', '3'], ['two', 3], true]
+[1, 'shared,both,3', ['shared', 'both', 3], 0]
+[2, 3, false, [''a'', ''b'', ''c'', ''a''], 'a-b-c-a']
+[3, true, false, ['x', 'y', -, 'z'], 'x,y,,z', {0: 'z', 2: 'y', 3: 'x', 5: 'past', length: 4}]
+[2, false, ['l', 'l', 'o']]
+# ok
+==== sg-case 8973288b8d5aa25b
+[-1, -0, 1, 1.5, 10, 100, 1e+21, 9, Infinity, NaN]
+['', '10', '9', 'B', 'a', 'ab', 'b', '😀', '￿']
+[1, '10', 9, 'fals', false, 'nul', null, 'null0', true, undefined, -]
+[1, '10', 9, 'fals', false, 'nul', null, 'null0', true, undefined, undefined]
+['1', 'a', 'b', 'c']
+b,a,a,b,b,a,a,b
+['1', '2', 'b', 'c']
+b,b,b,b
+TypeError: Cannot convert a Symbol value to a string
+[Symbol(s)]
+[[1, 5], [10], [2]]
+0,1,10,100,101,102,103,104,105,106,107,108,109,11,110,111,112,113,114,115,116,117,118,119,12,120,121,122,123,124,125,126,127,128,129,13,130,131,132,133,134,135,136,137,138,139,14,140,141,142,143,144,145,146,147,148,149,15,150,151,152,153,154,155,156,157,158,159,16,160,161,162,163,164,165,166,167,168,169,17,170,171,172,173,174,175,176,177,178,179,18,180,181,182,183,184,185,186,187,188,189,19,190,191,192,193,194,195,196,197,198,199,2,20,200,201,202,203,204,205,206,207,208,209,21,210,211,212,213,214,215,216,217,218,219,22,220,221,222,223,224,225,226,227,228,229,23,230,231,232,233,234,235,236,237,238,239,24,240,241,242,243,244,245,246,247,248,249,25,250,251,252,253,254,255,256,257,258,259,26,260,261,262,263,264,265,266,267,268,269,27,270,271,272,273,274,275,276,277,278,279,28,280,281,282,283,284,285,286,287,288,289,29,290,291,292,293,294,295,296,297,298,299,3,30,31,32,33,34,35,36,37,38,39,4,40,41,42,43,44,45,46,47,48,49,5,50,51,52,53,54,55,56,57,58,59,6,60,61,62,63,64,65,66,67,68,69,7,70,71,72,73,74,75,76,77,78,79,8,80,81,82,83,84,85,86,87,88,89,9,90,91,92,93,94,95,96,97,98,99
+# ok
+==== sg-case 06c1b2beca173499
+[2, false, ['1', '2', '3', '4', '5'], [2, 3], [1, 2, 3, 4, 5, 1, 2, 3, 4, 5], [1, 2, 3, 4, 5], [5, 4, 3, 2, 1], [1, 'w', 3, 4, 5], [1, 'n', 4, 5], [1, 2, 3, 4, 5], '12345']
+[2, [1, 2, 3], [1, 2, 3, [1, 2, 3]]]
+[-1, true, 6, false, true, false, [], [-, -, -]]
+[1, ['1', '2'], false]
+# ok
+==== sg-case 95fcfa524162da1d
+getter indexOf 2
+  5 0,1,2,3,4 5421 get
+getter includes false
+  5 0,1,2,3,4 5421 get
+getter lastIndexOf -1
+  5 0,1,2,3,4 5421 get
+getter find undefined
+  5 0,1,2,3,4 5421 get
+getter map ['5', '4', ''got'', '2', '1']
+  5 0,1,2,3,4 5421 get
+getter filter [5, 4, 'got', 2, 1]
+  5 0,1,2,3,4 5421 get
+getter reduce '54'got'21'
+  5 0,1,2,3,4 5421 get
+getter join '5,4,got,2,1'
+  5 0,1,2,3,4 5421 get
+getter slice [4, 'got', 2, 1]
+  5 0,1,2,3,4 5421 get
+getter concat [5, 4, 'got', 2, 1, 9]
+  5 0,1,2,3,4 5421 get
+getter flat [5, 4, 'got', 2, 1]
+  5 0,1,2,3,4 5421 get
+getter toSorted [1, 2, 4, 5, 'got']
+  5 0,1,2,3,4 5421 get
+getter toReversed [1, 2, 'got', 4, 5]
+  5 0,1,2,3,4 5421 get
+getter with ['w', 4, 'got', 2, 1]
+  5 0,1,2,3,4 5421 get
+getter toSpliced [5, 'n', 4, 'got', 2, 1]
+  5 0,1,2,3,4 5421 get
+getter reverse [1, 2, 'got', 4, 5]
+  5 0,1,2,3,4 1245 get
+getter sort TypeError: Cannot set property 2 of [object Array] which has only a getter
+  5 0,1,2,3,4 1221 get
+getter fill TypeError: Cannot set property 2 of [object Array] which has only a getter
+  5 0,1,2,3,4 'f''f'21 
+getter copyWithin TypeError: Cannot set property 2 of [object Array] which has only a getter
+  5 0,1,2,3,4 4'got'21 get
+getter splice TypeError: Cannot set property 2 of [object Array] which has only a getter
+  5 0,1,2,3,4 5'got'21 get
+getter shift TypeError: Cannot set property 2 of [object Array] which has only a getter
+  5 0,1,2,3,4 4'got'21 get
+getter unshift TypeError: Cannot set property 2 of [object Array] which has only a getter
+  6 0,1,2,3,4,5 54'got'2 get
+getter pop 1
+  4 0,1,2,3 542undefined 
+getter push 6
+  6 0,1,2,3,4,5 5421 
+both indexOf -1
+  5 0,1,2,3,4 5421 get
+both includes true
+  5 0,1,2,3,4 5421 get
+both lastIndexOf -1
+  5 0,1,2,3,4 5421 get
+both find undefined
+  5 0,1,2,3,4 5421 get
+both map ['5', '4', ''both'', '2', '1']
+  5 0,1,2,3,4 5421 get
+both filter [5, 4, 'both', 2, 1]
+  5 0,1,2,3,4 5421 get
+both reduce '54'both'21'
+  5 0,1,2,3,4 5421 get
+both join '5,4,both,2,1'
+  5 0,1,2,3,4 5421 get
+both slice [4, 'both', 2, 1]
+  5 0,1,2,3,4 5421 get
+both concat [5, 4, 'both', 2, 1, 9]
+  5 0,1,2,3,4 5421 get
+both flat [5, 4, 'both', 2, 1]
+  5 0,1,2,3,4 5421 get
+both toSorted [1, 2, 4, 5, 'both']
+  5 0,1,2,3,4 5421 get
+both toReversed [1, 2, 'both', 4, 5]
+  5 0,1,2,3,4 5421 get
+both with ['w', 4, 'both', 2, 1]
+  5 0,1,2,3,4 5421 get
+both toSpliced [5, 'n', 4, 'both', 2, 1]
+  5 0,1,2,3,4 5421 get
+both reverse [1, 2, 'both', 4, 5]
+  5 0,1,2,3,4 1245 get
+both sort [1, 2, 4, 5, 'both']
+  5 0,1,2,3,4 125'both' get set 4 get
+both fill ['f', 'f', 'f', 'f', 'f']
+  5 0,1,2,3,4 'f''f''f''f' set 'f' get
+both copyWithin [4, 'both', 2, 1, 1]
+  5 0,1,2,3,4 4'both'11 get set 2 get
+both splice [4]
+  4 0,1,2,3 5'both'1undefined get set 2
+both shift 5
+  4 0,1,2,3 4'both'1undefined get set 2
+both unshift 6
+  6 0,1,2,3,4,5 'u'5'both'2 get set 4
+both pop 1
+  4 0,1,2,3 542undefined 
+both push 6
+  6 0,1,2,3,4,5 5421 
+fixed indexOf -1
+  5 0,1,2,3,4 5421 
+fixed includes false
+  5 0,1,2,3,4 5421 
+fixed lastIndexOf 2
+  5 0,1,2,3,4 5421 
+fixed find undefined
+  5 0,1,2,3,4 5421 
+fixed map ['5', '4', ''fixed'', '2', '1']
+  5 0,1,2,3,4 5421 
+fixed filter [5, 4, 'fixed', 2, 1]
+  5 0,1,2,3,4 5421 
+fixed reduce '54'fixed'21'
+  5 0,1,2,3,4 5421 
+fixed join '5,4,fixed,2,1'
+  5 0,1,2,3,4 5421 
+fixed slice [4, 'fixed', 2, 1]
+  5 0,1,2,3,4 5421 
+fixed concat [5, 4, 'fixed', 2, 1, 9]
+  5 0,1,2,3,4 5421 
+fixed flat [5, 4, 'fixed', 2, 1]
+  5 0,1,2,3,4 5421 
+fixed toSorted [1, 2, 4, 5, 'fixed']
+  5 0,1,2,3,4 5421 
+fixed toReversed [1, 2, 'fixed', 4, 5]
+  5 0,1,2,3,4 5421 
+fixed with ['w', 4, 'fixed', 2, 1]
+  5 0,1,2,3,4 5421 
+fixed toSpliced [5, 'n', 4, 'fixed', 2, 1]
+  5 0,1,2,3,4 5421 
+fixed reverse [1, 2, 'fixed', 4, 5]
+  5 0,1,2,3,4 1245 
+fixed sort TypeError: Cannot assign to read only property '2' of object '[object Array]'
+  5 0,1,2,3,4 1221 
+fixed fill TypeError: Cannot assign to read only property '2' of object '[object Array]'
+  5 0,1,2,3,4 'f''f'21 
+fixed copyWithin TypeError: Cannot assign to read only property '2' of object '[object Array]'
+  5 0,1,2,3,4 4'fixed'21 
+fixed splice TypeError: Cannot assign to read only property '2' of object '[object Array]'
+  5 0,1,2,3,4 5'fixed'21 
+fixed shift TypeError: Cannot assign to read only property '2' of object '[object Array]'
+  5 0,1,2,3,4 4'fixed'21 
+fixed unshift TypeError: Cannot assign to read only property '2' of object '[object Array]'
+  6 0,1,2,3,4,5 54'fixed'2 
+fixed pop 1
+  4 0,1,2,3 542undefined 
+fixed push 6
+  6 0,1,2,3,4,5 5421 
+readonly indexOf -1
+  5 0,1,2,3,4 5421 
+readonly includes false
+  5 0,1,2,3,4 5421 
+readonly lastIndexOf -1
+  5 0,1,2,3,4 5421 
+readonly find undefined
+  5 0,1,2,3,4 5421 
+readonly map ['5', '4', ''read'', '2', '1']
+  5 0,1,2,3,4 5421 
+readonly filter [5, 4, 'read', 2, 1]
+  5 0,1,2,3,4 5421 
+readonly reduce '54'read'21'
+  5 0,1,2,3,4 5421 
+readonly join '5,4,read,2,1'
+  5 0,1,2,3,4 5421 
+readonly slice [4, 'read', 2, 1]
+  5 0,1,2,3,4 5421 
+readonly concat [5, 4, 'read', 2, 1, 9]
+  5 0,1,2,3,4 5421 
+readonly flat [5, 4, 'read', 2, 1]
+  5 0,1,2,3,4 5421 
+readonly toSorted [1, 2, 4, 5, 'read']
+  5 0,1,2,3,4 5421 
+readonly toReversed [1, 2, 'read', 4, 5]
+  5 0,1,2,3,4 5421 
+readonly with ['w', 4, 'read', 2, 1]
+  5 0,1,2,3,4 5421 
+readonly toSpliced [5, 'n', 4, 'read', 2, 1]
+  5 0,1,2,3,4 5421 
+readonly reverse [1, 2, 'read', 4, 5]
+  5 0,1,2,3,4 1245 
+readonly sort TypeError: Cannot assign to read only property '2' of object '[object Array]'
+  5 0,1,2,3,4 1221 
+readonly fill TypeError: Cannot assign to read only property '2' of object '[object Array]'
+  5 0,1,2,3,4 'f''f'21 
+readonly copyWithin TypeError: Cannot assign to read only property '2' of object '[object Array]'
+  5 0,1,2,3,4 4'read'21 
+readonly splice TypeError: Cannot assign to read only property '2' of object '[object Array]'
+  5 0,1,2,3,4 5'read'21 
+readonly shift TypeError: Cannot assign to read only property '2' of object '[object Array]'
+  5 0,1,2,3,4 4'read'21 
+readonly unshift TypeError: Cannot assign to read only property '2' of object '[object Array]'
+  6 0,1,2,3,4,5 54'read'2 
+readonly pop 1
+  4 0,1,2,3 542undefined 
+readonly push 6
+  6 0,1,2,3,4,5 5421 
+hidden indexOf -1
+  5 0,1,3,4 5421 
+hidden includes false
+  5 0,1,3,4 5421 
+hidden lastIndexOf -1
+  5 0,1,3,4 5421 
+hidden find 'hidden'
+  5 0,1,3,4 5421 
+hidden map ['5', '4', ''hidden'', '2', '1']
+  5 0,1,3,4 5421 
+hidden filter [5, 4, 'hidden', 2, 1]
+  5 0,1,3,4 5421 
+hidden reduce '54'hidden'21'
+  5 0,1,3,4 5421 
+hidden join '5,4,hidden,2,1'
+  5 0,1,3,4 5421 
+hidden slice [4, 'hidden', 2, 1]
+  5 0,1,3,4 5421 
+hidden concat [5, 4, 'hidden', 2, 1, 9]
+  5 0,1,3,4 5421 
+hidden flat [5, 4, 'hidden', 2, 1]
+  5 0,1,3,4 5421 
+hidden toSorted [1, 2, 4, 5, 'hidden']
+  5 0,1,3,4 5421 
+hidden toReversed [1, 2, 'hidden', 4, 5]
+  5 0,1,3,4 5421 
+hidden with ['w', 4, 'hidden', 2, 1]
+  5 0,1,3,4 5421 
+hidden toSpliced [5, 'n', 4, 'hidden', 2, 1]
+  5 0,1,3,4 5421 
+hidden reverse [1, 2, 'hidden', 4, 5]
+  5 0,1,3,4 1245 
+hidden sort [1, 2, 4, 5, 'hidden']
+  5 0,1,3,4 125'hidden' 
+hidden fill ['f', 'f', 'f', 'f', 'f']
+  5 0,1,3,4 'f''f''f''f' 
+hidden copyWithin [4, 'hidden', 2, 1, 1]
+  5 0,1,3,4 4'hidden'11 
+hidden splice [4]
+  4 0,1,3 5'hidden'1undefined 
+hidden shift 5
+  4 0,1,3 4'hidden'1undefined 
+hidden unshift 6
+  6 0,1,3,4,5 'u'5'hidden'2 
+hidden pop 1
+  4 0,1,3 542undefined 
+hidden push 6
+  6 0,1,3,4,5 5421 
+frozen indexOf -1
+  5 0,1,2,3,4 5421 
+frozen includes false
+  5 0,1,2,3,4 5421 
+frozen lastIndexOf -1
+  5 0,1,2,3,4 5421 
+frozen find undefined
+  5 0,1,2,3,4 5421 
+frozen map ['5', '4', '3', '2', '1']
+  5 0,1,2,3,4 5421 
+frozen filter [5, 4, 3, 2, 1]
+  5 0,1,2,3,4 5421 
+frozen reduce '54321'
+  5 0,1,2,3,4 5421 
+frozen join '5,4,3,2,1'
+  5 0,1,2,3,4 5421 
+frozen slice [4, 3, 2, 1]
+  5 0,1,2,3,4 5421 
+frozen concat [5, 4, 3, 2, 1, 9]
+  5 0,1,2,3,4 5421 
+frozen flat [5, 4, 3, 2, 1]
+  5 0,1,2,3,4 5421 
+frozen toSorted [1, 2, 3, 4, 5]
+  5 0,1,2,3,4 5421 
+frozen toReversed [1, 2, 3, 4, 5]
+  5 0,1,2,3,4 5421 
+frozen with ['w', 4, 3, 2, 1]
+  5 0,1,2,3,4 5421 
+frozen toSpliced [5, 'n', 4, 3, 2, 1]
+  5 0,1,2,3,4 5421 
+frozen reverse TypeError: Cannot assign to read only property '0' of object '[object Array]'
+  5 0,1,2,3,4 5421 
+frozen sort TypeError: Cannot assign to read only property '0' of object '[object Array]'
+  5 0,1,2,3,4 5421 
+frozen fill TypeError: Cannot assign to read only property '0' of object '[object Array]'
+  5 0,1,2,3,4 5421 
+frozen copyWithin TypeError: Cannot assign to read only property '0' of object '[object Array]'
+  5 0,1,2,3,4 5421 
+frozen splice TypeError: Cannot assign to read only property '1' of object '[object Array]'
+  5 0,1,2,3,4 5421 
+frozen shift TypeError: Cannot assign to read only property '0' of object '[object Array]'
+  5 0,1,2,3,4 5421 
+frozen unshift TypeError: Cannot add property 5, object is not extensible
+  5 0,1,2,3,4 5421 
+frozen pop TypeError: Cannot delete property '4' of [object Array]
+  5 0,1,2,3,4 5421 
+frozen push TypeError: Cannot add property 5, object is not extensible
+  5 0,1,2,3,4 5421 
+sealed indexOf -1
+  5 0,1,2,3,4 5421 
+sealed includes false
+  5 0,1,2,3,4 5421 
+sealed lastIndexOf -1
+  5 0,1,2,3,4 5421 
+sealed find undefined
+  5 0,1,2,3,4 5421 
+sealed map ['5', '4', '3', '2', '1']
+  5 0,1,2,3,4 5421 
+sealed filter [5, 4, 3, 2, 1]
+  5 0,1,2,3,4 5421 
+sealed reduce '54321'
+  5 0,1,2,3,4 5421 
+sealed join '5,4,3,2,1'
+  5 0,1,2,3,4 5421 
+sealed slice [4, 3, 2, 1]
+  5 0,1,2,3,4 5421 
+sealed concat [5, 4, 3, 2, 1, 9]
+  5 0,1,2,3,4 5421 
+sealed flat [5, 4, 3, 2, 1]
+  5 0,1,2,3,4 5421 
+sealed toSorted [1, 2, 3, 4, 5]
+  5 0,1,2,3,4 5421 
+sealed toReversed [1, 2, 3, 4, 5]
+  5 0,1,2,3,4 5421 
+sealed with ['w', 4, 3, 2, 1]
+  5 0,1,2,3,4 5421 
+sealed toSpliced [5, 'n', 4, 3, 2, 1]
+  5 0,1,2,3,4 5421 
+sealed reverse [1, 2, 3, 4, 5]
+  5 0,1,2,3,4 1245 
+sealed sort [1, 2, 3, 4, 5]
+  5 0,1,2,3,4 1245 
+sealed fill ['f', 'f', 'f', 'f', 'f']
+  5 0,1,2,3,4 'f''f''f''f' 
+sealed copyWithin [4, 3, 2, 1, 1]
+  5 0,1,2,3,4 4311 
+sealed splice TypeError: Cannot delete property '4' of [object Array]
+  5 0,1,2,3,4 5311 
+sealed shift TypeError: Cannot delete property '4' of [object Array]
+  5 0,1,2,3,4 4311 
+sealed unshift TypeError: Cannot add property 5, object is not extensible
+  5 0,1,2,3,4 5421 
+sealed pop TypeError: Cannot delete property '4' of [object Array]
+  5 0,1,2,3,4 5421 
+sealed push TypeError: Cannot add property 5, object is not extensible
+  5 0,1,2,3,4 5421 
+far indexOf -1
+  6 0,1,2,3,4 5421 
+far includes false
+  6 0,1,2,3,4 5421 
+far lastIndexOf -1
+  6 0,1,2,3,4 5421 
+far find undefined
+  6 0,1,2,3,4 5421 
+far map ['5', '4', '3', '2', '1', -]
+  6 0,1,2,3,4 5421 
+far filter [5, 4, 3, 2, 1]
+  6 0,1,2,3,4 5421 
+far reduce '54321'
+  6 0,1,2,3,4 5421 
+far join '5,4,3,2,1,'
+  6 0,1,2,3,4 5421 
+far slice [4, 3, 2, 1, -]
+  6 0,1,2,3,4 5421 
+far concat [5, 4, 3, 2, 1, -, 9]
+  6 0,1,2,3,4 5421 
+far flat [5, 4, 3, 2, 1]
+  6 0,1,2,3,4 5421 
+far toSorted [1, 2, 3, 4, 5, undefined]
+  6 0,1,2,3,4 5421 
+far toReversed [undefined, 1, 2, 3, 4, 5]
+  6 0,1,2,3,4 5421 
+far with ['w', 4, 3, 2, 1, undefined]
+  6 0,1,2,3,4 5421 
+far toSpliced [5, 'n', 4, 3, 2, 1, undefined]
+  6 0,1,2,3,4 5421 
+far reverse [-, 1, 2, 3, 4, 5]
+  6 1,2,3,4,5 undefined134 
+far sort [1, 2, 3, 4, 5, -]
+  6 0,1,2,3,4 1245 
+far fill ['f', 'f', 'f', 'f', 'f', 'f']
+  6 0,1,2,3,4,5 'f''f''f''f' 
+far copyWithin [4, 3, 2, 1, -, -]
+  6 0,1,2,3 431undefined 
+far splice [4]
+  5 0,1,2,3 531undefined 
+far shift 5
+  5 0,1,2,3 431undefined 
+far unshift 7
+  7 0,1,2,3,4,5 'u'532 
+far pop undefined
+  5 0,1,2,3,4 5421 
+far push 7
+  7 0,1,2,3,4,6 5421 
+# ok
+==== sg-case 0b7eb54f7874b664
+getter [1500, true, 1500, 2400, -1, false, 1023, 1025]
+get get get get get get
+fixed [1024, true, 1024, 2400, -1, false, 1023, 1025]
+get get get get
+none [-1, false, -1, 2400, -1, false, 1023, 1025]
+get get get get get get
+# ok
+==== sg-case a60e4f557e704063
+includes NaN '1 0 0 0 0 0 0 0 0 0 0 0 0 hole 0'
+indexOf NaN '-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf NaN '-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+includes undefined '0 1 0 0 0 0 0 0 0 0 0 0 0 hole 1'
+indexOf undefined '-1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf undefined '-1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+includes null '0 0 1 0 0 0 0 0 0 0 0 0 0 hole 0'
+indexOf null '-1 -1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf null '-1 -1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+includes 0 '0 0 0 1 1 0 0 0 0 0 0 0 0 hole 0'
+indexOf 0 '-1 -1 -1 1 1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf 0 '-1 -1 -1 1 1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+includes -0 '0 0 0 1 1 0 0 0 0 0 0 0 0 hole 0'
+indexOf -0 '-1 -1 -1 1 1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf -0 '-1 -1 -1 1 1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+includes '' '0 0 0 0 0 1 0 0 0 0 0 0 0 hole 0'
+indexOf '' '-1 -1 -1 -1 -1 1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf '' '-1 -1 -1 -1 -1 1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+includes '0' '0 0 0 0 0 0 1 0 0 0 0 0 0 hole 0'
+indexOf '0' '-1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf '0' '-1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1 -1 -1 hole -1'
+includes 'NaN' '0 0 0 0 0 0 0 1 0 0 0 0 0 hole 0'
+indexOf 'NaN' '-1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf 'NaN' '-1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1 -1 hole -1'
+includes false '0 0 0 0 0 0 0 0 1 0 0 0 0 hole 0'
+indexOf false '-1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1 hole -1'
+lastIndexOf false '-1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1 hole -1'
+includes 1 '0 0 0 0 0 0 0 0 0 1 0 0 0 hole 0'
+indexOf 1 '-1 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 hole -1'
+lastIndexOf 1 '-1 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 hole -1'
+includes 1.5 '0 0 0 0 0 0 0 0 0 0 1 0 0 hole 0'
+indexOf 1.5 '-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 hole -1'
+lastIndexOf 1.5 '-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 hole -1'
+includes 'a' '0 0 0 0 0 0 0 0 0 0 0 1 0 hole 0'
+indexOf 'a' '-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 hole -1'
+lastIndexOf 'a' '-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 hole -1'
+includes [] '0 0 0 0 0 0 0 0 0 0 0 0 1 hole 0'
+indexOf [] '-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 1 hole -1'
+lastIndexOf [] '-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 1 hole -1'
+# ok
+==== sg-case 90fc3185b6829ebe
+includes bigint 1 '1 0 0 0 0 0 0 0 0 0 0 0 0 1 0 hole 0'
+indexOf bigint 1 '1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 hole -1'
+lastIndexOf bigint 1 '1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 hole -1'
+includes number 1 '0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 hole 0'
+indexOf number 1 '-1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf number 1 '-1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+includes string 1 '0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 hole 0'
+indexOf string 1 '-1 -1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf string 1 '-1 -1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+includes boolean true '0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 hole 0'
+indexOf boolean true '-1 -1 -1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf boolean true '-1 -1 -1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+includes bigint -1 '0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 hole 0'
+indexOf bigint -1 '-1 -1 -1 -1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf bigint -1 '-1 -1 -1 -1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+includes bigint 0 '0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 hole 0'
+indexOf bigint 0 '-1 -1 -1 -1 -1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf bigint 0 '-1 -1 -1 -1 -1 1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+includes number 0 '0 0 0 0 0 0 1 1 0 0 0 0 0 0 0 hole 0'
+indexOf number 0 '-1 -1 -1 -1 -1 -1 1 1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf number 0 '-1 -1 -1 -1 -1 -1 1 1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+includes number 0 '0 0 0 0 0 0 1 1 0 0 0 0 0 0 0 hole 0'
+indexOf number 0 '-1 -1 -1 -1 -1 -1 1 1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf number 0 '-1 -1 -1 -1 -1 -1 1 1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+includes bigint 1180591620717411303424 '0 0 0 0 0 0 0 0 1 0 0 0 1 0 0 hole 0'
+indexOf bigint 1180591620717411303424 '-1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 1 -1 -1 hole -1'
+lastIndexOf bigint 1180591620717411303424 '-1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 1 -1 -1 hole -1'
+includes number 1.1805916207174113e+21 '0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 hole 0'
+indexOf number 1.1805916207174113e+21 '-1 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf number 1.1805916207174113e+21 '-1 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1 -1 hole -1'
+includes object null '0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 hole 0'
+indexOf object null '-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1 hole -1'
+lastIndexOf object null '-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 1 -1 -1 -1 -1 hole -1'
+includes number NaN '0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 hole 0'
+indexOf number NaN '-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+lastIndexOf number NaN '-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 hole -1'
+1023 1024 -1 1100 1100 false false
+-1,0,1,10,1180591620717411303424,2,9,null,true -1,1,10,1180591620717411303424,2,9
+-1 0 1--2 2,3
+# ok

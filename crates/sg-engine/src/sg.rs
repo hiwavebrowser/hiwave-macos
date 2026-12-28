@@ -1,12 +1,27 @@
 //! The in-tree engine, as far as it goes: numbers, strings, functions, objects and control flow.
-use sg_bytecode::{compile, CompileError};
+use sg_bytecode::{compile, compile_module, CompileError};
 use sg_engine_api::{End, Outcome};
 use sg_vm::model::Model;
-use sg_vm::{Halt, Vm};
+use sg_vm::{intrinsic, Attrs, Halt, Host, ModuleId, NativeFn, Side, Vm, Zone};
+use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Runs on a script thread (`rustkit_js::spawn_script_thread`), whose stack the parser counts on. It does not implement [`crate::Engine`] yet, because that cannot say "not built": see [`SgEngine::try_run`].
 pub struct SgEngine {
     vm: Vm<Model>,
+}
+
+/// The system's clock and no time zone: a program that asks for local time stops. [`SgEngine::set_host`] brings a zone.
+struct SystemClock;
+
+impl Host for SystemClock {
+    fn now(&self) -> f64 {
+        SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_millis() as f64)
+    }
+
+    fn zone(&self, _: i64, _: Side) -> Option<Zone> {
+        None
+    }
 }
 
 const REGISTERS: usize = 1 << 17;
@@ -24,11 +39,46 @@ impl SgEngine {
 
     /// Moves every object before each `stress`th allocation.
     pub fn with_stress(stress: u32) -> Self {
-        let mut vm = Vm::new(Model::new(REGISTERS, stress)).expect("an empty heap has room");
+        Self::on(Model::new(REGISTERS, stress))
+    }
+
+    /// As [`SgEngine::with_stress`], where no map or set takes more than `most` entries (a power of two).
+    pub fn with_table_most(stress: u32, most: u32) -> Self {
+        Self::on(Model::new(REGISTERS, stress).with_table_most(most))
+    }
+
+    /// Lets the store write plain elements in one step, which it does not do unless it is told to.
+    pub fn putting_elements(self) -> Self {
+        self.vm.scope().store().put_elements(true);
+        self
+    }
+
+    fn on(store: Model) -> Self {
+        let mut vm = Vm::new(store).expect("an empty heap has room");
         // The rest is for the frames of whatever is running when the limit is met, and for the collector.
         vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
+        vm.set_host(Box::new(SystemClock));
         assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
+        sg_intl::install(&vm);
         SgEngine { vm }
+    }
+
+    /// Has the store lend its rows of elements to the library, which then reads arrays the short way.
+    pub fn lending_elements(self) -> Self {
+        self.vm.scope().store().lend_elements(true);
+        self
+    }
+
+    /// Takes the clock and the time zone from `host` instead.
+    pub fn set_host(&mut self, host: Box<dyn Host>) {
+        self.vm.set_host(host);
+    }
+
+    /// Gives programs `function` as a global.
+    pub fn add_function(&mut self, name: &str, length: u32, function: NativeFn<Model>) {
+        let cx = self.vm.scope();
+        let add = || cx.define(cx.at(intrinsic::GLOBAL), cx.key(name)?, cx.function(name, length, function)?, Attrs::HIDDEN);
+        assert!(add().is_ok(), "there is room before a program runs");
     }
 
     /// As `Engine::run`, or what the program needs that is not built yet.
@@ -36,18 +86,100 @@ impl SgEngine {
         let main = match compile(source, rustkit_js::SCRIPT_THREAD_STACK_SIZE / 2) {
             Ok(main) => main,
             Err(CompileError::Syntax(_)) => return Ok(Outcome { lines: Vec::new(), end: End::Threw("SyntaxError".to_owned()) }),
-            // How deep the parser can go is this build's limit, not the language's, so there is no answer to give.
-            Err(CompileError::TooDeep) => return Err("a program nested this deep".to_owned()),
-            Err(CompileError::Unsupported(what)) => return Err(what.to_owned()),
-            Err(CompileError::TooLarge) => return Err("a function this large".to_owned()),
+            Err(other) => return Err(not_compiled(other)),
         };
         let program = self.vm.load(&main).map_err(|e| format!("bad bytecode: {e:?}"))?;
         let end = match self.vm.run(program) {
             Ok(_) => End::Normal,
-            Err(Halt::Throw) => End::Threw(self.vm.thrown_name().unwrap_or_else(|| "Uncaught".to_owned())),
-            Err(Halt::Interrupted) => return Err("interrupted".to_owned()),
-            Err(Halt::Unsupported(what)) => return Err(what.to_owned()),
+            Err(Halt::Throw) => match self.vm.name_of_thrown() {
+                Ok(name) => End::Threw(name.unwrap_or_else(|| "Uncaught".to_owned())),
+                Err(Halt::Unsupported(what)) => return Err(what.to_owned()),
+                Err(_) => return Err("interrupted".to_owned()),
+            },
+            Err(halt) => return Err(stopped(halt)),
         };
+        self.run_jobs()?;
         Ok(Outcome { lines: self.vm.output(), end })
+    }
+
+    /// Runs the jobs that wait, also when the program threw. What a job throws is the host's to report, and here is nobody
+    /// to report it to.
+    fn run_jobs(&self) -> Result<(), String> {
+        loop {
+            match self.vm.run_jobs() {
+                Ok(()) => return Ok(()),
+                Err(Halt::Throw) => {
+                    let cx = self.vm.scope();
+                    let _ = cx.caught();
+                }
+                Err(halt) => return Err(stopped(halt)),
+            }
+        }
+    }
+
+    /// Runs the module `files[0]`, with a name and a text for each; a specifier is `./` and a name. Returns what was
+    /// printed and the end as [`Outcome::render`] writes them, with the error's message too.
+    pub fn try_run_modules(&self, files: &[(&str, &str)]) -> Result<String, String> {
+        let end = match self.modules(files)? {
+            Ok(()) => "# ok\n".to_owned(),
+            Err(Halt::Throw) => {
+                let cx = self.vm.scope();
+                let text = || -> Result<Option<String>, Halt> {
+                    let error = cx.caught()?;
+                    if !cx.is_object(error) {
+                        return Ok(None);
+                    }
+                    let (name, message) = (cx.get(error, cx.key("name")?)?, cx.get(error, cx.key("message")?)?);
+                    Ok(cx.is_string(name).then(|| format!("{}: {}", String::from_utf16_lossy(&cx.units(name)), String::from_utf16_lossy(&cx.units(message)))))
+                };
+                format!("# throw {}\n", text().map_err(stopped)?.unwrap_or_else(|| "Uncaught".to_owned()))
+            }
+            Err(halt) => return Err(stopped(halt)),
+        };
+        self.run_jobs()?;
+        Ok(self.vm.output().into_iter().map(|line| line + "\n").collect::<String>() + &end)
+    }
+
+    fn modules(&self, files: &[(&str, &str)]) -> Result<Result<(), Halt>, String> {
+        let mut made: HashMap<&str, ModuleId> = HashMap::new();
+        let mut add = |name: &str| -> Result<(ModuleId, bool), String> {
+            let (name, text) = files.iter().find(|(n, _)| *n == name).ok_or("a file that is not there")?;
+            if let Some(id) = made.get(name) {
+                return Ok((*id, false));
+            }
+            let code = compile_module(text, rustkit_js::SCRIPT_THREAD_STACK_SIZE / 2).map_err(not_compiled)?;
+            let id = self.vm.add_module(code, &format!("https://modules.test/{name}")).map_err(|e| format!("bad bytecode: {e:?}"))?;
+            made.insert(name, id);
+            Ok((id, true))
+        };
+        let (root, _) = add(files.first().ok_or("no files")?.0)?;
+        let mut waiting = vec![root];
+        while let Some(module) = waiting.pop() {
+            for (n, specifier) in self.vm.module_requests(module).iter().enumerate() {
+                let specifier = String::from_utf16_lossy(specifier);
+                let (target, new) = add(specifier.strip_prefix("./").ok_or("a specifier without ./")?)?;
+                self.vm.set_module(module, n, target);
+                waiting.extend(new.then_some(target));
+            }
+        }
+        Ok(self.vm.link(root).and_then(|()| self.vm.evaluate(root)))
+    }
+}
+
+fn not_compiled(error: CompileError) -> String {
+    match error {
+        CompileError::Syntax(what) => format!("a syntax error: {what}"),
+        // How deep the parser can go is this build's limit, not the language's, so there is no answer to give.
+        CompileError::TooDeep => "a program nested this deep".to_owned(),
+        CompileError::Unsupported(what) => what.to_owned(),
+        CompileError::TooLarge => "a function this large".to_owned(),
+    }
+}
+
+fn stopped(halt: Halt) -> String {
+    match halt {
+        Halt::Interrupted => "interrupted".to_owned(),
+        Halt::Unsupported(what) => what.to_owned(),
+        Halt::Throw => "an exception while the end was read".to_owned(),
     }
 }

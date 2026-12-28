@@ -159,7 +159,11 @@ impl LayoutBox {
         // and a run after a wrapped child started every line at the cursor.
         let mut flow = self.inline_flow.take();
         self.inline_flow_end = None;
-        let start_pen = flow.as_ref().map_or(0.0, |f| self.dimensions.content.x - f.left);
+        // `pen` is how far along the line the inline starts. The content box may sit
+        // further in by this inline's own margin, border and padding.
+        let start_pen = flow.as_ref().map_or(0.0, |f| {
+            f.pen + (self.dimensions.content.x - f.left - f.pen)
+        });
         let mut pen = start_pen;
         let mut spanned = 1usize;
         let mut last_lh = 0.0f32;
@@ -372,10 +376,7 @@ impl LayoutBox {
         // container_width == 0 means the containing block has no resolved width
         // yet (intrinsic sizing pass) — never wrap against an unresolved width
         // — UNLESS the container said its zero is an author `width: 0`.
-        let can_wrap = !matches!(
-            self.style.white_space,
-            rustkit_css::WhiteSpace::Nowrap | rustkit_css::WhiteSpace::Pre
-        );
+        let can_wrap = self.style.white_space.wraps();
         let width_is_resolved = container_width > 0.0 || container_is_definite_zero;
         let overflows = can_wrap && width_is_resolved && text_width > container_width;
         // css-text-3 §4.1.1 / §5.1: under the pre family a preserved segment
@@ -385,13 +386,7 @@ impl LayoutBox {
         // the overflow test skipped it for any pre-wrap / pre-line run that
         // fit its container — so `<pre>` laid every source line on ONE line
         // box (article-typography's six-line code block: 65px vs 195).
-        let has_segment_breaks = matches!(
-            self.style.white_space,
-            rustkit_css::WhiteSpace::Pre
-                | rustkit_css::WhiteSpace::PreWrap
-                | rustkit_css::WhiteSpace::PreLine
-                | rustkit_css::WhiteSpace::BreakSpaces
-        ) && text.contains(['\n', '\r']);
+        let has_segment_breaks = self.style.white_space.preserves_breaks() && text.contains(['\n', '\r']);
         if overflows || has_segment_breaks {
             // Soft wrapping off (`pre`) or no resolved width: each segment
             // is one line however wide it is — only the forced breaks split.
@@ -563,13 +558,7 @@ impl LayoutBox {
         fn ends(b: &LayoutBox) -> bool {
             match &b.box_type {
                 BoxType::Text(text) => {
-                    matches!(
-                        b.style.white_space,
-                        rustkit_css::WhiteSpace::Pre
-                            | rustkit_css::WhiteSpace::PreWrap
-                            | rustkit_css::WhiteSpace::PreLine
-                            | rustkit_css::WhiteSpace::BreakSpaces
-                    ) && text.ends_with('\n')
+                    b.style.white_space.preserves_breaks() && text.ends_with('\n')
                 }
                 BoxType::Inline => b.children.last().is_some_and(ends),
                 _ => false,
@@ -600,10 +589,7 @@ impl LayoutBox {
     /// line left open.
     pub(crate) fn text_splits_inline(child: &LayoutBox, _cursor_x: f32) -> bool {
         matches!(child.box_type, BoxType::Text(_))
-            && !matches!(
-                child.style.white_space,
-                rustkit_css::WhiteSpace::Nowrap | rustkit_css::WhiteSpace::Pre
-            )
+            && child.style.white_space.wraps()
     }
 
     /// The character at one edge of an inline-level box's text, with its

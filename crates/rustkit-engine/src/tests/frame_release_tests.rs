@@ -78,8 +78,8 @@ one();
 fn a_removed_frames_document_is_released() {
     let (engine, view, docs) = run(&LOOP.replace("HOLD;", ""));
     assert_eq!(docs.len(), 5, "five frame documents were made");
-    boa_gc::force_collect();
-    boa_gc::force_collect();
+    rustkit_js::collect();
+    rustkit_js::collect();
     let live = docs.iter().filter(|d| d.strong_count() > 0).count();
     assert_eq!(live, 0, "{live} of 5 removed frames' documents are still held after a collection");
     // The page itself is untouched.
@@ -92,8 +92,8 @@ fn a_removed_frames_document_is_released() {
 #[test]
 fn a_removed_frames_document_the_page_holds_stays_readable() {
     let (mut engine, view, docs) = run(&LOOP.replace("HOLD;", "kept.push(f.contentDocument);"));
-    boa_gc::force_collect();
-    boa_gc::force_collect();
+    rustkit_js::collect();
+    rustkit_js::collect();
     let live = docs.iter().filter(|d| d.strong_count() > 0).count();
     assert_eq!(live, 5, "a document the page holds was freed");
     assert_eq!(

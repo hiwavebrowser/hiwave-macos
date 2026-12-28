@@ -9,7 +9,6 @@
 //! 3. **Downloads**: safe names, progress, cancel
 //! 4. **fetch() API**: JavaScript-compatible fetch interface
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -727,6 +726,8 @@ pub struct Response {
     /// Body bytes as transferred, before `Content-Encoding` was undone;
     /// `None` when nothing was transferred (cache, `data:`).
     pub encoded_body_size: Option<u64>,
+    /// The answer came over HTTP/2.
+    pub over_http2: bool,
     /// Redirects followed to get here: each URL that redirected, and its
     /// status.
     pub redirect_chain: Vec<(Url, StatusCode)>,
@@ -776,6 +777,7 @@ impl Response {
             content_length: Some(body.len() as u64),
             from_cache: false,
             encoded_body_size: None,
+            over_http2: false,
             redirect_chain,
             redirect_headers: Vec::new(),
             body: ResponseBody::Full(body),
@@ -830,8 +832,11 @@ pub struct LoaderConfig {
     pub user_agent: String,
     /// Accept-Language header.
     pub accept_language: String,
-    /// Default timeout.
+    /// How long a request may go without a byte in either direction.
     pub default_timeout: Duration,
+    /// The same for a page's document: a server may think for minutes before it answers a search or a form, and
+    /// the person can stop the load.
+    pub document_timeout: Duration,
     /// Maximum redirects.
     pub max_redirects: usize,
     /// Enable cookies.
@@ -853,6 +858,7 @@ impl Default for LoaderConfig {
             user_agent: rustkit_http::default_user_agent(),
             accept_language: rustkit_common::locale::accept_language(),
             default_timeout: Duration::from_secs(30),
+            document_timeout: Duration::from_secs(300),
             max_redirects: 10,
             cookies_enabled: true,
             replay_proxy: None,
@@ -1066,7 +1072,8 @@ impl ResourceLoader {
         let mut trace = FetchTrace::begin(&request);
         let began = std::time::Instant::now();
         let recorded = har::recording().then(|| request.clone());
-        let result = self.fetch_with_inner(request, client, use_cache).await;
+        let patient = (request.destination == RequestDestination::Document).then(|| client.clone().with_timeout(self.config.document_timeout));
+        let result = self.fetch_with_inner(request, patient.as_ref().unwrap_or(client), use_cache).await;
         trace.finish(&result);
         if let Some(request) = recorded {
             har::record(&request, &result, began);
@@ -1110,6 +1117,7 @@ impl ResourceLoader {
                 content_length: Some(body.len() as u64),
                 from_cache: false,
                 encoded_body_size: None,
+                over_http2: false,
                 redirect_chain: Vec::new(),
                 redirect_headers: Vec::new(),
                 body: ResponseBody::Full(body),
@@ -1327,6 +1335,7 @@ impl ResourceLoader {
                     content_length: Some(cached.body.len() as u64),
                     from_cache: true,
                     encoded_body_size: None,
+                    over_http2: false,
                     redirect_chain: cached.redirect_chain,
                     redirect_headers: cached.redirect_headers,
                     body: ResponseBody::Full(cached.body),
@@ -1503,6 +1512,7 @@ impl ResourceLoader {
             content_length,
             from_cache: false,
             encoded_body_size: Some(http_response.encoded_body_size),
+            over_http2: http_response.version == http::Version::HTTP_2,
             redirect_chain: http_response.redirect_chain,
             redirect_headers: http_response.redirect_headers,
             body: ResponseBody::Full(http_response.body),

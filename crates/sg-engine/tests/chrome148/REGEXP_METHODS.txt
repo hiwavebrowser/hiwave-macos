@@ -1,0 +1,106 @@
+==== sg-case 26ecdd5666647b84
+constructor,exec,dotAll,flags,global,hasIndices,ignoreCase,multiline,source,sticky,unicode,unicodeSets,compile,toString,test,Symbol(Symbol.match),Symbol(Symbol.matchAll),Symbol(Symbol.replace),Symbol(Symbol.search),Symbol(Symbol.split)
+Symbol(Symbol.match) function [Symbol.match] 1 1 0 1 TypeError
+Symbol(Symbol.match) undefined TypeError: Method RegExp.prototype.@@match called on incompatible receiver undefined
+Symbol(Symbol.match) object TypeError: Method RegExp.prototype.@@match called on incompatible receiver null
+Symbol(Symbol.match) number TypeError: Method RegExp.prototype.@@match called on incompatible receiver 1
+Symbol(Symbol.match) string TypeError: Method RegExp.prototype.@@match called on incompatible receiver a
+Symbol(Symbol.match) boolean TypeError: Method RegExp.prototype.@@match called on incompatible receiver true
+Symbol(Symbol.match) symbol TypeError: Method RegExp.prototype.@@match called on incompatible receiver Symbol(x)
+Symbol(Symbol.matchAll) function [Symbol.matchAll] 1 1 0 1 TypeError
+Symbol(Symbol.matchAll) undefined TypeError: Method RegExp.prototype.@@matchAll called on incompatible receiver undefined
+Symbol(Symbol.matchAll) object TypeError: Method RegExp.prototype.@@matchAll called on incompatible receiver null
+Symbol(Symbol.matchAll) number TypeError: Method RegExp.prototype.@@matchAll called on incompatible receiver 1
+Symbol(Symbol.matchAll) string TypeError: Method RegExp.prototype.@@matchAll called on incompatible receiver a
+Symbol(Symbol.matchAll) boolean TypeError: Method RegExp.prototype.@@matchAll called on incompatible receiver true
+Symbol(Symbol.matchAll) symbol TypeError: Method RegExp.prototype.@@matchAll called on incompatible receiver Symbol(x)
+Symbol(Symbol.replace) function [Symbol.replace] 2 1 0 1 TypeError
+Symbol(Symbol.replace) undefined TypeError: Method RegExp.prototype.@@replace called on incompatible receiver undefined
+Symbol(Symbol.replace) object TypeError: Method RegExp.prototype.@@replace called on incompatible receiver null
+Symbol(Symbol.replace) number TypeError: Method RegExp.prototype.@@replace called on incompatible receiver 1
+Symbol(Symbol.replace) string TypeError: Method RegExp.prototype.@@replace called on incompatible receiver a
+Symbol(Symbol.replace) boolean TypeError: Method RegExp.prototype.@@replace called on incompatible receiver true
+Symbol(Symbol.replace) symbol TypeError: Method RegExp.prototype.@@replace called on incompatible receiver Symbol(x)
+Symbol(Symbol.search) function [Symbol.search] 1 1 0 1 TypeError
+Symbol(Symbol.search) undefined TypeError: Method RegExp.prototype.@@search called on incompatible receiver undefined
+Symbol(Symbol.search) object TypeError: Method RegExp.prototype.@@search called on incompatible receiver null
+Symbol(Symbol.search) number TypeError: Method RegExp.prototype.@@search called on incompatible receiver 1
+Symbol(Symbol.search) string TypeError: Method RegExp.prototype.@@search called on incompatible receiver a
+Symbol(Symbol.search) boolean TypeError: Method RegExp.prototype.@@search called on incompatible receiver true
+Symbol(Symbol.search) symbol TypeError: Method RegExp.prototype.@@search called on incompatible receiver Symbol(x)
+Symbol(Symbol.split) function [Symbol.split] 2 1 0 1 TypeError
+Symbol(Symbol.split) undefined TypeError: Method RegExp.prototype.@@split called on incompatible receiver undefined
+Symbol(Symbol.split) object TypeError: Method RegExp.prototype.@@split called on incompatible receiver null
+Symbol(Symbol.split) number TypeError: Method RegExp.prototype.@@split called on incompatible receiver 1
+Symbol(Symbol.split) string TypeError: Method RegExp.prototype.@@split called on incompatible receiver a
+Symbol(Symbol.split) boolean TypeError: Method RegExp.prototype.@@split called on incompatible receiver true
+Symbol(Symbol.split) symbol TypeError: Method RegExp.prototype.@@split called on incompatible receiver Symbol(x)
+true next,Symbol(Symbol.toStringTag) function next 0 1 0 1 string 0 0 1
+iter object TypeError: Method %RegExpStringIterator%.prototype.next called on incompatible receiver #<Object>
+iter object TypeError: Method %RegExpStringIterator%.prototype.next called on incompatible receiver null
+iter number TypeError: Method %RegExpStringIterator%.prototype.next called on incompatible receiver 1
+iter undefined TypeError: Method %RegExpStringIterator%.prototype.next called on incompatible receiver undefined
+iter object TypeError: Method %RegExpStringIterator%.prototype.next called on incompatible receiver [object RegExp String Iterator]
+# ok
+==== sg-case 8d224ed6c1fb2db6
+[1,"abc",["b"],"0,length,index,input,groups","undefined","undefined"] null ["a","a","a"] null
+["a","a"] 0
+["","","","",""] ["","","",""] ["","","",""]
+[1,"ba",["a"],"0,length,index,input,groups","undefined","undefined"] 2
+[1,"abc",["b"],"0,length,index,input,groups","undefined","undefined"] [0,"abc",[""],"0,length,index,input,groups","undefined","undefined"] [0,"null",["null"],"0,length,index,input,groups","undefined","undefined"] [1,"abc",["b"],"0,length,index,input,groups","undefined","undefined"]
+["/abc/"] null
+# ok
+==== sg-case e2abc8a83f4b33c1
+[""] flags,set:0,exec:a,get,set:1,exec:a
+TypeError: RegExp exec method returned something other than an Object or null
+TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]'
+["custom","hi","x"]
+TypeError: number 5 is not a function
+# ok
+==== sg-case 3115025472177951
+[["a",null,2],["a",null,3]] 1
+[0,"aaa",["a"],"0,length,index,input,groups","undefined","undefined"] {"done":true} {"done":true}
+[0,1,3,4] [0,1,2,3,4]
+[["",0],["",1],["",2]] [["null",1]]
+["b@1"]
+# ok
+==== sg-case dd8f2ace77bfac5f
+TypeError: String.prototype.matchAll called with a non-global RegExp argument TypeError: String.prototype.matchAll called with a non-global RegExp argument TypeError: The .flags property of the argument to String.prototype.matchAll cannot be null or undefined
+["/abc/g"]
+2 species,/a/g:g
+TypeError: The .constructor property is not an object
+TypeError: object.constructor[Symbol.species] is not a constructor
+# ok
+==== sg-case 6e665fdc7d20fe32
+a+b-c a+b+c a+b+c TypeError: String.prototype.replaceAll called with a non-global RegExp argument
+$|ab|||$0|$00|a|a|b|b|$03|$3|a0|a2|b0|$99
+$0|$00|a|a|j|l|a3|i9
+[a][][$3]b
+x-y---$<unclosed
+$<no_groups>y
+|a|🐸|b| |a|�|�|b|
+# ok
+==== sg-case a1c5639683e18fb3
+1a22b [["a1","a","1",0,"a1b22"],["b22","b","22",2,"a1b22"]]
+ok [["k=1","k","1",0,"k=1",{"k":"k","v":"1"}]]
+undefined
+TypeError: Cannot convert undefined or null to object
+42
+aXX
+# ok
+==== sg-case 7d6ffad7ae97b6b2
+1 -1 1 0 0 1
+1 5
+1
+TypeError: Cannot assign to read only property 'lastIndex' of object '[object RegExp]'
+0 true
+custom
+1 -1
+# ok
+==== sg-case e9917bd8b27287da
+["a","b","c"] [] ["a","b"] ["a","-","b"] ["a",null,null,"b",null,null,"c"]
+[] [""] []
+["a","b"] ["a","🐸","b"] ["a","\ud83d","\udc38","b"] ["ab"] ["ab"]
+["a","b"] iy
+["a","b"] iy,y
+# ok

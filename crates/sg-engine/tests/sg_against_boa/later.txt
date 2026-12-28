@@ -1,0 +1,38 @@
+# a call of a function named async: the parser takes every `async(` on one line for an arrow function
+async function z() { async(a = await 1); }
+async function z() { async(await 1); }
+async function z() { async(1, await 1); }
+async function z() { async({ a: await 1 }); }
+async function z() { async([await 1]); }
+async function z() { async(...await 1); }
+async function z() { async(await 1).then(1); }
+async function z() { async(a = await 1).b; }
+async function z() { async(a = await 1) + 1; }
+async function z() { async(a = await 1), 1; }
+async function z() { async(a = await 1)⏎; }
+async function z() { async(async(a = await 1)); }
+async function z() { async(a = async (b) => await b); }
+function* g() { async(yield 1); }
+function* g() { async(a = yield 1); }
+function* g() { async(yield); }
+function* g() { async(a = yield); }
+async(await);
+async(a = await);
+async(a, a);
+async(a = 1);
+async(a.b);
+async(...a, b);
+async();
+async(a)⏎{}
+
+# an optional chain that ends in a private name as a target: Chrome refuses it only once the function is called
+class A { #x; m(o) { o?.#x = 1; } }
+class A { #x; m(o) { o?.#x++; } }
+class A { #x; m(o) { [o?.#x] = []; } }
+
+# an escaped `using` declares in Chrome
+{ us\u0069ng a = null; }
+
+# `await using` in the head of a loop is not built
+async function z() { for (await using a of []); }
+async function z() { for await (await using a of []); }

@@ -4,6 +4,7 @@
 //! alive in between has been freed. One test in this file: the epoch is process-wide, and another
 //! test's collection on a parallel thread would move it. Runs in rustkit-js's integration tests.
 
+#![cfg(feature = "boa")]
 #[test]
 fn nothing_is_freed_without_a_collection_and_a_collection_advances_the_epoch() {
     let before = boa_gc::gc_epoch();

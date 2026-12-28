@@ -1,0 +1,662 @@
+==== sg-case bd4482460b26b239
+load 0
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer | i
+[9,Int32Array[0,9]@0/8] | 
+[9,Int32Array[0,9]@0/8] | 
+[0,Int32Array[0,9]@0/8] | 
+TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer | i
+[9,Int32Array[0,9]@0/8] | 
+[9,Int32Array[0,9]@0/8] | 
+[0,Int32Array[0,9]@0/8] | 
+load 4
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer | i
+[9,Int32Array[0,9]@0/8] | 
+[9,Int32Array[0,9]@0/8] | 
+[0,Int32Array[0,9]@0/8] | 
+TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer | i
+[9,Int32Array[0,9]@0/8] | 
+[9,Int32Array[0,9]@0/8] | 
+[0,Int32Array[0,9]@0/8] | 
+load 8
+9 | i
+[9,Int32Array[0,9]@0/8] | i
+[9,Int32Array[0,9]@0/8] | 
+[9,Int32Array[0,9]@0/8] | 
+[0,Int32Array[0,9]@0/8] | 
+9 | i
+[9,Int32Array[0,9]@0/8] | i
+[9,Int32Array[0,9]@0/8] | 
+[9,Int32Array[0,9]@0/8] | 
+[0,Int32Array[0,9]@0/8] | 
+load 12
+9 | i
+[9,Int32Array[0,9,0]@0/12] | i
+[9,Int32Array[0,9]@0/8] | 
+[9,Int32Array[0,9]@0/8] | 
+[0,Int32Array[0,9]@0/8] | 
+9 | i
+[9,Int32Array[0,9]@0/8] | i
+[9,Int32Array[0,9]@0/8] | 
+[9,Int32Array[0,9]@0/8] | 
+[0,Int32Array[0,9]@0/8] | 
+load -1
+TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer | i
+[9,Int32Array[0,9]@0/8] | 
+[9,Int32Array[0,9]@0/8] | 
+[0,Int32Array[0,9]@0/8] | 
+TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer | i
+[9,Int32Array[0,9]@0/8] | 
+[9,Int32Array[0,9]@0/8] | 
+[0,Int32Array[0,9]@0/8] | 
+store 0
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v
+[1,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v
+[1,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v
+store 4
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v
+[1,Int32Array[0,1]@0/8] | v
+[3,Int32Array[3]@0/4] | v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v
+[1,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v
+store 8
+1 | i v
+[1,Int32Array[0,1]@0/8] | i v
+[1,Int32Array[0,1]@0/8] | v
+[1,Int32Array[0,1]@0/8] | v
+[3,Int32Array[3,9]@0/8] | v
+1 | i v
+[1,Int32Array[0,1]@0/8] | i v
+[1,Int32Array[0,1]@0/8] | v
+[1,Int32Array[0,1]@0/8] | v
+[3,Int32Array[3,9]@0/8] | v
+store 12
+1 | i v
+[1,Int32Array[0,1,0]@0/12] | i v
+[1,Int32Array[0,1,0]@0/12] | v
+[1,Int32Array[0,1]@0/8] | v
+[3,Int32Array[3,9,0]@0/12] | v
+1 | i v
+[1,Int32Array[0,1]@0/8] | i v
+[1,Int32Array[0,1]@0/8] | v
+[1,Int32Array[0,1]@0/8] | v
+[3,Int32Array[3,9]@0/8] | v
+store -1
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v
+[1,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v
+[1,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v
+add 0
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,10]@0/8] | v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,10]@0/8] | v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | v
+add 4
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,10]@0/8] | v
+[0,Int32Array[3]@0/4] | v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,10]@0/8] | v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | v
+add 8
+9 | i v
+[9,Int32Array[0,10]@0/8] | i v
+[9,Int32Array[0,10]@0/8] | v
+[9,Int32Array[0,10]@0/8] | v
+[0,Int32Array[3,9]@0/8] | v
+9 | i v
+[9,Int32Array[0,10]@0/8] | i v
+[9,Int32Array[0,10]@0/8] | v
+[9,Int32Array[0,10]@0/8] | v
+[0,Int32Array[3,9]@0/8] | v
+add 12
+9 | i v
+[9,Int32Array[0,10,0]@0/12] | i v
+[9,Int32Array[0,10,0]@0/12] | v
+[9,Int32Array[0,10]@0/8] | v
+[0,Int32Array[3,9,0]@0/12] | v
+9 | i v
+[9,Int32Array[0,10]@0/8] | i v
+[9,Int32Array[0,10]@0/8] | v
+[9,Int32Array[0,10]@0/8] | v
+[0,Int32Array[3,9]@0/8] | v
+add -1
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,10]@0/8] | v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,10]@0/8] | v
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer | v
+sub 0
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,8]@0/8] | v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,8]@0/8] | v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | v
+sub 4
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,8]@0/8] | v
+[0,Int32Array[-3]@0/4] | v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,8]@0/8] | v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | v
+sub 8
+9 | i v
+[9,Int32Array[0,8]@0/8] | i v
+[9,Int32Array[0,8]@0/8] | v
+[9,Int32Array[0,8]@0/8] | v
+[0,Int32Array[-3,9]@0/8] | v
+9 | i v
+[9,Int32Array[0,8]@0/8] | i v
+[9,Int32Array[0,8]@0/8] | v
+[9,Int32Array[0,8]@0/8] | v
+[0,Int32Array[-3,9]@0/8] | v
+sub 12
+9 | i v
+[9,Int32Array[0,8,0]@0/12] | i v
+[9,Int32Array[0,8,0]@0/12] | v
+[9,Int32Array[0,8]@0/8] | v
+[0,Int32Array[-3,9,0]@0/12] | v
+9 | i v
+[9,Int32Array[0,8]@0/8] | i v
+[9,Int32Array[0,8]@0/8] | v
+[9,Int32Array[0,8]@0/8] | v
+[0,Int32Array[-3,9]@0/8] | v
+sub -1
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,8]@0/8] | v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,8]@0/8] | v
+TypeError: Cannot perform Atomics.sub on a detached or out-of-bounds ArrayBuffer | v
+and 0
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | v
+and 4
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,1]@0/8] | v
+[0,Int32Array[0]@0/4] | v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | v
+and 8
+9 | i v
+[9,Int32Array[0,1]@0/8] | i v
+[9,Int32Array[0,1]@0/8] | v
+[9,Int32Array[0,1]@0/8] | v
+[0,Int32Array[0,9]@0/8] | v
+9 | i v
+[9,Int32Array[0,1]@0/8] | i v
+[9,Int32Array[0,1]@0/8] | v
+[9,Int32Array[0,1]@0/8] | v
+[0,Int32Array[0,9]@0/8] | v
+and 12
+9 | i v
+[9,Int32Array[0,1,0]@0/12] | i v
+[9,Int32Array[0,1,0]@0/12] | v
+[9,Int32Array[0,1]@0/8] | v
+[0,Int32Array[0,9,0]@0/12] | v
+9 | i v
+[9,Int32Array[0,1]@0/8] | i v
+[9,Int32Array[0,1]@0/8] | v
+[9,Int32Array[0,1]@0/8] | v
+[0,Int32Array[0,9]@0/8] | v
+and -1
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.and on a detached or out-of-bounds ArrayBuffer | v
+or 0
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,9]@0/8] | v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,9]@0/8] | v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | v
+or 4
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,9]@0/8] | v
+[0,Int32Array[3]@0/4] | v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,9]@0/8] | v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | v
+or 8
+9 | i v
+[9,Int32Array[0,9]@0/8] | i v
+[9,Int32Array[0,9]@0/8] | v
+[9,Int32Array[0,9]@0/8] | v
+[0,Int32Array[3,9]@0/8] | v
+9 | i v
+[9,Int32Array[0,9]@0/8] | i v
+[9,Int32Array[0,9]@0/8] | v
+[9,Int32Array[0,9]@0/8] | v
+[0,Int32Array[3,9]@0/8] | v
+or 12
+9 | i v
+[9,Int32Array[0,9,0]@0/12] | i v
+[9,Int32Array[0,9,0]@0/12] | v
+[9,Int32Array[0,9]@0/8] | v
+[0,Int32Array[3,9,0]@0/12] | v
+9 | i v
+[9,Int32Array[0,9]@0/8] | i v
+[9,Int32Array[0,9]@0/8] | v
+[9,Int32Array[0,9]@0/8] | v
+[0,Int32Array[3,9]@0/8] | v
+or -1
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,9]@0/8] | v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,9]@0/8] | v
+TypeError: Cannot perform Atomics.or on a detached or out-of-bounds ArrayBuffer | v
+xor 0
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,8]@0/8] | v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,8]@0/8] | v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | v
+xor 4
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,8]@0/8] | v
+[0,Int32Array[3]@0/4] | v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,8]@0/8] | v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | v
+xor 8
+9 | i v
+[9,Int32Array[0,8]@0/8] | i v
+[9,Int32Array[0,8]@0/8] | v
+[9,Int32Array[0,8]@0/8] | v
+[0,Int32Array[3,9]@0/8] | v
+9 | i v
+[9,Int32Array[0,8]@0/8] | i v
+[9,Int32Array[0,8]@0/8] | v
+[9,Int32Array[0,8]@0/8] | v
+[0,Int32Array[3,9]@0/8] | v
+xor 12
+9 | i v
+[9,Int32Array[0,8,0]@0/12] | i v
+[9,Int32Array[0,8,0]@0/12] | v
+[9,Int32Array[0,8]@0/8] | v
+[0,Int32Array[3,9,0]@0/12] | v
+9 | i v
+[9,Int32Array[0,8]@0/8] | i v
+[9,Int32Array[0,8]@0/8] | v
+[9,Int32Array[0,8]@0/8] | v
+[0,Int32Array[3,9]@0/8] | v
+xor -1
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,8]@0/8] | v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,8]@0/8] | v
+TypeError: Cannot perform Atomics.xor on a detached or out-of-bounds ArrayBuffer | v
+exchange 0
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | v
+exchange 4
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,1]@0/8] | v
+[0,Int32Array[3]@0/4] | v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | v
+exchange 8
+9 | i v
+[9,Int32Array[0,1]@0/8] | i v
+[9,Int32Array[0,1]@0/8] | v
+[9,Int32Array[0,1]@0/8] | v
+[0,Int32Array[3,9]@0/8] | v
+9 | i v
+[9,Int32Array[0,1]@0/8] | i v
+[9,Int32Array[0,1]@0/8] | v
+[9,Int32Array[0,1]@0/8] | v
+[0,Int32Array[3,9]@0/8] | v
+exchange 12
+9 | i v
+[9,Int32Array[0,1,0]@0/12] | i v
+[9,Int32Array[0,1,0]@0/12] | v
+[9,Int32Array[0,1]@0/8] | v
+[0,Int32Array[3,9,0]@0/12] | v
+9 | i v
+[9,Int32Array[0,1]@0/8] | i v
+[9,Int32Array[0,1]@0/8] | v
+[9,Int32Array[0,1]@0/8] | v
+[0,Int32Array[3,9]@0/8] | v
+exchange -1
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | i v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | v
+[9,Int32Array[0,1]@0/8] | v
+TypeError: Cannot perform Atomics.exchange on a detached or out-of-bounds ArrayBuffer | v
+compareExchange 0
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | i v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | i v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+compareExchange 4
+RangeError: Invalid atomic access index | i
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | i v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+[0,Int32Array[0]@0/4] | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | i v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+compareExchange 8
+9 | i v w
+[9,Int32Array[0,9]@0/8] | i v w
+[9,Int32Array[0,9]@0/8] | v w
+[9,Int32Array[0,9]@0/8] | v w
+[0,Int32Array[0,9]@0/8] | v w
+9 | i v w
+[9,Int32Array[0,9]@0/8] | i v w
+[9,Int32Array[0,9]@0/8] | v w
+[9,Int32Array[0,9]@0/8] | v w
+[0,Int32Array[0,9]@0/8] | v w
+compareExchange 12
+9 | i v w
+[9,Int32Array[0,9,0]@0/12] | i v w
+[9,Int32Array[0,9,0]@0/12] | v w
+[9,Int32Array[0,9,0]@0/12] | v w
+[0,Int32Array[0,9,0]@0/12] | v w
+9 | i v w
+[9,Int32Array[0,9]@0/8] | i v w
+[9,Int32Array[0,9]@0/8] | v w
+[9,Int32Array[0,9]@0/8] | v w
+[0,Int32Array[0,9]@0/8] | v w
+compareExchange -1
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | i v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | 
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | i v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+TypeError: Cannot perform Atomics.store on a detached or out-of-bounds ArrayBuffer | v w
+wait 0
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: Cannot perform Atomics.wait on a detached or out-of-bounds ArrayBuffer | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+wait 4
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: Cannot perform Atomics.wait on a detached or out-of-bounds ArrayBuffer | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+wait 8
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+wait 12
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+wait -1
+TypeError: Cannot perform Atomics.wait on a detached or out-of-bounds ArrayBuffer | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: Cannot perform Atomics.wait on a detached or out-of-bounds ArrayBuffer | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+waitAsync 0
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: Cannot perform Atomics.wait on a detached or out-of-bounds ArrayBuffer | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+waitAsync 4
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: Cannot perform Atomics.wait on a detached or out-of-bounds ArrayBuffer | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+waitAsync 8
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+waitAsync 12
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+waitAsync -1
+TypeError: Cannot perform Atomics.wait on a detached or out-of-bounds ArrayBuffer | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: Cannot perform Atomics.wait on a detached or out-of-bounds ArrayBuffer | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+TypeError: [object Object] is not a shared typed array. | 
+notify 0
+RangeError: Invalid atomic access index | i
+RangeError: Invalid atomic access index | i
+[0,Int32Array[]@0/0] | v
+[0,Int32Array[0,9]@0/8] | v
+[0,Int32Array[]@0/0] | v
+TypeError: Cannot perform Atomics.notify on a detached or out-of-bounds ArrayBuffer | 
+RangeError: Invalid atomic access index | i
+[0,Int32Array[]@0/0] | v
+[0,Int32Array[0,9]@0/8] | v
+[0,Int32Array[]@0/0] | v
+notify 4
+RangeError: Invalid atomic access index | i
+RangeError: Invalid atomic access index | i
+[0,Int32Array[0]@0/4] | v
+[0,Int32Array[0,9]@0/8] | v
+[0,Int32Array[0]@0/4] | v
+TypeError: Cannot perform Atomics.notify on a detached or out-of-bounds ArrayBuffer | 
+RangeError: Invalid atomic access index | i
+[0,Int32Array[]@0/0] | v
+[0,Int32Array[0,9]@0/8] | v
+[0,Int32Array[]@0/0] | v
+notify 8
+0 | i v
+[0,Int32Array[0,9]@0/8] | i v
+[0,Int32Array[0,9]@0/8] | v
+[0,Int32Array[0,9]@0/8] | v
+[0,Int32Array[0,9]@0/8] | v
+0 | i v
+[0,Int32Array[0,9]@0/8] | i v
+[0,Int32Array[0,9]@0/8] | v
+[0,Int32Array[0,9]@0/8] | v
+[0,Int32Array[0,9]@0/8] | v
+notify 12
+0 | i v
+[0,Int32Array[0,9,0]@0/12] | i v
+[0,Int32Array[0,9,0]@0/12] | v
+[0,Int32Array[0,9]@0/8] | v
+[0,Int32Array[0,9,0]@0/12] | v
+0 | i v
+[0,Int32Array[0,9]@0/8] | i v
+[0,Int32Array[0,9]@0/8] | v
+[0,Int32Array[0,9]@0/8] | v
+[0,Int32Array[0,9]@0/8] | v
+notify -1
+TypeError: Cannot perform Atomics.notify on a detached or out-of-bounds ArrayBuffer | 
+RangeError: Invalid atomic access index | i
+[0,Int32Array[]@0/0] | v
+[0,Int32Array[0,9]@0/8] | v
+[0,Int32Array[]@0/0] | v
+TypeError: Cannot perform Atomics.notify on a detached or out-of-bounds ArrayBuffer | 
+RangeError: Invalid atomic access index | i
+[0,Int32Array[]@0/0] | v
+[0,Int32Array[0,9]@0/8] | v
+[0,Int32Array[]@0/0] | v
+# ok

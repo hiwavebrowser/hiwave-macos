@@ -1,6 +1,7 @@
 //! The interpreter's code-block flags are one bit each and no two share a bit: two patches of the
 //! vendored engine (the sort shortcut's mark and a script's error-detail mark) once took the same two.
 
+#![cfg(feature = "boa")]
 #[test]
 fn no_two_code_block_flags_share_a_bit() {
     let (clashes, count) = rustkit_js::code_block_flag_clashes();

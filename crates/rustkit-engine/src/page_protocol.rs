@@ -11,6 +11,8 @@
 //! changes. The content thread is a later PR: it moves the endpoint onto
 //! its own thread and leaves the handle where it is.
 
+mod page_input;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::collections::VecDeque;
@@ -117,6 +119,12 @@ pub enum PageCmd {
     SetVisible {
         visible: bool,
     },
+    /// WINDOW-CLOSE: what the app knows about the view's tab, which decides whether its page's
+    /// `window.close()` may close it ([`crate::Engine::set_close_rights`]).
+    SetCloseRights(crate::CloseRights),
+    /// WINDOW-CLOSE: the app keeps the tab open after the page asked to close it; the page's
+    /// console says why ([`crate::Engine::close_refused`]).
+    CloseRefused(String),
     /// Forget every cookie the engine holds (clearing browsing data).
     ClearCookies,
     /// #1839 R2: the view shows the app's tab `tab` from its next document
@@ -323,6 +331,7 @@ impl PageInput {
             | PageInput::FormSubmit { .. }
             | PageInput::TakeNavigation { .. }
             | PageInput::TakeOpenRequests { .. }
+            | PageInput::TakeCloseRequest { .. }
             | PageInput::HasFocus { .. }
             | PageInput::HasTextFocus { .. }
             | PageInput::CommandKey { .. }
@@ -424,6 +433,11 @@ pub enum PageInput {
     TakeOpenRequests {
         reply: oneshot::Sender<Vec<crate::OpenRequest>>,
     },
+    /// WINDOW-CLOSE: whether the page asked to close its tab since the last ask: the
+    /// same-thread window's pull; the content thread sends `PageEvent::CloseRequested`.
+    TakeCloseRequest {
+        reply: oneshot::Sender<bool>,
+    },
     HasFocus {
         reply: oneshot::Sender<bool>,
     },
@@ -497,6 +511,11 @@ pub enum PageEvent {
         post: Option<crate::OpenPost>,
         /// The page that asked (`OpenRequest::from`), already armed on this view.
         from: Option<Url>,
+        nav_id: u64,
+    },
+    /// WINDOW-CLOSE: the page's `window.close()` asks the window to close its tab, which the
+    /// tab's rights allowed; the window may still keep it ([`PageCmd::CloseRefused`]).
+    CloseRequested {
         nav_id: u64,
     },
     /// The page has a file to save: a link with `download`, or a navigation answered with one.
@@ -688,6 +707,8 @@ pub(crate) struct EndpointSide {
     /// navigation, Stop, Close, a live turn) and every command after
     /// the first of them, in order. Read before the channel.
     deferred: VecDeque<PageCmd>,
+    /// Whose the pointer and key input is.
+    input: page_input::InputState,
     /// A command served at a safe point asked to leave the page (a
     /// followed link, a submit, a script navigation).
     asked_to_leave: std::cell::Cell<bool>,
@@ -715,6 +736,7 @@ pub(crate) fn adopt(
     events: Sender<PageEvent>,
 ) -> PageEndpoint {
     let engine_events = engine.take_event_receiver();
+    let input = page_input::InputState::of(&engine, view);
     PageEndpoint {
         engine,
         side: EndpointSide {
@@ -733,6 +755,7 @@ pub(crate) fn adopt(
             failed_nav: 0,
             devtools_counters: Arc::default(),
             deferred: VecDeque::new(),
+            input,
             asked_to_leave: std::cell::Cell::new(false),
             accessibility: false,
             last_accessibility: None,
@@ -809,7 +832,7 @@ impl EndpointSide {
     /// its own runtime, as the view did before this protocol.
     pub fn drain(&mut self, engine: &mut Engine, live: Option<&tokio::runtime::Runtime>) {
         loop {
-            match self.rx.try_recv() {
+            match self.deferred.pop_front().map_or_else(|| self.rx.try_recv(), Ok) {
                 Ok(cmd) => self.apply(engine, cmd, live),
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }
@@ -898,6 +921,8 @@ impl EndpointSide {
                     self.publish_commit(engine);
                 }
             }
+            PageCmd::SetCloseRights(rights) => engine.set_close_rights(self.view, rights),
+            PageCmd::CloseRefused(why) => engine.close_refused(self.view, &why),
             PageCmd::ClearCookies => {
                 engine.clear_cookies();
             }
@@ -957,6 +982,7 @@ impl EndpointSide {
             }
             PageCmd::SetAppOwned { owned } => {
                 engine.set_app_owned(self.view, owned);
+                self.input.app_owned = owned;
             }
             PageCmd::ArmOpenPost { url, post } => {
                 engine.arm_open_post(self.view, &url, post);
@@ -1129,6 +1155,7 @@ impl EndpointSide {
             }
             PageInput::DeadKey { code, up, mods } => engine.handle_dead_key(view, code, up, mods),
             PageInput::MouseDown { x, y, clicks, shift } => {
+                self.input.pressed();
                 engine.mouse_down_with(view, x, y, clicks.max(1), shift);
             }
             PageInput::SecondaryDown { x, y } => {
@@ -1140,7 +1167,7 @@ impl EndpointSide {
             PageInput::MouseMove { x, y } => engine.mouse_move_at_point(view, x, y),
             PageInput::MouseLeave => engine.mouse_leave(view),
             PageInput::Click { x, y, reply } => {
-                let outcome = engine.click_at_point(view, x, y);
+                let outcome = self.input.release(engine, view, x, y);
                 if let Some(url) = outcome.navigate.clone() {
                     let nav_id = engine.nav_id(view).unwrap_or(0);
                     self.emit(PageEvent::NavigateRequested {
@@ -1203,6 +1230,9 @@ impl EndpointSide {
             }
             PageInput::TakeOpenRequests { reply } => {
                 let _ = reply.send(engine.take_open_requests(view));
+            }
+            PageInput::TakeCloseRequest { reply } => {
+                let _ = reply.send(engine.take_close_request(view));
             }
             PageInput::TakeNavigation { reply } => {
                 let taken = engine.take_script_navigation_detail(view);
@@ -1296,7 +1326,6 @@ impl EndpointSide {
     /// returns, as before.
     async fn load_yielding(&mut self, engine: &mut Engine, url: Url, nav_id: u64, serve: bool) {
         let view = self.view;
-        let wake = self.wake_window;
         // Whose document is on screen while this load goes on. The window
         // drops what an older navigation said once it has asked for a newer
         // one, so it may not have heard.
@@ -1314,11 +1343,7 @@ impl EndpointSide {
                 let nav_id = (nav_id != 0).then_some(nav_id);
                 engine.load_url_serving(view, url, nav_id, lend).await
             });
-            let forward = |side: &std::cell::RefCell<&mut EndpointSide>| {
-                let mut side = side.borrow_mut();
-                let side = &mut **side;
-                forward_events(&mut side.engine_events, &side.events, &mut side.last_commit, &mut side.failed_nav, nav_id, wake, side.visible);
-            };
+            let forward = |side: &std::cell::RefCell<&mut EndpointSide>| side.borrow_mut().forward_events(nav_id);
             loop {
                 // Polled on the runtime's waker via the sleep below: a fetch
                 // that completes during the sleep is observed on the next poll.
@@ -1358,6 +1383,10 @@ impl EndpointSide {
     /// asked to leave the page.
     fn serve_mid_load(&mut self, engine: &mut Engine) -> crate::Served {
         let mut served = crate::Served::default();
+        // A stylesheet page lays out inside this poll. Send that frame, and give the new page its input,
+        // before any command of this safe point runs.
+        self.forward_events(engine.nav_id(self.view).unwrap_or(0));
+        self.leave_input_behind(engine, false);
         for _ in 0..64 {
             match self.rx.try_recv() {
                 Ok(cmd) => self.deferred.push_back(cmd),
@@ -1375,7 +1404,7 @@ impl EndpointSide {
         // here from the channel and leave in order once the load returns,
         // so it is bounded by what the channel carried meanwhile.
         let queued: Vec<PageCmd> = self.deferred.drain(..).collect();
-        self.deferred = coalesce(queued).into();
+        self.deferred = self.coalesced(queued).into();
         self.asked_to_leave.set(false);
         while self.deferred.front().is_some_and(runs_mid_load) {
             let Some(cmd) = self.deferred.pop_front() else { break };
@@ -1468,6 +1497,7 @@ impl EndpointSide {
     }
 
     fn after_page_change(&mut self, engine: &mut Engine) {
+        self.leave_input_behind(engine, true);
         self.translate_engine_events(engine);
         self.publish_commit(engine);
         self.report_focus(engine);
@@ -1583,6 +1613,10 @@ impl EndpointSide {
                 self.emit(PageEvent::OpenTab { url: r.url, opener: r.opener, initiator: r.initiator, post: r.post, from: r.from, nav_id });
             }
         }
+        if engine.take_close_request(self.view) {
+            let nav_id = engine.nav_id(self.view).unwrap_or(0);
+            self.emit(PageEvent::CloseRequested { nav_id });
+        }
         let Some(nav) = engine.take_script_navigation_detail(self.view) else {
             return;
         };
@@ -1597,17 +1631,24 @@ impl EndpointSide {
     }
 
     fn translate_engine_events(&mut self, engine: &mut Engine) {
-        let nav_id = engine.nav_id(self.view).unwrap_or(0);
-        let wake = self.wake_window;
-        forward_events(
-            &mut self.engine_events,
-            &self.events,
-            &mut self.last_commit,
-            &mut self.failed_nav,
-            nav_id,
-            wake,
-            self.visible,
-        );
+        self.forward_events(engine.nav_id(self.view).unwrap_or(0));
+    }
+
+    /// Send the window what the engine reported since the last time.
+    fn forward_events(&mut self, nav_id: u64) {
+        let pending = translate_events(&mut self.engine_events, &mut self.last_commit, &mut self.failed_nav, nav_id, self.visible);
+        if pending.is_empty() {
+            return;
+        }
+        for event in pending {
+            if let PageEvent::Commit(commit) = &event {
+                self.input_goes_to(commit.document);
+            }
+            let _ = self.events.send(event);
+        }
+        if self.wake_window {
+            crate::script_net::poke_live_turn();
+        }
     }
 
     fn publish_commit(&mut self, engine: &mut Engine) {
@@ -1628,6 +1669,7 @@ impl EndpointSide {
         let key = (commit.nav_generation, commit.generation, commit.scroll_offset);
         if self.last_commit != Some(key) {
             self.last_commit = Some(key);
+            self.input_goes_to(commit.document);
             self.emit(PageEvent::Commit(commit));
         }
         self.report_accessibility(engine);
@@ -1746,7 +1788,7 @@ impl EndpointSide {
                 Err(_) => break,
             }
         }
-        coalesce(batch)
+        self.coalesced(batch)
     }
 
     /// LINKS-SLOW part 2 delta R1: take a command that arrived while the loop waited, if any, onto
@@ -2345,6 +2387,8 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
         | PageCmd::Eval { .. }
         | PageCmd::DevtoolsEval { .. }
         | PageCmd::SetVisible { .. }
+        | PageCmd::SetCloseRights(_)
+        | PageCmd::CloseRefused(_)
         | PageCmd::ClearCookies
         | PageCmd::Render { .. }
         | PageCmd::NoteInput { .. }
@@ -2374,20 +2418,18 @@ pub(crate) fn runs_mid_load(cmd: &PageCmd) -> bool {
     }
 }
 
-fn forward_events(
+fn translate_events(
     engine_events: &mut Option<tokio::sync::mpsc::UnboundedReceiver<EngineEvent>>,
-    tx: &Sender<PageEvent>,
     last_commit: &mut Option<(u64, u64, (f32, f32))>,
     failed_nav: &mut u64,
     nav_id: u64,
-    wake: bool,
     // VT2: false while the page is hidden: its frames are not sent (`SetVisible` sends the frame).
     paint: bool,
-) {
-    let Some(rx) = engine_events.as_mut() else {
-        return;
-    };
+) -> Vec<PageEvent> {
     let mut pending = Vec::new();
+    let Some(rx) = engine_events.as_mut() else {
+        return pending;
+    };
     while let Ok(event) = rx.try_recv() {
         let mapped = match event {
             // No URL: the document on screen is still the one before.
@@ -2455,15 +2497,7 @@ fn forward_events(
         };
         pending.extend(mapped);
     }
-    if pending.is_empty() {
-        return;
-    }
-    for event in pending {
-        let _ = tx.send(event);
-    }
-    if wake {
-        crate::script_net::poke_live_turn();
-    }
+    pending
 }
 
 /// A 60 Hz frame, in microseconds: wheel steps whose marks fall in one
@@ -2642,53 +2676,7 @@ pub(crate) fn coalesce(batch: Vec<PageCmd>) -> Vec<PageCmd> {
             other => out.push(other),
         }
     }
-    // Pointer input queued ahead of a navigation is for a document the
-    // user has left (Z row S2, reopened: a load held the thread for 11 s
-    // while the pointer moved; the thirty moves, leaves, presses and
-    // clicks waiting when the tab was closed were each a ~100 ms hover
-    // restyle on the leaving page, every listener refused by the
-    // navigation's interrupt word, and the new page loaded three seconds
-    // late). A queued click is answered with nothing: the window does not
-    // wait on it. Keys and scrolls are left alone; input marks stay for
-    // the latency figure; input behind the navigation is the next
-    // document's.
-    let leaving = out.iter().rposition(|cmd| {
-        matches!(
-            cmd,
-            PageCmd::Navigate { .. } | PageCmd::LoadHtml { .. } | PageCmd::Reload { .. } | PageCmd::Close
-        )
-    });
-    let Some(at) = leaving else {
-        return out;
-    };
-    let mut kept = Vec::with_capacity(out.len());
-    let mut dropped = 0usize;
-    for (i, cmd) in out.into_iter().enumerate() {
-        if i < at {
-            match cmd {
-                PageCmd::Input(PageInput::MouseMove { .. }
-                    | PageInput::MouseLeave
-                    | PageInput::MouseDown { .. }
-                    | PageInput::SecondaryDown { .. }
-                    | PageInput::SecondaryUp { .. },
-                ) => {
-                    dropped += 1;
-                    continue;
-                }
-                PageCmd::Input(PageInput::Click { reply, .. }) => {
-                    let _ = reply.send(crate::ClickOutcome::default());
-                    dropped += 1;
-                    continue;
-                }
-                _ => {}
-            }
-        }
-        kept.push(cmd);
-    }
-    if dropped > 0 {
-        tracing::info!(dropped, "Pointer input queued ahead of a navigation dropped: the page is being left");
-    }
-    kept
+    page_input::without_input_for_the_page_left(out)
 }
 
 fn scroll_dy_for_unhandled_key(key_code: u32, key: &str) -> Option<f32> {

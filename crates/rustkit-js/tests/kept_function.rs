@@ -1,6 +1,7 @@
 //! `JsRuntime::keep_function` / `call_kept`: the embedder keeps a function and calls it by handle (the
 //! worker host keeps the prelude's entry points this way).
 
+#![cfg(feature = "boa")]
 use rustkit_js::{JsRuntime, JsValue};
 
 /// A handle belongs to the runtime that issued it: another runtime refuses it instead of calling its own

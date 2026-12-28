@@ -5,7 +5,7 @@ use super::*;
 use crate::addr::ResolveFuture;
 use std::net::SocketAddr;
 use std::sync::Mutex;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 
 const CHROME: &str = include_str!("../../../docs/diagnostics/2026-12-24/host_header_cft148.json");
 

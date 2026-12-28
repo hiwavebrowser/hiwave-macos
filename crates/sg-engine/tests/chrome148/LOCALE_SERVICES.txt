@@ -1,0 +1,79 @@
+==== sg-case fd9d066968c8b14f
+en-GB a and b a, b and c a, b and c
+en-GB a and b a, b and c a, b and c
+en-GB a, b a, b, c a, b, c
+en-GB a or b a, b or c a, b or c
+en-GB a or b a, b or c a, b or c
+en-GB a or b a, b or c a, b or c
+en-GB a, b a, b, c a, b, c
+en-GB a, b a, b, c a, b, c
+en-GB a b a b c a b c
+fr a et b a, b et c a, b et c
+fr a et b a, b et c a, b et c
+fr a, b a, b, c a, b, c
+fr a ou b a, b ou c a, b ou c
+fr a ou b a, b ou c a, b ou c
+fr a ou b a, b ou c a, b ou c
+fr a et b a, b et c a, b et c
+fr a et b a, b et c a, b et c
+fr a b a b c a b c
+fr-FR a et b a, b et c a, b et c
+fr-FR a et b a, b et c a, b et c
+fr-FR a, b a, b, c a, b, c
+fr-FR a ou b a, b ou c a, b ou c
+fr-FR a ou b a, b ou c a, b ou c
+fr-FR a ou b a, b ou c a, b ou c
+fr-FR a et b a, b et c a, b et c
+fr-FR a et b a, b et c a, b et c
+fr-FR a b a b c a b c
+de a und b a, b und c a, b und c
+de a und b a, b und c a, b und c
+de a und b a, b und c a, b und c
+de a oder b a, b oder c a, b oder c
+de a oder b a, b oder c a, b oder c
+de a oder b a, b oder c a, b oder c
+de a, b a, b und c a, b und c
+de a, b a, b und c a, b und c
+de a, b a, b und c a, b und c
+de-DE a und b a, b und c a, b und c
+de-DE a und b a, b und c a, b und c
+de-DE a und b a, b und c a, b und c
+de-DE a oder b a, b oder c a, b oder c
+de-DE a oder b a, b oder c a, b oder c
+de-DE a oder b a, b oder c a, b oder c
+de-DE a, b a, b und c a, b und c
+de-DE a, b a, b und c a, b und c
+de-DE a, b a, b und c a, b und c
+ja a、b a、b、c a、b、c
+ja a、b a、b、c a、b、c
+ja a、b a、b、c a、b、c
+ja aまたはb a、b、またはc a、b、またはc
+ja aまたはb a、b、またはc a、b、またはc
+ja aまたはb a、b、またはc a、b、またはc
+ja a b a b c a b c
+ja a b a b c a b c
+ja ab abc abc
+ja-JP a、b a、b、c a、b、c
+ja-JP a、b a、b、c a、b、c
+ja-JP a、b a、b、c a、b、c
+ja-JP aまたはb a、b、またはc a、b、またはc
+ja-JP aまたはb a、b、またはc a、b、またはc
+ja-JP aまたはb a、b、またはc a、b、またはc
+ja-JP a b a b c a b c
+ja-JP a b a b c a b c
+ja-JP ab abc abc
+de one,other other,one,other,other one,other,one
+de other other,other,other,other other,other,other
+de one,other other,one,other,other one,other,one
+de other other,other,other,other other,other,other
+ja other other,other,other,other other,other,other
+ja other other,other,other,other other,other,other
+ja other other,other,other,other other,other,other
+ja other other,other,other,other other,other,other
+de ä,a1,a2,a10,ö,z -1
+de ä,a1,a2,a10,ö,z -1
+ja ä,a1,a2,a10,ö,z -1
+ja ä,a1,a2,a10,ö,z -1
+sv a1,a2,a10,z,ä,ö 1
+-1
+# ok

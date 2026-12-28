@@ -8,32 +8,54 @@
 use sg_engine::{BoaEngine, Engine, SgEngine};
 
 mod arguments;
+mod array;
+mod async_fn;
+mod atomics;
 mod bigint;
+mod buffer;
 mod builtins;
 mod classes;
+mod console;
+mod dataview;
 mod date;
+mod destructuring;
+mod disposable;
+mod early;
 mod errors;
+mod escapes;
 mod for_in;
 mod functions;
 mod generated;
+mod generators;
 mod global;
+mod index_writes;
+mod intl;
 mod iteration;
+mod iterator;
 mod json;
 mod limits;
 mod map;
 mod math;
+mod modules;
 mod names;
 mod not_built;
 mod number;
 mod objects;
 mod programs;
 mod promise;
+mod proxy;
 mod reflect;
 mod regexp;
 mod reviewed;
 mod set;
 mod string;
 mod symbols;
+mod tagged;
+mod typed;
+mod typed_methods;
+mod vm_messages;
+mod weak;
+mod when_called;
 
 fn on_script_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     rustkit_js::spawn_script_thread("sg-against-boa", f).expect("thread").join().expect("engine panicked")
@@ -134,18 +156,26 @@ fn against_chrome(list: &str, programs: Vec<String>, agree: fn(&str, &str) -> bo
 
 /// As [`against_chrome`], with the answers read from `tests/chrome148/<file>.txt`.
 fn against_recorded(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool) {
-    against_recorded_at(list, file, programs, agree, &[0, 1]);
+    against_recorded_at(list, file, programs, agree, &[0, 1], SgEngine::with_stress);
 }
 
 /// As [`as_chrome`], with the heap moving never only: for a list whose programs are too long to run with a
 /// collection at every allocation (long strings). Such a list says less; keep it for what cannot be said shorter.
-#[allow(dead_code)]
 fn as_chrome_unmoved(list: &str, programs: Vec<String>) {
-    against_recorded_at(list, list, programs, |want, got| want == got, &[0]);
+    against_recorded_at(list, list, programs, |want, got| want == got, &[0], SgEngine::with_stress);
 }
 
-/// As [`against_recorded`], at each of `stresses`: 0 never moves the heap, 1 moves it at every allocation.
-fn against_recorded_at(list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool, stresses: &'static [u32]) {
+/// As [`as_chrome`], in the engines `engine` makes, told how often the heap is to move.
+fn as_chrome_in(list: &str, programs: Vec<String>, engine: impl Fn(u32) -> SgEngine + Send + 'static) {
+    against_recorded_at(list, list, programs, |want, got| want == got, &[0, 1], engine);
+}
+
+/// As [`against_recorded`], at each of `stresses`: 0 never moves the heap, 1 moves it at every allocation. `engine`
+/// makes an engine for one of them.
+fn against_recorded_at(
+    list: &str, file: &str, programs: Vec<String>, agree: fn(&str, &str) -> bool, stresses: &'static [u32],
+    engine: impl Fn(u32) -> SgEngine + Send + 'static,
+) {
     if let Ok(dir) = std::env::var("SG_CORPUS_DIR") {
         let json = serde_json::to_string(&programs).expect("json");
         std::fs::write(format!("{dir}/{list}.json"), json).expect("the corpus directory");
@@ -162,7 +192,7 @@ fn against_recorded_at(list: &str, file: &str, programs: Vec<String>, agree: fn(
                 continue;
             }
             for &stress in stresses {
-                let got = SgEngine::with_stress(stress).try_run(&source).map(|o| o.render());
+                let got = engine(stress).try_run(&source).map(|o| o.render());
                 if !got.as_deref().is_ok_and(|got| agree(&want, got)) {
                     bad.push(format!("--- stress {stress}\n{source}\n--- chrome\n{want}--- sg\n{got:?}\n"));
                 }
@@ -171,6 +201,59 @@ fn against_recorded_at(list: &str, file: &str, programs: Vec<String>, agree: fn(
         bad
     });
     assert!(bad.is_empty(), "{list}: {} differ; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
+}
+
+/// As [`as_chrome`], for a list the engine does not answer in full yet: a program may stop as unsupported, with
+/// the heap moving never and at every allocation alike, and one that answers must give Chrome's answer. Gives how
+/// many programs answer, for the caller to hold to a number.
+fn as_chrome_or_stopped(list: &str, programs: Vec<String>) -> usize {
+    if std::env::var("SG_CORPUS_DIR").is_ok() {
+        as_chrome(list, programs);
+        return 0;
+    }
+    let cases = recorded(list);
+    assert_eq!(cases.len(), programs.len(), "{list}: programs were added or removed; run tools/sg/oracle/record.py {list}");
+    let name = list.to_owned();
+    let (answered, bad) = on_script_thread(move || {
+        let (mut answered, mut bad) = (0, Vec::new());
+        for (source, (hash, want)) in programs.into_iter().zip(cases) {
+            if fnv64(&source) != hash {
+                bad.push(format!("--- changed since it was recorded; run tools/sg/oracle/record.py {name}\n{source}\n"));
+                continue;
+            }
+            let still = SgEngine::with_stress(0).try_run(&source).map(|o| o.render());
+            let moving = SgEngine::with_stress(1).try_run(&source).map(|o| o.render());
+            match (&still, &moving) {
+                (Ok(a), Ok(b)) if *a == want && *b == want => answered += 1,
+                (Err(_), Err(_)) => {}
+                _ => bad.push(format!("--- {source}\n--- chrome\n{want}--- sg, still\n{still:?}\n--- sg, moving\n{moving:?}\n")),
+            }
+        }
+        (answered, bad)
+    });
+    assert!(bad.is_empty(), "{list}: {} differ; the first of them:\n{}", bad.len(), bad.iter().take(6).cloned().collect::<String>());
+    answered
+}
+
+/// What a program of the library's lists starts with: `q` gives a value as text, `w` a property's attributes, `a` its
+/// value and attributes, and `t` prints what a function answers or throws.
+const SHOW: &str = "function q(v, d) { d = d || 0; if (typeof v === 'string') return \"'\" + v + \"'\"; if (typeof v === 'symbol') return v.toString(); \
+     if (typeof v === 'function') return 'fn ' + v.name; if (v === 0 && 1 / v < 0) return '-0'; if (v === null || typeof v !== 'object') return '' + v; \
+     if (d > 3) return '...'; var s, i, k, p; \
+     if (Array.isArray(v)) { s = '['; for (i = 0; i < v.length; i++) s += (i ? ', ' : '') + (i in v ? q(v[i], d + 1) : '-'); return s + ']'; } \
+     if (Error.isError(v)) return v.name + '(' + v.message + ')'; \
+     k = Object.getOwnPropertyNames(v).concat(Object.getOwnPropertySymbols(v)); s = Object.getPrototypeOf(v) === null ? 'null{' : '{'; for (i = 0; i < k.length; \
+     i++) { p = Object.getOwnPropertyDescriptor(v, k[i]); \
+     s += (i ? ', ' : '') + (typeof k[i] === 'symbol' ? k[i].toString() : k[i]) + ': ' + ('value' in p ? q(p.value, d + 1) : 'accessor'); } return s + '}'; } \
+     function w(o, k) { var p = Object.getOwnPropertyDescriptor(o, k); \
+     return p ? (p.writable ? 'w' : '-') + (p.enumerable ? 'e' : '-') + (p.configurable ? 'c' : '-') : 'none'; } \
+     function a(o, k) { var p = Object.getOwnPropertyDescriptor(o, k); \
+     return p ? ('value' in p ? q(p.value) : 'get ' + q(p.get) + ' set ' + q(p.set)) + ' ' + w(o, k) : 'none'; } \
+     function t(f) { try { print(q(f())); } catch (e) { print(Error.isError(e) ? e.name + ': ' + e.message : 'thrown ' + q(e)); } }\n";
+
+/// Each of `programs` after [`SHOW`].
+fn showing(programs: &[&str]) -> Vec<String> {
+    programs.iter().map(|p| format!("{SHOW}{p}")).collect()
 }
 
 /// Each of `programs` must stop as unsupported, with the heap moving never and at every allocation: an answer is a

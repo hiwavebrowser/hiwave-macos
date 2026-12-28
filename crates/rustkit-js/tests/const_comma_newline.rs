@@ -2,6 +2,7 @@
 //! `const a = 1\n, b = 2`. Speedometer 3's Lit bundles are written that way; the engine threw
 //! `SyntaxError: unexpected token ','` (STR-5, found by the STRESS1 first run).
 
+#![cfg(feature = "boa")]
 use boa_engine::{Context, Source};
 
 fn eval(src: &str) -> Result<String, String> {

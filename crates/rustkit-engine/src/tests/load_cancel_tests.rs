@@ -313,9 +313,9 @@ fn cancel_a_spinning_load_with_twenty_slow_subresources(point: Point) {
     let requested = server.held_requested.clone();
     let canceller_thread = std::thread::spawn(move || {
         match point {
-            // Eight at a time (the engine's image concurrency): eight held
-            // by the server, the other twelve queued behind them.
-            Point::SubresourcesHeld => wait_until_held(&requested, 8),
+            // Six at a time from one host: six held by the server, the
+            // other fourteen queued behind them.
+            Point::SubresourcesHeld => wait_until_held(&requested, 6),
             Point::Spinning => {
                 while !script_started.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(5));

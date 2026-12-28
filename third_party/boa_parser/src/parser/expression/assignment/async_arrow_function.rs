@@ -80,7 +80,8 @@ where
                     .span()
                     .end();
 
-                let params = FormalParameters::new(false, true).parse(cursor, interner)?;
+                // HIWAVE PATCH (early-errors): in a generator `yield` is no parameter's name.
+                let params = FormalParameters::new(self.allow_yield, true).parse(cursor, interner)?;
                 cursor.expect(Punctuator::CloseParen, "async arrow function", interner)?;
                 (params, params_start_position)
             } else {
@@ -140,6 +141,7 @@ where
         name_in_lexically_declared_names(
             &bound_names(&params),
             &lexically_declared_names(&body),
+            body.strict(),
             params_start_position,
             interner,
         )?;

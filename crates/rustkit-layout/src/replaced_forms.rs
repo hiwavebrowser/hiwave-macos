@@ -364,7 +364,14 @@ pub(crate) fn form_control_intrinsic_size(
                 && matches!(style.line_height, rustkit_css::LineHeight::Normal))
             .then(|| normal_line_height(style, font_size).max(used_font_line_height(&label_metrics)));
             let height = single_line_box(19.0 * ua_scale, true, fallback_line);
-            (button_border_box_width(style, font_size, label_metrics.width), height)
+            let width = if style.white_space.preserves_breaks() && label.contains('\n') {
+                label.lines().map(|line| measure_text_advanced(
+                    line, &style.font_family, font_size, style.font_weight, style.font_style,
+                ).width).fold(0.0, f32::max)
+            } else {
+                label_metrics.width
+            };
+            (button_border_box_width(style, font_size, width), height)
         }
         FormControlType::Checkbox { .. } | FormControlType::Radio { .. } => {
             // Fixed size for checkboxes and radios

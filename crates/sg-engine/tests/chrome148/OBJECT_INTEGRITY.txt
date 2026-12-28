@@ -1,0 +1,72 @@
+==== sg-case 1b97942ee4455b07
+3 4 -e-
+a 1 -e-
+b get fn get b set fn set b -e-
+'5 -e-'
+true true false
+1 we- get fn get b set undefined -e- false true
+2 false
+1 wec false false
+true true
+# ok
+==== sg-case 7d6dc512a797a214
+5
+'s'
+undefined
+null
+Symbol(p)
+true true false true false false true true false true false
+# ok
+==== sg-case 9720e86c2b58f829
+x TypeError
+y TypeError
+g TypeError
+TypeError
+TypeError
+TypeError
+TypeError
+[1, 2]
+2 3
+# ok
+==== sg-case ac21d359b80e8a17
+[1, 9]
+[9, 9]
+1
+7
+true
+# ok
+==== sg-case 0cc5098c333a87fc
+empty true,true
+holes true,true
+one false,false
+fixed true,true
+fixed two true,true
+sealed el false,true
+ro length true,true
+named false,false
+fixed named true,true
+accessor el true,true
+slow true,true
+dict true,true
+long true,true
+emptied true,true
+sealed true false true
+5 true
+sub true,true
+# ok
+==== sg-case 6baf8fc192d91080
+sloppy true,true
+strict true,true
+arrow true,true
+ro true,true
+assigned true,true
+read true,true
+method true,true
+bound true,true
+native true,true
+args false,false
+bare args true,true
+string true,true true,true
+error false,false
+object true,true true,true
+# ok

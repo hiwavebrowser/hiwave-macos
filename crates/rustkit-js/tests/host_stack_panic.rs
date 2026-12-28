@@ -5,6 +5,7 @@
 //! were. Arming is process-wide, so this is the only test in its binary. Runs in the rustkit-js crate
 //! suite (`cargo test -p rustkit-js`, gate stage 1).
 
+#![cfg(feature = "boa")]
 use boa_engine::{host_stack, js_string, Context, JsValue, NativeFunction, Source};
 
 #[test]

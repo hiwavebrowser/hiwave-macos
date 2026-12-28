@@ -251,7 +251,7 @@
         var faces = [], ev = EventTargetLike();
         var set = Object.create(FontFaceSet.prototype);
         var P = FontFaceSet.prototype;
-        function m(name, fn) { Object.defineProperty(P, name, { value: fn, writable: true, configurable: true, enumerable: true }); }
+        var m = function m(name, fn) { Object.defineProperty(P, name, { value: fn, writable: true, configurable: true, enumerable: true }); };
         Object.defineProperty(P, 'size', { get: function () { return faces.length; }, configurable: true, enumerable: true });
         Object.defineProperty(P, 'status', { get: function () { return 'loaded'; }, configurable: true, enumerable: true });
         Object.defineProperty(P, 'ready', { get: function () { return Promise.resolve(set); }, configurable: true, enumerable: true });
@@ -311,9 +311,14 @@
         __rk.setDocState(d, 'URL', 'about:blank');
         return d;
     });
+    // The factory uses an HTML skeleton internally. Its public interface
+    // is XMLDocument even if script replaces the global constructor.
+    var xmlDocumentPrototype = g.XMLDocument.prototype;
     defDI('createDocument', function createDocument(ns, qname, doctype) {
         var html = '<!DOCTYPE html><html><head></head><body></body></html>';
-        return new g.DOMParser().parseFromString(html, 'text/html');
+        var d = new g.DOMParser().parseFromString(html, 'text/html');
+        Object.setPrototypeOf(d, xmlDocumentPrototype);
+        return d;
     });
     var impl = Object.create(DIP);
     getter('implementation', function () { return impl; });

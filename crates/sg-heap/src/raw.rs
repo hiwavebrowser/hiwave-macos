@@ -5,7 +5,50 @@
 //! refused, unless another object of the same sort has taken its address since.
 
 use crate::{header_kind, header_slots, space, value_slots, Heap, Word, DATA, HEADER_WORDS};
+use std::cell::Cell;
 use std::rc::Rc;
+
+/// How many lendings to readers are under way, or [`TO_A_WRITER`]. While there is any, nothing moves and no data
+/// changes, but for what the one writer does.
+#[derive(Default)]
+pub(crate) struct Loans(Cell<usize>);
+
+const TO_A_WRITER: usize = usize::MAX;
+
+impl Loans {
+    /// Panics if anything is lent. `what` would move or change it.
+    pub(crate) fn assert_none(&self, what: &str) {
+        assert_eq!(self.0.get(), 0, "{what} while a part of the heap is lent (Heap::lend_units, lend_bytes)");
+    }
+
+    pub(crate) fn assert_no_writer(&self) {
+        assert_ne!(self.0.get(), TO_A_WRITER, "bytes are lent to a writer (Heap::lend_bytes_mut)");
+    }
+}
+
+/// One lending, until it is dropped: also when the borrower panics.
+pub(crate) struct Lent<'a>(&'a Loans);
+
+impl<'a> Lent<'a> {
+    pub(crate) fn to_reader(loans: &'a Loans) -> Self {
+        loans.assert_no_writer();
+        loans.0.set(loans.0.get() + 1);
+        Lent(loans)
+    }
+
+    pub(crate) fn to_writer(loans: &'a Loans) -> Self {
+        loans.assert_none("lending to a writer");
+        loans.0.set(TO_A_WRITER);
+        Lent(loans)
+    }
+}
+
+impl Drop for Lent<'_> {
+    fn drop(&mut self) {
+        let count = &self.0 .0;
+        count.set(if count.get() == TO_A_WRITER { 0 } else { count.get() - 1 });
+    }
+}
 
 /// Roots the heap does not own.
 pub trait RootSource<W: Word> {
@@ -74,9 +117,33 @@ impl<W: Word> Heap<W> {
     }
 
     pub fn write_data(&self, object: W, index: u32, word: u64) -> bool {
+        self.lent.assert_none("a write");
         let at = self.data_word(object, index);
         // SAFETY: `data_word` checked that the word is inside a data object.
         at.inspect(|&at| unsafe { space::write(at, word) }).is_some()
+    }
+
+    /// Lends `f` the data object `object` points at as 16-bit units, without a copy: `units` of them from the start
+    /// of word `first`, the unit in a word's lowest bits first. `None`, and `f` is not run, if `object` is not a
+    /// data object or the units do not fit in it.
+    ///
+    /// While `f` runs, allocating, collecting and writing a data word panic. Reading does not.
+    pub fn lend_units<R>(&self, object: W, first: u32, units: u32, f: impl FnOnce(&[u16]) -> R) -> Option<R> {
+        const { assert!(cfg!(target_endian = "little"), "a word's lowest bits are its first unit") };
+        let (addr, header) = self.object_at(object)?;
+        let words = u64::from(first) + u64::from(units).div_ceil(4);
+        if header & DATA == 0 || words > header_slots(header) as u64 {
+            return None;
+        }
+        let at = addr + (HEADER_WORDS as u64 + u64::from(first)) * 8;
+        // SAFETY: the units are inside the object, whose words are all initialised, and a word's address is aligned
+        // for a `u16`. The slice lives until `f` returns, and until then nothing writes these words: the object
+        // cannot be freed, moved or poisoned (`alloc_raw`, `collect` and `scavenge` panic) and its data cannot be
+        // stored to (`write_data` panics). A data object has no other writer.
+        let slice =
+            unsafe { std::slice::from_raw_parts(std::ptr::with_exposed_provenance(at as usize), units as usize) };
+        let _lent = Lent::to_reader(&self.lent);
+        Some(f(slice))
     }
 
     pub fn shape_of(&self, object: W) -> Option<u64> {

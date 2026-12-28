@@ -413,3 +413,41 @@ fn inner_text_sees_a_query_container_in_a_descendant_shadow_tree() {
     assert_eq!(got, "kept");
     assert_eq!(forced(&e, view) - before, 1, "a container in a shadow tree below: the layout path");
 }
+
+#[test]
+fn modern_white_space_reaches_layout_and_computed_style() {
+    let (mut e, v) = engine_with("<!doctype html><style>div{width:1px;font:16px/20px monospace}\
+        #a{white-space:nowrap preserve-breaks} #b{white-space:break-spaces nowrap}\
+        #c{white-space:preserve nowrap;text-wrap-mode:wrap}</style>\
+        <div id=a>aa bb</div><div id=b>aa   bb</div><div id=c>aa bb</div>");
+    let result = run(&mut e, v, "['a','b','c'].map(function(id){var n=document.getElementById(id),\
+        s=getComputedStyle(n);return [s.whiteSpace,s.whiteSpaceCollapse,s.textWrapMode,n.offsetHeight].join()}).join('|')");
+    assert_eq!(result, "preserve-breaks nowrap,preserve-breaks,nowrap,20|break-spaces nowrap,break-spaces,nowrap,20|pre-wrap,preserve,wrap,40");
+}
+
+/// Chrome for Testing 148.0.7778.216 sizes to the widest forced line.
+#[test]
+fn modern_white_space_buttons_keep_forced_lines() {
+    for ws in ["preserve-breaks nowrap", "break-spaces nowrap"] {
+        let (mut e, v) = engine_with(&format!("<!doctype html><style>button{{white-space:{ws};\
+            font:16px/20px monospace;margin:0;padding:0;border:0}}</style>\
+            <button>aa</button><button>aa\nb</button><button>aa\n\nb</button><button>aa\n</button>"));
+        let result = run(&mut e, v, "var b=document.querySelectorAll('button'); \
+            [0,1,2,3].map(function(i){return [b[i].offsetWidth===b[0].offsetWidth,b[i].offsetHeight].join()}).join('|')");
+        assert_eq!(result, "true,20|true,40|true,60|true,20", "{ws}");
+    }
+}
+
+/// Chrome 148: two preserved spaces occupy two monospace cells, two
+/// explicit newlines occupy two lines even without visible characters.
+#[test]
+fn modern_white_space_buttons_with_only_spaces_or_breaks() {
+    for ws in ["preserve-breaks nowrap", "break-spaces nowrap"] {
+        let (mut e, v) = engine_with(&format!("<!doctype html><style>button{{white-space:{ws};\
+            font:16px/20px monospace;margin:0;padding:0;border:0}}</style>\
+            <button>aa</button><button>  </button><button>\n\n</button>"));
+        let result = run(&mut e, v, "var b=document.querySelectorAll('button'); \
+            [b[1].offsetWidth===b[0].offsetWidth,b[2].offsetWidth,b[2].offsetHeight].join()");
+        assert_eq!(result, if ws == "break-spaces nowrap" { "true,0,40" } else { "false,0,40" }, "{ws}");
+    }
+}

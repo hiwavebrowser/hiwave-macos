@@ -1,0 +1,433 @@
+==== sg-case 829d8a2b7c37412b
+2 DisplayNames undefined constructor,resolvedOptions,of 1
+["en-US","en"]
+TypeError: Constructor Intl.DisplayNames requires 'new'
+TypeError: Method Intl.DisplayNames.prototype.of called on incompatible receiver #<Object>
+TypeError: Method Intl.DisplayNames.prototype.resolvedOptions called on incompatible receiver #<Object>
+TypeError: invalid_argument
+TypeError: invalid_argument
+TypeError: invalid_argument
+TypeError: invalid_argument
+RangeError: Value other out of range for Intl.DisplayNames options property type
+RangeError: Value other out of range for Intl.DisplayNames options property languageDisplay
+localeMatcher
+style
+type
+fallback
+languageDisplay
+{"locale":"en-US","style":"long","type":"region","fallback":"code"}
+{"locale":"en","style":"long","type":"region","fallback":"code"}
+"United States"
+"United Kingdom"
+"Germany"
+"Latin America"
+"001"
+"840"
+"Us"
+"XX"
+"Unknown Region"
+RangeError: invalid_argument
+RangeError: invalid_argument
+{"locale":"en","style":"long","type":"region","fallback":"none"}
+"United States"
+"United Kingdom"
+"Germany"
+"Latin America"
+undefined
+undefined
+undefined
+undefined
+"Unknown Region"
+RangeError: invalid_argument
+RangeError: invalid_argument
+{"locale":"en","style":"short","type":"region","fallback":"code"}
+"US"
+"UK"
+"Germany"
+"Latin America"
+"001"
+"840"
+"Us"
+"XX"
+"Unknown Region"
+RangeError: invalid_argument
+RangeError: invalid_argument
+{"locale":"en","style":"short","type":"region","fallback":"none"}
+"US"
+"UK"
+"Germany"
+"Latin America"
+undefined
+undefined
+undefined
+undefined
+"Unknown Region"
+RangeError: invalid_argument
+RangeError: invalid_argument
+{"locale":"en","style":"narrow","type":"region","fallback":"code"}
+"US"
+"UK"
+"Germany"
+"Latin America"
+"001"
+"840"
+"Us"
+"XX"
+"Unknown Region"
+RangeError: invalid_argument
+RangeError: invalid_argument
+{"locale":"en","style":"narrow","type":"region","fallback":"none"}
+"US"
+"UK"
+"Germany"
+"Latin America"
+undefined
+undefined
+undefined
+undefined
+"Unknown Region"
+RangeError: invalid_argument
+RangeError: invalid_argument
+{"locale":"en","style":"long","type":"currency","fallback":"code"}
+"US Dollar"
+"US Dollar"
+"United Arab Emirates Dirham"
+"Euro"
+"XxX"
+"DEM"
+"ZZZ"
+RangeError: invalid_argument
+{"locale":"en","style":"long","type":"currency","fallback":"none"}
+"US Dollar"
+"US Dollar"
+"United Arab Emirates Dirham"
+"Euro"
+undefined
+undefined
+undefined
+RangeError: invalid_argument
+{"locale":"en","style":"short","type":"currency","fallback":"code"}
+"US Dollar"
+"US Dollar"
+"United Arab Emirates Dirham"
+"Euro"
+"XxX"
+"DEM"
+"ZZZ"
+RangeError: invalid_argument
+{"locale":"en","style":"short","type":"currency","fallback":"none"}
+"US Dollar"
+"US Dollar"
+"United Arab Emirates Dirham"
+"Euro"
+undefined
+undefined
+undefined
+RangeError: invalid_argument
+{"locale":"en","style":"narrow","type":"currency","fallback":"code"}
+"US Dollar"
+"US Dollar"
+"United Arab Emirates Dirham"
+"Euro"
+"XxX"
+"DEM"
+"ZZZ"
+RangeError: invalid_argument
+{"locale":"en","style":"narrow","type":"currency","fallback":"none"}
+"US Dollar"
+"US Dollar"
+"United Arab Emirates Dirham"
+"Euro"
+undefined
+undefined
+undefined
+RangeError: invalid_argument
+{"locale":"en","style":"long","type":"script","fallback":"code"}
+"Latin"
+"Simplified"
+"Traditional"
+"Arabic"
+"Common"
+"Unknown Script"
+"latn"
+"Xxxx"
+RangeError: invalid_argument
+{"locale":"en","style":"long","type":"script","fallback":"none"}
+"Latin"
+"Simplified"
+"Traditional"
+"Arabic"
+"Common"
+"Unknown Script"
+undefined
+undefined
+RangeError: invalid_argument
+{"locale":"en","style":"short","type":"script","fallback":"code"}
+"Latin"
+"Simplified"
+"Traditional"
+"Arabic"
+"Common"
+"Unknown Script"
+"latn"
+"Xxxx"
+RangeError: invalid_argument
+{"locale":"en","style":"short","type":"script","fallback":"none"}
+"Latin"
+"Simplified"
+"Traditional"
+"Arabic"
+"Common"
+"Unknown Script"
+undefined
+undefined
+RangeError: invalid_argument
+{"locale":"en","style":"narrow","type":"script","fallback":"code"}
+"Latin"
+"Simplified"
+"Traditional"
+"Arabic"
+"Common"
+"Unknown Script"
+"latn"
+"Xxxx"
+RangeError: invalid_argument
+{"locale":"en","style":"narrow","type":"script","fallback":"none"}
+"Latin"
+"Simplified"
+"Traditional"
+"Arabic"
+"Common"
+"Unknown Script"
+undefined
+undefined
+RangeError: invalid_argument
+{"locale":"en","style":"long","type":"language","fallback":"code","languageDisplay":"dialect"}
+"English"
+"American English"
+"British English"
+"Canadian French"
+"Latin American Spanish"
+"Traditional Chinese"
+"Chinese (Simplified, China)"
+"Serbian (Latin)"
+"English"
+"Hebrew"
+"root"
+"aa"
+"zz"
+RangeError: invalid_argument
+RangeError: invalid_argument
+{"locale":"en","style":"long","type":"language","fallback":"none","languageDisplay":"standard"}
+"English"
+"English (United States)"
+"English (United Kingdom)"
+"French (Canada)"
+"Spanish (Latin America)"
+"Chinese (Traditional)"
+"Chinese (Simplified, China)"
+"Serbian (Latin)"
+"English"
+"Hebrew"
+undefined
+undefined
+undefined
+RangeError: invalid_argument
+RangeError: invalid_argument
+{"locale":"en","style":"short","type":"language","fallback":"code","languageDisplay":"dialect"}
+"English"
+"US English"
+"UK English"
+"Canadian French"
+"Latin American Spanish"
+"Traditional Chinese"
+"Chinese (Simplified, China)"
+"Serbian (Latin)"
+"English"
+"Hebrew"
+"root"
+"aa"
+"zz"
+RangeError: invalid_argument
+RangeError: invalid_argument
+{"locale":"en","style":"short","type":"language","fallback":"none","languageDisplay":"standard"}
+"English"
+"English (US)"
+"English (UK)"
+"French (Canada)"
+"Spanish (Latin America)"
+"Chinese (Traditional)"
+"Chinese (Simplified, China)"
+"Serbian (Latin)"
+"English"
+"Hebrew"
+undefined
+undefined
+undefined
+RangeError: invalid_argument
+RangeError: invalid_argument
+{"locale":"en","style":"narrow","type":"language","fallback":"code","languageDisplay":"dialect"}
+"English"
+"US English"
+"UK English"
+"Canadian French"
+"Latin American Spanish"
+"Traditional Chinese"
+"Chinese (Simplified, China)"
+"Serbian (Latin)"
+"English"
+"Hebrew"
+"root"
+"aa"
+"zz"
+RangeError: invalid_argument
+RangeError: invalid_argument
+{"locale":"en","style":"narrow","type":"language","fallback":"none","languageDisplay":"standard"}
+"English"
+"English (US)"
+"English (UK)"
+"French (Canada)"
+"Spanish (Latin America)"
+"Chinese (Traditional)"
+"Chinese (Simplified, China)"
+"Serbian (Latin)"
+"English"
+"Hebrew"
+undefined
+undefined
+undefined
+RangeError: invalid_argument
+RangeError: invalid_argument
+{"locale":"en","style":"long","type":"calendar","fallback":"code"}
+"Gregorian Calendar"
+"GREGORY"
+"Gregorian Calendar (ISO 8601 Weeks)"
+"Hijri Calendar (tabular, civil epoch)"
+"Ethiopic Amete Alem Calendar"
+RangeError: invalid_argument
+"xxx"
+{"locale":"en","style":"long","type":"calendar","fallback":"none"}
+"Gregorian Calendar"
+undefined
+"Gregorian Calendar (ISO 8601 Weeks)"
+"Hijri Calendar (tabular, civil epoch)"
+"Ethiopic Amete Alem Calendar"
+RangeError: invalid_argument
+undefined
+{"locale":"en","style":"short","type":"calendar","fallback":"code"}
+"Gregorian Calendar"
+"GREGORY"
+"Gregorian Calendar (ISO 8601 Weeks)"
+"Hijri Calendar (tabular, civil epoch)"
+"Ethiopic Amete Alem Calendar"
+RangeError: invalid_argument
+"xxx"
+{"locale":"en","style":"short","type":"calendar","fallback":"none"}
+"Gregorian Calendar"
+undefined
+"Gregorian Calendar (ISO 8601 Weeks)"
+"Hijri Calendar (tabular, civil epoch)"
+"Ethiopic Amete Alem Calendar"
+RangeError: invalid_argument
+undefined
+{"locale":"en","style":"narrow","type":"calendar","fallback":"code"}
+"Gregorian Calendar"
+"GREGORY"
+"Gregorian Calendar (ISO 8601 Weeks)"
+"Hijri Calendar (tabular, civil epoch)"
+"Ethiopic Amete Alem Calendar"
+RangeError: invalid_argument
+"xxx"
+{"locale":"en","style":"narrow","type":"calendar","fallback":"none"}
+"Gregorian Calendar"
+undefined
+"Gregorian Calendar (ISO 8601 Weeks)"
+"Hijri Calendar (tabular, civil epoch)"
+"Ethiopic Amete Alem Calendar"
+RangeError: invalid_argument
+undefined
+{"locale":"en","style":"long","type":"dateTimeField","fallback":"code"}
+"era"
+"year"
+"quarter"
+"month"
+"week"
+"day of the week"
+"day"
+"AM/PM"
+"hour"
+"minute"
+"second"
+"time zone"
+RangeError: invalid_argument
+{"locale":"en","style":"long","type":"dateTimeField","fallback":"none"}
+"era"
+"year"
+"quarter"
+"month"
+"week"
+"day of the week"
+"day"
+"AM/PM"
+"hour"
+"minute"
+"second"
+"time zone"
+RangeError: invalid_argument
+{"locale":"en","style":"short","type":"dateTimeField","fallback":"code"}
+"era"
+"yr."
+"qtr."
+"mo."
+"wk."
+"day of wk."
+"day"
+"AM/PM"
+"hr."
+"min."
+"sec."
+"zone"
+RangeError: invalid_argument
+{"locale":"en","style":"short","type":"dateTimeField","fallback":"none"}
+"era"
+"yr."
+"qtr."
+"mo."
+"wk."
+"day of wk."
+"day"
+"AM/PM"
+"hr."
+"min."
+"sec."
+"zone"
+RangeError: invalid_argument
+{"locale":"en","style":"narrow","type":"dateTimeField","fallback":"code"}
+"era"
+"yr"
+"qtr"
+"mo"
+"wk"
+"day of wk."
+"day"
+"AM/PM"
+"hr"
+"min"
+"sec"
+"zone"
+RangeError: invalid_argument
+{"locale":"en","style":"narrow","type":"dateTimeField","fallback":"none"}
+"era"
+"yr"
+"qtr"
+"mo"
+"wk"
+"day of wk."
+"day"
+"AM/PM"
+"hr"
+"min"
+"sec"
+"zone"
+RangeError: invalid_argument
+# ok

@@ -2,6 +2,7 @@
 use sg_bytecode::{assemble, compile, Function};
 use sg_vm::model::{Model, Value};
 use sg_vm::{number_to_string, string_to_number, to_int32, Halt, Seen, Store, Vm, Word, FUEL};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -205,6 +206,48 @@ fn a_symbols_number_and_description_outlive_every_collection() {
     assert_eq!(store.symbol_key(r[6].get()), Key::Symbol(3));
 }
 
+/// What `Store::with_elements` promises, of the store here: a value in the row is a plain element's, and any other
+/// element is a hole there or past its end.
+#[test]
+fn a_lent_row_has_the_plain_elements_and_holes_for_the_rest() {
+    use sg_vm::{Attrs, Class, Key};
+    let store = Model::new(64, 0);
+    store.set_top(8);
+    let r = store.registers();
+    r[0].set(Value::null());
+    r[1].set(Value::int32(5));
+    let make = |class: Class, indices: &[u32]| {
+        r[2].set(store.new_object(&r[0], class, 0).unwrap());
+        for &i in indices {
+            store.define_data(&r[2], Key::Index(i), Attrs::DATA, &r[1]).unwrap();
+        }
+        r[2].get()
+    };
+    let row = |object: Value| store.with_elements(object, <[Value]>::to_vec);
+    let (five, hole) = (Value::int32(5), Value::hole());
+    assert_eq!(row(make(Class::Array, &[0, 1])), None, "not before it is switched on");
+    store.lend_elements(true);
+    assert_eq!(row(make(Class::Array, &[])), Some(vec![]));
+    assert_eq!(row(make(Class::Ordinary, &[0, 1])), Some(vec![five, five]));
+    let a = make(Class::Array, &[0, 1, 2]);
+    store.remove(a, Key::Index(1));
+    store.set_length(a, 9);
+    assert_eq!(row(a), Some(vec![five, hole, five]), "a hole, and a length past the row");
+    // An index that is not in the row.
+    assert_eq!(row(make(Class::Array, &[0, 50])), Some(vec![five]));
+    for attrs in [Attrs::NONE, Attrs::ENUMERABLE, Attrs::HIDDEN] {
+        let a = make(Class::Array, &[0, 1, 2]);
+        store.define_data(&r[2], Key::Index(1), attrs, &r[1]).unwrap();
+        assert_eq!(row(a), Some(vec![five, hole, five]), "{attrs:?}");
+    }
+    let a = make(Class::Array, &[0, 1, 2]);
+    store.define_accessor(&r[2], Key::Index(0), Attrs::ACCESSOR.with(Attrs::ENUMERABLE), &r[0], &r[0]).unwrap();
+    assert_eq!(row(a), Some(vec![hole, five, five]));
+    // Those that answer for an index themselves.
+    assert_eq!(row(make(Class::String, &[])), None);
+    assert_eq!(row(make(Class::Arguments, &[0])), None);
+}
+
 /// A store keeps an object's class as its number and answers through `Class::from_u8`: every class is at its own
 /// number in `Class::ALL`, and the number after the last is none.
 #[test]
@@ -216,4 +259,151 @@ fn every_class_comes_back_from_its_number() {
     }
     assert_eq!(Class::from_u8(Class::ALL.len() as u8), None);
     assert_eq!(Class::from_u8(u8::MAX), None);
+}
+
+/// `Store::put_element` by its contract, on an object with the elements 10, a hole and 12, and as an array of length 4.
+/// Every refusal leaves the object as it was.
+#[test]
+fn an_element_is_put_in_one_step_only_where_nothing_else_can_happen() {
+    use sg_vm::{Attrs, Class, Key};
+    type Change = fn(&Model, &[Cell<Value>]);
+    const PROTO: usize = 1;
+    const OBJECT: usize = 2;
+    const VALUE: usize = 3;
+    fn nothing(_: &Model, _: &[Cell<Value>]) {}
+    fn proto_has_1(store: &Model, r: &[Cell<Value>]) {
+        store.define_data(&r[PROTO], Key::Index(1), Attrs::DATA, &r[VALUE]).unwrap();
+    }
+    fn proto_has_0(store: &Model, r: &[Cell<Value>]) {
+        store.define_data(&r[PROTO], Key::Index(0), Attrs::DATA, &r[VALUE]).unwrap();
+    }
+    fn proto_hides_1(store: &Model, r: &[Cell<Value>]) {
+        store.define_data(&r[PROTO], Key::Index(1), Attrs::NONE, &r[VALUE]).unwrap();
+    }
+    fn proto_of_proto_has_1(store: &Model, r: &[Cell<Value>]) {
+        proto_has_1(store, r);
+        let between = store.new_object(&r[PROTO], Class::Ordinary, 0).unwrap();
+        store.set_proto(r[OBJECT].get(), between);
+    }
+    fn proto_is_a_string(store: &Model, r: &[Cell<Value>]) {
+        let text = store.new_object(&r[PROTO], Class::String, 1).unwrap();
+        store.set_proto(r[OBJECT].get(), text);
+    }
+    let closed: Change = |store, r| store.prevent_extensions(r[OBJECT].get());
+    let fixed: Change = |store, r| store.freeze_length(r[OBJECT].get());
+    let read_only: Change = |store, r| store.define_data(&r[OBJECT], Key::Index(0), Attrs::ENUMERABLE, &r[VALUE]).unwrap();
+    let hidden: Change = |store, r| store.define_data(&r[OBJECT], Key::Index(1), Attrs::WRITABLE, &r[VALUE]).unwrap();
+    let accessor: Change =
+        |store, r| store.define_accessor(&r[OBJECT], Key::Index(1), Attrs::ACCESSOR, &r[0], &r[0]).unwrap();
+    let longest: Change = |store, r| store.set_length(r[OBJECT].get(), u32::MAX);
+    let cases: &[(&str, Class, Change, u32, bool)] = &[
+        ("an element", Class::Array, nothing, 0, true),
+        ("a hole", Class::Array, nothing, 1, true),
+        ("a hole after the last element", Class::Array, nothing, 3, true),
+        ("the next index", Class::Array, nothing, 4, true),
+        ("a gap", Class::Array, nothing, 5, false),
+        ("an element of a closed array", Class::Array, closed, 0, true),
+        ("a hole of a closed array", Class::Array, closed, 1, false),
+        ("the next index of a closed array", Class::Array, closed, 4, false),
+        ("a hole below a fixed length", Class::Array, fixed, 1, true),
+        ("the next index at a fixed length", Class::Array, fixed, 4, false),
+        ("a read-only element", Class::Array, read_only, 0, false),
+        ("an element that is not enumerable", Class::Array, hidden, 1, false),
+        ("an accessor", Class::Array, accessor, 1, false),
+        ("the index 2^32 - 1", Class::Array, longest, u32::MAX, false),
+        ("an element the prototype has too", Class::Array, proto_has_0, 0, true),
+        ("a hole over an element of the prototype", Class::Array, proto_has_1, 1, false),
+        ("a hole over a read-only one", Class::Array, proto_hides_1, 1, false),
+        ("a hole over one further up", Class::Array, proto_of_proto_has_1, 1, false),
+        ("a hole over a string's characters", Class::Array, proto_is_a_string, 1, false),
+        ("an element of an ordinary object", Class::Ordinary, nothing, 0, true),
+        ("a new one of an ordinary object", Class::Ordinary, nothing, 1, false),
+        ("an element of a string wrapper", Class::String, nothing, 0, false),
+        ("an element of an arguments object", Class::Arguments, nothing, 0, false),
+    ];
+    for &(name, class, change, index, want) in cases {
+        for puts in [false, true] {
+            let store = Model::new(4, 1);
+            store.put_elements(puts);
+            store.set_top(4);
+            let r = store.registers();
+            r[0].set(Value::null());
+            r[PROTO].set(store.new_object(&r[0], Class::Ordinary, 0).unwrap());
+            r[OBJECT].set(store.new_object(&r[PROTO], class, 1).unwrap());
+            for (i, n) in [(0, 10), (1, 11), (2, 12)] {
+                r[VALUE].set(Value::int32(n));
+                store.define_data(&r[OBJECT], Key::Index(i), Attrs::DATA, &r[VALUE]).unwrap();
+            }
+            store.remove(r[OBJECT].get(), Key::Index(1));
+            if class == Class::Array {
+                store.set_length(r[OBJECT].get(), 4);
+            }
+            change(&store, r);
+            let state = || {
+                let mut keys = Vec::new();
+                store.own_keys(r[OBJECT].get(), &mut keys);
+                keys.into_iter()
+                    .map(|k| (k, store.own(r[OBJECT].get(), k).unwrap()))
+                    .map(|(k, p)| (k, p.attrs, p.value.as_int32()))
+                    .collect::<Vec<_>>()
+            };
+            let mut after = state();
+            r[VALUE].set(Value::int32(7));
+            let done = store.put_element(&r[OBJECT], index, &r[VALUE]).unwrap();
+            assert_eq!(done, want && puts, "{name}");
+            if done {
+                after.retain(|(k, ..)| *k != Key::Index(index));
+                after.insert(
+                    after.iter().filter(|(k, ..)| matches!(k, Key::Index(i) if *i < index)).count(),
+                    (Key::Index(index), Attrs::DATA, Some(7)),
+                );
+                if class == Class::Array {
+                    assert_eq!(store.length(r[OBJECT].get()), 4.max(index + 1), "{name}");
+                    after.last_mut().unwrap().2 = Some(4.max(index as i32 + 1));
+                }
+            }
+            assert_eq!(state(), after, "{name}");
+        }
+    }
+}
+
+/// Nothing stored under an index is no proof for every class, so the store asks the class of the object and of each one it
+/// inherits from, and leaves a class that is not known to store its indices to the general way.
+#[test]
+fn a_class_that_may_answer_for_its_indices_goes_the_general_way() {
+    use sg_vm::{Attrs, Class, Key};
+    assert!(!Class::String.stores_its_indices() && !Class::Arguments.stores_its_indices());
+    for class in Class::ALL.iter().copied() {
+        let store = Model::new(4, 1);
+        store.put_elements(true);
+        store.lend_elements(true);
+        store.set_top(4);
+        let r = store.registers();
+        r[0].set(Value::null());
+        r[3].set(Value::int32(7));
+        r[1].set(store.new_object(&r[0], class, 4).unwrap());
+        r[2].set(store.new_object(&r[1], Class::Ordinary, 0).unwrap());
+        r[2].set(store.new_object(&r[2], Class::Array, 0).unwrap());
+        let inherits = store.put_element(&r[2], 0, &r[3]).unwrap();
+        assert_eq!(inherits, class.stores_its_indices(), "an array that inherits from {class:?}");
+        store.define_data(&r[1], Key::Index(0), Attrs::DATA, &r[3]).unwrap();
+        assert_eq!(store.put_element(&r[1], 0, &r[3]).unwrap(), class.stores_its_indices(), "an element of {class:?}");
+        assert_eq!(store.with_elements(r[1].get(), |_| ()).is_some(), class.stores_its_indices(), "a row of {class:?}");
+    }
+}
+
+/// The longest string is `MAX_STRING_LENGTH` units: that many fit, one more does not, and neither does a length too
+/// long to count. The program that reaches the limit through the engine needs gigabytes; this is the same question.
+#[test]
+fn a_string_fits_up_to_the_longest_and_no_further() {
+    use sg_vm::{string_fits, MAX_STRING_LENGTH};
+    assert_eq!(MAX_STRING_LENGTH, 536_870_888);
+    assert!(string_fits(Some(0)));
+    assert!(string_fits(Some(MAX_STRING_LENGTH - 1)));
+    assert!(string_fits(Some(MAX_STRING_LENGTH)));
+    assert!(!string_fits(Some(MAX_STRING_LENGTH + 1)));
+    assert!(!string_fits((1usize << 28).checked_add(1 << 28)));
+    assert!(string_fits((1usize << 28).checked_add((1 << 28) - 24)));
+    assert!(!string_fits(usize::MAX.checked_add(1)));
+    assert!(!string_fits(None));
 }

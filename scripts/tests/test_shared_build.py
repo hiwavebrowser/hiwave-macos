@@ -56,6 +56,57 @@ class Shared(unittest.TestCase):
         r = self.job('at %s; echo y > f; run true; git checkout -q f; touch -t 200001010000 f; run true; stat -c %%Y f 2>/dev/null || stat -f %%m f' % self.shas[0])
         self.assertLess(abs(int(r.stdout.splitlines()[-1]) - time.time()), 60, r.stdout)
 
+    def halves(self, fails=(), crash=False, tests=("a::x", "a::y", "b::z", "c::w")):
+        """`halves` with a cargo and a test program of our own: -> (exit code, lines, the names each program was given)."""
+        prog, bin_ = self.d / "prog", self.d / "bin"
+        bin_.mkdir(exist_ok=True)
+        prog.write_text("""#!/usr/bin/env python3
+import os, sys
+tests, fails, crash = %r, %r, %r
+if "--list" in sys.argv:
+    print("\\n".join(t + ": test" for t in tests)); sys.exit()
+mine = sys.argv[sys.argv.index("--exact") + 1:]
+open(%r + "/ran", "a").write(" ".join(mine) + "|" + os.environ.get("RUST_MIN_STACK", "") + "\\n")
+for t in mine:
+    if crash and t == "c::w": os.abort()
+    print("test %%s ... %%s" %% (t, "FAILED" if t in fails else "ok"), flush=True)
+bad = [t for t in mine if t in fails]
+if bad: print("\\nfailures:\\n    " + "\\n    ".join(bad))
+print("\\ntest result: %%s. %%d passed; %%d failed; 0 ignored; 0 measured; 0 filtered out" %% ("FAILED" if bad else "ok", len(mine) - len(bad), len(bad)))
+sys.exit(101 if bad else 0)
+""" % (list(tests), list(fails), crash, str(self.d)))
+        prog.chmod(0o755)
+        (bin_ / "cargo").write_text("""#!/bin/sh
+echo "$@" > "%s/args"
+echo '{"reason":"compiler-artifact","executable":"%s","profile":{"test":true},"manifest_path":"%s/Cargo.toml","target":{"name":"e","kind":["lib"]}}'
+""" % (self.d, prog, self.d))
+        (bin_ / "cargo").chmod(0o755)
+        (self.d / "ran").unlink(missing_ok=True)
+        r = self.job("at %s; halves test -p e --lib" % self.shas[0], PATH="%s:%s" % (bin_, os.environ["PATH"]))
+        ran = (self.d / "ran").read_text().splitlines() if (self.d / "ran").exists() else []
+        return r.returncode, r.stdout.splitlines(), sorted(l.split("|")[0].split() for l in ran)
+
+    def test_the_whole_suite_runs_in_two_halves_side_by_side(self):
+        rc, out, ran = self.halves()
+        self.assertEqual((rc, ran), (0, [["a::x", "a::y"], ["b::z", "c::w"]]), out)
+        self.assertIn("two_halves: 4 tests, 2 and 2 side by side", out)
+        self.assertEqual(out[-1], "two_halves: 4 passed, 0 failed, 0 ignored of 4")
+        self.assertIn("--no-run", (self.d / "args").read_text())
+
+    def test_a_failure_in_either_half_and_one_that_ran_fewer_are_red(self):
+        for bad in ("a::y", "c::w"):
+            rc, out, _ = self.halves(fails=[bad])
+            self.assertEqual((rc, out[-1]), (101, "two_halves: 3 passed, 1 failed, 0 ignored of 4"))
+            self.assertIn("    " + bad, out)
+        rc, out, _ = self.halves(crash=True)
+        self.assertEqual(rc, 97, out)
+        self.assertIn("did not run all its tests", out[-1])
+
+    def test_one_group_of_tests_is_not_run_twice(self):
+        """An empty half would run every test: --exact without names."""
+        rc, out, ran = self.halves(tests=("a::x", "a::y"))
+        self.assertEqual((rc, ran), (0, [["a::x", "a::y"]]), out)
+
     def test_only_a_full_sha_is_taken(self):
         """A name stayed on the clone's commit after the branch had moved (R2 on #2367)."""
         for name in ("develop", self.shas[1][:9], "HEAD"):

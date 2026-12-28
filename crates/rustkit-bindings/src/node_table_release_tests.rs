@@ -21,8 +21,8 @@ use super::*;
 /// point's release of what the collection freed.
 fn turn_end_and_collect(b: &DomBindings) {
     b.sweep_nodes();
-    boa_gc::force_collect();
-    boa_gc::force_collect();
+    rustkit_js::collect();
+    rustkit_js::collect();
     b.evaluate("1").unwrap();
 }
 
@@ -76,7 +76,7 @@ fn a_removed_node_survives_collections_before_the_sweep() {
     assert_eq!(got, "ok");
     // No sweep: collections and release points only.
     for _ in 0..3 {
-        boa_gc::force_collect();
+        rustkit_js::collect();
         b.evaluate("1").unwrap();
     }
     assert_eq!(

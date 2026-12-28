@@ -3,6 +3,7 @@
 #   . "$HOME/repos/gate-tools/scripts/gate/shared_build.sh" engine     # or: app
 #   at <full sha>                                # the checkout stands there, clean of everything but what was built
 #   run cargo test -p rustkit-engine --lib --features headless -- some_tests
+#   halves test -p rustkit-engine --lib --features headless      # the whole suite: two halves side by side (two_halves.py), not in one row
 #
 # engine: tests of the engine and the crates below it. app: hiwave-app, its tests and builds. The job stands in the checkout then ($S).
 # The folder belongs to this job until its shell ends, so what `run` tests was built from what stands there: `run` says the commit
@@ -58,6 +59,9 @@ run() {   # a command that builds and tests, right here
     { echo "the checkout moved meanwhile: no result"; return 97; }
   return $rc
 }
+
+SHARED_TOOLS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+halves() { run python3 "$SHARED_TOOLS/two_halves.py" "$@"; }
 
 shared_take || exit 96
 [ -d "$S/.git" ] || { rm -rf "$S"; git clone -q --no-checkout "${SHARED_FROM:-$HOME/repos/gate-tools}" "$S" &&

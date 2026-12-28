@@ -3,8 +3,13 @@
 //! A page is always a row of objects and free chunks with no gap, so a sweep can walk it. A free chunk is one
 //! word, `FREE` with its length in the slot-count bits, and then unused words.
 
+use crate::bytes::Blocks;
+use crate::cards::Cards;
+use crate::host::HostPayloads;
 use crate::space::{self, Space};
+use crate::weak::WeakState;
 use crate::{header_slots, OutOfMemory, HEADER_WORDS, LARGE_BYTES, MARKED, PAGE_BYTES, POISON};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 
 /// Header bit of a free chunk.
@@ -27,9 +32,16 @@ pub(crate) struct OldSpace {
     /// Both by first address, so the block an address is in can be found.
     pages: BTreeMap<u64, Space>,
     large: BTreeMap<u64, Space>,
+    /// Exact, positive object starts. Zero is never a mapped object. Old objects do
+    /// not move, and only sweep can remove a start or release a mapping.
+    starts: [Cell<u64>; 32],
     /// Free chunks as (address, words), by size class.
     free: [Vec<(u64, usize)>; class(PAGE_WORDS) + 1],
-    /// Bytes of objects, dead ones included until they are swept.
+    pub(crate) blocks: Blocks,
+    pub(crate) cards: Cards,
+    pub(crate) host: HostPayloads,
+    pub(crate) weak: WeakState,
+    /// Bytes of objects and their blocks, dead ones included until they are swept.
     used: usize,
     mapped: usize,
 }
@@ -41,6 +53,12 @@ impl OldSpace {
 
     pub(crate) fn mapped_bytes(&self) -> usize {
         self.mapped
+    }
+
+    /// Counts a block that was added, or, below 0, one that was removed.
+    pub(crate) fn count_block(&mut self, bytes: isize) {
+        self.used = self.used.checked_add_signed(bytes).expect("a block that was counted");
+        self.mapped = self.mapped.checked_add_signed(bytes).expect("a block that was counted");
     }
 
     /// Room for an object of `words` words. The caller writes its header before anything walks the page.
@@ -68,9 +86,17 @@ impl OldSpace {
 
     /// Whether an object starts at `addr`, which may be any number. One that is dead and not yet swept counts.
     pub(crate) fn is_start(&self, addr: u64) -> bool {
-        [&self.pages, &self.large]
+        let slot = &self.starts[(addr >> 4) as usize % self.starts.len()];
+        if addr != 0 && slot.get() == addr {
+            return true;
+        }
+        let found = [&self.pages, &self.large]
             .iter()
-            .any(|blocks| blocks.range(..=addr).next_back().is_some_and(|(_, block)| block.is_start(addr)))
+            .any(|blocks| blocks.range(..=addr).next_back().is_some_and(|(_, block)| block.is_start(addr)));
+        if found {
+            slot.set(addr);
+        }
+        found
     }
 
     /// Removes a free chunk of at least `words` words from its list.
@@ -106,7 +132,14 @@ impl OldSpace {
     /// Frees every object without a mark and clears the marks. Pages and mappings with nothing left are returned
     /// to the system. `poison` overwrites the freed memory. Returns the bytes of the freed objects.
     pub(crate) fn sweep(&mut self, poison: bool) -> usize {
+        // Invalidate before clearing any start bit or releasing any mapping.
+        self.starts.fill_with(Cell::default);
         let before = self.used;
+        let blocks = self.blocks.sweep();
+        self.count_block(-(blocks as isize));
+        self.host.sweep();
+        self.weak.sweep();
+        self.cards.sweep();
         self.free.iter_mut().for_each(Vec::clear);
         let mut large = std::mem::take(&mut self.large);
         large.retain(|_, space| {
@@ -164,6 +197,36 @@ impl OldSpace {
             }
         }
         self.give(start, (end - start) as usize / 8);
+    }
+
+    /// Visits the shape word of every live old-space object of `kind`.
+    pub(crate) fn for_each_live_shape(&self, kind: u16, visit: &mut impl FnMut(u64)) {
+        for page in self.pages.values() {
+            let end = page.start() + PAGE_BYTES as u64;
+            let mut at = page.start();
+            while at < end {
+                // SAFETY: `at` is the first word of an object or a free chunk, and they fill the page.
+                let header = unsafe { space::read(at) };
+                if header & FREE != 0 {
+                    at += header_slots(header) as u64 * 8;
+                    continue;
+                }
+                if crate::header_kind(header) == kind {
+                    // SAFETY: every object starts with a header word followed by its shape word at `at + 8`.
+                    visit(unsafe { space::read(at + 8) });
+                }
+                at += (HEADER_WORDS + header_slots(header)) as u64 * 8;
+            }
+        }
+        for space in self.large.values() {
+            let at = space.start();
+            // SAFETY: `at` is the header word of a live large object.
+            let header = unsafe { space::read(at) };
+            if crate::header_kind(header) == kind {
+                // SAFETY: every object starts with a header word followed by its shape word at `at + 8`.
+                visit(unsafe { space::read(at + 8) });
+            }
+        }
     }
 }
 

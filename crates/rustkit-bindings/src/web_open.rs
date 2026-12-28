@@ -6,6 +6,9 @@
 //! A popup needs transient user activation, and opening one consumes it: one popup per
 //! click, as Chrome 148 does (`tools/parity_oracle/window_open_cases.json`). Without
 //! activation the request is blocked and only noted, for the log.
+//!
+//! WINDOW-CLOSE: `window.close()` asks here too. The embedder says what the tab may do
+//! ([`CloseRights`]); the page's own history entries are counted by web_history.js.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -28,6 +31,20 @@ pub struct OpenRequest {
     pub frames: Vec<ScriptFrame>,
 }
 
+/// What the embedder knows about a tab that decides whether its page may close it
+/// (WINDOW-CLOSE). Chrome 148 lets a page close its tab when a page opened that tab
+/// (`window.open`, with `noopener` too, or a link with a target), or when the tab's
+/// history has one entry; not a typed, restored or middle-clicked tab with more
+/// (`tools/parity_oracle/window_close_cases.json`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CloseRights {
+    /// A page opened this tab.
+    pub opened_by_page: bool,
+    /// The tab has been on one document only. The document's own entries
+    /// (`pushState`) are web_history.js's.
+    pub one_document: bool,
+}
+
 /// The requests not yet taken, by the id `window.open`'s handle holds, and the blocked
 /// popups' URLs.
 #[derive(Default)]
@@ -35,6 +52,9 @@ pub(crate) struct OpenState {
     next_id: u32,
     pending: Vec<(u32, OpenRequest)>,
     blocked: Vec<String>,
+    /// WINDOW-CLOSE: what the embedder said, and whether the page asked since the last take.
+    pub(crate) close_rights: CloseRights,
+    pub(crate) close_asked: bool,
 }
 
 impl OpenState {
@@ -129,6 +149,24 @@ pub(crate) fn install(runtime: &mut JsRuntime, store: &SharedOpen, edit: &Rc<Edi
                 s.borrow_mut().pending.retain(|(i, _)| *i != id);
             }
             JsValue::Undefined
+        }),
+    )?;
+    // `__rustkit_close_request(entries)`: window.close() from a document with `entries` history
+    // entries of its own. Whether the tab may close; one that may is asked for once.
+    let s = store.clone();
+    runtime.register_host_function(
+        "__rustkit_close_request",
+        1,
+        Box::new(move |args| {
+            let entries = match args.first() {
+                Some(JsValue::Number(n)) => *n,
+                _ => f64::INFINITY,
+            };
+            let mut state = s.borrow_mut();
+            let rights = state.close_rights;
+            let may = rights.opened_by_page || (rights.one_document && entries <= 1.0);
+            state.close_asked |= may;
+            JsValue::Boolean(may)
         }),
     )?;
     let s = store.clone();

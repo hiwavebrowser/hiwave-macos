@@ -1,0 +1,10 @@
+und-Latn letters ee475b54
+und-Latn digits fb46979d
+und-Zzzz letters ce4a7766
+und-Zzzz digits af62c53b
+xx-Zzzz letters 569e86b8
+xx-Zzzz digits 8c3f4874
+abcde letters 667e5de8
+abcde digits 281268f4
+jaw letters 54cdc0a8
+jaw digits c46a72e4

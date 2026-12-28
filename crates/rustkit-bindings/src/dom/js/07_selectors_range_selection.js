@@ -153,6 +153,7 @@
     // `new Document()`: a new document with no children.
     MAKE.Document = function () {
         var d = new g.DOMParser().parseFromString('<html></html>', 'text/html');
+        Object.setPrototypeOf(d, Document.prototype);
         while (d.firstChild) d.removeChild(d.firstChild);
         return d;
     };
@@ -801,10 +802,12 @@
         p.node.insertBefore(t, p.node.childNodes[p.offset] || null);
         caretAt(t, text.length);
     }
-    function preformatted(host) {
+    function preformatted(host, space) {
         if (/^plaintext-only$/i.test(host.getAttribute('contenteditable') || '')) return true;
         var ws = g.getComputedStyle ? String(g.getComputedStyle(host).whiteSpace || '') : '';
-        return /^(pre|pre-wrap|pre-line|break-spaces)$/.test(ws);
+        // Preserved line breaks alone do not preserve a trailing space.
+        if (space) return /^(pre|pre-wrap|break-spaces( nowrap)?)$/.test(ws);
+        return /^(pre|pre-wrap|pre-line|preserve-breaks nowrap|break-spaces( nowrap)?)$/.test(ws);
     }
     __rk.editKey = function (hostId, op, text) {
         var host = typeof hostId === 'number' ? wrap(hostId) : null;
@@ -852,7 +855,7 @@
             data = String(text);
             // A typed space at an edge or beside another space would
             // collapse away: it goes in as a no-break space, as in Chrome.
-            if (data === ' ' && !preformatted(host)) {
+            if (data === ' ' && !preformatted(host, true)) {
                 var t = p.node.nodeType === 3 ? p.node.data : '';
                 var prev = t.charAt(p.offset - 1), next = t.charAt(p.offset);
                 if (!prev || !next || prev === ' ' || next === ' ') data = ' ';
@@ -861,7 +864,14 @@
             changed = true;
         } else if (op === 'enter') {
             inputType = 'insertParagraph';
-            if (preformatted(host)) {
+            if (preformatted(host) && !/^plaintext-only$/i.test(host.getAttribute('contenteditable') || '') &&
+                p.node.nodeType === 3 && p.node === host.lastChild && p.offset === p.node.data.length &&
+                host.localName === 'div') {
+                var paragraph = g.document.createElement('div');
+                paragraph.appendChild(g.document.createElement('br'));
+                host.appendChild(paragraph);
+                caretAt(paragraph, 0);
+            } else if (preformatted(host)) {
                 insertText(host, p, '\n');
             } else {
                 var br = g.document.createElement('br');

@@ -245,6 +245,8 @@ def working(waiting: bool) -> list[str]:
             except OSError:   # it just ended
                 continue
             busy = may_build(text) if lane else bool(COMPILES.search(text) or TIMED.search(text) or f.name.startswith(("periodic-", "c2x-")))
+            if not waiting and f.with_suffix(".beside").exists():   # it was let in while this run waited (beside_full in aftermath_lanes.sh)
+                continue
             if not f.name.startswith("a-gate-tip-") and (busy or FULL_CHECK.match(f.name)):
                 got.append(f.stem)
     return got

@@ -561,6 +561,10 @@ class Timer(unittest.TestCase):
         (self.d / "lanes/running/n-1.cmd").write_text("# no-build\ntrue\n")
         (self.d / "lanes/w-2.cmd").write_text("cargo test\n")   # it waits: the lanes hold it
         self.assertEqual(tip.wait_alone(0), ["w-1"])
+        f.with_suffix(".beside").write_text("a-gate-tip-20261225-1300-day\n")   # let in while the run waited
+        self.assertEqual(tip.wait_alone(0), [])
+        self.assertEqual(tip.working(waiting=True), ["w-1", "w-2"])   # a run between the slots waits for it too
+        f.with_suffix(".beside").unlink()
         with mock.patch.object(tip.time, "sleep", lambda s: f.unlink()):
             self.assertEqual(tip.wait_alone(60), [])
         f.write_text("cargo test\n")

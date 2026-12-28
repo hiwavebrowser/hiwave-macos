@@ -3,9 +3,12 @@
 //! A [`Local`] names a register above the running frames, so the collector keeps what it holds current. A [`Scope`]
 //! gives them out and takes them all back when it ends. Nothing here hands out a heap value that outlives the next
 //! allocation: [`Scope::peek`] is for tests of kind and for numbers.
-use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, RESERVE};
+use crate::host::{Side, TagForm, Zone};
+use crate::interp::{intrinsic, utf16, Failure, Halt, Hint, NativeFn, Vm, FUEL, RESERVE};
 use crate::runtime::Descriptor;
-use crate::store::{Attrs, Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
+use crate::store::{Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Put, Store, Word};
+use crate::typed::View;
+use sg_bigint::{BigInt, Error, Meter, Ref};
 use std::cell::Cell;
 use std::marker::PhantomData;
 
@@ -43,12 +46,40 @@ pub struct Args<'s> {
     window: u32,
     len: u32,
     construct: bool,
-    scope: PhantomData<&'s ()>,
+    trace: Option<&'s crate::interp::Trace<'s>>,
 }
 
 impl<'s> Args<'s> {
-    pub(crate) fn new(window: usize, len: usize, construct: bool) -> Self {
-        Args { window: window as u32, len: len as u32, construct, scope: PhantomData }
+    pub(crate) fn new(window: usize, len: usize, construct: bool, trace: Option<&'s crate::interp::Trace<'s>>) -> Self {
+        Args { window: window as u32, len: len as u32, construct, trace }
+    }
+
+    /// The active script call, then its callers. The callee is still rooted in the call window.
+    pub fn frame(&self, depth: usize) -> Option<(Local<'s>, &'s sg_bytecode::Function, u32, bool)> {
+        let (base, function, pc, construct) = self.trace?.frame(depth)?;
+        Some((Local::new(Repr::Slot(base)), function, pc, construct))
+    }
+
+    /// The script origin name (filename/URL, empty when anonymous) for frame `depth`.
+    pub fn frame_origin(&self, depth: usize) -> Option<&'s str> {
+        self.trace?.frame_origin(depth)
+    }
+
+    /// The register base, bytecode function, and argument count of frame `depth`.
+    pub fn frame_args_info(&self, depth: usize) -> Option<(u32, &'s sg_bytecode::Function, u32)> {
+        self.trace?.frame_args(depth)
+    }
+
+    /// A rooted register slot inside an active frame window.
+    pub fn frame_slot(&self, slot: u32) -> Local<'s> {
+        Local::new(Repr::Slot(slot))
+    }
+
+    /// The native method and its callers during synchronous callback execution.
+    /// Both lifetimes are the active native call's borrow. No caller
+    /// window is retained by the captured string.
+    pub fn callback_parent(&self) -> crate::interp::Bridge<'s> {
+        self.trace?.bridge
     }
 
     /// The function being called: where a bound function or a resolver keeps its state.
@@ -160,10 +191,13 @@ impl<'v, S: Store> Scope<'v, S> {
         Local::new(Repr::Slot(intrinsic as u32))
     }
 
-    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..FLOOR`), for the life of
-    /// the realm: where the library holds an object it must find again without a property lookup.
+    /// Keeps `value` in one of the realm's registers the library fills (`intrinsic::ARRAY_VALUES..MODULES`, and the two
+    /// functions behind an error's `stack`), for the life of the realm: where the library holds an object it must
+    /// find again without a property lookup.
     pub fn keep(&self, intrinsic: usize, value: Local) {
-        assert!((intrinsic::ARRAY_VALUES..intrinsic::FLOOR).contains(&intrinsic), "not one of the library's registers");
+        let the_library_s =
+            (intrinsic::ARRAY_VALUES..intrinsic::MODULES).contains(&intrinsic) || matches!(intrinsic, intrinsic::STACK_GETTER | intrinsic::STACK_SETTER);
+        assert!(the_library_s, "not one of the library's registers");
         self.store().registers()[intrinsic].set(self.peek(value));
     }
 
@@ -272,6 +306,31 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().class(self.peek(object))
     }
 
+    // ---- bigints ----
+
+    /// A result of `sg_bigint` as a value, or as the error it is in Chrome. `Error::NotAnInteger` is the caller's to
+    /// word.
+    pub fn bigint(&self, result: Result<BigInt, Error>) -> R<Local<'_>> {
+        let v = self.vm.new_bigint(result)?;
+        self.root(v)
+    }
+
+    /// Runs `f` on a BigInt with the meter its work is charged to. `f` must allocate nothing in the store. Panics if it is
+    /// not a BigInt.
+    pub fn with_bigint<T>(&self, bigint: Local, f: impl FnOnce(Ref, &mut Meter) -> T) -> T {
+        self.vm.with_bigint(self.peek(bigint), f)
+    }
+
+    /// What to return for an error of `sg_bigint`, as in [`Scope::bigint`].
+    pub fn bigint_error(&self, error: Error) -> Halt {
+        self.vm.bigint_error(error)
+    }
+
+    /// `StringToBigInt`: `None` for a text that is no BigInt.
+    pub fn parse_bigint(&self, string: Local) -> R<Option<BigInt>> {
+        self.vm.parse_bigint(self.peek(string))
+    }
+
     // ---- keys ----
 
     /// The key for a name, interning it.
@@ -283,6 +342,12 @@ impl<'v, S: Store> Scope<'v, S> {
     /// A symbol that is the same as no other. `description` is a string or `undefined`.
     pub fn symbol(&self, description: Local) -> R<Local<'_>> {
         let v = self.store().new_symbol(self.cell(description)?).map_err(OutOfMemory::halt)?;
+        self.root(v)
+    }
+
+    /// A host-private symbol hidden from key enumeration and Proxy traps. `description` is a string or `undefined`.
+    pub fn private_symbol(&self, description: Local) -> R<Local<'_>> {
+        let v = self.store().new_private_symbol(self.cell(description)?).map_err(OutOfMemory::halt)?;
         self.root(v)
     }
 
@@ -314,16 +379,28 @@ impl<'v, S: Store> Scope<'v, S> {
         self.object_with(self.at(intrinsic::OBJECT_PROTO), Class::Ordinary, 0)
     }
 
+    /// A host collection with [[IsHTMLDDA]]. Its members come from the
+    /// collection prototype, including length, so give it no function properties.
+    pub fn html_dda(&self, call: NativeFn<S>) -> R<Local<'_>> {
+        let n = self.vm.native(call, "", false, false);
+        let proto = self.cell(self.at(intrinsic::OBJECT_PROTO))?;
+        let v = self.store().new_native_as(n, proto, Class::HtmlDda, 0).map_err(OutOfMemory::halt)?;
+        self.root(v)
+    }
+
     /// A new object. `proto` is an object or `null`.
     pub fn object_with(&self, proto: Local, class: Class, slots: u8) -> R<Local<'_>> {
+        if !S::TABLES && matches!(class, Class::Map | Class::Set) {
+            return Err(Halt::Unsupported("a map or set on a store without tables"));
+        }
         let v = self.store().new_object(self.cell(proto)?, class, slots).map_err(OutOfMemory::halt)?;
         self.root(v)
     }
 
     /// A new error whose prototype is `proto`: an object of the class of errors, with the `stack` every error has
-    /// in V8 as its first own name.
+    /// in V8 as its first own name. It has [`Class::ERROR_SLOTS`] slots of `undefined`, whose meaning is the library's.
     pub fn error_object(&self, proto: Local) -> R<Local<'_>> {
-        let error = self.object_with(proto, Class::Error, 2)?;
+        let error = self.object_with(proto, Class::Error, Class::ERROR_SLOTS)?;
         self.define_accessor(error, crate::names::STACK, self.at(intrinsic::STACK_GETTER), self.at(intrinsic::STACK_SETTER), Attrs::CONFIGURABLE)?;
         Ok(error)
     }
@@ -349,45 +426,29 @@ impl<'v, S: Store> Scope<'v, S> {
         self.store().set_slot(self.peek(object), slot, self.peek(value));
     }
 
+    pub fn fresh(&self, value: Local) -> R<Local<'_>> { self.root(self.peek(value)) }
+    pub fn unwrap_proxy(&self, value: Local) -> R<Local<'_>> { self.root(self.vm.unwrap_proxy_target(self.peek(value))) }
+    pub fn take_refusal(&self) -> Option<crate::Refusal> { self.vm.around.refusal.take() }
+
     /// The prototype: an object or `null`.
     pub fn proto(&self, object: Local) -> R<Local<'_>> {
-        self.root(self.store().proto(self.peek(object)))
+        self.root(self.vm.proto_of(self.peek(object))?)
     }
 
-    /// `[[SetPrototypeOf]]` of an ordinary object: `false` when the object is not extensible or `proto` has
-    /// `object` among its own prototypes. `proto` is an object or `null`.
-    pub fn set_proto(&self, object: Local, proto: Local) -> bool {
-        let store = self.store();
-        let (object, proto) = (self.peek(object), self.peek(proto));
-        if store.proto(object).bits() == proto.bits() {
-            return true;
-        }
-        if !store.extensible(object) {
-            return false;
-        }
-        let mut p = proto;
-        while p.is_object() {
-            if p.bits() == object.bits() {
-                return false;
-            }
-            p = store.proto(p);
-        }
-        store.set_proto(object, proto);
-        true
+    /// `[[SetPrototypeOf]]`: `false` when the object refuses. `proto` is an object or `null`.
+    pub fn set_proto(&self, object: Local, proto: Local) -> R<bool> {
+        self.vm.around.refusal.set(None);
+        self.vm.set_proto_obj(self.cell(object)?, self.cell(proto)?)
     }
 
-    pub fn is_extensible(&self, object: Local) -> bool {
-        self.store().extensible(self.peek(object))
+    pub fn is_extensible(&self, object: Local) -> R<bool> {
+        self.vm.is_extensible_obj(self.cell(object)?)
     }
 
-    /// `[[PreventExtensions]]` of an ordinary object, which never refuses.
-    pub fn prevent_extensions(&self, object: Local) {
-        self.store().prevent_extensions(self.peek(object));
-    }
-
-    /// `IsArray`.
-    pub fn is_array(&self, value: Local) -> bool {
-        self.is_object(value) && self.class(value) == Class::Array
+    /// `[[PreventExtensions]]`.
+    pub fn prevent_extensions(&self, object: Local) -> R<bool> {
+        self.vm.around.refusal.set(None);
+        self.vm.prevent_extensions_obj(self.cell(object)?)
     }
 
     /// An array's `length`. Panics if it is not an array.
@@ -401,6 +462,22 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(v)
     }
 
+    /// The value of an object's own element `index` with no property lookup, where the store lends it
+    /// ([`Store::with_elements`]). `None` says nothing about the element: it is then asked for the general way.
+    pub fn element(&self, object: Local, index: u32) -> R<Option<Local<'_>>> {
+        let value = self.store().with_elements(self.peek(object), |row| row.get(index as usize).copied()).flatten();
+        match value.filter(|v| v.kind() != Kind::Hole) {
+            Some(value) => self.root(value).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// `[[Get]]` of an object, with `receiver` as the `this` of a getter.
+    pub fn get_as(&self, object: Local, key: Key, receiver: Local) -> R<Local<'_>> {
+        let v = self.vm.get_from(self.peek(object), key, self.cell(receiver)?)?;
+        self.root(v)
+    }
+
     pub fn get_named(&self, object: Local, name: &str) -> R<Local<'_>> {
         self.get(object, self.key(name)?)
     }
@@ -408,6 +485,19 @@ impl<'v, S: Store> Scope<'v, S> {
     /// `Set(object, key, value, true)`: an assignment that throws when it cannot be made.
     pub fn set(&self, object: Local, key: Key, value: Local) -> R<()> {
         self.vm.assign(self.cell(object)?, key, self.cell(value)?, true)
+    }
+
+    /// `[[Set]]` of an object, for `receiver`: `false` when the assignment cannot be made.
+    pub fn set_as(&self, object: Local, key: Key, value: Local, receiver: Local) -> R<bool> {
+        self.vm.around.refusal.set(None);
+        self.vm.set(self.cell(object)?, key, self.cell(value)?, self.cell(receiver)?)
+    }
+
+    /// `object[index] = value` where that is no more than the store of one plain element: `true` when it is done, and
+    /// otherwise nothing has changed and [`Scope::set_as`] says what the assignment does. That one asks this first, so
+    /// only a caller that wants to know which of the two it was has a use for it.
+    pub fn put_element(&self, object: Local, index: u32, value: Local) -> R<bool> {
+        self.vm.put_element(self.cell(object)?, index, self.cell(value)?)
     }
 
     /// Makes `key` an own data property with these attributes, replacing what was there. For objects the library
@@ -435,6 +525,7 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// `[[DefineOwnProperty]]`: `false` when the object refuses.
     pub fn define_own(&self, object: Local, key: Key, property: &Property) -> R<bool> {
+        self.vm.around.refusal.set(None);
         let cell = |local: Option<Local>| local.map(|l| self.cell(l)).transpose();
         let desc = Descriptor {
             value: cell(property.value)?,
@@ -447,14 +538,19 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.define_own(self.cell(object)?, key, &desc)
     }
 
-    /// `SameValue`.
-    pub fn same_value(&self, a: Local, b: Local) -> bool {
+    /// `SameValue`. It can stop, because two BigInts may be long.
+    pub fn same_value(&self, a: Local, b: Local) -> R<bool> {
         self.vm.same_value(self.peek(a), self.peek(b))
     }
 
-    /// `IsStrictlyEqual`.
-    pub fn strict_equal(&self, a: Local, b: Local) -> bool {
-        self.vm.strict_equal(self.peek(a), self.peek(b)).unwrap_or(false)
+    /// `IsStrictlyEqual`. It can stop, as [`Scope::same_value`] can.
+    pub fn strict_equal(&self, a: Local, b: Local) -> R<bool> {
+        self.vm.strict_equal(self.peek(a), self.peek(b))
+    }
+
+    /// [`Scope::strict_equal`], for a value of a row the store lends ([`Store::with_elements`]). It can stop too.
+    pub fn strict_equal_to(&self, a: Local, b: S::V) -> R<bool> {
+        self.vm.strict_equal(self.peek(a), b)
     }
 
     /// `CreateDataProperty`: `false` when the object refuses.
@@ -480,12 +576,145 @@ impl<'v, S: Store> Scope<'v, S> {
 
     /// `[[Delete]]`.
     pub fn delete(&self, object: Local, key: Key) -> R<bool> {
+        self.vm.around.refusal.set(None);
         self.vm.delete(self.cell(object)?, key)
     }
 
     /// `[[OwnPropertyKeys]]`.
     pub fn own_keys(&self, object: Local) -> R<Vec<Key>> {
         self.vm.own_keys(self.cell(object)?)
+    }
+
+    // ---- the table of a map or set: see `Store` ----
+
+    /// How many entries it has.
+    pub fn table_len(&self, table: Local) -> u32 {
+        self.store().table_len(self.peek(table))
+    }
+
+    /// Every key on its way to a table comes through here, to be charged for: a BigInt is a key by its value, which may
+    /// be long.
+    fn table_key<'k>(&self, key: Local<'k>) -> R<Local<'k>> {
+        match self.kind(key) {
+            Kind::BigInt => {
+                self.charge(self.with_bigint(key, |x, _| x.units()))?;
+                Ok(key)
+            }
+            _ => Ok(key),
+        }
+    }
+
+    /// The value stored with a key.
+    pub fn table_get(&self, table: Local, key: Local) -> R<Option<Local<'_>>> {
+        let key = self.peek(self.table_key(key)?);
+        self.store().table_get(self.peek(table), key).map(|value| self.root(value)).transpose()
+    }
+
+    pub fn table_has(&self, table: Local, key: Local) -> R<bool> {
+        let key = self.peek(self.table_key(key)?);
+        Ok(self.store().table_get(self.peek(table), key).is_some())
+    }
+
+    /// Stores `value` with `key`, in the entry that has the key or a new last one.
+    pub fn table_put(&self, table: Local, key: Local, value: Local) -> R<Put> {
+        self.store().table_put(self.cell(table)?, self.cell(self.table_key(key)?)?, self.cell(value)?).map_err(OutOfMemory::halt)
+    }
+
+    /// Deletes the entry with this key: whether there was one.
+    pub fn table_remove(&self, table: Local, key: Local) -> R<bool> {
+        Ok(self.store().table_remove(self.cell(table)?, self.cell(self.table_key(key)?)?))
+    }
+
+    pub fn table_clear(&self, table: Local) {
+        self.store().table_clear(self.peek(table));
+    }
+
+    /// The next entry from the cursor on, as its key and value, and the cursor for the one after it.
+    pub fn table_next(&self, table: Local, from: Cursor) -> R<Option<(Local<'_>, Local<'_>, Cursor)>> {
+        let Some((key, value, after)) = self.store().table_next(self.peek(table), from) else { return Ok(None) };
+        // Both are read before either is rooted, and rooting does not allocate.
+        Ok(Some((self.root(key)?, self.root(value)?, after)))
+    }
+
+    // ---- bytes: see `Store`. What makes or moves them can take a whole collection, also when it is refused, so each
+    // time the interrupt word is looked at ----
+
+    /// `None` when there is no memory for them.
+    pub fn new_bytes(&self, length: u64, maximum: Option<u64>) -> R<Option<Local<'_>>> {
+        self.charge(FUEL)?;
+        self.store().new_bytes(length, maximum).ok().map(|bytes| self.root(bytes)).transpose()
+    }
+
+    pub fn bytes_info(&self, bytes: Local) -> BytesInfo {
+        self.store().bytes_info(self.peek(bytes))
+    }
+
+    pub fn is_bytes_transferable(&self, bytes: Local) -> bool {
+        self.store().is_bytes_transferable(self.peek(bytes))
+    }
+
+    /// Roots a live `S::V` produced by a store helper or `Vm::run` into this scope.
+    pub fn root_value(&self, value: S::V) -> R<Local<'_>> {
+        self.root(value)
+    }
+
+    /// Whether they have this length now: not when there is no memory, nor when they cannot be that long.
+    pub fn set_bytes_length(&self, bytes: Local, length: u64) -> R<bool> {
+        self.charge(FUEL)?;
+        Ok(self.store().set_bytes_length(self.cell(bytes)?, length).unwrap_or(false))
+    }
+
+    /// Moves them to new ones. `None`, and nothing changed, when there is no memory, or they are detached.
+    pub fn transfer_bytes(&self, bytes: Local, length: u64, maximum: Option<u64>) -> R<Option<Local<'_>>> {
+        self.charge(FUEL)?;
+        let new = self.store().transfer_bytes(self.cell(bytes)?, length, maximum);
+        new.ok().flatten().map(|bytes| self.root(bytes)).transpose()
+    }
+
+    pub fn copy_bytes(&self, from: (Local, u64), to: (Local, u64), count: u64) -> bool {
+        self.store().copy_bytes((self.peek(from.0), from.1), (self.peek(to.0), to.1), count)
+    }
+
+    // ---- typed arrays: see `typed` ----
+
+    /// Where the elements of a typed array are now. `None` if its buffer is detached, or too short now for the array.
+    pub fn view(&self, array: Local) -> Option<View> {
+        let array = self.peek(array);
+        self.vm.typed_view(array, self.store().class(array).element_size()?)
+    }
+
+    /// Element `i` of a numeric typed array as a number, if there is one: nothing of the program runs.
+    pub fn number_at(&self, array: Local, i: u32) -> Option<f64> {
+        let array = self.peek(array);
+        let element = self.vm.load_element(array, self.store().class(array), i).ok().flatten()?;
+        element.as_int32().map(f64::from).or_else(|| element.as_f64())
+    }
+
+    /// Stores `d` as element `i` of a typed array, if there is one: nothing of the program runs.
+    pub fn put_number(&self, array: Local, i: u32, d: f64) {
+        let array = self.peek(array);
+        self.vm.save_element(array, self.store().class(array), i, d);
+    }
+
+    /// As [`Scope::view`], for a `DataView`: its elements are its bytes.
+    pub fn data_view(&self, view: Local) -> Option<View> {
+        self.vm.typed_view(self.peek(view), 1)
+    }
+
+    /// The number that the bytes from `at` on are, as an element of a typed array of `class`; `little` says that the
+    /// lowest byte is first. `None` if they are not all there.
+    pub fn read_as(&self, class: Class, bytes: Local, at: u64, little: bool) -> R<Option<Local<'_>>> {
+        self.vm.read_as(class, self.peek(bytes), at, little)?.map(|value| self.root(value)).transpose()
+    }
+
+    /// Stores `d` as [`Scope::read_as`] reads it. `false`, and nothing is stored, if not all of its bytes are there.
+    pub fn write_as(&self, class: Class, bytes: Local, at: u64, d: f64, little: bool) -> bool {
+        self.vm.write_as(class, self.peek(bytes), at, d, little)
+    }
+
+    /// Whether `object` is a typed array and `key` stands for one of its elements, there or not.
+    pub fn is_element_key(&self, object: Local, key: Key) -> bool {
+        self.is_object(object) && self.vm.is_element_key(self.class(object), key)
     }
 
     // ---- functions ----
@@ -524,6 +753,87 @@ impl<'v, S: Store> Scope<'v, S> {
     /// for a program's function.
     pub fn native_name(&self, value: Local) -> Option<String> {
         self.vm.native_name(self.peek(value))
+    }
+
+    /// Borrow the definition directly from the loaded script, without consulting JS properties.
+    pub fn function_source(&self, value: Local) -> Option<&str> {
+        let Callable::Script { code, .. } = self.store().callable(self.peek(value))? else { return None };
+        let (text, start, end) = self.vm.loaded(code).f.source.as_ref()?;
+        text.get(*start as usize..*end as usize)
+    }
+
+    /// Whether `value` is a non-strict ordinary script function (which permits legacy `.caller`/`.arguments`).
+    pub fn is_sloppy_function(&self, value: Local) -> bool {
+        let Some(Callable::Script { code, .. }) = self.store().callable(self.peek(value)) else { return false };
+        let flags = self.vm.loaded(code).f.flags;
+        !flags.strict && !flags.arrow && !flags.method && !flags.class && !flags.generator && !flags.async_fn
+    }
+
+    /// Returns the immediate non-strict JS caller function of the innermost active activation of `target`, if any.
+    pub fn active_caller<'s>(&'s self, target: Local<'s>) -> Option<Local<'s>> {
+        let (_, caller) = self.vm.origin.find_active(self.store(), self.peek(target).bits())?;
+        let caller = caller?;
+        if caller.code == crate::interp::ActiveCall::NATIVE {
+            return None;
+        }
+        let loaded = self.vm.loaded(caller.code);
+        if loaded.f.flags.strict {
+            return None;
+        }
+        if self.store().registers()[caller.base as usize].get().is_undefined() {
+            return None;
+        }
+        Some(Local::new(Repr::Slot(caller.base)))
+    }
+
+    /// Returns `(base, function, argc)` for the innermost active activation of `target`, if any.
+    pub fn active_arguments(&self, target: Local) -> Option<(u32, std::rc::Rc<sg_bytecode::Function>, u32)> {
+        let (call, _) = self.vm.origin.find_active(self.store(), self.peek(target).bits())?;
+        let loaded = self.vm.loaded(call.code);
+        Some((call.base, loaded.f.clone(), call.argc))
+    }
+
+    /// A rooted register slot inside an active call window.
+    pub fn register_slot(&self, slot: u32) -> Local<'_> {
+        Local::new(Repr::Slot(slot))
+    }
+
+    /// The name a function was made with, a string, found without running any of the program's code or reading `name`:
+    /// - a program's function: the one the source gives it, also by what an anonymous function is the value of;
+    /// - one in native code: the one it was installed under;
+    /// - a bound function: `bound ` and its target's, which can be none.
+    ///
+    /// A function whose key is a number stops the program: `5` names it and `[5]` does not, and the parser gives both as
+    /// one. `None` for no function, and for one without such a name: with a computed key, only `name` has it. Where
+    /// Chrome's messages call an object `#<Name>` this is its constructor's name, and an object whose constructor has
+    /// none is called as one without a constructor. (The message of `JSON.stringify` on a cycle has rules of its own.)
+    pub fn made_name(&self, function: Local) -> R<Option<Local<'_>>> {
+        let (store, mut at, mut bound) = (self.store(), self.peek(function), 0);
+        // Nothing here allocates, so `at` stays good.
+        while let Some(target) = self.vm.stands_for(at) {
+            self.vm.charge(1)?;
+            at = target;
+            bound += 1;
+        }
+        let name = match store.callable(at) {
+            None => return Ok(None),
+            Some(Callable::Script { code, .. }) => {
+                let loaded = self.vm.loaded(code);
+                if loaded.f.flags.number_key {
+                    return Err(Halt::Unsupported("the name of a function whose key is a number"));
+                }
+                let name = store.atom(loaded.name);
+                if bound == 0 {
+                    return Ok(if store.with_string(name, <[u16]>::is_empty) { None } else { Some(self.root(name)?) });
+                }
+                store.with_string(name, <[u16]>::to_vec)
+            }
+            Some(Callable::Native(_)) => utf16(&self.vm.native_name(at).unwrap_or_default()),
+        };
+        if bound == 0 && name.is_empty() {
+            return Ok(None);
+        }
+        self.string_units(&[utf16("bound ").repeat(bound), name].concat()).map(Some)
     }
 
     /// `IsConstructor`.
@@ -584,7 +894,16 @@ impl<'v, S: Store> Scope<'v, S> {
         self.invoke(function, function, args, true)
     }
 
+    /// Borrow the calling method's frames until the callback returns.
+    pub fn callback(&self, parent: &Args, method: &'static str, function: Local, this: Local, args: &[Local]) -> R<Local<'_>> {
+        self.invoke_from(function, this, args, false, Some((method, parent)))
+    }
+
     fn invoke(&self, function: Local, this: Local, args: &[Local], construct: bool) -> R<Local<'_>> {
+        self.invoke_from(function, this, args, construct, None)
+    }
+
+    fn invoke_from(&self, function: Local, this: Local, args: &[Local], construct: bool, bridge: crate::interp::Bridge<'_>) -> R<Local<'_>> {
         assert_eq!(self.vm.scopes.get(), self.depth, "a scope inside this one is still open");
         let registers = self.store().registers();
         let base = self.store().top();
@@ -597,7 +916,7 @@ impl<'v, S: Store> Scope<'v, S> {
             registers[base + 2 + i].set(self.peek(*a));
         }
         self.store().set_top(base + 2 + args.len());
-        match self.vm.call_window(base, args.len(), construct) {
+        match self.vm.call_window_from(base, args.len(), construct, bridge) {
             Ok(v) => {
                 registers[base].set(v);
                 self.store().set_top(base + 1);
@@ -616,6 +935,86 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.charge(units)
     }
 
+    // ---- the world around ----
+
+    /// Whole milliseconds since 1970 began in UTC, by the host's clock.
+    pub fn now(&self) -> R<f64> {
+        self.vm.around.now()
+    }
+
+    /// Standalone runtimes use the built-in rejection tracker by default.
+    pub fn tracks_rejections(&self) -> bool {
+        self.vm.around.host.as_ref().is_none_or(|host| host.tracks_rejections())
+    }
+
+    pub fn active_realm_id(&self) -> u16 {
+        self.store().active_realm() as u16
+    }
+
+    pub fn current_origin(&self) -> Option<crate::ScriptOrigin> {
+        self.vm.current_origin()
+    }
+
+    pub fn current_page_site(&self) -> Option<crate::ThrowSite> {
+        self.vm.current_page_site()
+    }
+
+    pub fn last_throw_site(&self) -> Option<crate::ThrowSite> {
+        self.vm.last_throw_site()
+    }
+
+    pub fn take_throw_site(&self) -> Option<crate::ThrowSite> {
+        self.vm.take_throw_site()
+    }
+
+    pub fn set_throw_site(&self, site: Option<crate::ThrowSite>) {
+        self.vm.set_throw_site(site);
+    }
+
+    pub fn with_origin<T>(&self, origin: crate::ScriptOrigin, f: impl FnOnce() -> T) -> T {
+        let _guard = self.vm.origin.enter_origin(origin);
+        f()
+    }
+
+    /// The host's locale, if it has one.
+    pub fn locale(&self) -> Option<&str> {
+        self.vm.around.host.as_ref()?.locale()
+    }
+
+    /// The order of two texts in `locale`, where something was given that knows it ([`crate::Vm::set_collate`]).
+    pub fn collate(&self, locale: &str, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
+        self.vm.around.collate.get()?(locale, a, b)
+    }
+
+    /// End offsets as pairs of UTF-16 units, with word status in the high bit.
+    pub fn segment(&self, locale: &str, kind: &str, text: &[u16]) -> Option<Vec<u16>> {
+        self.vm.around.segment.get()?(locale, kind, text)
+    }
+
+    pub fn sort_compare(&self, options: crate::Collation, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
+        self.vm.around.sort_compare.get()?(options, a, b)
+    }
+
+    /// A language tag in one of its forms, where something was given that knows them ([`crate::Vm::set_retag`]).
+    pub fn retag(&self, form: TagForm, tag: &str) -> Option<String> {
+        self.vm.around.retag.get()?(form, tag)
+    }
+
+    /// Normalizes UTF-16 code units into `NFC`/`NFD`/`NFKC`/`NFKD` ([`crate::Vm::set_normalize`]).
+    pub fn normalize(&self, form: &str, units: &[u16]) -> Option<Vec<u16>> {
+        self.vm.around.normalize.get()?(form, units)
+    }
+
+    /// Hands `read` the local time zone at `at`, a time on `side`'s clock.
+    pub fn zone<T>(&self, at: i64, side: Side, read: impl FnOnce(&Zone) -> T) -> R<T> {
+        self.vm.around.zone(at, side, read)
+    }
+
+    /// Tells the host of a message of `console`.
+    pub fn console(&self, method: &str, text: &[u16]) {
+        self.vm.around.console(method, text);
+    }
+
     // ---- conversions ----
 
     pub fn to_boolean(&self, value: Local) -> bool {
@@ -628,6 +1027,12 @@ impl<'v, S: Store> Scope<'v, S> {
             Some(d) => Ok(d),
             None => self.vm.to_number(self.cell(value)?),
         }
+    }
+
+    /// `ToNumeric`: a number, or a BigInt as it is.
+    pub fn to_numeric(&self, value: Local) -> R<Local<'_>> {
+        let v = self.vm.numeric(self.peek(value))?;
+        self.root(v)
     }
 
     /// `ToIntegerOrInfinity`.

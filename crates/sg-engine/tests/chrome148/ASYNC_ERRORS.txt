@@ -1,0 +1,19 @@
+==== sg-case 35a95cfd5686827b
+one | true | t0 bad 1 t1 t2 t3 t4 t5 t6 t7 t8
+now | true | t0 t1 bad 1 t2 t3 t4 t5 t6 t7 t8
+later | true | t0 t1 bad 1 t2 t3 t4 t5 t6 t7 t8
+nil | true | t0 bad undefined t1 t2 t3 t4 t5 t6 t7 t8
+nils | true | t0 bad S(undefined, null, "An error was suppressed during disposal", stack,message,error,suppressed) t1 t2 t3 t4 t5 t6 t7 t8
+many z 0 | true | t0 y 0 t1 t2 bad S(1, S(2, 3, "An error was suppressed during disposal", stack,message,error,suppressed), "An error was suppressed during disposal", stack,message,error,suppressed) t3 t4 t5 t6 t7 t8
+nowfirst | true | t0 later 0 t1 t2 bad 1 t3 t4 t5 t6 t7 t8
+laterthen | true | t0 t1 bad S(2, 1, "An error was suppressed during disposal", stack,message,error,suppressed) t2 t3 t4 t5 t6 t7 t8
+# ok
+==== sg-case 844ed8035d327bc4
+nilafter | true | t0 t1 bad 1 t2 t3 t4 t5 t6 t7 t8
+nilbefore | true | t0 t1 bad 1 t2 t3 t4 t5 t6 t7 t8
+nilaround | true | t0 t1 bad 1 t2 t3 t4 t5 t6 t7 t8
+three d 0 | true | t0 t1 bad 1 t2 t3 t4 t5 t6 t7 t8
+constructor d 0 | true | t0 t1 bad 7 t2 t3 t4 t5 t6 t7 t8
+then | true | t0 d 0 t1 t2 bad 8 t3 t4 t5 t6 t7 t8
+thenable | true | t0 t1 d 0 t2 t3 bad 9 t4 t5 t6 t7 t8
+# ok

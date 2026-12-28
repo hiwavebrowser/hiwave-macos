@@ -10,6 +10,7 @@
 //! Runs in `cargo test -p rustkit-js` (CI and the batch). The GC state is per thread, so the
 //! threshold read in the first test is its own thread's.
 
+#![cfg(feature = "boa")]
 use rustkit_js::JsRuntime;
 
 const FLOOR: usize = 64 << 20;

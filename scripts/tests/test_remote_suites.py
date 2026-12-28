@@ -37,9 +37,10 @@ def log(*commits, run=RUN, job="rustkit-css", crate="rustkit-css", system="Linux
 
 class RemoteSuites(unittest.TestCase):
     def run_main(self, argv, logs, conclusion="success", jobs=("linux-0 all",), audits=((),), titles=(), started=0,
-                 attempts=None, why="", ended=("completed",), before=()):
-        """`attempts`: the job conclusions of the run and of its rerun, one dict {job: conclusion} each."""
-        title, audits, ended = [], list(audits), list(ended)
+                 attempts=None, why="", ended=("completed",), before=(), queued=None):
+        """`attempts`: the job conclusions of the run and of its rerun, one dict {job: conclusion} each. `queued`: the
+        jobs [name, status, conclusion] of a queued run, by its id; one that waits for its machine if not given."""
+        title, audits, ended, self.asked = [], list(audits), list(ended), []
         self.reruns = []
         self.dispatched, self.cancelled, self.slept, self.posted = [], [], [], {}
         if "--attach" not in argv and "--mac-reason" not in argv:
@@ -77,6 +78,10 @@ class RemoteSuites(unittest.TestCase):
                 return "b\n"
             if "/jobs" in text and "|length" in text:
                 return str(started)
+            if "/jobs" in text and "/runs/%s/" % RUN not in text:
+                self.asked.append(int(text.split("/runs/")[1].split("/")[0]))
+                jobs_ = (queued or {}).get(self.asked[-1], [["linux-0 x", "queued", None]])
+                return "\n".join(json.dumps(j) for j in (jobs_(len(self.slept)) if callable(jobs_) else jobs_))
             if "/jobs" in text:
                 n = len(self.reruns)
                 now = attempts[n] if attempts else dict.fromkeys(jobs, conclusion)
@@ -99,7 +104,7 @@ class RemoteSuites(unittest.TestCase):
                 d = d.with_name("log-linux-%s" % job[-4]) if rs.PART.search(job) else d  # a part has a job of its own
                 d.mkdir(parents=True, exist_ok=True)
                 (d / (job + ".txt")).write_text(body)
-            for name in "log-judge", "log-verdict":  # the workflow's two placeholders
+            for name in "log-judge", "log-verdict":  # what a run from before 2026-12-26 has beside its logs
                 (Path(cmd[cmd.index("-D") + 1]) / name).mkdir(parents=True)
             return ""
 
@@ -258,6 +263,38 @@ class RemoteSuites(unittest.TestCase):
         self.assertIn("waiting to start: 11 suite runs wait for ubuntu (limit 10)", text)
         self.assertGreaterEqual(sum(s >= rs.POLL_S for s in self.slept), 2)
 
+    def test_a_queued_run_whose_suites_have_ended_takes_no_room(self):
+        done, cache = ["linux-0 x", "completed", "success"], ["seed-linux", "queued", None]
+        failed = ["linux-1 x", "completed", "failure"]
+        over, waits = [done, ["mac", "completed", "skipped"], cache], [done, ["linux-1 x", "queued", None], cache]
+        many = [[n, "remote-suites c%d 01234567 k=ffffffff sha=%s red=" % (n, HEAD)] for n in range(11)]
+        two = [[n, "remote-suites b 0123456%d k=ffffffff sha=%s red=" % (n, HEAD)] for n in (1, 2)]
+        verdict = [done, failed, ["judge", "queued", None], ["VERDICT x", "queued", None]]  # until 2026-12-26
+        for titles, what, jobs, held in (
+                (many, "one has only its cache left", {4: over}, False), (many, "one has only the old verdict jobs left", {4: verdict}, False),
+                (many, "one of its suites still waits", {4: waits}, True), (many, "it has no job yet", {4: []}, True),
+                (two, "a branch's own, ended", {1: over}, False), (two, "a branch's own, not ended", {1: waits}, True)):
+            code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))}, queued=jobs,
+                                       titles=lambda n: titles if n < 1 else [])
+            self.assertEqual((code, "waiting to start" in text), (0, held), (what, text))
+
+    def test_queued_runs_are_asked_for_their_jobs_only_over_the_limit_and_not_at_every_poll(self):
+        many = [[n, "remote-suites c%d 01234567 k=ffffffff sha=%s red=" % (n, HEAD)] for n in range(11)]
+        self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))}, titles=many[:10])
+        self.assertEqual(self.asked, [])
+        self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))}, titles=lambda n: many if n < 4 else [])
+        self.assertEqual(self.asked, list(range(11)))
+        asked, ends = {}, [["linux-0 x", "completed", "success"]]
+        with mock.patch.object(rs, "gh", lambda *a: json.dumps(ends[0])), mock.patch.object(rs.time, "time") as now:
+            now.return_value, ends[0][1] = 1000, "in_progress"
+            self.assertFalse(rs.suites_ended(5, asked))
+            now.return_value, ends[0][1] = 1000 + rs.ASK_AGAIN_S, "completed"
+            self.assertFalse(rs.suites_ended(5, asked))
+            now.return_value += 1
+            self.assertTrue(rs.suites_ended(5, asked))
+            now.return_value, ends[0][1] = 9e9, "queued"
+            self.assertTrue(rs.suites_ended(5, asked))
+
     def test_a_run_that_waits_for_a_mac_and_a_check_just_queued_hold_nothing_back(self):
         mac = [[n, "remote-suites c%d 01234567 k=ffffffff mac: why sha=%s red=" % (n, HEAD)] for n in range(20)]
         older = [[n, "remote-suites c%d 01234567 sha=%s red=" % (n, HEAD)] for n in range(20, 40)]  # no longer started
@@ -343,21 +380,15 @@ class RemoteSuites(unittest.TestCase):
             self.assertEqual(code, 1, (what, text))
 
     def judged(self, logs, linux, red=""):
-        """What the workflow's last job is called for these logs and these requested jobs."""
+        """The one line for these logs and these requested jobs."""
         with tempfile.TemporaryDirectory() as d:
             for name, body in logs.items():
                 (Path(d) / "log-linux-0").mkdir(exist_ok=True)
                 (Path(d) / "log-linux-0" / (name + ".txt")).write_text(body)
-            out = Path(d) / "out"
-            env = {"LINUX": json.dumps(linux), "MAC": "[]", "SHA": HEAD, "RED": red, "GITHUB_RUN_ID": RUN,
-                   "GITHUB_OUTPUT": str(out)}
-            with mock.patch.dict(rs.os.environ, env), mock.patch.object(sys, "argv", ["x", "--judge", d]), \
-                    contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(rs.main(), 0)
-            (line,) = out.read_text().splitlines()
-            return line.removeprefix("line=")
+            with contextlib.redirect_stdout(io.StringIO()):
+                return rs.judge(d, linux, [], RUN, [c for c in (red, HEAD) if c])
 
-    def test_the_runs_last_job_says_green_only_when_every_suite_passed(self):
+    def test_the_line_says_green_only_when_every_suite_passed(self):
         css, js = "rustkit-css", "rustkit-js"
         both = rs.plan([css, js])["linux"]
         good = {n: log((HEAD, []), job=n, crate=n) for n in (css, js)}
@@ -519,7 +550,7 @@ case "$*" in *--no-run*) exit 0;; *--list*) for t in a b c d e f g h i j k l; do
                 sums.add(got.stdout.splitlines()[1])
             self.assertEqual(len(sums), 1)
 
-    def test_the_last_job_knows_the_list_the_filters_and_the_red_proof(self):
+    def test_the_line_knows_the_list_the_filters_and_the_red_proof(self):
         crate = "rustkit-layout"
         listed = sorted(rs.not_judged()[crate])[:2]
         jobs = rs.plan([crate])["linux"]
@@ -539,7 +570,7 @@ case "$*" in *--no-run*) exit 0;; *--list*) for t in a b c d e f g h i j k l; do
         self.assertEqual(self.judged(one((RED, []), (HEAD, [])), jobs, RED),
                          "RED %s: red-then-green not proven" % job)
 
-    def test_the_last_jobs_name_has_room_for_every_suite(self):
+    def test_the_line_has_room_for_every_suite(self):
         crates = ["rustkit-" + c for c in ("layout", "engine", "renderer", "bindings")]
         with mock.patch.object(rs, "not_judged", lambda: {c: {"m::a": True, "m::b": True} for c in crates}):
             for n, bad, want in (
@@ -550,7 +581,13 @@ case "$*" in *--no-run*) exit 0;; *--list*) for t in a b c d e f g h i j k l; do
                 jobs = [{"suites": [{"id": c, "filter": ""} for c in crates[:n]]}]
                 self.assertEqual(self.judged(logs, jobs), want)
 
-    def test_the_verdict_jobs_are_no_suites_of_the_run(self):
+    def test_the_workflow_has_no_job_that_waits_only_to_say_the_verdict(self):
+        text = (Path(__file__).resolve().parents[2] / ".github/workflows/remote-suites.yml").read_text(encoding="utf-8")
+        jobs = [l.strip(" :") for l in text[text.index("\njobs:\n") + 7:].splitlines() if l[:2] == "  " and l[2:3].isalpha()]
+        self.assertEqual(jobs, ["linux", "mac", "seed-linux", "seed-mac"])
+        self.assertNotIn("needs:", text)
+
+    def test_the_verdict_jobs_of_an_older_run_are_no_suites_of_it(self):
         jobs = {"linux-0 rustkit-css": "success", "judge": "success", "VERDICT x": "failure"}
         code, text = self.run_main(["b", "rustkit-css"], {"rustkit-css": log((HEAD, []))}, attempts=[jobs])
         self.assertEqual((code, self.reruns), (0, []), text)

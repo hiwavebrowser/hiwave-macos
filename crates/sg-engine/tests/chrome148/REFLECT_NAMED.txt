@@ -1,0 +1,35 @@
+==== sg-case e54d92fd85bd6006
+TypeError: Function.prototype.apply was called on true, which is a boolean and not a function
+TypeError: true is not a constructor
+TypeError: Function.prototype.apply was called on false, which is a boolean and not a function
+TypeError: false is not a constructor
+TypeError: Function.prototype.apply was called on 1.5, which is a number and not a function
+TypeError: 1.5 is not a constructor
+TypeError: Function.prototype.apply was called on , which is a string and not a function
+TypeError:  is not a constructor
+TypeError: Function.prototype.apply was called on s, which is a string and not a function
+TypeError: s is not a constructor
+TypeError: Function.prototype.apply was called on null, which is null and not a function
+TypeError: null is not a constructor
+TypeError: Function.prototype.apply was called on undefined, which is undefined and not a function
+TypeError: undefined is not a constructor
+TypeError: Function.prototype.apply was called on Symbol(d), which is a symbol and not a function
+TypeError: Symbol(d) is not a constructor
+TypeError: Function.prototype.apply was called on #<Object>, which is an object and not a function
+TypeError: #<Object> is not a constructor
+TypeError: Function.prototype.apply was called on [object Array], which is an object and not a function
+TypeError: [object Array] is not a constructor
+TypeError: Function.prototype.apply was called on Error: e, which is an object and not a function
+TypeError: Error: e is not a constructor
+TypeError: Function.prototype.apply was called on [object Number], which is an object and not a function
+TypeError: [object Number] is not a constructor
+TypeError: Function.prototype.apply was called on 0, which is a number and not a function
+TypeError: 0 is not a constructor
+# ok
+==== sg-case ac94abd98d0a0702
+TypeError true stack,message true 0
+TypeError: mine w-c
+TypeError true stack,message true 0
+TypeError: mine w-c
+TypeError
+# ok

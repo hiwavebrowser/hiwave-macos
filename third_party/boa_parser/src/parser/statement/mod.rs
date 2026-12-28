@@ -212,8 +212,17 @@ impl Statement {
                 cursor.advance(interner);
                 Ok(ast::Statement::Empty)
             }
+            // HIWAVE PATCH (early-errors): `of:`, `async:`, `let:` and `using:` are labels too.
             TokenKind::IdentifierName(_)
-            | TokenKind::Keyword((Keyword::Await | Keyword::Yield, _)) => {
+            | TokenKind::Keyword((
+                Keyword::Await
+                | Keyword::Yield
+                | Keyword::Of
+                | Keyword::Async
+                | Keyword::Let
+                | Keyword::Using,
+                _,
+            )) => {
                 // Labelled Statement check
                 cursor.set_goal(InputElement::Div);
                 let tok = cursor.peek(1, interner)?;
@@ -472,9 +481,14 @@ impl StatementListItem {
                     .map(ast::StatementListItem::from)
             }
             TokenKind::Keyword((Keyword::Await, false)) => {
-                // Check if this is `await using`
-                // Per spec, there must be [no LineTerminator here] between `await` and `using`
-                if let Some(next_tok) = cursor.peek_no_skip_line_term(1, interner)?
+                // HIWAVE PATCH (await-using-newline): skip a leading line terminator before `await`.
+                // Per spec, there must be [no LineTerminator here] between `await` and `using`.
+                let skip_n = if cursor.peek_is_line_terminator(0, interner)?.unwrap_or(false) {
+                    2
+                } else {
+                    1
+                };
+                if let Some(next_tok) = cursor.peek_no_skip_line_term(skip_n, interner)?
                     && next_tok.kind() != &TokenKind::LineTerminator
                     && matches!(next_tok.kind(), TokenKind::Keyword((Keyword::Using, false)))
                 {

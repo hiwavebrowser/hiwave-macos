@@ -11,7 +11,7 @@ program a line `==== sg-case <fnv-1a 64 of the source>`, then what Chrome printe
 against these files and refuse an entry whose source has changed since it was recorded.
 
 Needs: PARITY_CHROME_PATH (the pinned Chrome), node on PATH, and tools/parity_oracle's node_modules.
-No network is used: every program runs on about:blank.
+No network is used: every program runs on about:blank, or is served from memory.
 """
 import json
 import os
@@ -46,6 +46,27 @@ def render(programs, answers) -> str:
 PER_PLATFORM = {"MATH_PLATFORM"}
 
 
+# Lists whose answers depend on the local time zone. Chrome takes it from TZ; every other list is recorded in UTC.
+ZONES = {
+    "DATE_PARSE": "Asia/Kolkata",
+    "DATE_PARSE_RANDOM": "Asia/Kolkata",
+    "DATE_IN_NEW_YORK": "America/New_York",
+    "DATE_IN_KOLKATA": "Asia/Kolkata",
+    "DATE_IN_LORD_HOWE": "Australia/Lord_Howe",
+    "DATE_IN_APIA": "Pacific/Apia",
+    "DATE_IN_CASABLANCA": "Africa/Casablanca",
+    "DATE_CHANGES_NEW_YORK": "America/New_York",
+    "DATE_CHANGES_KOLKATA": "Asia/Kolkata",
+    "DATE_CHANGES_LORD_HOWE": "Australia/Lord_Howe",
+    "DATE_CHANGES_APIA": "Pacific/Apia",
+    "DATE_CHANGES_CASABLANCA": "Africa/Casablanca",
+}
+
+
+# Lists of programs of several files, which chrome_modules.mjs loads as modules.
+MODULES = {"MODULES", "MODULES_GENERATED", "NAMESPACES", "NAMESPACES_GENERATED"}
+
+
 def own_platform(name: str) -> str:
     """The suffix of a per-platform list's file: `.linux-x86_64`, `.macos-aarch64`, `.windows-x86_64`."""
     if name not in PER_PLATFORM:
@@ -71,13 +92,18 @@ def main() -> int:
             if wanted and name not in wanted:
                 continue
             answers_path = pathlib.Path(tmp) / f"{name}.answers"
+            zone = ZONES.get(name, "UTC")
+            tool = "chrome_modules.mjs" if name in MODULES else "chrome_contract.mjs"
             subprocess.run(
-                ["node", str(ROOT / "tools" / "sg" / "oracle" / "chrome_contract.mjs"), str(ROOT / "tools" / "parity_oracle"), str(path), str(answers_path)],
+                ["node", str(ROOT / "tools" / "sg" / "oracle" / tool), str(ROOT / "tools" / "parity_oracle"), str(path), str(answers_path)],
+                env=dict(os.environ, TZ=zone),
                 check=True,
             )
             reply = json.loads(answers_path.read_text(encoding="utf-8"))
             if reply["chrome"] != PINNED:
                 raise SystemExit(f"this is Chrome {reply['chrome']}, not the pinned {PINNED}")
+            if not reply["inZone"]:
+                raise SystemExit(f"{name}: Chrome's time zone is {reply['zone']}, not {zone}")
             programs = json.loads(path.read_text(encoding="utf-8"))
             text = render(programs, reply["results"])
             (OUT / f"{name}{own_platform(name)}.txt").write_bytes(text.encode("utf-8", "surrogatepass"))
