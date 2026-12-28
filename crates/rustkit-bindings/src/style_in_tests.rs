@@ -320,3 +320,10 @@ fn modern_white_space_supports_keyword_pairs() {
         CSS.supports('text-wrap-mode', 'balance')].join()";
     assert_eq!(answer("<!doctype html><body>", js), "true,true,false,false,true,true,false");
 }
+
+#[test]
+fn modern_white_space_requires_css_separators() {
+    let js = "[CSS.supports('white-space', 'preserve-breaks nowrap'), \
+        CSS.supports('white-space', 'preserve-breaks\\u00a0nowrap')].join()";
+    assert_eq!(answer("<!doctype html><body>", js), "true,false");
+}
