@@ -311,3 +311,23 @@ fn important_keywords_win_over_later_normal_rules() {
     let all = cascade("p{all:revert!important} p{display:inline;color:red}", Some(&parent), "p");
     assert_eq!((all.display, all.color), (rustkit_css::Display::Block, parent.color));
 }
+
+/// Chrome for Testing 148.0.7778.216. Each invalid declaration leaves pre-line intact.
+#[test]
+fn modern_white_space_keywords_and_longhands() {
+    use rustkit_css::WhiteSpace::*;
+    for (value, expected) in [
+        ("collapse", Normal), ("wrap", Normal), ("preserve", PreWrap),
+        ("preserve nowrap", Pre), ("wrap preserve", PreWrap),
+        ("preserve-breaks", PreLine), ("collapse nowrap", Nowrap),
+        ("break-spaces wrap", BreakSpaces), ("wrap wrap", PreLine),
+        ("pre wrap", PreLine), ("preserve-spaces", PreLine),
+        ("pre;text-wrap-mode:wrap", PreWrap), ("pre-wrap;text-wrap:nowrap", Pre),
+        ("nowrap;white-space-collapse:preserve", Pre),
+        ("pre;white-space-collapse:initial", Nowrap),
+        ("pre;text-wrap-mode:initial", PreWrap),
+    ] {
+        let style = cascade(&format!("div{{white-space:pre-line;white-space:{value}}}"), None, "div");
+        assert_eq!(style.white_space, expected, "{value}");
+    }
+}

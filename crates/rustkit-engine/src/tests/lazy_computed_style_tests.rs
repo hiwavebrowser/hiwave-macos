@@ -413,3 +413,14 @@ fn inner_text_sees_a_query_container_in_a_descendant_shadow_tree() {
     assert_eq!(got, "kept");
     assert_eq!(forced(&e, view) - before, 1, "a container in a shadow tree below: the layout path");
 }
+
+#[test]
+fn modern_white_space_reaches_layout_and_computed_style() {
+    let (mut e, v) = engine_with("<!doctype html><style>div{width:1px;font:16px/20px monospace}\
+        #a{white-space:nowrap preserve-breaks} #b{white-space:break-spaces nowrap}\
+        #c{white-space:preserve nowrap;text-wrap-mode:wrap}</style>\
+        <div id=a>aa bb</div><div id=b>aa   bb</div><div id=c>aa bb</div>");
+    let result = run(&mut e, v, "['a','b','c'].map(function(id){var n=document.getElementById(id),\
+        s=getComputedStyle(n);return [s.whiteSpace,s.whiteSpaceCollapse,s.textWrapMode,n.offsetHeight].join()}).join('|')");
+    assert_eq!(result, "preserve-breaks nowrap,preserve-breaks,nowrap,20|break-spaces nowrap,break-spaces,nowrap,20|pre-wrap,preserve,wrap,40");
+}
