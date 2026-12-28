@@ -215,7 +215,7 @@ fn check_dtf<S: Store>(cx: &Scope<'_, S>, this: Local, method: &str) -> Result<(
 }
 
 fn time_arg<S: Store>(cx: &Scope<'_, S>, val: Local) -> Result<i64, Halt> {
-    let ms = if cx.is_undefined(val) { cx.now() } else { cx.to_number(val)? };
+    let ms = if cx.is_undefined(val) { cx.now()? } else { cx.to_number(val)? };
     if !ms.is_finite() || ms.abs() > FURTHEST {
         return Err(cx.range_error("Invalid time value"));
     }
