@@ -61,6 +61,8 @@ def read(path):
 
 def check(boa=BOA):
     """Problems with the index and the patch files; empty when all is well."""
+    if not (boa / "PATCHES.md").exists():
+        return []
     lines, problems = index_lines(boa)
     text = read(boa / "PATCHES.md")
     if any(l.startswith("## Patch") for l in text.split("\n")):

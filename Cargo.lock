@@ -614,14 +614,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "boa_gc"
-version = "0.22.0"
-dependencies = [
- "boa_macros",
- "hashbrown 0.17.1",
-]
-
-[[package]]
 name = "boa_icu_provider"
 version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -649,10 +641,7 @@ dependencies = [
 [[package]]
 name = "boa_interner"
 version = "0.22.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "317c631e791f5cb7d0017e43c0a758b0eaffd40c34c4c360e2a6be7752b78cd1"
 dependencies = [
- "boa_gc",
  "boa_macros",
  "hashbrown 0.17.1",
  "indexmap 2.14.2",
@@ -8713,7 +8702,3 @@ dependencies = [
  "syn 2.0.113",
  "winnow 0.7.14",
 ]
-
-[[patch.unused]]
-name = "boa_engine"
-version = "0.22.0"
