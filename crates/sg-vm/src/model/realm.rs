@@ -138,6 +138,9 @@ impl Model {
         if current == realm {
             return;
         }
+        if heap.realms.get(realm as usize).and_then(|r| r.as_ref()).is_none() {
+            return;
+        }
         if let Some(slot) = heap.realms[current as usize].as_mut() {
             for i in 0..intrinsic::FLOOR {
                 if !is_agent_register(i) {
@@ -145,9 +148,7 @@ impl Model {
                 }
             }
         }
-        let Some(target) = heap.realms.get_mut(realm as usize).and_then(|r| r.as_mut()) else {
-            return;
-        };
+        let target = heap.realms[realm as usize].as_mut().expect("checked live");
         for i in 0..intrinsic::FLOOR {
             if !is_agent_register(i) {
                 self.registers[i].set(target.regs[i]);

@@ -1117,6 +1117,11 @@ impl Store for HeapStore {
             return;
         }
         let mut realms = self.roots.realms.borrow_mut();
+        if realms.get(realm as usize).and_then(|r| r.as_ref()).is_none() {
+            // Dropped realm (e.g. a removed iframe whose objects are still held by JS):
+            // stay in the caller's live realm without disturbing its globals or registers.
+            return;
+        }
         let mut active_globals = self.roots.globals.borrow_mut();
         let regs = &self.roots.registers;
         if let Some(slot) = realms[current as usize].as_mut() {
@@ -1127,11 +1132,7 @@ impl Store for HeapStore {
             }
             std::mem::swap(&mut *active_globals, &mut slot.globals);
         }
-        let Some(target) = realms.get_mut(realm as usize).and_then(|r| r.as_mut()) else {
-            // Dropped realm (e.g. a removed iframe whose objects are still held by JS):
-            // stay in the caller's live realm so held getters/closures run without panicking.
-            return;
-        };
+        let target = realms[realm as usize].as_mut().expect("checked live");
         for i in 0..intrinsic::FLOOR {
             if !is_agent_register(i) {
                 regs[i].set(target.regs[i]);

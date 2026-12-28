@@ -804,7 +804,10 @@ impl SgRuntime {
         if install {
             self.vm.unpin(func_handle);
         }
-        if drain_jobs {
+        let pending_grace = self.deadline.armed.get()
+            && !self.deadline.graced.get()
+            && (self.deadline.hit.get() || self.deadline.interrupted());
+        if drain_jobs && !pending_grace {
             self.finish_turn(val)
         } else {
             self.sync_work_counters();
