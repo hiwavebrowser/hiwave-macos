@@ -285,7 +285,7 @@ fn host_eval_script<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<
 
 fn host_detach_buffer<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     let arg = args.get(0);
-    if !cx.is_object(arg) || cx.class(arg) != Class::Buffer {
+    if !cx.is_object(arg) || cx.class(arg) != Class::ArrayBuffer {
         return Err(cx.type_error("detachArrayBuffer: not an ArrayBuffer"));
     }
     let bytes = cx.slot(arg, 0)?;
