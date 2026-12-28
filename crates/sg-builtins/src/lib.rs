@@ -41,6 +41,7 @@ mod shared_buffer;
 mod sort;
 mod string;
 mod symbol;
+pub(crate) mod temporal;
 mod typed;
 pub use shared_buffer::install as install_shared_array_buffer;
 pub use typed::{blank_pixels, host_buffer, host_byte_array};
@@ -118,6 +119,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     regexp::install(&cx)?;
     set::install(&cx)?;
     string::install(&cx)?;
+    temporal::install(&cx)?;
     weak::install(&cx)?;
     // The realm made `print` before any of these; a shell adds it after them.
     cx.move_last(global, names::PRINT)

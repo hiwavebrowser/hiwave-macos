@@ -81,7 +81,7 @@ pub(crate) fn install<S: Store>(outer: &Scope<'_, S>) -> Result<(), Halt> {
             built("toLocaleString", 0, to_locale_string::<S>),
             built("toLocaleDateString", 0, to_locale_date_string::<S>),
             built("toLocaleTimeString", 0, to_locale_time_string::<S>),
-            lacking("toTemporalInstant"),
+            built("toTemporalInstant", 0, to_temporal_instant::<S>),
         ],
     )?;
     let to_primitive = cx.function("[Symbol.toPrimitive]", 1, to_primitive::<S>)?;
@@ -441,6 +441,11 @@ fn to_locale_date_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> 
 fn to_locale_time_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let time = this_time_of(cx, &args, "toLocaleTimeString")?;
     crate::intl::date_time_format::date_to_locale(cx, time, args.get(0), args.get(1), crate::intl::date_time_format::DateDefaults::Time)
+}
+
+fn to_temporal_instant<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let time = this_time_of(cx, &args, "toTemporalInstant")?;
+    crate::temporal::instant::from_date_ms(cx, time)
 }
 
 fn to_utc_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
