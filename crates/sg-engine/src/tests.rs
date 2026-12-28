@@ -170,9 +170,9 @@ fn lone_surrogates_are_made_well_formed() {
 
 #[test]
 fn the_shells_state_cannot_be_reached_by_the_program_or_its_jobs() {
-    // R2 should-fix (a): a job (or the program) that writes the reserved names, or calls them, cannot change the end or the lines.
+    // The shell keeps its state outside the global object, including during promise jobs.
     assert_eq!(run("Promise.resolve().then(() => { globalThis.__sg_end = 'Hijack'; globalThis.__sg_entry = () => 'x'; });"), "# ok\n");
-    assert_eq!(run("print('a'); __sg_run('print(\"again\"); throw 1'); delete globalThis.__sg_end; print('b');"), "a\nb\n# ok\n");
+    assert_eq!(run("print('a'); if (typeof __sg_run !== 'undefined') throw 1; delete globalThis.__sg_end; print('b');"), "a\nb\n# ok\n");
     assert_eq!(run("throw new RangeError('r'); "), "# throw RangeError\n");
     assert_eq!(run("Promise.resolve().then(() => { __sg_run = 1; }); throw new RangeError('r');"), "# throw RangeError\n");
 }
@@ -391,19 +391,10 @@ fn escaped_get_is_not_the_getter_keyword_and_same_line_method_stays_syntax_error
 }
 
 #[test]
-fn error_prototype_stack_getter_throws_on_non_object_this() {
-    // Spec: get Error.prototype.stack throws TypeError when this is not an Object.
+fn chrome_148_exposes_stack_on_error_instances() {
     assert_eq!(
-        run("var get = Object.getOwnPropertyDescriptor(Error.prototype, 'stack').get; function caught(v) { try { get.call(v); return 'no-throw'; } catch (e) { return e.name; } } print(caught(undefined), caught(null), caught(1), caught(''), caught(true));"),
-        "TypeError TypeError TypeError TypeError TypeError\n# ok\n"
-    );
-}
-
-#[test]
-fn error_prototype_stack_getter_returns_undefined_without_error_data() {
-    assert_eq!(
-        run("var get = Object.getOwnPropertyDescriptor(Error.prototype, 'stack').get; print(String(get.call({})), String(get.call(Error.prototype)), typeof get.call(new Error('x')));"),
-        "undefined undefined string\n# ok\n"
+        run("print(typeof Object.getOwnPropertyDescriptor(Error.prototype, 'stack'), typeof Object.getOwnPropertyDescriptor(new Error(), 'stack').get);"),
+        "undefined function\n# ok\n"
     );
 }
 
@@ -435,14 +426,14 @@ fn function_prototype_has_four_caller_and_arguments_accessors() {
 }
 
 #[test]
-fn caller_inside_a_generator_looks_no_further_than_its_frame() {
+fn chrome_148_exposes_the_active_generator_caller() {
     assert_eq!(
         run("function g() {} function* gen() { yield g.caller; } function deep(n) { var a, b, c; return n ? deep(n - 1) : gen().next().value; } print(deep(40));"),
         "null\n# ok\n"
     );
     assert_eq!(
         run("function g() { return g.caller; } function* gen() { yield g(); } print(gen().next().value);"),
-        "null\n# ok\n"
+        "function* gen() { yield g(); }\n# ok\n"
     );
 }
 
@@ -483,6 +474,6 @@ fn function_arguments_of_a_running_call_are_what_it_was_passed() {
     assert_eq!(
         run("function rest(a, ...r) { return rest.arguments; } function preset(a, b = 1) { return preset.arguments; } print(rest(1, 2), preset(1)); \
              function g() {} function* gen() { yield g.arguments; } print(gen().next().value);"),
-        "null null\nnull\n# ok\n"
+        "[object Arguments] [object Arguments]\nnull\n# ok\n"
     );
 }

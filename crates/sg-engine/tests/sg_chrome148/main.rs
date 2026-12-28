@@ -66,11 +66,9 @@ fn same(programs: Vec<String>) {
         let mut bad = Vec::new();
         for source in programs {
             let want = SgEngine::with_stress(0).try_run(&source).expect("generated program").render();
-            for stress in [1] {
-                let got = SgEngine::with_stress(stress).try_run(&source).map(|o| o.render());
-                if got.as_deref() != Ok(&want) {
-                    bad.push(format!("--- stress {stress}\n{source}\n--- ordinary\n{want}--- sg\n{got:?}\n"));
-                }
+            let got = SgEngine::with_stress(1).try_run(&source).map(|o| o.render());
+            if got.as_deref() != Ok(&want) {
+                bad.push(format!("--- program\n{source}\n--- ordinary\n{want}--- stress\n{got:?}\n"));
             }
         }
         bad
