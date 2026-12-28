@@ -325,12 +325,15 @@ fn to_json<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
 fn to_locale_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let zdt = unwrap(cx, args.this())?;
-    crate::intl::date_time_format::date_to_locale(
+    let provider = tz_provider();
+    let tz_id = zdt.time_zone().identifier_with_provider(&provider).map_err(|e| to_halt(cx, e))?;
+    crate::intl::date_time_format::zoned_to_locale(
         cx,
-        zdt.epoch_milliseconds() as f64,
+        zdt.epoch_milliseconds(),
+        &tz_id,
+        zdt.calendar().identifier(),
         args.get(0),
         args.get(1),
-        crate::intl::date_time_format::DateDefaults::All,
     )
 }
 

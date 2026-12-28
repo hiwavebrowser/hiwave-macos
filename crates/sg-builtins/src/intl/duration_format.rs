@@ -142,32 +142,22 @@ fn supported_nu(nu: &str) -> Option<&str> {
     SUPPORTED.split_ascii_whitespace().find(|s| s.eq_ignore_ascii_case(nu))
 }
 
-fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    if args.new_target().is_none() {
-        return Err(cx.type_error("Constructor Intl.DurationFormat requires 'new'"));
-    }
-    let default = cx.get(args.callee(), names::PROTOTYPE)?;
-    let proto = match args.new_target() {
-        Some(target) if !cx.same(target, args.callee()) => {
-            let own = cx.get(target, names::PROTOTYPE)?;
-            if cx.is_object(own) { own } else { default }
-        }
-        _ => default,
-    };
-    let made = cx.object_with(proto, Class::DurationFormat, SLOTS)?;
-
-    let list = canonical_list(cx, args.get(0))?;
+fn init_duration_format<S: Store>(
+    cx: &Scope<'_, S>,
+    locales: Local,
+    options: Local,
+) -> Result<(Config, String, String), Halt> {
+    let list = canonical_list(cx, locales)?;
     let chosen_tag = list.first().map(String::as_str);
     let resolved_locale = chosen_tag
         .map(|t| base_locale_of(t).to_owned())
         .or_else(|| cx.locale().map(str::to_owned))
         .ok_or(Halt::Unsupported("the locale of a host that gives none, or another than English"))?;
 
-    let given = args.get(1);
-    if !cx.is_undefined(given) && !cx.is_object(given) {
+    if !cx.is_undefined(options) && !cx.is_object(options) {
         return Err(cx.type_error("Options must be an object"));
     }
-    let opts = Options::new(cx, given, "Intl.DurationFormat")?;
+    let opts = Options::new(cx, options, "Intl.DurationFormat")?;
     opts.one_of("localeMatcher", &["best fit", "lookup"])?;
 
     let nu_opt = match opts.get("numberingSystem")? {
@@ -198,8 +188,39 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 
     let (styles, displays) = read_unit_options(cx, &opts, base_style)?;
     let frac_digits = opts.number("fractionalDigits", 0, 9)?.map(|n| n as u8);
-    let cfg = Config { base_style, styles, displays, frac_digits };
+    Ok((Config { base_style, styles, displays, frac_digits }, final_locale, num_sys))
+}
 
+pub(crate) fn duration_to_locale<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    dur_val: Local<'s>,
+    locales: Local<'s>,
+    options: Local<'s>,
+) -> Out<'s> {
+    let (cfg, locale, nu) = init_duration_format(cx, locales, options)?;
+    let rec = to_duration_record(cx, dur_val)?;
+    let parts = format_duration(cfg, &locale, &nu, &rec);
+    let mut text = String::new();
+    for p in parts {
+        text.push_str(&p.value);
+    }
+    cx.string(&text)
+}
+
+fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    if args.new_target().is_none() {
+        return Err(cx.type_error("Constructor Intl.DurationFormat requires 'new'"));
+    }
+    let default = cx.get(args.callee(), names::PROTOTYPE)?;
+    let proto = match args.new_target() {
+        Some(target) if !cx.same(target, args.callee()) => {
+            let own = cx.get(target, names::PROTOTYPE)?;
+            if cx.is_object(own) { own } else { default }
+        }
+        _ => default,
+    };
+    let made = cx.object_with(proto, Class::DurationFormat, SLOTS)?;
+    let (cfg, final_locale, num_sys) = init_duration_format(cx, args.get(0), args.get(1))?;
     cx.set_slot(made, PACKED, cx.number(cfg.pack()));
     cx.set_slot(made, LOCALE, cx.string(&final_locale)?);
     cx.set_slot(made, NU, cx.string(&num_sys)?);
