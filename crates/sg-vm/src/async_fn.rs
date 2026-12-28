@@ -1,5 +1,5 @@
 //! Async functions and `await`: suspended frame state and resumption through the promise job queue.
-use crate::generator::{Sent, DONE, FRAME, HOW, PC, RUNNING, STATE, VALUE, WAITING};
+use crate::generator::{Sent, DONE, FRAME, HOW, MODULE_WAIT, PC, RUNNING, STATE, VALUE, WAITING};
 use crate::interp::{Failure, Halt, Vm, RESERVE};
 use crate::registers::kept;
 use crate::scope::{Local, Scope};
@@ -104,6 +104,10 @@ impl<S: Store> Vm<S> {
         }
         if self.store.class(state.get()) == Class::AsyncGenerator {
             return self.resume_async_gen(state, value, throws);
+        }
+        if self.store.slot(state.get(), STATE).as_int32() == Some(MODULE_WAIT) {
+            let id = self.store.slot(state.get(), VALUE).as_int32().unwrap_or(0) as u32;
+            return self.on_module_settled(id, value.get(), throws);
         }
         let store = &self.store;
         if self.too_deep() {

@@ -36,6 +36,8 @@ const START: i32 = 0;
 pub(crate) const WAITING: i32 = 1;
 pub(crate) const RUNNING: i32 = 2;
 pub(crate) const DONE: i32 = 3;
+/// Marker in slot `STATE` of a waiter object notifying an async module's settlement.
+pub(crate) const MODULE_WAIT: i32 = 4;
 
 type R<T> = Result<T, Halt>;
 

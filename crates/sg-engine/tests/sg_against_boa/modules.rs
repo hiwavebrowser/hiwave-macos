@@ -145,7 +145,7 @@ fn what_modules_lack_stops_the_program() {
                 assert_eq!(SgEngine::with_stress(stress).try_run_modules(&files(program)), Err(why.to_owned()), "{program}");
             }
         }
-        for program in ["//// m.js\nimport.meta.resolve('./a.js');", "//// m.js\nawait 1;", "//// m.js\nimport('./m.js');"] {
+        for program in ["//// m.js\nimport.meta.resolve('./a.js');", "//// m.js\nimport('./m.js');"] {
             let got = SgEngine::with_stress(0).try_run_modules(&files(program));
             assert!(got.is_err(), "{program}: {got:?}");
         }
@@ -177,5 +177,52 @@ fn a_module_stopped_by_the_interrupt_word_stays_stopped() {
         let check = vm.load(&sg_bytecode::compile("print(runs, b, typeof user);", 1 << 20).expect("compiles")).expect("verifies");
         assert!(vm.run(check).is_ok());
         assert_eq!(vm.output(), ["1 1 undefined"]);
+    });
+}
+
+#[test]
+fn top_level_await_in_modules_matches_spec() {
+    let cases = [
+        // Basic TLA + live exported binding read by parent after settlement.
+        (
+            "//// m.js\nimport { x } from './a.js'; print('m:' + x);\n//// a.js\nexport let x = 0; x = await Promise.resolve(42);",
+            "m:42\n# ok\n",
+        ),
+        // Parallel sibling TLA ordering: a1, b1 start before either resumes, then a2, b2, then main.
+        (
+            "//// m.js\nimport './a.js'; import './b.js'; globalThis.log.push('m'); print(globalThis.log.join());\n//// a.js\nglobalThis.log = globalThis.log || []; globalThis.log.push('a1'); await Promise.resolve(); globalThis.log.push('a2');\n//// b.js\nglobalThis.log = globalThis.log || []; globalThis.log.push('b1'); await Promise.resolve(); globalThis.log.push('b2');",
+            "a1,b1,a2,b2,m\n# ok\n",
+        ),
+        // Diamond async dependency: leaf runs once, a runs before b, then m.
+        (
+            "//// m.js\nimport { a } from './a.js'; import { b } from './b.js'; print(globalThis.log.join(), a, b);\n//// a.js\nimport { v } from './leaf.js'; globalThis.log.push('a'); export const a = v + 1;\n//// b.js\nimport { v } from './leaf.js'; globalThis.log.push('b'); export const b = v + 2;\n//// leaf.js\nglobalThis.log = ['l1']; export const v = await Promise.resolve(10); globalThis.log.push('l2');",
+            "l1,l2,a,b 11 12\n# ok\n",
+        ),
+        // Rejection in TLA dependency skips parent and propagates throw.
+        (
+            "//// m.js\nimport './bad.js'; print('unreachable');\n//// bad.js\nawait Promise.resolve(); throw new TypeError('tla-boom');",
+            "# throw TypeError: tla-boom\n",
+        ),
+        // Top-level `for await` and `await using` in a module.
+        (
+            "//// m.js\nconst log = []; async function* g() { yield 1; yield 2; } { await using r = { async [Symbol.asyncDispose]() { await Promise.resolve(); log.push('disp'); } }; for await (const x of g()) log.push(x); } print(log.join());",
+            "1,2,disp\n# ok\n",
+        ),
+        // Cyclic module with TLA dependency.
+        (
+            "//// m.js\nimport { bVal } from './b.js'; export const mVal = 'm'; print(bVal, mVal);\n//// b.js\nimport './m.js'; export const bVal = await Promise.resolve('b');",
+            "b m\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (program, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run_modules(&files(program)).as_deref(),
+                    Ok(expected),
+                    "{program}"
+                );
+            }
+        }
     });
 }
