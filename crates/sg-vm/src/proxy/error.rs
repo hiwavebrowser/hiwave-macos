@@ -90,8 +90,8 @@ impl<S: Store> Vm<S> {
         self.unworded(ErrorKind::Type, fallback)
     }
 
-    /// Formats a property key as V8 shows it inside proxy error messages.
-    pub(super) fn proxy_key_text(&self, key: Key) -> String {
+    /// Formats a property key as V8 shows it inside error messages.
+    pub(crate) fn proxy_key_text(&self, key: Key) -> String {
         match key {
             Key::Index(i) => i.to_string(),
             Key::Name(atom) => self.store.with_string(self.store.atom(atom), String::from_utf16_lossy),
@@ -107,6 +107,48 @@ impl<S: Store> Vm<S> {
             }
             Key::Private(_) => String::new(),
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn nullish_key_error(&self, verb: &str, gerund: &str, base: S::V, key: Key) -> Halt {
+        let who = if base.kind() == Kind::Null { "null" } else { "undefined" };
+        let name = self.proxy_key_text(key);
+        let msg = if name.is_empty() {
+            format!("Cannot {verb} properties of {who}")
+        } else {
+            format!("Cannot {verb} properties of {who} ({gerund} '{name}')")
+        };
+        self.unworded(ErrorKind::Type, &msg)
+    }
+
+    /// Formats a nullish element-access error without invoking user `toString`/`valueOf` on `key`.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn nullish_val_error(&self, verb: &str, gerund: &str, base: S::V, key: S::V) -> Halt {
+        let who = if base.kind() == Kind::Null { "null" } else { "undefined" };
+        let label = match key.kind() {
+            Kind::String => Some(self.store.with_string(key, String::from_utf16_lossy)),
+            Kind::Int32 => Some(key.as_int32().unwrap_or(0).to_string()),
+            Kind::Double => Some(number_to_string(key.as_f64().unwrap_or(f64::NAN))),
+            Kind::Bool => Some(if key.as_bool().unwrap_or(false) { "true" } else { "false" }.to_owned()),
+            Kind::Null => Some("null".to_owned()),
+            Kind::Undefined => Some("undefined".to_owned()),
+            Kind::Symbol => {
+                let desc = self.store.symbol_description(key);
+                Some(if desc.is_undefined() {
+                    "Symbol()".to_owned()
+                } else {
+                    format!("Symbol({})", self.store.with_string(desc, String::from_utf16_lossy))
+                })
+            }
+            Kind::BigInt | Kind::Object | Kind::Hole => None,
+        };
+        let msg = match label {
+            Some(name) => format!("Cannot {verb} properties of {who} ({gerund} '{name}')"),
+            None => format!("Cannot {verb} properties of {who}"),
+        };
+        self.unworded(ErrorKind::Type, &msg)
     }
 
     /// Formats a value briefly without running user code, matching V8's proxy error messages.

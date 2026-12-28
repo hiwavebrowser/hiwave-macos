@@ -247,15 +247,16 @@ impl<S: Store> Vm<S> {
         }
         match self.primitive_proto(v.kind()) {
             Some(proto) => self.get_from(self.registers()[proto].get(), key, base),
-            None => Err(self.unworded(ErrorKind::Type, &format!("Cannot read properties of {}", if v.kind() == Kind::Null { "null" } else { "undefined" }))),
+            None => Err(self.nullish_key_error("read", "reading", v, key)),
         }
     }
 
     /// `o[k]`: the object is checked before the key is converted.
     #[inline(never)]
     pub(crate) fn get_element(&self, base: &Cell<S::V>, key: &Cell<S::V>) -> R<S::V> {
-        if base.get().is_nullish() {
-            return Err(self.unworded(ErrorKind::Type, &format!("Cannot read properties of {}", if base.get().kind() == Kind::Null { "null" } else { "undefined" })));
+        let v = base.get();
+        if v.is_nullish() {
+            return Err(self.nullish_val_error("read", "reading", v, key.get()));
         }
         let key = self.to_key(key)?;
         self.get(base, key)
@@ -454,7 +455,7 @@ impl<S: Store> Vm<S> {
             self.set(base, key, value, base)?
         } else {
             match self.primitive_proto(v.kind()) {
-                None => return Err(self.unworded(ErrorKind::Type, &format!("Cannot set properties of {}", if v.kind() == Kind::Null { "null" } else { "undefined" }))),
+                None => return Err(self.nullish_key_error("set", "setting", v, key)),
                 Some(proto) => {
                     let own = v.kind() == Kind::String && (key == names::LENGTH || matches!(key, Key::Index(i) if self.store.with_string(v, |s| (i as usize) < s.len())));
                     !own && self.set(&self.registers()[proto], key, value, base)?
@@ -469,8 +470,9 @@ impl<S: Store> Vm<S> {
 
     #[inline(never)]
     pub(crate) fn set_element(&self, base: &Cell<S::V>, key: &Cell<S::V>, value: &Cell<S::V>, strict: bool) -> R<()> {
-        if base.get().is_nullish() {
-            return Err(self.unworded(ErrorKind::Type, &format!("Cannot set properties of {}", if base.get().kind() == Kind::Null { "null" } else { "undefined" })));
+        let v = base.get();
+        if v.is_nullish() {
+            return Err(self.nullish_val_error("set", "setting", v, key.get()));
         }
         let key = self.to_key(key)?;
         self.assign(base, key, value, strict)

@@ -307,16 +307,43 @@ fn vm_type_errors_expose_messages_and_module_exports_async_and_generators() {
         "TypeError:true:true|TypeError:true:true|TypeError:true:true|TypeError:true:true",
     );
 
-    // Uncaught VM TypeError reports a non-empty message to ErrorReport when keep_text is true.
+    // Uncaught VM TypeError reports a non-empty message (with property name) to ErrorReport when keep_text is true.
     let err = rt.evaluate_script("const o = null; o.boom;");
     assert!(err.is_err());
     let reports = rt.take_error_reports();
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].name, Some("TypeError"));
-    assert!(
-        reports[0].message.as_deref().is_some_and(|m| !m.is_empty()),
-        "expected non-empty TypeError message in ErrorReport, got {:?}",
+    assert_eq!(
+        reports[0].message.as_deref(),
+        Some("Cannot read properties of null (reading 'boom')"),
+        "expected property-named TypeError message in ErrorReport, got {:?}",
         reports[0]
+    );
+
+    // Bracket read/write and setting on nullish values include the property name without running key coercion.
+    assert_str(
+        rt.evaluate_script(
+            "(() => {\n\
+                let coerced = false;\n\
+                const k = { toString() { coerced = true; return 'bad'; } };\n\
+                const msgs = [\n\
+                    () => { const u = undefined; return u.foo; },\n\
+                    () => { const u = undefined; return u['bar']; },\n\
+                    () => { const u = undefined; return u[0]; },\n\
+                    () => { const n = null; n.baz = 1; },\n\
+                    () => { const u = undefined; u['qux'] = 1; },\n\
+                    () => { const u = undefined; return u[k]; },\n\
+                ].map(fn => { try { fn(); return ''; } catch (e) { return e.message; } });\n\
+                return msgs.join('|') + '|coerced=' + coerced;\n\
+            })()",
+        )
+        .unwrap(),
+        "Cannot read properties of undefined (reading 'foo')|\
+         Cannot read properties of undefined (reading 'bar')|\
+         Cannot read properties of undefined (reading '0')|\
+         Cannot set properties of null (setting 'baz')|\
+         Cannot set properties of undefined (setting 'qux')|\
+         Cannot read properties of undefined|coerced=false",
     );
 
     // ES module exporting default/named async functions, generators, and async generators.
