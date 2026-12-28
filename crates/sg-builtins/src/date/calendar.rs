@@ -4,13 +4,13 @@
 //! a leap year adds is the last of its year. A month's first day in such a year is `(153 * m + 2) / 5`: the lengths
 //! from March on repeat 31, 30, 31, 30, 31, which is 153 days in five months.
 
-pub(super) const DAY: i64 = 86_400_000;
+pub(crate) const DAY: i64 = 86_400_000;
 const ERA: i64 = 146_097;
 /// Days from 0000-03-01 to 1970-01-01.
 const TO_1970: i64 = 719_468;
 
 /// The number of day `day` of `month` (1 to 12). The day may be any: the 31st of a shorter month is in the next one.
-pub(super) fn day_number(year: i64, month: i64, day: i64) -> i64 {
+pub(crate) fn day_number(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let (era, of_era) = (year.div_euclid(400), year.rem_euclid(400));
     let from_march = (month + 9) % 12;
@@ -18,7 +18,7 @@ pub(super) fn day_number(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// The year, the month (1 to 12) and the day of the month of a day's number.
-pub(super) fn year_month_day(number: i64) -> (i64, i64, i64) {
+pub(crate) fn year_month_day(number: i64) -> (i64, i64, i64) {
     let number = number + TO_1970;
     let (era, of_era) = (number.div_euclid(ERA), number.rem_euclid(ERA));
     // Without the leap days before it, a day's place in the era gives its year by a plain division.
@@ -31,7 +31,7 @@ pub(super) fn year_month_day(number: i64) -> (i64, i64, i64) {
 }
 
 /// 0 for Sunday.
-pub(super) fn weekday(number: i64) -> i64 {
+pub(crate) fn weekday(number: i64) -> i64 {
     (number + 4).rem_euclid(7)
 }
 

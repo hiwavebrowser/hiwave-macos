@@ -102,7 +102,6 @@ const TAG_LISTS: &[&str] = &[
 
 /// What is not built.
 const MUST_STOP: &[&str] = &[
-    "print(typeof Intl.DateTimeFormat);",
     "new Intl.PluralRules('ko');",
     "new Intl.PluralRules('en', {notation: 'scientific'});",
     "print(new Intl.NumberFormat().format(5));",
@@ -112,6 +111,43 @@ const MUST_STOP: &[&str] = &[
     "print((5).toLocaleString('en', {roundingPriority: 'lessPrecision'}));",
     "try { (5).toLocaleString('\\ud800'); } catch (e) { print(e.message); }",
 ];
+
+#[test]
+fn date_time_format_and_date_to_locale_work() {
+    let cases = [
+        (
+            "var dtf = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false}); print(dtf.format(0), dtf.resolvedOptions().timeZone, dtf.resolvedOptions().hourCycle, dtf.resolvedOptions().hour12);",
+            "01/01/1970, 00:00:00 UTC h23 false\n# ok\n",
+        ),
+        (
+            "var dtf = new Intl.DateTimeFormat('en-US', {timeZone: 'America/New_York', dateStyle: 'long', timeStyle: 'short'}); print(dtf.format(Date.UTC(2024, 6, 4, 16, 30)), dtf.format(Date.UTC(2024, 0, 15, 16, 30)));",
+            "July 4, 2024 at 12:30 PM January 15, 2024 at 11:30 AM\n# ok\n",
+        ),
+        (
+            "var dtf = new Intl.DateTimeFormat('en-US', {timeZone: '+05:30', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'shortOffset'}); print(dtf.format(0), dtf.formatToParts(0).map(p => p.type).join(','));",
+            "Jan 1, 1970, 5:30 AM GMT+5:30 month,literal,day,literal,year,literal,hour,literal,minute,literal,dayPeriod,literal,timeZoneName\n# ok\n",
+        ),
+        (
+            "var dtf = new Intl.DateTimeFormat('en-US', {timeZone: 'UTC'}); print(dtf.formatRange(0, 86400000), dtf.formatRange(0, 0)); print(new Date(0).toLocaleDateString('en-US', {timeZone: 'UTC'}), new Date(NaN).toLocaleString('en-US', {timeZone: 'UTC'}));",
+            "1/1/1970 \u{2013} 1/2/1970 1/1/1970\n1/1/1970 Invalid Date\n# ok\n",
+        ),
+        (
+            "var errs = []; try { new Intl.DateTimeFormat('en', {dateStyle: 'short', year: 'numeric'}); } catch (e) { errs.push(e.name); } try { new Intl.DateTimeFormat('en', {timeZone: 'Invalid/Zone'}); } catch (e) { errs.push(e.name); } try { new Intl.DateTimeFormat('en', {timeZone: 'UTC'}).format(NaN); } catch (e) { errs.push(e.name); } print(errs.join());",
+            "TypeError,RangeError,RangeError\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}
 
 #[test]
 fn extended_bcp47_tags_and_locale_extensions_work() {
