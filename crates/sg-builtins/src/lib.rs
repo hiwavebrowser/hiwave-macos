@@ -37,6 +37,7 @@ mod proxy;
 mod reflect;
 mod regexp;
 mod set;
+mod shadow_realm;
 mod shared_buffer;
 mod sort;
 mod string;
@@ -118,6 +119,7 @@ pub fn install<S: Store>(vm: &Vm<S>) -> Result<(), Halt> {
     reflect::install(&cx)?;
     regexp::install(&cx)?;
     set::install(&cx)?;
+    shadow_realm::install(&cx)?;
     string::install(&cx)?;
     temporal::install(&cx)?;
     weak::install(&cx)?;

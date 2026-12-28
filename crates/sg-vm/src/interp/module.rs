@@ -76,6 +76,11 @@ impl<S: Store> Vm<S> {
         self.modules.borrow().graph.code(module).requests.clone()
     }
 
+    /// Sorted `(key, value)` import attributes for each request in [`Self::module_requests`].
+    pub fn module_request_attributes(&self, module: ModuleId) -> Vec<Vec<(Name, Name)>> {
+        self.modules.borrow().graph.code(module).request_attributes.clone()
+    }
+
     /// Says which module request `n` of `module` is. Not after it has been linked.
     pub fn set_module(&self, module: ModuleId, n: usize, target: ModuleId) {
         self.modules.borrow_mut().graph.set_target(module, n, target);
@@ -304,9 +309,26 @@ impl<S: Store> Vm<S> {
         Ok(cx.peek(meta))
     }
 
-    /// Dynamic `import(specifier)`: delegates to the host handler installed via [`Vm::set_dynamic_import`].
+    /// Dynamic `import(specifier, options?)`: delegates to the host handler installed via
+    /// [`Vm::set_dynamic_import_with`] or [`Vm::set_dynamic_import`].
     #[cold]
-    pub(super) fn import_call(&self, specifier: S::V, origin: super::ScriptOrigin) -> Result<S::V, Halt> {
+    pub(super) fn import_call_with(
+        &self,
+        specifier: S::V,
+        options: Option<S::V>,
+        origin: super::ScriptOrigin,
+    ) -> Result<S::V, Halt> {
+        if let Some(handler) = self.dynamic_import_with.get() {
+            let _origin = self.origin.enter_origin(origin);
+            let cx = Scope::open(self);
+            let spec = cx.root(specifier)?;
+            let opts = match options {
+                Some(v) => Some(cx.root(v)?),
+                None => None,
+            };
+            let promise = handler(&cx, spec, opts)?;
+            return Ok(cx.peek(promise));
+        }
         let Some(handler) = self.dynamic_import.get() else {
             return Err(Halt::Unsupported("dynamic import"));
         };

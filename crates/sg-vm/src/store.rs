@@ -353,6 +353,8 @@ classes! {
     TemporalPlainYearMonth,
     TemporalPlainMonthDay,
     TemporalZonedDateTime,
+    /// Slot 0 is the target realm id (`i32`).
+    ShadowRealm,
 }
 
 impl Class {

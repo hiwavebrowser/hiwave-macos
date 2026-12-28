@@ -137,7 +137,7 @@ export default async function* () { yield await Promise.resolve(7); yield 8; }
 #[test]
 fn what_modules_lack_stops_the_program() {
     let cases = [
-        ("//// m.js\nimport a from './a.js' with {type: 'json'}; print(a);\n//// a.js\n1", "import attributes"),
+        ("//// m.js\nimport source a from './a.js'; print(a);\n//// a.js\n1", "import source"),
     ];
     on_script_thread(move || {
         for (program, why) in cases {
@@ -149,6 +149,26 @@ fn what_modules_lack_stops_the_program() {
             let got = SgEngine::with_stress(0).try_run_modules(&files(program));
             assert!(got.is_err(), "{program}: {got:?}");
         }
+    });
+}
+
+#[test]
+fn import_attributes_and_shadow_realm_work() {
+    on_script_thread(|| {
+        let src = r#"
+            var r = new ShadowRealm();
+            print(r.evaluate("1 + 2"));
+            var add = r.evaluate("(a, b) => a + b");
+            print(typeof add, add(10, 32));
+            try { r.evaluate("({})"); print("bad"); } catch (e) { print(e instanceof TypeError); }
+            try { r.evaluate("let ="); print("bad"); } catch (e) { print(e instanceof SyntaxError); }
+        "#;
+        assert_eq!(
+            SgEngine::with_stress(0).try_run(src).map(|o| o.render()).as_deref(),
+            Ok("3\nfunction 42\ntrue\ntrue\n# ok\n")
+        );
+        let mod_src = "//// m.js\nimport a from './a.js' with {type: 'json'}; print(a);\n//// a.js\nexport default 7;";
+        assert_eq!(SgEngine::with_stress(0).try_run_modules(&files(mod_src)).as_deref(), Ok("7\n# ok\n"));
     });
 }
 

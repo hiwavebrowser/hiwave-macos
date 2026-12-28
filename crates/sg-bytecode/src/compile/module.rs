@@ -65,7 +65,7 @@ enum ModuleFn<'t> {
 struct Parts<'a, 't> {
     unit: &'a Unit<'a>,
     module: Module,
-    requests: HashMap<Sym, u32>,
+    requests: HashMap<(Sym, Vec<(Name, Name)>), u32>,
     /// Where in `module.imports` the import with this local name is.
     imports: HashMap<Sym, u16>,
     /// The module's own bindings that are exported, each with the name it has outside.
@@ -83,16 +83,23 @@ impl<'a, 't> Parts<'a, 't> {
     }
 
     fn request(&mut self, specifier: Sym, attributes: &[ImportAttribute]) -> R<u32> {
-        if !attributes.is_empty() {
-            return unsupported("import attributes");
+        let mut attrs: Vec<(Name, Name)> = attributes
+            .iter()
+            .map(|a| (self.name(a.key()), self.name(a.value())))
+            .collect();
+        attrs.sort_by(|x, y| x.0.cmp(&y.0));
+        if attrs.windows(2).any(|w| w[0].0 == w[1].0) {
+            return Err(CompileError::Syntax("Duplicate import attribute key".to_owned()));
         }
-        if let Some(n) = self.requests.get(&specifier) {
+        let key = (specifier, attrs.clone());
+        if let Some(n) = self.requests.get(&key) {
             return Ok(*n);
         }
         let n = self.module.requests.len() as u32;
-        self.requests.insert(specifier, n);
+        self.requests.insert(key, n);
         let specifier = self.name(specifier);
         self.module.requests.push(specifier);
+        self.module.request_attributes.push(attrs);
         Ok(n)
     }
 
@@ -391,11 +398,13 @@ impl Body<'_, '_> {
         if call.phase() != boa_ast::expression::ImportPhase::Evaluation {
             return unsupported("import phase");
         }
-        if call.options().is_some() {
-            return unsupported("import attributes");
-        }
         let a = self.expr(call.specifier())?;
-        self.asm.emit(Op::ImportCall { d, a });
+        if let Some(opts) = call.options() {
+            let b = self.expr(opts)?;
+            self.asm.emit(Op::ImportCallWith { d, a, b });
+        } else {
+            self.asm.emit(Op::ImportCall { d, a });
+        }
         Ok(())
     }
 }

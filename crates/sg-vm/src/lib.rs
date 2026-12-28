@@ -31,7 +31,7 @@ mod word_value;
 
 pub use generator::Sent;
 pub use convert::{is_space, number_to_string, string_fits, string_to_number, to_int32, with_number_text, MAX_STRING_LENGTH};
-pub use embed::{DynamicImport, Persistent, RealmId};
+pub use embed::{DynamicImport, DynamicImportWith, Persistent, RealmId};
 pub use host::{Collate, Collation, Host, Normalize, Retag, Segment, Side, SortCompare, TagForm, Zone};
 pub use interp::{Counts, ErrorCapture, Halt, Hint, ModuleId, NativeFn, ScriptOrigin, Seen, ThrowSite, Vm, FUEL};
 pub use jobs::{Promises, Resume};

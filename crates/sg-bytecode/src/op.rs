@@ -238,6 +238,8 @@ ops! {
     ImportMeta { d: W, env: R, depth: Depth, slot: Slot }
     /// Dynamic `import(a)`, returning a Promise for the module's namespace object.
     ImportCall { d: W, a: R }
+    /// Dynamic `import(a, b)` with options argument, returning a Promise for the module's namespace object.
+    ImportCallWith { d: W, a: R, b: R }
     /// What a `for (key in a)` loop keeps between turns. `undefined` for `null` and `undefined`, which have no
     /// keys.
     ForInStart { d: W, a: R }
