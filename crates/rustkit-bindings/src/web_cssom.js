@@ -639,7 +639,7 @@
         display: displayOk,
         'white-space': function (v) {
             if (/^(normal|pre|pre-wrap|pre-line)$/.test(v)) return true;
-            var parts = v.split(/\s+/), wrap = /^(wrap|nowrap)$/, spaces = /^(collapse|preserve|preserve-breaks|break-spaces)$/;
+            var parts = v.split(/[ \t\n\r\f]+/), wrap = /^(wrap|nowrap)$/, spaces = /^(collapse|preserve|preserve-breaks|break-spaces)$/;
             if (parts.length === 1) return wrap.test(v) || spaces.test(v);
             return parts.length === 2 && (wrap.test(parts[0]) && spaces.test(parts[1]) || spaces.test(parts[0]) && wrap.test(parts[1]));
         },
