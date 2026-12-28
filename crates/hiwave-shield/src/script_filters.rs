@@ -18,6 +18,10 @@ pub const CURATED_SCRIPT_FILTERS: &str = r#"! HiWave curated script filters (hiw
 ! blocks fails to load, leaving a blank page. The text is its storage key as the running script
 ! has it, with real quotes, so the page's own data that only quotes it (escaped) still runs.
 yahoo.com##^script:has-text("benji_as_bfa")
+! weather.com: the Admiral anti-adblock bootstrap tries its loader script four times; when the
+! shield blocks them, it covers the page with a "disable your adblocker" overlay. The text is a
+! name the running script has with real quotes; the flight data that carries it escaped still runs.
+weather.com##^script:has-text("__apEarlyInstalled")
 "#;
 
 /// One rule: on `site` and its subdomains, a script containing `text` does not run.
@@ -108,6 +112,18 @@ mod tests {
         }
         assert_eq!(for_url(&Url::parse("https://www.yahoo.com/news").unwrap()), rule);
         assert!(for_url(&Url::parse("about:blank").unwrap()).is_empty());
+    }
+
+    /// WEATHER-ADBLOCK (2026-12-24): the Admiral bootstrap on weather.com, nowhere else.
+    #[test]
+    fn the_weather_rule_is_for_weather_com_and_its_subdomains_only() {
+        let rule = vec!["\"__apEarlyInstalled\"".to_string()];
+        for host in ["weather.com", "www.weather.com", "WEATHER.com.", "radar.weather.com"] {
+            assert_eq!(for_host(host), rule, "{host}");
+        }
+        for host in ["notweather.com", "weather.com.evil.example", "weather.co.uk", "www.yahoo.com", ""] {
+            assert!(!for_host(host).contains(&rule[0]), "{host}");
+        }
     }
 
     #[test]
