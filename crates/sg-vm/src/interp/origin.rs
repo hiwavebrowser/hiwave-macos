@@ -29,11 +29,35 @@ pub struct ThrowSite {
     pub column: u32,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct ActiveCall {
+    pub(crate) base: u32,
+    pub(crate) code: u32,
+    pub(crate) argc: u32,
+}
+
+impl ActiveCall {
+    pub(crate) const NATIVE: u32 = u32::MAX;
+}
+
 #[derive(Default)]
 pub(crate) struct OriginState {
     last_throw: RefCell<Option<ThrowSite>>,
     active_origin: RefCell<Option<ScriptOrigin>>,
     active_page_site: RefCell<Option<ThrowSite>>,
+    active_calls: RefCell<Vec<ActiveCall>>,
+}
+
+/// RAII guard restoring [`OriginState::active_calls`] on return or unwind.
+pub(crate) struct CallStackGuard<'a> {
+    state: &'a OriginState,
+    saved: usize,
+}
+
+impl Drop for CallStackGuard<'_> {
+    fn drop(&mut self) {
+        self.state.active_calls.borrow_mut().truncate(self.saved);
+    }
 }
 
 /// RAII guard restoring [`OriginState`]'s active call-site origin on return or unwind.
@@ -137,6 +161,42 @@ impl OriginState {
     pub(crate) fn active_page_site(&self) -> Option<ThrowSite> {
         self.active_page_site.borrow().clone()
     }
+
+    pub(crate) fn enter_calls(&self, base: u32, code: u32, argc: u32, native_boundary: bool) -> CallStackGuard<'_> {
+        let mut list = self.active_calls.borrow_mut();
+        let saved = list.len();
+        if native_boundary {
+            list.push(ActiveCall { base: 0, code: ActiveCall::NATIVE, argc: 0 });
+        }
+        list.push(ActiveCall { base, code, argc });
+        CallStackGuard { state: self, saved }
+    }
+
+    #[inline]
+    pub(crate) fn push_call(&self, base: u32, code: u32, argc: u32) {
+        self.active_calls.borrow_mut().push(ActiveCall { base, code, argc });
+    }
+
+    #[inline]
+    pub(crate) fn pop_call(&self) {
+        self.active_calls.borrow_mut().pop();
+    }
+
+    pub(crate) fn find_active<S: Store>(&self, store: &S, target_bits: u64) -> Option<(ActiveCall, Option<ActiveCall>)> {
+        let list = self.active_calls.borrow();
+        let regs = store.registers();
+        for i in (0..list.len()).rev() {
+            let call = list[i];
+            if call.code == ActiveCall::NATIVE {
+                continue;
+            }
+            if regs[call.base as usize].get().bits() == target_bits {
+                let caller = i.checked_sub(1).and_then(|j| list.get(j).copied());
+                return Some((call, caller));
+            }
+        }
+        None
+    }
 }
 
 impl<S: Store> Vm<S> {
@@ -233,6 +293,7 @@ impl<S: Store> Vm<S> {
             d: 0,
             construct: constructing,
             realm: self.store.active_realm() as u16,
+            argc: 0,
         };
         let trace = Trace { bridge, current, callers: frames };
         self.capture_pending_stack(Some(&trace));

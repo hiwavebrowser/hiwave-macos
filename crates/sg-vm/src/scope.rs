@@ -65,6 +65,16 @@ impl<'s> Args<'s> {
         self.trace?.frame_origin(depth)
     }
 
+    /// The register base, bytecode function, and argument count of frame `depth`.
+    pub fn frame_args_info(&self, depth: usize) -> Option<(u32, &'s sg_bytecode::Function, u32)> {
+        self.trace?.frame_args(depth)
+    }
+
+    /// A rooted register slot inside an active frame window.
+    pub fn frame_slot(&self, slot: u32) -> Local<'s> {
+        Local::new(Repr::Slot(slot))
+    }
+
     /// The native method and its callers during synchronous callback execution.
     /// Both lifetimes are the active native call's borrow. No caller
     /// window is retained by the captured string.
@@ -750,6 +760,42 @@ impl<'v, S: Store> Scope<'v, S> {
         let Callable::Script { code, .. } = self.store().callable(self.peek(value))? else { return None };
         let (text, start, end) = self.vm.loaded(code).f.source.as_ref()?;
         text.get(*start as usize..*end as usize)
+    }
+
+    /// Whether `value` is a non-strict ordinary script function (which permits legacy `.caller`/`.arguments`).
+    pub fn is_sloppy_function(&self, value: Local) -> bool {
+        let Some(Callable::Script { code, .. }) = self.store().callable(self.peek(value)) else { return false };
+        let flags = self.vm.loaded(code).f.flags;
+        !flags.strict && !flags.arrow && !flags.method && !flags.class && !flags.generator && !flags.async_fn
+    }
+
+    /// Returns the immediate non-strict JS caller function of the innermost active activation of `target`, if any.
+    pub fn active_caller<'s>(&'s self, target: Local<'s>) -> Option<Local<'s>> {
+        let (_, caller) = self.vm.origin.find_active(self.store(), self.peek(target).bits())?;
+        let caller = caller?;
+        if caller.code == crate::interp::ActiveCall::NATIVE {
+            return None;
+        }
+        let loaded = self.vm.loaded(caller.code);
+        if loaded.f.flags.strict {
+            return None;
+        }
+        if self.store().registers()[caller.base as usize].get().is_undefined() {
+            return None;
+        }
+        Some(Local::new(Repr::Slot(caller.base)))
+    }
+
+    /// Returns `(base, function, argc)` for the innermost active activation of `target`, if any.
+    pub fn active_arguments(&self, target: Local) -> Option<(u32, std::rc::Rc<sg_bytecode::Function>, u32)> {
+        let (call, _) = self.vm.origin.find_active(self.store(), self.peek(target).bits())?;
+        let loaded = self.vm.loaded(call.code);
+        Some((call.base, loaded.f.clone(), call.argc))
+    }
+
+    /// A rooted register slot inside an active call window.
+    pub fn register_slot(&self, slot: u32) -> Local<'_> {
+        Local::new(Repr::Slot(slot))
     }
 
     /// The name a function was made with, a string, found without running any of the program's code or reading `name`:

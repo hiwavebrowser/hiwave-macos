@@ -30,6 +30,7 @@ mod with;
 use realm::sync_realm;
 pub use module::ModuleId;
 pub use origin::{ScriptOrigin, ThrowSite};
+pub(crate) use origin::ActiveCall;
 
 /// Back-edges and calls between two looks at the interrupt word.
 pub const FUEL: u32 = 4096;
@@ -80,6 +81,7 @@ pub(crate) struct Loaded {
     /// The function's name, interned.
     pub(crate) name: u32,
     pub(crate) origin: ScriptOrigin,
+    pub(crate) id: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -115,8 +117,9 @@ impl Functions {
         (block, (i - (Self::FIRST << block)) as usize)
     }
 
-    fn push(&self, loaded: Loaded) -> Result<u32, OutOfMemory> {
+    fn push(&self, mut loaded: Loaded) -> Result<u32, OutOfMemory> {
         let n = self.len.get();
+        loaded.id = n;
         let (block, at) = Self::place(n);
         let slots = self.blocks[block].get_or_init(|| (0..Self::FIRST << block).map(|_| OnceCell::new()).collect());
         slots[at].set(loaded).map_err(|_| OutOfMemory)?;
@@ -144,6 +147,7 @@ struct Frame<'a> {
     d: u8,
     construct: bool,
     realm: u16,
+    argc: u32,
 }
 
 // The synchronous call borrows its parent Args for 'a. The register
@@ -172,6 +176,11 @@ impl Trace<'_> {
     pub(crate) fn frame_origin(&self, depth: usize) -> Option<&str> {
         let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
         Some(frame.at.origin.name.as_ref())
+    }
+
+    pub(crate) fn frame_args(&self, depth: usize) -> Option<(u32, &Function, u32)> {
+        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
+        Some((frame.base, &frame.at.f, frame.argc))
     }
 }
 
@@ -376,7 +385,7 @@ impl<S: Store> Vm<S> {
         let feedback = (0..f.feedback).map(|_| Cell::new(0)).collect();
         let templates = f.templates.iter().map(|_| Cell::new(None)).collect();
         let nested = f.functions.iter().map(|g| self.add(g, origin)).collect::<Result<Vec<_>, _>>()?;
-        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, templates, name, origin: origin.clone() })
+        self.functions.push(Loaded { f: f.clone(), nested, consts, feedback, templates, name, origin: origin.clone(), id: 0 })
     }
 
     #[inline(always)]
@@ -475,6 +484,7 @@ impl<S: Store> Vm<S> {
 
     fn execute_from(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool, bridge: Bridge<'_>) -> Result<S::V, Halt> {
         let _realm_guard = RealmGuard::enter(&self.store, self.store.active_realm());
+        let _call_guard = self.origin.enter_calls(base as u32, entry.id, argc as u32, bridge.is_some());
         let result = match (self.counting.get(), self.loop_limit != u64::MAX) {
             (true, true) => self.interpret::<true, true>(entry, this, base, argc, construct, bridge),
             (true, false) => self.interpret::<true, false>(entry, this, base, argc, construct, bridge),
@@ -972,6 +982,7 @@ impl<S: Store> Vm<S> {
         let mut top = store.top().max(if resumed.is_some() { start + at.f.frame_size() } else { self.prepare(&at, this, base, argc, construct, 0)? });
         store.set_top(top);
         let mut constructing = construct;
+        let mut cur_argc = argc as u32;
         // The code and the feedback slots are the function's, kept apart from it: the loop reads them at every
         // instruction, and `at` only where a function's constants or flags are wanted.
         let mut code: &[Op] = &at.f.code;
@@ -1270,14 +1281,15 @@ impl<S: Store> Vm<S> {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
                                 let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
-                                frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm });
+                                frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm, argc: cur_argc });
+                                self.origin.push_call(from as u32, number, u32::from(argc));
                                 if BOUNDED { remaining = self.loop_limit; }
-                                (pc, base, constructing) = (0, from, construct);
+                                (pc, base, constructing, cur_argc) = (0, from, construct, u32::from(argc));
                                 (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
                                 store.set_top(top);
                             }
                             Some(Callable::Native(n)) => {
-                                let current = Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 };
+                                let current = Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at, pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16, argc: cur_argc };
                                 let trace = Trace { bridge, current, callers: &frames };
                                 set!(d, ok!(self.invoke_native(n, from, usize::from(argc), construct, Some(&trace))));
                             }
@@ -1310,8 +1322,9 @@ impl<S: Store> Vm<S> {
                                 None => Ok(v),
                             };
                         };
+                        self.origin.pop_call();
                         if BOUNDED { remaining = caller.remaining; }
-                        (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
+                        (pc, base, top, constructing, cur_argc) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct, caller.argc);
                         store.set_top(top);
                         at = caller.at;
                         code = &at.f.code;
@@ -1379,9 +1392,10 @@ impl<S: Store> Vm<S> {
                         if let Some((number, eval_base)) = ok!(self.prepare_direct_eval(op, base, top, &at)) {
                             let next = self.loaded(number);
                             let end = ok!(self.prepare(next, None, eval_base, 0, false, frames.len()));
-                            frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16 });
+                            frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16, argc: cur_argc });
+                            self.origin.push_call(eval_base as u32, number, 0);
                             if BOUNDED { remaining = self.loop_limit; }
-                            (pc, base, constructing) = (0, eval_base, false);
+                            (pc, base, constructing, cur_argc) = (0, eval_base, false, 0);
                             (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
                             store.set_top(top);
                         }
@@ -1415,9 +1429,10 @@ impl<S: Store> Vm<S> {
                     leave!();
                     return Err(halt);
                 };
+                self.origin.pop_call();
                 sync_realm(store, caller.realm);
                 if BOUNDED { remaining = caller.remaining; }
-                (pc, base, top, constructing) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct);
+                (pc, base, top, constructing, cur_argc) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct, caller.argc);
                 store.set_top(top);
                 at = caller.at;
                 r = window(registers, base);

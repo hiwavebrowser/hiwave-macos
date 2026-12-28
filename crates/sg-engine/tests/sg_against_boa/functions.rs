@@ -203,3 +203,30 @@ fn dynamic_function_constructors_match_spec() {
         }
     });
 }
+
+#[test]
+fn caller_and_arguments_match_v8() {
+    let cases = [
+        // Sloppy idle, active, direct caller, strict caller, native callback caller, and setter no-op.
+        (
+            "function f(a, b) { return [f.caller, f.arguments && f.arguments.length, f.arguments && f.arguments[0], f.arguments && f.arguments[1]]; } function outer() { return f(10, 20); } function strictOuter() { 'use strict'; return f(30, 40); } print(f.caller, f.arguments); f.caller = 1; f.arguments = 2; var r1 = outer(); print(r1[0] === outer, r1[1], r1[2], r1[3]); var r2 = strictOuter(); print(r2[0], r2[1], r2[2]); var r3 = [7].map(f)[0]; print(r3[0], r3[1], r3[2]);",
+            "null null\ntrue 2 10 20\nnull 2 30\nnull 3 7\n# ok\n",
+        ),
+        // Non-sloppy functions and non-functions throw TypeError on both get and set.
+        (
+            "function strictFn() { 'use strict'; } var items = [strictFn, () => 1, ({ m() {} }).m, async function () {}, function* () {}, class C {}, (function () {}).bind(), Math.max, Function.prototype]; var dc = Object.getOwnPropertyDescriptor(Function.prototype, 'caller'); var da = Object.getOwnPropertyDescriptor(Function.prototype, 'arguments'); var ok = true; for (var fn of items) { for (var g of [dc.get, dc.set, da.get, da.set]) { try { g.call(fn, 1); ok = false; } catch (e) { if (e.name !== 'TypeError') ok = false; } } } try { dc.get.call({}); ok = false; } catch (e) { if (e.name !== 'TypeError') ok = false; } print(ok);",
+            "true\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}
