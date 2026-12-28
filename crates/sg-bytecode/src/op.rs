@@ -346,6 +346,8 @@ ops! {
     ConstructList { d: W, f: R, t: R, list: R }
     /// The `ReferenceError` of a second `super(...)`: `a` is `this`, which must still be the hole.
     CheckUnbound { a: R }
+    /// `delete super.x` / `delete super[k]` always throws a `ReferenceError`.
+    DeleteSuper {}
     /// Defines a member of a class on `o`, or throws a `TypeError` if the object refuses: `kind` 0 a method, 1 a
     /// getter, 2 a setter (none of which are enumerable), 3 a field.
     DefineMember { o: R, k: R, a: R, kind: Int8 }
@@ -448,7 +450,7 @@ impl Op {
     pub fn ends_flow(self) -> bool {
         matches!(
             self,
-            Op::Jump { .. } | Op::Loop { .. } | Op::Return { .. } | Op::ReturnDerived { .. } | Op::ReturnUndefined {} | Op::Throw { .. } | Op::ThrowConst { .. }
+            Op::Jump { .. } | Op::Loop { .. } | Op::Return { .. } | Op::ReturnDerived { .. } | Op::ReturnUndefined {} | Op::Throw { .. } | Op::ThrowConst { .. } | Op::DeleteSuper {}
         )
     }
 }

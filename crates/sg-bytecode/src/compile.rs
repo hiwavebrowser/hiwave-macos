@@ -401,6 +401,8 @@ enum Ref {
     Keyed(u8, u8),
     /// An object and a private name.
     Private(u8, u8),
+    /// `super.name` or `super[key]`: prototype object, property key, and `this`.
+    Super(u8, u8, u8),
 }
 
 /// Locals past this many registers go to far registers, so expressions keep room.
@@ -1520,7 +1522,10 @@ impl<'a> Body<'a, '_> {
                 let name = self.name(id.sym())?;
                 self.asm.emit(Op::LoadConst { d: k, k: name });
             }
-            PropertyAccessField::Expr(e) => self.expr_to(e, k)?,
+            PropertyAccessField::Expr(e) => {
+                self.expr_to(e, k)?;
+                self.asm.emit(Op::ToKey { d: k, a: k });
+            }
         }
         self.get(i, b.place, o)?;
         self.asm.emit(Op::ProtoOf { d: o, a: o });
@@ -2333,8 +2338,12 @@ impl<'a> Body<'a, '_> {
                     Expression::PropertyAccess(PropertyAccess::Simple(p)) => match self.reference(p, false, false)? {
                         Ref::Named(o, name) => self.asm.emit(Op::DeleteProp { d, o, name }),
                         Ref::Keyed(o, k) => self.asm.emit(Op::DeleteElem { d, o, k }),
-                        Ref::Private(..) => return unsupported("private name"),
+                        Ref::Private(..) | Ref::Super(..) => return unsupported("private name"),
                     },
+                    Expression::PropertyAccess(PropertyAccess::Super(s)) => {
+                        let _ = self.super_reference(s.field())?;
+                        self.asm.emit(Op::DeleteSuper {});
+                    }
                     Expression::PropertyAccess(_) => return unsupported("class"),
                     Expression::Identifier(id) => return self.delete_ident(id.sym(), d),
                     // What is deleted is the end of the chain, when the chain gets there.
@@ -2387,7 +2396,7 @@ impl<'a> Body<'a, '_> {
         let step = |d, a, fb| if up { Op::Inc { d, a, fb } } else { Op::Dec { d, a, fb } };
         let id = match u.target() {
             UpdateTarget::Identifier(id) => id,
-            UpdateTarget::PropertyAccess(p @ (PropertyAccess::Simple(_) | PropertyAccess::Private(_))) => {
+            UpdateTarget::PropertyAccess(p) => {
                 let r = self.reference_of(p, false, true)?;
                 let mut a = self.temp()?;
                 self.load(r, a)?;
@@ -2400,7 +2409,6 @@ impl<'a> Body<'a, '_> {
                 self.asm.emit(step(t, a, fb));
                 return self.store(r, t);
             }
-            UpdateTarget::PropertyAccess(_) => return unsupported("super"),
         };
         let name = id.sym();
         if self.try_with_update(name, u, d)? { return Ok(()); }
@@ -2507,20 +2515,7 @@ impl<'a> Body<'a, '_> {
     fn assign(&mut self, a: &Assign, d: Option<u8>) -> R {
         let name = match a.lhs() {
             AssignTarget::Identifier(id) => id.sym(),
-            AssignTarget::Access(p @ (PropertyAccess::Simple(_) | PropertyAccess::Private(_))) => return self.assign_property(p, a, d),
-            AssignTarget::Access(PropertyAccess::Super(s)) if a.op() == AssignOp::Assign => {
-                let top = self.top;
-                let (o, k, this) = self.super_reference(s.field())?;
-                let t = self.temp()?;
-                self.expr_to(a.rhs(), t)?;
-                self.asm.emit(Op::SetWith { o, k, a: t, this });
-                if let Some(d) = d {
-                    self.asm.emit(Op::Move { d, a: t });
-                }
-                self.top = top;
-                return Ok(());
-            }
-            AssignTarget::Access(_) => return unsupported("super"),
+            AssignTarget::Access(p) => return self.assign_property(p, a, d),
             AssignTarget::Pattern(p) => {
                 // The value is the whole right-hand side, whatever the pattern takes from it.
                 let top = self.top;
@@ -2714,12 +2709,15 @@ impl<'a> Body<'a, '_> {
         Ok(Ref::Private(o, k))
     }
 
-    /// As [`Body::reference`], for any property but one of `super`.
+    /// Resolves any property access (simple, private, or `super`) into a reusable [`Ref`].
     fn reference_of(&mut self, p: &PropertyAccess, risky: bool, twice: bool) -> R<Ref> {
         match p {
             PropertyAccess::Simple(p) => self.reference(p, risky, twice),
             PropertyAccess::Private(p) => self.private_reference(p, risky),
-            PropertyAccess::Super(_) => unsupported("super"),
+            PropertyAccess::Super(s) => {
+                let (o, k, this) = self.super_reference(s.field())?;
+                Ok(Ref::Super(o, k, this))
+            }
         }
     }
 
@@ -2729,6 +2727,7 @@ impl<'a> Body<'a, '_> {
             Ref::Named(o, name) => Op::GetProp { d, o, name, fb },
             Ref::Keyed(o, k) => Op::GetElem { d, o, k, fb },
             Ref::Private(o, k) => Op::GetPrivate { d, o, k },
+            Ref::Super(o, k, this) => Op::GetWith { d, o, k, this },
         });
         Ok(())
     }
@@ -2739,6 +2738,7 @@ impl<'a> Body<'a, '_> {
             Ref::Named(o, name) => Op::SetProp { o, name, a, fb },
             Ref::Keyed(o, k) => Op::SetElem { o, k, a, fb },
             Ref::Private(o, k) => Op::SetPrivate { o, k, a },
+            Ref::Super(o, k, this) => Op::SetWith { o, k, a, this },
         });
         Ok(())
     }
@@ -2809,7 +2809,11 @@ impl<'a> Body<'a, '_> {
                 self.asm.emit(Op::GetPrivate { d: v, o: this, k });
                 self.free(k);
             }
-            Expression::PropertyAccess(_) => return unsupported("super"),
+            Expression::PropertyAccess(PropertyAccess::Super(s)) => {
+                let (o, k, recv) = self.super_reference(s.field())?;
+                self.asm.emit(Op::GetWith { d: v, o, k, this: recv });
+                self.asm.emit(Op::Move { d: this, a: recv });
+            }
             Expression::Optional(inner) => self.optional_into(inner, v, this)?,
             e => {
                 self.expr_to(e, v)?;

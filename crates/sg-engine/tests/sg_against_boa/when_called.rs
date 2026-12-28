@@ -40,7 +40,7 @@ fn with_runs_in_called_functions_and_while_naming_a_throw() {
 /// The same kinds of function, called.
 const MUST_STOP: &[&str] = &[
     "function f(a, b) { if (false) import('./a.js', { with: { type: 'json' } }); return 1; } print(f.name); f();",
-    "var o = { m(a) { return super.x; } }; print(o.m.length); o.m(1);",
+    "var o = { m(a) { if (false) import('./a.js', { with: { type: 'json' } }); return 1; } }; print(o.m.length); o.m(1);",
     "var o = { get p() { if (false) import('./a.js', { with: { type: 'json' } }); return 1; } }; print(1); o.p;",
     "var o = { set p(v) { if (false) import('./a.js', { with: { type: 'json' } }); } }; print(1); o.p = 1;",
     "class A { constructor() { if (false) import('./a.js', { with: { type: 'json' } }); } } print(A.name); new A();",
