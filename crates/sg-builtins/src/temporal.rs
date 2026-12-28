@@ -20,7 +20,7 @@ pub(crate) const PLAIN_YEAR_MONTH_PROTO: usize = kept::TEMPORAL + 5;
 pub(crate) const PLAIN_MONTH_DAY_PROTO: usize = kept::TEMPORAL + 6;
 pub(crate) const ZONED_DATE_TIME_PROTO: usize = kept::TEMPORAL + 7;
 
-pub(crate) fn tz_provider() -> ZeroCompiledTzdbProvider {
+pub(crate) fn tz_provider() -> ZeroCompiledTzdbProvider<'static> {
     ZeroCompiledTzdbProvider::default()
 }
 
