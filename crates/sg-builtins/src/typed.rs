@@ -176,7 +176,7 @@ fn construct<'s, const KIND: usize, S: Store>(cx: &'s Scope<'_, S>, args: Args<'
         allocate(cx, array, length, first)?;
         return Ok(array);
     }
-    if cx.class(first) == Class::ArrayBuffer {
+    if matches!(cx.class(first), Class::ArrayBuffer | Class::SharedArrayBuffer) {
         let array = create()?;
         on_buffer(cx, array, name, first, args.get(1), args.get(2))?;
         return Ok(array);

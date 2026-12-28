@@ -86,7 +86,7 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         return Err(cx.type_error("Constructor DataView requires 'new'"));
     }
     let buffer = args.get(0);
-    if !cx.is_object(buffer) || cx.class(buffer) != Class::ArrayBuffer {
+    if !cx.is_object(buffer) || !matches!(cx.class(buffer), Class::ArrayBuffer | Class::SharedArrayBuffer) {
         return Err(cx.type_error("First argument to DataView constructor must be an ArrayBuffer"));
     }
     let bytes = cx.slot(buffer, 0)?;

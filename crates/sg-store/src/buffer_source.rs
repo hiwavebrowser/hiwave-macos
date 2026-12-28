@@ -29,7 +29,7 @@ impl HeapStore {
         }
         let class = cx.class(value);
         let (bytes, offset, length) = match class {
-            Class::ArrayBuffer => {
+            Class::ArrayBuffer | Class::SharedArrayBuffer => {
                 let bytes = cx.slot(value, 0)?;
                 let info = cx.bytes_info(bytes);
                 if info.detached {

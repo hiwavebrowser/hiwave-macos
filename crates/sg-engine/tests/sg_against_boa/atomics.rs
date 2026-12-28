@@ -73,3 +73,66 @@ fn what_is_refused_is_as_in_chrome() {
 fn what_changes_midway_is_seen_as_in_chrome() {
     check("ATOMICS_MIDWAY", MIDWAY);
 }
+
+#[test]
+fn shared_array_buffer_and_atomics_work() {
+    use sg_vm::{model::Model, Vm};
+    let cases = [
+        // Basic SAB, growable SAB, length-tracking TypedArray/DataView, slice, toStringTag, and shrink/overflow rejection.
+        (
+            "var sab = new SharedArrayBuffer(8, { maxByteLength: 16 });
+             var i32 = new Int32Array(sab);
+             var dv = new DataView(sab);
+             Atomics.store(i32, 0, 10);
+             Atomics.add(i32, 0, 32);
+             sab.grow(16);
+             dv.setInt32(12, 99, true);
+             var sl = sab.slice(0, 4);
+             var errs = [];
+             try { sab.grow(8); } catch (e) { errs.push(e.name); }
+             try { sab.grow(20); } catch (e) { errs.push(e.name); }
+             try { new SharedArrayBuffer(4).grow(4); } catch (e) { errs.push(e.name); }
+             print(sab.byteLength, sab.maxByteLength, sab.growable, i32.length, i32[0], i32[3], new Int32Array(sl)[0], Object.prototype.toString.call(sab), errs.join());",
+            vec!["16 16 true 4 42 99 42 [object SharedArrayBuffer] RangeError,RangeError,TypeError"],
+        ),
+        // Atomics.wait (not-equal, timed-out), Atomics.waitAsync + Atomics.notify FIFO waking & count cap.
+        (
+            "var sab = new SharedArrayBuffer(16);
+             var i32 = new Int32Array(sab);
+             var b64 = new BigInt64Array(sab);
+             var log = [
+               Atomics.wait(i32, 0, 1),
+               Atomics.wait(i32, 0, 0, 0),
+               Atomics.wait(b64, 1, 1n),
+               Atomics.wait(b64, 1, 0n, 0),
+             ];
+             var r1 = Atomics.waitAsync(i32, 0, 1);
+             var r2 = Atomics.waitAsync(i32, 0, 0, 0);
+             var w1 = Atomics.waitAsync(i32, 0, 0);
+             var w2 = Atomics.waitAsync(i32, 0, 0);
+             var w3 = Atomics.waitAsync(b64, 1, 0n);
+             log.push(r1.async + ':' + r1.value, r2.async + ':' + r2.value, String(w1.async));
+             w1.value.then(v => log.push('w1:' + v));
+             w2.value.then(v => log.push('w2:' + v));
+             w3.value.then(v => log.push('w3:' + v));
+             log.push('n1=' + Atomics.notify(i32, 0, 1));
+             log.push('n2=' + Atomics.notify(i32, 0));
+             log.push('n3=' + Atomics.notify(b64, 1, 1));
+             Promise.resolve().then(() => print(log.join()));",
+            vec!["not-equal,timed-out,not-equal,timed-out,false:not-equal,false:timed-out,true,n1=1,n2=1,n3=1,w1:ok,w2:ok,w3:ok"],
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                let vm = Vm::new(Model::new(1 << 20, stress)).unwrap();
+                sg_builtins::install(&vm).unwrap();
+                sg_builtins::install_shared_array_buffer(&vm).unwrap();
+                let main = vm.load(&sg_bytecode::compile(source, 1 << 20).expect(source)).expect("verify");
+                vm.run(main).expect(source);
+                vm.run_jobs().expect(source);
+                assert_eq!(vm.output(), expected, "{source}");
+            }
+        }
+    });
+}

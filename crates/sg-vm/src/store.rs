@@ -338,6 +338,8 @@ classes! {
     Segments,
     /// Segments and next boundary index.
     SegmentIterator,
+    /// Slot 0 is its bytes, see `Store::new_bytes`.
+    SharedArrayBuffer,
 }
 
 impl Class {
@@ -362,7 +364,7 @@ impl Class {
             self,
             Ordinary | Array | Function | Error | Boolean | Number | Symbol | BigInt | Global | ArrayIterator
                 | StringIterator | RegExpStringIterator | RawJson | Date | Map | Set | MapIterator | SetIterator | IteratorHelper
-                | WrappedIterator | ArrayBuffer | Promise
+                | WrappedIterator | ArrayBuffer | SharedArrayBuffer | Promise
         )
     }
 }
