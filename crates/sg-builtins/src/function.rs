@@ -1,6 +1,6 @@
 //! `Function` and `Function.prototype`.
 use crate::{built, constructor, kept, link, list_from, members, Out};
-use sg_vm::{intrinsic, names, Args, Attrs, Halt, Key, Kind, Local, Scope, Store};
+use sg_vm::{intrinsic, names, Args, Attrs, DynamicFunctionKind, Halt, Key, Kind, Local, Scope, Store};
 
 /// A bound function's own values: what it calls, the `this` it passes, and an array of the arguments it passes first.
 const TARGET: u8 = 0;
@@ -36,9 +36,43 @@ fn caller_or_arguments<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s
     Err(Halt::Unsupported("a function's caller or arguments"))
 }
 
-/// `Function(...)` compiles its arguments, and the engine has no compiler at run time yet.
-fn construct<'s, S: Store>(_: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
-    Err(Halt::Unsupported("the Function constructor"))
+/// `CreateDynamicFunction` (ECMA-262 §20.2.1.1.1) shared by `Function`, `GeneratorFunction`, `AsyncFunction`, and
+/// `AsyncGeneratorFunction`.
+pub(crate) fn create_dynamic<'s, S: Store>(
+    cx: &'s Scope<'_, S>,
+    args: &Args<'s>,
+    kind: DynamicFunctionKind,
+) -> Out<'s> {
+    let (params, body) = if args.is_empty() {
+        (String::new(), String::new())
+    } else {
+        let last = args.len() - 1;
+        let mut params = String::new();
+        for i in 0..last {
+            if i > 0 {
+                params.push(',');
+            }
+            let units = cx.to_units(args.get(i))?;
+            params.push_str(&String::from_utf16_lossy(&units));
+        }
+        let body_units = cx.to_units(args.get(last))?;
+        (params, String::from_utf16_lossy(&body_units))
+    };
+    let func = cx.dynamic_function(kind, &params, &body)?;
+    if let Some(new_target) = args.new_target() {
+        if !cx.same(new_target, args.callee()) {
+            let proto = cx.get(new_target, names::PROTOTYPE)?;
+            if cx.is_object(proto) {
+                cx.set_proto(func, proto)?;
+            }
+        }
+    }
+    Ok(func)
+}
+
+/// `Function(...)` / `new Function(...)`.
+fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    create_dynamic(cx, &args, DynamicFunctionKind::Normal)
 }
 
 fn callable<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>, method: &str) -> Result<Local<'s>, Halt> {

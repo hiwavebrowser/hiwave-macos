@@ -206,7 +206,7 @@ pub struct Vm<S: Store> {
     /// The native stack's address where the outermost run began.
     stack: Cell<usize>,
     /// How far below it native code may still call back in.
-    native_stack: usize,
+    pub(crate) native_stack: usize,
     /// The native number of `Function.prototype[@@hasInstance]`, which `instanceof` need not call to know its answer.
     pub(crate) has_instance: Cell<u32>,
     pub(crate) proxy_apply: OnceCell<u32>,

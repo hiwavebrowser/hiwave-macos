@@ -39,4 +39,5 @@ pub use proxy::Refusal;
 pub use registers::{intrinsic, is_agent_register, kept};
 pub use scope::{Args, Local, Property, Scope};
 pub use store::{index_of, names, Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word, MOST_BYTES};
+pub use sg_bytecode::DynamicFunctionKind;
 pub use typed::View;

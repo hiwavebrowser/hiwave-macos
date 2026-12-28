@@ -159,3 +159,47 @@ fn annex_b_block_and_switch_functions_match_chrome() {
         }
     });
 }
+
+#[test]
+fn dynamic_function_constructors_match_spec() {
+    let cases = [
+        // Normal Function: params, body, name, length, typeof anonymous, toString, subclassing.
+        (
+            "var f = new Function('a', 'b = 2', 'return [a + b, typeof anonymous].join();'); print(f(10), f.name, f.length, f.toString().replace(/\\n/g, '\\\\n'));",
+            "12,undefined anonymous 1 function anonymous(a,b = 2\\n) {\\nreturn [a + b, typeof anonymous].join();\\n}\n# ok\n",
+        ),
+        (
+            "class Sub extends Function {} var s = new Sub('x', 'return x * 3;'); print(s(7), s instanceof Sub, s instanceof Function, Object.getPrototypeOf(s) === Sub.prototype);",
+            "21 true true true\n# ok\n",
+        ),
+        // Parameter/body injection and strict-mode non-simple parameter rejections.
+        (
+            "var errs = []; for (var pair of [['a) { } (function (b', ''], ['', '}); ({'], ['/*', '*/'], ['a = 1', \"'use strict';\"]]) { try { Function(pair[0], pair[1]); errs.push('ok'); } catch (e) { errs.push(e.name); } } print(errs.join());",
+            "SyntaxError,SyntaxError,SyntaxError,SyntaxError\n# ok\n",
+        ),
+        // GeneratorFunction, AsyncFunction, and AsyncGeneratorFunction constructors.
+        (
+            "var GF = Object.getPrototypeOf(function* () {}).constructor; var g = new GF('x', 'yield x; yield x + 1;'); print([...g(5)].join(), g.name, g.length);",
+            "5,6 anonymous 1\n# ok\n",
+        ),
+        (
+            "var AF = Object.getPrototypeOf(async function () {}).constructor; var af = new AF('a', 'return (await Promise.resolve(a)) * 2;'); af(21).then(v => print(v, af.name, af.length));",
+            "42 anonymous 1\n# ok\n",
+        ),
+        (
+            "var AGF = Object.getPrototypeOf(async function* () {}).constructor; var agf = new AGF('a', 'yield await Promise.resolve(a); yield a + 1;'); (async () => { var out = []; for await (var v of agf(9)) out.push(v); print(out.join(), agf.name, agf.length); })();",
+            "9,10 anonymous 1\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}

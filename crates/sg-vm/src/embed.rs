@@ -227,6 +227,25 @@ impl<'v, S: Store> Scope<'v, S> {
         self.root(value)
     }
 
+    /// Compiles and instantiates a dynamic function (`Function`, `GeneratorFunction`, `AsyncFunction`, or
+    /// `AsyncGeneratorFunction`) from validated `params` and `body` strings (ECMA-262 §20.2.1.1.1).
+    pub fn dynamic_function(
+        &self,
+        kind: sg_bytecode::DynamicFunctionKind,
+        params: &str,
+        body: &str,
+    ) -> Result<Local<'_>, Halt> {
+        let stack = self.vm().native_stack.max(4 << 20);
+        let func = sg_bytecode::compile_dynamic_function(kind, params, body, stack).map_err(|e| match e {
+            sg_bytecode::CompileError::Syntax(msg) => self.error(crate::ErrorKind::Syntax, &msg),
+            sg_bytecode::CompileError::Unsupported(what) => Halt::Unsupported(what),
+            sg_bytecode::CompileError::TooDeep => self.range_error("Maximum call stack size exceeded"),
+            sg_bytecode::CompileError::TooLarge => Halt::Unsupported("a function this large"),
+        })?;
+        let id = self.vm().load(&func).map_err(|_| Halt::Unsupported("bytecode verification failed"))?;
+        self.run(id)
+    }
+
     /// Roots the global object (`globalThis`) of `realm` in this scope.
     pub fn realm_global(&self, realm: RealmId) -> Result<Local<'_>, Halt> {
         self.root(self.store().realm_global(realm.0))
