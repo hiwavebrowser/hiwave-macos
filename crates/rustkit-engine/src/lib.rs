@@ -1662,6 +1662,8 @@ thread_local! {
     pub(crate) static INLINE_SVG_MARKUP_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Svg elements whose author paint style was computed afresh (SVG-PREPASS-CACHE's tests).
     pub(crate) static SVG_PAINT_COMPUTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Svg paint maps worked out on this thread (SVG-PAINT-TWO-STATES' tests).
+    pub(crate) static SVG_PAINT_MAPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Nodes whose custom properties an svg `var()` read folded afresh (SVG-CUSTOM-PROPS-MEMO's tests).
     pub(crate) static SVG_CUSTOM_FOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Svg paint rule selector lists split into members, or members' specificities
