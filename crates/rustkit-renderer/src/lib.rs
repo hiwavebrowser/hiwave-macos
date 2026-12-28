@@ -2782,7 +2782,7 @@ impl Renderer {
         }
         let pieces = self.textured_pieces(rect, tex);
         self.pop_clip();
-        let mut vertices = Vec::with_capacity(pieces.len() * 4);
+        let mut vertices = Vec::with_capacity(pieces.size_hint().1.unwrap_or(0) * 4);
         for (corners, t, coverage) in pieces {
             let color = [coverage; 4];
             let uv = [[t[0], t[1]], [t[2], t[1]], [t[2], t[3]], [t[0], t[3]]];
@@ -7160,11 +7160,10 @@ impl Renderer {
         self.clip_stack.pop();
     }
 
-    /// Get the current clip rectangle (screen space).
     /// A textured quad (glyph, image) cut to the current clip and taken to
     /// screen space: the four corner positions in emit order (top-left,
     /// top-right, bottom-right, bottom-left) and the texture coordinates of
-    /// the surviving part. `None` when nothing survives. One rule for every
+    /// the surviving part. One rule for every
     /// textured site so text, images and tiles are clipped under a transform
     /// exactly as color quads are.
     ///
@@ -7172,39 +7171,9 @@ impl Renderer {
     /// pieces, each with the coverage its vertices' alpha is to be scaled
     /// by; any other quad is one piece with coverage 1. Empty when nothing
     /// survives.
-    fn textured_pieces(&self, rect: Rect, tex: [f32; 4]) -> Vec<([[f32; 2]; 4], [f32; 4], f32)> {
-        let mut pieces = Vec::with_capacity(1);
-        let space = clip_textured_pieces_under(
-            self.current_transform(),
-            self.clip_stack.last(),
-            rect,
-            tex,
-            self.target_rows(),
-            &mut pieces,
-        );
-        pieces
-            .into_iter()
-            .map(|(g, tex, coverage)| {
-                let corners = match space {
-                    QuadSpace::Screen => [
-                        [g.x, g.y],
-                        [g.x + g.width, g.y],
-                        [g.x + g.width, g.y + g.height],
-                        [g.x, g.y + g.height],
-                    ],
-                    QuadSpace::Document => {
-                        let (x0, y0) = self.transform_point(g.x, g.y);
-                        let (x1, y1) = self.transform_point(g.x + g.width, g.y);
-                        let (x2, y2) = self.transform_point(g.x + g.width, g.y + g.height);
-                        let (x3, y3) = self.transform_point(g.x, g.y + g.height);
-                        [[x0, y0], [x1, y1], [x2, y2], [x3, y3]]
-                    }
-                };
-                (corners, tex, coverage)
-            })
-            .collect()
+    fn textured_pieces(&self, rect: Rect, tex: [f32; 4]) -> impl Iterator<Item = ([[f32; 2]; 4], [f32; 4], f32)> {
+        texture_pieces::corners(self.current_transform(), self.clip_stack.last(), rect, tex, self.target_rows())
     }
-
 
     fn batch_lens(&self) -> BatchLens {
         [
@@ -8999,62 +8968,9 @@ fn quad_inside_rounded(quad: Rect, rounded: &[(Rect, rustkit_layout::BorderRadiu
     })
 }
 
-/// A textured quad (glyph, image, background tile) drawn under transform `m`
-/// and cut to `clip`, rounded corners included: each surviving piece with its
-/// texture coordinates and coverage, appended to `out`. The return value says
-/// which space the pieces are in.
-///
-/// The rectangular half is `clip_textured_under`. The rounded half is the
-/// decomposition colour quads get (`clip_quad_to_rounded`), with each piece
-/// taking the texels that were under it, so an `<img>` in a rounded
-/// `overflow: hidden` box (an avatar, a card's cover photo) loses its corners
-/// the way the box's background does. A quad clear of every corner comes back
-/// as the one piece it always was.
-///
-/// Under a rotation or skew only the rectangular part applies, as for colour
-/// quads.
-fn clip_textured_pieces_under(
-    m: [f32; 6],
-    clip: Option<&ClipEntry>,
-    rect: Rect,
-    tex: [f32; 4],
-    rows: (f32, f32),
-    out: &mut Vec<(Rect, [f32; 4], f32)>,
-) -> QuadSpace {
-    let Some((quad, tex, space)) = clip_textured_under(m, clip.map(|entry| entry.rect), rect, tex)
-    else {
-        return QuadSpace::Screen;
-    };
-    let rounded = match (space, clip) {
-        (QuadSpace::Screen, Some(entry)) => entry.rounded.as_slice(),
-        _ => &[],
-    };
-    if rounded.is_empty() || quad_inside_rounded(quad, rounded) {
-        out.push((quad, tex, 1.0));
-        return space;
-    }
-
-    let u_per_px = (tex[2] - tex[0]) / quad.width;
-    let v_per_px = (tex[3] - tex[1]) / quad.height;
-    for (piece, coverage) in clip_quad_to_rounded(quad, rounded, rows) {
-        // An antialiased end cell is a whole pixel and can start before the
-        // quad does; a piece only has texels where the quad is.
-        let Some(piece) = piece.intersect(&quad) else {
-            continue;
-        };
-        if piece.width <= 0.0 || piece.height <= 0.0 {
-            continue;
-        }
-        let u0 = tex[0] + (piece.x - quad.x) * u_per_px;
-        let v0 = tex[1] + (piece.y - quad.y) * v_per_px;
-        out.push((
-            piece,
-            [u0, v0, u0 + piece.width * u_per_px, v0 + piece.height * v_per_px],
-            coverage,
-        ));
-    }
-    space
-}
+mod texture_pieces;
+#[cfg(test)]
+use texture_pieces::clip_textured_pieces_under;
 
 /// How much of the pixel centred on `(px, py)` the rounded rect covers: 1
 /// inside, 0 outside, and the fill's own ramp across a corner's curve
@@ -9765,9 +9681,7 @@ mod tests {
         rect: Rect,
         tex: [f32; 4],
     ) -> Vec<(Rect, [f32; 4], f32)> {
-        let mut out = Vec::new();
-        clip_textured_pieces_under(IDENTITY_2D, clip, rect, tex, EVERY_ROW, &mut out);
-        out
+        clip_textured_pieces_under(IDENTITY_2D, clip, rect, tex, EVERY_ROW).1.collect()
     }
 
     /// An avatar: an image filling a circular `overflow: hidden` box. Its
