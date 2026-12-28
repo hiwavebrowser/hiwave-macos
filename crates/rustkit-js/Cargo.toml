@@ -66,3 +66,7 @@ tokio = { version = "1.42", features = ["rt-multi-thread", "macros"] }
 name = "test262"
 required-features = ["boa"]
 
+[[example]]
+name = "test262_sg"
+required-features = ["sg"]
+
