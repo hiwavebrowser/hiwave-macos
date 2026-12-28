@@ -117,13 +117,13 @@ impl Body<'_, '_> {
     /// Tries to compile a left-nested chain of member accesses, calls, and tagged templates iteratively.
     /// Returns `Ok(true)` if handled as a multi-step chain, or `Ok(false)` to fall back to the single-step path.
     pub(super) fn try_postfix_chain(&mut self, root: &Expression, d: u8) -> R<bool> {
-        let mut steps = Vec::new();
+        let mut steps: Vec<(&Expression, PostfixStep<'_>)> = Vec::new();
         let mut cur = root;
         loop {
             cur = unwrap_parens(cur);
             match cur {
                 Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
-                    steps.push(PostfixStep::Member(p));
+                    steps.push((cur, PostfixStep::Member(p)));
                     cur = p.target();
                 }
                 Expression::Call(c) => {
@@ -133,11 +133,11 @@ impl Body<'_, '_> {
                         | Expression::PropertyAccess(PropertyAccess::Super(_) | PropertyAccess::Private(_))
                         | Expression::Optional(_) => break,
                         Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
-                            steps.push(PostfixStep::MethodCall(p, c));
+                            steps.push((cur, PostfixStep::MethodCall(p, c)));
                             cur = p.target();
                         }
                         _ => {
-                            steps.push(PostfixStep::Call(c));
+                            steps.push((cur, PostfixStep::Call(c)));
                             cur = f;
                         }
                     }
@@ -149,11 +149,11 @@ impl Body<'_, '_> {
                         | Expression::PropertyAccess(PropertyAccess::Super(_) | PropertyAccess::Private(_))
                         | Expression::Optional(_) => break,
                         Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
-                            steps.push(PostfixStep::MethodTag(p, t));
+                            steps.push((cur, PostfixStep::MethodTag(p, t)));
                             cur = p.target();
                         }
                         _ => {
-                            steps.push(PostfixStep::Tag(t));
+                            steps.push((cur, PostfixStep::Tag(t)));
                             cur = f;
                         }
                     }
@@ -167,36 +167,32 @@ impl Body<'_, '_> {
         let top = self.top;
         let acc = self.temp()?;
         self.expr_to(cur, acc)?;
-        for step in steps.into_iter().rev() {
+        for (node, step) in steps.into_iter().rev() {
             let step_top = self.top;
+            self.mark(node);
             match step {
                 PostfixStep::Member(p) => {
-                    self.mark(p);
                     self.member(p.field(), acc, acc)?;
                 }
                 PostfixStep::Call(c) => {
-                    self.mark(c);
                     let (w, this) = (self.temp()?, self.temp()?);
                     self.asm.emit(Op::Move { d: w, a: acc });
                     self.undefined(this);
                     self.emit_call_args(c, c.span().start(), w, this, acc)?;
                 }
                 PostfixStep::MethodCall(p, c) => {
-                    self.mark(c);
                     let (w, this) = (self.temp()?, self.temp()?);
                     self.asm.emit(Op::Move { d: this, a: acc });
                     self.member(p.field(), this, w)?;
                     self.emit_call_args(c, p.field().span().start(), w, this, acc)?;
                 }
                 PostfixStep::Tag(t) => {
-                    self.mark(t);
                     let (w, this) = (self.temp()?, self.temp()?);
                     self.asm.emit(Op::Move { d: w, a: acc });
                     self.undefined(this);
                     self.emit_tag_args(t, w, acc)?;
                 }
                 PostfixStep::MethodTag(p, t) => {
-                    self.mark(t);
                     let (w, this) = (self.temp()?, self.temp()?);
                     self.asm.emit(Op::Move { d: this, a: acc });
                     self.member(p.field(), this, w)?;
