@@ -481,7 +481,7 @@ impl<S: Store> Vm<S> {
             (false, true) => self.interpret::<false, true>(entry, this, base, argc, construct, bridge),
             (false, false) => self.interpret::<false, false>(entry, this, base, argc, construct, bridge),
         };
-        if result == Err(Halt::Throw) && self.pending_needs_stack() {
+        if matches!(result, Err(Halt::Throw)) && self.pending_needs_stack() {
             self.capture_pending_stack(None);
         }
         result
