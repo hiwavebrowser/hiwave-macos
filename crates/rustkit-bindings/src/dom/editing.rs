@@ -33,6 +33,8 @@ pub struct EditContext {
     /// [`ACTIVATION_DURATION`]. `navigator.clipboard.writeText` needs it,
     /// so a page cannot overwrite the clipboard on its own.
     pub(crate) activation_until: Cell<Option<std::time::Instant>>,
+    /// Numbers that activation, across all pages; 0 when there was none.
+    pub(crate) last_activation: Cell<u64>,
     /// Bumped each time script sets a text control's selection
     /// (`select()`, `setSelectionRange`, the `selectionStart`/`End`
     /// setters). The engine reads it around a press's focus change: a
@@ -48,6 +50,8 @@ impl EditContext {
     pub(crate) fn activate(&self) {
         self.activation_until
             .set(Some(std::time::Instant::now() + ACTIVATION_DURATION));
+        static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        self.last_activation.set(LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
     }
 
     pub(crate) fn has_activation(&self) -> bool {
@@ -64,6 +68,7 @@ impl Default for EditContext {
             states: RefCell::new(Rc::default()),
             script_read: Cell::new(false),
             activation_until: Cell::new(None),
+            last_activation: Cell::new(0),
             script_selections: Cell::new(0),
         }
     }

@@ -13,6 +13,7 @@
 //! chrome posted.
 
 use super::App;
+use crate::address_bar::{click_takes_keyboard, keyboard_after_step, on_focus_page, HistoryStep};
 use crate::internal_nav_tests::RecordingContent;
 use crate::ipc::{self, IpcMessage};
 use crate::tab_shortcuts::{select_tab, TabShortcut};
@@ -218,4 +219,220 @@ fn switching_to_a_live_tab_gives_its_page_the_keyboard() {
     assert!(content.loads.borrow().is_empty(), "the live page is shown, not loaded");
     assert!(!bar_focused(&app), "the address bar let go of the focus");
     assert!(content.keyboard_taken.get() >= 1, "the page was given the window's keyboard");
+}
+
+/// A navigation as the event loop handles it (`UserEvent::Navigate`).
+fn navigate(app: &App, url: &str, initiator: crate::NavInitiator) -> RecordingContent {
+    let content = RecordingContent::default();
+    let shown = crate::UnifiedContentWebView::RustKit(std::sync::Arc::new(crate::webview_rustkit::RustKitView::headless_content(
+        rustkit_viewhost::Bounds::new(0, 0, 800, 600),
+    )));
+    let views = std::cell::RefCell::new(crate::tab_views::TabViews::new(false, None, std::sync::Arc::new(shown)));
+    crate::on_navigate_event(&views, url.to_string(), initiator, &app.state, &content, &app.chrome);
+    app.end_turn();
+    content
+}
+
+/// Return in the address bar gives the page the keyboard, as in Chrome, so what is typed next reaches the field the
+/// page marked `autofocus`. The bar lets go of the focus and shows where the tab is going.
+#[test]
+fn return_in_the_address_bar_gives_the_page_the_keyboard() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    type_keys(&app, "example.com");
+    press_return(&app);
+    let url = posted_navigations(&app).pop().expect("a navigation");
+    let content = navigate(&app, &url, crate::NavInitiator::Browser);
+    assert_eq!(content.loads.borrow().as_slice(), ["url https://example.com"]);
+    assert_eq!(content.keyboard_taken.get(), 1, "the page was given the window's keyboard");
+    assert!(!bar_focused(&app), "the address bar let go of the focus");
+    assert_eq!(bar_text(&app), "https://example.com");
+}
+
+/// A page that goes somewhere by itself leaves the keyboard with the person typing in the address bar.
+#[test]
+fn a_pages_own_navigation_leaves_the_address_bar_alone() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    type_keys(&app, "exa");
+    let content = navigate(&app, "https://example.org/next", crate::NavInitiator::Page);
+    assert_eq!(content.loads.borrow().as_slice(), ["url https://example.org/next"]);
+    assert_eq!(content.keyboard_taken.get(), 0, "the page was not given the keyboard");
+    assert!(bar_focused(&app));
+    assert_eq!(bar_text(&app), "exa", "what was typed stays");
+}
+
+/// The start page's address bar keeps the keyboard.
+#[test]
+fn going_to_the_start_page_leaves_the_keyboard_with_the_bar() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    let content = navigate(&app, crate::NEW_TAB_URL, crate::NavInitiator::Browser);
+    assert_eq!(content.keyboard_taken.get(), 0);
+    assert!(bar_focused(&app));
+}
+
+/// What the `focus_page` messages say that the chrome posted since the last read.
+fn posted_focus_page(app: &App) -> Vec<u64> {
+    let js = "window.__posted.splice(0).map(function (m) { return JSON.parse(m); })\
+        .filter(function (m) { return m.cmd === 'focus_page'; }).map(function (m) { return m.moves; }).join()";
+    app.chrome.read(js).split(',').filter(|n| !n.is_empty()).map(|n| n.parse().expect("a number")).collect()
+}
+
+/// A Back, Forward or Reload of the person's own that started, as the event loop ends it (`on_step_event`): how often
+/// the page got the keyboard, the chrome's `focus_page` answered as the event loop answers it.
+fn after_step(app: &App, step: HistoryStep) -> usize {
+    let content = RecordingContent::default();
+    posted_focus_page(app);
+    keyboard_after_step(&app.state, &content, &app.chrome, step);
+    app.end_turn();
+    for moves in posted_focus_page(app) {
+        on_focus_page(&content, moves);
+    }
+    content.keyboard_taken.get()
+}
+
+fn focus_bar_and_type(app: &App, text: &str) {
+    app.chrome.eval(crate::FOCUS_ADDRESS_BAR_JS).expect("Cmd+L");
+    type_keys(app, text);
+    assert!(bar_focused(app));
+}
+
+/// Chrome 148, a real window (docs/diagnostics/2026-12-24/keyboard_after_load_cft148.json): the page hears the next key.
+#[test]
+fn a_step_gives_the_page_the_keyboard() {
+    for step in [HistoryStep::Back, HistoryStep::Forward, HistoryStep::Reload] {
+        let app = app_with_the_page_focused();
+        assert_eq!(after_step(&app, step), 1, "{step:?}");
+    }
+}
+
+/// With half an address typed: Reload takes the keyboard from the bar, Back and Forward leave it there. What was typed
+/// is gone either way, and the next key replaces the URL the bar shows.
+#[test]
+fn a_step_with_half_an_address_typed() {
+    for (step, to_page) in [(HistoryStep::Reload, 1), (HistoryStep::Back, 0), (HistoryStep::Forward, 0)] {
+        let app = app_with_the_page_focused();
+        focus_bar_and_type(&app, "zz");
+        assert_eq!(after_step(&app, step), to_page, "{step:?}");
+        assert_eq!(bar_focused(&app), to_page == 0, "{step:?}");
+        assert_eq!(bar_text(&app), "http://127.0.0.1/p0", "{step:?}");
+        if to_page == 0 {
+            // The page arrives with its URL after the step.
+            crate::chrome_url(&app.chrome, "http://127.0.0.1/before");
+            app.end_turn();
+            type_keys(&app, "b");
+            assert_eq!(bar_text(&app), "b", "{step:?}");
+        }
+    }
+}
+
+#[test]
+fn a_step_closes_the_find_bar() {
+    for step in [HistoryStep::Back, HistoryStep::Forward, HistoryStep::Reload] {
+        let app = app_with_the_page_focused();
+        app.chrome.eval("openFindModal();").expect("Cmd+F");
+        app.end_turn();
+        type_keys(&app, "w");
+        assert_eq!(app.chrome.read("findModalOpen + findInput.value"), "truew");
+        assert_eq!(after_step(&app, step), 1, "{step:?}");
+        assert_eq!(app.chrome.read("findModalOpen + findInput.value"), "false", "{step:?}");
+    }
+}
+
+/// The start page's address bar keeps the keyboard.
+#[test]
+fn reloading_the_start_page_leaves_the_keyboard_with_the_bar() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    assert_eq!(after_step(&app, HistoryStep::Reload), 0);
+    assert!(bar_focused(&app));
+}
+
+fn press_button(app: &App, button: &str) {
+    let at = |side: &str, size: &str| -> f32 {
+        let js = format!("(function (r) {{ return r.{side} + r.{size} / 2; }})(document.getElementById('{button}').getBoundingClientRect())");
+        app.chrome.read(&js).parse().expect("a number")
+    };
+    let (x, y) = (at("left", "width"), at("top", "height"));
+    assert!(!app.chrome.engine.borrow_mut().mouse_down_at_point(app.chrome.view, x, y), "{button}: the press is taken");
+}
+
+/// A click on the page as the event loop ends it (`dispatch_view_input`).
+fn click_page(app: &App) {
+    let content = RecordingContent::default();
+    click_takes_keyboard(&content, false, &app.chrome);
+    app.end_turn();
+    assert_eq!(content.keyboard_taken.get(), 1);
+}
+
+/// The address bar has the keyboard, by Cmd+L or in a new tab, then the person clicks the page and presses the button:
+/// the page hears the next key (#2334 R1).
+#[test]
+fn a_click_on_the_page_ends_the_address_bars_turn() {
+    for (step, button) in [(HistoryStep::Back, "backBtn"), (HistoryStep::Forward, "forwardBtn")] {
+        for by_new_tab in [false, true] {
+            let app = app_with_the_page_focused();
+            if by_new_tab {
+                new_tab(&app);
+            } else {
+                focus_bar_and_type(&app, "zz");
+            }
+            click_page(&app);
+            assert!(!bar_focused(&app), "{step:?}, new tab: {by_new_tab}");
+            press_button(&app, button);
+            assert_eq!(after_step(&app, step), 1, "{step:?}, new tab: {by_new_tab}");
+        }
+    }
+}
+
+/// A click on the chrome leaves the focus to the chrome's own page.
+#[test]
+fn a_click_on_the_chrome_leaves_the_address_bar_its_focus() {
+    let app = app_with_the_page_focused();
+    focus_bar_and_type(&app, "zz");
+    click_takes_keyboard(&RecordingContent::default(), true, &app.chrome);
+    assert!(bar_focused(&app));
+}
+
+#[test]
+fn reloading_the_start_page_after_a_click_on_it_gives_it_the_keyboard() {
+    let app = app_with_the_page_focused();
+    new_tab(&app);
+    click_page(&app);
+    press_button(&app, "refreshBtn");
+    assert_eq!(after_step(&app, HistoryStep::Reload), 1);
+}
+
+/// A press on Back, Forward or Reload takes the focus from nothing: the address bar still has it when the step asks.
+#[test]
+fn a_press_on_the_step_buttons_moves_no_focus() {
+    for button in ["backBtn", "forwardBtn", "refreshBtn"] {
+        let app = app_with_the_page_focused();
+        focus_bar_and_type(&app, "zz");
+        press_button(&app, button);
+        assert!(bar_focused(&app), "{button}");
+        assert_eq!(bar_text(&app), "zz", "{button}");
+    }
+}
+
+#[test]
+fn the_app_knows_focus_page() {
+    let message = serde_json::from_str::<IpcMessage>(r#"{"cmd":"focus_page","moves":3}"#);
+    assert!(matches!(message, Ok(IpcMessage::FocusPage { moves: 3 })), "{message:?}");
+}
+
+/// The chrome's answer can come late: a click, Cmd+L or Cmd+T in the meantime has the last word.
+#[test]
+fn a_step_answered_late_moves_nothing() {
+    let app = app_with_the_page_focused();
+    let content = RecordingContent::default();
+    posted_focus_page(&app);
+    keyboard_after_step(&app.state, &content, &app.chrome, HistoryStep::Back);
+    app.end_turn();
+    let asked = posted_focus_page(&app);
+    crate::webview_rustkit::RustKitView::headless_content(rustkit_viewhost::Bounds::new(0, 0, 80, 60)).grab_keyboard();
+    assert_eq!(asked.len(), 1);
+    on_focus_page(&content, asked[0]);
+    assert_eq!(content.keyboard_taken.get(), 0);
 }

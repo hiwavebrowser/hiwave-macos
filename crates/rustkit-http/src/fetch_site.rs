@@ -29,6 +29,23 @@ fn site_host(url: &Url) -> Option<String> {
     }
 }
 
+/// The schemeful site of `url` (`https://example.com` for `https://www.example.com:8443/`), what caches are divided
+/// by; `None` for an opaque origin. The same division as site storage's (`rustkit_storage::site`).
+pub fn site(url: &Url) -> Option<String> {
+    url.origin().is_tuple().then(|| site_host(url).map(|host| format!("{}://{host}", url.scheme())))?
+}
+
+/// What the caches file a frame's loads under, for a frame at `url` whose parent document's go under `parent`: the
+/// top-level page's site, marked once the frame or a frame above it is of another site. A frame of another site can
+/// send other cookies than the page would (`SameSite`), so the two do not share entries; Chrome's key says the same.
+/// An `about:` document is its parent's.
+pub fn framed_site(parent: Option<&str>, url: &Url) -> Option<String> {
+    const MARK: &str = " cross-site frame";
+    let parent = parent?;
+    let same = parent.ends_with(MARK) || url.scheme() == "about" || site(url).as_deref() == Some(parent);
+    Some(if same { parent.to_string() } else { format!("{parent}{MARK}") })
+}
+
 /// Whether two URLs are the same (schemeful) site.
 pub fn same_site(a: &Url, b: &Url) -> bool {
     a.scheme() == b.scheme() && site_host(a).is_some() && site_host(a) == site_host(b)
@@ -65,6 +82,19 @@ mod tests {
 
     fn u(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn a_frame_of_another_site_is_filed_apart_from_its_page() {
+        let framed = |parent: Option<&str>, url: &str| framed_site(parent, &Url::parse(url).unwrap());
+        let page = Some("https://a.test");
+        assert_eq!(framed(page, "https://www.a.test/f").as_deref(), page);
+        assert_eq!(framed(page, "about:blank").as_deref(), page);
+        let other = framed(page, "https://b.test/f");
+        assert_ne!(other.as_deref(), page);
+        assert_eq!(framed(page, "http://a.test/f"), other, "a site has a scheme");
+        assert_eq!(framed(other.as_deref(), "https://a.test/f"), other, "a frame of the page's site inside another's");
+        assert_eq!(framed(None, "https://a.test/f"), None);
     }
 
     #[test]

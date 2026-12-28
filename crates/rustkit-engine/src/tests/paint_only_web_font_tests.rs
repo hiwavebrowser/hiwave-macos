@@ -241,6 +241,8 @@ fn web_faces_hold_while_another_thread_installs_its_own() {
                 family: "OtherSiteFace".into(),
                 weight: 400,
                 weights: None,
+                stretches: None,
+                variations: Vec::new(),
                 italic: false,
                 data: std::sync::Arc::new(AHEM.to_vec()),
                 unicode_range: Vec::new(),
@@ -360,7 +362,7 @@ fn a_committed_frame_draws_its_web_font_on_a_thread_that_did_not_install_it() {
     let presenter = engine.presenter.as_mut().expect("presenter");
     presenter.commit(page, commit);
     presenter
-        .present(page, viewhost_id, true, &engine.lctx.image_manager)
+        .present(page, viewhost_id, true)
         .expect("present");
     let drawn_there = first_line_pixels(&engine, page);
     assert!(

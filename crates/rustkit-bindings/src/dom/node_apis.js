@@ -469,6 +469,17 @@
         // The engine always asks afterwards: the page may have refused.
         moved = true;
     };
+    // HTML 6.6.7 "flush autofocus candidates": the first of these elements (node ids, as inserted) that takes the
+    // focus gets it, once a page; not when something has it already, or the URL's fragment names an element.
+    var autofocused = false;
+    __rk.autofocus = function (ids) {
+        if (autofocused) return;
+        autofocused = !!current() || !!(__rk.fragmentTarget && __rk.fragmentTarget());
+        for (var i = 0; !autofocused && i < ids.length; i++) {
+            var el = I.wrap(ids[i]);
+            if (el && isFocusable(el)) { autofocused = true; take(el); }
+        }
+    };
     // Where the focus is, when it moved since the engine last asked: the
     // node id, -1 for nothing; undefined when it has not moved.
     __rk.takeFocus = function () {

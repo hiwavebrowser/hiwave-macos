@@ -34,6 +34,8 @@ The profile is isolated by setting HOME for the app only: it reads its data
 directory from $HOME, so the person's own tabs and vault are not touched.
 """
 import argparse
+import base64
+import datetime
 import hashlib
 import http.server
 import json
@@ -42,6 +44,7 @@ import pathlib
 import re
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -148,20 +151,90 @@ class Fixture:
             def log_message(self, *args):
                 pass
 
-            def send(self, code, ctype, body):
+            def send(self, code, ctype, body, **headers):
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
+                for name, value in headers.items():
+                    self.send_header(name.replace("_", "-"), value)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 self.wfile.write(body)
 
+            def websocket(self):
+                """Echoes (short frames only), says 'push' once after an idle second, and notes how the page closed."""
+                self.close_connection = True
+                key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+                self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                  "Sec-WebSocket-Accept: %s\r\nSec-WebSocket-Protocol: w1\r\n\r\n"
+                                  % base64.b64encode(hashlib.sha1(key.encode()).digest()).decode()).encode())
+                self.connection.settimeout(1.0)
+                buf, pushed, how = b"", False, "lost"
+                while how == "lost":
+                    try:
+                        more = self.connection.recv(4096)
+                    except socket.timeout:
+                        if not pushed:
+                            self.connection.sendall(b"\x81\x04push")
+                        pushed = True
+                        continue
+                    except OSError:
+                        break
+                    if not more:
+                        break
+                    buf += more
+                    while len(buf) >= 6 and len(buf) >= 6 + (buf[1] & 127):
+                        first, key, end = buf[0], buf[2:6], 6 + (buf[1] & 127)
+                        data = bytes(b ^ key[i % 4] for i, b in enumerate(buf[6:end]))
+                        buf = buf[end:]
+                        if first == 0x88:
+                            how = str(int.from_bytes(data[:2], "big")) if data else "1005"
+                            break
+                        self.connection.sendall(bytes([first, len(data)]) + data)
+                with fixture.lock:
+                    fixture.requests.append((round(time.time() - fixture.t0, 3), "/ws-closed?" + how))
+
             def do_GET(self):
                 with fixture.lock:
                     fixture.requests.append((round(time.time() - fixture.t0, 3), self.path))
                 url = urllib.parse.urlparse(self.path)
+                if url.path == "/ws" and self.headers.get("Upgrade", "").lower() == "websocket":
+                    return self.websocket()
                 if url.path == "/beacon":
                     return self.send(200, "text/plain", fixture.reply)
+                if url.path == "/dl1_file":
+                    how = {"attached": 'attachment; filename="dl1 by header.txt"',
+                           "hostile": 'attachment; filename="../../.dl1\u202etxt.command"'.encode().decode("latin-1")}.get(url.query)
+                    how = {"Content_Disposition": how} if how else {}
+                    return self.send(200, "text/plain", ("dl1 " + url.query).encode(), **how)
+                if url.path == "/dl3_clip.mp4":
+                    clip = (PAGES.parents[2] / "fixtures/media/color-steps.mp4").read_bytes()
+                    m = re.match(r"bytes=(\d+)-(\d*)", self.headers.get("Range") or "")
+                    if not m:
+                        return self.send(200, "video/mp4", clip, Accept_Ranges="bytes")
+                    with fixture.lock:
+                        fixture.requests.append((round(time.time() - fixture.t0, 3), "/dl3_clip.mp4 range"))
+                    first, last = int(m.group(1)), min(int(m.group(2) or len(clip) - 1), len(clip) - 1)
+                    return self.send(206, "video/mp4", clip[first:last + 1], Accept_Ranges="bytes",
+                                     Content_Range="bytes %d-%d/%d" % (first, last, len(clip)))
+                if url.path == "/dl1_big.zip":
+                    # `size` bytes, `rate` a second, and the connection dropped after `cut` of them.
+                    ask = {k: int(v[0]) for k, v in urllib.parse.parse_qs(url.query).items() if v[0].isdigit()}
+                    size, rate, cut = ask["size"], ask.get("rate"), ask.get("cut", ask["size"])
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Length", str(size))
+                    self.end_headers()
+                    sent, block = 0, b"z" * 65536
+                    try:
+                        while sent < cut:
+                            sent += self.wfile.write(block[:cut - sent])
+                            if rate:
+                                time.sleep(len(block) / rate)
+                    except OSError:
+                        fixture.requests.append((round(time.time() - fixture.t0, 3), "/dl1-closed-by-app"))
+                    self.close_connection = True
+                    return
                 if url.path.startswith("/dt1/"):
                     kind = url.path[5:]
                     ctype = {"text": "text/plain", "image": "image/png", "zip": "application/zip"}[kind]
@@ -355,6 +428,40 @@ M1_TABS_JS = (
 M1_TABS_LINE = re.compile(r'RustKit chrome IPC body=(\{"cmd":"m1_tabs".*)$', re.M)
 
 
+# Run in the chrome likewise: posts the address bar's text, selection and box whenever they change.
+BAR_JS = (
+    "(function () { var last = null, u = document.getElementById('urlInput');"
+    " setInterval(function () { var b = u.getBoundingClientRect(); var s = JSON.stringify({ cmd: 'rw_bar',"
+    " focused: document.activeElement === u, value: u.value, at: [u.selectionStart, u.selectionEnd],"
+    " box: [b.left, b.top, b.width, b.height] }); if (s === last) return; last = s; window.ipc.postMessage(s); }, 50); })();")
+
+BAR_LINE = re.compile(r'RustKit chrome IPC body=(\{"cmd":"rw_bar".*)$', re.M)
+
+
+def bar_report(log):
+    """The address bar as last posted (see BAR_JS), or None."""
+    lines = BAR_LINE.findall(log)
+    return json.loads(lines[-1]) if lines else None
+
+
+def field_ink(img, box):
+    """Of the one-line text field in `box` (left, top, right, bottom; capture pixels): where the text and its caret end,
+    and the widest empty stretch before that. None when the field shows nothing."""
+    from PIL import Image, ImageChops
+    field = img.crop(tuple(int(v) for v in box))
+    ground = max(field.getcolors(maxcolors=field.width * field.height))[1]
+    ink = ImageChops.difference(field, Image.new("RGB", field.size, ground)).convert("L").point(lambda v: 255 if v > 40 else 0)
+    around = ink.getbbox()
+    if not around:
+        return None
+    ink = ink.crop(around)
+    px, widest, empty = ink.load(), 0, 0
+    for x in range(ink.width):
+        empty = 0 if any(px[x, y] for y in range(ink.height)) else empty + 1
+        widest = max(widest, empty)
+    return around[2], widest
+
+
 def _box(v):
     """A [x, y, w, h] box of numbers, or None."""
     if isinstance(v, list) and len(v) == 4 and all(
@@ -434,6 +541,23 @@ def resize_ack(out):
         v = out.get(key) if isinstance(out, dict) else None
         return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
     return ms("ack_ms"), ms("ax_ms")
+
+
+# The sidebar the checks' window is opened with (HIWAVE_TEST_SIDEBAR=open).
+SIDEBAR_W = 220
+
+
+def h2_widths(seen):
+    """What h2_resize.html said its width is: `(at its start, at each resize)`.
+    `seen` is Fixture.seen for one page: its beacons, oldest first."""
+    return tuple([int(p.rsplit("-", 1)[1]) for p in seen("beacon?h2-%s-" % kind)] for kind in ("width", "resize"))
+
+
+def h2_last_width(start, resizes):
+    """The page's width now: the newest resize, else the one it started with.
+    Not the newest beacon: each is a request of its own, and the start's can
+    arrive after a resize's."""
+    return (resizes or start or [None])[-1]
 
 
 def resize_request_epoch(out):
@@ -869,13 +993,11 @@ class Driver:
         widths = self.fixture.seen("beacon?h2-width-", self.since)
         self.expect(c, "the page reported its width", bool(widths),
                     "%s; window %s" % (widths, json.dumps(self.window)))
-        # The side panel opening after the load narrows the content view by the
-        # same call a window resize makes (apply_layout -> set_bounds).
-        self.fixture.wait("beacon?h2-resize-", 5, self.since)
-        heard = [p.rsplit("-", 1)[1] for p in self.fixture.seen("beacon?h2-resize-", self.since)]
-        self.expect(c, "the page heard resize when the side panel took its width",
-                    bool(heard) and bool(widths) and int(heard[-1]) < int(widths[0].rsplit("-", 1)[1]),
-                    "innerWidth at resize: %s" % heard)
+        # The sidebar opens about when the page's script first runs. Opened
+        # after it, it is a resize the page hears (the same call a window's
+        # resize makes: apply_layout -> set_bounds); before it, the page
+        # starts at that width and has nothing to hear.
+        self.h2_settles(c, "the page has the width beside the sidebar", (self.window or {}).get("w", 0))
         if not self.can_resize:
             return self.not_run(c, "resize: fixed box keeps its size, half-width box follows",
                                 self.why_not("Accessibility"))
@@ -884,9 +1006,7 @@ class Driver:
             mark = self.fixture.mark()
             code, out = self.hw("resize", self.app.proc.pid, w, h)
             self.expect(c, "the window took the size %dx%d" % (w, h), code == 0, json.dumps(out))
-            got = self.fixture.wait("beacon?h2-resize-", 5, mark)
-            seen = self.fixture.seen("beacon?h2-resize-", mark)
-            self.expect(c, "the page heard resize at %dx%d" % (w, h), got, str(seen[-1:]))
+            self.h2_settles(c, "the page heard resize at %dx%d" % (w, h), w, mark)
             time.sleep(1.0)
             after = self.frame(c, "at-%dx%d" % (w, h), [MAGENTA, CYAN])
             if before is None or after is None:
@@ -902,6 +1022,20 @@ class Driver:
             self.expect(c, "the 50%% box follows the window at %dx%d" % (w, h),
                         (got_ratio - 1) * (want - 1) > 0,
                         "window width ratio %.2f, box area ratio %.2f" % (want, got_ratio))
+
+    def h2_settles(self, c, name, window_w, mark=None):
+        """Within 5 s the page's width becomes the window's less the sidebar's.
+        After a resize of the window (`mark`) only what the page heard since
+        counts: 1500 px gives back the width a page can have started with."""
+        want, began = window_w - SIDEBAR_W, time.time()
+        while True:
+            start, resizes = h2_widths(lambda needle: self.fixture.seen(needle, self.since if mark is None else mark))
+            last, took = h2_last_width(start if mark is None else [], resizes), time.time() - began
+            if last == want or took >= 5:
+                break
+            time.sleep(0.05)
+        self.expect(c, name, last == want, "innerWidth at the start %s, at each resize %s; expected %d; after %.1f s"
+                    % (start if mark is None else "(not counted)", resizes, want, took))
 
     def h3(self):
         """H3: hovering and pressing restyle and repaint."""
@@ -1505,6 +1639,75 @@ class Driver:
                     final in urls and start not in urls, "tab urls %s" % urls)
         self.expect(c, "the saved tab holds the page's title", "E9 final" in text)
 
+    def w1_websocket(self):
+        """WEBSOCKET: a page's socket echoes both ways, wakes an idle page, and is closed with 1001 when the page leaves."""
+        c = "w1_websocket"
+        if not self.open_page(c, "w1_websocket.html", env={"HIWAVE_WEBSOCKET": "1"}):
+            return
+        limit = self.app.wait_log(r"Open files: at most (\d+)", 5)
+        self.expect(c, "the app raised its open-file limit", limit and int(limit.group(1)) >= 4096, limit.group(0) if limit else "no such line")
+        self.expect(c, "the socket opened with its subprotocol", self.fixture.wait("beacon?w1-open-w1", 15, self.since))
+        self.expect(c, "text and bytes came back as sent", self.fixture.wait("beacon?w1-echo-ok", 5, self.since),
+                    str(self.fixture.seen("beacon?w1-", self.since)))
+        self.expect(c, "a message after an idle second reached the page", self.fixture.wait("beacon?w1-push", 5, self.since))
+        self.frame(c, "after the push", [GREEN, RED])
+        self.expect(c, "the page went on to the next one", self.fixture.wait("/e9_final.html", 8, self.since))
+        self.expect(c, "the server was told that the page left (1001)", self.fixture.wait("/ws-closed?1001", 5, self.since),
+                    str(self.fixture.seen("/ws-closed", self.since)))
+        self.expect(c, "the page heard no error", not self.fixture.seen("beacon?w1-error", self.since))
+
+    def w1_window_close(self):
+        """WINDOW-CLOSE: as Chrome 148 (tools/parity_oracle/window_close_cases.json), a pop-up a page opened goes on
+        to a second page and closes itself, and its opener is shown again; a typed tab with two entries asks to close
+        and stays. View per tab off (the default) and on."""
+        c = "w1_window_close"
+        for (mode, env) in (("shared view", None), ("view per tab", {"HIWAVE_VIEW_PER_TAB": "1"})):
+            if not self.open_page(c, "w1_close.html?role=opener", env=env):
+                self.close_page()
+                continue
+            if not self.can_input:
+                self.not_run(c, "%s: the pop-up closes" % mode, self.why_not("Accessibility"))
+                self.close_page()
+                continue
+            self.app.wait_log(r"Navigation finished", 20)
+            time.sleep(1.0)
+            pid = self.app.proc.pid
+            mark, log_from = self.fixture.mark(), len(self.app.log_text())
+            x, y = self.centre()
+            self.hw("move", pid, x, y)
+            self.hw("press", pid, x, y)
+            self.hw("release", pid, x, y)
+            self.expect(c, "%s: the pop-up reached its second page" % mode, self.fixture.wait("beacon?w1c-popup-2-load", 15, mark))
+            self.expect(c, "%s: the pop-up's window.closed was true at once" % mode,
+                        self.fixture.wait("beacon?w1c-popup-closed-true", 5, mark), str(self.fixture.seen("beacon?w1c-popup-", mark)))
+            closed = self.app.wait_log(r"Page closed its tab", 5, log_from)
+            self.expect(c, "%s: the app closed the pop-up's tab" % mode, bool(closed)
+                        and bool(self.app.wait_log(r"Closed tab", 5, log_from)))
+            time.sleep(1.0)
+            shown = self.frame(c, "%s.after_popup" % mode.replace(" ", "_"), [GREEN, BLUE])
+            if shown is not None:
+                w, h = shown["size"]
+                self.expect(c, "%s: the opener is shown again" % mode, shown[GREEN] / float(w * h) > 0.2 and shown[BLUE] == 0,
+                            "green %d, blue %d of %d" % (shown[GREEN], shown[BLUE], w * h))
+            # A tab the person opened, now on its second page: its page may not close it.
+            mark, log_from = self.fixture.mark(), len(self.app.log_text())
+            self.hw("key", pid, 17, "cmd")  # Cmd+T
+            self.app.wait_log(r"Created tab: TabId", 5, log_from)
+            time.sleep(0.8)
+            self.hw("key", pid, 37, "cmd")  # Cmd+L
+            time.sleep(0.4)
+            self.hw("type", pid, "%s/w1_close.html?role=typed" % self.fixture.base)
+            self.hw("key", pid, 36)
+            self.expect(c, "%s: the typed tab reached its second page" % mode, self.fixture.wait("beacon?w1c-typed-2-load", 15, mark))
+            self.expect(c, "%s: the typed tab's page stays open" % mode,
+                        self.fixture.wait("beacon?w1c-typed-closed-false", 5, mark) and self.fixture.wait("beacon?w1c-typed-later-false", 5, mark),
+                        str(self.fixture.seen("beacon?w1c-typed-", mark)))
+            log = self.app.log_text()[log_from:]
+            self.expect(c, "%s: the app closed no tab" % mode, "Closed tab" not in log and "Page closed its tab" not in log)
+            self.expect(c, "%s: the app is still running" % mode, self.app.alive())
+            (self.out / ("%s.%s.app.log" % (c, mode.replace(" ", "_")))).write_text(self.app.log_text())
+            self.close_page()
+
     A6_SECRET = "a6-secret-4Kp"
 
     def w1_post_new_tab(self):
@@ -1630,8 +1833,194 @@ class Driver:
             time.sleep(0.2)
         self.expect(c, "the saved tab holds the URL the chrome asked for", target in urls, "tab urls %s" % urls)
 
+    def dl1_links(self):
+        """A click on `<a download>` and one on a link answered with an attachment each save a file in Downloads; the page stays, and a second save keeps the first."""
+        c = "dl1_links"
+        if not self.open_page(c, "dl1_links.html"):
+            return
+        self.fixture.wait("beacon?dl1-ready", 10, self.since)
+        if not self.can_input:
+            return self.not_run(c, "a click saves a file", self.why_not("Accessibility"))
+        time.sleep(1)
+        pid = self.app.proc.pid
+        # The app runs with HOME set to the profile: this is not the person's folder.
+        folder = self.app.profile / "Downloads"
+        w, h = self.centre()
+        for y, name, text, what in [
+                (h * 0.6, "_dl1 by attribute.txt", "dl1 plain", "a download link"),
+                (h * 1.6, "dl1 by header.txt", "dl1 attached", "a link answered with an attachment"),
+                (h * 0.6, "_dl1 by attribute (1).txt", "dl1 plain", "the first link again")]:
+            log_from = len(self.app.log_text())
+            self.hw("click", pid, w, y)
+            done = self.app.wait_log(r"Download completed", 10, log_from)
+            got = (folder / name).read_text() if (folder / name).is_file() else None
+            at_once = [d.get("status") for d in self.dl2_items()]
+            self.expect(c, "%s saves its file" % what, bool(done) and got == text,
+                        "%r in %s" % (got, sorted(p.name for p in folder.glob("*")) if folder.is_dir() else "no Downloads folder"))
+        first = folder / "_dl1 by attribute.txt"
+        mark = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", str(first)], capture_output=True, text=True).stdout
+        self.expect(c, "the file is marked as come from the web", "HiWave" in mark, mark.strip())
+        self.expect(c, "no part file is left", not list(folder.glob("*.hwdownload")))
+        # The log line is the download thread's. The app's main thread hears of it after that, and then writes the list to disk.
+        self.dl2_wait("completed", 2, count=3)
+        state = json.loads(self.app.state_file.read_text())
+        listed = [d.get("status") for d in state.get("downloads", [])]
+        logged = re.findall(r"(\S+)Z\s+INFO rustkit_net::download: Download completed", self.app.log_text())
+        late = self.app.state_file.stat().st_ctime - datetime.datetime.fromisoformat(logged[-1] + "+00:00").timestamp() if logged else -1
+        self.expect(c, "the Downloads list has the three", listed == ["completed"] * 3,
+                    "%s; right after the log line %s; the list was written %d ms after it" % (listed, at_once, late * 1000))
+        self.expect(c, "the tab is still on the page", any("dl1_links.html" in u for u in tab_urls(state)) and
+                    not any("dl1_file" in u for u in tab_urls(state.get("shell"))), str(tab_urls(state.get("shell"))))
+        self.capture(c, "after")
+
+    def dl2_open(self, c, link, chrome_js=None):
+        """A fresh app on dl2_link.html, whose whole page is the one link `link` (JSON: href, download, target, blob)."""
+        self.close_page()   # one app at a time: they would share the profile
+        page = "dl2_link.html?" + urllib.parse.quote(json.dumps(link))
+        env = {"HIWAVE_RUSTKIT_CHROME_EVAL": chrome_js} if chrome_js else None
+        if not self.open_page(c, page, env=env):
+            return None
+        self.fixture.wait("beacon?dl2-ready", 10, self.since)
+        if not self.can_input:
+            self.not_run(c, "a click saves a file", self.why_not("Accessibility"))
+            return None
+        time.sleep(1.5)
+        self.hw("click", self.app.proc.pid, *self.centre())
+        return self.app.profile / "Downloads"
+
+    @staticmethod
+    def names(folder):
+        return sorted(p.name for p in folder.glob("*")) + sorted(p.name for p in folder.glob(".*")) if folder.is_dir() else []
+
+    def dl2_items(self):
+        try:
+            return json.loads(self.app.state_file.read_text()).get("downloads", [])
+        except (FileNotFoundError, ValueError):
+            return []
+
+    def dl2_wait(self, status, timeout=15, count=1):
+        """The list's newest item once it has `status` and the list has `count` items."""
+        end = time.time() + timeout
+        while time.time() < end:
+            items = self.dl2_items()
+            if len(items) >= count and items[-1].get("status") == status:
+                return items[-1]
+            time.sleep(0.05)
+        return None
+
+    def dl3_direct(self):
+        """A click on a link straight to a video: the video plays in the tab, and nothing is saved."""
+        c = "dl3_direct"
+        folder = self.dl2_open(c, {"href": "/dl3_clip.mp4"})
+        if folder is None:
+            return
+        ranged = self.fixture.wait("/dl3_clip.mp4 range", 10, self.since)
+        self.expect(c, "the player asked for the video in ranges", ranged)
+        # The page's middle is below the window's, and right of it by half the sidebar when that is open: look across both.
+        seen, (x, y) = [], self.centre()
+        for i in range(8):
+            shot = self.capture(c, "playing-%d" % i)
+            if shot:
+                spots = [shot[0].getpixel((int(u * shot[1]), int(v * shot[1])))[:3]
+                         for u in range(int(x) - 20, int(x) + 141, 8) for v in range(int(y) - 30, int(y) + 110, 4)]
+                bright = [q for q in spots if max(q) - min(q) > 60]
+                seen.append(max(set(bright), key=bright.count) if bright else (0, 0, 0))
+            time.sleep(0.1)
+        # By which channels are strong, not how bright: controls that fade over a still picture only darken it.
+        colours = {tuple(v > 0.7 * max(p) for v in p) for p in seen if max(p) > 60}
+        if seen:
+            self.expect(c, "the video plays: its picture changes", len(colours) > 1, str(seen))
+        else:
+            self.not_run(c, "the video plays: its picture changes", self.why_not("Screen Recording"))
+        time.sleep(2)
+        self.expect(c, "nothing was saved", self.names(folder) == [] and self.dl2_items() == [], str(self.names(folder)))
+        urls = [urllib.parse.urlparse(u).path for u in tab_urls(json.loads(self.app.state_file.read_text())["shell"])]
+        self.expect(c, "the tab is on the video", urls == ["/dl3_clip.mp4"], str(urls))
+        shot = self.capture(c, "video")
+        if shot is None:
+            return self.not_run(c, "the window shows the video on black", self.why_not("Screen Recording"))
+        img = shot[0]
+        black = sum(1 for p in img.resize((128, 83)).getdata() if max(p[:3]) < 24)
+        self.expect(c, "the window shows the video on black", black > 128 * 83 * 0.3 and
+                    len(img.resize((128, 83)).getcolors(maxcolors=100000)) > 10, "%d of %d black" % (black, 128 * 83))
+
+    def dl2_files(self):
+        """Downloads that end well: a blob: URL revoked at once, a hostile name, a 200 MB file, and a file in a new tab, which leaves no empty tab."""
+        c = "dl2_files"
+        big = 200 * 1024 * 1024
+        for what, link, name, size in [
+                ("a blob: URL revoked right after the click", {"blob": "a,b", "download": "export.csv"}, "export.csv", 3),
+                ("a hostile name", {"href": "/dl1_file?hostile"}, "_.._.dl1_txt.command", 11),
+                ("a large file", {"href": "/dl1_big.zip?size=%d" % big}, "dl1_big.zip", big),
+                ("a file in a new tab", {"href": "/dl1_file?attached", "target": "_blank"}, "dl1 by header.txt", 12)]:
+            folder = self.dl2_open(c, link)
+            if folder is None:
+                return
+            done = self.dl2_wait("completed", 60)
+            self.expect(c, "%s is saved whole, alone in the folder" % what,
+                        bool(done) and self.names(folder) == [name] and (folder / name).stat().st_size == size,
+                        "%s %s" % (self.names(folder), json.dumps(self.dl2_items())[:200]))
+            mode = (folder / name).stat().st_mode & 0o777 if (folder / name).is_file() else 0
+            self.expect(c, "%s: it is not executable, and is quarantined" % what, mode == 0o644 and "HiWave" in subprocess.run(
+                ["/usr/bin/xattr", "-p", "com.apple.quarantine", str(folder / name)], capture_output=True, text=True).stdout, oct(mode))
+            if link.get("target"):
+                time.sleep(2)
+                urls = tab_urls(json.loads(self.app.state_file.read_text())["shell"])
+                self.expect(c, "no tab is left for the file",
+                            [urllib.parse.urlparse(u).path for u in urls] == ["/dl2_link.html"], str(urls))
+                self.capture(c, "new-tab")
+
+    def dl2_ends(self):
+        """Downloads that end early: Cancel in the list, a connection lost half way, and quitting. None leaves a file."""
+        c = "dl2_ends"
+        slow = {"href": "/dl1_big.zip?size=50000000&rate=2000000"}
+        # Cancel by the list's own button, as the person presses it.
+        js = ("setInterval(function () { var b = document.querySelector('#rightDownloadsList [data-action=cancel]'); "
+              "if (b && !window.__pressed) { window.__pressed = setTimeout(function () { b.click(); }, 2500); } }, 200);")
+        folder = self.dl2_open(c, slow, js)
+        if folder is None:
+            return
+        self.expect(c, "while it arrives the name is held and the bytes are beside it",
+                    bool(self.dl2_wait("in_progress")) and self.names(folder) == ["dl1_big.zip", "dl1_big.zip.hwdownload"], str(self.names(folder)))
+        self.capture(c, "running")
+        self.expect(c, "Cancel ends it and removes both", bool(self.dl2_wait("cancelled")) and self.names(folder) == [], str(self.names(folder)))
+        self.expect(c, "Cancel closes the connection", self.fixture.wait("/dl1-closed-by-app", 5, self.since))
+
+        folder = self.dl2_open(c, {"href": "/dl1_big.zip?size=50000000&cut=20000000"})
+        failed = self.dl2_wait("failed")
+        self.expect(c, "a lost connection fails it, with a reason and no file", bool(failed) and bool(failed.get("error"))
+                    and self.names(folder) == [], "%s %s" % (json.dumps(failed), self.names(folder)))
+
+        folder = self.dl2_open(c, slow)
+        arriving = self.dl2_wait("in_progress")
+        time.sleep(1.0)
+        self.capture(c, "before-quit")
+        proc = self.app.proc
+        # The app's menu, first after Apple's, and its Quit name the running program: "HiWave" in the app bundle, the binary here.
+        _, bar = self.hw("menu", proc.pid, "?", "?")
+        app_menu = next((m for m in bar.get("menus", []) if m and m != "Apple"), "HiWave")
+        _, menu = self.hw("menu", proc.pid, app_menu, "?")
+        quit_item = next((i for i in menu.get("items", []) if i.startswith("Quit")), "Quit HiWave")
+        # Looked at before the press: the app may be gone, and the file with it, when the press returns.
+        part = folder / "dl1_big.zip.hwdownload"
+        held, size = self.names(folder), part.stat().st_size if part.is_file() else 0
+        self.expect(c, "the file is still arriving when Quit is pressed", bool(arriving) and 0 < size < 50000000 and
+                    held == ["dl1_big.zip", "dl1_big.zip.hwdownload"], "%d bytes, %s" % (size, held))
+        code, pressed = self.hw("menu", proc.pid, app_menu, quit_item)
+        self.expect(c, "the menu's Quit was pressed", code == 0, str(pressed))
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        self.expect(c, "quitting ends the app and leaves no part of the file", proc.poll() == 0 and self.names(folder) == [],
+                    "exit %s, %s" % (proc.poll(), self.names(folder)))
+        self.expect(c, "quitting closes the connection", self.fixture.wait("/dl1-closed-by-app", 5, self.since))
+        running = subprocess.run(["/bin/ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout.splitlines()
+        left = [p for p in running if p.split(None, 1)[-1].startswith(str(proc.args[0]))]
+        self.expect(c, "quitting leaves nothing of the app running", bool(running) and left == [], str(left))
+
     def dt1_types(self):
-        """A click on a link to a text file shows its text and one to an image shows it; a link to a zip leaves the page, in this tab or a new one, and the app goes on working."""
+        """A click on a link to a text file shows its text and one to an image shows it; a link to a zip leaves the page and no empty tab, and the app goes on working."""
         c = "dt1_types"
         for kind, target in [("text", ""), ("image", ""), ("zip", ""), ("zip", "_blank")]:
             what = kind + (" in a new tab" if target else "")
@@ -1655,7 +2044,7 @@ class Driver:
             else:
                 self.expect(c, "%s: the page is replaced" % what, not self.green_at(shot, w, h * 1.6))
             urls = [urllib.parse.urlparse(u).path for u in tab_urls(json.loads(self.app.state_file.read_text())["shell"])]
-            self.expect(c, "%s: tabs" % what, len(urls) == (2 if target else 1), str(urls))
+            self.expect(c, "%s: one tab" % what, len(urls) == 1, str(urls))
             if kind == "zip" and not target:
                 self.hw("click", pid, w, h * 1.6)
                 self.expect(c, "zip: the page still works", self.fixture.wait("beacon?dt1-other", 5, self.since))
@@ -1790,36 +2179,42 @@ class Driver:
         end = [urllib.parse.unquote(p) for p in self.fixture.seen("beacon?e3-a-compositionend", mark)]
         self.expect(c, "compositionend carries é", end[-1:] == ["/beacon?e3-a-compositionend=é"], str(end))
 
+    DEAD_KEYS = (("e", 14, "69-Dead-KeyE-alt"), ("n", 45, "78-Dead-KeyN-alt"), ("u", 32, "85-Dead-KeyU-alt"),
+                 ("i", 34, "73-Dead-KeyI-alt"), ("grave", 50, "192-Dead-Backquote-alt"))
+
     def e3_dead_key_no_field(self):
-        """CH2.E3 (#918 R1): with nothing editable focused, Option+e, e and j are plain keydowns; nothing composes or is inserted."""
+        """CH2.E3 (#918 R1): with nothing editable focused, Option+e, n, u, i and grave (dead on a US layout) are a
+        keydown and a keyup of "Dead", as in Chrome 148, and e and j plain keys; nothing composes or is inserted. On the
+        page as it opened, then after one click on it."""
         c = "e3_dead_key_no_field"
         started = self.e3_start(c, page="e3_no_field.html")
         if not started:
             return
         pid, w, h = started
-        mark = self.fixture.mark()
-        self.hw("key", pid, 14, "alt")  # Option+e: the dead acute on a US layout
-        time.sleep(0.3)
-        self.hw("key", pid, 14)  # e
-        time.sleep(0.3)
-        self.hw("key", pid, 38)  # j, a shortcut key
-        time.sleep(1.0)
-        seen = lambda kind: [urllib.parse.unquote(p).split("=", 1)[1]
-                             for p in self.fixture.seen("beacon?e3n-%s=" % kind, mark)]
-        downs, ups = seen("keydown"), seen("keyup")
-        keys = [d.split("-", 1)[1] for d in downs]
-        # Every key is a keydown the page hears, none swallowed by an input
-        # method. Not pinned (#918 nit 5, no OS-key Chromium oracle on this
-        # seat): Chromium's key values for the dead key itself ("Dead") and
-        # the composed key, and keyCode (the engine reports 0 for character
-        # keys); keyup with nothing focused is not delivered (as before E3).
-        self.expect(c, "the page hears a keydown for each of Option+e, e, j", len(keys) == 3 and keys[-1] == "j",
-                    str(downs))
-        self.note(c, "keyups heard", "INFO", str(ups))
-        composed = sum((seen(k) for k in ("compositionstart", "compositionupdate", "compositionend")), [])
-        self.expect(c, "nothing composes", not composed, str(composed))
-        inserted = seen("beforeinput") + seen("input")
-        self.expect(c, "nothing is inserted", not inserted, str(inserted))
+        for when in ("as opened", "after a click"):
+            if when != "as opened":
+                self.hw("click", pid, w * 0.7, h - 60)
+                time.sleep(0.6)
+            mark = self.fixture.mark()
+            for _, code, _ in self.DEAD_KEYS:
+                self.hw("key", pid, code, "alt")
+                time.sleep(0.3)
+            self.hw("key", pid, 14)  # e
+            time.sleep(0.3)
+            self.hw("key", pid, 38)  # j, a shortcut key
+            time.sleep(1.0)
+            seen = lambda kind: [urllib.parse.unquote(p).split("=", 1)[1]
+                                 for p in self.fixture.seen("beacon?e3n-%s=" % kind, mark)]
+            dead = [want for _, _, want in self.DEAD_KEYS]
+            for kind in ("keydown", "keyup"):
+                got = seen(kind)
+                self.expect(c, "%s: a %s for each dead key, by name, place and Option" % (when, kind), got[:5] == dead, str(got))
+                self.expect(c, "%s: then a %s for e and j" % (when, kind),
+                            [k.split("-")[1] for k in got[5:]] == ["e", "j"], str(got[5:]))
+            composed = sum((seen(k) for k in ("compositionstart", "compositionupdate", "compositionend")), [])
+            self.expect(c, "%s: nothing composes" % when, not composed, str(composed))
+            inserted = seen("beforeinput") + seen("input")
+            self.expect(c, "%s: nothing is inserted" % when, not inserted, str(inserted))
 
     def e3_paste(self):
         """CH2.E3: Cmd+V and Edit > Paste put the pasteboard's text in a content <input>."""
@@ -1904,6 +2299,71 @@ class Driver:
         self.hw("menu", pid, "Edit", "Undo")
         value = self.e3_wait_value("a", mark, "")
         self.expect(c, "Edit > Undo undoes it", value == "", repr(value))
+
+    WORDS = ((15, 14, 2), (35, 0, 45, 2, 0))  # the keys of "red" and "panda"
+
+    def e3_space_bar(self):
+        """ADDRESS-BAR-SPACES: the space bar (key code 49, not a posted text) between and after two words, in a page's <input> and in the address bar: the field holds "red panda ", the caret is one space further each time, and the gap is on the screen."""
+        c = "e3_space_bar"
+        started = self.e3_start(c, env={"HIWAVE_RUSTKIT_CHROME_EVAL": BAR_JS})
+        if not started:
+            return
+        pid, w, h = started
+        if not self.e3_focus(c, pid, w, h):
+            return
+        mark = self.fixture.mark()
+
+        def page():
+            seen = [urllib.parse.unquote(p) for p in self.fixture.seen("beacon?e3-a-v=", mark)]
+            return (self.e3_value("a", mark), int(seen[-1].rsplit("-at=", 1)[1])) if seen else None
+
+        def bar():
+            b = bar_report(self.app.log_text())
+            return (b["value"], b["at"][1]) if b and b["focused"] else None
+
+        def page_box(img, scale):  # from the point the click hit to the field's edges, clear of its text
+            def edge(x, y, dx, dy):
+                start = img.getpixel((x, y))
+                while 0 <= x + dx < img.width and 0 <= y + dy < img.height and img.getpixel((x + dx, y + dy)) == start:
+                    x, y = x + dx, y + dy
+                return x, y
+            x, y = int(w * 0.7 * scale), int(h * 0.35 * scale)
+            top, bottom = edge(x, y, 0, -1)[1] + 4, edge(x, y, 0, 1)[1] - 4
+            return edge(x, top, -1, 0)[0] + 4, top, edge(x, top, 1, 0)[0] - 4, bottom
+
+        def bar_box(img, scale):
+            x, y, bw, bh = bar_report(self.app.log_text())["box"]
+            y += self.TITLE_BAR
+            return [v * scale for v in (x + 4, y + 4, x + bw - 4, y + bh - 4)]
+
+        self.space_bar_in(c, "a page's field", pid, page, page_box)
+        self.hw("key", pid, 37, "cmd")  # Cmd+L: the address bar, its text selected
+        end = time.time() + 5
+        while time.time() < end and bar() is None:
+            time.sleep(0.1)
+        if self.expect(c, "Cmd+L gave the address bar the keyboard", bar() is not None, str(bar())):
+            self.space_bar_in(c, "the address bar", pid, bar, bar_box)
+
+    def space_bar_in(self, c, where, pid, read, box):
+        ink = []
+        for keys, want in ((self.WORDS[0], "red"), ((49,), "red "), (self.WORDS[1], "red panda"), ((49,), "red panda ")):
+            for code in keys:
+                self.hw("key", pid, code)
+            end = time.time() + 3
+            while time.time() < end and read() != (want, len(want)):
+                time.sleep(0.05)
+            self.expect(c, "%s holds %r, the caret at %d" % (where, want, len(want)), read() == (want, len(want)), str(read()))
+            time.sleep(0.4)  # the frame that shows it
+            shot = self.capture(c, "%s-%d" % (where.split()[-1], len(want)))
+            ink.append(field_ink(shot[0], box(*shot[:2])) if shot else None)
+        what = "%s shows a space after each word" % where
+        if not self.can_capture:
+            return self.not_run(c, what, self.why_not("Screen Recording"))
+        if None in ink:
+            return self.expect(c, what, False, "nothing drawn in the field: %s" % ink)
+        first, second, gap = ink[1][0] - ink[0][0], ink[3][0] - ink[2][0], ink[2][1]
+        self.expect(c, what, first >= 3 and abs(first - second) <= 2 and gap >= first - 2,
+                    "the caret moved %d and %d px, %d px lie between the words" % (first, second, gap))
 
     def e3_cmd_key_to_page(self):
         """CH2.E3: a Cmd chord reaches the page's keydown before the menu; a cancelled one stays the page's. Cmd+T is Chromium-reserved: the page never hears it and the tab opens."""
@@ -2236,6 +2696,138 @@ class Driver:
         self.expect(c, "Return in the address bar posted navigate with the typed text",
                     bool(ipc) and "zzqa3" in ipc.group(1), ipc.group(1) if ipc else "no navigate")
         self.expect(c, "the page did not hear the typed text", not self.fixture.seen("beacon?a3-key-z", mark))
+
+    def vt_minimise_restore(self):
+        """VT2 (R2 on #2128), view per tab off (the default app): a minimised window's page is hidden as in Chrome 148 (timers on 1 s wakes, no animation frame, a fetch still completes); restored, a frame comes at once and timers run at full rate."""
+        c = "vt_minimise_restore"
+        if not self.open_page(c, "vt_minimise.html"):
+            return
+        if not self.can_input:
+            return self.not_run(c, "minimise and restore", self.why_not("Accessibility"))
+        pid = self.app.proc.pid
+        self.expect(c, "the page's script ran", self.fixture.wait("beacon?vtmin-ready", 10, self.since))
+        time.sleep(1.0)
+        self.hid_guard(("minimize", pid))
+        mark = self.fixture.mark()
+        code, out = self.hw("minimize", pid, 1)
+        self.expect(c, "the window minimised", code == 0, json.dumps(out))
+        self.expect(c, "minimised, the page heard visibilitychange (hidden)",
+                    self.fixture.wait("beacon?vtmin-hidden", 5, mark))
+        self.expect(c, "a fetch made while minimised completed while hidden",
+                    self.fixture.wait("beacon?vtmin-net-done-hidden", 5, mark))
+        time.sleep(3.0)
+        mark = self.fixture.mark()
+        code, out = self.hw("minimize", pid, 0)
+        self.expect(c, "the window was restored", code == 0, json.dumps(out))
+        self.hw("activate", pid)
+        self.fixture.wait("beacon?vtmin-after-ticks=", 6, mark)
+        def got(prefix):
+            rows = self.fixture.seen("beacon?vtmin-" + prefix, mark)
+            return rows[0].split("beacon?vtmin-" + prefix, 1)[1] if rows else None
+        shown = got("visible-")
+        m = re.match(r"ticks=(\d+)-frames=(\d+)-ms=(\d+)", shown or "")
+        self.expect(c, "restored, the page heard visibilitychange (visible)", bool(m), shown or "no beacon")
+        if m:
+            ticks, frames, ms = map(int, m.groups())
+            # Chrome 148, a silent hidden tab: a 10 ms interval ran 1-3 times a second, no frame.
+            self.expect(c, "minimised, a 10 ms interval ran on 1 s wakes", ticks <= 3 * (ms // 1000 + 1),
+                        "%d runs in %d ms" % (ticks, ms))
+            self.expect(c, "minimised, no animation frame ran", frames == 0, "%d frames" % frames)
+        frame = got("frame-ms=")
+        self.expect_timed(c, "restored, an animation frame ran", 500, frame is not None,
+                          int(frame) if frame and frame.isdigit() else None, frame or "")
+        after = got("after-ticks=")
+        self.expect(c, "restored, the 10 ms interval ran at full rate (>= 30 in 1 s)",
+                    after is not None and after.isdigit() and int(after) >= 30, after or "no beacon")
+
+    def vt_hide_show(self):
+        """VT2 (R1 on #2128): with the app hidden (Cmd+H), the main window's page is hidden. Shown again
+        from another app's "Show All" (no focus) or from the Dock (with the focus), it paints and runs its
+        timers at once. A window minimised while the app is hidden and shown stays hidden."""
+        c = "vt_hide_show"
+        if not self.open_page(c, "vt_minimise.html"):
+            return
+        if not self.can_input:
+            return self.not_run(c, "hide and show the app", self.why_not("Accessibility"))
+        pid = self.app.proc.pid
+        self.expect(c, "the page's script ran", self.fixture.wait("beacon?vtmin-ready", 10, self.since))
+        time.sleep(1.0)
+
+        def got(prefix, mark):
+            rows = self.fixture.seen("beacon?vtmin-" + prefix, mark)
+            return rows[0].split("beacon?vtmin-" + prefix, 1)[1] if rows else None
+
+        def hide(how):
+            self.hid_guard(("hide", pid))
+            mark = self.fixture.mark()
+            code, out = self.hw("hide", pid, 1)
+            self.expect(c, how + ": the app hid", code == 0, json.dumps(out))
+            self.expect(c, how + ": hidden, the page heard visibilitychange (hidden)",
+                        self.fixture.wait("beacon?vtmin-hidden", 5, mark))
+            time.sleep(2.0)
+            self.expect(c, how + ": while the app is hidden, its page stays hidden",
+                        got("visible-", mark) is None, got("visible-", mark) or "")
+
+        def to_front(what):
+            # The other app the hide made frontmost keeps the focus unless HiWave can take it back.
+            self.hw("activate", pid)
+            time.sleep(0.5)
+            if self.frontmost_pid() == pid:
+                return True
+            self.not_run(c, what, "HiWave could not be brought to the front (frontmost pid %s)" % self.frontmost_pid())
+            return False
+
+        # "Show All" from another app's menu shows HiWave without the focus: no focus event says so.
+        if self.frontmost_pid() != pid and not to_front("show-all: hide and show without the focus"):
+            return
+        hide("show-all")
+        mark = self.fixture.mark()
+        code, out = self.hw("hide", pid, 0)
+        self.expect(c, "show-all: the app showed again", code == 0, json.dumps(out))
+        front = self.frontmost_pid()
+        self.expect(c, "show-all: shown without the focus", front != pid, "frontmost pid %s" % front)
+        self.fixture.wait("beacon?vtmin-after-ticks=", 6, mark)
+        self.expect(c, "show-all: the page heard visibilitychange (visible)", got("visible-", mark) is not None)
+        frame = got("frame-ms=", mark)
+        self.expect_timed(c, "show-all: an animation frame ran", 500, frame is not None,
+                          int(frame) if frame and frame.isdigit() else None, frame or "")
+        after = got("after-ticks=", mark)
+        self.expect(c, "show-all: the 10 ms interval ran at full rate (>= 30 in 1 s)",
+                    after is not None and after.isdigit() and int(after) >= 30, after or "no beacon")
+
+        # The Dock: shown and activated.
+        if not to_front("dock: hide and show from the Dock"):
+            return
+        hide("dock")
+        mark = self.fixture.mark()
+        code, out = self.hw("hide", pid, 0)
+        self.hw("activate", pid)
+        self.expect(c, "dock: the app showed again", code == 0, json.dumps(out))
+        self.fixture.wait("beacon?vtmin-after-ticks=", 6, mark)
+        self.expect(c, "dock: the page heard visibilitychange (visible)", got("visible-", mark) is not None)
+        after = got("after-ticks=", mark)
+        self.expect(c, "dock: the 10 ms interval ran at full rate (>= 30 in 1 s)",
+                    after is not None and after.isdigit() and int(after) >= 30, after or "no beacon")
+
+        # Minimised, then the app hidden and shown: the window is still off screen, its page hidden.
+        if not to_front("minimised: hide and show the app"):
+            return
+        self.hid_guard(("minimize", pid))
+        mark = self.fixture.mark()
+        code, out = self.hw("minimize", pid, 1)
+        self.expect(c, "minimised: the window minimised", code == 0, json.dumps(out))
+        self.expect(c, "minimised: the page heard visibilitychange (hidden)",
+                    self.fixture.wait("beacon?vtmin-hidden", 5, mark))
+        self.hw("hide", pid, 1)
+        self.hw("hide", pid, 0)   # its window stays off screen: code 2 is expected here
+        time.sleep(2.0)
+        self.expect(c, "minimised: hiding and showing the app leaves its page hidden",
+                    got("visible-", mark) is None, got("visible-", mark) or "")
+        mark = self.fixture.mark()
+        self.hw("minimize", pid, 0)
+        self.hw("activate", pid)
+        self.expect(c, "minimised: restored, the page heard visibilitychange (visible)",
+                    self.fixture.wait("beacon?vtmin-visible-", 5, mark))
 
     def n1_cmd_t_typed_url(self):
         """NEWTAB-URL-NO-LOAD: with the keyboard on the page, Cmd+T opens a tab whose address bar has the keyboard (Chrome 148: the omnibox is focused), so a URL typed with no click loads."""
@@ -4034,17 +4626,18 @@ class Driver:
             beside.stop()
 
     CHECKS = ["h1", "h1_slow", "h2", "h3", "h4", "h4_slow", "h6", "h6_extent", "h8", "h16_click_nav", "h19_spin",
-              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "w1_post_new_tab", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
-              "a2_chrome_navigate", "a2_chrome_typed_url", "dt1_types", "a3_passthrough_click", "a3_dropdown_over_page",
+              "i0a_script", "i0a_layout", "i0a_nav", "i0a_close", "e9_redirect", "w1_post_new_tab", "w1_window_close", "w1_websocket", "a6_url_log", "a2_chrome_boots", "a7_no_bridge_in_content",
+              "a2_chrome_navigate", "a2_chrome_typed_url", "dt1_types", "dl1_links", "dl2_files", "dl2_ends", "dl3_direct", "a3_passthrough_click",
+              "a3_dropdown_over_page",
               "a3b_context_menu_over_page", "a3b_unlisted_popup_over_page",
               "a3c_shadow_over_page", "a3c_rounded_corner", "a3c_find_dims_page", "a3c_chrome_band",
               "e6b_select_over_page",
-              "a3_cmd_l_from_page", "n1_cmd_t_typed_url", "n1_cmd_w_returns_keyboard", "a3_resize", "e12_input_select_all", "e4_contextmenu",
+              "a3_cmd_l_from_page", "n1_cmd_t_typed_url", "n1_cmd_w_returns_keyboard", "vt_minimise_restore", "vt_hide_show", "a3_resize", "e12_input_select_all", "e4_contextmenu",
               "e4_contextmenu_prevented", "e4_dblclick_selects_word", "e4_drag", "e4_cursor_hand", "e4_tooltip",
               "e4_chrome_tab", "e19_icon_hover", "e22_focus_ring",
               "a4_shelf", "a4_inspector", "a4_settings", "a4_private",
               "b11_settings_save", "a8_settings_keyboard",
-              "e3_dead_key", "e3_dead_key_no_field", "e3_paste", "e3_cut_copy", "e3_undo", "e3_cmd_key_to_page", "e3_chrome_paste_url",
+              "e3_dead_key", "e3_dead_key_no_field", "e3_paste", "e3_cut_copy", "e3_undo", "e3_space_bar", "e3_cmd_key_to_page", "e3_chrome_paste_url",
               "m1_cmd_w_repeat", "m1_cmd_w_after_clicks", "m1d_tab_shortcuts",
               "m1d_page_keeps_cmd_digits", "m1d_cmd_l_while_loading", "m1e_page_keeps_cmd_l", "m1f_escape_stops_with_sidebar",
               "m1g_cmd_l_slow_listener", "vt_switch_keeps_page", "vt_many_tabs", "cookie_relaunch"]

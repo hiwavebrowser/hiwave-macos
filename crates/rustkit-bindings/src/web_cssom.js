@@ -96,10 +96,11 @@
             if (i < 0) return;
             var name = d.slice(0, i).trim(), value = d.slice(i + 1).trim(), important = false;
             if (!name) return;
-            if (name.slice(0, 2) !== '--') name = name.toLowerCase();
-            var m = /\s*!\s*important\s*$/i.exec(value);
-            if (m) { important = true; value = value.slice(0, m.index); }
-            setDecl(out, name, value, important);
+            var written = name.slice(0, 2) === '--' ? name : name.toLowerCase();
+            name = __rk.cssCanonicalName(written);
+            var m = /!\s*important$/i.exec(value);
+            if (m) { important = true; value = value.slice(0, m.index).trimEnd(); }
+            setDecl(out, name, __rk.cssAliasValue(written, value), important);
         });
         return out;
     }
@@ -113,13 +114,17 @@
     // ---- CSSStyleDeclaration for a rule (camelCase access through a Proxy,
     // as for element.style).
     var DECLS = Symbol('rustkit.cssom.decls'), RULE = Symbol('rustkit.cssom.rule');
-    function cssName(p) { return p === 'cssFloat' ? 'float' : p.slice(0, 2) === '--' ? p : p.replace(/[A-Z]/g, function (c) { return '-' + c.toLowerCase(); }); }
+    function cssName(p) {
+        if (p === 'cssFloat') return 'float';
+        if (p.slice(0, 2) === '--') return p;
+        return p.replace(/^webkit(?=[A-Z])/, 'Webkit').replace(/[A-Z]/g, function (c) { return '-' + c.toLowerCase(); });
+    }
     var Decl = g.CSSStyleDeclaration;
     function RuleStyle() { illegal(); }
     RuleStyle.prototype = Object.create(Decl ? Decl.prototype : Object.prototype);
     function findDecl(st, name) {
         name = String(name);
-        if (name.slice(0, 2) !== '--') name = name.toLowerCase();
+        if (name.slice(0, 2) !== '--') name = __rk.cssCanonicalName(name.toLowerCase());
         var ds = st[DECLS];
         for (var i = 0; i < ds.length; i++) if (ds[i].name === name) return ds[i];
         return null;
@@ -131,7 +136,8 @@
         setProperty: function (n, v, prio) {
             n = cssName(String(n));
             if (v == null || String(v) === '') return this.removeProperty(n);
-            setDecl(this[DECLS], n.slice(0, 2) === '--' ? n : n.toLowerCase(), String(v).trim(),
+            if (n.slice(0, 2) !== '--') n = n.toLowerCase();
+            setDecl(this[DECLS], __rk.cssCanonicalName(n), __rk.cssAliasValue(n, String(v).trim()),
                 String(prio || '').toLowerCase() === 'important');
             touched(this);
         },
@@ -185,20 +191,21 @@
     getter(CSSRule.prototype, 'parentStyleSheet', function () { return this._sheet; });
     getter(CSSRule.prototype, 'parentRule', function () { return null; });
     getter(CSSStyleRule.prototype, 'selectorText', function () { return this._selector; }, function (v) {
-        // Consume whole strings and escapes before collapsing CSS whitespace.
-        var tokens = /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\\(?:[\da-fA-F]{1,6}[\t\n\f\r ]?|[\s\S])|\/\*[\s\S]*?\*\/|[\t\n\f\r ]+|./g;
-        var text = '', space = false, comment = false;
+        // Consume whole strings and escapes before collapsing CSS whitespace. A comment not closed runs to the end.
+        var tokens = /"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|\\(?:[\da-fA-F]{1,6}[\t\n\f\r ]?|[\s\S])|\/\*[\s\S]*?(?:\*\/|$)|[\t\n\f\r ]+|./g;
+        var text = [], last = '', space = false, comment = false;
         for (var token of String(v).match(tokens) || []) {
             if (token.slice(0, 2) === '/*') { comment = true; continue; }
             if (/^[\t\n\f\r ]/.test(token)) { space = true; continue; }
             // A comment ends a token. Do not join two name tokens into one.
-            if (comment && !space && /[\w-]$/.test(text) && /^[\w-]/.test(token)) return;
-            if (space && text) text += ' ';
-            text += token;
+            if (comment && !space && last && /[\w-]/.test(last) && /^[\w-]/.test(token)) return;
+            if (space && last) text.push(' ');
+            text.push(token);
+            last = token[token.length - 1];
             space = false;
             comment = false;
         }
-        v = text;
+        v = text.join('');
         if (!v || /[{};]/.test(v)) return;
         this._selector = v; this._raw = null; changed(this._sheet);
     });
@@ -617,7 +624,7 @@
     // A size: a non-negative length or percentage, a sizing keyword or a function; `auto` for a size
     // and a min size, `none` for a max size (Chrome: CSS.supports('inline-size', 'red') is false).
     var SIZE_FN = /^(calc|min|max|clamp|fit-content|var|env)\(/;
-    var SIZE_LEN = /^(0|\+?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?(px|em|rem|%|ex|ch|lh|rlh|vw|vh|vi|vb|vmin|vmax|[sld]v[whib]|[sld]vmin|[sld]vmax|cq[whib]|cqmin|cqmax|cm|mm|q|in|pt|pc))$/;
+    var SIZE_LEN = /^(0|\+?(\d+(?:\.\d+)?|\.\d+)(e[+-]?\d+)?(px|em|rem|%|ex|ch|lh|rlh|vw|vh|vi|vb|vmin|vmax|[sld]v[whib]|[sld]vmin|[sld]vmax|cq[whib]|cqmin|cqmax|cm|mm|q|in|pt|pc))$/;
     function sizeOk(kind) {
         return function (v) {
             if (SIZE_LEN.test(v) || SIZE_FN.test(v)) return true;
@@ -630,6 +637,20 @@
         'min-inline-size': sizeOk('min'), 'min-block-size': sizeOk('min'),
         'max-inline-size': sizeOk('max'), 'max-block-size': sizeOk('max'),
         display: displayOk,
+        'white-space': function (v) {
+            if (/^(normal|pre|pre-wrap|pre-line)$/.test(v)) return true;
+            var parts = v.split(/[ \t\n\r\f]+/), wrap = /^(wrap|nowrap)$/, spaces = /^(collapse|preserve|preserve-breaks|break-spaces)$/;
+            if (parts.length === 1) return wrap.test(v) || spaces.test(v);
+            return parts.length === 2 && (wrap.test(parts[0]) && spaces.test(parts[1]) || spaces.test(parts[0]) && wrap.test(parts[1]));
+        },
+        'text-wrap-mode': function (v) { return /^(wrap|nowrap)$/.test(v); },
+        'text-wrap': function (v) { return /^(wrap|nowrap)$/.test(v); },
+        'white-space-collapse': function (v) { return /^(collapse|preserve|preserve-breaks|break-spaces)$/.test(v); },
+        'font-variation-settings': function (v) {
+            return v === 'normal' ||
+                /^("[ -~]{4}"|'[ -~]{4}')\s*(calc\(.*\)|[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?)(\s*,\s*("[ -~]{4}"|'[ -~]{4}')\s*(calc\(.*\)|[+-]?(\d+|\d*\.\d+)(e[+-]?\d+)?))*$/.test(v);
+        },
+        'font-optical-sizing': function (v) { return /^(auto|none)$/.test(v); },
         position: function (v) { return /^(static|relative|absolute|fixed|sticky)$/.test(v); }
     }, null);
     function balanced(v) {
@@ -648,7 +669,7 @@
         prop = String(prop).trim();
         value = String(value).trim();
         if (prop.slice(0, 2) === '--') return prop.length > 2 && balanced(value);
-        prop = prop.toLowerCase();
+        prop = __rk.cssCanonicalName(prop.toLowerCase());
         if (!parsedCssProperty(prop) || !value || !balanced(value)) return false;
         value = value.toLowerCase();
         if (/^(inherit|initial|unset|revert|revert-layer)$/.test(value)) return true;
@@ -672,8 +693,14 @@
             else if (c === '(') depth++;
             else if (c === ')') depth--;
             else if (depth === 0 && /\s/.test(c)) {
-                var w = /^\s+(and|or)\s+/i.exec(s.slice(i));
-                if (w) { parts.push(s.slice(start, i)); ops.push(w[1].toLowerCase()); i += w[0].length - 1; start = i + 1; }
+                var at = i, word;
+                while (at < s.length && /\s/.test(s[at])) at++;
+                word = /^(and|or)\s/i.exec(s.slice(at, at + 4));
+                if (!word) { i = at - 1; continue; }
+                parts.push(s.slice(start, i)); ops.push(word[1].toLowerCase());
+                at += word[0].length;
+                while (at < s.length && /\s/.test(s[at])) at++;
+                i = at - 1; start = at;
             }
         }
         parts.push(s.slice(start));

@@ -368,14 +368,15 @@ def test_top_three_buckets_with_owners():
         load_ledger(),
     )
     gaps = report["gaps"]
-    # 12 to 7 as the engine began to parse properties the corpus uses:
+    # 12 to 6 as the engine began to parse properties the corpus uses:
     # outline and outline-offset (#867, C5), scrollbar-color and
-    # scrollbar-width (#900, CH2.E7), cursor (#917, CH2.E4). The list, so
+    # scrollbar-width (#900, CH2.E7), cursor (#917, CH2.E4), list-style
+    # (#2148). The list, so
     # a regression that re-opens one names it rather than a count.
     check(
         "census measured gaps",
         sorted(g["property"] for g in gaps)
-        == ["accent-color", "backdrop-filter", "font-variant", "list-style", "resize", "text-shadow", "user-select"],
+        == ["accent-color", "backdrop-filter", "font-variant", "resize", "text-shadow", "user-select"],
         str(sorted(g["property"] for g in gaps)),
     )
 
@@ -395,10 +396,11 @@ def test_top_three_buckets_with_owners():
         f"{top_decls} vs {total_gap_decls}",
     )
 
-    # 4. Check bucket ranking: paint (4) > interactive (2) = structure (2),
-    # ties by key. Was interactive (26) > paint (12) > structure (4):
+    # 4. Check bucket ranking: paint (4) > interactive (2) > structure (1).
+    # Was interactive (26) > paint (12) > structure (4):
     # outline and outline-offset (8 declarations) left paint with #867,
-    # scrollbar-color and scrollbar-width (2) left structure with #900, and
+    # scrollbar-color and scrollbar-width (2) left structure with #900,
+    # `list-style` (1) with #2148, and
     # `cursor` (24, the chrome pages) left interactive with #917, each when
     # the engine began to parse it. Earlier, `pointer-events` left
     # interactive (3 declarations) when the engine began to parse it.
@@ -409,7 +411,7 @@ def test_top_three_buckets_with_owners():
     by_key = {b["key"]: b["declarations"] for b in top_buckets}
     check("bucket paint has 4 declarations", by_key.get("paint") == 4, str(by_key))
     check("bucket interactive has 2 declarations", by_key.get("interactive") == 2, str(by_key))
-    check("bucket structure has 2 declarations", by_key.get("structure") == 2, str(by_key))
+    check("bucket structure has 1 declaration", by_key.get("structure") == 1, str(by_key))
 
 
 def main():

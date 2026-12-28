@@ -96,6 +96,8 @@ pub use win::{
 };
 
 pub mod emoji;
+mod request;
+pub use request::FaceRequest;
 pub use emoji::is_emoji;
 
 /// The face a character is drawn from: ONE decision, made where the text
@@ -111,6 +113,10 @@ pub enum GlyphFace {
     /// when `emoji` (Emoji_Presentation, or U+FE0F after the character),
     /// else the primary's cascade face.
     Fallback { emoji: bool },
+    /// Another face of the font-family list (macOS): a web face whose `unicode-range` has the
+    /// character, or a later family that has the glyph. The number names the face
+    /// (`macos_listed::listed_font`).
+    Listed(u16),
     /// A default-ignorable (a variation selector, a joiner): zero advance,
     /// nothing drawn.
     Ignorable,
@@ -156,6 +162,12 @@ pub fn is_default_ignorable(c: char) -> bool {
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+#[cfg(target_os = "macos")]
+pub mod macos_axes;
+#[cfg(target_os = "macos")]
+pub mod macos_listed;
+#[cfg(target_os = "macos")]
+pub mod macos_marks;
 
 #[cfg(target_os = "macos")]
 pub use macos::{TextShaper, ShapedText, FontMetrics as MacOSFontMetrics};

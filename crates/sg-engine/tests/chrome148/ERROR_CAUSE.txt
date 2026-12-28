@@ -1,0 +1,51 @@
+==== sg-case eac8ee4a32e65bf9
+['stack', 'message', 'cause'] 1 w-c 'm' w-c
+['stack', 'message', 'cause'] undefined w-c 'm' w-c
+['stack', 'message'] no cause 'm' w-c
+['stack', 'message'] no cause 'm' w-c
+['stack', 'message'] no cause 'm' w-c
+['stack', 'message'] no cause 'm' w-c
+['stack', 'message'] no cause 'm' w-c
+['stack', 'message'] no cause 'm' w-c
+['stack', 'cause'] 'c' w-c none
+['stack', 'message', 'cause'] null w-c '' w-c
+['stack', 'message', 'cause'] 0 w-c 'm' w-c
+['stack', 'message', 'cause'] 'inherited' w-c 'm' w-c
+['stack', 'message', 'cause'] 'f' w-c 'm' w-c
+['stack', 'message', 'cause'] 'l' w-c 'm' w-c
+['stack', 'message'] no cause '[object Object]' w-c
+['stack', 'message', 'cause'] Error(in) w-c 'm' w-c
+# ok
+==== sg-case 252470f76694f14b
+true fn TypeError w-c stack,message,cause
+false
+true fn RangeError w-c stack,message,cause
+false
+true fn SyntaxError w-c stack,message,cause
+false
+true fn ReferenceError w-c stack,message,cause
+false
+true fn EvalError w-c stack,message,cause
+false
+true fn URIError w-c stack,message,cause
+false
+false undefined
+# ok
+==== sg-case 337f0eda45d9654d
+prototype,message,cause
+thrown 'c'
+thrown 'm'
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert object to primitive value
+'vo'
+'null'
+'false'
+'0'
+'1,2'
+'[object Object]'
+# ok
+==== sg-case bfb1a1707ca1c7c4
+Mine: m why stack,message,cause 0 true true
+TypeError: x Mine: m why F TypeError true
+stack,message,cause 'field' wec 'field too' wec Mine: field
+# ok

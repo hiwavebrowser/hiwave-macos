@@ -7,3 +7,5 @@ authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+sg-heap = { path = "../sg-heap" }
+sg-value = { path = "../sg-value" }

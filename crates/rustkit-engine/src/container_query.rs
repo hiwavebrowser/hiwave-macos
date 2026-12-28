@@ -720,7 +720,7 @@ fn resolve(len: &Length, style: &ComputedStyle, basis: Option<f32>, vp: (f32, f3
     let needs_basis = |l: &Length| matches!(l, Length::Percent(_));
     match len {
         Length::Auto | Length::FitContent => None,
-        Length::Calc(..) | Length::Min(..) | Length::Max(..) | Length::Clamp(..) => {
+        Length::Calc(..) | Length::Min(..) | Length::Max(..) | Length::Clamp(..) | Length::Round(..) => {
             // Mixed math may hold a percentage; resolve against the basis,
             // or not at all when there is none.
             let b = basis?;
@@ -771,7 +771,7 @@ fn absolute_length(len: &Length) -> bool {
             | Length::Calc(..)
             | Length::Min(..)
             | Length::Max(..)
-            | Length::Clamp(..)
+            | Length::Clamp(..) | Length::Round(..)
     )
 }
 

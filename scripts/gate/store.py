@@ -10,6 +10,7 @@ under its own number, and the next batch's config names `previous = N` to read t
       bank/batch<N>/wpt.json                   the candidate's WPT last-run.json (the next WPT baseline)
       bank/batch<N>/test262-runner             the candidate's test262 runner (the next base runner)
       bank/batch<N>/board-work/                the candidate's chrome-board work dir (RustKit bytes per row)
+      bank/batch<N>/board.json                 its rows against Chrome: which were green (banks since 2026-12-25)
       bank/batch<N>/rulings.toml               the rulings the banked run used (rulings.py)
       rulings/batch<N>.toml                    ruled board / campaign / anim movers (rulings.py); not in the digest
       tools/hwdrive-pre                        the real-window preflight (display asleep / screen locked)

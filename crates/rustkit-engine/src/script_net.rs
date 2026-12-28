@@ -30,6 +30,7 @@ use tracing::debug;
 use url::Url;
 
 use crate::inspector::{self, FailureStage, Inspector, ResourceType};
+use crate::web_sockets::{self, Socket};
 
 /// What the page sees for every refusal and every failure.
 const NETWORK_ERROR: &str = "network error";
@@ -98,16 +99,24 @@ thread_local! {
     /// the horizon ran out (LOAD-WAITS-ON-TIMER-BEACONS). Still running: the load hands them to
     /// the live loop, which answers them as it does its own.
     static HANDED: std::cell::RefCell<Vec<LiveRequest>> = std::cell::RefCell::new(Vec::new());
+    /// WebSockets the load's scripts opened. Connected at once, and heard by the live loop: no load
+    /// waits for one.
+    static HANDED_SOCKETS: std::cell::RefCell<Vec<Socket>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn clear_parked_deliveries() {
     PARKED.with(|parked| parked.borrow_mut().clear());
     HANDED.with(|handed| handed.borrow_mut().clear());
+    HANDED_SOCKETS.with(|handed| handed.borrow_mut().clear());
 }
 
 /// The horizon's requests still out, for the view's live requests.
 pub(crate) fn take_handed_requests() -> Vec<LiveRequest> {
     HANDED.with(|handed| std::mem::take(&mut *handed.borrow_mut()))
+}
+
+pub(crate) fn take_handed_sockets() -> Vec<Socket> {
+    HANDED_SOCKETS.with(|handed| std::mem::take(&mut *handed.borrow_mut()))
 }
 
 pub(crate) fn take_parked_deliveries() -> Vec<(u64, NetDelivery)> {
@@ -185,6 +194,10 @@ async fn pump_with(
     for _ in 0..rounds {
         if tokio::time::Instant::now() >= deadline {
             break;
+        }
+        if let Some((policy, loader)) = live {
+            let commands = bindings.take_socket_commands();
+            HANDED_SOCKETS.with(|sockets| web_sockets::run_commands(commands, policy, loader, inspector, &mut sockets.borrow_mut()));
         }
         let Ok(requests) = catch_unwind(AssertUnwindSafe(|| bindings.take_net_requests())) else {
             out.poisoned = true;
@@ -421,6 +434,14 @@ where
     }))
 }
 
+/// Runs a WebSocket's connection on the network runtime, on its own: it ends when its page side goes.
+/// Dropped without a runtime.
+pub(crate) fn spawn_socket(connection: impl Future<Output = ()> + Send + 'static) {
+    if let Some(net) = net_runtime() {
+        drop(net.spawn(DiagContext::new(connection)));
+    }
+}
+
 /// Runs `inner` with the page's diagnostic nav id (and, in tests, the
 /// `HIWAVE_CONSOLE_LOG` switch and sink) set around every poll, restoring
 /// the thread's own after, also when the poll panics: the one `rustkit-net`
@@ -604,18 +625,24 @@ pub(crate) fn start_live(
 /// returns. It runs as a live request does ([`execute`]: the policy, its slots and budgets,
 /// Shield, the Inspector record), on the network runtime when there is one, else on a thread of
 /// its own, while the page's thread waits here: nothing else runs on the page thread meanwhile,
-/// as in Chrome. The wait is bounded by [`SYNC_REQUEST_TIMEOUT`] (a network error after it).
+/// as in Chrome. The wait is bounded by [`SYNC_REQUEST_TIMEOUT`] (a network error after it), and
+/// ends as soon as the page is `left` (a navigation, Stop, a closed tab): the request is dropped.
 pub(crate) fn execute_sync(
     policy: Arc<FetchPolicy>,
     loader: Arc<ResourceLoader>,
     request: NetRequest,
     inspector: Arc<Inspector>,
+    left: impl Fn() -> bool,
 ) -> NetDelivery {
     let (answer, outcome) = std::sync::mpsc::channel();
+    // Dropped when this returns, which ends a request still out.
+    let (_waiting, gone) = tokio::sync::oneshot::channel::<()>();
     let deadline = tokio::time::Instant::now() + SYNC_REQUEST_TIMEOUT;
     let work = async move {
-        let delivered = execute(&policy, &loader, deadline, &request, &inspector, FailureStage::Timeout).await;
-        let _ = answer.send(delivered);
+        let request = Box::pin(execute(&policy, &loader, deadline, &request, &inspector, FailureStage::Timeout));
+        if let futures::future::Either::Left((delivered, _)) = futures::future::select(request, gone).await {
+            let _ = answer.send(delivered);
+        }
     };
     match net_runtime() {
         Some(net) => {
@@ -635,11 +662,18 @@ pub(crate) fn execute_sync(
         }
     }
     // The request ends itself at the deadline; the margin is for a task that never answers.
-    match outcome.recv_timeout(SYNC_REQUEST_TIMEOUT + std::time::Duration::from_secs(5)) {
-        Ok(delivered) => delivered,
-        Err(_) => NetDelivery::Error(NETWORK_ERROR.into()),
+    let give_up = std::time::Instant::now() + SYNC_REQUEST_TIMEOUT + std::time::Duration::from_secs(5);
+    loop {
+        match outcome.recv_timeout(SYNC_LEFT_POLL) {
+            Ok(delivered) => return delivered,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !left() && std::time::Instant::now() < give_up => {}
+            Err(_) => return NetDelivery::Error(NETWORK_ERROR.into()),
+        }
     }
 }
+
+/// How often a synchronous request's wait looks whether the page was left.
+const SYNC_LEFT_POLL: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// SYNC-XHR: how long a synchronous request may take before it is a network error (a live
 /// request's own cap).
@@ -1536,6 +1570,7 @@ pub(crate) fn drive_at_most_one(
     referrer: &crate::SubresourceReferrer,
     inspector: &Arc<Inspector>,
     scripts: &InsertedScripts,
+    sizes: &crate::script_sizes::ScriptSizes,
     execute: bool,
 ) -> Pump {
     let mut out = Pump::default();
@@ -1548,7 +1583,7 @@ pub(crate) fn drive_at_most_one(
         return out;
     }
     out.rounds += 1;
-    if run_inserted(bindings, inspector, scripts, &mut out) {
+    if run_inserted(bindings, inspector, scripts, sizes, &mut out) {
         scripts.abandon();
         return out;
     }
@@ -1580,6 +1615,7 @@ pub(crate) async fn drive_inserted_scripts(
     referrer: &crate::SubresourceReferrer,
     inspector: &Arc<Inspector>,
     scripts: &InsertedScripts,
+    sizes: &crate::script_sizes::ScriptSizes,
     deadline: tokio::time::Instant,
     execute: bool,
 ) -> Pump {
@@ -1602,7 +1638,7 @@ pub(crate) async fn drive_inserted_scripts(
         if scripts.has_ready() {
             ran += 1;
             out.rounds += 1;
-            if run_inserted(bindings, inspector, scripts, &mut out) {
+            if run_inserted(bindings, inspector, scripts, sizes, &mut out) {
                 scripts.abandon();
                 return out;
             }
@@ -1984,6 +2020,7 @@ fn run_inserted(
     bindings: &DomBindings,
     inspector: &Arc<Inspector>,
     scripts: &InsertedScripts,
+    sizes: &crate::script_sizes::ScriptSizes,
     out: &mut Pump,
 ) -> bool {
     use crate::{EngineFailure, FetchFailure, ScriptOutcome, ScriptRecord};
@@ -2008,11 +2045,8 @@ fn run_inserted(
     let mut record = ScriptRecord { source: job.url, bytes: 0, elapsed_ms: 0, outcome: ScriptOutcome::Ran };
     let mut without_detail = true;
     let text = match fetched {
-        FetchedInserted::Source(source) if source.text.len() > crate::MAX_PAGE_SCRIPT_BYTES => {
-            record.bytes = source.text.len();
-            Err(ScriptOutcome::Skipped("too large to run inside the script budget"))
-        }
         FetchedInserted::Source(source) => {
+            record.bytes = source.text.len();
             // What this script's `error` events may say: a blob the page
             // made is the page's own; a fetched one is reported in full
             // only if it was the document's origin all the way.
@@ -2023,26 +2057,19 @@ fn run_inserted(
                     crate::script_error_detail::without_detail(bindings.document_url().as_ref(), redirects.iter(), landed)
                 }
             };
-            Ok(source.text)
+            sizes.admit(source.text.len(), &record.source, bindings, inspector).map(|()| source.text)
         }
         FetchedInserted::Http(http) => Err(ScriptOutcome::FetchFailed(FetchFailure::Status(http.status))),
         FetchedInserted::Transport { detail, .. } => Err(ScriptOutcome::FetchFailed(FetchFailure::Transport(detail))),
     };
     let event = match text {
         Err(outcome) => {
-            // Too large is not a network failure, but `error` is still the
-            // one event that element gets: a loader waiting on it hears that
-            // it will not run.
-            let event = match outcome {
-                ScriptOutcome::FetchFailed(_) => Some("error"),
-                ScriptOutcome::Skipped(reason) if reason.starts_with("too large") => Some("error"),
-                _ => None,
-            };
+            // Not fetched, or too large: `error` is the one event that element
+            // gets, so a loader waiting on it hears that it will not run.
             record.outcome = outcome;
-            event
+            Some("error")
         }
         Ok(text) => {
-            record.bytes = text.len();
             // Named like a parser-inserted external script, not by its URL
             // (which would become its imports' base).
             let name = format!("inserted#{}", job.node);

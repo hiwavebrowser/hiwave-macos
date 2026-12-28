@@ -26,6 +26,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import chrome_rule  # noqa: E402
+import cleanup  # noqa: E402
 import limits  # noqa: E402
 REPO_SLUG = os.environ.get("SMOKE_REPO", "hiwavebrowser/hiwave-macos")
 CONTEXT = "aftermath-smoke"
@@ -191,7 +193,7 @@ def plan(prs: list[dict], status_of, waiting: dict, running: set, cap: int) -> t
         if status_of(p["sha"]) or p["number"] in busy:
             continue
         stale = [f for f in old if f.name != name + ".cmd"]
-        if room + len(stale) <= 0:   # the slots of its stale jobs count only if they are dropped
+        if room <= 0 and not stale:   # a job for an old head gives its place to the new one's, also when more wait than the cap (put there by hand)
             continue
         drop += stale
         queue.append(p)
@@ -265,7 +267,8 @@ def sweep(prs: list[dict], status: dict, q: Path, running: set, waiting: dict, p
         of = IN_GROUP.match(st.get("description") or "")
         own = re.compile(r"(smk-|smoke)%s-.*" % re.escape(of[1]) if of else r"%s|%s\d*" % (re.escape(name), re.escape(w)))
         held = [age for n, age in holds(q).items() if own.fullmatch(n)]
-        if any(age < HELD_S for age in held) or any(own.fullmatch(f.name[:-4]) for f in q.glob("smoke*-w*.cmd")):   # or back in the queue since the snapshot
+        back = [*q.glob("smoke*-w*.cmd"), *(q / "lanes").glob("*.cmd"), *(f for f in (q / "lanes/running").glob("*.cmd") if alive(f.with_suffix(".pid")))]
+        if any(age < HELD_S for age in held) or any(own.fullmatch(f.name[:-4]) for f in back):   # or let go since the snapshot
             continue
         if not (of or held) and not (q / "done" / (name + ".log")).exists():
             continue   # not this poller's job
@@ -295,7 +298,15 @@ def poll(post: bool, dry: bool, gh=gh_json, develop: str | None = None, now: flo
     q = qdir()
     grouped = group.grouped()
     waiting, running = ours(q)   # before the statuses: a job not live now cannot start during this poll (the lock)
-    mine = [p for p in open_prs(gh) if not p["fork"]]   # a draft or no-check PR may still carry a pending of ours
+    every = open_prs(gh)
+    if post and not dry:
+        try:
+            cleanup.mark_old_heads({p["number"]: p["sha"] for p in every})
+            if cleanup.sweep_early():
+                say("disk %d GB free: a sweep started now" % cleanup.free_gb())
+        except Exception as e:  # noqa: BLE001 - the checks go on without it
+            say("disk: %s: %s" % (type(e).__name__, str(e)[:200]))
+    mine = [p for p in every if not p["fork"]]   # a draft or no-check PR may still carry a pending of ours
     status = {p["sha"]: status_of(p["sha"], gh) for p in mine}
     sweep(mine, status, q, running, waiting, post, dry, now or time.time(), gh, grouped)
     prs = [p for p in mine if not (p["draft"] or "no-check" in p["labels"])]
@@ -347,6 +358,11 @@ def main(argv=None) -> int:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)   # launchd may start a poll while the last one runs
         except BlockingIOError:
             return 0
+        try:
+            for name in [] if a.dry_run else chrome_rule.look():
+                say("held %s: it would start Chrome without the keychain switches (its log says where)" % name)
+        except Exception as e:   # a look that fails must not cost the poll
+            say("chrome_rule: %s: %s" % (type(e).__name__, e))
         return poll(a.post, a.dry_run)
 
 

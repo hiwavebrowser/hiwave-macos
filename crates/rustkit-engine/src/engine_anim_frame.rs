@@ -514,20 +514,16 @@ impl Engine {
                 .unwrap()
                 .host_bounds(view.viewhost_id)?
         };
+        let bounds = self.enter_zoom(id, bounds);
 
-        debug!(
-            ?id,
-            width = bounds.width,
-            height = bounds.height,
-            "Performing layout"
-        );
+        debug!(?id, width = bounds.0, height = bounds.1, "Performing layout");
 
         // Inline <svg> subtrees parse into svg_cache before the tree build,
         // which only looks the documents up; the author paint declarations
         // go first, since they are part of the markup that is parsed.
         {
             let _svg = relayout_cause::time_stage(relayout_cause::Stage::Svg);
-            self.cache_svg_paint_styles(&document, id, Some((bounds.width as f32, bounds.height as f32)));
+            self.cache_svg_paint_styles(&document, id, Some(bounds));
             self.lctx.cache_inline_svgs(&document, self.views.get(&id).map(|v| &*v.lay));
         }
 
@@ -542,7 +538,7 @@ impl Engine {
         // laid-out tree, and builds no more of the page than the elements
         // that gained or lost the pseudo-class.
         if restyle_only
-            && self.repaint_restyled(id, &document, &external_stylesheets, (bounds.width, bounds.height))?
+            && self.repaint_restyled(id, &document, &external_stylesheets, bounds)?
         {
             return Ok(true);
         }
@@ -557,7 +553,7 @@ impl Engine {
         // with a partial count and prevent the next measured edit from
         // retaining a large tree. Validate the forced tree first instead.
         if let Some(written) = script_roots.filter(|_| forced.is_none()) {
-            if self.repaint_script_restyled(id, &document, &external_stylesheets, (bounds.width, bounds.height), written)? {
+            if self.repaint_script_restyled(id, &document, &external_stylesheets, bounds, written)? {
                 return Ok(true);
             }
         }
@@ -576,7 +572,7 @@ impl Engine {
         let reuse = forced.and_then(|forced| {
             let building = self.build_view(id);
             let view = self.views.get(&id)?;
-            let outcome = forced.reuse_outcome(&self.lctx, &view.lay, &document, &building, (bounds.width, bounds.height));
+            let outcome = forced.reuse_outcome(&self.lctx, &view.lay, &document, &building, bounds);
             forced_reuse::note(outcome);
             (outcome == "hit").then_some(forced)
         });
@@ -621,7 +617,7 @@ impl Engine {
                     (lay.container_unsettled.get(), lay.scrollbars_unsettled.get())
                 });
                 let styles = root_restyle::Publication::begin(
-                    &self.lctx, &building, &document, (bounds.width, bounds.height), root_styles,
+                    &self.lctx, &building, &document, bounds, root_styles,
                 );
                 let prior = styles.as_ref().filter(|p| p.can_repaint()).and_then(|_| {
                     let layout = self.views.get_mut(&id)?.layout.take()?;
@@ -633,7 +629,7 @@ impl Engine {
                     &document,
                     &external_stylesheets,
                     javascript_enabled,
-                    (bounds.width, bounds.height),
+                    bounds,
                 );
                 repainted = retaining.as_ref().is_some_and(|lay| lay.script_walked.get().is_some());
                 drop(styles);
@@ -643,7 +639,7 @@ impl Engine {
                     if before == Some((lay.container_unsettled.get(), lay.scrollbars_unsettled.get()))
                         && forced_reuse::animations_refuse(lay).is_none() && lay.script_unlaid.borrow().is_some()
                     {
-                        let stamp = forced_reuse::Stamp::take(&self.lctx, lay, &document, &building, (bounds.width, bounds.height));
+                        let stamp = forced_reuse::Stamp::take(&self.lctx, lay, &document, &building, bounds);
                         *lay.forced_splice_stamp.borrow_mut() = numbers.map(|n| forced_reuse::SpliceBase {
                             stamp, spans: n.current, layout: Rc::downgrade(&built),
                         });
@@ -653,7 +649,7 @@ impl Engine {
                 // Verify: the tree that would have been painted, against the full build.
                 if let (Some(kept), Some(view)) = (reuse, self.views.get(&id)) {
                     stamp_element_scrolls(&built, &view.lay.element_scrolls);
-                    built.stamp_sticky((bounds.width as f32, bounds.height as f32));
+                    built.stamp_sticky(bounds);
                     match first_box_difference(&kept.tree, &built, &mut Vec::new()) {
                         None => forced_reuse::note("verify:same"),
                         Some(difference) => {
@@ -705,7 +701,7 @@ impl Engine {
         if let Some(view) = self.views.get(&id) {
             if measured_scroll.is_none() {
                 stamp_element_scrolls(&root_box, &view.lay.element_scrolls);
-                root_box.stamp_sticky((bounds.width as f32, bounds.height as f32));
+                root_box.stamp_sticky(bounds);
             }
             root_box.stamp_sticky_shifts(view.scroll_offset);
         }
@@ -735,7 +731,7 @@ impl Engine {
         // Update max scroll offset based on content size
         let max_scroll_y = measured_scroll.unwrap_or_else(|| {
             let html_clips = self.views.get(&id).is_some_and(|v| v.lay.html_clips.get());
-            (scrollable_bottom(&root_box, html_clips) - bounds.height as f32).max(0.0)
+            (scrollable_bottom(&root_box, html_clips) - bounds.1).max(0.0)
         });
 
         // Store
@@ -754,7 +750,7 @@ impl Engine {
             focused: view.doc.lay.focused_node.get().map(|node| node.raw()),
             focus_chain: view.doc.lay.focus_chain.borrow().clone(),
             focus_visible: view.doc.lay.focus_visible.get(),
-            size: (bounds.width, bounds.height),
+            size: bounds,
         });
         // Script reads of geometry (getBoundingClientRect, offsetWidth, ...)
         // answer from this layout, measured on the first read.
@@ -869,6 +865,7 @@ impl Engine {
         // to parse in the paint path — `Invalid URL for image`, once per
         // image per frame. Rewriting here means the renderer only ever
         // sees keys that match what the loader stored.
+        let page = self.images_of(id);
         let mut expanded = Vec::with_capacity(dl.commands.len());
         // The canvases' paints from the last list; what this list does not
         // reuse or repaint is dropped with it.
@@ -933,12 +930,16 @@ impl Engine {
                     continue;
                 }
             }
+            let background = !matches!(cmd, rustkit_layout::DisplayCommand::Image { .. });
             match &mut cmd {
                 rustkit_layout::DisplayCommand::Image { url, .. }
                 | rustkit_layout::DisplayCommand::BackgroundImage { url, .. }
                 | rustkit_layout::DisplayCommand::MaskedColor { url, .. } => {
                     if let Some(abs) = self.resolve_resource_url_in(id, url) {
                         *url = abs.to_string();
+                    }
+                    if !self.may_paint(id, url, background) {
+                        continue;
                     }
                     self.cache_data_svg(url);
                 }
@@ -948,21 +949,18 @@ impl Engine {
                 rustkit_layout::DisplayCommand::Image {
                     url,
                     dest_rect,
+                    content_box,
                     current_color,
                     ..
                 } => {
-                    if let Some(svg) = self.lctx.svg_cache.borrow().get(url) {
+                    let (shared, fetched) = (self.lctx.svg_cache.borrow(), page.svgs());
+                    if let Some(svg) = shared.get(url).or_else(|| fetched.get(url)) {
+                        let rect = svg_image_rect(url, *dest_rect, *content_box);
                         // The box's CSS color is what `currentColor`
                         // resolves to inside an inline <svg>; an <img>'s
                         // color is the initial black either way, so the
                         // raster lane is unaffected by passing it through.
-                        append_svg_paint(&mut expanded, svg.render_with_color(
-                            dest_rect.x,
-                            dest_rect.y,
-                            dest_rect.width,
-                            dest_rect.height,
-                            *current_color,
-                        ));
+                        expanded.extend(svg.render_onto((dest_rect.width, dest_rect.height), rect, *current_color));
                         continue;
                     }
                 }
@@ -974,7 +972,8 @@ impl Engine {
                     offset,
                     repeat,
                 } => {
-                    if let Some(svg) = self.lctx.svg_cache.borrow().get(url) {
+                    let (shared, fetched) = (self.lctx.svg_cache.borrow(), page.svgs());
+                    if let Some(svg) = shared.get(url).or_else(|| fetched.get(url)) {
                         expanded.extend(svg_background_commands(svg, *rect, size, *position, *offset, *repeat));
                         continue;
                     }
@@ -992,7 +991,8 @@ impl Engine {
                     offset,
                     repeat,
                 } => {
-                    if let Some(svg) = self.lctx.svg_cache.borrow().get(url) {
+                    let (shared, fetched) = (self.lctx.svg_cache.borrow(), page.svgs());
+                    if let Some(svg) = shared.get(url).or_else(|| fetched.get(url)) {
                         let mut cmds =
                             svg_background_commands(svg, *rect, size, *position, *offset, *repeat);
                         rustkit_layout::tint_mask_commands(&mut cmds, *color);
@@ -1024,7 +1024,7 @@ impl Engine {
         id: EngineViewId,
         document: &Document,
         external_stylesheets: &[Stylesheet],
-        size: (u32, u32),
+        size: (f32, f32),
         written: Vec<usize>,
     ) -> Result<bool, EngineError> {
         let miss = |why: &str| {
@@ -1122,7 +1122,12 @@ impl Engine {
         let baseline_paths = box_paths(baseline, &wanted);
         for root in &roots {
             if let (Some(fresh), Some(path)) = (found.get_mut(root), baseline_paths.get(root)) {
-                adopt_build_ids(fresh, box_at(baseline, path));
+                let kept = box_at(baseline, path);
+                // Edges that differ show below, as boxes that are not built alike.
+                for gone in &edge_spaces::settle_as(fresh, kept).unwrap_or_default() {
+                    view.lay.note_boxless_style(gone, Some(&fresh.style), false, false);
+                }
+                adopt_build_ids(fresh, kept);
             }
         }
         // Each root as built now against its box as built last time, and its laid-out box.
@@ -1282,10 +1287,10 @@ impl Engine {
             let _build_time = time_stage(Stage::Build);
             self.build_layout_for_view(id, document, external_stylesheets)
         };
-        let images = self.lctx.image_generation();
         let Some(view) = self.views.get_mut(&id) else {
             return Ok(false);
         };
+        let images = self.lctx.image_generation(&view.lay);
         let kept = view.lay.script_unlaid.borrow_mut().take();
         view.lay.forced_splice_stamp.borrow_mut().take();
         let published = !view.lay.script_unlaid_unpublished.replace(false);
@@ -1369,7 +1374,7 @@ impl Engine {
         id: EngineViewId,
         document: &Document,
         external_stylesheets: &[Stylesheet],
-        size: (u32, u32),
+        size: (f32, f32),
     ) -> Result<bool, EngineError> {
         let miss = |why: &str| {
             debug!(?id, why, "Pointer restyle needs a layout");
@@ -1576,6 +1581,14 @@ impl Engine {
         let Some(mut laid) = view.layout.take() else {
             return Ok(false);
         };
+        // The laid-out box was given its edges by the boxes around it.
+        let dropped = edge_spaces::settle_builds_as(&mut built, &roots, &laid);
+        let (was, is) = (&built[0], &built[1]);
+        for (root, gone) in &dropped {
+            for gone in gone {
+                view.lay.note_boxless_style(gone, Some(&is[root].style), false, false);
+            }
+        }
         // A root with no box of its own in either build (`display: none`,
         // a sibling the reach took in) has nothing laid out to patch.
         let boxed: Vec<usize> = roots
@@ -1755,12 +1768,13 @@ impl Engine {
             return miss("an svg paint transition runs");
         }
         let size = match view.headless_bounds {
-            Some(b) => (b.width, b.height),
+            Some(b) => b,
             None => match self.presenter.as_mut().map(|p| p.host_bounds(view.viewhost_id)) {
-                Some(Ok(b)) => (b.width, b.height),
+                Some(Ok(b)) => b,
                 _ => return miss("no bounds"),
             },
         };
+        let size = self.enter_zoom(id, size);
         let view = &self.views[&id];
         if with.size != size {
             return miss("resized");
@@ -1877,9 +1891,11 @@ impl Engine {
             id,
             lay: view.map(|v| v.lay.clone()),
             url: view.and_then(|v| v.url.clone()),
+            font_site: self.font_site(id),
             base_url: view.and_then(|v| v.base_url()),
             viewport: self.view_viewport(id),
-            dpr: self.config.device_pixel_ratio,
+            scale: view.map_or(1.0, ViewState::device_scale),
+            dpr: self.config.device_pixel_ratio * view.map_or(1.0, ViewState::device_scale),
             focus: view.and_then(|v| v.lay.focused_node.get()),
             external_sheets: view.map(|v| v.external_stylesheets.clone()).unwrap_or_default(),
             external_sheet_owners: view.map(|v| v.external_sheet_owners.clone()).unwrap_or_default(),

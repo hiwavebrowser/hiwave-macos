@@ -1,0 +1,124 @@
+==== sg-case 9dd8465a980ac15e
+["1","b","a"]
+keys: ownKeys,getOwnPropertyDescriptor,getOwnPropertyDescriptor,getOwnPropertyDescriptor
+[3,1,2]
+values: ownKeys,getOwnPropertyDescriptor,get,getOwnPropertyDescriptor,get,getOwnPropertyDescriptor,get
+[["1",3],["b",1],["a",2]]
+entries: ownKeys,getOwnPropertyDescriptor,get,getOwnPropertyDescriptor,get,getOwnPropertyDescriptor,get
+{"1":3,"b":1,"a":2}
+assign from: ownKeys,getOwnPropertyDescriptor,get,getOwnPropertyDescriptor,get,getOwnPropertyDescriptor,get
+true
+assign to: set,getOwnPropertyDescriptor,defineProperty
+freeze: preventExtensions,ownKeys,getOwnPropertyDescriptor,defineProperty
+seal: preventExtensions,ownKeys,defineProperty
+isFrozen: isExtensible,ownKeys,getOwnPropertyDescriptor
+isSealed: isExtensible,ownKeys,getOwnPropertyDescriptor
+descriptors: ownKeys,getOwnPropertyDescriptor,getOwnPropertyDescriptor,getOwnPropertyDescriptor
+hasOwn: getOwnPropertyDescriptor
+defineProperties: ownKeys,getOwnPropertyDescriptor,get,defineProperty
+fromEntries: get,get
+names: ownKeys
+toString: get
+defineGetter: get,defineProperty
+lookupGetter: get,getOwnPropertyDescriptor,getPrototypeOf
+lookupSetter: get,getOwnPropertyDescriptor,getPrototypeOf
+# ok
+==== sg-case 2fc9835ced7da342
+1
+get: get
+true
+set: set,getOwnPropertyDescriptor,defineProperty
+true
+set receiver: getOwnPropertyDescriptor,defineProperty
+true
+has: has
+true
+delete: deleteProperty
+["a"]
+ownKeys: ownKeys
+true
+define: defineProperty
+{"value":2,"writable":true,"enumerable":true,"configurable":true}
+descriptor: getOwnPropertyDescriptor
+true
+getPrototypeOf: getPrototypeOf
+true
+setPrototypeOf: setPrototypeOf
+true
+isExtensible: isExtensible
+true
+preventExtensions: preventExtensions
+7
+apply: apply
+object
+construct: construct,get
+# ok
+==== sg-case 9d17fe51bf629801
+false false false false false
+TypeError: 'set' on proxy: trap returned falsish for property 'a'
+TypeError: 'defineProperty' on proxy: trap returned falsish for property 'a'
+TypeError: 'preventExtensions' on proxy: trap returned falsish
+TypeError: 'preventExtensions' on proxy: trap returned falsish
+TypeError: 'preventExtensions' on proxy: trap returned falsish
+TypeError: 'setPrototypeOf' on proxy: trap returned falsish for property 'undefined'
+TypeError: 'set' on proxy: trap returned falsish for property 'a'
+TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'a'
+TypeError: Cannot assign to read only property 'a' of object '#<Object>'
+TypeError: Cannot define property b, object is not extensible
+TypeError: Cannot redefine property: a
+TypeError: Cannot define property b, object is not extensible
+TypeError: #<Object> is not extensible
+TypeError: Immutable prototype object 'Object.prototype' cannot have their prototype set
+true false
+true
+TypeError: Cannot perform 'ownKeys' on a proxy that has been revoked
+false
+# ok
+==== sg-case 0e6977f629e8dea1
+TypeError: 'get' on proxy: property 'ro' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '1' but got '2')
+TypeError: 'get' on proxy: property 'noGet' is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '2')
+TypeError: 'set' on proxy: trap returned truish for property 'ro' which exists in the proxy target as a non-configurable and non-writable data property with a different value
+TypeError: 'set' on proxy: trap returned truish for property 'noSet' which exists in the proxy target as a non-configurable and non-writable accessor property without a setter
+TypeError: 'has' on proxy: trap returned falsish for property 'ro' which exists in the proxy target as non-configurable
+TypeError: 'has' on proxy: trap returned falsish for property 'a' but the proxy target is not extensible
+TypeError: 'deleteProperty' on proxy: trap returned truish for property 'ro' which is non-configurable in the proxy target
+TypeError: 'deleteProperty' on proxy: trap returned truish for property 'a' but the proxy target is non-extensible
+TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'a'
+TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned undefined for property 'ro' which is non-configurable in the proxy target
+TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned undefined for property 'a' which exists in the non-extensible proxy target
+TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned descriptor for property 'ro' that is incompatible with the existing property in the proxy target
+TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'z' which is either non-existent or configurable in the proxy target
+TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurable and non-writable for property 'ncw' which is non-configurable, writable in the proxy target
+# ok
+==== sg-case 5fe9348403e09ba8
+TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'b'  to the non-extensible proxy target
+TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'b' which is either non-existent or configurable in the proxy target
+TypeError: 'defineProperty' on proxy: trap returned truish for adding property 'ro'  that is incompatible with the existing property in the proxy target
+TypeError: 'defineProperty' on proxy: trap returned truish for defining non-configurable property 'ncw' which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: 1 is not a valid property name
+TypeError: 'ownKeys' on proxy: trap returned duplicate entries
+TypeError: 'ownKeys' on proxy: trap result did not include 'ro'
+TypeError: 'ownKeys' on proxy: trap result did not include 'a'
+TypeError: 'ownKeys' on proxy: trap returned extra keys but proxy target is non-extensible
+TypeError: 'getPrototypeOf' on proxy: trap returned neither object nor null
+TypeError: 'getPrototypeOf' on proxy: proxy target is non-extensible but the trap did not return its actual prototype
+TypeError: 'setPrototypeOf' on proxy: trap returned truish for setting a new prototype on the non-extensible proxy target
+TypeError: 'isExtensible' on proxy: trap result does not reflect extensibility of proxy target (which is 'true')
+TypeError: 'preventExtensions' on proxy: trap returned truish but the proxy target is extensible
+TypeError: 'construct' on proxy: trap returned non-object ('5')
+TypeError: '1' returned for property 'get' of object '#<Object>' is not a function TypeError TypeError
+# ok
+==== sg-case 912058d224b61018
+TypeError: Getter must be a function: #<Object>
+TypeError: Getter must be a function: [object Array]
+TypeError: Getter must be a function: [object Object]
+TypeError: Getter must be a function: null
+fired: 0
+set x 1
+has x
+got x true true []
+has cause
+get cause
+1
+# ok

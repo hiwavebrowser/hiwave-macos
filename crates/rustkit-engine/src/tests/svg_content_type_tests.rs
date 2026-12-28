@@ -8,7 +8,7 @@ const SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="
 /// raster lane and failed as "Unknown image format".
 #[test]
 fn an_extensionless_img_is_routed_to_the_svg_lane_by_its_content_type() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
@@ -47,8 +47,9 @@ fn an_extensionless_img_is_routed_to_the_svg_lane_by_its_content_type() {
     });
     let typed = format!("http://127.0.0.1:{port}/h/typed");
     let untyped = format!("http://127.0.0.1:{port}/h/untyped");
-    let svg_cache = engine.lctx.svg_cache.borrow();
+    let images = engine.images_of(view);
+    let svg_cache = images.svgs();
     let doc = svg_cache.get(&typed).expect("image/svg+xml img must land in the SVG cache");
     assert_eq!(doc.get_size(0.0, 0.0), (40.0, 20.0));
-    assert!(!engine.lctx.svg_cache.borrow().contains_key(&untyped), "SVG is never sniffed from bytes");
+    assert!(!svg_cache.contains_key(&untyped), "SVG is never sniffed from bytes");
 }

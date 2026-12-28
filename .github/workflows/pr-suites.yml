@@ -1,0 +1,85 @@
+name: PR suites
+
+# The check `pr-suites` on a pull request's head: green only when the suites of every crate the PR touches, and of the
+# crates that depend on those, ran on hosted Linux and passed. What needs macOS runs on our own Mac; the check's line names it.
+# scripts/ci/pr_suites.py chooses and judges, remote-suites.yml runs them. Once per head, when an "R2 PASS @ <head>"
+# review is there and the PR is not a draft; not per push. A PR without a crate gets the check too, green at once. Every other event leaves no check of that name.
+# Read-only token, no secrets, never for forks. Anyone can review a PR of a public repository: only a review by the
+# repository's own people starts anything, and its text is compared here and in the script, never put in a command.
+#   again, after a machine was lost: gh run rerun <run id>
+
+on:
+  pull_request_review:
+    types: [submitted]
+  pull_request:
+    types: [ready_for_review, synchronize]  # synchronize only ends the older head's run: it starts no job
+
+permissions:
+  contents: read
+
+# A new head ends the older one's run at once. A second pass at the same head waits, then repeats the first one's result.
+# Any other review, a stranger's above all, is in a group of its own, where it neither ends nor displaces a run.
+concurrency:
+  group: >-
+    pr-suites-${{ github.event.pull_request.number }}-${{ (github.event_name == 'pull_request'
+    || (startsWith(github.event.review.body, format('R2 PASS @ {0}', github.event.pull_request.head.sha))
+    && !contains(github.event.review.body, 'CURSOR_AUTOMATION') && github.event.review.user.type == 'User'
+    && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association))) && 'head' || github.run_id }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
+
+jobs:
+  choose:
+    name: choose suites
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'develop'
+      && !github.event.pull_request.draft && github.event.pull_request.state == 'open'
+      && (github.event.action == 'ready_for_review' || (startsWith(github.event.review.body, format('R2 PASS @ {0}', github.event.pull_request.head.sha))
+      && !contains(github.event.review.body, 'CURSOR_AUTOMATION') && github.event.review.user.type == 'User'
+      && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: read, pull-requests: read, checks: read, actions: read }
+    outputs:
+      go: ${{ steps.choose.outputs.go }}
+      linux: ${{ steps.choose.outputs.linux }}
+      plan: ${{ steps.choose.outputs.plan }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0, filter: "blob:none", persist-credentials: false }
+      - id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TREE: ${{ runner.temp }}/head
+        run: |
+          git worktree add -q --detach "$TREE" "$HEAD_SHA"
+          python3 scripts/ci/pr_suites.py choose
+
+  suites:
+    needs: choose
+    if: needs.choose.outputs.go == 'true' && needs.choose.outputs.linux != '[]'
+    uses: ./.github/workflows/remote-suites.yml
+    with:
+      sha: ${{ github.event.pull_request.head.sha }}
+      linux: ${{ needs.choose.outputs.linux }}
+
+  # Its name is `pr-suites` only when it has something to say: the newest check of that name decides.
+  verdict:
+    needs: [choose, suites]
+    if: ${{ !cancelled() && needs.choose.outputs.go == 'true' }}
+    name: ${{ needs.choose.outputs.go == 'true' && 'pr-suites' || 'no suites asked' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { sparse-checkout: scripts, persist-credentials: false }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: "log-*", path: "${{ runner.temp }}/logs" }
+      - env:
+          PLAN: ${{ needs.choose.outputs.plan }}
+          LINUX: ${{ needs.choose.outputs.linux }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: mkdir -p "$RUNNER_TEMP/logs" && python3 scripts/ci/pr_suites.py verdict "$RUNNER_TEMP/logs"

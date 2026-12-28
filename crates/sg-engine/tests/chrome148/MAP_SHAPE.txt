@@ -1,0 +1,33 @@
+==== sg-case 8d6ae675429c424d
+Map 0 fn Map w-c length,name,prototype,groupBy,Symbol(Symbol.species) fn groupBy w-c 2 get fn get [Symbol.species] set undefined --c ---
+constructor w-c function Map|0|true
+get w-c function get|1|false
+set w-c function set|2|false
+has w-c function has|1|false
+delete w-c function delete|1|false
+clear w-c function clear|0|false
+entries w-c function entries|0|false
+forEach w-c function forEach|1|false
+keys w-c function keys|0|false
+size --c function get size|0|false
+values w-c function values|0|false
+getOrInsert w-c function getOrInsert|2|false
+getOrInsertComputed w-c function getOrInsertComputed|2|false
+Symbol(Symbol.toStringTag) --c string Map
+Symbol(Symbol.iterator) w-c function entries|0|false
+true true true [object Map] 0
+# ok
+==== sg-case 07aee7a9b8efd4dc
+next,Symbol(Symbol.toStringTag) fn next w-c 0 'Map Iterator' --c true [object Map Iterator] 0 true
+true true false
+true
+5
+# ok
+==== sg-case 455f27853aad684c
+TypeError
+TypeError
+0
+function true false
+5
+undefined
+# ok

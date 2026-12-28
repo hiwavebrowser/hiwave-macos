@@ -227,7 +227,10 @@ fn each_page_of_the_i0a_chain_is_left_before_its_slow_script_arrives() {
     // part after that: from the moment the page asked for its slow script
     // (its scripts were found) to the moment the next page was requested.
     // Before LAT17 that was the slow script's 1.5 s and more.
-    let left: Vec<u128> = (0..4).map(|i| asked[i + 1] - fixture.requests(SLOW[i])[0]).collect();
+    // A page may also be left before it asked: that is no wait at all, whether the request still came later or never.
+    let left: Vec<u128> = (0..4)
+        .map(|i| fixture.requests(SLOW[i]).first().map_or(0, |slow| asked[i + 1].saturating_sub(*slow)))
+        .collect();
     eprintln!("LAT17 i0a chain: next page requested {left:?} ms after the slow script was");
     assert!(left.iter().all(|ms| *ms < 500), "a page waited for its slow script before it was left: {left:?} ms");
     for (n, nav) in NAV.iter().enumerate() {

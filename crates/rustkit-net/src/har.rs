@@ -313,25 +313,25 @@ mod tests {
     /// transport did not say (a cache or data: answer).
     #[test]
     fn the_response_body_size_is_the_transferred_bytes() {
-        let mut r = response("http://a.test/app.js", 200, "text/javascript", &[b'x'; 900], vec![]);
+        let mut r = response("http://har.test/app.js", 200, "text/javascript", &[b'x'; 900], vec![]);
         assert_eq!(response_body_size(&r), -1);
         r.encoded_body_size = Some(212);
         assert_eq!(response_body_size(&r), 212);
     }
 
     fn png_req() -> Request {
-        Request::get(url::Url::parse("http://a.test/i.png").unwrap())
+        Request::get(url::Url::parse("http://har.test/i.png").unwrap())
     }
 
     /// The recording is process-wide, so a loader test fetching on another thread while it runs
     /// lands in it too (NET-LAZY-TLS R1: the policy test's local-server fetch). The test below
-    /// reads only its own `http://a.test/` entries.
+    /// reads only its own `http://har.test/` entries: no other test may use that host.
     fn own_entries(har: &Value) -> Vec<Value> {
         har["log"]["entries"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|e| e["request"]["url"].as_str().is_some_and(|u| u.starts_with("http://a.test/")))
+            .filter(|e| e["request"]["url"].as_str().is_some_and(|u| u.starts_with("http://har.test/")))
             .cloned()
             .collect()
     }
@@ -339,33 +339,33 @@ mod tests {
     /// One test: the recording is process-wide.
     #[test]
     fn a_recording_keeps_bodies_and_redirect_hops_and_no_secrets() {
-        let mut request = Request::get(url::Url::parse("http://a.test/start").unwrap());
+        let mut request = Request::get(url::Url::parse("http://har.test/start").unwrap());
         request.headers.insert("cookie", HeaderValue::from_static("sid=secret"));
         request.headers.insert("accept", HeaderValue::from_static("text/html"));
         request.headers.insert("x-csrf-token", HeaderValue::from_static("secret-csrf"));
         request.headers.insert("x-api-key", HeaderValue::from_static("secret-key"));
         request.headers.insert("sec-fetch-mode", HeaderValue::from_static("navigate"));
         // Not recording: nothing kept.
-        record(&request, &Ok(response("http://a.test/start", 200, "text/html", b"x", vec![])), Instant::now());
+        record(&request, &Ok(response("http://har.test/start", 200, "text/html", b"x", vec![])), Instant::now());
         assert!(snapshot().is_none());
 
         start_recording(false);
         let page = response(
-            "http://a.test/final",
+            "http://har.test/final",
             200,
             "text/html; charset=utf-8",
             b"<p>hi</p>",
-            vec![("http://a.test/start", 301), ("http://a.test/mid", 302)],
+            vec![("http://har.test/start", 301), ("http://har.test/mid", 302)],
         );
         record(&request, &Ok(page), Instant::now());
-        let png = Request::get(url::Url::parse("http://a.test/i.png").unwrap());
-        record(&png, &Ok(response("http://a.test/i.png", 200, "image/png", &[0, 159, 146, 150], vec![])), Instant::now());
+        let png = Request::get(url::Url::parse("http://har.test/i.png").unwrap());
+        record(&png, &Ok(response("http://har.test/i.png", 200, "image/png", &[0, 159, 146, 150], vec![])), Instant::now());
         record(&png, &Err(NetError::Cancelled), Instant::now());
-        let svg = Request::get(url::Url::parse("http://a.test/i.svg").unwrap());
+        let svg = Request::get(url::Url::parse("http://har.test/i.svg").unwrap());
         let svg_body: &[u8] = b"<svg viewBox='0 0 8 8'/>";
-        record(&svg, &Ok(response("http://a.test/i.svg", 200, "image/svg+xml", svg_body, vec![])), Instant::now());
-        let mp4 = Request::get(url::Url::parse("http://a.test/v.mp4").unwrap());
-        record(&mp4, &Ok(response("http://a.test/v.mp4", 200, "video/mp4", &[1, 2, 3], vec![])), Instant::now());
+        record(&svg, &Ok(response("http://har.test/i.svg", 200, "image/svg+xml", svg_body, vec![])), Instant::now());
+        let mp4 = Request::get(url::Url::parse("http://har.test/v.mp4").unwrap());
+        record(&mp4, &Ok(response("http://har.test/v.mp4", 200, "video/mp4", &[1, 2, 3], vec![])), Instant::now());
 
         let har = snapshot().unwrap();
         let entries = own_entries(&har);
@@ -376,16 +376,16 @@ mod tests {
         assert_eq!(
             got,
             [
-                ("http://a.test/start".to_string(), 301),
-                ("http://a.test/mid".to_string(), 302),
-                ("http://a.test/final".to_string(), 200),
-                ("http://a.test/i.png".to_string(), 200),
-                ("http://a.test/i.svg".to_string(), 200),
-                ("http://a.test/v.mp4".to_string(), 200),
+                ("http://har.test/start".to_string(), 301),
+                ("http://har.test/mid".to_string(), 302),
+                ("http://har.test/final".to_string(), 200),
+                ("http://har.test/i.png".to_string(), 200),
+                ("http://har.test/i.svg".to_string(), 200),
+                ("http://har.test/v.mp4".to_string(), 200),
             ]
         );
-        assert_eq!(entries[0]["response"]["headers"][0]["value"], "http://a.test/mid");
-        assert_eq!(entries[1]["response"]["headers"][0]["value"], "http://a.test/final");
+        assert_eq!(entries[0]["response"]["headers"][0]["value"], "http://har.test/mid");
+        assert_eq!(entries[1]["response"]["headers"][0]["value"], "http://har.test/final");
         assert_eq!(entries[2]["response"]["content"]["text"], "<p>hi</p>");
         // Request headers: the allow-list only.
         let names: Vec<&str> =
@@ -419,8 +419,8 @@ mod tests {
 
         // Started keeping images: the PNG body is kept, video still is not.
         start_recording(true);
-        record(&png_req(), &Ok(response("http://a.test/i.png", 200, "image/png", &[0, 159, 146, 150], vec![])), Instant::now());
-        record(&mp4, &Ok(response("http://a.test/v.mp4", 200, "video/mp4", &[1, 2, 3], vec![])), Instant::now());
+        record(&png_req(), &Ok(response("http://har.test/i.png", 200, "image/png", &[0, 159, 146, 150], vec![])), Instant::now());
+        record(&mp4, &Ok(response("http://har.test/v.mp4", 200, "video/mp4", &[1, 2, 3], vec![])), Instant::now());
         let har = own_entries(&snapshot().unwrap());
         assert_eq!(har[0]["response"]["content"]["text"], "AJ+Slg==");
         assert_eq!(har[1]["response"]["content"]["_skipped"], "media");

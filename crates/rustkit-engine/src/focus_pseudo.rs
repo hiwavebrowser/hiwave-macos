@@ -361,6 +361,27 @@ impl Engine {
         self.move_focus(id, next);
     }
 
+    /// The host turn that gives the page's focus to what it marked `autofocus`, when elements with it went in since
+    /// the last one and the page is laid out. A frame's elements are not asked for.
+    pub(crate) fn autofocus_turn(&self, id: EngineViewId) -> Option<String> {
+        let view = self.views.get(&id).filter(|v| v.layout.is_some())?;
+        let candidates = view.document.as_ref()?.take_autofocus_candidates();
+        if candidates.is_empty() || self.is_frame_view(id) {
+            return None;
+        }
+        let ids: Vec<String> = candidates.iter().map(|n| n.raw().to_string()).collect();
+        Some(format!("return __rk.autofocus([{}]);", ids.join(",")))
+    }
+
+    /// [`Self::autofocus_turn`], run: before a load's `load`, at its end and at each live turn. Only the page's own
+    /// focus moves, never the window's keyboard, so typing in the address bar stays there.
+    pub(crate) fn flush_autofocus(&mut self, id: EngineViewId) {
+        let Some(turn) = self.autofocus_turn(id) else { return };
+        if let Err(e) = self.execute_host_turn(id, &turn, &[]) {
+            debug!(?id, error = %e, "autofocus: a focus listener threw");
+        }
+    }
+
     /// Focus `target` (raw NodeId) as the user does: a control or an
     /// editing host takes the keys, the page's focus follows (its
     /// listeners run), and the view is restyled when a rule reads it.

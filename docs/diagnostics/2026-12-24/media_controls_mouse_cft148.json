@@ -1,0 +1,118 @@
+{
+ "chrome": "148.0.7778.216",
+ "generated_by": "tools/parity_oracle/media_controls_mouse_log.mjs",
+ "cases": {
+  "click": {
+   "steps": [
+    {
+     "paused": true,
+     "panel": {
+      "display": "flex",
+      "opacity": "1",
+      "box": [
+       0,
+       0,
+       480,
+       360
+      ]
+     }
+    },
+    {
+     "paused": false,
+     "panel": {
+      "display": "flex",
+      "opacity": "1",
+      "box": [
+       0,
+       0,
+       480,
+       360
+      ]
+     }
+    }
+   ],
+   "away": {
+    "paused": false,
+    "panel": {
+     "display": "none",
+     "opacity": "0"
+    }
+   }
+  },
+  "key": {
+   "steps": [],
+   "away": {
+    "paused": false,
+    "panel": {
+     "display": "flex",
+     "opacity": "1",
+     "box": [
+      0,
+      0,
+      480,
+      360
+     ]
+    }
+   }
+  },
+  "key on": {
+   "steps": [],
+   "away": {
+    "paused": false,
+    "panel": {
+     "display": "flex",
+     "opacity": "1",
+     "box": [
+      0,
+      0,
+      480,
+      360
+     ]
+    }
+   }
+  },
+  "click then key": {
+   "steps": [
+    {
+     "paused": true,
+     "panel": {
+      "display": "flex",
+      "opacity": "1",
+      "box": [
+       0,
+       0,
+       480,
+       360
+      ]
+     }
+    },
+    {
+     "paused": false,
+     "panel": {
+      "display": "flex",
+      "opacity": "1",
+      "box": [
+       0,
+       0,
+       480,
+       360
+      ]
+     }
+    }
+   ],
+   "away": {
+    "paused": false,
+    "panel": {
+     "display": "flex",
+     "opacity": "1",
+     "box": [
+      0,
+      0,
+      480,
+      360
+     ]
+    }
+   }
+  }
+ }
+}

@@ -157,9 +157,12 @@ def compare_programs(
     right_cmd: list[str],
     timeout: float,
     out_dir: Path | None = None,
+    unsupported_exit: int | None = None,
 ) -> tuple[list[dict], dict]:
-    """Differences only. The same engine error on both sides is not a difference."""
+    """Differences only. The same engine error on both sides is not a difference, nor is a program an engine says,
+    by exiting with `unsupported_exit`, that it cannot run yet."""
     rows = []
+    unsupported = 0
     engine_errors = 0
     both_errors = 0
     saved = 0
@@ -169,6 +172,9 @@ def compare_programs(
     for program_row in programs:
         left, left_error = run_engine(left_cmd, program_row["js"], timeout)
         right, right_error = run_engine(right_cmd, program_row["js"], timeout)
+        if unsupported_exit is not None and f"exit {unsupported_exit}" in (left_error, right_error):
+            unsupported += 1
+            continue
         if left_error and right_error and left_error == right_error:
             both_errors += 1
             continue
@@ -193,11 +199,13 @@ def compare_programs(
             else:
                 dropped += 1
     summary = {
-        "compared": len(programs),
+        "compared": len(programs) - unsupported,
         "differences": len(rows),
         "engine_errors": engine_errors,
         "both_errors": both_errors,
     }
+    if unsupported_exit is not None:
+        summary["unsupported"] = unsupported
     if out_dir is not None:
         summary["saved"] = saved
         summary["dropped"] = dropped
@@ -214,6 +222,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--generate", type=int, default=0, help="extra programs from the eval-order generator")
     parser.add_argument("--limit", type=int, default=0, help="run at most this many programs")
     parser.add_argument("--timeout", type=float, default=10.0)
+    parser.add_argument(
+        "--unsupported-exit",
+        type=int,
+        help="an engine exiting with this status cannot run the program yet: counted apart, not compared",
+    )
     parser.add_argument("--out", type=Path, help="directory for programs that differ")
     args = parser.parse_args(argv)
 
@@ -233,7 +246,7 @@ def main(argv: list[str] | None = None) -> int:
         if not programs:
             print("no programs compared", file=sys.stderr)
             return 2
-        rows, summary = compare_programs(programs, args.left, args.right, args.timeout, args.out)
+        rows, summary = compare_programs(programs, args.left, args.right, args.timeout, args.out, args.unsupported_exit)
     finally:
         if generated is not None:
             shutil.rmtree(generated, ignore_errors=True)
@@ -247,6 +260,9 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(summary), file=out)
     if summary["differences"]:
         return 1
+    if not summary["compared"]:
+        print("no programs compared", file=sys.stderr)
+        return 2
     if summary["both_errors"] or summary["engine_errors"]:
         return 2
     return 0

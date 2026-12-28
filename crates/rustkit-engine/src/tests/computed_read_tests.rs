@@ -149,9 +149,9 @@ fn a_style_write_reads_back_serialized() {
 }
 
 /// How many of the R1 pages one test may load. A test holds the GPU guard from its first engine to its
-/// end, and every GPU test queued behind it fails once it has held the guard for
-/// [`crate::test_gpu::MAX_WAIT`] (T23: all the pages in one test held it 131 s, and 11 unrelated tests
-/// failed). Pages are counted, not seconds: with a limit in seconds a loaded machine failed this test
+/// end, and every GPU test queued behind it waits (T23: all the pages in one test held it 131 s, and
+/// under the guard's old 120 s limit on waiters, 11 unrelated tests failed; the limit is now on the
+/// holder, [`crate::test_gpu::HOLD_LIMIT`]). Pages are counted, not seconds: with a limit in seconds a loaded machine failed this test
 /// (64 s at load 40, every read right).
 const R1_PAGES_A_TEST: usize = 32;
 const R1_PARTS: usize = 4;

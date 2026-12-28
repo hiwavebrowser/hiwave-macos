@@ -156,6 +156,40 @@ fn moving_a_node_records_its_removal_from_the_old_parent_first() {
     );
 }
 
+/// Several nodes in one call are one record of the target, after the removals from their old parent, and the
+/// fragment they go through has none (#805). Chrome for Testing 148.0.7778.216 on the same calls.
+#[test]
+fn several_nodes_in_one_call_are_one_record() {
+    let b = bound();
+    let records = |call: &str| {
+        ev(
+            &b,
+            &format!(
+                r#"root.innerHTML = '<i id="i"></i><s id="s"></s>';
+                var from = document.getElementById('out'), i = root.firstChild, s = root.lastChild;
+                from.innerHTML = '<a id="p"></a><a id="q"></a>';
+                var p = from.firstChild, q = from.lastChild, mo = new MutationObserver(function () {{}});
+                mo.observe(root, {{ childList: true, subtree: true }}); mo.observe(from, {{ childList: true }});
+                try {{ {call}; }} catch (e) {{}}
+                var taken = mo.takeRecords().map(fmt).join(' | '); mo.disconnect(); taken"#
+            ),
+        )
+    };
+    let moved = "childList out +[] -[p] null..q | childList out +[] -[q] null..null | childList root";
+    assert_eq!(records("root.append(p, 'x', q)"), format!("{moved} +[p,#text:x,q] -[] s..null"));
+    assert_eq!(records("root.prepend(p, 'x', q)"), format!("{moved} +[p,#text:x,q] -[] null..i"));
+    assert_eq!(records("s.before(p, 'x', q)"), format!("{moved} +[p,#text:x,q] -[] i..s"));
+    assert_eq!(records("i.after(p, 'x', q)"), format!("{moved} +[p,#text:x,q] -[] i..s"));
+    assert_eq!(records("i.replaceWith(p, 'x', q)"), format!("{moved} +[p,#text:x,q] -[i] null..s"));
+    assert_eq!(records("root.replaceChildren(p, 'x', q)"), format!("{moved} +[p,#text:x,q] -[i,s] null..null"));
+    assert_eq!(
+        records("i.replaceWith(p, i)"),
+        "childList out +[] -[p] null..q | childList root +[] -[i] null..s | childList root +[p,i] -[] null..s"
+    );
+    // Refused: only what left its old parent.
+    assert_eq!(records("i.append(p, root)"), "childList out +[] -[p] null..q");
+}
+
 #[test]
 fn inner_html_and_text_content_replace_all_children_in_one_record() {
     let b = bound();

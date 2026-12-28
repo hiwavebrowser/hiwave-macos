@@ -373,7 +373,7 @@ def differs(s: dict) -> str | None:
     if not hw["loads"]:
         return "does not load"
     why = ["first screen has %d%% of Chrome's words" % round(100 * hw.get("words", 0))] if hw.get("readable") is False else []
-    return ", ".join(why + (["%d scripts refused" % hw["refused"]] if hw.get("refused") else [])) or None
+    return ", ".join(why + (["%d scripts refused" % hw["refused"]] if hw.get("refused") else []) + ([] if "readable" in hw else ["words not measured"])) or None
 
 
 def new_break(s: dict) -> bool | None:
@@ -395,6 +395,7 @@ def report(date: str, rows: list[dict], tk: list[dict], info: dict) -> str:
     crash = [s for s in sites if s["crashes"]]
     cut = sorted((s for s in sites if s["hiwave"].get("refused")), key=lambda s: -s["hiwave"]["refused"])
     text = [s for s in real if "readable" in s["hiwave"]]
+    blind = len(real) - len(miss) - len(text)   # they load, but Chrome shows no words on the first screen to compare with
     ok = lambda side: sum(1 for t in tk if t[side].get("pass") is True)  # noqa: E731
     tworse = [t for t in tk if t.get("previous")]
     pct = lambda a, b: "%d%%" % round(100 * a / b) if b else "n/a"  # noqa: E731
@@ -403,7 +404,8 @@ def report(date: str, rows: list[dict], tk: list[dict], info: dict) -> str:
          "| sites that load, of the %d of %d Chrome loads tonight | %d (%s) | %d |" % (
              len(real), len(sites), len(real) - len(miss), pct(len(real) - len(miss), len(real)), len(real)),
          "| of the misses, blocked by the site (challenge or HTTP error) | %d | |" % len(blocked),
-         "| of those that load, first screen has 80%% of Chrome's words | %d of %d | |" % (sum(s["hiwave"]["readable"] for s in text), len(text)),
+         "| of those that load, first screen has 80%% of Chrome's words | %d of %d%s | |" % (
+             sum(s["hiwave"]["readable"] for s in text), len(text), ", %d not measured" % blind if blind else ""),
          "| home-page tasks that pass, on fixed recordings | %s | %s |" % (
              ("%d of %d" % (ok("hiwave"), len(tk)), "%d of %d" % (ok("chrome"), len(tk))) if tk else ("not run: " + info["tasks_why"], "")),
          "| sites that crashed it (first or second try) | %d | |" % len(crash),

@@ -1,0 +1,757 @@
+{
+ "version": "148.0.7778.216",
+ "out": {
+  "servers": {
+   "text": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "message", 1, 0, "MessageEvent", true, false, false, "hé€😀", "ws://127.0.0.1", "", null, 0 ], [ "still", 1 ]
+   ],
+   "binary": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "message", 1, 0, "MessageEvent", true, false, false, "[object Blob]:3", "ws://127.0.0.1", "", null, 0 ], [ "still", 1 ]
+   ],
+   "empty": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "message", 1, 0, "MessageEvent", true, false, false, "", "ws://127.0.0.1", "", null, 0 ], [ "message", 1, 0, "MessageEvent", true, false, false, "[object Blob]:0", "ws://127.0.0.1", "", null, 0 ], [ "still", 1 ]
+   ],
+   "fragments": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "message", 1, 0, "MessageEvent", true, false, false, "abc", "ws://127.0.0.1", "", null, 0 ], [ "still", 1 ]
+   ],
+   "split-utf8": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "message", 1, 0, "MessageEvent", true, false, false, "€", "ws://127.0.0.1", "", null, 0 ], [ "still", 1 ]
+   ],
+   "bad-utf8": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "bad-utf8-first-fragment": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "cut-utf8": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "masked": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "rsv1": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "bad-opcode": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "bad-control-opcode": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "long-ping": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "fragmented-ping": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "stray-continuation": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "text-in-fragments": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "long-form-16": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "long-form-64": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "len-top-bit": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "two-then-close": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "message", 1, 0, "MessageEvent", true, false, false, "1", "ws://127.0.0.1", "", null, 0 ], [ "message", 1, 0, "MessageEvent", true, false, false, "2", "ws://127.0.0.1", "", null, 0 ], [ "close", 3, 0, "CloseEvent", true, false, false, 1000, "bye", true ]
+   ],
+   "close-empty": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 1005, "", true ]
+   ],
+   "close-one-byte": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "close-1005": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "close-1006": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "close-1015": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "close-999": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 999, "", true ]
+   ],
+   "close-1004": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 1004, "", true ]
+   ],
+   "close-1011": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 1011, "é", true ]
+   ],
+   "close-1016": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 1016, "", true ]
+   ],
+   "close-2999": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 2999, "", true ]
+   ],
+   "close-3000": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 3000, "", true ]
+   ],
+   "close-4999": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 4999, "", true ]
+   ],
+   "close-5000": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 5000, "", true ]
+   ],
+   "close-bad-utf8": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "data-after-close": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "close-hold": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 2, "CloseEvent", true, false, false, 1000, "hold", true ]
+   ],
+   "eof": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "reset": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "text-eof": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "message", 1, 0, "MessageEvent", true, false, false, "last", "ws://127.0.0.1", "", null, 0 ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "half-frame-eof": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "text-with-head": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "message", 1, 0, "MessageEvent", true, false, false, "at once", "ws://127.0.0.1", "", null, 0 ], [ "still", 1 ]
+   ]
+  },
+  "handshakes": {
+   "no-accept": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "bad-accept": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "accept-space": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "still", 1 ]
+   ],
+   "no-upgrade": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "upgrade-case": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "still", 1 ]
+   ],
+   "upgrade-other": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "no-connection": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "connection-list": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "still", 1 ]
+   ],
+   "status-200": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "status-404": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "status-401": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "status-302": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "status-101-http10": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "still", 1 ]
+   ],
+   "extension-unasked": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "deflate": [ [ "open", 1, 0, "Event", true, false, false, "", "permessage-deflate" ], [ "still", 1 ]
+   ],
+   "extension-empty": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "protocol-unasked": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "protocol-empty": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "accept-twice": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "upgrade-twice": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "interim-100": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "drop": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "late-head": [ [ "open", 1, 0.5, "Event", true, false, false, "", "" ], [ "still", 1 ]
+   ],
+   "protocol-ok": [ [ "open", 1, 0, "Event", true, false, false, "b", "" ], [ "still", 1 ]
+   ],
+   "protocol-case": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "protocol-none-back": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "protocol-two-back": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "protocol-other": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "refused": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "refused-9": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "bad-port-25": [ [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "far": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "still", 1 ]
+   ],
+   "http-url": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "still", 1 ]
+   ],
+   "relative": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "still", 1 ]
+   ],
+   "userinfo": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "still", 1 ]
+   ],
+   "cookie": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "still", 1 ]
+   ]
+  },
+  "acts": {
+   "close-plain": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "state", 2 ], [ "close", 3, 0, "CloseEvent", true, false, false, 1005, "", true ]
+   ],
+   "close-code": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 3001, "why é", true ]
+   ],
+   "close-code-no-reason": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 1000, "", true ]
+   ],
+   "close-twice": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 3001, "x", true ]
+   ],
+   "close-errors": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "InvalidAccessError", "Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. 999 is neither." ], [ "InvalidAccessError", "Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. 1001 is neither." ], [ "InvalidAccessError", "Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. 2999 is neither." ], [ "InvalidAccessError", "Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. 5000 is neither." ], [ "SyntaxError", "Failed to execute 'close' on 'WebSocket': The close reason must not be greater than 123 UTF-8 bytes." ], [ "SyntaxError", "Failed to execute 'close' on 'WebSocket': The close reason must not be greater than 123 UTF-8 bytes." ], [ "InvalidAccessError", "Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. 0 is neither." ], [ "InvalidAccessError", "Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. 0 is neither." ], [ "InvalidAccessError", "Failed to execute 'close' on 'WebSocket': The close code must be either 1000, or between 3000 and 4999. 65535 is neither." ], [ "still", 1 ]
+   ],
+   "close-ignored": [ [ "open", 1, 0, "Event", true, false, false, "", "" ]
+   ],
+   "close-hold-state": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "state", 2, 1 ], [ "close", 3, 2, "CloseEvent", true, false, false, 1000, "hold", true ]
+   ],
+   "close-hold-after-reply": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 2, "CloseEvent", true, false, false, 1000, "r", true ]
+   ],
+   "send-kinds": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "buffered", 18 ], [ "micro", 18 ], [ "message", 1, 0, "MessageEvent", true, false, false, "é�", "ws://127.0.0.1", "", null, 0 ], [ "message", 1, 0, "MessageEvent", true, false, false, "[object ArrayBuffer]:2", "ws://127.0.0.1", "", null, 0 ], [ "message", 1, 0, "MessageEvent", true, false, false, "[object ArrayBuffer]:2", "ws://127.0.0.1", "", null, 0 ], [ "message", 1, 0, "MessageEvent", true, false, false, "[object ArrayBuffer]:4", "ws://127.0.0.1", "", null, 0 ], [ "message", 1, 0, "MessageEvent", true, false, false, "5", "ws://127.0.0.1", "", null, 0 ], [ "message", 1, 0, "MessageEvent", true, false, false, "null", "ws://127.0.0.1", "", null, 0 ], [ "message", 1, 0, "MessageEvent", true, false, false, "", "ws://127.0.0.1", "", null, 0 ], [ "later", 0 ], [ "still", 1 ]
+   ],
+   "send-blob-type": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "Blob", 1, "" ], [ "still", 1 ]
+   ],
+   "blob-order": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 1005, "", true ]
+   ],
+   "binary-type": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "blob" ], [ "arraybuffer" ], [ "still", 1 ]
+   ],
+   "send-after-close": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ 7 ], [ "close", 3, 0, "CloseEvent", true, false, false, 1005, "", true ], [ "at close", 8 ]
+   ],
+   "send-then-close": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ 3 ], [ "close", 3, 0, "CloseEvent", true, false, false, 1005, "", true ], [ "at close", 0 ]
+   ],
+   "close-then-message": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 1005, "", true ]
+   ],
+   "close-in-message": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "message", 1, 0, "MessageEvent", true, false, false, "1", "ws://127.0.0.1", "", null, 0 ], [ "close", 3, 0, "CloseEvent", true, false, false, 1000, "bye", true ]
+   ],
+   "send-in-close": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "close", 3, 0, "CloseEvent", true, false, false, 1005, "", true ]
+   ],
+   "order": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "micro after open" ], [ "message", 1, 0, "MessageEvent", true, false, false, "hé€😀", "ws://127.0.0.1", "", null, 0 ], [ "timeout 0" ], [ "still", 1 ]
+   ],
+   "stop": [ [ "open", 1, 0, "Event", true, false, false, "", "" ], [ "still", 1 ]
+   ]
+  },
+  "cookieAfter": "c=1; s=3; w=5",
+  "connecting": [
+   [ 0, "ws://127.0.0.1/ws?n=a-connecting&m=never", "", "", 0, "blob"
+   ],
+   [ "InvalidStateError", "Failed to execute 'send' on 'WebSocket': Still in CONNECTING state."
+   ],
+   [ "after close", 2
+   ],
+   [ "micro"
+   ],
+   [ "error", 3, 0, "Event", true, false, false
+   ],
+   [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false
+   ],
+   [ "timeout 0"
+   ]
+  ],
+  "stopConnecting": [],
+  "constructor": {
+   "none": [ "TypeError", "TypeError", "Failed to construct 'WebSocket': 1 argument required, but only 0 present."
+   ],
+   "noNew": [ "TypeError", "TypeError", "Failed to construct 'WebSocket': Please use the 'new' operator, this DOM object constructor cannot be called as a function."
+   ],
+   "bad": [ "DOMException", "SyntaxError", "Failed to construct 'WebSocket': The URL 'ws://' is invalid."
+   ],
+   "ftp": [ "DOMException", "SyntaxError", "Failed to construct 'WebSocket': The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. 'ftp' is not allowed."
+   ],
+   "mailto": [ "DOMException", "SyntaxError", "Failed to construct 'WebSocket': The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. 'mailto' is not allowed."
+   ],
+   "about": [ "DOMException", "SyntaxError", "Failed to construct 'WebSocket': The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. 'about' is not allowed."
+   ],
+   "fragment": [ "DOMException", "SyntaxError", "Failed to construct 'WebSocket': The URL contains a fragment identifier ('x'). Fragment identifiers are not allowed in WebSocket URLs."
+   ],
+   "emptyFragment": [ "DOMException", "SyntaxError", "Failed to construct 'WebSocket': The URL contains a fragment identifier (''). Fragment identifiers are not allowed in WebSocket URLs."
+   ],
+   "http": [ "ok", "ws://127.0.0.1:1/a?b", 0
+   ],
+   "https": [ "ok", "wss://127.0.0.1:1/a", 0
+   ],
+   "rel": [ "ok", "ws://127.0.0.1/x/y", 0
+   ],
+   "upper": [ "ok", "ws://127.0.0.1/", 0
+   ],
+   "wss443": [ "ok", "wss://127.0.0.1/", 0
+   ],
+   "space": [ "ok", "ws://127.0.0.1:1/a%20b", 0
+   ],
+   "protoDup": [ "DOMException", "SyntaxError", "Failed to construct 'WebSocket': The subprotocol 'a' is duplicated."
+   ],
+   "protoCase": [ "ok", "ws://127.0.0.1:1/", 0
+   ],
+   "protoEmpty": [ "DOMException", "SyntaxError", "Failed to construct 'WebSocket': The subprotocol '' is invalid."
+   ],
+   "protoList": [ "ok", "ws://127.0.0.1:1/", 0
+   ],
+   "protoComma": [ "DOMException", "SyntaxError", "Failed to construct 'WebSocket': The subprotocol 'a,b' is invalid."
+   ],
+   "protoSpace": [ "DOMException", "SyntaxError", "Failed to construct 'WebSocket': The subprotocol 'a b' is invalid."
+   ],
+   "protoUni": [ "DOMException", "SyntaxError", "Failed to construct 'WebSocket': The subprotocol '\\u00E9' is invalid."
+   ],
+   "protoSlash": [ "DOMException", "SyntaxError", "Failed to construct 'WebSocket': The subprotocol 'a/b' is invalid."
+   ],
+   "protoUndef": [ "ok", "ws://127.0.0.1:1/", 0
+   ],
+   "protoNull": [ "ok", "ws://127.0.0.1:1/", 0
+   ],
+   "protoNum": [ "ok", "ws://127.0.0.1:1/", 0
+   ],
+   "protoObj": [ "DOMException", "SyntaxError", "Failed to construct 'WebSocket': The subprotocol '[object Object]' is invalid."
+   ],
+   "protoSet": [ "ok", "ws://127.0.0.1:1/", 0
+   ]
+  },
+  "shape": {
+   "global": [ "function", "", false, true, true, 1
+   ],
+   "statics": { "length": [ "number", "", false, true, false, null ], "name": [ "string", "", false, true, false, null ], "prototype": [ "object", "", false, false, false, null ], "CONNECTING": [ "number", "", true, false, false, null ], "OPEN": [ "number", "", true, false, false, null ], "CLOSING": [ "number", "", true, false, false, null ], "CLOSED": [ "number", "", true, false, false, null ]
+   },
+   "proto": { "url": [ "function", "", true, true, null, null ], "readyState": [ "function", "", true, true, null, null ], "bufferedAmount": [ "function", "", true, true, null, null ], "onopen": [ "function", "set", true, true, null, null ], "onerror": [ "function", "set", true, true, null, null ], "onclose": [ "function", "set", true, true, null, null ], "extensions": [ "function", "", true, true, null, null ], "protocol": [ "function", "", true, true, null, null ], "onmessage": [ "function", "set", true, true, null, null ], "binaryType": [ "function", "set", true, true, null, null ], "CONNECTING": [ "number", "", true, false, false, null ], "OPEN": [ "number", "", true, false, false, null ], "CLOSING": [ "number", "", true, false, false, null ], "CLOSED": [ "number", "", true, false, false, null ], "close": [ "function", "", true, true, true, 0 ], "send": [ "function", "", true, true, true, 1 ], "constructor": [ "function", "", false, true, true, 1 ], "Symbol(Symbol.toStringTag)": [ "string", "", false, true, false, null ]
+   },
+   "protoOf": true,
+   "own": [],
+   "tag": "[object WebSocket]",
+   "call": { "getter": "TypeError: Illegal invocation", "send": "TypeError: Illegal invocation", "sendNone": "TypeError: Failed to execute 'send' on 'WebSocket': 1 argument required, but only 0 present.", "closeEvent": "TypeError: Failed to construct 'CloseEvent': 1 argument required, but only 0 present.", "sendSymbol": "TypeError: Failed to execute 'send' on 'WebSocket': Cannot convert a Symbol value to a string"
+   },
+   "handlers": [ null, "object"
+   ],
+   "closeEvent": { "wasClean": [ "function", "", true, true, null, null ], "code": [ "function", "", true, true, null, null ], "reason": [ "function", "", true, true, null, null ], "constructor": [ "function", "", false, true, true, 1 ], "Symbol(Symbol.toStringTag)": [ "string", "", false, true, false, null ]
+   },
+   "closeEventStatics": { "length": [ "number", "", false, true, false, null ], "name": [ "string", "", false, true, false, null ], "prototype": [ "object", "", false, false, false, null ]
+   },
+   "ce": [ [ "x", false, 0, "", false, false, false, "[object CloseEvent]" ], [ "x", true, 1, "null", true, false, false, "[object CloseEvent]" ], [ "x", false, 1000, "é", false, false, false, "[object CloseEvent]" ]
+   ]
+  },
+  "csp": {
+   "'none' | ws://HOST": [ [ "sync", 3 ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src", "ws://127.0.0.1/ws?n=csp" ]
+   ],
+   "'self' | ws://HOST": [ [ "sync", 0 ], [ "open", 1, 0, "Event", true, false, false, "", "" ]
+   ],
+   "'self' | ws://127.0.0.1:FAR": [ [ "sync", 3 ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src", "ws://127.0.0.1/ws?n=csp" ]
+   ],
+   "* | ws://HOST": [ [ "sync", 0 ], [ "open", 1, 0, "Event", true, false, false, "", "" ]
+   ],
+   "ws: | ws://HOST": [ [ "sync", 0 ], [ "open", 1, 0, "Event", true, false, false, "", "" ]
+   ],
+   "wss: | ws://HOST": [ [ "sync", 3 ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src", "ws://127.0.0.1/ws?n=csp" ]
+   ],
+   "http: | ws://HOST": [ [ "sync", 3 ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src", "ws://127.0.0.1/ws?n=csp" ]
+   ],
+   "https: | ws://HOST": [ [ "sync", 3 ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src", "ws://127.0.0.1/ws?n=csp" ]
+   ],
+   "ws://HOST | ws://HOST": [ [ "sync", 0 ], [ "open", 1, 0, "Event", true, false, false, "", "" ]
+   ],
+   "http://HOST | ws://HOST": [ [ "sync", 3 ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src", "ws://127.0.0.1/ws?n=csp" ]
+   ],
+   "wss://HOST | ws://HOST": [ [ "sync", 3 ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src", "ws://127.0.0.1/ws?n=csp" ]
+   ],
+   "HOST | ws://HOST": [ [ "sync", 3 ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src", "ws://127.0.0.1/ws?n=csp" ]
+   ],
+   "127.0.0.1 | ws://HOST": [ [ "sync", 3 ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src", "ws://127.0.0.1/ws?n=csp" ]
+   ],
+   "127.0.0.1:* | ws://HOST": [ [ "sync", 3 ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src", "ws://127.0.0.1/ws?n=csp" ]
+   ],
+   "ws://HOST/ws | ws://HOST": [ [ "sync", 0 ], [ "open", 1, 0, "Event", true, false, false, "", "" ]
+   ],
+   "ws://HOST/other | ws://HOST": [ [ "sync", 3 ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src", "ws://127.0.0.1/ws?n=csp" ]
+   ]
+  },
+  "secure": {
+   "ws://a.test/": [ "threw", "SecurityError", "Failed to construct 'WebSocket': An insecure WebSocket connection may not be initiated from a page loaded over HTTPS."
+   ],
+   "http://a.test/": [ "threw", "SecurityError", "Failed to construct 'WebSocket': An insecure WebSocket connection may not be initiated from a page loaded over HTTPS."
+   ],
+   "ws://127.0.0.1:PORT/ws?n=mixed-loopback": [ [ "sync", 0, "ws://127.0.0.1/ws?n=mixed-loopback" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "ws://localhost:PORT/ws?n=mixed-localhost": [ [ "sync", 0, "ws://localhost/ws?n=mixed-localhost" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "ws://10.0.0.1/": [ [ "sync", 0, "ws://10.0.0.1/" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "csp 'self'": [ [ "sync", 0, "wss://page.test/" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "csp *": [ [ "sync", 0, "wss://page.test/" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "csp https:": [ [ "sync", 3, "wss://page.test/" ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src" ]
+   ],
+   "csp wss:": [ [ "sync", 0, "wss://page.test/" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "csp ws:": [ [ "sync", 0, "wss://page.test/" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "csp http:": [ [ "sync", 3, "wss://page.test/" ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src" ]
+   ],
+   "csp page.test": [ [ "sync", 3, "wss://page.test/" ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src" ]
+   ],
+   "csp https://page.test": [ [ "sync", 3, "wss://page.test/" ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src" ]
+   ],
+   "csp http://page.test": [ [ "sync", 3, "wss://page.test/" ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src" ]
+   ],
+   "csp wss://page.test": [ [ "sync", 0, "wss://page.test/" ], [ "error", 3, 0, "Event", true, false, false ], [ "close", 3, 0, "CloseEvent", true, false, false, 1006, "", false ]
+   ],
+   "csp *.test": [ [ "sync", 3, "wss://page.test/" ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src" ]
+   ],
+   "csp other.test": [ [ "sync", 3, "wss://page.test/" ], [ "error", 3, 0, "Event", true, false, false ], [ "connect-src" ]
+   ]
+  },
+  "wire": {
+   "s-text": [ [ "0x88", true, "" ], [ "end", 3.6 ], [ "closed", 3.6 ]
+   ],
+   "s-binary": [ [ "0x88", true, "" ], [ "end", 3.6 ], [ "closed", 3.6 ]
+   ],
+   "s-empty": [ [ "0x88", true, "" ], [ "end", 3.6 ], [ "closed", 3.6 ]
+   ],
+   "s-fragments": [ [ "0x8a", true, "70696e67" ], [ "0x88", true, "" ], [ "end", 3.6 ], [ "closed", 3.6 ]
+   ],
+   "s-split-utf8": [ [ "0x88", true, "" ], [ "end", 3.6 ], [ "closed", 3.6 ]
+   ],
+   "s-bad-utf8": [ [ "0x88", true, "03ea496e76616c6964205554462d3820696e2074657874206672616d65" ], [ "closed", 0 ]
+   ],
+   "s-bad-utf8-first-fragment": [ [ "0x88", true, "03ea496e76616c6964205554462d3820696e2074657874206672616d65" ], [ "closed", 0 ]
+   ],
+   "s-cut-utf8": [ [ "0x88", true, "03ea496e76616c6964205554462d3820696e2074657874206672616d65" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-masked": [ [ "0x88", true, "03ea4d61736b6564206672616d652066726f6d20736572766572" ], [ "closed", 0 ]
+   ],
+   "s-rsv1": [ [ "0x88", true, "03ea496e76616c696420726573657276656420626974" ], [ "closed", 0 ]
+   ],
+   "s-bad-opcode": [ [ "0x88", true, "03ea556e6b6e6f776e206f70636f6465" ], [ "closed", 0 ]
+   ],
+   "s-bad-control-opcode": [ [ "0x88", true, "03ea556e6b6e6f776e206f70636f6465" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-long-ping": [ [ "0x88", true, "03ea576562536f636b65742050726f746f636f6c204572726f72" ], [ "closed", 0 ]
+   ],
+   "s-fragmented-ping": [ [ "0x88", true, "03ea576562536f636b65742050726f746f636f6c204572726f72" ], [ "closed", 0 ]
+   ],
+   "s-stray-continuation": [ [ "0x88", true, "03ea556e657870656374656420636f6e74696e756174696f6e" ], [ "closed", 0 ]
+   ],
+   "s-text-in-fragments": [ [ "0x88", true, "03ea50726576696f75732064617461206672616d6520756e66696e6973686564" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-long-form-16": [ [ "0x88", true, "03ea576562536f636b65742050726f746f636f6c204572726f72" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-long-form-64": [ [ "0x88", true, "03ea576562536f636b65742050726f746f636f6c204572726f72" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-len-top-bit": [ [ "0x88", true, "03ea576562536f636b65742050726f746f636f6c204572726f72" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-two-then-close": [ [ "0x88", true, "03e8627965" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-empty": [ [ "0x88", true, "" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-one-byte": [ [ "0x88", true, "03ea" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-1005": [ [ "0x88", true, "03ea" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-1006": [ [ "0x88", true, "03ea" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-1015": [ [ "0x88", true, "03ea" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-999": [ [ "0x88", true, "03e7" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-1004": [ [ "0x88", true, "03ec" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-1011": [ [ "0x88", true, "03f3c3a9" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-1016": [ [ "0x88", true, "03f8" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-2999": [ [ "0x88", true, "0bb7" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-3000": [ [ "0x88", true, "0bb8" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-4999": [ [ "0x88", true, "1387" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-5000": [ [ "0x88", true, "1388" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-bad-utf8": [ [ "0x88", true, "03ea496e76616c6964205554462d3820696e20436c6f7365206672616d65" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-data-after-close": [ [ "0x88", true, "03e8" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-close-hold": [ [ "0x88", true, "03e8686f6c64" ], [ "end", 2 ]
+   ],
+   "s-eof": [ [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-reset": [ [ "closed", 0 ]
+   ],
+   "s-text-eof": [ [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-half-frame-eof": [ [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "s-text-with-head": [ [ "0x88", true, "" ], [ "end", 3.6 ], [ "closed", 3.6 ]
+   ],
+   "h-no-accept": [ [ "end", 0 ]
+   ],
+   "h-bad-accept": [ [ "end", 0 ]
+   ],
+   "h-accept-space": [ [ "0x88", true, "" ], [ "end", 1.6 ], [ "closed", 1.6 ]
+   ],
+   "h-no-upgrade": [ [ "end", 0 ]
+   ],
+   "h-upgrade-case": [ [ "0x88", true, "" ], [ "end", 1.6 ], [ "closed", 1.6 ]
+   ],
+   "h-upgrade-other": [ [ "end", 0 ]
+   ],
+   "h-no-connection": [ [ "end", 0 ]
+   ],
+   "h-connection-list": [ [ "0x88", true, "" ], [ "end", 1.6 ], [ "closed", 1.6 ]
+   ],
+   "h-status-200": [ [ "end", 0 ]
+   ],
+   "h-status-404": [ [ "end", 0 ]
+   ],
+   "h-status-401": [ [ "end", 0 ]
+   ],
+   "h-status-302": [ [ "end", 0 ]
+   ],
+   "h-status-101-http10": [ [ "0x88", true, "" ], [ "end", 1.6 ], [ "closed", 1.6 ]
+   ],
+   "h-extension-unasked": [ [ "end", 0 ]
+   ],
+   "h-deflate": [ [ "0x88", true, "" ], [ "end", 1.6 ], [ "closed", 1.6 ]
+   ],
+   "h-extension-empty": [ [ "end", 0 ]
+   ],
+   "h-protocol-unasked": [ [ "end", 0 ]
+   ],
+   "h-protocol-empty": [ [ "end", 0 ]
+   ],
+   "h-accept-twice": [ [ "end", 0 ]
+   ],
+   "h-upgrade-twice": [ [ "end", 0 ]
+   ],
+   "h-interim-100": [ [ "end", 0 ]
+   ],
+   "h-late-head": [ [ "0x88", true, "" ], [ "end", 1.1 ], [ "closed", 1.1 ]
+   ],
+   "h-p-ok": [ [ "0x88", true, "" ], [ "end", 0.6 ], [ "closed", 0.6 ]
+   ],
+   "h-p-case": [ [ "end", 0 ]
+   ],
+   "h-p-none": [ [ "end", 0 ]
+   ],
+   "h-p-two": [ [ "end", 0 ]
+   ],
+   "h-p-other": [ [ "end", 0 ]
+   ],
+   "h-far": [ [ "0x88", true, "" ], [ "end", 0.6 ], [ "closed", 0.6 ]
+   ],
+   "h-http": [ [ "0x88", true, "" ], [ "end", 0.6 ], [ "closed", 0.6 ]
+   ],
+   "h-rel": [ [ "0x88", true, "" ], [ "end", 0.6 ], [ "closed", 0.6 ]
+   ],
+   "h-user": [ [ "0x88", true, "" ], [ "end", 0.6 ], [ "closed", 0.6 ]
+   ],
+   "h-cookie": [ [ "0x88", true, "" ], [ "end", 0.6 ], [ "closed", 0.6 ]
+   ],
+   "a-close-plain": [ [ "0x88", true, "" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "a-close-code": [ [ "0x88", true, "0bb977687920c3a9" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "a-close-code-no-reason": [ [ "0x88", true, "03e8" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "a-close-twice": [ [ "0x88", true, "0bb978" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "a-close-errors": [ [ "0x88", true, "" ], [ "end", 2.1 ], [ "closed", 2.1 ]
+   ],
+   "a-close-ignored": [ [ "0x88", true, "0bb978" ]
+   ],
+   "a-close-hold-state": [ [ "0x88", true, "03e8686f6c64" ], [ "end", 2 ]
+   ],
+   "a-close-hold-after-reply": [ [ "0x88", true, "0bb978" ], [ "end", 2 ]
+   ],
+   "a-send-kinds": [ [ "0x81", true, "c3a9efbfbd" ], [ "0x82", true, "0203" ], [ "0x82", true, "0201" ], [ "0x82", true, "626c6f62" ], [ "0x81", true, "35" ], [ "0x81", true, "6e756c6c" ], [ "0x81", true, "" ], [ "0x88", true, "" ], [ "end", 0.8 ], [ "closed", 0.8 ]
+   ],
+   "a-send-blob-type": [ [ "0x82", true, "01" ], [ "0x88", true, "" ], [ "end", 0.8 ], [ "closed", 0.8 ]
+   ],
+   "a-blob-order": [ [ "0x82", true, "100000 bytes" ], [ "0x81", true, "6166746572" ], [ "0x88", true, "" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "a-binary-type": [ [ "0x88", true, "" ], [ "end", 0.4 ], [ "closed", 0.4 ]
+   ],
+   "a-send-after-close": [ [ "0x88", true, "" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "a-send-then-close": [ [ "0x81", true, "616263" ], [ "0x88", true, "" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "a-close-then-message": [ [ "0x88", true, "" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "a-close-in-message": [ [ "0x88", true, "03e8627965" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "a-send-in-close": [ [ "0x81", true, "70000 bytes" ], [ "0x82", true, "200 bytes" ], [ "0x88", true, "" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "a-order": [ [ "0x88", true, "" ], [ "end", 0.8 ], [ "closed", 0.8 ]
+   ],
+   "a-stop": [ [ "0x88", true, "" ], [ "end", 1.6 ], [ "closed", 1.6 ]
+   ],
+   "a-stopconn": [],
+   "leave-navigate": [ [ "0x88", true, "03e9" ], [ "closed", 0 ]
+   ],
+   "leave-close-tab": [ [ "0x88", true, "03e9" ], [ "end", 0 ], [ "closed", 0 ]
+   ],
+   "csp": [ [ "0x88", true, "" ], [ "end", 0.3 ], [ "closed", 0.3 ], [ "0x88", true, "" ], [ "end", 0.3 ], [ "closed", 0.3 ], [ "0x88", true, "" ], [ "end", 0.3 ], [ "closed", 0.3 ], [ "0x88", true, "" ], [ "end", 0.3 ], [ "closed", 0.3 ], [ "end", 0.3 ], [ "closed", 0.3 ]
+   ]
+  },
+  "heads": {
+   "s-text": { "line": "GET /ws?n=s-text&m=text HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-binary": { "line": "GET /ws?n=s-binary&m=binary HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-empty": { "line": "GET /ws?n=s-empty&m=empty HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-fragments": { "line": "GET /ws?n=s-fragments&m=fragments HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-split-utf8": { "line": "GET /ws?n=s-split-utf8&m=split-utf8 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-bad-utf8": { "line": "GET /ws?n=s-bad-utf8&m=bad-utf8 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-bad-utf8-first-fragment": { "line": "GET /ws?n=s-bad-utf8-first-fragment&m=bad-utf8-first-fragment HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-cut-utf8": { "line": "GET /ws?n=s-cut-utf8&m=cut-utf8 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-masked": { "line": "GET /ws?n=s-masked&m=masked HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-rsv1": { "line": "GET /ws?n=s-rsv1&m=rsv1 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-bad-opcode": { "line": "GET /ws?n=s-bad-opcode&m=bad-opcode HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-bad-control-opcode": { "line": "GET /ws?n=s-bad-control-opcode&m=bad-control-opcode HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-long-ping": { "line": "GET /ws?n=s-long-ping&m=long-ping HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-fragmented-ping": { "line": "GET /ws?n=s-fragmented-ping&m=fragmented-ping HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-stray-continuation": { "line": "GET /ws?n=s-stray-continuation&m=stray-continuation HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-text-in-fragments": { "line": "GET /ws?n=s-text-in-fragments&m=text-in-fragments HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-long-form-16": { "line": "GET /ws?n=s-long-form-16&m=long-form-16 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-long-form-64": { "line": "GET /ws?n=s-long-form-64&m=long-form-64 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-len-top-bit": { "line": "GET /ws?n=s-len-top-bit&m=len-top-bit HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-two-then-close": { "line": "GET /ws?n=s-two-then-close&m=two-then-close HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-empty": { "line": "GET /ws?n=s-close-empty&m=close-empty HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-one-byte": { "line": "GET /ws?n=s-close-one-byte&m=close-one-byte HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-1005": { "line": "GET /ws?n=s-close-1005&m=close-1005 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-1006": { "line": "GET /ws?n=s-close-1006&m=close-1006 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-1015": { "line": "GET /ws?n=s-close-1015&m=close-1015 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-999": { "line": "GET /ws?n=s-close-999&m=close-999 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-1004": { "line": "GET /ws?n=s-close-1004&m=close-1004 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-1011": { "line": "GET /ws?n=s-close-1011&m=close-1011 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-1016": { "line": "GET /ws?n=s-close-1016&m=close-1016 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-2999": { "line": "GET /ws?n=s-close-2999&m=close-2999 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-3000": { "line": "GET /ws?n=s-close-3000&m=close-3000 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-4999": { "line": "GET /ws?n=s-close-4999&m=close-4999 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-5000": { "line": "GET /ws?n=s-close-5000&m=close-5000 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-bad-utf8": { "line": "GET /ws?n=s-close-bad-utf8&m=close-bad-utf8 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-data-after-close": { "line": "GET /ws?n=s-data-after-close&m=data-after-close HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-close-hold": { "line": "GET /ws?n=s-close-hold&m=close-hold HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-eof": { "line": "GET /ws?n=s-eof&m=eof HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-reset": { "line": "GET /ws?n=s-reset&m=reset HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-text-eof": { "line": "GET /ws?n=s-text-eof&m=text-eof HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-half-frame-eof": { "line": "GET /ws?n=s-half-frame-eof&m=half-frame-eof HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "s-text-with-head": { "line": "GET /ws?n=s-text-with-head&m=text-with-head HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-no-accept": { "line": "GET /ws?n=h-no-accept&m=no-accept HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-bad-accept": { "line": "GET /ws?n=h-bad-accept&m=bad-accept HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-accept-space": { "line": "GET /ws?n=h-accept-space&m=accept-space HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-no-upgrade": { "line": "GET /ws?n=h-no-upgrade&m=no-upgrade HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-upgrade-case": { "line": "GET /ws?n=h-upgrade-case&m=upgrade-case HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-upgrade-other": { "line": "GET /ws?n=h-upgrade-other&m=upgrade-other HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-no-connection": { "line": "GET /ws?n=h-no-connection&m=no-connection HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-connection-list": { "line": "GET /ws?n=h-connection-list&m=connection-list HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-status-200": { "line": "GET /ws?n=h-status-200&m=status-200 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-status-404": { "line": "GET /ws?n=h-status-404&m=status-404 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-status-401": { "line": "GET /ws?n=h-status-401&m=status-401 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-status-302": { "line": "GET /ws?n=h-status-302&m=status-302 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-status-101-http10": { "line": "GET /ws?n=h-status-101-http10&m=status-101-http10 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-extension-unasked": { "line": "GET /ws?n=h-extension-unasked&m=extension-unasked HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-deflate": { "line": "GET /ws?n=h-deflate&m=deflate HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-extension-empty": { "line": "GET /ws?n=h-extension-empty&m=extension-empty HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-protocol-unasked": { "line": "GET /ws?n=h-protocol-unasked&m=protocol-unasked HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-protocol-empty": { "line": "GET /ws?n=h-protocol-empty&m=protocol-empty HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-accept-twice": { "line": "GET /ws?n=h-accept-twice&m=accept-twice HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-upgrade-twice": { "line": "GET /ws?n=h-upgrade-twice&m=upgrade-twice HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-interim-100": { "line": "GET /ws?n=h-interim-100&m=interim-100 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-drop": { "line": "GET /ws?n=h-drop&m=drop HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-late-head": { "line": "GET /ws?n=h-late-head&m=late-head HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-p-ok": { "line": "GET /ws?n=h-p-ok&m=echo&p=b HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ], [ "Sec-WebSocket-Protocol", "a, b" ] ], "early": 0
+   },
+   "h-p-case": { "line": "GET /ws?n=h-p-case&m=echo&p=B HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ], [ "Sec-WebSocket-Protocol", "a, b" ] ], "early": 0
+   },
+   "h-p-none": { "line": "GET /ws?n=h-p-none&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ], [ "Sec-WebSocket-Protocol", "a, b" ] ], "early": 0
+   },
+   "h-p-two": { "line": "GET /ws?n=h-p-two&m=echo&p=a%2C%20b HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ], [ "Sec-WebSocket-Protocol", "a, b" ] ], "early": 0
+   },
+   "h-p-other": { "line": "GET /ws?n=h-p-other&m=echo&p=c HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ], [ "Sec-WebSocket-Protocol", "a" ] ], "early": 0
+   },
+   "h-far": { "line": "GET /ws?n=h-far HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:FAR" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-http": { "line": "GET /ws?n=h-http HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-rel": { "line": "GET /ws?n=h-rel HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-user": { "line": "GET /ws?n=h-user HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "h-cookie": { "line": "GET /ws?n=h-cookie&m=echo&cookie=1 HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-close-plain": { "line": "GET /ws?n=a-close-plain&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-close-code": { "line": "GET /ws?n=a-close-code&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-close-code-no-reason": { "line": "GET /ws?n=a-close-code-no-reason&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-close-twice": { "line": "GET /ws?n=a-close-twice&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-close-errors": { "line": "GET /ws?n=a-close-errors&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-close-ignored": { "line": "GET /ws?n=a-close-ignored&m=close-ignored HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-close-hold-state": { "line": "GET /ws?n=a-close-hold-state&m=close-hold HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-close-hold-after-reply": { "line": "GET /ws?n=a-close-hold-after-reply&m=close-hold-after-reply HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-send-kinds": { "line": "GET /ws?n=a-send-kinds&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-send-blob-type": { "line": "GET /ws?n=a-send-blob-type&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-blob-order": { "line": "GET /ws?n=a-blob-order&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-binary-type": { "line": "GET /ws?n=a-binary-type&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-send-after-close": { "line": "GET /ws?n=a-send-after-close&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-send-then-close": { "line": "GET /ws?n=a-send-then-close&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-close-then-message": { "line": "GET /ws?n=a-close-then-message&m=text-then-reply HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-close-in-message": { "line": "GET /ws?n=a-close-in-message&m=two-then-close HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-send-in-close": { "line": "GET /ws?n=a-send-in-close&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-order": { "line": "GET /ws?n=a-order&m=text HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-stop": { "line": "GET /ws?n=a-stop&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "a-stopconn": { "line": "GET /ws?n=a-stopconn&m=never HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3; w=5" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "leave-navigate": { "line": "GET /ws?n=leave-navigate&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "leave-close-tab": { "line": "GET /ws?n=leave-close-tab&m=echo HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   },
+   "csp": { "line": "GET /ws?n=csp HTTP/1.1", "headers": [ [ "Host", "127.0.0.1:PORT" ], [ "Connection", "Upgrade" ], [ "Pragma", "no-cache" ], [ "Cache-Control", "no-cache" ], [ "User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36" ], [ "Upgrade", "websocket" ], [ "Origin", "http://127.0.0.1:PORT" ], [ "Sec-WebSocket-Version", "13" ], [ "Accept-Encoding", "gzip, deflate, br, zstd" ], [ "Accept-Language", "en-US,en;q=0.9" ], [ "Cookie", "c=1; h=2; s=3" ], [ "Sec-WebSocket-Key", "KEY" ], [ "Sec-WebSocket-Extensions", "permessage-deflate; client_max_window_bits" ] ], "early": 0
+   }
+  }
+ }
+}

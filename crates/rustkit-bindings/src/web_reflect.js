@@ -1,6 +1,6 @@
 // HTML IDL attribute reflection (HTML §2.6.1 and the per-element sections):
 // the properties pages read and write on <link>, <base>, <meta>, <script>,
-// <img>, <a>/<area>, <iframe>, <form>, <style> and on every HTMLElement
+// <img>, <source>, <a>/<area>, <iframe>, <form>, <style> and on every HTMLElement
 // (title, lang, dir, hidden, tabIndex, ...), each backed by a content
 // attribute, plus `Node.baseURI` and `document.baseURI`.
 //
@@ -60,6 +60,13 @@
     function long(proto, prop, attr, dflt) {
         def(proto, prop, function () { var n = parseInt(this.getAttribute(attr), 10); return isNaN(n) ? dflt : n; },
             function (v) { this.setAttribute(attr, String(Math.trunc(+v) || 0)); });
+    }
+    // An unsigned long: 0 for what is no number, is negative or is above 2147483647.
+    function ulong(proto, prop, attr) {
+        def(proto, prop, function () {
+            var m = /^[\t\n\f\r ]*\+?(\d+)/.exec(this.getAttribute(attr) || ''), n = m ? +m[1] : 0;
+            return n > 2147483647 ? 0 : n;
+        }, function (v) { v = v >>> 0; this.setAttribute(attr, String(v > 2147483647 ? 0 : v)); });
     }
     // An enumerated attribute: the keyword when valid, else the default.
     function enm(proto, prop, attr, keywords, dflt, missing) {
@@ -223,6 +230,12 @@
         enm(SC, 'fetchPriority', 'fetchpriority', ['high', 'low', 'auto'], 'auto');
         def(SC, 'text', function () { return this.textContent; }, function (v) { this.textContent = String(v); });
     }
+    // ---- <source>
+    var SO = P('HTMLSourceElement');
+    if (SO) {
+        url(SO, 'src', 'src'); str(SO, 'type', 'type'); str(SO, 'srcset', 'srcset'); str(SO, 'sizes', 'sizes'); str(SO, 'media', 'media');
+        ulong(SO, 'width', 'width'); ulong(SO, 'height', 'height');
+    }
     // ---- <img>
     var I = P('HTMLImageElement');
     if (I) {
@@ -236,13 +249,13 @@
         // (`__rk.imageLoaded` / `__rk.imageFailed`, dom.rs): the
         // loaded mark `[src, srcset, width, height, url]`, or whether the
         // load failed. Neither while the image is in flight.
-        function loaded(img) { return __rk.imageLoadedFor ? __rk.imageLoadedFor(img) : null; }
-        function failed(img) {
+        var loaded = function loaded(img) { return __rk.imageLoadedFor ? __rk.imageLoadedFor(img) : null; };
+        var failed = function failed(img) {
             var mark = __rk.imageFailedFor ? __rk.imageFailedFor(img) : null;
             return !!mark && mark[0] === img.getAttribute('src') && mark[1] === img.getAttribute('srcset');
-        }
+        };
         // No image is named: nothing to wait for (HTML §4.8.4.3).
-        function sourceless(img) { return !img.getAttribute('src') && !img.getAttribute('srcset'); }
+        var sourceless = function sourceless(img) { return !img.getAttribute('src') && !img.getAttribute('srcset'); };
         // The URL that loaded (with `srcset`, the candidate the engine
         // chose) or failed; empty while the image is in flight, as in Chrome.
         def(I, 'currentSrc', function () {

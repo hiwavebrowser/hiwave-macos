@@ -339,17 +339,7 @@ impl PictureSource {
 
 /// Check if an image MIME type is supported
 fn is_supported_image_type(mime_type: &str) -> bool {
-    matches!(
-        mime_type.to_lowercase().as_str(),
-        "image/png"
-            | "image/jpeg"
-            | "image/jpg"
-            | "image/gif"
-            | "image/webp"
-            | "image/bmp"
-            | "image/x-icon"
-            | "image/vnd.microsoft.icon"
-    )
+    rustkit_image::decodes_type(mime_type)
 }
 
 /// Favicon link element

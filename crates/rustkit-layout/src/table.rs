@@ -384,7 +384,7 @@ fn absolute_px(l: &Length, b: &LayoutBox) -> Option<f32> {
     match l {
         Length::Auto | Length::FitContent | Length::Percent(_) => None,
         Length::Calc(sum) if sum.percent != 0.0 => None,
-        Length::Min(_) | Length::Max(_) | Length::Clamp(_) => None,
+        Length::Min(_) | Length::Max(_) | Length::Clamp(_) | Length::Round(_) => None,
         other => Some(b.length_to_px(other, 0.0)),
     }
 }

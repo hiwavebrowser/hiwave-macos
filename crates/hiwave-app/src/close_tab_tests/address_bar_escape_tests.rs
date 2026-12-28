@@ -259,3 +259,17 @@ fn escape_on_an_internal_page_reverts_to_an_empty_bar() {
     assert_eq!(app.bar_text(), "", "reverted to what the bar showed");
     assert!(app.bar_focused());
 }
+
+/// A space typed after a word stays in the bar while it is the last character, and the caret is after it.
+#[test]
+fn a_space_typed_in_the_address_bar_is_kept() {
+    let app = App::with_tabs(1);
+    app.cmd_l();
+    let caret = || app.chrome.read("document.getElementById('urlInput').selectionStart");
+    app.type_text("red panda");
+    assert_eq!((app.bar_text().as_str(), caret().as_str()), ("red panda", "9"));
+
+    app.type_text(" ");
+
+    assert_eq!((app.bar_text().as_str(), caret().as_str()), ("red panda ", "10"));
+}

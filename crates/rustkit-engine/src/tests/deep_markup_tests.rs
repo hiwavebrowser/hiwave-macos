@@ -26,11 +26,19 @@ const PAGES: &[(&str, &str, &str, usize)] = &[
     ("positioned", "<div style='position:relative;overflow:hidden'>", "</div>", 5000),
 ];
 
+/// Markup whose end tags take elements off the parser's stack and leave their content where it is.
+/// The tree gets no deeper for it than the stack nests.
+const OUT_OF_ORDER: &[(&str, &str, &str, usize)] = &[
+    ("forms", "<form><div></form>", "</div>", 1500),
+    ("inline forms", "<form><span></form>", "</span>", 1500),
+    ("misnested", "<b><i><div></b>", "", 1500),
+];
+
 /// The child half: the page named by DEEP_MARKUP_PAGE, on a thread like the content thread's.
 #[test]
 fn deep_markup_child() {
     let Ok(name) = std::env::var("DEEP_MARKUP_PAGE") else { return };
-    let &(_, open, close, n) = PAGES.iter().find(|p| p.0 == name).expect("a known page");
+    let &(_, open, close, n) = PAGES.iter().chain(OUT_OF_ORDER).find(|p| p.0 == name).expect("a known page");
     let html = format!(
         "<!doctype html><html><body style='margin:0'>{}<b id=leaf>leaf</b>{}</body></html>",
         open.repeat(n),
@@ -105,4 +113,20 @@ fn markup_nested_to_the_parsers_bound_is_laid_out_painted_and_dropped() {
         }
     }
     assert!(wrong.is_empty(), "{} of {} pages:\n{}", wrong.len(), PAGES.len(), wrong.join("\n"));
+}
+
+#[test]
+fn markup_whose_ends_are_out_of_order_is_laid_out_painted_and_dropped() {
+    let mut wrong = Vec::new();
+    for &(name, ..) in OUT_OF_ORDER {
+        let started = Instant::now();
+        let answer = in_a_child(name);
+        eprintln!("DEEP_MARKUP {name}: {answer} ({} ms)", started.elapsed().as_millis());
+        let depth: String = answer.chars().filter(char::is_ascii_digit).collect();
+        let depth: usize = depth.parse().unwrap_or(0);
+        if !answer.contains(" true true") || !(400..=511).contains(&depth) {
+            wrong.push(format!("{name}: {answer}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {} pages:\n{}", wrong.len(), OUT_OF_ORDER.len(), wrong.join("\n"));
 }

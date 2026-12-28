@@ -1,0 +1,21 @@
+# What a page hears of a dead key: Chrome for Testing 148.0.7778.216 on macOS, US layout, real key presses, one local page
+# with a text field. Only what is set is listed. "no field": nothing editable focused; "field": the text
+# field focused. Code 93 is the Japanese Yen key, 127 no key; neither has text here.
+no field  Option+e                       type=keydown key=Dead code=KeyE keyCode=69 altKey=True | type=keyup key=Dead code=KeyE keyCode=69 altKey=True
+no field  Option+n                       type=keydown key=Dead code=KeyN keyCode=78 altKey=True | type=keyup key=Dead code=KeyN keyCode=78 altKey=True
+no field  Option+u                       type=keydown key=Dead code=KeyU keyCode=85 altKey=True | type=keyup key=Dead code=KeyU keyCode=85 altKey=True
+no field  Option+i                       type=keydown key=Dead code=KeyI keyCode=73 altKey=True | type=keyup key=Dead code=KeyI keyCode=73 altKey=True
+no field  Option+grave                   type=keydown key=Dead code=Backquote keyCode=192 altKey=True | type=keyup key=Dead code=Backquote keyCode=192 altKey=True
+no field  Option+e, Option let go first  type=keydown key=Dead code=KeyE keyCode=69 altKey=True | type=keyup key=e code=KeyE keyCode=69
+no field  e                              type=keydown key=e code=KeyE keyCode=69 | type=keypress key=e code=KeyE keyCode=101 charCode=101 | type=keyup key=e code=KeyE keyCode=69
+no field  j                              type=keydown key=j code=KeyJ keyCode=74 | type=keypress key=j code=KeyJ keyCode=106 charCode=106 | type=keyup key=j code=KeyJ keyCode=74
+no field  Option+x                       type=keydown key=≈ code=KeyX keyCode=88 altKey=True | type=keypress key=≈ code=KeyX keyCode=8776 charCode=8776 altKey=True | type=keyup key=≈ code=KeyX keyCode=88 altKey=True
+no field  Option+Shift+e                 type=keydown key=´ code=KeyE keyCode=69 altKey=True shiftKey=True | type=keypress key=´ code=KeyE keyCode=180 charCode=180 altKey=True shiftKey=True | type=keyup key=´ code=KeyE keyCode=69 altKey=True shiftKey=True
+no field  F13                            type=keydown key=F13 code=F13 keyCode=124 | type=keyup key=F13 code=F13 keyCode=124
+no field  no text, code 93               type=keydown key=Unidentified code=IntlYen keyCode=0 | type=keyup key=Unidentified code=IntlYen keyCode=0
+no field  no text, code 127              nothing
+field     Option+e                       type=keydown key=Dead code=KeyE keyCode=229 altKey=True | type=compositionstart | type=compositionupdate data=´ | type=beforeinput isComposing=True data=´ inputType=insertCompositionText | type=input isComposing=True data=´ inputType=insertCompositionText value=´ | type=keyup key=Dead code=KeyE keyCode=69 isComposing=True altKey=True
+field     then e                         type=keydown key=é code=KeyE keyCode=229 isComposing=True | type=compositionupdate data=é | type=beforeinput isComposing=True data=é inputType=insertCompositionText | type=input isComposing=True data=é inputType=insertCompositionText value=é | type=compositionend data=é | type=keyup key=e code=KeyE keyCode=69
+field     Option+n                       type=keydown key=Dead code=KeyN keyCode=229 altKey=True | type=compositionstart | type=compositionupdate data=˜ | type=beforeinput isComposing=True data=˜ inputType=insertCompositionText | type=input isComposing=True data=˜ inputType=insertCompositionText value=é˜ | type=keyup key=Dead code=KeyN keyCode=78 isComposing=True altKey=True
+field     then space                     type=keydown key=˜ code=Space keyCode=229 isComposing=True | type=compositionupdate data=˜ | type=beforeinput isComposing=True data=˜ inputType=insertCompositionText | type=input isComposing=True data=˜ inputType=insertCompositionText value=é˜ | type=compositionend data=˜ | type=keyup key=  code=Space keyCode=32
+field     j                              type=keydown key=j code=KeyJ keyCode=74 | type=keypress key=j code=KeyJ keyCode=106 charCode=106 | type=beforeinput data=j inputType=insertText | type=input data=j inputType=insertText value=é˜j | type=keyup key=j code=KeyJ keyCode=74

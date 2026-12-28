@@ -1,0 +1,20 @@
+==== sg-case 142890a0ad3502ec
+{0: 'v', length: 1}
+get iterator new 0 iterate get next next done value next
+Error: made
+get iterator new
+TypeError: number 5 is not a function
+
+thrown 'map'
+get iterator iterate get next next done value map 2 return
+# ok
+==== sg-case 343b4feca7da0765
+0 Error: value
+
+1 Error: done
+
+2 TypeError: Iterator result 7 is not an object
+
+3 Error: next
+
+# ok

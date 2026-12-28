@@ -8,6 +8,9 @@
 
 use thiserror::Error;
 
+mod property_alias;
+pub use property_alias::{alias_value, canonical_property, RENAMED_ALIASES, WEBKIT_ALIASES};
+
 /// Errors that can occur while parsing CSS.
 #[derive(Error, Debug, Clone)]
 pub enum ParseError {
@@ -430,7 +433,8 @@ fn supports_declaration(prop: &str, value: &str) -> bool {
     if prop.starts_with("--") {
         return prop.len() > 2;
     }
-    let prop = prop.to_ascii_lowercase();
+    let value = alias_value(prop, &value).into_owned();
+    let prop = canonical_property(prop).into_owned();
     let ident = prop
         .trim_start_matches('-')
         .chars()
@@ -1121,8 +1125,8 @@ fn flush_decl(
 
     let (value, important) = strip_important(value_raw);
     decls.push(DeclarationAst {
-        property: property.to_string(),
-        value: value.to_string(),
+        property: canonical_property(property).into_owned(),
+        value: alias_value(property, value).into_owned(),
         important,
     });
 
@@ -1314,7 +1318,8 @@ mod tests {
         let ast = parse_stylesheet(&css).expect("parse");
         let decls = &ast.rules[0].declarations;
         let names: Vec<&str> = decls.iter().map(|d| d.property.as_str()).collect();
-        assert_eq!(names, ["-webkit-mask-image", "mask", "background-color"]);
+        // The alias is the real property from here on.
+        assert_eq!(names, ["mask-image", "mask", "background-color"]);
         assert_eq!(decls[0].value, format!("url(\"{svg}\")"));
         assert_eq!(decls[1].value, format!("url(\"{svg}\") no-repeat 50% / contain"));
     }

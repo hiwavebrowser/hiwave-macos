@@ -398,8 +398,27 @@ fn call_in(
     Ok(answer)
 }
 
+/// How long opening the file waits while another run holds it: a run that is quitting lets go
+/// within moments, and a quick restart should not fall back to memory for that.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Open the file, waiting up to [`LOCK_WAIT`] while another run holds it.
+fn open_waiting(dir: &std::path::Path) -> Result<LocalStore, rustkit_storage::StorageError> {
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match LocalStore::open(dir) {
+            Err(rustkit_storage::StorageError::Locked(_)) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            opened => return opened,
+        }
+    }
+}
+
 /// SITE-STORAGE: keep `localStorage` in `dir` from now on (`None`: memory only). The areas
-/// already in memory are written to it, so turning persistence on mid-run keeps them. An error
+/// already in memory are written to it, so turning persistence on mid-run keeps them, and the
+/// file's items they lack are merged in, so a late takeover (another run held the file at
+/// start) loses neither. Waits up to [`LOCK_WAIT`] for a run that is quitting. An error
 /// (a damaged or unwritable file, or another instance holding it) leaves storage in memory for
 /// this run and the file untouched. The file in use is closed first: `Err` when its writer did
 /// not stop in time, and then its files must not be deleted.
@@ -429,7 +448,7 @@ fn set_dir_in(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<()
         }
     }
     let Some(dir) = dir else { return Ok(()) };
-    let opened = match LocalStore::open(dir) {
+    let opened = match open_waiting(dir) {
         Ok(opened) => Arc::new(opened),
         Err(error) => {
             lock(shared).unreachable = Some(match error {
@@ -439,8 +458,36 @@ fn set_dir_in(shared: &Mutex<Store>, dir: Option<&std::path::Path>) -> Result<()
             return Err(error.to_string());
         }
     };
+    // A late takeover: areas pages already use get the file's items they do not have (what a page
+    // wrote meanwhile wins). Read outside the lock, as `ensure_loaded` does.
+    let in_use: Vec<Partition> = lock(shared).local.keys().cloned().collect();
+    let saved: Vec<_> = in_use.into_iter().map(|partition| {
+        let rows = opened.load(&partition);
+        (partition, rows)
+    }).collect();
     let mut s = lock(shared);
+    for (partition, rows) in saved {
+        match rows {
+            Ok(rows) => {
+                let Some(area) = s.local.get_mut(&partition) else { continue };
+                for (key, value) in rows {
+                    if area.get(&key).is_none() {
+                        // The file holds no more than one quota's worth; past it, memory wins.
+                        let _ = area.set(&key, &value);
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "site storage: a localStorage read failed; that area stays in memory this run");
+                s.memory_only.insert(partition);
+            }
+        }
+    }
+    let memory_only = s.memory_only.clone();
     for (partition, area) in &s.local {
+        if memory_only.contains(partition) {
+            continue;
+        }
         for key in &area.order {
             if let Some(value) = area.values.get(key) {
                 opened.set(partition, key, value);
@@ -664,6 +711,75 @@ mod tests {
         let result = clear_all_in(&store_on(disk.clone()));
         assert!(result.is_err(), "the clear failed on disk, so it must not be reported as done");
         assert_eq!(*disk.changes.lock().unwrap(), ["clear_all"]);
+    }
+
+    /// A throwaway profile directory, never a real one, removed when dropped.
+    struct TempProfile(std::path::PathBuf);
+
+    impl TempProfile {
+        fn new(name: &str) -> TempProfile {
+            TempProfile(std::env::temp_dir().join(format!("rk-ws-{name}-{}-{}", std::process::id(), Tab::new().id())))
+        }
+    }
+
+    impl Drop for TempProfile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn get_in(shared: &Mutex<Store>, partition: &Partition, key: &str) -> Option<String> {
+        match call_in(shared, Area::Local, Tab::new().id(), partition, "", "get", Some(key), None) {
+            Ok(Answer::Value(v)) => v,
+            _ => panic!("get failed"),
+        }
+    }
+
+    fn set_in(shared: &Mutex<Store>, partition: &Partition, key: &str, value: &str) {
+        assert!(call_in(shared, Area::Local, Tab::new().id(), partition, "https://q-restart.test/", "set", Some(key), Some(value)).is_ok());
+    }
+
+    /// Quit and reopen at once: the new run starts while the last one is still closing its file.
+    #[test]
+    fn a_quick_restart_waits_for_the_file_the_last_run_is_closing() {
+        let dir = TempProfile::new("quick");
+        let site = p("https://q-restart.test", "https://q-restart.test");
+        let first = Arc::new(Mutex::new(Store::default()));
+        set_dir_in(&first, Some(&dir.0)).unwrap();
+        set_in(&first, &site, "k", "saved");
+        let quitting = first.clone();
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            set_dir_in(&quitting, None).unwrap();
+        });
+        let second = Mutex::new(Store::default());
+        let opened = set_dir_in(&second, Some(&dir.0));
+        closer.join().unwrap();
+        assert!(opened.is_ok(), "the new run fell back to memory: {opened:?}");
+        assert_eq!(get_in(&second, &site, "k").as_deref(), Some("saved"));
+    }
+
+    /// The last run held the file past the wait: this run starts in memory, and when it takes the
+    /// file over later, what pages wrote meanwhile and what the file holds both stay.
+    #[test]
+    fn a_late_takeover_merges_the_file_with_what_pages_wrote_meanwhile() {
+        let dir = TempProfile::new("late");
+        let site = p("https://q-restart.test", "https://q-restart.test");
+        let first = Mutex::new(Store::default());
+        set_dir_in(&first, Some(&dir.0)).unwrap();
+        set_in(&first, &site, "k", "saved");
+        let second = Mutex::new(Store::default());
+        assert!(set_dir_in(&second, Some(&dir.0)).is_err(), "the first run still has the file");
+        set_in(&second, &site, "late", "meanwhile");
+        set_dir_in(&first, None).unwrap();
+        set_dir_in(&second, Some(&dir.0)).expect("taken over once free");
+        assert_eq!(get_in(&second, &site, "k").as_deref(), Some("saved"), "the file's items were not merged in");
+        assert_eq!(get_in(&second, &site, "late").as_deref(), Some("meanwhile"));
+        set_dir_in(&second, None).unwrap();
+        let third = Mutex::new(Store::default());
+        set_dir_in(&third, Some(&dir.0)).unwrap();
+        assert_eq!(get_in(&third, &site, "k").as_deref(), Some("saved"));
+        assert_eq!(get_in(&third, &site, "late").as_deref(), Some("meanwhile"), "the takeover did not save what pages wrote");
     }
 
     #[test]

@@ -1,0 +1,27 @@
+==== sg-case 7882795a35aa065d
+no error undefined
+1 | true number
+S(1, 2, "An error was suppressed during disposal", stack,message,error,suppressed) | true number number
+S(1, S(2, 3, "An error was suppressed during disposal", stack,message,error,suppressed), "An error was suppressed during disposal", stack,message,error,suppressed) | true number number number
+1 | true function number function
+S(1, 2, "An error was suppressed during disposal", stack,message,error,suppressed) | true function number function number function
+undefined | true undefined
+S(undefined, 1, "An error was suppressed during disposal", stack,message,error,suppressed) | true number undefined
+S(1, undefined, "An error was suppressed during disposal", stack,message,error,suppressed) | true undefined number
+S(undefined, undefined, "An error was suppressed during disposal", stack,message,error,suppressed) | true undefined undefined
+S(null, S(0, , "An error was suppressed during disposal", stack,message,error,suppressed), "An error was suppressed during disposal", stack,message,error,suppressed) | true string number object
+S(Error: a, TypeError: b, "An error was suppressed during disposal", stack,message,error,suppressed) | true object object
+# ok
+==== sg-case 20e5ed8d1deebdcc
+S(ea, eb, "An error was suppressed during disposal", stack,message,error,suppressed) c true 0 a true 0
+undefined
+# ok
+==== sg-case c3926513be8671c8
+S(3, S(S(1, 2, "An error was suppressed during disposal", stack,message,error,suppressed), 4, "An error was suppressed during disposal", stack,message,error,suppressed), "An error was suppressed during disposal", stack,message,error,suppressed)
+# ok
+==== sg-case 87664e0629cf7da9
+199 199
+# ok
+==== sg-case 4a68fbd1720365c2
+RangeError still
+# ok

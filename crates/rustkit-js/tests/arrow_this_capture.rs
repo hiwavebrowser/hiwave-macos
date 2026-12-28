@@ -5,6 +5,7 @@
 //! Expected values are Chrome for Testing 148.0.7778.216's answers on the same function bodies:
 //! `docs/diagnostics/2026-11-12/arrow_this_cases.mjs` writes both JSON files used here.
 
+#![cfg(feature = "boa")]
 use boa_engine::{Context, Source};
 use std::collections::BTreeMap;
 

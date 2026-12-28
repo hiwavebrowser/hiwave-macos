@@ -1,0 +1,42 @@
+==== sg-case 10a9480a915c00cb
+1a,2b,1again,n10,n30
+2,1,n1,n3
+[[2, 'new'], [1, 'again'], ['n1', 0], ['n3', 0]]
+# ok
+==== sg-case 264ee38b351c9538
+1
+{value: 9, done: false} {value: 8, done: false} {value: undefined, done: true}
+{value: undefined, done: true}
+# ok
+==== sg-case d6f0d14772b61d62
+{value: [3, 4], done: false} {value: [3, 4], done: false}
+{value: undefined, done: true}
+{value: undefined, done: true} {value: [5, 5], done: false}
+# ok
+==== sg-case f3608af313bd0b8f
+0 1
+30 31
+32
+290
+292,293,294,295,296,297,298,299,291
+{value: undefined, done: true}
+# ok
+==== sg-case 2dbd07481fc94cec
+3,5,9,11,15,17,20,21,23,24,26,27,29,30,32,33,35,36,38,39,41,42,44,0,8,12
+5,9,11,15,17,20,21,23,24,26,27,29,30,32,33,35,36,38,39,41,42,44,0,8,12
+11,15,17,20,21,23,24,26,27,29,30,32,33,35,36,38,39,41,42,44,0,8,12
+15,17,20,21,23,24,26,27,29,30,32,33,35,36,38,39,41,42,44,0,8,12
+# ok
+==== sg-case 51f477b200ecef43
+20 610 k180,k181,k182,k183,k184,k185,k186,k187,k188,k189,k190,k191,k192,k193,k194,k195,k196,k197,k198,k199
+# ok
+==== sg-case f461d5b6f1e6f455
+11,44,1second,66 1
+6,6,true,true,5,5,true,true,6,7,true,true,5,6,true,true,6,8,true,true,5,7,true,true,5,8,true,true 0
+# ok
+==== sg-case 8bf484ee486dc0cd
+a 1
+b 2
+8 [[2, 4], [3, 5], [1, 4]]
+[2, 3, 1, 4, 5, 4] 3
+# ok

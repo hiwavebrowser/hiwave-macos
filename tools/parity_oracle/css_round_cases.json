@@ -1,0 +1,303 @@
+{
+ "viewport": [
+  1000,
+  600
+ ],
+ "cases": [
+  {
+   "name": "down percent",
+   "css": "#t{width:round(down, 33.33%, 1px);}",
+   "read": "width",
+   "expect": "333px"
+  },
+  {
+   "name": "up percent",
+   "css": "#t{width:round(up, 33.33%, 1px);}",
+   "read": "width",
+   "expect": "334px"
+  },
+  {
+   "name": "nearest percent",
+   "css": "#t{width:round(33.37%, 5px);}",
+   "read": "width",
+   "expect": "335px"
+  },
+  {
+   "name": "nearest named",
+   "css": "#t{width:round(nearest, 33.33%, 5px);}",
+   "read": "width",
+   "expect": "335px"
+  },
+  {
+   "name": "to-zero",
+   "css": "#t{width:round(to-zero, 33.39%, 1px);}",
+   "read": "width",
+   "expect": "333px"
+  },
+  {
+   "name": "half goes up",
+   "css": "#t{width:round(25px, 10px);}",
+   "read": "width",
+   "expect": "30px"
+  },
+  {
+   "name": "negative half",
+   "css": "#t{width:calc(100px + round(-25px, 10px));}",
+   "read": "width",
+   "expect": "80px"
+  },
+  {
+   "name": "down negative",
+   "css": "#t{width:calc(100px + round(down, -21px, 10px));}",
+   "read": "width",
+   "expect": "70px"
+  },
+  {
+   "name": "up negative",
+   "css": "#t{width:calc(100px + round(up, -21px, 10px));}",
+   "read": "width",
+   "expect": "80px"
+  },
+  {
+   "name": "to-zero negative",
+   "css": "#t{width:calc(100px + round(to-zero, -29px, 10px));}",
+   "read": "width",
+   "expect": "80px"
+  },
+  {
+   "name": "negative step",
+   "css": "#t{width:round(down, 27px, -10px);}",
+   "read": "width",
+   "expect": "20px"
+  },
+  {
+   "name": "calc value",
+   "css": "#t{width:round(down, calc((100% - 5 * 16px) / 5.2), 1px);}",
+   "read": "width",
+   "expect": "176px"
+  },
+  {
+   "name": "bare sum",
+   "css": "#t{width:round(down, 100% / 3 - 7px, 4px);}",
+   "read": "width",
+   "expect": "324px"
+  },
+  {
+   "name": "percent step",
+   "css": "#t{width:round(up, 210px, 10%);}",
+   "read": "width",
+   "expect": "300px"
+  },
+  {
+   "name": "em and rem",
+   "css": "#t{width:round(up, 2.1em, 1rem);}",
+   "read": "width",
+   "expect": "48px"
+  },
+  {
+   "name": "viewport",
+   "css": "#t{width:round(down, 33.3vw, 10px);}",
+   "read": "width",
+   "expect": "330px"
+  },
+  {
+   "name": "in calc",
+   "css": "#t{width:calc(round(down, 33.33%, 10px) + 7px);}",
+   "read": "width",
+   "expect": "337px"
+  },
+  {
+   "name": "in calc reversed",
+   "css": "#t{width:calc(7px - round(down, 3.333%, 10px) + 100px);}",
+   "read": "width",
+   "expect": "77px"
+  },
+  {
+   "name": "scaled",
+   "css": "#t{width:calc(round(down, 33.33%, 10px) * 0.5 + 1px);}",
+   "read": "width",
+   "expect": "166px"
+  },
+  {
+   "name": "scaled negative",
+   "css": "#t{width:calc(500px - 2 * round(up, 12.31%, 10px));}",
+   "read": "width",
+   "expect": "240px"
+  },
+  {
+   "name": "two of them",
+   "css": "#t{width:calc(round(down, 33.33%, 10px) + round(up, 12.31%, 10px));}",
+   "read": "width",
+   "expect": "460px"
+  },
+  {
+   "name": "in min",
+   "css": "#t{width:min(round(up, 33.33%, 50px), 340px);}",
+   "read": "width",
+   "expect": "340px"
+  },
+  {
+   "name": "min inside",
+   "css": "#t{width:round(down, min(50%, 333px), 10px);}",
+   "read": "width",
+   "expect": "330px"
+  },
+  {
+   "name": "min plus round",
+   "css": "#t{width:calc(min(50%, 300px) + round(12px, 5px));}",
+   "read": "width",
+   "expect": "310px"
+  },
+  {
+   "name": "nested",
+   "css": "#t{width:round(up, round(down, 33.33%, 10px) + 1px, 20px);}",
+   "read": "width",
+   "expect": "340px"
+  },
+  {
+   "name": "mod",
+   "css": "#t{width:mod(18px, 5px);}",
+   "read": "width",
+   "expect": "3px"
+  },
+  {
+   "name": "mod negative",
+   "css": "#t{width:calc(100px + mod(-18px, 5px));}",
+   "read": "width",
+   "expect": "102px"
+  },
+  {
+   "name": "mod negative step",
+   "css": "#t{width:calc(100px + mod(18px, -5px));}",
+   "read": "width",
+   "expect": "98px"
+  },
+  {
+   "name": "rem",
+   "css": "#t{width:rem(18px, 5px);}",
+   "read": "width",
+   "expect": "3px"
+  },
+  {
+   "name": "rem negative",
+   "css": "#t{width:calc(100px + rem(-18px, 5px));}",
+   "read": "width",
+   "expect": "97px"
+  },
+  {
+   "name": "mod percent",
+   "css": "#t{width:mod(33.33%, 50px);}",
+   "read": "width",
+   "expect": "33.2969px"
+  },
+  {
+   "name": "rem percent",
+   "css": "#t{width:rem(100%, 300px);}",
+   "read": "width",
+   "expect": "100px"
+  },
+  {
+   "name": "zero step",
+   "css": "#t{width:round(20px, 0px);}",
+   "read": "width",
+   "expect": "0px"
+  },
+  {
+   "name": "one length",
+   "css": "#t{width:round(20.6px);}",
+   "read": "width",
+   "expect": "9px"
+  },
+  {
+   "name": "no arguments",
+   "css": "#t{width:round();}",
+   "read": "width",
+   "expect": "9px"
+  },
+  {
+   "name": "bad strategy",
+   "css": "#t{width:round(sideways, 20px, 3px);}",
+   "read": "width",
+   "expect": "9px"
+  },
+  {
+   "name": "mixed types",
+   "css": "#t{width:round(20px, 3);}",
+   "read": "width",
+   "expect": "9px"
+  },
+  {
+   "name": "too many",
+   "css": "#t{width:mod(1px, 2px, 3px);}",
+   "read": "width",
+   "expect": "9px"
+  },
+  {
+   "name": "strategy case",
+   "css": "#t{width:ROUND(DOWN, 27px, 10px);}",
+   "read": "width",
+   "expect": "20px"
+  },
+  {
+   "name": "with strategy only",
+   "css": "#t{width:round(down, 27px);}",
+   "read": "width",
+   "expect": "9px"
+  },
+  {
+   "name": "height",
+   "css": "#t{height:round(up, 21.2px, 8px)}",
+   "read": "height",
+   "expect": "24px"
+  },
+  {
+   "name": "min-width",
+   "css": "#t{width:10px;min-width:round(up, 33.33%, 50px)}",
+   "read": "width",
+   "expect": "350px"
+  },
+  {
+   "name": "max-width",
+   "css": "#t{width:900px;max-width:round(down, 33.33%, 50px)}",
+   "read": "width",
+   "expect": "300px"
+  },
+  {
+   "name": "margin",
+   "css": "#t{margin-left:round(down, 12.37%, 1px)}",
+   "read": "margin-left",
+   "expect": "123px"
+  },
+  {
+   "name": "padding",
+   "css": "#t{padding-top:round(up, 3.3%, 1px)}",
+   "read": "padding-top",
+   "expect": "33px"
+  },
+  {
+   "name": "font-size",
+   "css": "#t{font-size:round(up, 2.1vw, 1px)}",
+   "read": "font-size",
+   "expect": "21px"
+  },
+  {
+   "name": "line-height",
+   "css": "#t{font-size:17px;line-height:round(up, 1.3em, 4px)}",
+   "read": "line-height",
+   "expect": "24px"
+  },
+  {
+   "name": "custom property",
+   "css": "#t{width:round(down, var(--w), 1px);--w:calc((100% - (5 * var(--g))) / 5.2);--g:16px}",
+   "read": "width",
+   "expect": "176px"
+  },
+  {
+   "name": "supports",
+   "css": "#t{width:1px} @supports (width: round(down, 10%, 1px)) {#t{width:2px}}",
+   "read": "width",
+   "expect": "2px"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

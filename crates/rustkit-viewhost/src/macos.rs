@@ -2,6 +2,9 @@
 //!
 //! This module provides the macOS-specific implementation of ViewHost,
 //! using NSView for rendering surfaces and TAO window handles.
+//!
+//! objc 0.2's `msg_send!` tests `feature = "cargo-clippy"`, which this toolchain does not declare.
+#![allow(unexpected_cfgs)]
 
 use crate::{Bounds, ViewHostError, ViewId};
 #[cfg(target_os = "macos")]
@@ -634,11 +637,14 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
                     cmd: flags & (1 << 20) != 0,    // NSEventModifierFlagCommand
                     shift: flags & (1 << 17) != 0,  // NSEventModifierFlagShift
                     alt: flags & (1 << 19) != 0,    // NSEventModifierFlagOption
+                    dead: None,
                 }
         }
         extern "C" fn record_key(this: &Object, event: id, up: bool, text: Option<String>) {
             unsafe {
-                push_input_at(view_id_of(this), InputKind::Key(pending_key(event, up, text)), native_event_instant(event));
+                let mut key = pending_key(event, up, text);
+                key.dead = crate::dead_key::dead_key(key.mac_keycode, up, &key.text, msg_send![event, modifierFlags]);
+                push_input_at(view_id_of(this), InputKind::Key(key), native_event_instant(event));
             }
         }
         extern "C" fn key_down(this: &Object, _sel: Sel, event: id) {
@@ -648,7 +654,9 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
                 let flags: u64 = msg_send![event, modifierFlags];
                 let repeat: bool = msg_send![event, isARepeat];
                 if !repeat {
-                    crate::tab_pressed(msg_send![event, keyCode]);
+                    let keycode: u16 = msg_send![event, keyCode];
+                    crate::tab_pressed(keycode);
+                    crate::key_pressed_in(keycode, view_id_of(this));
                 }
                 if flags & (1 << 20) != 0 {
                     // A Cmd chord no menu item took (performKeyEquivalent:
@@ -693,6 +701,9 @@ pub fn rustkit_content_view_class() -> &'static objc::runtime::Class {
             let keycode: u16 = unsafe { msg_send![event, keyCode] };
             if crate::take_tab_up(keycode) {
                 return; // a claimed Ctrl+Tab's release: not the page's
+            }
+            if !crate::key_released_in(keycode, view_id_of(this)) {
+                return;
             }
             record_key(this, event, true, None);
         }
@@ -1089,6 +1100,25 @@ pub fn set_raw_view_transparent(view: isize, transparent: bool) {
             // surface's alpha mode (`Compositor::set_surface_transparent`).
             let _: () = msg_send![layer, setOpaque: !transparent];
         }
+    }
+}
+
+/// Device px per point of the display the view's window is on now (2 on a Retina display); `None`
+/// for a view in no window. Main thread.
+#[cfg(target_os = "macos")]
+pub fn raw_view_backing_scale(raw: isize) -> Option<f64> {
+    if raw == 0 {
+        return None;
+    }
+    // SAFETY: `raw` is a live `RustKitContentView` the caller owns, asked on the main thread; `window`
+    // may be nil, and a nil window is not asked for its scale.
+    unsafe {
+        let window: id = msg_send![raw as id, window];
+        if window == nil {
+            return None;
+        }
+        let scale: f64 = msg_send![window, backingScaleFactor];
+        Some(scale)
     }
 }
 

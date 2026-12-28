@@ -5,6 +5,7 @@
 //! is set while the sort reads its elements, before any pair is compared. (The last one: a sort that
 //! was not stopped writes the other elements back before it reaches that element's setter.)
 
+#![cfg(feature = "boa")]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 

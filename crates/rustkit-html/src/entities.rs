@@ -10,12 +10,21 @@ lazy_static::lazy_static! {
 }
 
 /// Decode references in a text or RCDATA string.
-pub fn decode(mut input: &str) -> String {
+pub fn decode(input: &str) -> String {
+    decode_in(input, false)
+}
+
+/// Decode references in an attribute's value.
+pub(crate) fn decode_attribute(input: &str) -> String {
+    decode_in(input, true)
+}
+
+fn decode_in(mut input: &str, in_attribute: bool) -> String {
     let mut result = String::with_capacity(input.len());
     while let Some((literal, rest)) = input.split_once('&') {
         result.push_str(literal);
         let mut numeric = [0; 4];
-        let (consumed, value) = reference(rest.chars(), false, &mut numeric);
+        let (consumed, value) = reference(rest.chars(), in_attribute, &mut numeric);
         result.push_str(value);
         input = &rest[consumed..];
     }
@@ -24,8 +33,8 @@ pub fn decode(mut input: &str) -> String {
 }
 
 /// Input starts just after '&'. Only ASCII characters can be consumed, so
-/// the count is valid for both a UTF-8 string and the tokenizer's char slice.
-pub(super) fn reference(
+/// the count is also one of bytes.
+pub(crate) fn reference(
     input: impl Iterator<Item = char>,
     in_attribute: bool,
     numeric: &mut [u8; 4],

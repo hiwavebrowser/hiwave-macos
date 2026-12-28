@@ -114,6 +114,44 @@ impl Engine {
             || b.style.display.is_atomic_inline()
     }
 
+    /// Put each run of inline-level children in one anonymous block: the items of a `-webkit-box`
+    /// (text, spans and `<br>`s together, where `display: flex` makes each element an item). A text
+    /// alone is an item as it is.
+    pub(crate) fn wrap_inline_runs(parent: &mut LayoutBox) {
+        fn close(run: &mut Vec<LayoutBox>, out: &mut Vec<LayoutBox>, style: &ComputedStyle) {
+            if run.len() == 1 && matches!(run[0].box_type, BoxType::Text(_)) {
+                out.append(run);
+            } else if !run.is_empty() {
+                let mut item = LayoutBox::new(BoxType::Block, ComputedStyle::inherit_from(style));
+                item.children = std::mem::take(run);
+                out.push(item);
+            }
+        }
+        let inline = |b: &LayoutBox| {
+            b.style.float == rustkit_css::Float::None
+                && !matches!(b.style.position, rustkit_css::Position::Absolute | rustkit_css::Position::Fixed)
+                && (matches!(b.box_type, BoxType::LineBreak) || Self::is_inline_level_box(b))
+        };
+        if !parent.children.iter().any(|b| inline(b) && !matches!(b.box_type, BoxType::Text(_))) {
+            return;
+        }
+        let (mut out, mut run) = (Vec::new(), Vec::new());
+        for child in std::mem::take(&mut parent.children) {
+            // White space alone makes no box in a flexbox, so none between two spans here.
+            if matches!(&child.box_type, BoxType::Text(t) if t.trim_matches([' ', '\t', '\n', '\r']).is_empty()) {
+                continue;
+            }
+            if inline(&child) {
+                run.push(child);
+            } else {
+                close(&mut run, &mut out, &parent.style);
+                out.push(child);
+            }
+        }
+        close(&mut run, &mut out, &parent.style);
+        parent.children = out;
+    }
+
     /// Push a built child, hoisting any `<br>` out of an INLINE child into
     /// this box's child list (the continuation split of CSS 2.1 §9.2.1.1).
     ///
@@ -290,8 +328,9 @@ impl Engine {
     pub(crate) fn default_details_summary(details: &ComputedStyle) -> LayoutBox {
         let mut style = ComputedStyle::inherit_from(details);
         style.display = rustkit_css::Display::Block;
-        style.display_modifier = rustkit_css::DisplayModifier::ListItem;
+        lists::summary_style(&mut style, details.list_hints.details_open == Some(true));
         let mut summary = LayoutBox::new(BoxType::Block, style.clone());
+        layout_ctx::LayoutCtx::add_list_marker(&mut summary, None);
         summary
             .children
             .push(LayoutBox::new(BoxType::Text("Details".to_string()), style));
@@ -315,7 +354,8 @@ impl Engine {
             let out_of_flow = matches!(
                 grand.position,
                 rustkit_layout::Position::Absolute | rustkit_layout::Position::Fixed
-            ) || grand.float != rustkit_layout::Float::None;
+            ) || grand.float != rustkit_layout::Float::None
+                || grand.is_off_the_line();
             if out_of_flow {
                 continue;
             }
@@ -523,7 +563,7 @@ impl layout_ctx::LayoutCtx {
         document: &Document,
         external_stylesheets: &[Stylesheet],
         javascript_enabled: bool,
-        bounds: (u32, u32),
+        bounds: (f32, f32),
     ) -> LayoutBox {
         let lay = building.lay.clone();
         // PASS-MEMO (TEXT-RELAYOUT): this view's layout pass starts; text it wraps as it did in its
@@ -693,7 +733,7 @@ impl layout_ctx::LayoutCtx {
         }
         // An image that arrived since the kept tree was built: its kept box has the natural size of
         // before (BOXES-DIFF receipt: 150x150 spliced, 184x184 built, one live capture of two).
-        if self.image_generation() != lay.script_unlaid_images.get() {
+        if self.image_generation(lay) != lay.script_unlaid_images.get() {
             return miss("an image arrived since the kept tree was built");
         }
         // RETAINED-STYLES-SPLICE cluster A: a written element an ancestor's one box draws is built
@@ -777,12 +817,8 @@ impl layout_ctx::LayoutCtx {
         // them a list item: a list item that comes or goes renumbers the ones after it, which no
         // write reached (#1247 R1 item 1).
         //
-        // CSS counters (`counter-reset`/`-increment`/`-set`, `counter()` in `content`) number
-        // later boxes the same way, and anywhere in the document. RustKit computes and draws none
-        // of them yet (`rustkit_css::content::content_string`); when it does, a box that comes or
-        // goes, or a written box whose counter properties changed, must refuse the splice the same
-        // way when the kept tree uses counters. `counters_do_not_compute_yet_so_the_splice_need_not_refuse_them`
-        // (mm_count_change_tests) fails when `counter()` starts to compute, to send you here.
+        // CSS counters number later boxes the same way, and anywhere in the document: the caller
+        // numbers the whole spliced tree again (`lists::number_tree`).
         let plain_parent = |b: &LayoutBox| {
             matches!(b.box_type, BoxType::Block)
                 && block_level(b)
@@ -801,6 +837,7 @@ impl layout_ctx::LayoutCtx {
                 return miss("an inline the kept tree split around a block or a line break");
             }
         }
+        let mut moved_lines = Vec::new();
         let mut numbering = lay.forced_numbering.borrow_mut();
         if let Some(target) = numbering.as_ref().and_then(|numbers| numbers.resize) {
             if plan.roots.as_slice() != [target] {
@@ -845,6 +882,12 @@ impl layout_ctx::LayoutCtx {
                         || kept.style.display == rustkit_css::Display::Contents
                     {
                         return miss("a box changed level");
+                    }
+                    if !self.settle_spliced(&mut fresh, kept) {
+                        return miss("a space at an inline's edge");
+                    }
+                    if edge_spaces::left_or_joined_a_line(kept, &fresh) {
+                        moved_lines.push(*root);
                     }
                     if list_item(kept) != list_item(&fresh) {
                         return miss("a box became or stopped being a list item");
@@ -909,6 +952,9 @@ impl layout_ctx::LayoutCtx {
                 }
             }
         }
+        if moved_lines.iter().any(|root| edge_spaces::beside_a_line(&tree, document, *root)) {
+            return miss("a box left or joined a line");
+        }
         // Cluster B: the kept boxes' identity selectors under a class, id or child-list write.
         refresh_identities(&mut tree, document, &lay.splice_identity.borrow());
         if let Some(numbers) = numbering.as_mut() {
@@ -930,7 +976,7 @@ impl layout_ctx::LayoutCtx {
         document: &Document,
         external_stylesheets: &[Stylesheet],
         javascript_enabled: bool,
-        bounds: (u32, u32),
+        bounds: (f32, f32),
         skip_hint: bool,
     ) -> LayoutBox {
         let lay = building.lay.clone();
@@ -949,7 +995,11 @@ impl layout_ctx::LayoutCtx {
             self.with_building(building, || {
                 let spliced = match (splice, lay.as_ref()) {
                     (Some(written), Some(lay)) => {
-                        self.spliced_build(lay, document, external_stylesheets, javascript_enabled, &written)
+                        let mut tree = self.spliced_build(lay, document, external_stylesheets, javascript_enabled, &written);
+                        if let Some(tree) = tree.as_mut() {
+                            lists::number_tree(tree);
+                        }
+                        tree
                     }
                     _ => None,
                 };
@@ -1023,7 +1073,7 @@ impl layout_ctx::LayoutCtx {
             lay.script_unlaid_animated
                 .set(keep && (lay.animations.borrow().running() || lay.animations.borrow().svg_moving()));
             lay.script_unlaid_generation.set(lay.animated.borrow().generation);
-            lay.script_unlaid_images.set(self.image_generation());
+            lay.script_unlaid_images.set(self.image_generation(lay));
             // FORCED-EMPTY-SET: every path below stores a new kept tree (or none).
             lay.script_unlaid_serial.set(lay.script_unlaid_serial.get() + 1);
             if forced && spliced_single && prior_root_font == lay.root_font_px.get()
@@ -1079,6 +1129,7 @@ impl layout_ctx::LayoutCtx {
         let mut inc_key = incremental_layout::Key {
             bounds,
             cb_width,
+            scale: rustkit_css::device_scale::key(),
             fonts: rustkit_layout::webfonts::generation(),
             root_font: rustkit_css::root_font_px().to_bits(),
         };
@@ -1308,7 +1359,7 @@ impl layout_ctx::LayoutCtx {
 
     /// INC5 stage 2: the last layout again, without a build, when the view
     /// keeps it under the same key and nothing animates.
-    pub(crate) fn skipped_build(&self, lay: &Rc<layout_ctx::ViewLayout>, bounds: (u32, u32)) -> Option<LayoutBox> {
+    pub(crate) fn skipped_build(&self, lay: &Rc<layout_ctx::ViewLayout>, bounds: (f32, f32)) -> Option<LayoutBox> {
         // A2.2: a moving svg paint is in the svg's raster key, which the
         // kept layout holds as of its build.
         if lay.animations.borrow().running() || lay.animations.borrow().svg_moving() {
@@ -1319,6 +1370,7 @@ impl layout_ctx::LayoutCtx {
         let key = incremental_layout::Key {
             bounds,
             cb_width: bounds.0 as f32,
+            scale: rustkit_css::device_scale::key(),
             fonts: rustkit_layout::webfonts::generation(),
             root_font: lay.root_font_px.get().unwrap_or(16.0).to_bits(),
         };
@@ -1352,7 +1404,7 @@ pub(crate) fn scrollbar_pass_again(
     root_bar: f32,
     root_remembered: bool,
     cb_width: f32,
-    bounds: (u32, u32),
+    bounds: (f32, f32),
 ) -> bool {
     if tree.mark_overflowing_scrollbars(!remembered.is_empty()) {
         return true;
@@ -1368,7 +1420,7 @@ pub(crate) fn scrollbar_pass_again(
             && cb_width < bounds.0 as f32)
 }
 
-pub(crate) fn finish_root(root_box: &mut LayoutBox, bounds: (u32, u32)) -> incremental_layout::RawRoot {
+pub(crate) fn finish_root(root_box: &mut LayoutBox, bounds: (f32, f32)) -> incremental_layout::RawRoot {
     let mut raw = incremental_layout::RawRoot {
         root: (root_box.dimensions.content.width, root_box.dimensions.content.height),
         body_height: None,
@@ -1477,6 +1529,7 @@ impl layout_ctx::LayoutCtx {
             document: document as *const Document,
             external_sheets: external_stylesheets.len(),
             viewport,
+            scale: rustkit_css::device_scale::key(),
             focus: self.building_focus(),
             page_focus: self
                 .building_lay()
@@ -1952,6 +2005,16 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             root_box.children.push(body_box);
+            // A positioned `<html>` is the containing block of the absolute boxes that have no
+            // other (CSS 2.1 §10.1), and its `min-height` counts: a footer at its bottom.
+            if let Some(html) = html_style.as_ref().filter(|s| s.position != rustkit_css::Position::Static) {
+                root_box.style.position = rustkit_css::Position::Relative;
+                // A percentage is of the viewport; as `vh`, incremental layout can read it too.
+                root_box.style.min_height = match html.min_height {
+                    rustkit_css::Length::Percent(p) => rustkit_css::Length::Vh(p),
+                    ref other => other.clone(),
+                };
+            }
             // Percentage heights on body resolve against html's height
             // (CSS 2.1 §10.5), which the anonymous root stands in for.
             root_box.root_element_height = Some(
@@ -1999,6 +2062,10 @@ impl layout_ctx::LayoutCtx {
                 walk_ms = ms(walk.elapsed()),
                 "Cascade timing"
             );
+        }
+        // A restyle's build is a part of the tree; the splice is numbered whole.
+        if RESTYLE_BUILD.with(|build| build.borrow().is_none()) {
+            lists::number_tree(&mut root_box);
         }
         if let Some(build) = &style_memo {
             self.snapshot_tree(build, &root_box);
@@ -2166,9 +2233,10 @@ impl layout_ctx::LayoutCtx {
         src: &str,
         density: f32,
     ) -> (String, f32) {
+        let page = self.images_for(lay);
         let ready = |url: &str| {
             Url::parse(url).is_ok_and(|u| {
-                u.scheme() == "data" || self.image_manager.is_cached(&u) || self.svg_cache.borrow().contains_key(u.as_str())
+                u.scheme() == "data" || page.holds(&u) || self.svg_cache.borrow().contains_key(u.as_str())
             })
         };
         let mut images = lay.shown_images.borrow_mut();
@@ -2177,6 +2245,21 @@ impl layout_ctx::LayoutCtx {
             entry.wanted = src.to_string();
         }
         entry.wanted_density = density;
+        match lay.blob_images.borrow().answer(node, src) {
+            Some(true) => {}
+            // Asked again for what it shows: that stays up until the store has answered.
+            None if entry.shown.as_deref() == Some(src) => return (src.to_string(), density),
+            None => {
+                return match &entry.shown {
+                    Some(shown) if ready(shown) => (shown.clone(), entry.shown_density),
+                    _ => (blob_images::NO_PICTURE.to_string(), density),
+                }
+            }
+            Some(false) => {
+                entry.shown = None;
+                return (blob_images::NO_PICTURE.to_string(), density);
+            }
+        }
         if ready(src) {
             if entry.shown.as_deref() != Some(src) {
                 entry.shown = Some(src.to_string());
@@ -2203,11 +2286,12 @@ impl layout_ctx::LayoutCtx {
         explicit_height: Option<f32>,
         density: f32,
     ) -> (f32, f32) {
+        let page = self.images();
         let loaded = Url::parse(src).ok().and_then(|parsed_url| {
-            if let Some(cached) = self.image_manager.get_cached(&parsed_url) {
+            if let Some(cached) = page.manager.get_cached(&parsed_url) {
                 Some(cached)
             } else if parsed_url.scheme() == "data" {
-                self.image_manager.load_blocking(parsed_url).ok()
+                page.manager.load_blocking(parsed_url).ok()
             } else {
                 None
             }
@@ -2216,7 +2300,8 @@ impl layout_ctx::LayoutCtx {
         // Vector images: the SVG's own sizing (viewBox/width/height)
         // is the natural size the raster cache can't provide.
         let svg_size = Url::parse(src).ok().and_then(|u| {
-            self.svg_cache.borrow().get(u.as_str()).map(|svg| {
+            let (shared, fetched) = (self.svg_cache.borrow(), page.svgs());
+            shared.get(u.as_str()).or_else(|| fetched.get(u.as_str())).map(|svg| {
                 svg.get_size(
                     explicit_width.unwrap_or(300.0),
                     explicit_height.unwrap_or(150.0),
@@ -2324,7 +2409,10 @@ impl Engine {
                     || Engine::empty_block_affects_layout(child, parent_style)
             }
             BoxType::Inline => {
-                Engine::has_content_children(child) || Engine::has_visible_styling(&child.style)
+                Engine::has_content_children(child)
+                    || Engine::has_visible_styling(&child.style)
+                    || edge_spaces::holds_a_space(child)
+                    || child.only_anchors()
             }
             BoxType::Text(_)
             | BoxType::Image { .. }

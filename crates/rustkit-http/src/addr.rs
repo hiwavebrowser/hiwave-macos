@@ -121,6 +121,7 @@ impl Resolve for SystemResolver {
     }
 }
 
+/// Its errors name no host: they are logged, and a one-word name does not look like one there.
 pub(crate) async fn connect_vetted(
     resolver: &dyn Resolve,
     policy: &AddressPolicy,
@@ -131,7 +132,7 @@ pub(crate) async fn connect_vetted(
     // localhost is private by definition; refuse it by name so no lookup runs
     // and a resolver that answers something else cannot make it public.
     if matches!(policy, AddressPolicy::PublicOnly) && is_local_name(host) {
-        return Err(HttpError::AddressDenied(format!("{host} is a local name")));
+        return Err(HttpError::AddressDenied("a local name".into()));
     }
     let addrs: Vec<SocketAddr> = match host.parse::<IpAddr>() {
         Ok(ip) => vec![SocketAddr::new(ip, port)],
@@ -148,11 +149,11 @@ pub(crate) async fn connect_vetted(
             .map_err(|e| HttpError::LookupFailed(e.to_string()))?,
     };
     if addrs.is_empty() {
-        return Err(HttpError::LookupFailed(format!("{host}: no addresses")));
+        return Err(HttpError::LookupFailed("the name has no addresses".into()));
     }
     for addr in &addrs {
         if !policy.permits(addr) {
-            return Err(HttpError::AddressDenied(format!("{host} resolves to {}", addr.ip())));
+            return Err(HttpError::AddressDenied(format!("the host is at {}", addr.ip())));
         }
     }
     TcpStream::connect(&addrs[..])
@@ -301,6 +302,19 @@ mod tests {
         let r = connect_vetted(&stub, &AddressPolicy::PublicOnly, "mixed.test", port).await;
         assert!(matches!(r, Err(HttpError::AddressDenied(_))), "{r:?}");
         assert!(nobody_connected(&l).await);
+    }
+
+    #[tokio::test]
+    async fn an_error_names_no_host() {
+        let stub = Stub(HashMap::from([("intranet", vec![ip("10.0.0.7")])]));
+        for (host, policy) in [
+            ("intranet", AddressPolicy::PublicOnly),
+            ("nowhere", AddressPolicy::PublicOnly),
+            ("printer.localhost", AddressPolicy::PublicOnly),
+        ] {
+            let e = connect_vetted(&stub, &policy, host, 80).await.unwrap_err();
+            assert!(!e.to_string().contains(host) && !format!("{e:?}").contains(host), "{e:?}");
+        }
     }
 
     #[tokio::test]

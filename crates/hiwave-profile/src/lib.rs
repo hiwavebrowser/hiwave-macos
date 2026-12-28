@@ -27,7 +27,7 @@ use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use rand::RngCore;
 use rusqlite::{params, Connection, OpenFlags};
-use rustkit_http::{CookieChange, CookieJar, CookieKey, PersistentCookie};
+use rustkit_http::{CookieChange, CookieJar, CookieKey, PersistentCookie, SameSite};
 
 /// The file's schema; a newer one (from a later HiWave) is left alone.
 const SCHEMA_VERSION: i64 = 1;
@@ -417,7 +417,7 @@ impl Store {
         let mut dead: Vec<(String, String, String)> = Vec::new();
         {
             let Ok(mut stmt) = self.conn.prepare(
-                "SELECT name, domain, path, value, host_only, expires_ms, secure, http_only, created FROM cookies",
+                "SELECT name, domain, path, value, host_only, expires_ms, secure, http_only, created, same_site FROM cookies",
             ) else {
                 return (cookies, 0);
             };
@@ -432,10 +432,11 @@ impl Store {
                     r.get::<_, bool>(6)?,
                     r.get::<_, bool>(7)?,
                     r.get::<_, i64>(8)?,
+                    r.get::<_, Option<String>>(9)?,
                 ))
             });
             let Ok(rows) = rows else { return (cookies, 0) };
-            for (name, domain, path, sealed, host_only, expires_ms, secure, http_only, created) in rows.flatten() {
+            for (name, domain, path, sealed, host_only, expires_ms, secure, http_only, created, same_site) in rows.flatten() {
                 let value = (expires_ms > now).then(|| self.open_value(&sealed, &name, &domain, &path)).flatten();
                 match value {
                     Some(value) => cookies.push(PersistentCookie {
@@ -447,6 +448,8 @@ impl Store {
                         expires: UNIX_EPOCH + Duration::from_millis(expires_ms as u64),
                         secure,
                         http_only,
+                        // NULL in a row from before this was kept: not given.
+                        same_site: same_site.as_deref().and_then(SameSite::parse),
                         created: created.max(0) as u64,
                     }),
                     None => dead.push((name, domain, path)),
@@ -575,8 +578,8 @@ impl Store {
                     let Some(sealed) = sealed else { continue };
                     tx.execute(
                         "INSERT OR REPLACE INTO cookies
-                         (name, domain, path, value, host_only, expires_ms, secure, http_only, created)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                         (name, domain, path, value, host_only, expires_ms, secure, http_only, created, same_site)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                         params![
                             k.name,
                             k.domain,
@@ -586,7 +589,8 @@ impl Store {
                             unix_ms(k.expires),
                             k.secure,
                             k.http_only,
-                            k.created as i64
+                            k.created as i64,
+                            k.same_site.map(SameSite::as_str)
                         ],
                     )
                     .map_err(|e| e.to_string())?;

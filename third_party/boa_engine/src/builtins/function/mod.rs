@@ -34,7 +34,7 @@ use crate::{
     string::StaticJsStrings,
     symbol::JsSymbol,
     value::IntegerOrInfinity,
-    vm::{ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock},
+    vm::{ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock, shadow_stack::ShadowEntry},
 };
 use boa_ast::{
     Position, Span, Spanned, StatementList,
@@ -52,6 +52,7 @@ use boa_parser::{Parser, Source};
 use thin_vec::ThinVec;
 
 use super::Proxy;
+use arguments::UnmappedArguments;
 
 pub(crate) mod arguments;
 mod bound;
@@ -311,7 +312,11 @@ impl IntrinsicObject for BuiltInFunctionObject {
             .length(1)
             .build();
 
-        let throw_type_error = realm.intrinsics().objects().throw_type_error();
+        // HIWAVE PATCH (function-caller): four functions of their own, as Chrome has, in place of `%ThrowTypeError%`.
+        let get_caller = BuiltInBuilder::callable(realm, Self::get_caller).name(js_string!("get caller")).build();
+        let set_caller = BuiltInBuilder::callable(realm, Self::set_restricted).name(js_string!("set caller")).length(1).build();
+        let get_arguments = BuiltInBuilder::callable(realm, Self::get_arguments).name(js_string!("get arguments")).build();
+        let set_arguments = BuiltInBuilder::callable(realm, Self::set_restricted).name(js_string!("set arguments")).length(1).build();
 
         BuiltInBuilder::from_standard_constructor::<Self>(realm)
             .method(Self::apply, js_string!("apply"), 2)
@@ -321,14 +326,14 @@ impl IntrinsicObject for BuiltInFunctionObject {
             .property(JsSymbol::has_instance(), has_instance, Attribute::default())
             .accessor(
                 js_string!("caller"),
-                Some(throw_type_error.clone()),
-                Some(throw_type_error.clone()),
+                Some(get_caller),
+                Some(set_caller),
                 Attribute::CONFIGURABLE,
             )
             .accessor(
                 js_string!("arguments"),
-                Some(throw_type_error.clone()),
-                Some(throw_type_error),
+                Some(get_arguments),
+                Some(set_arguments),
                 Attribute::CONFIGURABLE,
             )
             .build();
@@ -385,6 +390,144 @@ impl BuiltInConstructor for BuiltInFunctionObject {
 }
 
 impl BuiltInFunctionObject {
+    /// The receiver of `caller` and `arguments` if it is a sloppy ordinary function of this realm. Strict, bound,
+    /// class, method, arrow, generator, async, and built-in functions, and what is no function, throw `TypeError`.
+    ///
+    /// HIWAVE PATCH (function-caller).
+    fn sloppy_receiver(this: &JsValue, context: &Context) -> JsResult<JsObject> {
+        this.as_callable()
+            .filter(|func| {
+                func.downcast_ref::<OrdinaryFunction>().is_some_and(|ordinary| {
+                    ordinary.realm == *context.realm() && !ordinary.code.strict() && func.is_constructor()
+                })
+            })
+            .ok_or_else(|| {
+                JsNativeError::typ()
+                    .with_message(
+                        "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode \
+                         functions or the arguments objects for calls to them",
+                    )
+                    .into()
+            })
+    }
+
+    /// The frame of the innermost running call of `func`.
+    ///
+    /// HIWAVE PATCH (function-caller).
+    fn running_frame(func: &JsObject, context: &Context) -> Option<usize> {
+        for index in (1..context.vm.frames.len()).rev() {
+            if let Some(frame_func) = context.vm.stack.get_function(&context.vm.frames[index])
+                && JsObject::equals(&frame_func, func)
+            {
+                return Some(index);
+            }
+            // A resumed generator or async function has a stack of its own: the frames below index into another one.
+            if context.vm.frames[index].registers_already_pushed() {
+                break;
+            }
+        }
+        None
+    }
+
+    /// `set Function.prototype.caller` and `set Function.prototype.arguments`: does nothing to a sloppy function.
+    ///
+    /// HIWAVE PATCH (function-caller).
+    #[allow(clippy::unnecessary_wraps)]
+    fn set_restricted(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+        Self::sloppy_receiver(this, context).map(|_| JsValue::undefined())
+    }
+
+    /// `get Function.prototype.arguments`
+    ///
+    /// HIWAVE PATCH (function-caller): a new arguments object with what the innermost running call was passed, or
+    /// `null` when the function is not running. A parameter assigned since keeps the passed value here. `null` too with
+    /// a default or rest parameter: a rest parameter takes its arguments off the stack.
+    fn get_arguments(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+        let func = Self::sloppy_receiver(this, context)?;
+        let Some(index) = Self::running_frame(&func, context) else {
+            return Ok(JsValue::null());
+        };
+        let frame = &context.vm.frames[index];
+        if frame.code_block().length != frame.code_block().parameter_length {
+            return Ok(JsValue::null());
+        }
+        let args = context.vm.stack.get_arguments(frame).to_vec();
+        Ok(UnmappedArguments::of_call(&func, &args, context).into())
+    }
+
+    /// `get Function.prototype.caller`
+    ///
+    /// HIWAVE PATCH (function-caller): Annex B legacy reflection. A sloppy
+    /// ordinary function that is currently running returns its caller when
+    /// that caller is itself a sloppy ordinary function of this realm.
+    /// `Function.prototype.call`, `apply`, and `Reflect.apply` are skipped.
+    /// Any other native caller, a strict caller, or a function that is not
+    /// running yields `null`.
+    fn get_caller(this: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+        let func = Self::sloppy_receiver(this, context)?;
+        let Some(frame_index) = Self::running_frame(&func, context) else {
+            return Ok(JsValue::null());
+        };
+
+        let mut bytecode_shadow = Vec::new();
+        for (shadow_index, entry) in context.vm.shadow_stack.entries().iter().enumerate() {
+            if matches!(entry, ShadowEntry::Bytecode { .. }) {
+                bytecode_shadow.push(shadow_index);
+            }
+        }
+        let Some(&shadow_index) = bytecode_shadow.get(frame_index - 1) else {
+            return Ok(JsValue::null());
+        };
+
+        let mut cursor = shadow_index;
+        let caller_frame = loop {
+            if cursor == 0 {
+                return Ok(JsValue::null());
+            }
+            cursor -= 1;
+            match &context.vm.shadow_stack.entries()[cursor] {
+                ShadowEntry::Native { function_name, .. } => {
+                    let trampoline = function_name.as_ref().is_some_and(|name| {
+                        name == &js_string!("call") || name == &js_string!("apply")
+                    });
+                    if trampoline {
+                        continue;
+                    }
+                    return Ok(JsValue::null());
+                }
+                ShadowEntry::Bytecode { .. } => {
+                    let Some(caller_bytecode) =
+                        bytecode_shadow.iter().position(|&index| index == cursor)
+                    else {
+                        return Ok(JsValue::null());
+                    };
+                    break caller_bytecode + 1;
+                }
+            }
+        };
+
+        let Some(caller) = context
+            .vm
+            .stack
+            .get_function(&context.vm.frames[caller_frame])
+        else {
+            return Ok(JsValue::null());
+        };
+        let visible = caller
+            .downcast_ref::<OrdinaryFunction>()
+            .is_some_and(|ordinary| {
+                ordinary.realm == *context.realm()
+                    && !ordinary.code.strict()
+                    && !ordinary.code.is_generator()
+                    && !ordinary.code.is_async()
+            });
+        if visible {
+            Ok(caller.into())
+        } else {
+            Ok(JsValue::null())
+        }
+    }
+
     /// `CreateDynamicFunction ( constructor, newTarget, kind, args )`
     ///
     /// More information:
@@ -402,7 +545,15 @@ impl BuiltInFunctionObject {
         // HIWAVE PATCH (error-detail): code made at run time carries the
         // answer of the code that made it.
         let detail = context.vm.frame().code_block.error_detail();
-        Self::create_dynamic_function_as(constructor, new_target, args, r#async, generator, detail, context)
+        Self::create_dynamic_function_as(
+            constructor,
+            new_target,
+            args,
+            r#async,
+            generator,
+            detail,
+            context,
+        )
     }
 
     /// A plain function of this realm from text, compiled as `detail`
@@ -418,8 +569,19 @@ impl BuiltInFunctionObject {
         context: &mut Context,
     ) -> JsResult<JsObject> {
         let constructor = context.intrinsics().constructors().function().constructor();
-        let args = [JsValue::from(parameters.clone()), JsValue::from(body.clone())];
-        Self::create_dynamic_function_as(constructor, &JsValue::undefined(), &args, false, false, detail, context)
+        let args = [
+            JsValue::from(parameters.clone()),
+            JsValue::from(body.clone()),
+        ];
+        Self::create_dynamic_function_as(
+            constructor,
+            &JsValue::undefined(),
+            &args,
+            false,
+            false,
+            detail,
+            context,
+        )
     }
 
     fn create_dynamic_function_as(
@@ -537,7 +699,8 @@ impl BuiltInFunctionObject {
                 .map_err(|e| {
                     // HIWAVE PATCH (native recursion): too deep a source is a RangeError.
                     if e.is_stack_overflow() {
-                        return JsNativeError::range().with_message("Maximum call stack size exceeded");
+                        return JsNativeError::range()
+                            .with_message("Maximum call stack size exceeded");
                     }
                     JsNativeError::syntax()
                         .with_message(format!("failed to parse function parameters: {e}"))
@@ -590,7 +753,8 @@ impl BuiltInFunctionObject {
                 .map_err(|e| {
                     // HIWAVE PATCH (native recursion): too deep a source is a RangeError.
                     if e.is_stack_overflow() {
-                        return JsNativeError::range().with_message("Maximum call stack size exceeded");
+                        return JsNativeError::range()
+                            .with_message("Maximum call stack size exceeded");
                     }
                     JsNativeError::syntax()
                         .with_message(format!("failed to parse function body: {e}"))

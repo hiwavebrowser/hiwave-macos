@@ -1,0 +1,68 @@
+==== sg-case 7b3c1e29aacfdf88
+Collator 0 length,name,prototype,supportedLocalesOf constructor,resolvedOptions,compare
+get compare 0 false true
+true [object Intl.Collator] true  2 -1
+{"locale":"en","usage":"sort","sensitivity":"variant","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"false"}
+["en-US","en"]
+{"locale":"en-US","usage":"sort","sensitivity":"variant","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"false"} ["🌊","a","A","á","á","Á","ä","Ä","a b","a-b","ab","ab10","ab2","z"] -1 1 -1 1
+{"locale":"en-US","usage":"sort","sensitivity":"variant","ignorePunctuation":true,"collation":"default","numeric":false,"caseFirst":"false"} ["🌊","a","A","á","á","Á","ä","Ä","ab","a-b","a b","ab10","ab2","z"] -1 1 -1 0
+{"locale":"en-US","usage":"sort","sensitivity":"variant","ignorePunctuation":false,"collation":"default","numeric":true,"caseFirst":"false"} ["🌊","a","A","á","á","Á","ä","Ä","a b","a-b","ab","ab2","ab10","z"] -1 1 0 1
+{"locale":"en-US","usage":"sort","sensitivity":"variant","ignorePunctuation":true,"collation":"default","numeric":true,"caseFirst":"false"} ["🌊","a","A","á","á","Á","ä","Ä","ab","a-b","a b","ab2","ab10","z"] -1 1 0 0
+{"locale":"en-US","usage":"sort","sensitivity":"variant","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"upper"} ["🌊","A","a","Á","á","á","Ä","ä","a b","a-b","ab","ab10","ab2","z"] 1 1 -1 1
+{"locale":"en-US","usage":"sort","sensitivity":"variant","ignorePunctuation":true,"collation":"default","numeric":false,"caseFirst":"upper"} ["🌊","A","a","Á","á","á","Ä","ä","ab","a-b","a b","ab10","ab2","z"] 1 1 -1 0
+{"locale":"en-US","usage":"sort","sensitivity":"variant","ignorePunctuation":false,"collation":"default","numeric":true,"caseFirst":"upper"} ["🌊","A","a","Á","á","á","Ä","ä","a b","a-b","ab","ab2","ab10","z"] 1 1 0 1
+{"locale":"en-US","usage":"sort","sensitivity":"variant","ignorePunctuation":true,"collation":"default","numeric":true,"caseFirst":"upper"} ["🌊","A","a","Á","á","á","Ä","ä","ab","a-b","a b","ab2","ab10","z"] 1 1 0 0
+{"locale":"en-US","usage":"sort","sensitivity":"variant","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"lower"} ["🌊","a","A","á","á","Á","ä","Ä","a b","a-b","ab","ab10","ab2","z"] -1 1 -1 1
+{"locale":"en-US","usage":"sort","sensitivity":"variant","ignorePunctuation":true,"collation":"default","numeric":false,"caseFirst":"lower"} ["🌊","a","A","á","á","Á","ä","Ä","ab","a-b","a b","ab10","ab2","z"] -1 1 -1 0
+{"locale":"en-US","usage":"sort","sensitivity":"variant","ignorePunctuation":false,"collation":"default","numeric":true,"caseFirst":"lower"} ["🌊","a","A","á","á","Á","ä","Ä","a b","a-b","ab","ab2","ab10","z"] -1 1 0 1
+{"locale":"en-US","usage":"sort","sensitivity":"variant","ignorePunctuation":true,"collation":"default","numeric":true,"caseFirst":"lower"} ["🌊","a","A","á","á","Á","ä","Ä","ab","a-b","a b","ab2","ab10","z"] -1 1 0 0
+{"locale":"en-US","usage":"sort","sensitivity":"base","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"false"} ["🌊","a","A","á","Ä","Á","ä","á","a b","a-b","ab","ab10","ab2","z"] 0 0 -1 1
+{"locale":"en-US","usage":"sort","sensitivity":"base","ignorePunctuation":true,"collation":"default","numeric":false,"caseFirst":"false"} ["🌊","a","A","á","Ä","Á","ä","á","ab","a-b","a b","ab10","ab2","z"] 0 0 -1 0
+{"locale":"en-US","usage":"sort","sensitivity":"base","ignorePunctuation":false,"collation":"default","numeric":true,"caseFirst":"false"} ["🌊","a","A","á","Ä","Á","ä","á","a b","a-b","ab","ab2","ab10","z"] 0 0 0 1
+{"locale":"en-US","usage":"sort","sensitivity":"base","ignorePunctuation":true,"collation":"default","numeric":true,"caseFirst":"false"} ["🌊","a","A","á","Ä","Á","ä","á","ab","a-b","a b","ab2","ab10","z"] 0 0 0 0
+{"locale":"en-US","usage":"sort","sensitivity":"base","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"upper"} ["🌊","a","A","á","Ä","Á","ä","á","a b","a-b","ab","ab10","ab2","z"] 0 0 -1 1
+{"locale":"en-US","usage":"sort","sensitivity":"base","ignorePunctuation":true,"collation":"default","numeric":false,"caseFirst":"upper"} ["🌊","a","A","á","Ä","Á","ä","á","ab","a-b","a b","ab10","ab2","z"] 0 0 -1 0
+{"locale":"en-US","usage":"sort","sensitivity":"base","ignorePunctuation":false,"collation":"default","numeric":true,"caseFirst":"upper"} ["🌊","a","A","á","Ä","Á","ä","á","a b","a-b","ab","ab2","ab10","z"] 0 0 0 1
+{"locale":"en-US","usage":"sort","sensitivity":"base","ignorePunctuation":true,"collation":"default","numeric":true,"caseFirst":"upper"} ["🌊","a","A","á","Ä","Á","ä","á","ab","a-b","a b","ab2","ab10","z"] 0 0 0 0
+{"locale":"en-US","usage":"sort","sensitivity":"base","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"lower"} ["🌊","a","A","á","Ä","Á","ä","á","a b","a-b","ab","ab10","ab2","z"] 0 0 -1 1
+{"locale":"en-US","usage":"sort","sensitivity":"base","ignorePunctuation":true,"collation":"default","numeric":false,"caseFirst":"lower"} ["🌊","a","A","á","Ä","Á","ä","á","ab","a-b","a b","ab10","ab2","z"] 0 0 -1 0
+{"locale":"en-US","usage":"sort","sensitivity":"base","ignorePunctuation":false,"collation":"default","numeric":true,"caseFirst":"lower"} ["🌊","a","A","á","Ä","Á","ä","á","a b","a-b","ab","ab2","ab10","z"] 0 0 0 1
+{"locale":"en-US","usage":"sort","sensitivity":"base","ignorePunctuation":true,"collation":"default","numeric":true,"caseFirst":"lower"} ["🌊","a","A","á","Ä","Á","ä","á","ab","a-b","a b","ab2","ab10","z"] 0 0 0 0
+{"locale":"en-US","usage":"sort","sensitivity":"accent","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"false"} ["🌊","a","A","á","Á","á","Ä","ä","a b","a-b","ab","ab10","ab2","z"] 0 1 -1 1
+{"locale":"en-US","usage":"sort","sensitivity":"accent","ignorePunctuation":true,"collation":"default","numeric":false,"caseFirst":"false"} ["🌊","a","A","á","Á","á","Ä","ä","ab","a-b","a b","ab10","ab2","z"] 0 1 -1 0
+{"locale":"en-US","usage":"sort","sensitivity":"accent","ignorePunctuation":false,"collation":"default","numeric":true,"caseFirst":"false"} ["🌊","a","A","á","Á","á","Ä","ä","a b","a-b","ab","ab2","ab10","z"] 0 1 0 1
+{"locale":"en-US","usage":"sort","sensitivity":"accent","ignorePunctuation":true,"collation":"default","numeric":true,"caseFirst":"false"} ["🌊","a","A","á","Á","á","Ä","ä","ab","a-b","a b","ab2","ab10","z"] 0 1 0 0
+{"locale":"en-US","usage":"sort","sensitivity":"accent","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"upper"} ["🌊","a","A","á","Á","á","Ä","ä","a b","a-b","ab","ab10","ab2","z"] 0 1 -1 1
+{"locale":"en-US","usage":"sort","sensitivity":"accent","ignorePunctuation":true,"collation":"default","numeric":false,"caseFirst":"upper"} ["🌊","a","A","á","Á","á","Ä","ä","ab","a-b","a b","ab10","ab2","z"] 0 1 -1 0
+{"locale":"en-US","usage":"sort","sensitivity":"accent","ignorePunctuation":false,"collation":"default","numeric":true,"caseFirst":"upper"} ["🌊","a","A","á","Á","á","Ä","ä","a b","a-b","ab","ab2","ab10","z"] 0 1 0 1
+{"locale":"en-US","usage":"sort","sensitivity":"accent","ignorePunctuation":true,"collation":"default","numeric":true,"caseFirst":"upper"} ["🌊","a","A","á","Á","á","Ä","ä","ab","a-b","a b","ab2","ab10","z"] 0 1 0 0
+{"locale":"en-US","usage":"sort","sensitivity":"accent","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"lower"} ["🌊","a","A","á","Á","á","Ä","ä","a b","a-b","ab","ab10","ab2","z"] 0 1 -1 1
+{"locale":"en-US","usage":"sort","sensitivity":"accent","ignorePunctuation":true,"collation":"default","numeric":false,"caseFirst":"lower"} ["🌊","a","A","á","Á","á","Ä","ä","ab","a-b","a b","ab10","ab2","z"] 0 1 -1 0
+{"locale":"en-US","usage":"sort","sensitivity":"accent","ignorePunctuation":false,"collation":"default","numeric":true,"caseFirst":"lower"} ["🌊","a","A","á","Á","á","Ä","ä","a b","a-b","ab","ab2","ab10","z"] 0 1 0 1
+{"locale":"en-US","usage":"sort","sensitivity":"accent","ignorePunctuation":true,"collation":"default","numeric":true,"caseFirst":"lower"} ["🌊","a","A","á","Á","á","Ä","ä","ab","a-b","a b","ab2","ab10","z"] 0 1 0 0
+{"locale":"en-US","usage":"sort","sensitivity":"case","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"false"} ["🌊","a","á","ä","á","A","Ä","Á","a b","a-b","ab","ab10","ab2","z"] -1 0 -1 1
+{"locale":"en-US","usage":"sort","sensitivity":"case","ignorePunctuation":true,"collation":"default","numeric":false,"caseFirst":"false"} ["🌊","a","á","ä","á","A","Ä","Á","ab","a-b","a b","ab10","ab2","z"] -1 0 -1 0
+{"locale":"en-US","usage":"sort","sensitivity":"case","ignorePunctuation":false,"collation":"default","numeric":true,"caseFirst":"false"} ["🌊","a","á","ä","á","A","Ä","Á","a b","a-b","ab","ab2","ab10","z"] -1 0 0 1
+{"locale":"en-US","usage":"sort","sensitivity":"case","ignorePunctuation":true,"collation":"default","numeric":true,"caseFirst":"false"} ["🌊","a","á","ä","á","A","Ä","Á","ab","a-b","a b","ab2","ab10","z"] -1 0 0 0
+{"locale":"en-US","usage":"sort","sensitivity":"case","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"upper"} ["🌊","A","Ä","Á","a","á","ä","á","a b","a-b","ab","ab10","ab2","z"] 1 0 -1 1
+{"locale":"en-US","usage":"sort","sensitivity":"case","ignorePunctuation":true,"collation":"default","numeric":false,"caseFirst":"upper"} ["🌊","A","Ä","Á","a","á","ä","á","ab","a-b","a b","ab10","ab2","z"] 1 0 -1 0
+{"locale":"en-US","usage":"sort","sensitivity":"case","ignorePunctuation":false,"collation":"default","numeric":true,"caseFirst":"upper"} ["🌊","A","Ä","Á","a","á","ä","á","a b","a-b","ab","ab2","ab10","z"] 1 0 0 1
+{"locale":"en-US","usage":"sort","sensitivity":"case","ignorePunctuation":true,"collation":"default","numeric":true,"caseFirst":"upper"} ["🌊","A","Ä","Á","a","á","ä","á","ab","a-b","a b","ab2","ab10","z"] 1 0 0 0
+{"locale":"en-US","usage":"sort","sensitivity":"case","ignorePunctuation":false,"collation":"default","numeric":false,"caseFirst":"lower"} ["🌊","a","á","ä","á","A","Ä","Á","a b","a-b","ab","ab10","ab2","z"] -1 0 -1 1
+{"locale":"en-US","usage":"sort","sensitivity":"case","ignorePunctuation":true,"collation":"default","numeric":false,"caseFirst":"lower"} ["🌊","a","á","ä","á","A","Ä","Á","ab","a-b","a b","ab10","ab2","z"] -1 0 -1 0
+{"locale":"en-US","usage":"sort","sensitivity":"case","ignorePunctuation":false,"collation":"default","numeric":true,"caseFirst":"lower"} ["🌊","a","á","ä","á","A","Ä","Á","a b","a-b","ab","ab2","ab10","z"] -1 0 0 1
+{"locale":"en-US","usage":"sort","sensitivity":"case","ignorePunctuation":true,"collation":"default","numeric":true,"caseFirst":"lower"} ["🌊","a","á","ä","á","A","Ä","Á","ab","a-b","a b","ab2","ab10","z"] -1 0 0 0
+usage,localeMatcher,collation,numeric,caseFirst,sensitivity,ignorePunctuation
+-1 a,b
+TypeError Cannot convert a Symbol value to a string
+TypeError Method get Intl.Collator.prototype.compare called on incompatible receiver #<Object>
+TypeError Method Intl.Collator.prototype.resolvedOptions called on incompatible receiver #<Object>
+TypeError Intl.Collator called on null or undefined
+RangeError Value bad out of range for Intl.Collator options property usage
+RangeError Value bad out of range for Intl.Collator options property localeMatcher
+RangeError Invalid collation : x
+RangeError Value bad out of range for Intl.Collator options property sensitivity
+RangeError Value bad out of range for Intl.Collator options property caseFirst
+true 1
+-1 -1 1
+# ok

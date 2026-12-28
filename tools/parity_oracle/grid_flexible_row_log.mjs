@@ -37,9 +37,12 @@ const EXPR = { xywh: BOXES_XYWH, xy: BOXES_XY };
 const data = JSON.parse(readFileSync(FILE, 'utf8'));
 const [width, height] = data.viewport;
 const browser = await chromium.launch(getDeterministicLaunchOptions());
+// Playwright hides scrollbars; a case with "scrollbars": true is laid out with them.
+const withBars = data.cases.some((c) => c.scrollbars)
+  && await chromium.launch({ ...getDeterministicLaunchOptions(), ignoreDefaultArgs: ['--hide-scrollbars'] });
 console.log('chrome ' + browser.version());
 for (const c of data.cases) {
-  const page = await browser.newPage({ viewport: { width, height } });
+  const page = await (c.scrollbars ? withBars : browser).newPage({ viewport: { width, height } });
   await page.setContent(c.html);
   // A case file may name its own expression ("expr"), e.g. one that
   // reads innerText rather than boxes (inner_text_style_cases.json).
@@ -58,3 +61,4 @@ if (process.argv.includes('--write')) {
   writeFileSync(FILE, JSON.stringify(data, null, 1) + '\n');
 }
 await browser.close();
+if (withBars) await withBars.close();

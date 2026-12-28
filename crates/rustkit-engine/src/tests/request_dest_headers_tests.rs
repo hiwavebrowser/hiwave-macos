@@ -11,7 +11,7 @@
 //! Expected values: Chrome for Testing 148.0.7778.216 against the same kind of
 //! loopback page (docs/diagnostics/2026-12-16/request-dest-headers/
 //! chrome-148.json, probe.py). Two deliberate differences: an image's `Accept`
-//! leaves out `image/avif` (no decoder; `IMAGE_ACCEPT`), and the document's
+//! leaves out `image/avif` where it is not decoded (off macOS and before macOS 13; `image_accept`), and the document's
 //! `Accept` is unchanged (no `image/apng`, no `application/signed-exchange`).
 //!
 //! A page engine (no presenter, no GPU surface), as the content thread builds it.
@@ -115,7 +115,7 @@ fn each_destination_sends_chrome_148s_fetch_metadata_and_accept() {
     assert_eq!(row("/r/style.css"), want("style", "no-cors", "same-origin", false, false, "text/css,*/*;q=0.1"));
     assert_eq!(row("/r/classic.js"), want("script", "no-cors", "same-origin", false, false, "*/*"));
     assert_eq!(row("/r/module.js"), want("script", "cors", "same-origin", false, false, "*/*"));
-    assert_eq!(row("/r/img.png"), want("image", "no-cors", "same-origin", false, false, IMAGE_ACCEPT));
+    assert_eq!(row("/r/img.png"), want("image", "no-cors", "same-origin", false, false, image_accept()));
     assert_eq!(row("/r/font.woff2"), want("font", "cors", "same-origin", false, false, "*/*"));
     assert_eq!(row("/r/xhr-sync"), want("empty", "cors", "same-origin", false, false, "*/*"));
     assert_eq!(row("/r/fetch-default"), want("empty", "cors", "same-origin", false, false, "*/*"));

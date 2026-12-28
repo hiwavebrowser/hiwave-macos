@@ -482,7 +482,60 @@ pub(crate) fn is_module_script(node: &Node) -> bool {
         .unwrap_or(false)
 }
 
+/// Script budget for pages in the live app (`scripts/realsite_board.py` reads it here). The engine default (5 s) is
+/// what parity-capture and the board keep; a person waits longer than a
+/// capture does, and YouTube's 10.8 MB base module alone ran past 5 s and
+/// left the page white (owner, 2026-10-06).
+///
+/// 15 s, down from 60 s (owner, 2026-10-08): scripts run on the window's
+/// thread, so a script that never yields freezes the window until this
+/// budget is spent (#616 stops it at its next host call only then). ebay's
+/// new module graph held the window for the full minute. Nothing loaded in
+/// the hand tests of 2026-10-08 needed more than about 8 s.
+pub(crate) const LIVE_SCRIPT_BUDGET_MS: u64 = 15_000;
+
 impl EngineConfig {
+    /// The settings of a page in the app: the app builds its engines from this, and a test of how a page behaves takes it
+    /// too (`tests/as_the_app_tests.rs` loads a page with it). The defaults are other values on purpose: the captures and many
+    /// tests are written for them. The app itself adds what a test must not or need not have: the system clipboard, the
+    /// shared cookie jar, the shield, AVFoundation's media players and a stress run's longer turn.
+    pub fn as_the_app() -> Self {
+        Self {
+            // HiWave's one network identity (docs/NETWORK_IDENTITY.md): a
+            // Chromium-family compatibility UA naming the pinned Chrome major, with
+            // HiWave as the product token, the same on the wire (with its client
+            // hints) and on `navigator`. A bare "HiWave/1.0 RustKit/1.0" got us
+            // rate-limited as a scraper even by Wikimedia (2026-08-05), and the
+            // Safari 17.4 claim before this did not match how we connect.
+            user_agent: crate::identity::user_agent().to_string(),
+            javascript_enabled: true,
+            cookies_enabled: true,
+            script_budget_ms: LIVE_SCRIPT_BUDGET_MS,
+            // No timer or frame runs after `load` ahead of real time
+            // (TOPLEVEL-CLOCK-REAL): with the engine's 5 s horizon the app ran
+            // up to 5 s of a page's timers at once and its clock jumped.
+            timer_horizon_ms: crate::LIVE_TIMER_HORIZON_MS,
+            // A script still running at the budget is stopped: scripts run on
+            // the window's thread, and ebay.com's module graph held it for
+            // minutes (owner had to kill the app, 2026-10-08).
+            interrupt_scripts_at_budget: true,
+            live_turn_budget_ms: 5_000,
+            // A running script is stopped at 30 s, apart from the allowance
+            // above (never below it: a raised stress budget raises the stop).
+            live_script_stop_ms: Some(crate::LIVE_SCRIPT_STOP_MS),
+            // The event loop loads what a page's script asks for
+            // (`take_script_navigation`), so a page that has asked to leave is
+            // not kept waiting for images its scripts added.
+            follows_script_navigation: true,
+            // What a page asks of the network after its `load` event (beacons,
+            // pixels, metrics fetches that may never stop) is the live loop's:
+            // it neither holds the window thread inside the load nor delays
+            // PageLoaded. 3.3 s of the eBay listing's 17.7 s hold was this.
+            post_load_requests_live: true,
+            ..Default::default()
+        }
+    }
+
     /// Create a configuration for parity testing (animations disabled).
     pub fn for_parity_testing() -> Self {
         Self {

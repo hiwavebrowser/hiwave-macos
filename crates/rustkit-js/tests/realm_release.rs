@@ -16,6 +16,7 @@
 //!
 //! Runs in `cargo test -p rustkit-js` (CI and the batch gate).
 
+#![cfg(feature = "boa")]
 use rustkit_js::{JsRuntime, JsValue, RealmId};
 use std::rc::{Rc, Weak};
 

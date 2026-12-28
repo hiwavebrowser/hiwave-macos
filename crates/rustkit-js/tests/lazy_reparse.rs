@@ -3,6 +3,7 @@
 //! The mode is per thread (`set_lazy_mode`), so these tests do not disturb each other. (They live here, not in
 //! `boa_engine`, whose own tests are not part of the workspace.)
 
+#![cfg(feature = "boa")]
 use boa_engine::{
     Context, Source,
     bytecompiler::{LazyCounts, lazy_counts, set_lazy_mode},

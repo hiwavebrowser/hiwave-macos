@@ -177,6 +177,17 @@ fn a_paragraph_under_nested_blocks_is_relaid_and_matches() {
     assert_eq!(stats.mismatches, 0);
 }
 
+/// The root box stands in for a positioned `<html>`, with its `min-height`: a page taller than that
+/// is still laid out paragraph by paragraph.
+#[test]
+fn a_paragraph_under_a_positioned_html_as_tall_as_the_page_is_relaid() {
+    let html = "<html><head><style>html{position:relative;min-height:100%}body{margin:0}</style></head>\
+                <body><div><p id=t>b</p><p>after</p></div><div style='height:500px'></div></body></html>";
+    let stats = mutate(Mode::Verify, html, GROW);
+    assert!(stats.last.starts_with("relaid"), "{stats:?}");
+    assert_eq!(stats.mismatches, 0);
+}
+
 #[test]
 fn a_change_beside_a_float_falls_back() {
     let html =

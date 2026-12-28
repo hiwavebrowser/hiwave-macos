@@ -53,7 +53,7 @@ class GateBusyCiRecords(unittest.TestCase):
     def stop(self, diag=None, checker=CHECKER, t0=None, extra=""):
         """Source gate_busy.sh, then do what a timed job's watch stop does over [t0, now]."""
         env = {k: v for k, v in os.environ.items() if k != "HIWAVE_CI_DIAG"}
-        env.update(GATE_BUSY_ENV=str(self.envfile), GATE_BUSY_DIR=str(self.dir / "markers"),
+        env.update(GATE_BUSY_ENV=str(self.envfile), GATE_TIMED_FIXED="", GATE_BUSY_DIR=str(self.dir / "markers"),
                    GATE_CI_WINDOWS=str(checker), GATE_CI_UNCHECKED_LOG=str(self.log), HOME=str(self.dir))
         if diag is not None:
             env["HIWAVE_CI_DIAG"] = str(diag)

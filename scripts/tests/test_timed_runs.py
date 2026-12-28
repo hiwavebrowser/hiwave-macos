@@ -2,6 +2,7 @@
 """When a timed run may close the lanes, and what it does when it cannot measure: scripts/gate/gate_busy.sh (gate_timed_begin),
 lane_time.py, timed_queue.sh. No cargo, no browser. Run: python3 scripts/tests/test_timed_runs.py"""
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -82,7 +83,7 @@ class Begin(unittest.TestCase):
         env.update(GATE_BUSY_ENV=os.devnull, GATE_BUSY_DIR=str(self.share), HOME=str(self.d), GATE_QUEUE_DIR=str(self.q),
                    GATE_LANE_TIME=str(self.d / "lane_time.py"), GATE_BUSY_QUIET="1", GATE_BUSY_SETTLE="0", GATE_BUSY_POLL="1",
                    GATE_TIMED_PATTERN="nothing-of-%d-runs" % os.getpid(), GATE_TIMED_GIVE_UP_S="3", GATE_TIMED_ASIDE_S="1",
-                   GATE_TIMED_OPEN_MAX_S="3")
+                   GATE_TIMED_OPEN_MAX_S="3", GATE_TIMED_FIXED="")
         env.update({k: str(v) for k, v in kw.items()})
         script = '. "%s"; marks() { (cd "%s"; ls gate.* 2>/dev/null | tr "\\n" " "; echo "$1"); }; %s' % (GATE / "gate_busy.sh", self.share, body)
         p = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, timeout=40)
@@ -119,6 +120,32 @@ class Begin(unittest.TestCase):
         self.assertEqual(p.returncode, 75, p.stdout)
         self.assertNotIn("makes way", p.stdout)
 
+    def test_none_begins_just_before_a_fixed_run_of_the_tip_gate(self):
+        at = lambda minutes: time.strftime("%H:%M", time.localtime(time.time() + 60 * minutes))
+        for minutes, runs in ((18, False), (2, False), (-5, False), (22, True), (-12, True), (300, True)):   # a minute may pass meanwhile
+            with self.subTest(minutes):
+                slot = at(minutes)
+                p = self.sh("gate_timed_begin a; echo MEASURED", GATE_TIMED_FIXED="%s %s" % (at(600), slot))
+                self.assertEqual("MEASURED" in p.stdout, runs, p.stdout + p.stderr)
+                self.assertEqual("the tip gate's %s run comes first" % slot in p.stdout, not runs, p.stdout)
+        near = {"GATE_TIMED_FIXED": at(10), "GATE_TIMED_OPEN_MAX_S": 30}
+        p = self.sh("gate_timed_begin a", GATE_TIMED_AFTER_TIP=int(time.time()) + 60, **near)
+        self.assertEqual(p.returncode, 75, p.stdout)
+        p = self.sh("gate_timed_begin a; echo MEASURED", GATE_TIMED_AFTER_TIP=int(time.time()) + 60, GATE_TIMED_FIXED=at(-3))   # that run has just been
+        self.assertIn("MEASURED", p.stdout)
+        p = self.sh("_GT_FIRST=$(date +%s); gate_timed_begin a; echo MEASURED", **near)   # a job that measures already goes on
+        self.assertIn("MEASURED", p.stdout)
+        p = self.sh("gate_timed_begin a; echo MEASURED", GATE_TIMED_FIRST_BY=int(time.time()) + 20, **near)   # and so does the nightly
+        self.assertIn("MEASURED", p.stdout)
+        (self.q / "a-gate-tip-20261224-1700-day.cmd").write_text("tip.py run --day\nbash timed_queue.sh after-tip\n")
+        p = self.sh("gate_timed_begin a", **near)
+        self.assertEqual(p.returncode, 76, p.stdout)   # and gives it the queue
+
+    def test_the_fixed_runs_are_the_timers(self):
+        import tip
+        text = (GATE / "gate_busy.sh").read_text()
+        self.assertEqual(re.search(r"\$\{GATE_TIMED_FIXED-([^}]*)\}", text)[1].split(), sorted(hm for hm, kind in tip.SLOTS.items() if kind != "periodic"))
+
     def test_a_live_lane_job_is_not_quiet_whatever_it_runs(self):
         run = self.q / "lanes" / "running"
         run.mkdir(parents=True)
@@ -134,8 +161,9 @@ class Begin(unittest.TestCase):
         self.assertIn("MEASURED", self.sh("gate_timed_begin a; echo MEASURED").stdout)
 
     def test_the_quiet_time_is_not_part_of_the_time_to_get_quiet(self):
-        """Quiet at the very end of the give-up time is still in time."""
-        p = self.sh('T=$(date +%s); _gt_why() { [ $(( $(date +%s) - T )) -ge 3 ] || echo "a build / app: x"; }; gate_timed_begin a; echo MEASURED',
+        """Quiet at the very end of the give-up time is still in time. On a clock of its own: it goes on only in `sleep`."""
+        p = self.sh('NOW=1000; date() { [ "$1" = +%s ] && echo $NOW || command date "$@"; }; sleep() { NOW=$((NOW + $1)); }; '
+                    'T=$(date +%s); _gt_why() { [ $(( $(date +%s) - T )) -ge 3 ] || echo "a build / app: x"; }; gate_timed_begin a; echo MEASURED',
                     GATE_BUSY_QUIET=3)
         self.assertIn("MEASURED", p.stdout)
 
@@ -249,12 +277,14 @@ class Queue(unittest.TestCase):
     def test_after_the_tip_gate_the_waiting_timed_jobs_run_and_nothing_else(self):
         log = self.q / "ran"
         self.cmd("c2x-dev-a", 'echo "a $GATE_TIMED_AFTER_TIP" >> %s\n' % log, "after-tip")
-        self.cmd("c2x-ab-7.t1-5", "echo b >> %s; exit 75\n" % log)
+        was = self.cmd("c2x-ab-7.t1-5", "echo b >> %s; exit 75\n" % log).stat().st_mtime
+        self.cmd("c2x-ab-8", "echo c >> %s\n" % log, age=900)
         self.cmd("autofocus-rw", "echo window >> %s\n" % log)
         p = self.run_("after-tip")
-        self.assertRegex(log.read_text(), r"^a \d+\nb\n$", p.stdout)
-        self.assertEqual(self.names(), ["autofocus-rw.cmd"])
-        self.assertEqual(self.names("after-tip"), ["c2x-ab-7.cmd"])   # not run: it waits for the next one
+        self.assertRegex(log.read_text(), r"^a \d+\nb\nc\n$", p.stdout)
+        self.assertEqual(self.names(), ["autofocus-rw.cmd", "c2x-ab-7.t1-5.cmd"])   # not run: back in the serial queue, at its place and with its tries
+        self.assertAlmostEqual((self.q / "c2x-ab-7.t1-5.cmd").stat().st_mtime, was, places=2)
+        self.assertEqual(self.names("after-tip"), [])
 
     def test_a_job_that_asks_again_itself_is_not_queued_twice_after_the_tip_gate(self):
         self.cmd("c2x-dev-a", 'bash "%s" again "$0" 75\n' % (GATE / "timed_queue.sh"), "after-tip")
@@ -278,9 +308,10 @@ class Queue(unittest.TestCase):
 
     def test_no_job_starts_once_the_time_after_the_tip_gate_is_up(self):
         self.cmd("c2x-dev-a", "echo ran\n", "after-tip")
+        self.cmd("c2x-dev-b", "echo ran\n")
         p = self.run_("after-tip", TIMED_AFTER_TIP_S=0)
         self.assertIn("keeps its place", p.stdout)
-        self.assertEqual(self.names("after-tip"), ["c2x-dev-a.cmd"])
+        self.assertEqual((self.names("after-tip"), self.names()), (["c2x-dev-a.cmd"], ["c2x-dev-b.cmd"]))
 
 
 if __name__ == "__main__":

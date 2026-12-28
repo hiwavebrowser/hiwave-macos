@@ -12,6 +12,7 @@ import argparse
 import ast
 import fnmatch
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -99,6 +100,25 @@ def crate_of(path: str, repo: Path) -> str | None:
     return None
 
 
+A_TEST = r"#\[([A-Za-z0-9_]+::)*[A-Za-z0-9_]*test[A-Za-z0-9_]*[](]|proptest!|harness *= *false"   # git grep -E; not #[cfg(test)]
+
+
+def testless(repo: Path, commit: str, files: list[str]) -> list[str]:
+    """The crates that own these files and hold no test at all in `commit`. A check of a change to one is red whatever it
+    does (smoke.ran_nothing), and a group with it too: said before it runs. Only a warning, so a git that fails says nothing."""
+    def git(*args):
+        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    m, manifest, bare = load(), {}, {}
+    for f in files:
+        d = Path(f).parent
+        while d != Path(".") and "[package]" not in manifest.setdefault(d, git("show", "%s:%s/Cargo.toml" % (commit, d.as_posix())).stdout):
+            d = d.parent
+        if d != Path(".") and d not in bare and "suites" in stages_of(f, m)[0]:
+            bare[d] = git("grep", "-qE", A_TEST, commit, "--", d.as_posix()).returncode == 1
+    names = {d: re.search(r'^name\s*=\s*"([^"]+)"', manifest[d], re.M) for d, none in bare.items() if none}
+    return sorted(n[1] if n else d.name for d, n in names.items())
+
+
 def reverse_deps(crates: set, metadata: dict | None) -> set:
     """crates plus every workspace member that depends on one of them, transitively (path dependencies)."""
     if not metadata:
@@ -117,6 +137,50 @@ def reverse_deps(crates: set, metadata: dict | None) -> set:
                 out.add(u)
                 todo.append(u)
     return out
+
+
+def lock_crates(old: str, new: str, members: set) -> set | None:
+    """The workspace members whose tree holds a package entry that differs between two Cargo.lock texts, by either lock's
+    edges. None, which is everybody, when something else differs, a name cannot be followed or no entry differs."""
+    entries, users = [], {}
+    try:
+        for d in (tomllib.loads(old), tomllib.loads(new)):
+            named, entry = {}, {}
+            for q in d["package"]:
+                named.setdefault(q["name"], []).append((q["name"], q["version"], q.get("source")))
+            for q in d.pop("package"):
+                k, deps = (q["name"], q["version"], q.get("source")), []
+                for dep in q.get("dependencies", []):   # "name", "name version" or "name version (source)": as short as is clear
+                    n, v, src = (dep.split(" ") + [None, None])[:3]
+                    one, = (x for x in named[n] if v in (None, x[1]) and src in (None, "(%s)" % x[2]))
+                    deps.append(one)
+                    users.setdefault(one, set()).add(k)
+                entry[k] = dict(q, dependencies=sorted(deps, key=str))
+            entries.append((entry, d))
+    except (tomllib.TOMLDecodeError, KeyError, ValueError, AttributeError):
+        return None
+    (a, rest_a), (b, rest_b) = entries
+    seen = {k for k in a.keys() | b.keys() if a.get(k) != b.get(k)}
+    if rest_a != rest_b or not seen:
+        return None
+    todo = list(seen)
+    while todo:
+        new_users = users.get(todo.pop(), set()) - seen
+        seen |= new_users
+        todo += new_users
+    return {n for n, _, src in seen if src is None} & members
+
+
+def manifest_crates(path: str, repo: Path, revs: tuple, members: set) -> set | None:
+    """The crates a changed manifest reaches, before those that use them; None is the whole workspace. A suite is built with
+    `-p` its crate alone, so a member's own Cargo.toml reaches that member and its users; what it does to the lock, the lock says."""
+    old, new = (subprocess.run(["git", "-C", str(repo), "show", "%s:%s" % (r, path)], capture_output=True, text=True) for r in revs)
+    if old.returncode or new.returncode:   # a crate that comes or goes changes the workspace itself
+        return None
+    if path == "Cargo.lock":
+        return lock_crates(old.stdout, new.stdout, members)
+    own = crate_of(path, repo)
+    return {own} if path.endswith("/Cargo.toml") and own in members else None
 
 
 def suite_cmds(crates: set, m: dict, metadata: dict | None) -> list[dict]:
@@ -144,8 +208,22 @@ def suite_cmds(crates: set, m: dict, metadata: dict | None) -> list[dict]:
     return [s for s in out if s["args"] or s["window_args"]]
 
 
-def plan(files: list[str], repo: Path, m: dict | None = None, metadata: dict | None = None) -> dict:
+def window_tests(wt: Path, m: dict | None = None) -> list[tuple[str, str, list[str]]]:
+    """[(crate, cargo args, test names)]: every test that opens a real window (`window_tests` in paths.toml), by its file."""
+    out = []
+    for crate, conf in ((m or load()).get("crate") or {}).items():
+        if conf.get("window_tests"):
+            names = sorted(p.stem for p in (wt / "crates" / crate / "tests").glob(conf["window_tests"] + ".rs"))
+            feats = " --features " + ",".join(conf["features"]) if conf.get("features") else ""
+            out.append((crate, "test -p %s%s %s" % (crate, feats, " ".join("--test %s" % t for t in names)), names))
+    return out
+
+
+def plan(files: list[str], repo: Path, m: dict | None = None, metadata: dict | None = None, revs: tuple | None = None) -> dict:
+    """revs: the (base, head) of the change; without it a manifest or the lock takes the whole workspace."""
     m = m or load()
+    ids = set((metadata or {}).get("workspace_members", []))
+    members = {p["name"] for p in (metadata or {}).get("packages", []) if p.get("id") in ids or not ids}
     stages, why, touched, workspace, owned = set(), {}, set(), False, set()
     for f in files:
         st, names, ws = stages_of(f, m)
@@ -153,7 +231,9 @@ def plan(files: list[str], repo: Path, m: dict | None = None, metadata: dict | N
             st = st | {"suites"}
         stages |= st
         why[f] = names
-        workspace |= ws
+        reached = manifest_crates(f, repo, revs, members) if ws and revs and metadata and names != [UNMAPPED] else None
+        workspace |= ws and reached is None
+        touched |= reached or set()
         own = {c for r in m.get("rule", []) if r.get("name") in names for c in r.get("crates", [])}
         if own:   # a rule's own `crates`: code tested through the crates that use it (vendored, fixtures)
             touched |= own
@@ -161,14 +241,19 @@ def plan(files: list[str], repo: Path, m: dict | None = None, metadata: dict | N
         elif "suites" in st and crate_of(f, repo):
             touched.add(crate_of(f, repo))
     if workspace and metadata:
-        members = set(metadata.get("workspace_members", []))
-        touched = {p["name"] for p in metadata.get("packages", []) if p.get("id") in members or not members}
+        touched = members
     crates = reverse_deps(touched, metadata) if "suites" in stages else set()
     # crates whose own files changed: only these must run tests (a whole-workspace or reverse-dependency sweep may run 0)
     edited = {c for c in (crate_of(f, repo) for f in files) if c} | owned   # a rule's own crates test its files
     return {"files": len(files), "stages": sorted(stages), "smoke": [s for s in SMOKE if s in stages],
             "tip_gate": sorted(s for s in stages if s not in SMOKE and s != "ci"), "workspace": workspace,
             "touched": sorted(touched), "edited": sorted(edited), "suites": suite_cmds(crates, m, metadata), "why": why}
+
+
+def span(repo: Path, base: str, head: str) -> tuple:
+    """`revs` for plan: what `changed` compares, the head with the commit where it left the base."""
+    r = subprocess.run(["git", "-C", str(repo), "merge-base", base, head], capture_output=True, text=True, check=True)
+    return r.stdout.strip(), head
 
 
 def changed(repo: Path, base: str, head: str) -> list[str]:
@@ -191,7 +276,7 @@ def main(argv=None) -> int:
     repo = Path(a.repo)
     files = a.files if a.files else changed(repo, a.base, a.head)
     md = json.loads(Path(a.metadata).read_text()) if a.metadata else None
-    print(json.dumps(plan(files, repo, metadata=md), indent=1))
+    print(json.dumps(plan(files, repo, metadata=md, revs=None if a.files else span(repo, a.base, a.head)), indent=1))
     return 0
 
 

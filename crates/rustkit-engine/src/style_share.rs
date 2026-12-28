@@ -132,6 +132,34 @@ pub(crate) fn html_legacy_color(value: &str) -> String {
     }
 }
 
+/// The presentational hints of an `<iframe>` (`width`, `height`, and `frameborder` when it reads as 0, as
+/// any non-number does in Chrome) and of a frame's `<body>`, which the engine gives the iframe's
+/// `marginwidth` and `marginheight`.
+pub(crate) fn frame_presentational_hints(tag: &str, attributes: &rustkit_dom::AttrMap) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    match tag {
+        "iframe" => {
+            for name in ["width", "height"] {
+                if let Some(v) = attributes.get(name).and_then(|v| html_dimension(v, false)) {
+                    out.push((name, v));
+                }
+            }
+            if attributes.get("frameborder").is_some_and(|v| parse_html_non_negative_integer(v).unwrap_or(0) == 0) {
+                out.push(("border-width", "0px".to_string()));
+            }
+        }
+        "body" => {
+            for (name, sides) in [("marginwidth", ["margin-left", "margin-right"]), ("marginheight", ["margin-top", "margin-bottom"])] {
+                if let Some(n) = attributes.get(name).and_then(|v| parse_html_non_negative_integer(v)) {
+                    out.extend(sides.map(|side| (side, format!("{n}px"))));
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
 /// The presentational hints (HTML §15.3.8, "Tables") of a table element, as
 /// CSS declarations. Only the attributes real tables use are mapped:
 /// `width`, `height`, `border`, `cellpadding`, `cellspacing`, `align` on
@@ -483,6 +511,8 @@ pub(crate) struct HasPointer {
     pub(crate) subject: AncestorCompound,
     /// The argument's compounds that carry the pseudo-class, marks left out.
     pub(crate) inner: Vec<AncestorCompound>,
+    /// Every relevant member tests the state directly on a single child.
+    pub(crate) child_only: bool,
     /// How many later siblings of a subject the rule can style.
     pub(crate) reach: usize,
 }
@@ -669,6 +699,7 @@ impl PointerReads {
     pub(crate) fn note_has(&mut self, arg: &str, subject: &AncestorCompound, mark: &str, reach: usize) -> usize {
         let name = pointer_mark_name(mark);
         let mut inner = PointerReads::default();
+        let mut child_only = true;
         let mut found = 0;
         for member in SelectorMatcher::split_top_level_commas(arg) {
             let member = member.trim();
@@ -681,6 +712,11 @@ impl PointerReads {
                 continue;
             }
             let prepared = SelectorMatcher.prepared_selector(relative);
+            // A combinator or a state nested in a functional pseudo can
+            // read the state on another node. Keep the ancestor walk then.
+            child_only &= member.starts_with('>') && matches!(&*prepared,
+                PreparedSelector::Complex { compounds, .. } if compounds.len() == 1
+                    && compounds[0].classes.iter().filter(|c| *c == mark).count() == named);
             let filed = inner.note_prepared(&prepared, mark, 0);
             if filed == named && inner.has.is_empty() {
                 found += filed;
@@ -689,6 +725,7 @@ impl PointerReads {
         if found > 0 {
             self.has.push(HasPointer {
                 subject: Self::merged(None, subject),
+                child_only,
                 inner: inner.compounds.into_iter().map(|c| c.compound).collect(),
                 reach,
             });

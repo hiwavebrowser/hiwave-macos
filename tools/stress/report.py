@@ -21,7 +21,8 @@ ci_windows.py), is discarded (the `disc` column), and so is one whose CI check w
 also counted in `ci?`; a record from before the field is scored as before). A MotionMark ramp run whose lowest complexity
 step ran below TARGET_FPS (58) is not a score either (the `<fps` column, and
 "not at target fps" where no run is left to score): the ramp's fit around the
-60 fps target has no knee to find (FRAME-FLOOR-HEADLESS).
+60 fps target has no knee to find (FRAME-FLOOR-HEADLESS). Nor is a MotionMark run that drew in another frame size than
+expected, or whose size was not read (its record's `not_comparable`, run.py): it did another amount of work.
 
 --compare BASE CAND applies the landing rule to every suite and engine both
 labels have scores for: the candidate regresses when its median is below the
@@ -89,6 +90,7 @@ def load(dirs, partial, raised=False):
             r["_ci_unchecked"] = "ci_overlap" in r and r["ci_overlap"] is None
             r["_valid"] = r["_valid"] and not r["_ci"] and not r["_ci_unchecked"]
             r["_below_target"] = below_target_fps(r)
+            r["_other_frame"] = bool(r.get("not_comparable"))   # a record from before the field is scored as before
             runs.append(r)
     return runs
 
@@ -120,10 +122,11 @@ def summary(rs):
     rs = [r for r in rs if r["_valid"]]
     if not rs:
         return {"n": 0, "n_ok": 0, "not_ok": [], "shas": [], "pins": [], "wall_s": None, "load": None, "discarded": discarded,
-                "ci_unchecked": unchecked, "not_at_target": 0}
+                "ci_unchecked": unchecked, "not_at_target": 0, "other_frame": 0}
     not_at_target = len([r for r in rs if r["_below_target"]])
-    ok = [r["score"] for r in rs if r["status"] == "ok" and isinstance(r.get("score"), (int, float)) and not r["_below_target"]]
-    s = {"discarded": discarded, "ci_unchecked": unchecked, "not_at_target": not_at_target, "n": len(rs), "n_ok": len(ok),
+    ok = [r["score"] for r in rs if scored(r)]
+    s = {"discarded": discarded, "ci_unchecked": unchecked, "not_at_target": not_at_target,
+         "other_frame": len([r for r in rs if r["_other_frame"]]), "n": len(rs), "n_ok": len(ok),
          "not_ok": sorted({r["status"] for r in rs if r["status"] != "ok"}),
          "shas": sorted({r["binary_sha1"][:10] for r in rs}), "pins": sorted({r["suite_sha"][:10] for r in rs}),
          "wall_s": round(statistics.median(r["wall_s"] for r in rs), 1),
@@ -142,7 +145,7 @@ def sub_medians(rs):
     """Median of each sub-score over the runs that have it."""
     vals = {}
     for r in rs:
-        if r["status"] != "ok" or not r["_valid"]:
+        if r["status"] != "ok" or not r["_valid"] or r["_other_frame"]:
             continue
         for k, v in (r.get("sub_scores") or {}).items():
             if isinstance(v, (int, float)):
@@ -165,7 +168,8 @@ MIN_PAIRS = 3
 
 
 def scored(r):
-    return r["_valid"] and r.get("status") == "ok" and isinstance(r.get("score"), (int, float)) and not r["_below_target"]
+    return r["_valid"] and r.get("status") == "ok" and isinstance(r.get("score"), (int, float)) and \
+        not r["_below_target"] and not r["_other_frame"]
 
 
 def pair_up(base_runs, cand_runs):
@@ -224,7 +228,7 @@ def session_runs(args, a, b):
         out[k][3 if r["label"] == a else 4].append(r)
         if not scored(r):
             out[k][2].append("%s: not scored (%s)" % (r["_file"], ("ci overlap" if r["_ci"] else "ci not checked" if r["_ci_unchecked"] else "load") if not r["_valid"]
-                                                       else r.get("status")))
+                                                       else r["not_comparable"] if r["_other_frame"] else r.get("status")))
             continue
         out[k][0 if r["label"] == a else 1].append(r)
     return out
@@ -479,7 +483,8 @@ def main():
               % ("suite", "engine", "label", "N ok", "median", "min - max", "spread", "wall s", "load", "disc", "ci?", "<fps", "not ok"))
         for (suite, engine, label), s in sorted(table.items()):
             rng = "%s - %s" % (fmt(s.get("min")), fmt(s.get("max"))) if "median" in s else "-"
-            med = fmt(s.get("median")) if "median" in s or not s["not_at_target"] else "not at target fps"
+            med = fmt(s.get("median")) if "median" in s else "other frame size" if s["other_frame"] else \
+                "not at target fps" if s["not_at_target"] else "-"
             print("%-12s %-16s %-14s %2d/%-2d %10s %21s %7s%% %7s %5s %4d %3d %6d  %s"
                   % (suite, engine, label[:14], s["n_ok"], s["n"], med, rng,
                      "%.1f" % s["spread_pct"] if "median" in s else "-", s["wall_s"], s["load"], s["discarded"],
@@ -495,13 +500,16 @@ def main():
 
     base, cand = args.compare
     rows, bad = [], False
-    empty = {"n": 0, "n_ok": 0, "not_ok": [], "discarded": 0, "ci_unchecked": 0, "not_at_target": 0}
+    empty = {"n": 0, "n_ok": 0, "not_ok": [], "discarded": 0, "ci_unchecked": 0, "not_at_target": 0, "other_frame": 0}
     for suite, engine in sorted({(k[0], k[1]) for k in table if k[2] in (base, cand)}):
         b, c = table.get((suite, engine, base)) or empty, table.get((suite, engine, cand)) or empty
         row = {"suite": suite, "engine": engine, "base": b, "cand": c}
         # Every way a pair can fail to be a clean comparison is a finding:
         # only "within noise" and "improved" leave the exit code at 0.
-        if b["not_at_target"] or c["not_at_target"]:
+        if b["other_frame"] or c["other_frame"]:
+            row["verdict"] = "NOT COMPARABLE (base %d, candidate %d of their runs drew in another frame size, or it was not read)" % (
+                b["other_frame"], c["other_frame"])
+        elif b["not_at_target"] or c["not_at_target"]:
             row["verdict"] = "NOT AT TARGET FPS (base %d, candidate %d of their runs below %.0f fps at the lowest step)" % (
                 b["not_at_target"], c["not_at_target"], TARGET_FPS)
         elif "median" not in b:

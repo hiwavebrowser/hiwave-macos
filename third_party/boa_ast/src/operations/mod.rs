@@ -1020,13 +1020,16 @@ impl<'ast> Visitor<'ast> for VarDeclaredNamesVisitor<'_> {
     }
 
     fn visit_switch(&mut self, node: &'ast crate::statement::Switch) -> ControlFlow<Self::BreakTy> {
+        // HIWAVE PATCH (switch-default-once): `cases()` holds the `default` clause too; it is not walked again.
         for case in node.cases() {
             self.visit(case)?;
         }
-        if let Some(node) = node.default() {
-            self.visit(node)?;
-        }
         ControlFlow::Continue(())
+    }
+
+    // HIWAVE PATCH (early-errors): what a `case` compares with declares nothing; a function in it keeps its names.
+    fn visit_case(&mut self, node: &'ast crate::statement::Case) -> ControlFlow<Self::BreakTy> {
+        self.visit(node.body())
     }
 
     fn visit_labelled_item(&mut self, node: &'ast LabelledItem) -> ControlFlow<Self::BreakTy> {
@@ -1684,11 +1687,9 @@ where
             let continue_labels = self.continue_labels.take();
             let switch = self.switch;
             self.switch = true;
+            // HIWAVE PATCH (switch-default-once): `cases()` holds the `default` clause too; it is not walked again.
             for case in node.cases() {
                 self.visit_statement_list(case.body())?;
-            }
-            if let Some(default) = node.default() {
-                self.visit_statement_list(default)?;
             }
             self.continue_labels = continue_labels;
             self.switch = switch;
@@ -1774,7 +1775,7 @@ where
     }
 }
 
-/// Returns `true` if the given node contains a `CoverInitializedName`.
+/// Returns `true` if the given node contains a `CoverInitializedName` or a literal with two `__proto__: value`.
 #[must_use]
 pub fn contains_invalid_object_literal<N>(node: &N) -> bool
 where
@@ -1790,6 +1791,10 @@ where
             &mut self,
             node: &'ast crate::expression::literal::ObjectLiteral,
         ) -> ControlFlow<Self::BreakTy> {
+            // HIWAVE PATCH (early-errors)
+            if node.has_duplicate_proto() {
+                return ControlFlow::Break(());
+            }
             for pd in node.properties() {
                 if let PropertyDefinition::CoverInitializedName(..) = pd {
                     return ControlFlow::Break(());
@@ -2239,11 +2244,9 @@ impl<'ast> Visitor<'ast> for VarScopedDeclarationsVisitor<'_> {
     }
 
     fn visit_switch(&mut self, node: &'ast crate::statement::Switch) -> ControlFlow<Self::BreakTy> {
+        // HIWAVE PATCH (switch-default-once): `cases()` holds the `default` clause too; it is not walked again.
         for case in node.cases() {
             self.visit(case)?;
-        }
-        if let Some(default) = node.default() {
-            self.visit(default)?;
         }
         ControlFlow::Continue(())
     }
@@ -2438,22 +2441,12 @@ impl<'ast> Visitor<'ast> for AnnexBFunctionDeclarationNamesVisitor<'_> {
 
     fn visit_switch(&mut self, node: &'ast crate::statement::Switch) -> ControlFlow<Self::BreakTy> {
         let start = self.0.len();
+        // HIWAVE PATCH (switch-default-once): `cases()` holds the `default` clause too; it is not walked again.
         for case in node.cases() {
             self.visit(case)?;
             for statement in case.body().statements() {
                 if let StatementListItem::Declaration(declaration) = statement
                     && let Declaration::FunctionDeclaration(function) = &**declaration
-                {
-                    let name = function.name();
-                    self.0.push(name.sym());
-                }
-            }
-        }
-        if let Some(default) = node.default() {
-            self.visit(default)?;
-            for statement in default.statements() {
-                if let StatementListItem::Declaration(declaration) = statement
-                    && let Declaration::FunctionDeclaration(function) = declaration.as_ref()
                 {
                     let name = function.name();
                     self.0.push(name.sym());

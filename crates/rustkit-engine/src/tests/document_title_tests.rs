@@ -95,7 +95,7 @@ fn only_a_write_that_touches_a_title_reads_the_documents_title() {
 #[test]
 fn a_loading_page_tells_its_title_at_the_commit() {
     use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {

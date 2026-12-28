@@ -601,6 +601,22 @@ fn write_on_a_removed_frames_document_runs_no_script() {
     );
 }
 
+/// Written markup with tags left open is read with counted work: the matcher's polls, one for every few thousand steps
+/// (of the whole process, so the bound leaves room for the tests beside this one).
+#[test]
+fn written_markup_with_open_tags_is_read_with_counted_work() {
+    for tag in ["<", "<!doctype", "<body ", "<script>"] {
+        let mut page = Page::load(true, WITH_MAGIC);
+        let before = rustkit_js::regexp_polls();
+        assert_eq!(
+            page.js(&format!("{NESTED_FRAME} md.open(); md.write('<b id=b></b>' + '{tag}'.repeat(60000 / {})); md.close(); String(md.getElementById('b') !== null)", tag.len())),
+            r#"String("true")"#
+        );
+        let polls = rustkit_js::regexp_polls() - before;
+        assert!(polls < 20_000, "{tag}: {polls}");
+    }
+}
+
 /// Nit 5: a request the engine refuses (its bound of 256 parked requests is
 /// full) does not take the spare: the document keeps it, and a frame
 /// inserted after the drain still has its window at once.

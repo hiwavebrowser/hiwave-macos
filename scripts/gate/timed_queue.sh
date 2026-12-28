@@ -23,12 +23,12 @@ again() {   # cmd rc
   fi
 }
 after_tip() {   # a job stays in after-tip/ until it has ended by itself: one that is stopped, or whose machine is, is still there
-  local f n rc stop="" end=$(( $(date +%s) + ${TIMED_AFTER_TIP_S:-1200} ))
+  local f n rc stop="" serial=" " end=$(( $(date +%s) + ${TIMED_AFTER_TIP_S:-1200} ))
   trap 'stop=1' TERM INT HUP   # the signal goes to the whole group (tip.py STEP): the job that runs gets it too
   export GATE_TIMED_AFTER_TIP=$end
   mkdir -p "$Q/after-tip"
   for f in "$Q"/c2x-*.cmd; do   # out of the serial runner's sight first
-    [ -e "$f" ] && mv -f "$f" "$Q/after-tip/$(base "$f").cmd"
+    [ -e "$f" ] && mv -f "$f" "$Q/after-tip/$(base "$f").cmd" && serial="$serial$(basename "$f") "
   done
   for f in $(ls -tr "$Q/after-tip" | grep '\.cmd$'); do
     n=${f%.cmd}; f="$Q/after-tip/$f"
@@ -38,6 +38,10 @@ after_tip() {   # a job stays in after-tip/ until it has ended by itself: one th
     if [ -n "$stop" ] || [ "$rc" = 75 ] || [ "$rc" = 76 ] || [ "$rc" -ge 128 ]; then say "$n: rc=$rc, not run: waits for the next tip gate"
     else mv -f "$f" "$Q/done/$n.cmd"; say "$n: rc=$rc"; fi
   done
+  for f in $serial; do   # it had its place in the serial queue (mv keeps the date it is sorted by), and has not run
+    n=$(base "$f"); [ -e "$Q/after-tip/$n.cmd" ] && mv "$Q/after-tip/$n.cmd" "$Q/$f" && say "$n: back in the serial queue"
+  done
+  return 0
 }
 case ${1:-} in
   again) [ $# = 3 ] && [ -f "$2" ] || { echo "usage: timed_queue.sh again CMD RC" >&2; exit 2; }

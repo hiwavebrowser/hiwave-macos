@@ -182,3 +182,20 @@ fn a_submit_buttons_form_attributes_reflect() {
         assert_eq!(read("formNoValidate", "[null, '', 'false']", "true"), r#"[false,true,true,""]"#);
     }
 }
+
+/// Every property of a `<source>` that gives back an attribute, read and written with what pages pass. The script and its
+/// answers are Chrome 148's (`tools/parity_oracle/source_properties_log.mjs`).
+#[test]
+fn a_source_elements_properties_read_and_write_as_in_chrome() {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(Document::parse_html("<!doctype html><title>t</title>").unwrap())).unwrap();
+    b.set_location(&url::Url::parse("https://page.example/dir/").unwrap()).unwrap();
+    let chrome: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tools/parity_oracle/source_properties_cases.json")).unwrap();
+    let want: Vec<&str> = chrome["lines"].as_array().unwrap().iter().map(|line| line.as_str().unwrap()).collect();
+    let got = ev(&b, chrome["script"].as_str().unwrap());
+    let got: Vec<&str> = got.split('\n').collect();
+    let wrong: Vec<String> = got.iter().zip(&want).filter(|(g, w)| g != w).map(|(g, w)| format!("{g}\n    Chrome {w}")).collect();
+    assert!(wrong.is_empty(), "{} of {} differ from Chrome 148:\n{}", wrong.len(), want.len(), wrong.join("\n"));
+    assert_eq!(got.len(), want.len());
+}

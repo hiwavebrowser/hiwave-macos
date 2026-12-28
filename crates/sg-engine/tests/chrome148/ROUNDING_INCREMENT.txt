@@ -1,0 +1,62 @@
+==== sg-case faca07ac0b1f76d1
+1 -10.00|-1.03|-0.00|0.00|0.00|1.03|1.08|2.50|12.35|999.99|9,007,199,254,740,993.03
+1 other|one|other|other|other|other
+2 -10.00|-1.02|-0.00|0.00|0.00|1.02|1.08|2.50|12.34|1,000.00|9,007,199,254,740,993.02
+2 one|one|other|other|other|other
+5 -10.00|-1.05|-0.00|0.00|0.00|1.05|1.10|2.50|12.35|1,000.00|9,007,199,254,740,993.05
+5 one|one|one|one|other|other
+10 -10.00|-1.00|-0.00|0.00|0.00|1.00|1.10|2.50|12.30|1,000.00|9,007,199,254,740,993.00
+10 one|one|one|one|other|other
+20 -10.00|-1.00|-0.00|0.00|0.00|1.00|1.00|2.60|12.40|1,000.00|9,007,199,254,740,993.00
+20 one|one|one|one|other|other
+25 -10.00|-1.00|-0.00|0.00|0.00|1.00|1.00|2.50|12.25|1,000.00|9,007,199,254,740,993.00
+25 one|one|one|one|other|other
+50 -10.00|-1.00|-0.00|0.00|0.00|1.00|1.00|2.50|12.50|1,000.00|9,007,199,254,740,993.00
+50 one|one|one|one|one|other
+100 -10.00|-1.00|-0.00|0.00|0.00|1.00|1.00|3.00|12.00|1,000.00|9,007,199,254,740,993.00
+100 one|one|one|one|one|other
+200 -10.00|-2.00|-0.00|0.00|0.00|2.00|2.00|2.00|12.00|1,000.00|9,007,199,254,740,994.00
+200 other|other|other|other|other|other
+250 -10.00|-0.00|-0.00|0.00|0.00|0.00|0.00|2.50|12.50|1,000.00|9,007,199,254,740,992.50
+250 other|other|other|other|other|other
+500 -10.00|-0.00|-0.00|0.00|0.00|0.00|0.00|5.00|10.00|1,000.00|9,007,199,254,740,995.00
+500 other|other|other|other|other|other
+1000 -10.00|-0.00|-0.00|0.00|0.00|0.00|0.00|0.00|10.00|1,000.00|9,007,199,254,740,990.00
+1000 other|other|other|other|other|other
+2000 -0.00|-0.00|-0.00|0.00|0.00|0.00|0.00|0.00|20.00|1,000.00|9,007,199,254,741,000.00
+2000 other|other|other|other|other|other
+2500 -0.00|-0.00|-0.00|0.00|0.00|0.00|0.00|0.00|0.00|1,000.00|9,007,199,254,741,000.00
+2500 other|other|other|other|other|other
+5000 -0.00|-0.00|-0.00|0.00|0.00|0.00|0.00|0.00|0.00|1,000.00|9,007,199,254,741,000.00
+5000 other|other|other|other|other|other
+halfExpand -$10.00|-$1.05|-$0.00|$0.00|$0.00|$1.05|$1.10|$2.50|$12.35|$1,000.00|$9,007,199,254,740,993.05
+$1.00 – $1.10 [{"type":"currency","value":"$"},{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"10"}]
+ceil -$9.95|-$1.00|-$0.00|$0.00|$0.05|$1.05|$1.10|$2.50|$12.35|$1,000.00|$9,007,199,254,740,993.05
+$1.05 – $1.10 [{"type":"currency","value":"$"},{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"10"}]
+floor -$10.00|-$1.05|-$0.05|$0.00|$0.00|$1.00|$1.05|$2.50|$12.30|$999.95|$9,007,199,254,740,993.00
+$1.00 – $1.05 [{"type":"currency","value":"$"},{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"05"}]
+expand -$10.00|-$1.05|-$0.05|$0.00|$0.05|$1.05|$1.10|$2.50|$12.35|$1,000.00|$9,007,199,254,740,993.05
+$1.05 – $1.10 [{"type":"currency","value":"$"},{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"10"}]
+trunc -$9.95|-$1.00|-$0.00|$0.00|$0.00|$1.00|$1.05|$2.50|$12.30|$999.95|$9,007,199,254,740,993.00
+$1.00 – $1.05 [{"type":"currency","value":"$"},{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"05"}]
+halfCeil -$10.00|-$1.00|-$0.00|$0.00|$0.00|$1.05|$1.10|$2.50|$12.35|$1,000.00|$9,007,199,254,740,993.05
+$1.00 – $1.10 [{"type":"currency","value":"$"},{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"10"}]
+halfFloor -$10.00|-$1.05|-$0.00|$0.00|$0.00|$1.00|$1.05|$2.50|$12.35|$1,000.00|$9,007,199,254,740,993.00
+$1.00 – $1.10 [{"type":"currency","value":"$"},{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"05"}]
+halfTrunc -$10.00|-$1.00|-$0.00|$0.00|$0.00|$1.00|$1.05|$2.50|$12.35|$1,000.00|$9,007,199,254,740,993.00
+$1.00 – $1.10 [{"type":"currency","value":"$"},{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"05"}]
+halfEven -$10.00|-$1.00|-$0.00|$0.00|$0.00|$1.00|$1.10|$2.50|$12.35|$1,000.00|$9,007,199,254,740,993.00
+$1.00 – $1.10 [{"type":"currency","value":"$"},{"type":"integer","value":"1"},{"type":"decimal","value":"."},{"type":"fraction","value":"10"}]
+RangeError: maximumFractionDigits value is out of range.
+RangeError: maximumFractionDigits value is out of range.
+RangeError: maximumFractionDigits value is out of range.
+TypeError: RoundingType is not fractionDigits
+TypeError: RoundingType is not fractionDigits
+TypeError: RoundingType is not fractionDigits
+RangeError: maximumFractionDigits value is out of range.
+RangeError: maximumFractionDigits value is out of range.
+RangeError: maximumFractionDigits value is out of range.
+TypeError: RoundingType is not fractionDigits
+TypeError: RoundingType is not fractionDigits
+TypeError: RoundingType is not fractionDigits
+# ok

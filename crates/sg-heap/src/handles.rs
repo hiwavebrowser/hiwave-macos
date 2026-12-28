@@ -1,9 +1,10 @@
 //! Scopes and handles: the only way code outside this crate refers to a heap object.
 //!
-//! A raw word can be read out of a handle but never turned back into one unless it is an immediate, so a stale
-//! pointer cannot re-enter the heap from safe code.
+//! A raw word read out of a handle comes back only through [`Scope::checked`] and the other checked methods, which
+//! refuse it unless an object of its sort starts at its address. [`Scope::immediate`] and
+//! [`Scope::store_immediate`] take no pointer at all.
 
-use crate::{header_kind, header_slots, Heap, OutOfMemory, Word};
+use crate::{header_kind, header_slots, Heap, OutOfMemory, Word, DATA};
 use std::marker::PhantomData;
 
 /// A rooted value: the index of a root slot. It lives as long as the scope that made it.
@@ -64,11 +65,11 @@ impl<'h, W: Word> Scope<'h, W> {
         Escapable { scope: self.child(), slot }
     }
 
-    fn assert_innermost(&self) {
+    pub(crate) fn assert_innermost(&self) {
         assert_eq!(self.heap.depth.get(), self.depth, "a child of this scope is still open");
     }
 
-    fn root(&self, value: W) -> Local<'_> {
+    pub(crate) fn root(&self, value: W) -> Local<'_> {
         self.assert_innermost();
         let mut roots = self.heap.roots.borrow_mut();
         roots.push(value);
@@ -79,7 +80,45 @@ impl<'h, W: Word> Scope<'h, W> {
     /// the heap's limit, or when the system has no memory.
     pub fn alloc(&self, kind: u16, slots: u32) -> Result<Local<'_>, OutOfMemory> {
         self.assert_innermost();
-        Ok(self.root(W::pointer(kind, self.heap.alloc_raw(kind, slots)?)))
+        Ok(self.root(W::pointer(kind, self.heap.alloc_raw(kind, slots, 0, false)?)))
+    }
+
+    /// Allocates a data object: `words` words, zero to start with, that the collector moves and never reads. Its
+    /// slots are reached with [`Scope::data`] only. Otherwise as [`Scope::alloc`].
+    pub fn alloc_data(&self, kind: u16, words: u32) -> Result<Local<'_>, OutOfMemory> {
+        self.alloc_with(kind, words, DATA, false)
+    }
+
+    /// [`Heap::alloc_raw`], with a handle on the object.
+    pub(crate) fn alloc_with(&self, kind: u16, words: u32, sort: u64, old: bool) -> Result<Local<'_>, OutOfMemory> {
+        self.assert_innermost();
+        Ok(self.root(W::pointer(kind, self.heap.alloc_raw(kind, words, sort, old)?)))
+    }
+
+    /// A handle on a value however it was come by: `None` if it is a pointer and no object is there.
+    pub fn checked(&self, value: W) -> Option<Local<'_>> {
+        if value.addr().is_some() {
+            self.heap.object_at(value)?;
+        }
+        Some(self.root(value))
+    }
+
+    /// Word `index` of a data object; panics past the end or on another object.
+    pub fn data(&self, object: Local, index: u32) -> u64 {
+        self.heap.read_data(self.get(object), index).expect("a word of a data object")
+    }
+
+    pub fn set_data(&self, object: Local, index: u32, word: u64) {
+        assert!(self.heap.write_data(self.get(object), index, word), "a word of a data object");
+    }
+
+    /// The object's shape word, 0 until it is set. Its meaning is the caller's.
+    pub fn shape(&self, object: Local) -> u64 {
+        self.heap.shape_of(self.get(object)).expect("the handle does not hold an object")
+    }
+
+    pub fn set_shape(&self, object: Local, shape: u64) {
+        assert!(self.heap.set_shape_of(self.get(object), shape), "the handle does not hold an object");
     }
 
     /// A handle on a value that is not a pointer; panics if it is one.

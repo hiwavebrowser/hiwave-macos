@@ -1,6 +1,6 @@
 use super::*;
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use crate::test_server::TcpListener;
 
 /// Serve `routes` (path -> body) on 127.0.0.1 until the test exits;
 /// anything else is a 404. Paths starting `/slow` answer after 3s, and
@@ -350,11 +350,11 @@ fn a_stalled_subresource_is_dropped_at_the_subresource_budget() {
     let slow_png = base.join("/slow.png").unwrap();
     let slow_svg = base.join("/slow.svg").unwrap();
     assert!(
-        !engine.image_manager().is_cached(&slow_png),
+        !engine.is_image_cached(&slow_png),
         "stalled raster image must not be cached after the budget"
     );
     assert!(
-        !engine.lctx.svg_cache.borrow().contains_key(slow_svg.as_str()),
+        !engine.images_of(view).svgs().contains_key(slow_svg.as_str()),
         "stalled SVG must not enter the SVG cache after the budget"
     );
 }
@@ -446,7 +446,7 @@ fn a_stalled_web_font_is_dropped_at_the_subresource_budget() {
 
     let rules = engine.view_font_face_rules(view);
     assert_eq!(rules.len(), 1, "inline @font-face must be discovered");
-    let partition = Engine::font_partition(engine.views[&view].url.as_ref());
+    let partition = engine.font_site(view);
     let face = Engine::layout_font_face(&rules[0]);
     let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
 
@@ -509,13 +509,13 @@ fn a_page_with_linked_sheets_is_laid_out_with_them() {
 }
 
 #[test]
-fn a_script_over_16_mib_is_not_started() {
+fn a_script_over_24_mib_is_not_started() {
     let page = r#"<html><head>
 <script src="/huge.js"></script>
 <script>var after = true;</script>
 </head><body>hi</body></html>"#;
-    let huge = format!("var huge = true;\n{}", "// padding\n".repeat(16 * 1024 * 1024 / 11 + 1));
-    assert!(huge.len() > 16 * 1024 * 1024);
+    let huge = format!("var huge = true;\n{}", "// padding\n".repeat(24 * 1024 * 1024 / 11 + 1));
+    assert!(huge.len() > 24 * 1024 * 1024 && huge.len() < 24 * 1024 * 1024 + 100);
     let port = serve(vec![
         ("/", "text/html", page.to_string()),
         ("/huge.js", "text/javascript", huge),

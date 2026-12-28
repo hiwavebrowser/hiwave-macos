@@ -57,7 +57,7 @@ impl Drop for Server {
 }
 
 fn serve(pages: Vec<(&'static str, String)>) -> Server {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = crate::test_server::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let gate = Arc::new(Gate::default());
     let held_requested = Arc::new(AtomicUsize::new(0));
@@ -313,9 +313,9 @@ fn cancel_a_spinning_load_with_twenty_slow_subresources(point: Point) {
     let requested = server.held_requested.clone();
     let canceller_thread = std::thread::spawn(move || {
         match point {
-            // Eight at a time (the engine's image concurrency): eight held
-            // by the server, the other twelve queued behind them.
-            Point::SubresourcesHeld => wait_until_held(&requested, 8),
+            // Six at a time from one host: six held by the server, the
+            // other fourteen queued behind them.
+            Point::SubresourcesHeld => wait_until_held(&requested, 6),
             Point::Spinning => {
                 while !script_started.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(5));

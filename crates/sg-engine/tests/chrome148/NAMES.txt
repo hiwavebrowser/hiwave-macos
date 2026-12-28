@@ -1,0 +1,134 @@
+==== sg-case ed9ea57395447331
+length name prototype assign getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames getOwnPropertySymbols hasOwn is preventExtensions seal create defineProperties defineProperty freeze getPrototypeOf setPrototypeOf isExtensible isFrozen isSealed keys entries fromEntries values groupBy
+# ok
+==== sg-case 2aa7f4ffd3f56d21
+constructor __defineGetter__ __defineSetter__ hasOwnProperty __lookupGetter__ __lookupSetter__ isPrototypeOf propertyIsEnumerable toString valueOf __proto__ toLocaleString
+# ok
+==== sg-case 50459522b87ef7a0
+length name prototype
+# ok
+==== sg-case dbe72df053d1cee8
+length name constructor apply bind call toString arguments caller
+# ok
+==== sg-case 7d41bf2e716532f3
+length name prototype isArray from fromAsync of
+# ok
+==== sg-case c2d63b1fb7f563fb
+length constructor at concat copyWithin fill find findIndex findLast findLastIndex lastIndexOf pop push reverse shift unshift slice sort splice includes indexOf join keys entries values forEach filter flat flatMap map every some reduce reduceRight toReversed toSorted toSpliced with toLocaleString toString
+# ok
+==== sg-case 3459e68485d56e46
+constructor name message toString
+# ok
+==== sg-case 07c73af5cba63ebe
+length name prototype
+# ok
+==== sg-case 44eef940e991e9d6
+constructor name message
+# ok
+==== sg-case a1bbda551346a637
+constructor name message
+# ok
+==== sg-case 6b529d49b60a23ba
+abs acos acosh asin asinh atan atanh atan2 ceil cbrt expm1 clz32 cos cosh exp floor fround hypot imul log log1p log2 log10 max min pow random round sign sin sinh sqrt tan tanh trunc E LN10 LN2 LOG10E LOG2E PI SQRT1_2 SQRT2 f16round sumPrecise
+# ok
+==== sg-case fe81cd320d009a44
+length name prototype
+# ok
+==== sg-case 1eedd0aa116659dc
+constructor toString valueOf
+# ok
+==== sg-case 1fb46b5bb3d70153
+length constructor anchor at big blink bold charAt charCodeAt codePointAt concat endsWith fontcolor fontsize fixed includes indexOf isWellFormed italics lastIndexOf link localeCompare match matchAll normalize padEnd padStart repeat replace replaceAll search slice small split strike sub substr substring sup startsWith toString toWellFormed trim trimStart trimLeft trimEnd trimRight toLocaleLowerCase toLocaleUpperCase toLowerCase toUpperCase valueOf
+# ok
+==== sg-case 62768c6c4ce2219d
+constructor toExponential toFixed toPrecision toString valueOf toLocaleString
+# ok
+==== sg-case c88a31ec913b1700
+0 1 length callee
+# ok
+==== sg-case e8b92e1be35c1aeb
+length name prototype
+# ok
+==== sg-case 31d95ddce3c701b1
+length name prototype
+# ok
+==== sg-case 509cade51f375524
+length name
+# ok
+==== sg-case 665cf0510f14dd73
+0 1 length
+# ok
+==== sg-case 397bcd954e61fc9d
+length name
+# ok
+==== sg-case b33f69cd591ce8e6
+length name
+# ok
+==== sg-case ad5e44a4fb30934b
+length name
+# ok
+==== sg-case c9c2e392c7b4424d
+length name
+# ok
+==== sg-case fbbd1ab268a775d3
+0 1 length
+# ok
+==== sg-case 98551cd3ee56a90d
+
+# ok
+==== sg-case 60dd89469524906c
+
+# ok
+==== sg-case 718b318946242eda
+print S_ F_ r k d
+print S_ F_ r k d
+true true true function
+# ok
+==== sg-case 7e0eaccde9dbd5db
+Object Function Array Boolean Error EvalError RangeError ReferenceError SyntaxError TypeError URIError globalThis Math print S_ F_ nm i r k
+Object Function Array Boolean Error EvalError RangeError ReferenceError SyntaxError TypeError URIError globalThis Math print S_ F_ nm i r k
+# ok
+==== sg-case 3498c553fd4f465b
+Object print S_ F_ A x Array Math
+# ok
+==== sg-case 62a6036dc708192e
+at unshift toString hasOwnProperty isPrototypeOf
+name assign keys call hasOwnProperty isPrototypeOf
+# ok
+==== sg-case 09a720cc32bc747d
+print S_ F_ b g a e z i j y t c
+# ok
+==== sg-case 3036d0fe475538bd
+print S_ F_ c1 c3 c4 c2 c0
+print S_ F_ c1 c3 c4 c0 c2
+# ok
+==== sg-case 4d406848b07c03f8
+length,name,prototype,assign,getOwnPropertyDescriptor,getOwnPropertyDescriptors,getOwnPropertyNames,getOwnPropertySymbols,hasOwn,is,preventExtensions,seal,create,defineProperties,defineProperty,freeze,getPrototypeOf,setPrototypeOf,isExtensible,isFrozen,isSealed,keys,entries,fromEntries,values,groupBy
+constructor,__defineGetter__,__defineSetter__,hasOwnProperty,__lookupGetter__,__lookupSetter__,isPrototypeOf,propertyIsEnumerable,toString,valueOf,__proto__,toLocaleString
+length,name,prototype
+length,name,constructor,apply,bind,call,toString,arguments,caller
+length,name,prototype,isArray,from,fromAsync,of
+length,constructor,at,concat,copyWithin,fill,find,findIndex,findLast,findLastIndex,lastIndexOf,pop,push,reverse,shift,unshift,slice,sort,splice,includes,indexOf,join,keys,entries,values,forEach,filter,flat,flatMap,map,every,some,reduce,reduceRight,toReversed,toSorted,toSpliced,with,toLocaleString,toString
+abs,acos,acosh,asin,asinh,atan,atanh,atan2,ceil,cbrt,expm1,clz32,cos,cosh,exp,floor,fround,hypot,imul,log,log1p,log2,log10,max,min,pow,random,round,sign,sin,sinh,sqrt,tan,tanh,trunc,E,LN10,LN2,LOG10E,LOG2E,PI,SQRT1_2,SQRT2,f16round,sumPrecise
+length,name,prototype constructor,toString,valueOf
+# ok
+==== sg-case 1e9d85ec6cd62c3b
+length,name,prototype,captureStackTrace,isError,stackTraceLimit constructor,name,message,toString
+length,name,prototype constructor,name,message
+length,name,prototype constructor,name,message
+length,name,prototype constructor,name,message
+length,name,prototype constructor,name,message
+length,name,prototype constructor,name,message
+length,name,prototype constructor,name,message
+# ok
+==== sg-case 708352f21f97a65c
+length,name,prototype
+length,name,prototype
+length,name
+length,name,prototype,m,x
+length,name
+length,name
+0,1,length
+0,1,length,callee
+0,length,callee
+# ok

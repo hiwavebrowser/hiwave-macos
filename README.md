@@ -4,7 +4,7 @@ HiWave is a web browser for macOS. It renders pages with its own engine,
 RustKit, written in Rust. JavaScript runs on a fork of the Boa engine,
 vendored in `third_party/boa_engine`.
 
-Status: alpha. Latest release: V1.7.0 (2026-12-12). Work lands on `develop`
+Status: alpha. Latest release: V1.7.1 (2026-12-24). Work lands on `develop`
 first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
 
 ## What it does
@@ -14,7 +14,9 @@ first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
   on a content thread, off the window's thread.
 - Draws its own UI (tabs, address bar, sidebar, panels) with RustKit.
 - Blocks ads and trackers inside the engine (`hiwave-shield`, built on
-  Brave's `adblock-rust`). No extension needed.
+  Brave's `adblock-rust`). No extension needed. On a few sites that blank
+  the page when ads are blocked, it also keeps one script from running;
+  Settings > Shield lists them (`hiwave-shield/src/script_filters.rs`).
 - Sends referrers with `strict-origin-when-cross-origin` by default, as
   Chrome does.
 - Browser features: tabs, workspaces, the Shelf (parked tabs that age and
@@ -54,7 +56,7 @@ All runs on our test Mac (Apple Silicon). Chrome is Chrome for Testing
 | WPT, our gate (349 CSS reftests, exact-pixel rule) | 103 pass, 143 fail, 59 unproven, 25 skip, 19 error | Chrome 159 (wpt.fyi stable): 315 / 347 of these tests pass | wpt.fyi nightly: 292 / 346 pass | same tests, different runner and pass rule; not strictly comparable | 2026-12-16 / `822b990a8` |
 | WPT, full suite | not measured | Chrome 159 (wpt.fyi stable): 97.2% of subtests | wpt.fyi nightly: 96.8% of subtests | no | wpt.fyi runs of 2026-12-16 |
 | Speedometer 3.1, headless (higher is better) | 1.88 (median of 5) | 62.70 (median of 3, 62.69-62.82; same machine, aftermath) | not measured | yes ([runs](docs/diagnostics/2026-12-17/chrome-148-speedometer-jetstream-aftermath.json)) | 2026-12-16 / `116c462f2` |
-| MotionMark 1.3.2, headless (higher is better) | 289.1 (median of 2, 287.9-290.2; a third run excluded for CI overlap) | 12,068 (median of 3, 12,057-12,142; same machine, aftermath) | not measured | yes ([MOTIONMARK-GAP](docs/diagnostics/2026-12-17/MOTIONMARK-GAP.md)) | 2026-12-16 / `f796aeefa` |
+| MotionMark 1.3.2, headless (higher is better) | no comparable score. Corrected 2026-12-25: HiWave's figure, 289.1 (median of 2, 287.9-290.2; a third run excluded for CI overlap), was taken with a smaller test frame (300x150 instead of 900x600), so it is not comparable with Chrome's; a new measurement follows | 12,068 (median of 3, 12,057-12,142; same machine, aftermath; the size of its test frame was not recorded) | not measured | no, HiWave's frame was not the suite's size ([MOTIONMARK-GAP](docs/diagnostics/2026-12-17/MOTIONMARK-GAP.md)) | 2026-12-16 / `f796aeefa` |
 | JetStream 2.2 | no score: the last run stopped at `first-inspector-code-load` | 693.29 (median of 3, 689.49-697.70; a fourth run excluded for CI overlap; same machine, aftermath) | not measured | no HiWave score to compare ([runs](docs/diagnostics/2026-12-17/chrome-148-speedometer-jetstream-aftermath.json)) | 2026-12-15 / `8ad46e977` |
 | Census2x, our own benchmark (100 = Chrome's speed) | 25.67 (per-run scores 25.46, 25.41, 25.48; spread 0.9%) | 100 by definition | not measured | yes | 2026-12-16 / `153990ebf` |
 | Everyday tasks, replayed (home-page tasks only) | 7 / 11 | 10 / 11 | not measured | yes | 2026-12-16 / PR #1950 branch build |
@@ -112,7 +114,7 @@ Build features of `hiwave-app`:
 | `test-hooks` | off | Probes for the real-window checks; never in a shipped build |
 
 Runtime switches (environment variables): `HIWAVE_CONTENT_THREAD=0`,
-`HIWAVE_NESTED_CONTEXTS=1`, `HIWAVE_WEBASSEMBLY=1`.
+`HIWAVE_NESTED_CONTEXTS=1`, `HIWAVE_WEBASSEMBLY=1`, `HIWAVE_WEBSOCKET=0`.
 
 ## Tests
 

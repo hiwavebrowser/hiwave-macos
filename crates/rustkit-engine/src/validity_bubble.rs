@@ -146,7 +146,7 @@ impl Engine {
         let Some(layout) = view.layout.as_deref() else { return Vec::new() };
         let Some((_, at, fixed)) = viewport_place_of(layout, bubble.node, view.scroll_offset) else { return Vec::new() };
         let (sx, sy) = view.scroll_offset;
-        let (w, h) = view.laid_with.as_ref().map_or((800.0, 600.0), |with| (with.size.0 as f32, with.size.1 as f32));
+        let (w, h) = view.laid_with.as_ref().map_or((800.0, 600.0), |with| with.size);
         let measure = |s: &str| {
             let weight = rustkit_css::FontWeight::NORMAL;
             rustkit_layout::measure_text_advanced(s, FONT, SIZE, weight, rustkit_css::FontStyle::Normal).width

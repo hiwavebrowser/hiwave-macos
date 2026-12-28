@@ -641,6 +641,13 @@ impl Engine {
         builder.nodes.push(top);
         let children = builder.children_of(&root, 0);
         builder.nodes[0].children = children;
+        if view.zoom != 1.0 {
+            // In the window's px, like the frame.
+            for node in &mut builder.nodes {
+                let r = node.rect;
+                node.rect = AxRect::new(r.x * view.zoom, r.y * view.zoom, r.width * view.zoom, r.height * view.zoom);
+            }
+        }
         Some(AxSnapshot::new(builder.nodes))
     }
 

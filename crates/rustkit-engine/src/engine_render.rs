@@ -40,6 +40,7 @@ pub(crate) fn same_frame(
         && previous.scroll_offset == next.scroll_offset
         && previous.max_scroll_offset == next.max_scroll_offset
         && previous.laid_out_for == next.laid_out_for
+        && (previous.zoom, previous.backing) == (next.zoom, next.backing)
         && previous.canvas == next.canvas
         && previous.modal_popup == next.modal_popup
         && previous.root_scrollbar == next.root_scrollbar
@@ -122,7 +123,7 @@ impl Engine {
         let Some(view) = self.views.get(&id) else { return false };
         let Some(frame) = view.presented.as_ref() else { return false };
         frame.generation == view.frame_generation
-            && frame.scroll_offset == view.scroll_offset
+            && frame.scroll_offset == page_zoom::scale_point(view.scroll_offset, view.zoom)
             && view.pending_resize.is_none()
             && self
                 .presenter
@@ -132,7 +133,7 @@ impl Engine {
             && !frame
                 .missing_images
                 .iter()
-                .any(|url| self.lctx.image_manager.is_cached(url))
+                .any(|url| self.images_of(id).manager.is_cached(url))
             && frame.at.elapsed() < PRESENTED_FRAME_MAX_AGE
     }
 
@@ -214,6 +215,7 @@ impl Engine {
         self.catch_up_animation_list(id);
         let view = self.views.get(&id).ok_or(EngineError::ViewNotFound(id))?;
         let viewhost_id = view.viewhost_id;
+        let scale = view.device_scale();
         let display_list = view.display_list.clone();
 
         info!(?id, path, "Capturing frame");
@@ -221,7 +223,7 @@ impl Engine {
         self.presenter
             .as_mut()
             .unwrap()
-            .capture_frame(viewhost_id, display_list.as_deref(), path)
+            .capture_frame(viewhost_id, display_list.as_deref(), scale, path)
     }
 
 
@@ -276,10 +278,10 @@ impl Engine {
             .hwnd(view.viewhost_id)
     }
 
-    /// Whether `id` is a frame's document (nested browsing contexts): a view some other view lists
-    /// among its frames.
+    /// Whether `id` is a frame's document (nested browsing contexts): an offscreen view made for
+    /// an iframe, from before its first layout.
     pub(crate) fn is_frame_view(&self, id: EngineViewId) -> bool {
-        self.views.values().any(|view| view.frames.values().any(|frame| frame.view == id))
+        self.views.get(&id).is_some_and(|view| view.framed)
     }
 
     /// Render a view (internal).
@@ -322,14 +324,18 @@ impl Engine {
                     }
                 })
                 .unwrap_or([1.0, 1.0, 1.0, 1.0]);
+            let zoom = view.zoom;
             let commit = FrameCommit {
                 generation: view.frame_generation,
                 nav_generation: view.nav_id,
+                document: view.control.committed_nav(),
                 list: devtools::with_highlight(
                     view.display_list.clone(),
                     view.layout.as_deref(),
                     view.devtools_highlight,
                 ),
+                zoom,
+                backing: view.backing,
                 wheel: if self.presenter.is_none() && !view.app_owned {
                     WheelFrame::for_page(view, self.page_commits.get(&id), step)
                 } else {
@@ -337,13 +343,16 @@ impl Engine {
                 },
                 root_scrollbar: root_scrollbar_overlay(
                     view.layout.as_deref(),
-                    view.laid_with.as_ref().map_or((0, 0), |w| w.size),
+                    view.laid_with.as_ref().map_or((0.0, 0.0), |w| w.size),
                     view.scroll_offset,
                     view.max_scroll_offset,
                 ),
-                scroll_offset: view.scroll_offset,
-                max_scroll_offset: view.max_scroll_offset,
-                laid_out_for: view.laid_with.as_ref().map_or((0, 0), |w| w.size),
+                scroll_offset: page_zoom::scale_point(view.scroll_offset, zoom),
+                max_scroll_offset: page_zoom::scale_point(view.max_scroll_offset, zoom),
+                laid_out_for: view.laid_with.as_ref().map_or((0, 0), |w| {
+                    let (width, height) = page_zoom::scale_point(w.size, zoom);
+                    (width.round() as u32, height.round() as u32)
+                }),
                 inputs: std::mem::take(&mut view.input_pending),
                 inputs_unpresented: std::mem::take(&mut view.inputs_unpresented),
                 visit: wgate::VisitTag {
@@ -356,6 +365,7 @@ impl Engine {
                 modal_popup: view.lay.select_popup.borrow().is_some(),
                 // Installed for this view just above.
                 web_fonts: rustkit_layout::webfonts::current(),
+                images: Some(self.lctx.images_for(&view.lay).manager.clone()),
                 // Filled below when the commit is a frame to draw.
                 page_work: None,
             };
@@ -400,7 +410,7 @@ impl Engine {
                 self.views.get(&id).and_then(|view| view.presented.as_ref()),
             ) {
                 (Some(previous), Some(shown)) => {
-                    same_frame(previous, shown, &commit, |url| self.lctx.image_manager.is_cached(url))
+                    same_frame(previous, shown, &commit, |url| commit.has_image(url))
                 }
                 _ => false,
             };
@@ -445,7 +455,10 @@ impl Engine {
             // The event is how a load still in progress hands the frame
             // over: the load future holds this engine, and the poll loop
             // can read the channel while that future is pending.
-            if commit.list.is_some() {
+            if self.is_frame_view(id) {
+                // The page's own commit draws it. Sent, the window would show the frame's document
+                // in place of the page.
+            } else if commit.list.is_some() {
                 let _ = self.event_tx.send(EngineEvent::FrameCommitted(commit.clone()));
             } else {
                 // Not laid out, so never drawn: its inputs go to the next
@@ -476,7 +489,6 @@ impl Engine {
             id,
             viewhost_id,
             is_headless,
-            &self.lctx.image_manager,
         )?;
 
         if let (Some(presented), Some(view)) = (presented, self.views.get_mut(&id)) {

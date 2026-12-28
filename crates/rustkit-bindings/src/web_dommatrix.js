@@ -69,10 +69,12 @@
     function parse(text) {
         text = String(text).trim();
         if (text === '' || text === 'none') return { m: IDENTITY.slice(), is2D: true };
-        var m = IDENTITY.slice(), is2D = true, re = /([a-zA-Z0-9]+)\(([^)]*)\)/g, hit, any = false;
-        while ((hit = re.exec(text))) {
+        var m = IDENTITY.slice(), is2D = true, head = /(?<![a-zA-Z0-9])([a-zA-Z0-9]+)\(/g, hit, any = false;
+        while ((hit = head.exec(text))) {
+            var close = text.indexOf(')', head.lastIndex);
+            if (close < 0) break;
             any = true;
-            var name = hit[1], a = hit[2].split(',').map(function (x) { return x.trim(); }), t = null;
+            var name = hit[1], a = text.slice(head.lastIndex, close).split(',').map(function (x) { return x.trim(); }), t = null;
             var n = a.map(num);
             switch (name) {
                 case 'matrix': t = [n[0], n[1], 0, 0, n[2], n[3], 0, 0, 0, 0, 1, 0, n[4], n[5], 0, 1]; break;
@@ -97,6 +99,7 @@
             }
             for (var i = 0; i < 16; i++) if (typeof t[i] !== 'number' || isNaN(t[i])) throw new SyntaxError("Failed to parse '" + text + "'.");
             m = mul(m, t);
+            head.lastIndex = close + 1;
         }
         if (!any) throw new SyntaxError("Failed to parse '" + text + "'.");
         return { m: m, is2D: is2D };

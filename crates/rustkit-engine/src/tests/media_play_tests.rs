@@ -239,12 +239,24 @@ impl Page {
     /// [`Page::open`] for a test that ends before any media is decoded: every build runs it.
     fn open_without_decoder(host: bool) -> Page {
         let html = format!("<!doctype html><body><script>{RECORDER}</script></body>");
-        let server = serve_media(vec![
-            ("/", "text/html", html.into_bytes()),
-            ("/color-steps.mp4", "video/mp4", COLOR_STEPS.to_vec()),
-        ]);
+        Self::open_with(host, EngineConfig::default(), vec![("/", "text/html", html.into_bytes())])
+    }
+
+    /// The recorder in a same-origin iframe (`f`) of a blank page, with frames on.
+    fn open_framed(host: bool) -> Page {
+        needs_decoder();
+        let frame = format!("<!doctype html><body><script>{RECORDER}</script></body>");
+        let top = "<!doctype html><body><iframe id=f src=/frame.html></iframe></body>";
+        let config = EngineConfig { nested_contexts: true, post_load_requests_live: true, ..EngineConfig::default() };
+        let routes = vec![("/", "text/html", top.as_bytes().to_vec()), ("/frame.html", "text/html", frame.into_bytes())];
+        Self::open_with(host, config, routes)
+    }
+
+    fn open_with(host: bool, config: EngineConfig, mut routes: Vec<(&'static str, &'static str, Vec<u8>)>) -> Page {
+        routes.push(("/color-steps.mp4", "video/mp4", COLOR_STEPS.to_vec()));
+        let server = serve_media(routes);
         let host = host.then(|| Arc::new(PlayHost::default()));
-        let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+        let mut engine = Engine::new(config).expect("engine");
         engine.set_media_backend(host.clone().map(|h| h as Arc<dyn MediaBackend>));
         let view = engine
             .create_headless_view(Bounds {
@@ -1089,4 +1101,84 @@ fn a_never_inserted_element_plays() {
         chrome("detached_play", "paused").to_string()
     );
     assert!(page.host().commands().iter().any(|c| c == "play"));
+}
+
+/// VIEW-PER-TAB VT2: a hidden page playing sound keeps its timers at full rate, as Chrome 148's
+/// does (`docs/diagnostics/2026-12-21/hidden_tab_cft148.json`, "audible": a 10 ms interval ran
+/// 100 times a second while hidden; silent, about once; no rAF either way). Paused, the page is
+/// throttled again.
+#[test]
+fn a_hidden_page_playing_sound_keeps_its_timers() {
+    let mut page = Page::open(true);
+    page.video("{preload:'auto'}");
+    page.until("v.readyState === 4");
+    page.settle();
+    page.engine.views[&page.view]
+        .bindings
+        .as_ref()
+        .unwrap()
+        .notify_user_activation();
+    page.run(
+        "log.play(); window.ticks = 0; setInterval(function () { ticks++; }, 10);\
+         window.frames = 0; (function f() { frames++; requestAnimationFrame(f); })();",
+    );
+    page.settle();
+    page.at(0.3);
+    assert_eq!(page.read("v.paused"), "false");
+    page.engine.set_page_hidden(page.view, true);
+    let ticks_over_2s = |page: &mut Page| {
+        let before: u64 = page.read("ticks").parse().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < end {
+            page.pump();
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+        page.read("ticks").parse::<u64>().unwrap() - before
+    };
+    let frames: u64 = page.read("frames").parse().unwrap();
+    let audible = ticks_over_2s(&mut page);
+    // The count follows how many turns the machine runs in 2 s (about 50 on a hosted runner);
+    // throttled, it is at most 3 (the 1 s wakes), as the paused half pins.
+    assert!(audible >= 20, "hidden and playing sound, a 10 ms interval ran only {audible} times in 2 s");
+    // Only the timers: animation frames stay held (R2 on #2128).
+    assert_eq!(page.read("frames").parse::<u64>().unwrap(), frames, "an animation frame ran while hidden");
+    page.run("v.pause()");
+    page.settle();
+    let silent = ticks_over_2s(&mut page);
+    assert!(silent <= 5, "hidden and paused, a 10 ms interval ran {silent} times in 2 s");
+}
+
+/// VT2 (R2 on #2128): a tab whose sound comes from an iframe is audible too: hidden, its page's
+/// timers keep the full rate (Chrome counts a tab's sound, not one document's).
+#[test]
+fn a_hidden_page_whose_iframe_plays_sound_keeps_its_timers() {
+    let mut page = Page::open_framed(true);
+    page.until("!!(document.getElementById('f').contentWindow && document.getElementById('f').contentWindow.rec)");
+    let frame = page.engine.views[&page.view].frames.values().next().expect("a frame view").view;
+    for view in [page.view, frame] {
+        page.engine.views[&view].bindings.as_ref().unwrap().notify_user_activation();
+    }
+    page.run(
+        "var w = document.getElementById('f').contentWindow; w.v = w.video({preload:'auto'});\
+         w.log = w.rec(w.v); w.v.src = '/color-steps.mp4'; w.document.body.appendChild(w.v);",
+    );
+    page.until("document.getElementById('f').contentWindow.v.readyState === 4");
+    page.settle();
+    page.run(
+        "document.getElementById('f').contentWindow.log.play();\
+         window.ticks = 0; setInterval(function () { ticks++; }, 10);",
+    );
+    page.settle();
+    page.at(0.3);
+    assert_eq!(page.read("document.getElementById('f').contentWindow.v.paused"), "false");
+    page.engine.set_page_hidden(page.view, true);
+    let before: u64 = page.read("ticks").parse().unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < end {
+        page.pump();
+        std::thread::sleep(std::time::Duration::from_millis(16));
+    }
+    let ran = page.read("ticks").parse::<u64>().unwrap() - before;
+    // As above: the count follows the turn rate; throttled, it is at most 3.
+    assert!(ran >= 20, "hidden, its iframe playing sound, a 10 ms interval ran only {ran} times in 2 s");
 }

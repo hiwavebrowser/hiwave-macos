@@ -10,11 +10,13 @@
 # as CI, so either would hold the timed run back on the job that is making way for it. It keeps ci.yield.* while the
 # timed run then holds gate.busy, and starts when neither marker holds it. No deadlock: the timed run is already
 # waiting only for quiet, and a yielding job holds nothing the gate looks at.
+# ONE-CI-JOB (owner 2026-12-24): while a full check runs (gate.full, kept by aftermath_lanes.sh), one CI job runs at a time. The
+# others wait as locks/ci.yield.*, CI_TURN_S (10 min) at most, then they go ahead; a job that runs is never stopped.
 # Failsafe: after CI_WAIT_CAP_S (45 min) the job starts anyway; the timed run's watch sees the job and sets that run
 # aside as contaminated. Every wait is logged to locks/waits.log (one line when it starts, one when it ends).
 # In the repo as scripts/gate/ci_job_started.sh; deployed on aftermath as /Users/Shared/hiwave-ci/job-started.sh.
 D=${CI_HOOK_DIR:-/Users/Shared/hiwave-ci}
-CAP=${CI_WAIT_CAP_S:-2700}; POLL=${CI_WAIT_POLL_S:-5}; STARVE=${CI_STARVE_MIN:-20}
+CAP=${CI_WAIT_CAP_S:-2700}; POLL=${CI_WAIT_POLL_S:-5}; STARVE=${CI_STARVE_MIN:-20}; TURN=${CI_TURN_S:-600}
 K="${GITHUB_RUN_ID:-0}.${GITHUB_JOB:-job}.$$"
 W="$D/locks/ci.waiting.$K"
 Y="$D/locks/ci.yield.$K"
@@ -59,16 +61,36 @@ starved() {   # 0 when a timed run has waited on gate.handed for STARVE minutes 
 }
 # starved first: a run in its settle (gate.busy up) that has also waited 20+ min must see ci.yield.*, not ci.waiting.*,
 # or it backs off for one more settle (R1 6412787729 nit).
-blocked() { if starved; then why=yield; elif held; then why=busy; else return 1; fi; }
+blocked() { if starved; then why=yield; elif held; then why=busy; elif crowded; then why=turn; else return 1; fi; }
+turn0=""; turn_over=""
+crowded() {   # a full check runs and so does another CI job
+  local b k
+  [ -z "$turn_over" ] && live "$D/gate.full" || return 1
+  for b in $(find "$D/locks" -name 'ci.busy.*' -mmin -180 2>/dev/null); do   # an older one is of a job that never said it ended
+    k=${b##*/ci.busy.}
+    [ "$b" = "$B" ] || compgen -G "$D/locks/ci.waiting.$k.*" >/dev/null || compgen -G "$D/locks/ci.yield.$k.*" >/dev/null || { beside=${k#*.}; return 0; }
+  done
+  return 1
+}
 # Claim, then look again: the gate side takes the machine only when no ci.busy.* is unmatched by a ci.waiting.* (or a
 # ci.yield.*), so claiming before the last check closes the gap between "gate.busy gone" and "CI marked busy". The
-# claim is made only when the way looks clear, so a waiting job does not flash ci.busy.* on every poll.
+# claim is made only when the way looks clear, so a waiting job does not flash ci.busy.* on every poll. Its own
+# ci.waiting.* and ci.yield.* come down before the last check: beside one of them its ci.busy.* counts for nobody.
 t0=$(date +%s); waited=""; yielded=""
 while :; do
   if ! blocked; then
     stamp > "$B" 2>/dev/null
+    rm -f "$W" "$Y"
     blocked || break
     rm -f "$B"
+  fi
+  if [ "$why" = turn ]; then
+    [ -n "$turn0" ] || { turn0=$(date +%s); note "waits for CI job $beside: a full check runs ($(sed 's/ pid [0-9]*$//' "$D/gate.full" 2>/dev/null))"; echo "waiting for another CI job on this machine to end, $((TURN / 60)) min at most"; }
+    if [ $(( $(date +%s) - turn0 )) -ge "$TURN" ]; then
+      turn_over=1; note "goes ahead beside CI job $beside after $(( $(date +%s) - turn0 )) s"
+      continue
+    fi
+    waited=1; yielded=1   # not counted as CI: a timed run may begin meanwhile
   fi
   # A job that has yielded once stays a yielder (ci.yield.*): ci.waiting.* in the settle sends the timed run back.
   # Switching to yielding takes its ci.waiting.* down, or the gate's quiet check would count it (R2 6396645373).
@@ -94,6 +116,7 @@ while :; do
     break
   fi
   sleep "$POLL"
+  [ "$why" != turn ] || sleep "0.$((RANDOM % 10))"   # two that wait do not look in the same moment for ever
 done
 rm -f "$W" "$Y"
 [ -n "$waited" ] && note "started after waiting $(( $(date +%s) - t0 )) s"

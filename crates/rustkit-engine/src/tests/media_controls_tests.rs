@@ -463,11 +463,12 @@ const STATES: &str =
 
 /// The media element's state as the page script sets it, `play()` and `pause()` logged.
 const STUB: &str = "<script>\
-    var log = [], st = { paused: true, ns: 1, rs: 4, d: 2, vol: 1 };\
+    var log = [], st = { paused: true, ns: 1, rs: 4, d: 2, vol: 1, w: 480 };\
     var P = HTMLMediaElement.prototype;\
     [['paused', 'paused'], ['networkState', 'ns'], ['readyState', 'rs'], ['duration', 'd']].forEach(function (k) {\
         Object.defineProperty(P, k[0], { get: function () { return st[k[1]]; }, configurable: true });\
     });\
+    Object.defineProperty(HTMLVideoElement.prototype, 'videoWidth', { get: function () { return st.w; }, configurable: true });\
     Object.defineProperty(P, 'volume', { get: function () { return st.vol; },\
         set: function (v) { st.vol = v; log.push('volume'); }, configurable: true });\
     P.play = function () { log.push('play'); st.paused = false; this.dispatchEvent(new Event('play'));\
@@ -621,6 +622,50 @@ fn the_bar_hides_while_playing_with_the_pointer_away() {
     assert!(shown(&engine, view), "paused: shown");
 }
 
+/// A bar that hid and came back is where it was (Chrome: at the bottom, as while paused), so
+/// two clicks at one place pause and play again.
+#[test]
+fn the_bar_comes_back_where_it_was() {
+    let play = "-webkit-media-controls-play-button";
+    let want = chrome_box(&states(), "paused", play);
+    let at = want.map(|b| [(b[0] + b[2] / 2.0) as f32, (b[1] + b[3] / 2.0) as f32]).unwrap();
+    let paused = |e: &mut Engine, v| script(e, v, "String(document.getElementById('m').paused)");
+    let (mut engine, view) = load(&page(&format!("{STUB}{VIDEO_480}")));
+    let got = part_box(&engine, view, play);
+    assert!(near(got, want), "at first: {got:?}, Chrome {want:?}");
+    engine.mouse_move_at_point(view, 700.0, 550.0);
+    script(&mut engine, view, "document.getElementById('m').play()");
+    pump_ms(&mut engine, view, 1500);
+    assert_eq!(part_box(&engine, view, play), None, "gone while playing");
+    engine.mouse_move_at_point(view, at[0], at[1]);
+    pump_ms(&mut engine, view, 400);
+    let got = part_box(&engine, view, play);
+    assert!(near(got, want), "back: {got:?}, Chrome {want:?}");
+    engine.click_at_point(view, at[0], at[1]);
+    assert_eq!(paused(&mut engine, view), "String(\"true\")");
+    engine.click_at_point(view, at[0], at[1]);
+    assert_eq!(paused(&mut engine, view), "String(\"false\")");
+}
+
+/// A `<video>` that plays sound without a picture keeps its bar (Chrome, over 5 s with the
+/// mouse away; with a picture it is gone by then).
+#[test]
+fn the_bar_stays_when_there_is_no_picture() {
+    let r: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-24/media_controls_sound_only_cft148.json")).unwrap();
+    assert_eq!(r["chrome"], "148.0.7778.216");
+    for (case, width) in [("video", 0), ("picture", 480)] {
+        let last = r["cases"][case].as_array().unwrap().last().unwrap();
+        assert_eq!((last["paused"].as_bool(), last["w"] == 0), (Some(false), width == 0), "{case}");
+        let (mut engine, view) = load(&page(&format!("{STUB}<script>st.w = {width};</script>{VIDEO_480}")));
+        engine.mouse_move_at_point(view, 700.0, 550.0);
+        script(&mut engine, view, "document.getElementById('m').play()");
+        pump_ms(&mut engine, view, 1500);
+        let shown = part_box(&engine, view, "-webkit-media-controls-panel").is_some();
+        assert_eq!(shown, last["panel"]["display"] != "none", "{case}");
+    }
+}
+
 /// The pointer on the mute button opens the volume slider: the container widens to the
 /// left (Chrome: 116 wide), the slider 52 wide, a dark hover background behind both.
 #[test]
@@ -768,4 +813,51 @@ fn space_plays_and_pauses_the_focused_video() {
         script(&mut engine, view, "String(log.join())"),
         "String(\"play\")"
     );
+}
+
+fn mouse_receipt() -> serde_json::Value {
+    let r: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../docs/diagnostics/2026-12-24/media_controls_mouse_cft148.json")).unwrap();
+    assert_eq!(r["chrome"], "148.0.7778.216");
+    r
+}
+
+/// The bar of a playing video hides when the mouse leaves after it was clicked; reached with the
+/// keyboard it stays, also when it had been clicked before.
+#[test]
+fn a_clicked_bar_hides_and_one_reached_by_keyboard_stays() {
+    let r = mouse_receipt();
+    let tab = |e: &mut Engine, v| {
+        e.handle_text_key(v, 0x09, "", false, false, false);
+        e.handle_key_up(v, 0x09, "", false, false, false);
+    };
+    let mut failures = Vec::new();
+    for (case, clicks, tabs) in [("click", 2, 0), ("key", 0, 2), ("key on", 0, 2), ("click then key", 2, 1)] {
+        let (mut engine, view) = load(&page(&format!("<button id=b style='position:absolute;top:500px'>b</button>{STUB}{VIDEO_480}")));
+        script(&mut engine, view, "var m = document.getElementById('m'); document.getElementById('b').focus()");
+        engine.mouse_move_at_point(view, 24.0, 312.0);
+        script(&mut engine, view, "m.play()");
+        for _ in 0..clicks {
+            // The press moves the focus; the release clicks.
+            engine.mouse_down_at_point(view, 24.0, 312.0);
+            engine.click_at_point(view, 24.0, 312.0);
+        }
+        for _ in 0..tabs {
+            tab(&mut engine, view);
+        }
+        // The clicks reached the button.
+        let calls = if clicks == 2 { "play pause play" } else { "play" };
+        assert_eq!(script(&mut engine, view, "log.join(' ')"), format!("String(\"{calls}\")"), "{case}");
+        engine.mouse_move_at_point(view, 700.0, 550.0);
+        pump_ms(&mut engine, view, 1500);
+        if case == "key on" {
+            tab(&mut engine, view);
+            pump_ms(&mut engine, view, 1500);
+        }
+        let shown = part_box(&engine, view, "-webkit-media-controls-panel").is_some();
+        if shown != (r["cases"][case]["away"]["panel"]["display"] != "none") {
+            failures.push(format!("{case}: shown {shown}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

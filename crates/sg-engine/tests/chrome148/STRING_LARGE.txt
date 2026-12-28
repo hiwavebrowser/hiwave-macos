@@ -1,0 +1,29 @@
+==== sg-case a8f66acda62466d2
+1048576 RangeError RangeError RangeError RangeError RangeError RangeError RangeError 1048576 RangeError RangeError RangeError RangeError RangeError
+# ok
+==== sg-case 16cb5953f10b0ddd
+10000 9001 9998 bab 5001 10000 5000 20001 b xyzxy 20000 10000 ab b true false 10000 9999
+# ok
+==== sg-case 91457b2ad0a6f41f
+-1 -1 -1 -1 false 1 200000 -1 100000 -1 100000 0
+# ok
+==== sg-case 4e22461aa939011f
+24527
+60429
+3000
+6000 true
+1000
+# ok
+==== sg-case b8fd85f138278bfb
+1 50001 50001 0 50002
+128512 20001
+22890 22890
+# ok
+==== sg-case dc5d4dd32d81ec5c
+1048578 x.s
+RangeError: Invalid string length
+y.s
+# ok
+==== sg-case 71445707431447eb
+true false 65533 true B true
+# ok

@@ -4,12 +4,17 @@
 //! It wraps `rustkit_engine::Engine` and provides a WRY-like interface.
 
 
+mod tab_history;
+
+pub(crate) use tab_history::tab_closed;
+use tab_history::{Entry, TabHistories};
+
 use super::shield_adapter::create_shield_interceptor_for_view;
 use super::webview::IWebContent;
 use hiwave_core::{HiWaveError, HiWaveResult};
 use rustkit_engine::{
     connect, content_thread_enabled, ContentThread, DialogAnswer, DialogReply, DialogRequest, EngineBuilder, EngineViewId, FrameCommit,
-    LoadState, PageCmd, PageEndpoint, PageEvent, PageHandle, PageInput, WindowSurface,
+    LoadBy, LoadState, PageCmd, PageEndpoint, PageEvent, PageFailure, PageHandle, PageInput, WindowSurface,
 };
 use rustkit_viewhost::Bounds;
 use std::cell::{Cell, RefCell};
@@ -63,6 +68,64 @@ pub struct ChromeUpdates {
     /// The last load asked for has replaced the document, or ended without
     /// doing so: an address shown while it was pending is over.
     pub settled: bool,
+    /// Where Back and Forward lead may have changed.
+    pub history: bool,
+}
+
+/// PAGE-RECOVERY: what the view told its page thread that a new thread must
+/// hear again, and what happened to the old ones.
+#[derive(Default)]
+struct Recovery {
+    bounds: Cell<Option<Bounds>>,
+    /// The app's own page in an app-owned view, loaded again after a failure.
+    app_page: RefCell<Option<String>>,
+    /// The page that failed: what Reload loads while its error page shows.
+    failed_url: RefCell<Option<String>>,
+    /// The page asked for, until it is on screen or its load has ended. `current_url` cannot say:
+    /// a loading page reports the address of the document it has not replaced yet.
+    asked_url: RefCell<Option<String>>,
+    /// The latest restarts. A page that fails again and again is left alone.
+    restarts: RefCell<Vec<Instant>>,
+    /// An app-owned view was restarted: the app sends its state again.
+    restarted: Cell<bool>,
+}
+
+/// This many restarts within [`RESTART_WINDOW`], then the view stays as it
+/// is until the person loads something.
+const RESTARTS_MAX: usize = 3;
+const RESTART_WINDOW: Duration = Duration::from_secs(60);
+
+/// The page shown in place of one that failed. `url` is the failed page's.
+fn failed_page_html(failure: PageFailure, url: Option<&str>) -> String {
+    let (title, text) = match failure {
+        PageFailure::Crashed => (
+            "This page stopped working",
+            "Something went wrong in HiWave while it was showing this page. Your other tabs are not affected.",
+        ),
+        PageFailure::Hung => (
+            "This page stopped responding",
+            "HiWave closed it so that you can go on. Your other tabs are not affected.",
+        ),
+    };
+    // Only what a page may open itself; anything else is reloaded from the toolbar.
+    let reload = url
+        .filter(|u| Url::parse(u).is_ok_and(|u| matches!(u.scheme(), "http" | "https")))
+        .map(|u| {
+            // A JSON string, with nothing in it that could end the script element.
+            let target = serde_json::Value::from(u).to_string().replace('<', "\\u003c");
+            format!(
+                "<button id=\"reload\" autofocus>Reload</button><script>document.getElementById('reload')\
+                 .addEventListener('click', function () {{ location.replace({target}); }});</script>"
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\"><title>{title}</title><style>\
+         body{{margin:0;padding:96px 24px;background:#fff;color:#1f2937;font:16px -apple-system,sans-serif;text-align:center}}\
+         h1{{font-size:24px;font-weight:600}}p{{max-width:480px;margin:16px auto 24px;line-height:1.5;color:#4b5563}}\
+         button{{padding:8px 20px;border:1px solid #0891b2;border-radius:6px;background:#0891b2;color:#fff;font-size:14px}}\
+         </style></head><body><h1>{title}</h1><p>{text}</p>{reload}</body></html>"
+    )
 }
 
 pub struct RustKitView {
@@ -78,6 +141,8 @@ pub struct RustKitView {
     /// The page, when `HIWAVE_CONTENT_THREAD` is set. The window does not
     /// join it.
     content: Option<ContentThread>,
+    /// PAGE-RECOVERY: what a replacement for a failed page thread needs.
+    recovery: Recovery,
     /// NSView, GPU surface and renderer. Created on this thread, and only
     /// when the page is on the content thread. The flag-off engine still
     /// owns its own presenter.
@@ -96,10 +161,20 @@ pub struct RustKitView {
     /// The tabs the page asked to open, harvested on the content-thread path with the
     /// navigation id they came from, until taken (WINDOW-OPEN).
     open_requests: RefCell<Vec<(rustkit_engine::OpenRequest, u64)>>,
+    /// WINDOW-CLOSE: the page asked to close its tab (the asking document's navigation id),
+    /// harvested on the content-thread path until taken; and the tab rights last sent to the page.
+    close_asked: Cell<Option<u64>>,
+    close_rights: Cell<Option<rustkit_engine::CloseRights>>,
+    /// The files the page asked to save, until taken.
+    downloads: RefCell<Vec<rustkit_engine::PageDownload>>,
     /// The initiator of the navigation `script_nav` holds, until it is taken.
     harvested_initiator: RefCell<String>,
     /// Newest commit whose navigation is still the one on screen.
     latest_commit: RefCell<Option<FrameCommit>>,
+    /// When the picture of a document the page has left is cleared, if its
+    /// next one has not drawn by then ([`Self::clear_left_page`]).
+    clear_at: Cell<Option<Instant>>,
+    picture_hold: Cell<Duration>,
     window_scroll: RefCell<rustkit_engine::WindowScroll>,
     wheel_mark: Cell<Option<rustkit_engine::InputMark>>,
     /// The view's region when it is stacked over another view (CH3.A3b,
@@ -135,8 +210,8 @@ pub struct RustKitView {
     /// documents it loads with `load_html_internal` get the app bridge.
     /// A content view never does.
     app_owned: Cell<bool>,
-    /// Current zoom level.
-    zoom_level: RefCell<f64>,
+    /// Device px per point the page was last told of.
+    backing: Cell<f64>,
     /// What the page was last told about being shown ([`Self::set_page_visible`]).
     visible: RefCell<bool>,
     /// Loading state.
@@ -152,10 +227,10 @@ pub struct RustKitView {
     /// Counter for blocked requests (shared with shield).
     #[allow(dead_code)]
     blocked_counter: Option<Arc<AtomicU64>>,
-    /// Navigation history stack.
-    history: RefCell<Vec<Url>>,
-    /// Current position in navigation history.
-    history_index: RefCell<usize>,
+    /// Where the tab on screen has been, and every other tab shown here.
+    history: RefCell<TabHistories>,
+    /// The view was asked to load a URL.
+    navigated: Cell<bool>,
     /// The next `wry_load_url` replaces the current history entry instead
     /// of adding one: the page's script asked for a replace navigation
     /// (`take_script_navigation`).
@@ -222,21 +297,14 @@ struct PendingLoad {
 /// is not cut by it; the script budgets bound that.
 const LOAD_SLICE: Duration = Duration::from_millis(8);
 
+/// How long the page before may stay on screen once the next one has replaced
+/// it and has not drawn. Chrome 148 goes blank after about 4 s (3.8 s on the
+/// same site, 4.2 s across sites, with a style sheet that took 9 s).
+const PICTURE_HOLD: Duration = Duration::from_secs(4);
+
 /// How long a load that was cancelled may take to unwind before it is
 /// dropped where it stands.
 const CANCEL_UNWIND: Duration = Duration::from_secs(2);
-
-/// Script budget for pages in the live app. The engine default (5 s) is
-/// what parity-capture and the board keep; a person waits longer than a
-/// capture does, and YouTube's 10.8 MB base module alone ran past 5 s and
-/// left the page white (owner, 2026-10-06).
-///
-/// 15 s, down from 60 s (owner, 2026-10-08): scripts run on the window's
-/// thread, so a script that never yields freezes the window until this
-/// budget is spent (#616 stops it at its next host call only then). ebay's
-/// new module graph held the window for the full minute. Nothing loaded in
-/// the hand tests of 2026-10-08 needed more than about 8 s.
-const LIVE_SCRIPT_BUDGET_MS: u64 = 15_000;
 
 /// The longest the script of one turn after the load may run: the timer
 /// callbacks and response handlers of one pass of the live loop, or the
@@ -645,7 +713,8 @@ pub(crate) fn clear_saved_cookies(data_dir: &std::path::Path) -> Result<(), Stri
 /// `Event::LoopDestroyed` after the main window's `CloseRequested`, finds nothing left to do.
 #[cfg(not(test))]
 pub(crate) fn close_profile_on_exit() {
-    if !rustkit_engine::flush_site_storage() {
+    // Closed, not only flushed: a quick restart then gets the file at once.
+    if !rustkit_engine::close_site_storage() {
         warn!("site storage: localStorage writes did not finish before exit");
     }
     let profile = {
@@ -740,13 +809,9 @@ fn content_engine_builder() -> EngineBuilder {
     if turn_budget != LIVE_TURN_BUDGET_MS {
         warn!(budget_ms = turn_budget, default_ms = LIVE_TURN_BUDGET_MS, "Live turn budget raised for a stress run");
     }
-    // HiWave's one network identity (docs/NETWORK_IDENTITY.md): a
-    // Chromium-family compatibility UA naming the pinned Chrome major, with
-    // HiWave as the product token, the same on the wire (with its client
-    // hints) and on `navigator`. A bare "HiWave/1.0 RustKit/1.0" got us
-    // rate-limited as a scraper even by Wikimedia (2026-08-05), and the
-    // Safari 17.4 claim before this did not match how we connect.
-    let builder = EngineBuilder::new();
+    // The settings of every page in the app are in one place, which tests of a page's behaviour use too;
+    // here is only what a test must not have.
+    let builder = EngineBuilder::new().with_config(rustkit_engine::EngineConfig::as_the_app());
     // MEDIA-AVF step 3: media players on the main-thread host (AppKit's main thread
     // drains its queue).
     #[cfg(target_os = "macos")]
@@ -754,33 +819,9 @@ fn content_engine_builder() -> EngineBuilder {
     #[cfg(feature = "test-hooks")]
     let builder = builder.replay_proxy(replay_proxy_from_env());
     builder
-        .user_agent(rustkit_engine::identity::user_agent())
-        .javascript_enabled(true)
-        .cookies_enabled(true)
-        .script_budget_ms(LIVE_SCRIPT_BUDGET_MS)
-        // No timer or frame runs after `load` ahead of real time
-        // (TOPLEVEL-CLOCK-REAL): with the engine's 5 s horizon the app ran
-        // up to 5 s of a page's timers at once and its clock jumped.
-        .timer_horizon_ms(rustkit_engine::LIVE_TIMER_HORIZON_MS)
-        // A script still running at the budget is stopped: scripts run on
-        // the window's thread, and ebay.com's module graph held it for
-        // minutes (owner had to kill the app, 2026-10-08).
-        .interrupt_scripts_at_budget(true)
         .live_turn_budget_ms(turn_budget)
-        // A running script is stopped at 30 s, apart from the allowance
-        // above (never below it: a raised stress budget raises the stop).
-        .live_script_stop_ms(rustkit_engine::LIVE_SCRIPT_STOP_MS)
-        // The event loop loads what a page's script asks for
-        // (`take_script_navigation`), so a page that has asked to leave is
-        // not kept waiting for images its scripts added.
-        .follows_script_navigation(true)
         // Copy, cut and paste use the system clipboard (CH2.E3).
         .system_clipboard(!cfg!(test))
-        // What a page asks of the network after its `load` event (beacons,
-        // pixels, metrics fetches that may never stop) is the live loop's:
-        // it neither holds the window thread inside the load nor delays
-        // PageLoaded. 3.3 s of the eBay listing's 17.7 s hold was this.
-        .post_load_requests_live(true)
 }
 
 /// `HIWAVE_RENDER_EVERY_WAKE=1`: draw at every wake of the event loop,
@@ -796,6 +837,16 @@ fn render_every_wake() -> bool {
 pub struct ContentShield {
     pub switch: Arc<AtomicBool>,
     pub exceptions: hiwave_shield::SiteExceptions,
+}
+
+thread_local! {
+    static KEYBOARD_MOVES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How often the app gave the keyboard to a view of its window: a click, a shortcut, a load. An answer that comes late
+/// compares it.
+pub(crate) fn keyboard_moves() -> u64 {
+    KEYBOARD_MOVES.with(std::cell::Cell::get)
 }
 
 impl RustKitView {
@@ -834,8 +885,10 @@ impl RustKitView {
         let counter_clone = blocked_counter.clone();
         if let Some((shield, counter)) = shield.zip(blocked_counter) {
             info!("RustKit engine with shield ad-blocking enabled");
+            let filter = hiwave_shield_intercept::script_filter(Some(shield.switch.clone()), Some(shield.exceptions.clone()));
             let interceptor = create_shield_interceptor_for_view(counter, shield.switch, shield.exceptions);
             builder = builder.request_interceptor(interceptor);
+            builder = builder.script_filter(filter);
         }
 
         let (handle, endpoint, content, surface, host_view, view_id) = if content_thread_enabled() {
@@ -878,15 +931,11 @@ impl RustKitView {
             )
         };
 
-        Ok(Self::from_parts(
-            handle,
-            endpoint,
-            content,
-            surface,
-            view_id,
-            counter_clone,
-            host_view,
-        ))
+        let view = Self::from_parts(handle, endpoint, content, surface, view_id, counter_clone, host_view);
+        // The first document is laid out at the display's scale, not laid out twice.
+        view.set_bounds_internal(bounds)?;
+        info!(scale = view.backing.get(), width = bounds.width, height = bounds.height, "Display scale (size in points)");
+        Ok(view)
     }
 
     /// A flag-off content view with no window (tests).
@@ -928,6 +977,23 @@ impl RustKitView {
         Self::from_parts(Some(handle), Some(Rc::new(RefCell::new(endpoint))), None, None, Some(view_id), None, 0)
     }
 
+    /// The newest frame the page published to this content-thread view, as (navigation
+    /// generation, generation); `None` before the first or on the inline path (tests: VT2's
+    /// hidden page publishes none).
+    #[cfg(test)]
+    pub(crate) fn published_frame_for_test(&self) -> Option<(u64, u64)> {
+        self.harvest();
+        self.latest_commit.borrow().as_ref().map(|c| (c.nav_generation, c.generation))
+    }
+
+    /// The viewport the newest published frame was laid out for, in CSS pixels (tests: VT2's
+    /// first frame after showing a page that was resized while hidden).
+    #[cfg(test)]
+    pub(crate) fn published_size_for_test(&self) -> Option<(u32, u32)> {
+        self.harvest();
+        self.latest_commit.borrow().as_ref().map(|c| c.laid_out_for)
+    }
+
     /// [`Self::headless_content`] on `builder`: the app's content builder
     /// with a test's own budget and stop (#1612: the H19 pins check the stop
     /// logic at 2 s, not the wall-clock 30 s).
@@ -956,12 +1022,18 @@ impl RustKitView {
             endpoint,
             content,
             surface,
+            recovery: Recovery::default(),
             accepted_nav: Cell::new(0),
             script_nav: RefCell::new(None),
             script_nav_initiator: RefCell::new(String::new()),
             open_requests: RefCell::new(Vec::new()),
+            close_asked: Cell::new(None),
+            close_rights: Cell::new(None),
+            downloads: RefCell::default(),
             harvested_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
+            clear_at: Cell::new(None),
+            picture_hold: Cell::new(PICTURE_HOLD),
             window_scroll: RefCell::default(),
             wheel_mark: Cell::new(None),
             region: RefCell::new(None),
@@ -976,14 +1048,14 @@ impl RustKitView {
             internal_reads: RefCell::new(Vec::new()),
             dialog: RefCell::new(None),
             app_owned: Cell::new(false),
-            zoom_level: RefCell::new(1.0),
+            backing: Cell::new(1.0),
             visible: RefCell::new(true),
             loading: RefCell::new(false),
             page_focused: std::cell::Cell::new(false),
             page_text_focused: std::cell::Cell::new(false),
             blocked_counter: counter_clone,
-            history: RefCell::new(Vec::new()),
-            history_index: RefCell::new(0),
+            history: RefCell::default(),
+            navigated: Cell::new(false),
             replace_next: Cell::new(false),
             live_clock: Cell::new(Instant::now()),
             next_turn_at: Cell::new(None),
@@ -1082,6 +1154,10 @@ impl RustKitView {
                 PageEvent::InternalRead { payload, nav_id } => {
                     self.internal_reads.borrow_mut().push((*nav_id, payload.clone()));
                 }
+                PageEvent::Download(file) => self.downloads.borrow_mut().push(file.clone()),
+                PageEvent::LoadState { state: LoadState::Committed, nav_id } => {
+                    self.history.borrow_mut().shown.brought_by(*nav_id);
+                }
                 _ => self.pointer_event(event),
             }
         }
@@ -1113,11 +1189,12 @@ impl RustKitView {
         if !self.is_open() {
             return None;
         }
+        self.follow_display();
         if self.content.is_some() {
             // The content thread pumps itself. This thread only reads what
             // the page has already published.
             self.harvest();
-            return None;
+            return self.clear_left_page();
         }
         self.live_runtime.as_ref()?;
         let started = Instant::now();
@@ -1174,54 +1251,74 @@ impl RustKitView {
         self.submit(PageCmd::Render { every: render_every_wake() });
     }
 
-    /// Go back in this view's navigation history.
-    ///
-    /// Uses the view-local history Vec (every navigate() and load records
-    /// into it, including engine link clicks routed through
-    /// UserEvent::Navigate). NOT the SessionHistory-canonical shape from
-    /// the fleet pin — the full #81-style port is the named follow-up; this
-    /// makes the button work tonight without inventing a third stack.
+    /// Go back in the tab's history. Whether there was anywhere to go.
     pub fn nav_back(&self) -> bool {
-        let target = {
-            let mut index = self.history_index.borrow_mut();
-            if *index == 0 {
-                return false;
-            }
-            *index -= 1;
-            self.history.borrow()[*index].clone()
-        };
-        *self.current_url.borrow_mut() = Some(target.to_string());
-        self.load_url_blocking(target.as_str());
+        self.step_history(-1)
+    }
+
+    /// Go forward in the tab's history.
+    pub fn nav_forward(&self) -> bool {
+        self.step_history(1)
+    }
+
+    fn step_history(&self, delta: isize) -> bool {
+        let step = self.history.borrow().shown.step(delta, *self.loading.borrow());
+        let Some((entry, url)) = step else { return false };
+        *self.current_url.borrow_mut() = Some(url.to_string());
+        let by = LoadBy::repeating(self.history.borrow().shown.load_of(entry));
+        self.load_entry(entry, &url, by);
         true
     }
 
-    /// Go forward in this view's navigation history.
-    pub fn nav_forward(&self) -> bool {
-        let target = {
-            let mut index = self.history_index.borrow_mut();
-            let len = self.history.borrow().len();
-            if *index + 1 >= len {
-                return false;
-            }
-            *index += 1;
-            self.history.borrow()[*index].clone()
-        };
-        *self.current_url.borrow_mut() = Some(target.to_string());
-        self.load_url_blocking(target.as_str());
-        true
+    /// Load `url`, asked for by `by`, and, once its page is there, put it in the tab's history.
+    fn load_entry(&self, entry: Entry, url: &Url, by: LoadBy) {
+        self.navigated.set(true);
+        if self.content.is_some() {
+            self.load_url_blocking(url.as_str(), by);
+            self.history.borrow_mut().shown.expect(self.accepted_nav.get(), entry, url.clone());
+        } else {
+            // Flag off the address does not wait for its page. The page says which load brought it (`drop_events`);
+            // what the one before it said is read first.
+            self.cancel_load();
+            self.drop_events();
+            self.history.borrow_mut().shown.apply_unseen(entry, url.clone());
+            self.load_url_blocking(url.as_str(), by);
+        }
+        self.chrome_updates.borrow_mut().history = true;
     }
 
     /// Whether this view was sent to any URL yet.
     pub fn has_navigated(&self) -> bool {
-        !self.history.borrow().is_empty()
+        self.navigated.get()
+    }
+
+    /// A load answered with a file to save is no page: Reload, Back and Forward would ask for the file again.
+    /// With a page on screen the content thread has already said so (`PageEvent::Url`).
+    fn undo_load(&self, file: &rustkit_engine::PageDownload) {
+        let Some(asked) = file.navigation() else { return };
+        let is_last = self.current_url.borrow().as_deref().is_some_and(|url| Url::parse(url).is_ok_and(|url| url == *asked));
+        if !is_last {
+            return;
+        }
+        let mut history = self.history.borrow_mut();
+        history.shown.undo_unseen();
+        self.current_url.replace(history.shown.current().filter(|_| !file.leaves_no_page()).map(Url::to_string));
+        self.chrome_updates.borrow_mut().history = true;
     }
 
     /// Reload the current page.
     pub fn nav_reload(&self) -> bool {
-        let url = self.current_url.borrow().clone();
+        let failed = self.recovery.failed_url.borrow().clone();
+        let url = failed.or_else(|| self.current_url.borrow().clone());
         match url {
             Some(u) => {
-                self.load_url_blocking(&u);
+                // PAGE-RECOVERY: the error page is `about:blank`; this is the address the person sees.
+                *self.current_url.borrow_mut() = Some(u.clone());
+                let load = Url::parse(&u).ok().and_then(|url| self.history.borrow().shown.load_again(&url));
+                self.load_url_blocking(&u, LoadBy::repeating(load));
+                let url = Url::parse(&u).map(String::from).unwrap_or(u);
+                self.history.borrow_mut().shown.asked_again(self.accepted_nav.get(), &url);
+                self.chrome_updates.borrow_mut().history = true;
                 true
             }
             None => false,
@@ -1241,6 +1338,13 @@ impl RustKitView {
         }
     }
 
+    /// Who asked for `url`, queued ahead of its load as [`Self::set_storage_tab`] is.
+    pub fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        if let Ok(url) = Url::parse(url) {
+            self.submit_queued(PageCmd::LoadAskedBy { url, by });
+        }
+    }
+
     /// #1839 R2: the next page loaded here is the app's tab `tab`'s
     /// (`PageCmd::SetStorageTab`), so its `sessionStorage` is that tab's.
     /// Queued ahead of the load that shows the tab.
@@ -1255,7 +1359,9 @@ impl RustKitView {
     pub fn set_storage_tab(&self, tab: u64) -> bool {
         let before = self.page_tab.replace(Some(tab));
         self.submit_queued(PageCmd::SetStorageTab { tab });
-        if before.is_some_and(|before| before != tab) {
+        if let Some(before) = before.filter(|before| *before != tab) {
+            self.history.borrow_mut().switch(before, tab);
+            self.chrome_updates.borrow_mut().history = true;
             let mut latest = self.latest_commit.borrow_mut();
             *latest = latest.take().map(|frame| frame.emptied());
             self.emptied.set(true);
@@ -1272,8 +1378,10 @@ impl RustKitView {
         self.page_tab.get()
     }
 
-    /// Route OS keyboard delivery to the content view (first responder).
+    /// Route OS keyboard delivery to the content view (first responder). Away from the chrome, the address bar must let
+    /// go of the focus too (`address_bar::bar_lets_go`).
     pub fn grab_keyboard(&self) {
+        KEYBOARD_MOVES.with(|n| n.set(n.get() + 1));
         if let Some(surface) = &self.surface {
             surface.borrow().grab_keyboard();
             return;
@@ -1293,6 +1401,12 @@ impl RustKitView {
         shift: bool,
         alt: bool,
     ) -> bool {
+        self.handle_text_key_with(key_code, key, (ctrl, shift, alt, false))
+    }
+
+    /// [`Self::handle_text_key`] with Cmd told apart from Ctrl: `mods` is (ctrl, shift, alt, meta).
+    pub fn handle_text_key_with(&self, key_code: u32, key: &str, mods: (bool, bool, bool, bool)) -> bool {
+        let (ctrl, shift, alt, meta) = mods;
         if self.content.is_some() {
             // The page scrolls an unhandled key itself. Returning before
             // the reply arrives tells the window not to scroll as well.
@@ -1303,6 +1417,7 @@ impl RustKitView {
                 ctrl,
                 shift,
                 alt,
+                meta,
                 reply,
             }));
             return true;
@@ -1314,6 +1429,7 @@ impl RustKitView {
                 ctrl,
                 shift,
                 alt,
+                meta,
                 reply,
             })
         })
@@ -1355,17 +1471,23 @@ impl RustKitView {
         }));
     }
 
+    /// A dead key with no text field to compose in: the page hears it by name and place, and nothing is typed.
+    pub fn handle_dead_key(&self, code: &'static str, up: bool, mods: (bool, bool, bool)) {
+        self.submit(PageCmd::Input(PageInput::DeadKey { code, up, mods }));
+    }
+
     /// Enter in the focused field: the page hears `keydown` and `submit`,
     /// and this is the URL to navigate to when its form submits. `None`
     /// when there is no form, a listener cancelled, or the form is not a
     /// GET.
-    pub fn form_submit_url(&self) -> Option<String> {
+    pub fn form_submit_url(&self, mods: (bool, bool, bool, bool)) -> Option<String> {
         if self.content.is_some() {
             // Enter is a key. The page submits the focused form and emits
             // NavigateRequested; this does not wait for that URL.
             return None;
         }
-        self.ask(|reply| PageCmd::Input(PageInput::FormSubmit { reply }))
+        let (ctrl, shift, alt, meta) = mods;
+        self.ask(|reply| PageCmd::Input(PageInput::FormSubmit { ctrl, shift, alt, meta, reply }))
             .flatten()
     }
 
@@ -1456,11 +1578,18 @@ impl RustKitView {
         if !self.is_open() {
             return;
         }
+        // Chrome 148 (hidden_tab_cft148.json): hidden, `blur` then `visibilitychange`; shown,
+        // `visibilitychange` then `focus`.
+        if !shown {
+            self.submit_queued(PageCmd::Input(PageInput::TabFocus { focused: false }));
+        }
         if *self.visible.borrow() != shown {
             *self.visible.borrow_mut() = shown;
             self.submit_queued(PageCmd::SetVisible { visible: shown });
         }
-        self.submit_queued(PageCmd::Input(PageInput::TabFocus { focused: shown }));
+        if shown {
+            self.submit_queued(PageCmd::Input(PageInput::TabFocus { focused: true }));
+        }
     }
 
     /// [`Self::submit`] that never drops: an inline page busy with a load
@@ -1545,9 +1674,26 @@ impl RustKitView {
         self.submit(PageCmd::ArmOpenPost { url: url.to_string(), post });
     }
 
+    /// WINDOW-OPEN: this view's next load of `url` is a tab the page at `from` opened (VIEW-PER-TAB).
+    pub fn arm_opener(&self, url: &str, from: Option<Url>) {
+        self.submit(PageCmd::ArmOpener { url: url.to_string(), from });
+    }
+
     /// WINDOW-OPEN: forget a POST this view armed for `url`: its new tab loads in another view.
     pub fn disarm_open_post(&self, url: &str) {
         self.submit(PageCmd::DisarmOpenPost { url: url.to_string() });
+    }
+
+    /// The files the page asked to save since the last call, oldest first.
+    pub fn take_downloads(&self) -> Vec<rustkit_engine::PageDownload> {
+        if self.content.is_some() {
+            self.harvest();
+        }
+        let files = self.downloads.take();
+        for file in &files {
+            self.undo_load(file);
+        }
+        files
     }
 
     pub fn take_open_requests(&self) -> Vec<rustkit_engine::OpenRequest> {
@@ -1562,6 +1708,33 @@ impl RustKitView {
         }
         self.ask(|reply| PageCmd::Input(PageInput::TakeOpenRequests { reply }))
             .unwrap_or_default()
+    }
+
+    /// WINDOW-CLOSE: what the page may do with its tab's `window.close()`: `opened_by_page`, and
+    /// whether the tab has been on one document only (its history here). Sent when it changes.
+    pub fn set_close_rights(&self, opened_by_page: bool) -> rustkit_engine::CloseRights {
+        let one_document = self.history.borrow().shown.len() <= 1;
+        let rights = rustkit_engine::CloseRights { opened_by_page, one_document };
+        if self.close_rights.get() != Some(rights) && self.is_open() {
+            self.close_rights.set(Some(rights));
+            self.submit_queued(PageCmd::SetCloseRights(rights));
+        }
+        rights
+    }
+
+    /// WINDOW-CLOSE: whether the page asked to close its tab since the last call.
+    pub fn take_close_request(&self) -> bool {
+        if self.content.is_some() {
+            self.harvest();
+            // Harvested on an earlier pass: a load since (the URL bar, a shared view's next tab) outdates it.
+            return self.close_asked.take().is_some_and(|nav_id| !stale_nav(self.accepted_nav.get(), nav_id));
+        }
+        self.ask(|reply| PageCmd::Input(PageInput::TakeCloseRequest { reply })).unwrap_or(false)
+    }
+
+    /// WINDOW-CLOSE: the tab stays open after its page asked to close it; the page's console says `why`.
+    pub fn close_refused(&self, why: &str) {
+        self.submit_queued(PageCmd::CloseRefused(why.to_string()));
     }
 
     /// What asked for the navigation [`Self::take_script_navigation`] last
@@ -1800,6 +1973,12 @@ impl RustKitView {
 
     fn load_html_doc(&self, html: &str, internal_page: bool) -> HiWaveResult<()> {
         self.cancel_load();
+        self.revive();
+        self.recovery.failed_url.borrow_mut().take();
+        self.recovery.asked_url.borrow_mut().take();
+        if self.app_owned.get() {
+            *self.recovery.app_page.borrow_mut() = Some(html.to_string());
+        }
         if let Some(thread) = &self.content {
             let _rx = if internal_page {
                 thread.load_internal_page(html)
@@ -1848,7 +2027,9 @@ impl RustKitView {
         if !self.is_open() {
             return Ok(());
         }
-        let scale = *self.zoom_level.borrow();
+        let scale = self.live_backing();
+        self.backing.set(scale);
+        self.recovery.bounds.set(Some(bounds));
         if let Some(thread) = &self.content {
             if let Some(surface) = &self.surface {
                 surface
@@ -1881,6 +2062,30 @@ impl RustKitView {
         }
     }
 
+    /// Device px per point of the display this view's window is on.
+    fn live_backing(&self) -> f64 {
+        #[cfg(feature = "test-hooks")]
+        if let Some(scale) = std::env::var("HIWAVE_TEST_BACKING").ok().and_then(|v| v.parse().ok()) {
+            return scale;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(scale) = rustkit_viewhost::raw_view_backing_scale(self.host_view) {
+            return scale;
+        }
+        self.backing.get()
+    }
+
+    /// The window moved to a display of another scale: the page is laid out and drawn for it.
+    fn follow_display(&self) {
+        let (from, to) = (self.backing.get(), self.live_backing());
+        if to != from {
+            if let Some(bounds) = self.recovery.bounds.get() {
+                info!(from, to, width = bounds.width, height = bounds.height, "Display scale changed (size in points)");
+                let _ = self.set_bounds_internal(bounds);
+            }
+        }
+    }
+
     /// Get the current title.
     pub fn title(&self) -> Option<String> {
         self.current_title.borrow().clone()
@@ -1892,35 +2097,20 @@ impl RustKitView {
             .map_err(|e| format!("Failed to load HTML: {}", e))
     }
 
-    /// Load URL (WRY compatibility method).
+    /// [`Self::wry_load_url_by`] the user.
+    #[cfg(test)]
     pub fn wry_load_url(&self, url: &str) -> Result<(), String> {
+        self.wry_load_url_by(url, crate::NavInitiator::Browser)
+    }
+
+    /// Load `url`, asked for by `by`.
+    pub(crate) fn wry_load_url_by(&self, url: &str, by: crate::NavInitiator) -> Result<(), String> {
         let parsed = Url::parse(url).map_err(|e| format!("Invalid URL: {}", e))?;
 
         // Update cached URL
         *self.current_url.borrow_mut() = Some(url.to_string());
-
-        // Update navigation history
-        let mut history = self.history.borrow_mut();
-        let mut index = self.history_index.borrow_mut();
-
-        if self.replace_next.take() && *index < history.len() {
-            // A replace navigation from the page's script: same entry.
-            history[*index] = parsed;
-        } else {
-            // If we're in the middle of history (user went back), truncate forward history
-            if *index < history.len() {
-                history.truncate(*index + 1);
-            }
-
-            // Add new URL to history
-            history.push(parsed);
-            *index = history.len() - 1;
-        }
-
-        drop(history);
-        drop(index);
-
-        self.load_url_blocking(url);
+        let entry = self.history.borrow().shown.entry_for(&parsed, self.replace_next.take());
+        self.load_entry(entry, &parsed, by.load_by());
         Ok(())
     }
 
@@ -1958,7 +2148,7 @@ impl RustKitView {
     /// this returns at once. Flag off, the event loop drives the load
     /// ([`Self::step_load`]); a load already in progress is cancelled first.
     /// Without a live runtime the load runs to its end here, as before.
-    fn load_url_blocking(&self, url: &str) {
+    fn load_url_blocking(&self, url: &str, by: LoadBy) {
         let parsed = match Url::parse(url) {
             Ok(u) => u,
             Err(e) => {
@@ -1967,11 +2157,14 @@ impl RustKitView {
             }
         };
         self.cancel_load();
+        self.revive();
+        self.recovery.failed_url.borrow_mut().take();
+        *self.recovery.asked_url.borrow_mut() = Some(url.to_string());
         self.chrome_updates.borrow_mut().settled = false;
 
         if let Some(thread) = &self.content {
             // Signal cancel and the interrupt before the command is queued.
-            let nav_id = thread.navigate(parsed);
+            let nav_id = thread.navigate_by(parsed, by);
             self.accepted_nav.set(nav_id);
             // Same as New Tab: a script navigation already harvested from
             // the page being replaced must not be taken on the next turn.
@@ -2002,6 +2195,7 @@ impl RustKitView {
             self.submit(PageCmd::Navigate {
                 url: parsed,
                 nav_id: 0,
+                by,
             });
             // The new page's clock starts now: the time the load took is not
             // time its timers have waited.
@@ -2021,7 +2215,7 @@ impl RustKitView {
             };
             // `nav_id` 0 lets the engine allocate the id its cancel path
             // reads.
-            endpoint.navigate(parsed, 0).await;
+            endpoint.navigate(parsed, 0, by).await;
         });
         *self.pending_load.borrow_mut() = Some(PendingLoad {
             future,
@@ -2080,6 +2274,7 @@ impl RustKitView {
     pub fn stop_load(&self) -> bool {
         if let Some(thread) = &self.content {
             thread.stop();
+            self.page_did_not_come();
             return self.loading.replace(false);
         }
         if self.is_loading() {
@@ -2091,6 +2286,14 @@ impl RustKitView {
         }
         let _ = self.ask(|reply| PageCmd::Stop { reply });
         true
+    }
+
+    /// The load on its way is over: where Back and Forward lead goes by the
+    /// page on screen again.
+    fn page_did_not_come(&self) {
+        if self.history.borrow().shown.waits() {
+            self.chrome_updates.borrow_mut().history = true;
+        }
     }
 
     /// Whether a flag-off load yielded after `DOMContentLoaded` and its
@@ -2274,10 +2477,121 @@ impl Drop for RustKitView {
 }
 
 impl RustKitView {
+    /// PAGE-RECOVERY: when this view's page thread has panicked or hangs,
+    /// give the view a new one that shows what happened and offers Reload.
+    /// The other views have their own threads and go on.
+    fn recover(&self) {
+        if let Some(failure) = self.content.as_ref().and_then(|thread| thread.failure()) {
+            self.replace_failed(failure);
+        }
+    }
+
+    fn replace_failed(&self, failure: PageFailure) {
+        if !self.is_open() {
+            return;
+        }
+        let recent = {
+            let mut restarts = self.recovery.restarts.borrow_mut();
+            restarts.retain(|at| at.elapsed() < RESTART_WINDOW);
+            restarts.len()
+        };
+        let asked = self.recovery.asked_url.borrow().clone();
+        // The tab is at the page that failed, not at the one before it: Back and Reload go by that.
+        if asked.as_deref().and_then(|url| Url::parse(url).ok()).is_some_and(|url| self.history.borrow_mut().shown.broke(&url)) {
+            self.chrome_updates.borrow_mut().history = true;
+        }
+        let url = self.recovery.failed_url.borrow().clone();
+        let url = url.or(asked).or_else(|| self.current_url.borrow().clone());
+        if recent >= RESTARTS_MAX || !self.restart_page(failure) {
+            // Left alone. Its load is over; said once, though every wake finds the failed thread.
+            let asked = self.recovery.asked_url.borrow_mut().take().is_some();
+            if self.loading.replace(false) || asked {
+                self.chrome_updates.borrow_mut().loading = Some(false);
+                self.settle_on_failed(url.as_deref());
+            }
+            *self.recovery.failed_url.borrow_mut() = url;
+            return;
+        }
+        if self.app_owned.get() {
+            let page = self.recovery.app_page.borrow().clone();
+            if let Some(html) = page {
+                let _ = self.load_html_doc(&html, false);
+                self.recovery.restarted.set(true);
+            }
+            return;
+        }
+        let _ = self.load_html_doc(&failed_page_html(failure, url.as_deref()), false);
+        self.settle_on_failed(url.as_deref());
+        *self.recovery.failed_url.borrow_mut() = url;
+    }
+
+    /// The address bar shows the page that failed; an address still pending is over.
+    fn settle_on_failed(&self, url: Option<&str>) {
+        let mut updates = self.chrome_updates.borrow_mut();
+        updates.settled = true;
+        if let Some(url) = url.filter(|u| Url::parse(u).is_ok_and(|u| shown_in_address_bar(&u))) {
+            updates.url = Some(url.to_string());
+        }
+    }
+
+    /// A new page thread in place of the failed one, told what the old one
+    /// knew about the window. The page itself is empty.
+    fn restart_page(&self, failure: PageFailure) -> bool {
+        let Some(thread) = &self.content else { return false };
+        self.recovery.restarts.borrow_mut().push(Instant::now());
+        let bounds = self.recovery.bounds.get().unwrap_or(Bounds::new(0, 0, 800, 600));
+        if let Err(e) = thread.restart(bounds) {
+            error!(error = ?e, "The page's thread could not be started again");
+            return false;
+        }
+        warn!(?failure, app_owned = self.app_owned.get(), "Page failed; its view has a new page thread");
+        // Every load after this has a newer id than anything the old page sent.
+        self.accepted_nav.set(thread.last_nav_id());
+        *self.loading.borrow_mut() = false;
+        self.chrome_updates.borrow_mut().loading = Some(false);
+        let _ = self.dialog.borrow_mut().take();
+        self.context_menu.set(None);
+        // WINDOW-CLOSE: the new page thread knows no rights; the next turn sends them.
+        self.close_rights.set(None);
+        self.close_asked.set(None);
+        self.ipc_inbox.borrow_mut().clear();
+        self.internal_reads.borrow_mut().clear();
+        self.backing.set(self.live_backing());
+        thread.resize(bounds, self.backing.get());
+        if self.app_owned.get() {
+            thread.set_app_owned(true);
+        }
+        if let Some(tab) = self.page_tab.get() {
+            thread.enqueue(PageCmd::SetStorageTab { tab });
+        }
+        if !*self.visible.borrow() {
+            thread.enqueue(PageCmd::SetVisible { visible: false });
+        }
+        if self.accessibility_on.get() {
+            thread.enqueue(PageCmd::SetAccessibility { on: true });
+        }
+        true
+    }
+
+    /// Before the person's own load: a page that failed gets its new thread
+    /// now, however often it has failed.
+    fn revive(&self) {
+        if let Some(failure) = self.content.as_ref().and_then(|thread| thread.failure()) {
+            self.restart_page(failure);
+        }
+    }
+
+    /// Whether this app-owned view was restarted since the last call: its
+    /// page is new and the app's state must be sent again.
+    pub fn take_restarted(&self) -> bool {
+        self.recovery.restarted.take()
+    }
+
     fn harvest(&self) {
         let Some(thread) = &self.content else {
             return;
         };
+        self.recover();
         let accepted = self.accepted_nav.get();
         for event in thread.poll() {
             if stale(accepted, &event) {
@@ -2304,7 +2618,20 @@ impl RustKitView {
                     }
                     *self.current_url.borrow_mut() = Some(url.to_string());
                 }
-                PageEvent::LoadState { state, .. } => {
+                PageEvent::LoadState { state, nav_id } => {
+                    if !matches!(state, LoadState::Started) {
+                        self.recovery.asked_url.borrow_mut().take();
+                    }
+                    if state == LoadState::Committed {
+                        // Its `Url` came just before.
+                        let url = self.current_url.borrow().as_deref().and_then(|url| Url::parse(url).ok());
+                        if url.is_some_and(|url| self.history.borrow_mut().shown.arrived(nav_id, &url)) {
+                            self.chrome_updates.borrow_mut().history = true;
+                        }
+                    }
+                    if matches!(state, LoadState::Complete | LoadState::Failed { .. }) {
+                        self.page_did_not_come();
+                    }
                     let mut updates = self.chrome_updates.borrow_mut();
                     match &state {
                         LoadState::Started => {
@@ -2341,11 +2668,13 @@ impl RustKitView {
                     *self.script_nav.borrow_mut() = Some((url, replace, from_user, nav_id));
                     *self.harvested_initiator.borrow_mut() = initiator;
                 }
-                PageEvent::OpenTab { url, opener, initiator, post, nav_id } => {
+                PageEvent::OpenTab { url, opener, initiator, post, from, nav_id } => {
                     self.open_requests
                         .borrow_mut()
-                        .push((rustkit_engine::OpenRequest { url, opener, initiator, post }, nav_id));
+                        .push((rustkit_engine::OpenRequest { url, opener, initiator, post, from }, nav_id));
                 }
+                PageEvent::CloseRequested { nav_id } => self.close_asked.set(Some(nav_id)),
+                PageEvent::Download(file) => self.downloads.borrow_mut().push(file),
                 PageEvent::Focused(focused) => self.page_focused.set(focused),
                 PageEvent::TextFocused(text) => self.page_text_focused.set(text),
                 PageEvent::Ipc { payload, .. } => self.ipc_inbox.borrow_mut().push(payload),
@@ -2516,20 +2845,40 @@ impl RustKitView {
         self.host_view
     }
 
+    /// The picture on screen may outlive its document for `picture_hold`, so
+    /// a page that draws soon replaces it without a blank frame between. Not
+    /// if the next page may not keep it (`ContentThread::cleared_nav`).
+    /// After that the view is empty until the new page draws. How long until
+    /// then, while the old picture is held.
+    fn clear_left_page(&self) -> Option<Duration> {
+        let thread = self.content.as_ref()?;
+        let current = thread.committed_nav();
+        let mut latest = self.latest_commit.borrow_mut();
+        if latest.as_ref().is_none_or(|frame| frame.document >= current) {
+            self.clear_at.set(None);
+            return None;
+        }
+        let now = Instant::now();
+        let at = self.clear_at.get().unwrap_or(now + self.picture_hold.get());
+        let kept = latest.as_ref().is_some_and(|frame| frame.document >= thread.cleared_nav());
+        if kept && now < at {
+            self.clear_at.set(Some(at));
+            return Some(at - now);
+        }
+        self.clear_at.set(None);
+        *latest = latest.take().map(|frame| rustkit_engine::FrameCommit { document: current, ..frame.emptied() });
+        None
+    }
+
     fn present_latest(&self) {
+        let _ = self.clear_left_page();
         let Some(commit) = self.latest_commit.borrow().clone() else {
-            return;
-        };
-        let Some(thread) = &self.content else {
-            return;
-        };
-        let Some(images) = thread.images() else {
             return;
         };
         let Some(surface) = &self.surface else {
             return;
         };
-        let presented = surface.borrow_mut().present_commit(&commit, &images);
+        let presented = surface.borrow_mut().present_commit(&commit);
         // Measured (or counted `no_frame`) by that call: a redraw of this
         // commit (a resize) must not measure its inputs again (LAT1c).
         if let Some(latest) = self.latest_commit.borrow_mut().as_mut() {
@@ -2690,10 +3039,13 @@ fn stale(accepted: u64, event: &PageEvent) -> bool {
         | PageEvent::LoadState { nav_id, .. }
         | PageEvent::NavigateRequested { nav_id, .. }
         | PageEvent::OpenTab { nav_id, .. }
+        | PageEvent::CloseRequested { nav_id }
         | PageEvent::Ipc { nav_id, .. }
         | PageEvent::InternalRead { nav_id, .. } => *nav_id,
         PageEvent::Commit(commit) => commit.nav_generation,
-        PageEvent::Focused(_)
+        // Asked for before the page was left: the person still wants the file.
+        PageEvent::Download(_)
+        | PageEvent::Focused(_)
         | PageEvent::TextFocused(_)
         | PageEvent::KeyEquivalentDone { .. }
         | PageEvent::TextInput(_)
@@ -2720,27 +3072,7 @@ fn stale_nav(accepted: u64, nav_id: u64) -> bool {
 
 impl IWebContent for RustKitView {
     fn navigate(&mut self, url: &Url) -> HiWaveResult<()> {
-        // Update cached URL
-        *self.current_url.borrow_mut() = Some(url.to_string());
-
-        // Update navigation history
-        let mut history = self.history.borrow_mut();
-        let mut index = self.history_index.borrow_mut();
-
-        // If we're in the middle of history (user went back), truncate forward history
-        if *index < history.len() {
-            history.truncate(*index + 1);
-        }
-
-        // Add new URL to history
-        history.push(url.clone());
-        *index = history.len() - 1;
-
-        drop(history);
-        drop(index);
-
-        self.load_url_blocking(url.as_str());
-        Ok(())
+        self.wry_load_url_by(url.as_str(), crate::NavInitiator::Browser).map_err(hiwave_core::HiWaveError::WebView)
     }
 
     fn execute_script(&self, script: &str) -> HiWaveResult<String> {
@@ -2757,54 +3089,28 @@ impl IWebContent for RustKitView {
     }
 
     fn can_go_back(&self) -> bool {
-        *self.history_index.borrow() > 0
+        self.history.borrow().shown.step(-1, *self.loading.borrow()).is_some()
     }
 
     fn can_go_forward(&self) -> bool {
-        let index = *self.history_index.borrow();
-        let history_len = self.history.borrow().len();
-        index < history_len.saturating_sub(1)
+        self.history.borrow().shown.step(1, *self.loading.borrow()).is_some()
     }
 
     fn go_back(&mut self) -> HiWaveResult<()> {
-        if !self.can_go_back() {
-            return Err(hiwave_core::HiWaveError::WebView("Cannot go back".to_string()));
-        }
-
-        let mut index = self.history_index.borrow_mut();
-        *index -= 1;
-        let url = self.history.borrow()[*index].clone();
-        drop(index);
-
-        self.load_url_blocking(url.as_str());
-        *self.current_url.borrow_mut() = Some(url.to_string());
-        Ok(())
+        self.nav_back().then_some(()).ok_or_else(|| hiwave_core::HiWaveError::WebView("Cannot go back".to_string()))
     }
 
     fn go_forward(&mut self) -> HiWaveResult<()> {
-        if !self.can_go_forward() {
-            return Err(hiwave_core::HiWaveError::WebView("Cannot go forward".to_string()));
-        }
-
-        let mut index = self.history_index.borrow_mut();
-        *index += 1;
-        let url = self.history.borrow()[*index].clone();
-        drop(index);
-
-        self.load_url_blocking(url.as_str());
-        *self.current_url.borrow_mut() = Some(url.to_string());
-        Ok(())
+        self.nav_forward().then_some(()).ok_or_else(|| hiwave_core::HiWaveError::WebView("Cannot go forward".to_string()))
     }
 
     fn reload(&mut self) -> HiWaveResult<()> {
-        if let Some(url) = self.current_url.borrow().clone() {
-            self.load_url_blocking(&url);
-            Ok(())
-        } else {
-            Err(hiwave_core::HiWaveError::WebView("No URL to reload".to_string()))
-        }
+        self.nav_reload().then_some(()).ok_or_else(|| hiwave_core::HiWaveError::WebView("No URL to reload".to_string()))
     }
 }
+
+#[cfg(test)]
+mod left_page_tests;
 
 #[cfg(test)]
 mod window_page_tests;
@@ -3078,6 +3384,27 @@ mod tests {
         assert_eq!(config.live_script_stop_ms, Some(30_000));
     }
 
+    /// Every setting of the app's page engine, by value: `EngineConfig::as_the_app` is shared with tests, so a change
+    /// there is a change of the app. The clipboard is the system's only outside tests.
+    #[test]
+    fn the_app_s_settings_are_these() {
+        let expected = rustkit_engine::EngineConfig {
+            user_agent: rustkit_engine::identity::user_agent().to_string(),
+            javascript_enabled: true,
+            cookies_enabled: true,
+            script_budget_ms: 15_000,
+            timer_horizon_ms: 0,
+            interrupt_scripts_at_budget: true,
+            live_turn_budget_ms: 5_000,
+            live_script_stop_ms: Some(30_000),
+            follows_script_navigation: true,
+            post_load_requests_live: true,
+            system_clipboard: false,
+            ..rustkit_engine::EngineConfig::default()
+        };
+        assert_eq!(format!("{:?}", content_engine_builder().config()), format!("{expected:?}"));
+    }
+
     #[test]
     fn content_views_follow_a_page_s_own_navigation() {
         assert!(content_engine_builder().config().follows_script_navigation);
@@ -3095,10 +3422,16 @@ mod tests {
         slow_server_that_tells(delay, body).0
     }
 
+    /// How long a server stays silent that a test must not wait for. Under the network's 30 s (`NET_LIMIT`),
+    /// whatever the tests' own limits are.
+    const SILENT_FOR: Duration = Duration::from_secs(20);
+    /// `rustkit_net`'s time limit for a request: one that runs into it ends with no answer too.
+    const NET_LIMIT: Duration = Duration::from_secs(30);
+
     /// [`slow_server`], and whether it has begun an answer yet: what ended before that did not wait for it.
-    /// `delay` has to be under the network's 30 s: a request that times out first ends with no answer too.
     fn slow_server_that_tells(delay: Duration, body: &'static str) -> (String, Arc<std::sync::atomic::AtomicBool>) {
         use std::io::{Read, Write};
+        assert!(delay < NET_LIMIT, "the request would time out before the answer, and look like one that nobody waited for");
         let answered = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let tells = Arc::clone(&answered);
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3336,7 +3669,7 @@ mod tests {
 
     #[test]
     fn stop_cancels_a_slow_load_without_waiting_for_it() {
-        let (url, answered) = slow_server_that_tells(HELD_LIMIT, "<p>never</p>");
+        let (url, answered) = slow_server_that_tells(SILENT_FOR, "<p>never</p>");
         let view = view();
         view.wry_load_url(&url).unwrap();
         assert!(view.is_loading());
@@ -3508,7 +3841,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
 
     #[test]
     fn a_new_load_replaces_the_one_in_progress() {
-        let (slow, answered) = slow_server_that_tells(HELD_LIMIT, "<title>old</title>");
+        let (slow, answered) = slow_server_that_tells(SILENT_FOR, "<title>old</title>");
         let fast = slow_server(Duration::ZERO, "<title>new</title>");
         let view = view();
         view.wry_load_url(&slow).unwrap();
@@ -3961,6 +4294,8 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         let page_log = view_log(&view, mark);
         let stops = budget_stops(&page_log);
         println!("navigation taken in {taken:?}, page requested in {requested:?}, stops logged {stops:?}");
+        // The spin is a timer's callback. With no line for it the log would say nothing about how it ended.
+        assert!(stops.iter().any(|(source, _)| source == "timers"), "the log has no line for the end of the page's timer: {page_log}");
         assert!(
             stops.iter().all(|(_, ran_ms)| *ran_ms < rustkit_engine::LIVE_SCRIPT_STOP_MS),
             "the navigation waited until the live stop ended the page's script: {page_log}"
@@ -4084,7 +4419,7 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         );
         load_and_settle(&view, &base);
         focus_the_field(&view);
-        view.load_url_blocking(&base);
+        view.load_url_blocking(&base, LoadBy::User);
         assert!(!view.page_focused.get(), "a navigation kept the old page's focused field");
         load_and_settle(&view, &base);
         focus_the_field(&view);
@@ -4176,12 +4511,54 @@ var s = document.createElement('script'); s.src = '/a.js'; document.head.appendC
         load_and_settle(&view, &base);
         let _ = read(&view, &format!("location.href = '{base}elsewhere'; 'sent'"));
         harvest_script_navigation(&view, "elsewhere");
-        view.load_url_blocking(&format!("{base}typed"));
+        view.load_url_blocking(&format!("{base}typed"), LoadBy::User);
         let taken = view.take_script_navigation();
         assert!(
             taken.is_none(),
             "a script navigation harvested before the URL bar overrode it: {taken:?}"
         );
+    }
+
+    /// Whether the view holds a close its page asked for, harvested and not yet taken.
+    fn close_waiting(view: &RustKitView) -> bool {
+        view.close_asked.get().is_some()
+    }
+
+    /// WINDOW-CLOSE (R2 on #2417): a close the page asked for, harvested before a URL-bar load (or
+    /// a tab's address in a shared view) moved the view on, closes nothing: the tab now shows
+    /// another page. Run by `cargo test -p hiwave-app --features rustkit --bin hiwave close_request`.
+    #[test]
+    fn content_thread_a_harvested_close_request_does_not_close_the_page_loaded_after_it() {
+        let view = content_view();
+        let (base, _log) = logging_server("<body><p>old</p></body>");
+        load_and_settle(&view, &base);
+        view.set_close_rights(true);
+        assert_eq!(read(&view, "close(); String(closed)"), r#"String("true")"#);
+        let deadline = Instant::now() + EVENT_LIMIT;
+        while !close_waiting(&view) {
+            assert!(Instant::now() < deadline, "the page never asked to close");
+            view.process_events();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        view.load_url_blocking(&format!("{base}typed"), LoadBy::User);
+        assert!(!view.take_close_request(), "a close harvested before the URL bar's load");
+    }
+
+    /// WINDOW-CLOSE (R2 on #2417): a page thread started again hears its tab's rights anew; it
+    /// would keep the defaults (a tab the person opened, more than one entry) for good. Run by
+    /// `cargo test -p hiwave-app --features rustkit --bin hiwave close_request`.
+    #[test]
+    fn a_restarted_page_is_sent_its_close_request_rights_again() {
+        let base = slow_server(Duration::ZERO, "<p>fine</p>");
+        let view = breakable_view();
+        load_and_settle(&view, &base);
+        view.set_close_rights(true);
+        view.replace_failed(PageFailure::Crashed);
+        load_and_settle(&view, &base);
+        view.set_close_rights(true);
+        assert_eq!(read(&view, "close(); String(closed)"), r#"String("true")"#, "the restarted page knows a page opened its tab");
+        assert!(wake_while(&view, EVENT_LIMIT, close_waiting).is_some(), "close_request: never asked");
+        assert!(view.take_close_request());
     }
 
     /// NAV-FORMS (R1 on #1820): the "Script navigation" log line names what
@@ -4647,6 +5024,236 @@ window.go = function () {\
         let (view, _requests, _mark) = spin_and_stop();
         let _ = wake_while(&view, Duration::from_secs(1), |_| false);
         assert!(green_frame(&view), "the frame after the stop does not draw the page");
+    }
+
+    /// PAGE-RECOVERY: a request handler that breaks the page thread the way a
+    /// bug in page code does: a panic at `/panic`, no return at `/hang`.
+    /// While `hold` is set the page is still loading when it breaks.
+    #[derive(Default)]
+    struct Breaks {
+        hold: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl rustkit_net::InterceptHandler for Breaks {
+        fn intercept(&self, request: &rustkit_net::Request) -> rustkit_net::InterceptAction {
+            match request.url.path() {
+                "/panic" => {
+                    while self.hold.load(std::sync::atomic::Ordering::Acquire) {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    panic!("page code panics (test)")
+                }
+                "/hang" => std::thread::sleep(Duration::from_secs(20)),
+                _ => {}
+            }
+            rustkit_net::InterceptAction::Allow
+        }
+    }
+
+    fn breakable_view() -> RustKitView {
+        breakable_view_with(Breaks::default())
+    }
+
+    fn breakable_view_with(breaks: Breaks) -> RustKitView {
+        let mut interceptor = rustkit_net::RequestInterceptor::new();
+        interceptor.add_handler(Arc::new(breaks));
+        RustKitView::headless_content_with(content_view_builder().request_interceptor(interceptor), Bounds::new(0, 0, 400, 300))
+    }
+
+    /// Turn the loop until the page's body text has `want`. A page that does not answer is asked
+    /// again: its thread may be dead, or new.
+    fn wait_for_text(view: &RustKitView, want: &str) {
+        let started = Instant::now();
+        let mut last = String::from("no answer");
+        while started.elapsed() < Duration::from_secs(15) {
+            let mut answer = view.eval_answer("document.body ? document.body.textContent : ''");
+            for _ in 0..100 {
+                wake(view);
+                if let Ok(answer) = answer.try_recv() {
+                    last = format!("{answer:?}");
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if last.contains(want) {
+                return;
+            }
+        }
+        panic!("no {want:?} after 15 s; the page's last answer: {last}");
+    }
+
+    #[test]
+    fn a_tab_whose_page_panicked_can_still_go_somewhere_else() {
+        let base = slow_server(Duration::ZERO, "<p>fine</p>");
+        let view = breakable_view();
+        view.wry_load_url(&format!("{base}panic")).unwrap();
+        for _ in 0..200 {
+            wake(&view);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        view.wry_load_url(&base).unwrap();
+        wait_for_text(&view, "fine");
+    }
+
+    #[test]
+    fn a_page_that_panics_shows_what_happened_and_the_other_tab_lives_on() {
+        let base = slow_server(Duration::ZERO, "<p>fine</p>");
+        let (broken, other) = (breakable_view(), breakable_view());
+        load_and_settle(&other, &base);
+        let _ = read(&other, "window.kept = 'kept'");
+        let url = format!("{base}panic");
+        broken.wry_load_url(&url).unwrap();
+        wait_for_text(&broken, "This page stopped working");
+        assert!(!broken.page_loading(), "the spinner stops");
+        let shown = broken.take_chrome_updates();
+        assert_eq!((shown.url.as_deref(), shown.settled), (Some(url.as_str()), true), "the bar shows the page that failed");
+        assert_eq!(broken.recovery.restarts.borrow().len(), 1, "one failure, one new thread");
+        assert!(read(&other, "window.kept").contains("kept"), "the other tab's page is the same document");
+        // The toolbar's Reload asks for the page that failed, not for the error page.
+        assert!(broken.nav_reload());
+        assert_eq!(broken.recovery.failed_url.borrow().as_deref(), None);
+        // The old error page has the same text: the new one is there when the view has failed again.
+        assert!(wake_while(&broken, Duration::from_secs(15), |v| v.recovery.failed_url.borrow().is_some()).is_some());
+        wait_for_text(&broken, "This page stopped working");
+        // The button on the page asks for the same page, in the same history entry.
+        let _ = read(&broken, "document.getElementById('reload').click()");
+        let asked = (0..400).find_map(|_| {
+            wake(&broken);
+            std::thread::sleep(Duration::from_millis(5));
+            broken.take_script_navigation()
+        });
+        assert_eq!(asked.map(|(url, _)| url), Some(url));
+        assert!(broken.replace_next.get());
+    }
+
+    /// A page says whose document is on screen while it loads: the one before it. The window has
+    /// heard that when the page breaks, as it has whenever a load takes longer than one wake.
+    fn break_once_the_page_before_was_named(view: &RustKitView, hold: &std::sync::atomic::AtomicBool, before: &str) {
+        let heard = wake_while(view, Duration::from_secs(15), |v| v.current_url.borrow().as_deref() == Some(before));
+        assert!(heard.is_some(), "the loading page named {before}: {:?}", view.current_url.borrow());
+        hold.store(false, std::sync::atomic::Ordering::Release);
+        assert!(wake_while(view, Duration::from_secs(15), |v| v.recovery.failed_url.borrow().is_some()).is_some());
+        wait_for_text(view, "This page stopped working");
+    }
+
+    #[test]
+    fn a_page_that_breaks_while_it_loads_is_named_and_not_the_page_before_it() {
+        let base = slow_server(Duration::ZERO, "<p>fine</p>");
+        let breaks = Breaks::default();
+        let hold = Arc::clone(&breaks.hold);
+        let view = breakable_view_with(breaks);
+        load_and_settle(&view, &base);
+        let url = format!("{base}panic");
+        hold.store(true, std::sync::atomic::Ordering::Release);
+        view.wry_load_url(&url).unwrap();
+        assert_eq!(view.current_url.borrow().as_deref(), Some(url.as_str()));
+        break_once_the_page_before_was_named(&view, &hold, &base);
+        assert_eq!(view.take_chrome_updates().url.as_deref(), Some(url.as_str()), "the bar");
+        assert_eq!(view.recovery.failed_url.borrow().as_deref(), Some(url.as_str()), "what Reload loads");
+    }
+
+    /// The error page stands in for the page that never came, in the tab's history too: Back leads
+    /// to the page before it, and Reload does not take that page's entry.
+    #[test]
+    fn back_from_the_error_page_leads_to_the_page_before_it() {
+        let base = slow_server(Duration::ZERO, "<p>fine</p>");
+        let breaks = Breaks::default();
+        let hold = Arc::clone(&breaks.hold);
+        let view = breakable_view_with(breaks);
+        load_and_settle(&view, &base);
+        hold.store(true, std::sync::atomic::Ordering::Release);
+        view.wry_load_url(&format!("{base}panic")).unwrap();
+        assert_eq!(view.history.borrow().shown.paths(), (vec!["/"], 0), "on its way");
+        break_once_the_page_before_was_named(&view, &hold, &base);
+        assert_eq!(view.history.borrow().shown.paths(), (vec!["/", "/panic"], 1), "its error page is on screen");
+        // The page's own Reload button replaces the entry on screen.
+        let _ = view.take_chrome_updates();
+        let _ = read(&view, "document.getElementById('reload').click()");
+        let asked = wake_while(&view, Duration::from_secs(15), |v| v.script_nav.borrow().is_some()).and_then(|_| view.take_script_navigation());
+        view.wry_load_url(&asked.expect("the button asks for the page").0).unwrap();
+        assert!(wake_while(&view, Duration::from_secs(15), |v| v.recovery.failed_url.borrow().is_some()).is_some());
+        assert_eq!(view.history.borrow().shown.paths(), (vec!["/", "/panic"], 1), "after Reload");
+        assert!(view.nav_back());
+        wait_for_text(&view, "fine");
+        assert!(wake_while(&view, Duration::from_secs(15), |v| v.history.borrow().shown.paths().1 == 0).is_some());
+        assert_eq!(view.history.borrow().shown.paths(), (vec!["/", "/panic"], 0), "after Back");
+    }
+
+    #[test]
+    fn the_error_page_of_a_failed_reload_still_has_its_button() {
+        let base = slow_server(Duration::ZERO, "<p>fine</p>");
+        let breaks = Breaks::default();
+        let hold = Arc::clone(&breaks.hold);
+        let view = breakable_view_with(breaks);
+        let url = format!("{base}panic");
+        view.wry_load_url(&url).unwrap();
+        wait_for_text(&view, "This page stopped working");
+        hold.store(true, std::sync::atomic::Ordering::Release);
+        assert!(view.nav_reload());
+        break_once_the_page_before_was_named(&view, &hold, "about:blank");
+        let _ = read(&view, "document.getElementById('reload').click()");
+        let asked = wake_while(&view, Duration::from_secs(15), |v| v.script_nav.borrow().is_some()).and_then(|_| view.take_script_navigation());
+        assert_eq!(asked.map(|(url, _)| url), Some(url));
+    }
+
+    #[test]
+    fn a_hung_page_is_replaced_without_waiting_for_it() {
+        let base = slow_server(Duration::ZERO, "<p>fine</p>");
+        let view = breakable_view();
+        load_and_settle(&view, &base);
+        view.wry_load_url(&format!("{base}hang")).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let started = Instant::now();
+        view.replace_failed(PageFailure::Hung);
+        wait_for_text(&view, "This page stopped responding");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        view.wry_load_url(&base).unwrap();
+        wait_for_text(&view, "fine");
+    }
+
+    #[test]
+    fn a_page_that_fails_every_time_is_left_alone_until_the_person_loads_something() {
+        let view = breakable_view();
+        for _ in 0..RESTARTS_MAX + 3 {
+            view.replace_failed(PageFailure::Crashed);
+        }
+        assert_eq!(view.recovery.restarts.borrow().len(), RESTARTS_MAX);
+        // Left alone, the view still knows what Reload loads.
+        let url = format!("{}panic", slow_server(Duration::ZERO, "<p>fine</p>"));
+        view.wry_load_url(&url).unwrap();
+        assert!(wake_while(&view, Duration::from_secs(15), |v| v.content.as_ref().unwrap().failure().is_some()).is_some());
+        wake(&view);
+        // The load is over: the spinner stops and the bar keeps the address, said once.
+        assert!(!view.page_loading(), "the spinner stops");
+        let shown = view.take_chrome_updates();
+        assert_eq!((shown.loading, shown.settled, shown.url.as_deref()), (Some(false), true, Some(url.as_str())));
+        wake(&view);
+        assert_eq!(view.take_chrome_updates().loading, None, "said once");
+        *view.current_url.borrow_mut() = Some("https://before.example/".into());
+        wake(&view);
+        assert_eq!(view.recovery.restarts.borrow().len(), RESTARTS_MAX);
+        assert_eq!(view.recovery.failed_url.borrow().as_deref(), Some(url.as_str()));
+    }
+
+    #[test]
+    fn the_failed_pages_address_cannot_leave_its_script() {
+        let html = failed_page_html(PageFailure::Crashed, Some("https://a.example/?q=</script><script>alert(1)</script>'\"\\"));
+        assert_eq!(html.matches("</script>").count(), 1, "{html}");
+        assert!(!failed_page_html(PageFailure::Crashed, Some("hiwave://report")).contains("<script"));
+        assert!(!failed_page_html(PageFailure::Hung, None).contains("<button"));
+    }
+
+    #[test]
+    fn an_app_owned_view_loads_its_page_again_and_says_so() {
+        let view = RustKitView::headless_content_with(app_engine_builder(), Bounds::new(0, 0, 400, 300));
+        view.set_app_owned();
+        view.load_html_internal("<p>app page</p>").unwrap();
+        wait_for_text(&view, "app page");
+        let _ = read(&view, "document.body.textContent = 'old'");
+        view.replace_failed(PageFailure::Crashed);
+        wait_for_text(&view, "app page");
+        assert!(read(&view, "typeof window.ipc").contains("object"), "still the app's page");
+        assert!(view.take_restarted() && !view.take_restarted());
     }
 
     /// The browser's own `hiwave://` pages open from its UI only. Each way a

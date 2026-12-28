@@ -515,8 +515,22 @@ case "focused":
 case "activate":
     requireInput()
     let ok = NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateAllWindows]) ?? false
+    func isFront() -> Bool {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))   // NSWorkspace updates on the run loop
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    }
     usleep(300_000)
-    emit(["activated": ok, "frontmost": NSWorkspace.shared.frontmostApplication?.processIdentifier == pid])
+    var front = isFront()
+    var viaAX = false
+    if !front && AXIsProcessTrusted() {
+        // A tool that is not frontmost may not hand the focus to another app (cooperative
+        // activation); Accessibility, the grant input already needs, still raises it.
+        let err = AXUIElementSetAttributeValue(AXUIElementCreateApplication(pid), kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        viaAX = err == .success
+        let t0 = DispatchTime.now().uptimeNanoseconds
+        while viaAX && !front && DispatchTime.now().uptimeNanoseconds < t0 + 1_000_000_000 { front = isFront() }
+    }
+    emit(["activated": ok, "frontmost": front, "via_ax": viaAX])
 
 case "move":
     requireInput()
@@ -676,6 +690,51 @@ case "menu":
     let err = AXUIElementPerformAction(item, kAXPressAction as CFString)
     usleep(200_000)
     emit(["menu": args[2], "item": args[3], "ax_error": Int(err.rawValue)], code: err == .success ? 0 : 2)
+
+case "hide":
+    // `hide <pid> 1|0`: hide the app or show it again, as Cmd+H and another app's "Show All" do
+    // (NSRunningApplication: no Apple Event, so no permission prompt). Showing does not activate
+    // it. Waits up to 2 s for its first window to go off or on screen (a minimised one stays off).
+    guard args.count >= 3 else { emit(["error": "hide needs 1 or 0"], code: 2) }
+    guard let target = NSRunningApplication(processIdentifier: pid) else {
+        emit(["error": "no running app for pid \(pid)"], code: 2)
+    }
+    let hide = args[2] == "1"
+    let asked = hide ? target.hide() : target.unhide()
+    let t0 = DispatchTime.now().uptimeNanoseconds
+    var onScreen = mainWindow(pid)?.onScreen
+    while onScreen != !hide, DispatchTime.now().uptimeNanoseconds < t0 + 2_000_000_000 {
+        usleep(5_000)
+        onScreen = mainWindow(pid)?.onScreen
+    }
+    // Judged by what happened: `hide()`/`unhide()` can answer false for another app and still do it.
+    let done = target.isHidden == hide && onScreen == !hide
+    emit(["hidden": hide, "asked": asked, "is_hidden": target.isHidden, "on_screen": onScreen.map { $0 as Any } ?? NSNull()],
+         code: done ? 0 : 2)
+
+case "minimize":
+    // `minimize <pid> 1|0`: minimise or restore the app's first window through Accessibility (the
+    // grant input already needs; no Apple Event, so no new permission prompt). Waits up to 2 s for
+    // the window server to show the window off or on screen.
+    guard args.count >= 3 else { emit(["error": "minimize needs 1 or 0"], code: 2) }
+    if !AXIsProcessTrusted() {
+        emit(["error": "no Accessibility grant (System Settings > Privacy & Security > Accessibility)"], code: 3)
+    }
+    let want = args[2] == "1"
+    let app = AXUIElementCreateApplication(pid)
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+          let wins = value as? [AXUIElement], let win = wins.first
+    else { emit(["error": "no accessibility window for pid \(pid)"], code: 2) }
+    let err = AXUIElementSetAttributeValue(win, kAXMinimizedAttribute as CFString, (want ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef)
+    let t0 = DispatchTime.now().uptimeNanoseconds
+    var onScreen = mainWindow(pid)?.onScreen
+    while err == .success, onScreen != !want, DispatchTime.now().uptimeNanoseconds < t0 + 2_000_000_000 {
+        usleep(5_000)
+        onScreen = mainWindow(pid)?.onScreen
+    }
+    let done = err == .success && onScreen == !want
+    emit(["minimized": want, "on_screen": onScreen.map { $0 as Any } ?? NSNull(), "ax_error": Int(err.rawValue)], code: done ? 0 : 2)
 
 case "resize":
     guard args.count >= 4 else { emit(["error": "resize needs w h"], code: 2) }

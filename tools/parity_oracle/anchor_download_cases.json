@@ -1,0 +1,2374 @@
+{
+ "chrome_version": "Chrome/148.0.7778.216",
+ "cases": [
+  {
+   "name": "same origin, attribute name",
+   "href": "{A}/f/data.bin",
+   "download": "report.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "report.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/data.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "same origin, empty attribute",
+   "href": "{A}/f/data.bin",
+   "download": "",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "data.bin=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/data.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "same origin, empty attribute, no name in the URL",
+   "href": "{A}/f/",
+   "download": "",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "download.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/ | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "same origin, disposition name and attribute name",
+   "href": "{A}/f/d.bin",
+   "download": "attr.txt",
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=\"header.txt\""
+   },
+   "chrome": {
+    "files": [
+     "header.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/d.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "same origin, inline disposition name and attribute name",
+   "href": "{A}/f/d.bin",
+   "download": "attr.txt",
+   "response": {
+    "type": "text/plain",
+    "cd": "inline; filename=\"header.txt\""
+   },
+   "chrome": {
+    "files": [
+     "header.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/d.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "same origin, disposition without a name",
+   "href": "{A}/f/d.bin",
+   "download": "attr.txt",
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment"
+   },
+   "chrome": {
+    "files": [
+     "attr.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/d.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "cross origin, attribute name, a page",
+   "href": "{B}/f/page.html",
+   "download": "attr.txt",
+   "response": {
+    "type": "text/html"
+   },
+   "chrome": {
+    "files": [],
+    "page": "{B}/f/page.html",
+    "tabs": 1,
+    "requests": [
+     "B | GET | /f/page.html | document | navigate | same-site | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/ | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "cross origin, attribute name, attachment",
+   "href": "{B}/f/d.bin",
+   "download": "attr.txt",
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment"
+   },
+   "chrome": {
+    "files": [
+     "d.bin=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "B | GET | /f/d.bin | document | navigate | same-site | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/ | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "cross origin, attribute name, attachment with a name",
+   "href": "{B}/f/d.bin",
+   "download": "attr.txt",
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=header.txt"
+   },
+   "chrome": {
+    "files": [
+     "header.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "B | GET | /f/d.bin | document | navigate | same-site | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/ | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "cross origin, octet-stream",
+   "href": "{B}/f/d.bin",
+   "download": "attr.txt",
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "chrome": {
+    "files": [
+     "d.bin=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "B | GET | /f/d.bin | document | navigate | same-site | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/ | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "same origin redirected cross origin",
+   "href": "{A}/r/x",
+   "download": "attr.txt",
+   "response": {
+    "type": "text/html",
+    "redirect": "{B}/f/page.html"
+   },
+   "chrome": {
+    "files": [],
+    "page": "{B}/f/page.html",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /r/x | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-",
+     "B | GET | /f/page.html | document | navigate | same-site | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/ | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "same origin redirected same origin",
+   "href": "{A}/r/x",
+   "download": "attr.txt",
+   "response": {
+    "type": "text/html",
+    "redirect": "{A}/f/page.html"
+   },
+   "chrome": {
+    "files": [
+     "attr.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /r/x | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-",
+     "A | GET | /f/page.html | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "same origin 404",
+   "href": "{A}/f/d.bin",
+   "download": "attr.txt",
+   "response": {
+    "type": "text/plain",
+    "status": 404
+   },
+   "chrome": {
+    "files": [],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/d.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "same origin 500",
+   "href": "{A}/f/d.bin",
+   "download": "attr.txt",
+   "response": {
+    "type": "text/plain",
+    "status": 500
+   },
+   "chrome": {
+    "files": [],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/d.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "same origin 204",
+   "href": "{A}/f/d.bin",
+   "download": "attr.txt",
+   "response": {
+    "status": 204
+   },
+   "chrome": {
+    "files": [],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/d.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "blob",
+   "href": "blob",
+   "download": "export.csv",
+   "response": {
+    "type": "text/csv"
+   },
+   "chrome": {
+    "files": [
+     "export.csv=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": []
+   }
+  },
+  {
+   "name": "blob, revoked in the same turn",
+   "href": "blob",
+   "download": "export.csv",
+   "response": {
+    "type": "text/csv"
+   },
+   "chrome": {
+    "files": [
+     "export.csv=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": []
+   }
+  },
+  {
+   "name": "blob, empty attribute",
+   "href": "blob",
+   "download": "",
+   "response": {
+    "type": "text/csv"
+   },
+   "chrome": {
+    "files": [
+     "66783f20-b053-4b0a-9af7-dda14f01e1c4.csv=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": []
+   }
+  },
+  {
+   "name": "data",
+   "href": "data:text/plain,hello",
+   "download": "d.txt",
+   "response": {},
+   "chrome": {
+    "files": [
+     "d.txt=5"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": []
+   }
+  },
+  {
+   "name": "data, empty attribute",
+   "href": "data:text/plain,hello",
+   "download": "",
+   "response": {},
+   "chrome": {
+    "files": [
+     "download.txt=5"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": []
+   }
+  },
+  {
+   "name": "data, empty attribute, json",
+   "href": "data:application/json,{}",
+   "download": "",
+   "response": {},
+   "chrome": {
+    "files": [
+     "download.json=2"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": []
+   }
+  },
+  {
+   "name": "new tab target",
+   "href": "{A}/f/data.bin",
+   "download": "attr.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "attr.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/data.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "two clicks from script",
+   "href": "{A}/f/data.bin",
+   "download": "attr.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "attr.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/data.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "on load without a click",
+   "href": "{A}/f/data.bin",
+   "download": "attr.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "attr.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/data.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "plain link, attachment",
+   "href": "{A}/f/thing",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=n.txt"
+   },
+   "chrome": {
+    "files": [
+     "n.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/thing | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "plain link, attachment, html",
+   "href": "{A}/f/thing",
+   "download": null,
+   "response": {
+    "type": "text/html",
+    "cd": "attachment"
+   },
+   "chrome": {
+    "files": [
+     "thing.html=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/thing | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "plain link, inline with a name",
+   "href": "{A}/f/thing",
+   "download": null,
+   "response": {
+    "type": "text/html",
+    "cd": "inline; filename=n.html"
+   },
+   "chrome": {
+    "files": [],
+    "page": "{A}/f/thing",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/thing | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "plain link, name only",
+   "href": "{A}/f/thing",
+   "download": null,
+   "response": {
+    "type": "text/html",
+    "cd": "filename=n.html"
+   },
+   "chrome": {
+    "files": [],
+    "page": "{A}/f/thing",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/thing | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "plain link, unknown disposition",
+   "href": "{A}/f/thing",
+   "download": null,
+   "response": {
+    "type": "text/html",
+    "cd": "weird; filename=n.html"
+   },
+   "chrome": {
+    "files": [
+     "n.html=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/thing | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "plain link, attachment, 404",
+   "href": "{A}/f/thing",
+   "download": null,
+   "response": {
+    "type": "text/html",
+    "cd": "attachment; filename=n.txt",
+    "status": 404
+   },
+   "chrome": {
+    "files": [],
+    "page": "chrome-error://chromewebdata/",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/thing | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1",
+     "A | GET | /f/thing | document | navigate | same-origin | - | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "plain link, zip",
+   "href": "{A}/f/thing",
+   "download": null,
+   "response": {
+    "type": "application/zip"
+   },
+   "chrome": {
+    "files": [
+     "thing.zip=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/thing | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "plain link, octet-stream",
+   "href": "{A}/f/thing",
+   "download": null,
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "chrome": {
+    "files": [
+     "thing=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/thing | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "plain link, text/csv",
+   "href": "{A}/f/thing",
+   "download": null,
+   "response": {
+    "type": "text/csv"
+   },
+   "chrome": {
+    "files": [
+     "thing.csv=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/thing | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "plain link, application/xml",
+   "href": "{A}/f/thing",
+   "download": null,
+   "response": {
+    "type": "application/xml"
+   },
+   "chrome": {
+    "files": [],
+    "page": "{A}/f/thing",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/thing | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "plain link, no type",
+   "href": "{A}/f/thing",
+   "download": null,
+   "response": {},
+   "chrome": {
+    "files": [],
+    "page": "{A}/f/thing",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/thing | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "plain link, font",
+   "href": "{A}/f/thing",
+   "download": null,
+   "response": {
+    "type": "font/woff2"
+   },
+   "chrome": {
+    "files": [
+     "thing=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/thing | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "plain link, zip in a new tab",
+   "href": "{A}/f/thing",
+   "download": null,
+   "response": {
+    "type": "application/zip"
+   },
+   "chrome": {
+    "files": [
+     "thing.zip=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/thing | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename=\"a b.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=\"a b.txt\""
+   },
+   "chrome": {
+    "files": [
+     "a b.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename*=UTF-8''na%C3%AFve.txt",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename*=UTF-8''na%C3%AFve.txt"
+   },
+   "chrome": {
+    "files": [
+     "naïve.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename=plain.txt; filename*=UTF-8''star.txt",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=plain.txt; filename*=UTF-8''star.txt"
+   },
+   "chrome": {
+    "files": [
+     "star.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename=\"q\\\"uote.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=\"q\\\"uote.txt\""
+   },
+   "chrome": {
+    "files": [
+     "q_uote.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename=\"semi;colon.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=\"semi;colon.txt\""
+   },
+   "chrome": {
+    "files": [
+     "semi;colon.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename=\"../../up.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=\"../../up.txt\""
+   },
+   "chrome": {
+    "files": [
+     "_.._up.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename=\"%41%2Fb.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=\"%41%2Fb.txt\""
+   },
+   "chrome": {
+    "files": [
+     "A_b.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header ATTACHMENT; FILENAME=UP.txt",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "ATTACHMENT; FILENAME=UP.txt"
+   },
+   "chrome": {
+    "files": [
+     "UP.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename*=UTF-8''..%2F..%2Fup.txt",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename*=UTF-8''..%2F..%2Fup.txt"
+   },
+   "chrome": {
+    "files": [
+     "_.._up.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename=\"\"",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=\"\""
+   },
+   "chrome": {
+    "files": [
+     "url.bin=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename=\"naÃ¯ve.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=\"naÃ¯ve.txt\""
+   },
+   "chrome": {
+    "files": [
+     "naïve.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename=one.txt; filename=two.txt",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=one.txt; filename=two.txt"
+   },
+   "chrome": {
+    "files": [
+     "one.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename*=iso-8859-1''%E9.txt",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename*=iso-8859-1''%E9.txt"
+   },
+   "chrome": {
+    "files": [
+     "é.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename=\"=?UTF-8?Q?enc.txt?=\"",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=\"=?UTF-8?Q?enc.txt?=\""
+   },
+   "chrome": {
+    "files": [
+     "enc.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "header attachment; filename=a b c.txt",
+   "href": "{A}/f/url.bin",
+   "download": null,
+   "response": {
+    "type": "text/plain",
+    "cd": "attachment; filename=a b c.txt"
+   },
+   "chrome": {
+    "files": [
+     "a b c.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | document | navigate | same-origin | ?1 | gzip, deflate, br, zstd | text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7 | {A}/start | uir=1"
+    ]
+   }
+  },
+  {
+   "name": "name \"../../etc/passwd\"",
+   "href": "{A}/f/url.bin",
+   "download": "../../etc/passwd",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "_.._etc_passwd=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"/etc/passwd\"",
+   "href": "{A}/f/url.bin",
+   "download": "/etc/passwd",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "_etc_passwd.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"..\"",
+   "href": "{A}/f/url.bin",
+   "download": "..",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "download.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \".\"",
+   "href": "{A}/f/url.bin",
+   "download": ".",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "download.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \".bashrc\"",
+   "href": "{A}/f/url.bin",
+   "download": ".bashrc",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "bashrc.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"...hidden\"",
+   "href": "{A}/f/url.bin",
+   "download": "...hidden",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "hidden.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"a/b.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "a/b.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "a_b.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"a\\\\b.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "a\\b.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "a_b.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"C:\\\\x.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "C:\\x.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "C__x.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"tab\\there.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "tab\there.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "tab_here.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"nl\\nhere.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "nl\nhere.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "nl_here.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"nul\\u0001x.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "nul\u0001x.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "nul_x.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"cod‮txt.exe\"",
+   "href": "{A}/f/url.bin",
+   "download": "cod‮txt.exe",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "cod_txt.exe=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"zero​width.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "zero​width.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "zero_width.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"x⁦y⁩.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "x⁦y⁩.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "x_y_.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"soft­hyphen.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "soft­hyphen.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "soft_hyphen.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \" lead.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": " lead.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "_lead.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"trail.txt \"",
+   "href": "{A}/f/url.bin",
+   "download": "trail.txt ",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "trail.txt_=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"trail.txt.\"",
+   "href": "{A}/f/url.bin",
+   "download": "trail.txt.",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "trail.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"trail.txt...\"",
+   "href": "{A}/f/url.bin",
+   "download": "trail.txt...",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "trail.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"CON\"",
+   "href": "{A}/f/url.bin",
+   "download": "CON",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "CON.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"con.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "con.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "con (1).txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"desktop.ini\"",
+   "href": "{A}/f/url.bin",
+   "download": "desktop.ini",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "desktop.ini=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"q?*:|<>\\\"~.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "q?*:|<>\"~.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "q_______~.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"%2e%2e%2fup.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "%2e%2e%2fup.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "%2e%2e%2fup.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"%41.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "%41.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "%41.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"noext\"",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "noext.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"photo.png\"",
+   "href": "{A}/f/url.bin",
+   "download": "photo.png",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "photo.png=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"photo.png.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "photo.png.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "photo.png.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"two  spaces.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "two  spaces.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "two  spaces.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"xxxxxxxxxxxx…304\"",
+   "href": "{A}/f/url.bin",
+   "download": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"éééééééééééé…204\"",
+   "href": "{A}/f/url.bin",
+   "download": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"emoji😀.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "emoji😀.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "emoji😀.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"aaaaaaaaaa.b…311\"",
+   "href": "{A}/f/url.bin",
+   "download": "aaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"~\"",
+   "href": "{A}/f/url.bin",
+   "download": "~",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "_.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"-rf\"",
+   "href": "{A}/f/url.bin",
+   "download": "-rf",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "-rf.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"file.txt/\"",
+   "href": "{A}/f/url.bin",
+   "download": "file.txt/",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "file.txt_=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"dir/.hidden\"",
+   "href": "{A}/f/url.bin",
+   "download": "dir/.hidden",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "dir_.hidden=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"é.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "é.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "é.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"x.local\"",
+   "href": "{A}/f/url.bin",
+   "download": "x.local",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "x.local=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"x.lnk\"",
+   "href": "{A}/f/url.bin",
+   "download": "x.lnk",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "x.lnk=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"a:b.txt\"",
+   "href": "{A}/f/url.bin",
+   "download": "a:b.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "a_b.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \" \"",
+   "href": "{A}/f/url.bin",
+   "download": " ",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "_.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"   \"",
+   "href": "{A}/f/url.bin",
+   "download": "   ",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "_ _.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"_\"",
+   "href": "{A}/f/url.bin",
+   "download": "_",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "download.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"app.html\"",
+   "href": "{A}/f/url.bin",
+   "download": "app.html",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "app.html=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name \"x.tar.gz\"",
+   "href": "{A}/f/url.bin",
+   "download": "x.tar.gz",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "x.tar.gz=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name noext type image/png",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {
+    "type": "image/png"
+   },
+   "chrome": {
+    "files": [
+     "noext.png=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name noext type application/pdf",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {
+    "type": "application/pdf"
+   },
+   "chrome": {
+    "files": [
+     "noext.pdf=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name noext type text/html",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {
+    "type": "text/html"
+   },
+   "chrome": {
+    "files": [
+     "noext.html=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name noext type application/octet-stream",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "chrome": {
+    "files": [
+     "noext=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name noext type undefined",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {},
+   "chrome": {
+    "files": [
+     "noext.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name x.txt type image/png",
+   "href": "{A}/f/url.bin",
+   "download": "x.txt",
+   "response": {
+    "type": "image/png"
+   },
+   "chrome": {
+    "files": [
+     "x.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name x.html type image/png",
+   "href": "{A}/f/url.bin",
+   "download": "x.html",
+   "response": {
+    "type": "image/png"
+   },
+   "chrome": {
+    "files": [
+     "x.html=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name x.jpg type image/jpeg",
+   "href": "{A}/f/url.bin",
+   "download": "x.jpg",
+   "response": {
+    "type": "image/jpeg"
+   },
+   "chrome": {
+    "files": [
+     "x.jpg=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name x.command type text/plain",
+   "href": "{A}/f/url.bin",
+   "download": "x.command",
+   "response": {
+    "type": "text/plain"
+   },
+   "chrome": {
+    "files": [
+     "(unconfirmed)=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name x.pdf type application/octet-stream",
+   "href": "{A}/f/url.bin",
+   "download": "x.pdf",
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "chrome": {
+    "files": [
+     "x.pdf=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name noext type application/json",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {
+    "type": "application/json"
+   },
+   "chrome": {
+    "files": [
+     "noext.json=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name noext type text/csv",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {
+    "type": "text/csv"
+   },
+   "chrome": {
+    "files": [
+     "noext.csv=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name noext type application/zip",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {
+    "type": "application/zip"
+   },
+   "chrome": {
+    "files": [
+     "noext.zip=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name noext type image/jpeg",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {
+    "type": "image/jpeg"
+   },
+   "chrome": {
+    "files": [
+     "noext.jpeg=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name noext type audio/mpeg",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {
+    "type": "audio/mpeg"
+   },
+   "chrome": {
+    "files": [
+     "noext.mp3=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name noext type video/mp4",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {
+    "type": "video/mp4"
+   },
+   "chrome": {
+    "files": [
+     "noext.mp4=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name noext type image/svg+xml",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {
+    "type": "image/svg+xml"
+   },
+   "chrome": {
+    "files": [
+     "noext.svg=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "name noext type text/javascript",
+   "href": "{A}/f/url.bin",
+   "download": "noext",
+   "response": {
+    "type": "text/javascript"
+   },
+   "chrome": {
+    "files": [
+     "noext.js=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/url.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "url /f/a%20b.txt",
+   "href": "{A}/f/a%20b.txt",
+   "download": "",
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "chrome": {
+    "files": [
+     "a b.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/a%20b.txt | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "url /f/%2e%2e%2fup.txt",
+   "href": "{A}/f/%2e%2e%2fup.txt",
+   "download": "",
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "chrome": {
+    "files": [
+     "_up.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/%2e%2e%2fup.txt | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "url /f/x.php?file=q.zip",
+   "href": "{A}/f/x.php?file=q.zip",
+   "download": "",
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "chrome": {
+    "files": [
+     "x.php=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/x.php?file=q.zip | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "url /f/caf%C3%A9.txt",
+   "href": "{A}/f/caf%C3%A9.txt",
+   "download": "",
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "chrome": {
+    "files": [
+     "café.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/caf%C3%A9.txt | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "url /f/.hidden",
+   "href": "{A}/f/.hidden",
+   "download": "",
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "chrome": {
+    "files": [
+     "hidden=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/.hidden | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "url /f/a%2Fb.txt",
+   "href": "{A}/f/a%2Fb.txt",
+   "download": "",
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "chrome": {
+    "files": [
+     "a_b.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/a%2Fb.txt | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "url /f/x.bin#frag",
+   "href": "{A}/f/x.bin#frag",
+   "download": "",
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "chrome": {
+    "files": [
+     "x.bin=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/x.bin | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "url /f/dir/",
+   "href": "{A}/f/dir/",
+   "download": "",
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "chrome": {
+    "files": [
+     "download=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/dir/ | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "url /f/%E9.txt",
+   "href": "{A}/f/%E9.txt",
+   "download": "",
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "chrome": {
+    "files": [
+     "é.txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/%E9.txt | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "taken once",
+   "href": "{A}/f/d",
+   "download": "taken.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "existing": [
+    "taken.txt"
+   ],
+   "kept": true,
+   "chrome": {
+    "files": [
+     "taken (1).txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/d | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "taken twice",
+   "href": "{A}/f/d",
+   "download": "taken.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "existing": [
+    "taken.txt",
+    "taken (1).txt"
+   ],
+   "kept": true,
+   "chrome": {
+    "files": [
+     "taken (2).txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/d | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "taken, two extensions",
+   "href": "{A}/f/d",
+   "download": "taken.tar.gz",
+   "response": {
+    "type": "application/gzip"
+   },
+   "existing": [
+    "taken.tar.gz"
+   ],
+   "kept": true,
+   "chrome": {
+    "files": [
+     "taken (1).tar.gz=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/d | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "taken, no extension",
+   "href": "{A}/f/d",
+   "download": "taken",
+   "response": {
+    "type": "application/octet-stream"
+   },
+   "existing": [
+    "taken"
+   ],
+   "kept": true,
+   "chrome": {
+    "files": [
+     "taken (1)=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/d | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  },
+  {
+   "name": "taken in another case",
+   "href": "{A}/f/d",
+   "download": "taken.txt",
+   "response": {
+    "type": "text/plain"
+   },
+   "existing": [
+    "TAKEN.txt"
+   ],
+   "kept": true,
+   "chrome": {
+    "files": [
+     "taken (1).txt=9"
+    ],
+    "page": "{A}/start",
+    "tabs": 1,
+    "requests": [
+     "A | GET | /f/d | empty | navigate | same-origin | - | gzip, deflate, br, zstd |  | {A}/start | uir=-"
+    ]
+   }
+  }
+ ]
+}
