@@ -691,10 +691,13 @@ impl layout_ctx::LayoutCtx {
                         // expander measured ~113px for "▾" (Chromium 15.7).
                         let text = match style.white_space {
                             rustkit_css::WhiteSpace::Normal
-                            | rustkit_css::WhiteSpace::Nowrap
-                            | rustkit_css::WhiteSpace::PreLine
-                            | rustkit_css::WhiteSpace::PreserveBreaksNowrap => {
+                            | rustkit_css::WhiteSpace::Nowrap => {
                                 text.split_whitespace().collect::<Vec<_>>().join(" ")
+                            }
+                            rustkit_css::WhiteSpace::PreLine
+                            | rustkit_css::WhiteSpace::PreserveBreaksNowrap => {
+                                text.split('\n').map(|line| line.split_ascii_whitespace().collect::<Vec<_>>().join(" "))
+                                    .collect::<Vec<_>>().join("\n")
                             }
                             _ => text,
                         };

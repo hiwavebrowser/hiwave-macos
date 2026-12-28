@@ -5082,7 +5082,7 @@ fn text_min_content_width(text: &str, style: &ComputedStyle) -> f32 {
     }
     let measure = |s: &str| spaced_text_width(s, style);
     if !style.white_space.wraps() {
-        return measure(text);
+        return text.lines().map(measure).fold(0.0, f32::max);
     }
     text.split_whitespace().map(measure).fold(0.0f32, f32::max)
 }
@@ -5090,6 +5090,10 @@ fn text_min_content_width(text: &str, style: &ComputedStyle) -> f32 {
 /// How many lines `text` takes in a box `avail` px wide: greedy word wrap, one line when the
 /// white-space value forbids wrapping, and a word wider than the box keeps its own line (it overflows).
 pub(crate) fn wrapped_line_count(text: &str, style: &ComputedStyle, avail: f32) -> usize {
+    // A final newline ends its line without starting another.
+    if style.white_space.preserves_breaks() && text.contains('\n') {
+        return text.lines().map(|line| wrapped_line_count(line, style, avail)).sum();
+    }
     if !style.white_space.wraps() {
         return 1;
     }
