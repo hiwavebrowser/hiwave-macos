@@ -2162,7 +2162,10 @@ impl Renderer {
         if frame.base.is_empty() {
             return;
         }
-        if !last && frame.base.len() < 128 {
+        // Preserve the original submission boundary for atlas updates and retries,
+        // even though those batches now cost fewer Metal render encoders.
+        let submit = self.stats.batch_flushes % u64::from(MAX_PASSES_PER_SUBMIT) == 0;
+        if !last && !submit && frame.base.len() < 128 {
             let arena = lock_arena(&self.arena);
             if arena.buffers.is_empty() && arena.open.len() < 4 * 1024 * 1024 {
                 return;
@@ -2170,6 +2173,9 @@ impl Renderer {
         }
         let load = if *cleared { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(self.first_clear()) };
         self.record_pass(target, load, &frame.base);
+        if submit {
+            self.submit_part();
+        }
         *cleared = true;
         frame.base.clear();
         lock_arena(&self.arena).clear();

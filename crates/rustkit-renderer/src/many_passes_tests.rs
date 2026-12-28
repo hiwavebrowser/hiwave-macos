@@ -144,11 +144,7 @@ fn a_frame_of_many_passes_is_submitted_in_parts() {
         assert!(each >= passes, "{what}: {each} passes, the case needs {passes}");
         let (got, parts) = draw(&gpu, &list, false);
         let most = each / u64::from(MAX_PASSES_PER_SUBMIT) + 1;
-        if list.iter().any(|cmd| matches!(cmd, BackdropFilter { .. } | PushOpacity(_))) {
-            assert!(parts > 1 && parts <= most, "{what}: {each} passes in {parts} submits");
-        } else {
-            assert_eq!(parts, 1, "{what}: ordered draws fit in one submission");
-        }
+        assert!(parts > 1 && parts <= most, "{what}: {each} passes in {parts} submits");
         let differ = want.iter().zip(&got).filter(|(a, b)| a != b).count();
         assert_eq!(differ, 0, "{what}: bytes that differ from a submit per pass");
     }
