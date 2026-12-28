@@ -23,7 +23,6 @@ How to read the tables:
 | What | Our file | Their file | Licence | Why we adapted it | Tests |
 |---|---|---|---|---|---|
 | `Math` functions: logarithms, exponentials, `tan`, inverse and hyperbolic functions, `cbrt` | `crates/sg-builtins/src/fdlibm/`: `mod.rs`, `cbrt.rs`, `exp.rs`, `hyperbolic.rs`, `inverse.rs`, `log.rs`, `rem_pio2.rs`, `tan.rs`, `tests.rs` | V8 `src/base/ieee754.cc`, from Sun's fdlibm, changed by Google | Sun's permission notice; BSD-3-Clause | The last bit of a result depends on the exact steps, and pages can see it | `tests.rs` there: Chrome's own results, bit for bit |
-| `Math.sin` and `Math.cos` | `crates/sg-builtins/src/glibc/`: `mod.rs`, `s_sin.rs`, `branred.rs`, `sincostab.rs`, `tests.rs` | V8 `third_party/glibc`: `s_sin.c`, `usncs.h`, `branred.c`, `branred.h`, `sincostab.c`, `mydefs.h`, `endian.h` and a constant of `dla.h`, from glibc | LGPL-2.1-or-later | As above | `tests.rs` there: Chrome's own results, bit for bit |
 | `Array.prototype.sort` and `toSorted`, Striped Gorilla | `crates/sg-builtins/src/sort.rs` | V8 `third_party/v8/builtins/array-sort.tq`, from CPython's `listobject.c` | Python Software Foundation licence | The standard leaves the order of comparisons open, and a page's compare function can see it | `crates/rustkit-js/tests/sort_v8_order.rs` and `crates/sg-engine/tests/sg_chrome148/`: Chrome's own output, order of comparisons included |
 
 Two sets of public data are used by HiWave and by Chrome, and we take both from their publishers, not from Chrome:
