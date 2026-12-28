@@ -83,16 +83,20 @@ fn ignored<'s, S: Store>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
 
 fn part<'s, S: Store, const WHAT: u8>(cx: &'s Scope<'_, S>, _: Args<'s>) -> Out<'s> {
     let text = cx.at(kept::REGEXP_SUBJECT);
-    let last = programs(cx)?.last.borrow();
+    let len = length(cx, text);
+    let map = programs(cx)?.last.borrow();
+    let Some(last) = map.get(&cx.active_realm_id()) else {
+        return cx.key_value(names::EMPTY);
+    };
     let range = match WHAT {
         MATCH => Some(last.whole.clone()),
         PAREN => last.paren.clone(),
         LEFT => Some(0..last.whole.start),
-        RIGHT => Some(last.whole.end..length(cx, text)),
+        RIGHT => Some(last.whole.end..len),
         group => last.groups.get(usize::from(group) - 1).cloned().flatten(),
     };
     match range {
-        Some(range) => cut(cx, text, range.start, range.end),
-        None => cx.key_value(names::EMPTY),
+        Some(range) if range.start <= range.end && range.end <= len => cut(cx, text, range.start, range.end),
+        _ => cx.key_value(names::EMPTY),
     }
 }

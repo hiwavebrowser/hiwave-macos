@@ -103,9 +103,6 @@ pub fn interrupt_attribution() -> String {
     let deadline = deadline_age
         .map(|age| age.to_string())
         .unwrap_or_else(|| "-".to_string());
-    #[cfg(feature = "boa")]
-    let depth = crate::boa_stats::recursion_depth_log();
-    #[cfg(not(feature = "boa"))]
     let depth = "depth=- host_depth=- recursion_limit=- host_limit=- max_depth=-".to_string();
     format!(
         "word={word} turn_id={turn} setter={setter} setter_target={target} setter_age_us={setter_age} wall_us={wall} turn_budget_us={turn_budget} deadline_age_us={deadline} {depth}"
@@ -159,22 +156,9 @@ pub fn set_thread_native_stack_budget(bytes: Option<usize>) {
     NATIVE_STACK_BUDGET.with(|budget| budget.set(bytes));
 }
 
-#[cfg(feature = "boa")]
-fn stack_addr() -> usize {
-    let slot = 0u8;
-    &slot as *const u8 as usize
-}
-
-#[cfg(feature = "boa")]
-pub(crate) fn reentry_reset() {
-    REENTRY_ORIGIN.with(|origin| origin.set(stack_addr()));
-    REENTRY_USED.store(0, Ordering::Relaxed);
-}
-
-#[cfg(feature = "boa")]
-pub(crate) fn reentry_note(_depth: usize) {
-    let used = REENTRY_ORIGIN.with(|origin| origin.get().saturating_sub(stack_addr()));
-    REENTRY_USED.fetch_max(used, Ordering::Relaxed);
+/// Active thread's native stack budget (defaults to 1 MiB to fit standard 2 MiB threads).
+pub(crate) fn native_stack_budget() -> usize {
+    NATIVE_STACK_BUDGET.with(|budget| budget.get().unwrap_or(1 << 20))
 }
 
 /// Native-stack bytes the re-entry probe has climbed on this process.

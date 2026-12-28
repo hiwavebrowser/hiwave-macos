@@ -11,6 +11,8 @@ enum Change {
     Ascii,
     /// `len` units, `wide` if one is above 255.
     Other { len: usize, wide: bool },
+    /// Result would exceed `MAX_STRING_LENGTH` (thrown outside `lend` to avoid allocating while lent).
+    TooLong,
 }
 
 /// `text` in upper or lower case. A text that is so already is given back itself.
@@ -25,15 +27,49 @@ pub(super) fn change<'s, S: Store>(cx: &'s Scope<'_, S>, text: Local<'s>, upper:
         if !above {
             return Ok(if turned { Change::Ascii } else { Change::Nothing });
         }
-        let (mut len, mut wide, mut changed) = (0, false, false);
+        // Fast path for Latin-1 uppercase: only U+00DF ('ß') expands (to "SS"), and U+00B5/U+00FF widen to > 255.
+        if upper {
+            if let Lent::One(bytes) = t {
+                let mut extra = 0usize;
+                let mut wide = false;
+                let mut changed = false;
+                for &b in bytes {
+                    if b == 0xDF {
+                        extra += 1;
+                        changed = true;
+                    } else if b == 0xB5 || b == 0xFF {
+                        wide = true;
+                        changed = true;
+                    } else if matches!(b, b'a'..=b'z' | 0xE0..=0xF6 | 0xF8..=0xFE) {
+                        changed = true;
+                    }
+                }
+                let len = bytes.len().saturating_add(extra);
+                if len > sg_vm::MAX_STRING_LENGTH {
+                    return Ok(Change::TooLong);
+                }
+                return Ok(if changed { Change::Other { len, wide } } else { Change::Nothing });
+            }
+        }
+        let (mut len, mut wide, mut changed) = (0usize, false, false);
+        let mut overflow = false;
         walk(cx, t, upper, |u| {
-            changed |= len >= t.len() || t.at(len) != u;
-            wide |= u > 255;
-            len += 1;
+            if !overflow {
+                changed |= len >= t.len() || t.at(len) != u;
+                wide |= u > 255;
+                len += 1;
+                if len > sg_vm::MAX_STRING_LENGTH {
+                    overflow = true;
+                }
+            }
         })?;
+        if overflow {
+            return Ok(Change::TooLong);
+        }
         Ok(if changed || len != t.len() { Change::Other { len, wide } } else { Change::Nothing })
     })?;
     match change {
+        Change::TooLong => Err(cx.range_error("Invalid string length")),
         Change::Nothing => Ok(text),
         Change::Ascii => {
             let len = lend(cx, text, |t| t.len());

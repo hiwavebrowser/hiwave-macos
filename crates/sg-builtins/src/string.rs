@@ -835,12 +835,19 @@ fn template<S: Store>(
 fn replaced_by_calls<'s, S: Store>(cx: &'s Scope<'_, S>, text: Local<'s>, needle: Local, by: Local, first: usize, all: bool) -> Out<'s> {
     let step = length(cx, needle);
     let mut made = Gathered::new(cx)?;
+    let mut total_len: usize = 0;
     let (mut from, mut next) = (0, Some(first));
     while let Some(at) = next {
         let each = cx.child();
         each.charge(1)?;
         let given = each.call(by, each.undefined(), &[needle, count(&each, at), text])?;
         let given = each.to_string(given)?;
+        let prefix_len = at - from;
+        let given_len = length(&each, given);
+        match total_len.checked_add(prefix_len).and_then(|n| n.checked_add(given_len)) {
+            Some(n) if n <= MAX_LENGTH => total_len = n,
+            _ => return Err(too_long(&each)),
+        }
         made.push(&each, cut(&each, text, from, at)?)?;
         made.push(&each, given)?;
         from = at + step;
@@ -848,7 +855,11 @@ fn replaced_by_calls<'s, S: Store>(cx: &'s Scope<'_, S>, text: Local<'s>, needle
     }
     {
         let each = cx.child();
-        made.push(&each, cut(&each, text, from, length(&each, text))?)?;
+        let text_len = length(&each, text);
+        if total_len.checked_add(text_len - from).is_none_or(|n| n > MAX_LENGTH) {
+            return Err(too_long(&each));
+        }
+        made.push(&each, cut(&each, text, from, text_len)?)?;
     }
     made.finish(cx)
 }

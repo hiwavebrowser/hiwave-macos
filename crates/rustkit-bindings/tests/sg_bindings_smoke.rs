@@ -1,5 +1,4 @@
-//! End-to-end smoke test running real `DomBindings::new()` on Striped Gorilla (`--no-default-features --features sg`).
-#![cfg(feature = "sg")]
+//! End-to-end smoke test running real `DomBindings::new()` on Striped Gorilla.
 
 use rustkit_bindings::DomBindings;
 use rustkit_dom::Document;

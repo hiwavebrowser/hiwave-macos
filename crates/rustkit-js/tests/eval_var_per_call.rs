@@ -7,8 +7,7 @@
 //! `docs/diagnostics/2026-11-17/eval_var_per_call_cases.json`, written by
 //! `tools/parity_oracle/js_cases_log.mjs --write`.
 
-#![cfg(feature = "boa")]
-use boa_engine::{Context, Source, js_string};
+use rustkit_js::{JsRuntime, JsValue};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 /// Not held to Chrome here, a separate row (EVAL-VAR-SHARED-SCOPE): eval code compiled against the
@@ -31,18 +30,17 @@ const CASES: &str = include_str!("../../../docs/diagnostics/2026-11-17/eval_var_
 
 /// The case's answer as the oracle reads it: the completion value as a string.
 fn run(js: &str) -> String {
-    let mut ctx = Context::default();
+    let mut ctx = JsRuntime::new().unwrap();
     // As the oracle runs it: the case's text through indirect eval (global code), its completion value.
     let lit = serde_json::to_string(js).unwrap();
     let src = format!("globalThis.__r = 'pending'; Promise.resolve((0, eval)({lit})).then(String).then(function (v) {{ globalThis.__r = v; }});");
-    if let Err(e) = ctx.eval(Source::from_bytes(&src)) {
+    if let Err(e) = ctx.evaluate_script(&src) {
         return format!("error: {e}");
     }
     if let Err(e) = ctx.run_jobs() {
         return format!("jobs error: {e}");
     }
-    let r = ctx.global_object().get(js_string!("__r"), &mut ctx).unwrap();
-    r.to_string(&mut ctx).unwrap().to_std_string_escaped()
+    match ctx.evaluate_script("__r").unwrap() { JsValue::String(s) => s, other => panic!("{other:?}") }
 }
 
 #[test]
@@ -79,8 +77,8 @@ fn a_store_past_an_environments_end_gives_an_answer() {
         "(function () { await using x = undefined; return 'ok'; })",
     ] {
         let got = catch_unwind(AssertUnwindSafe(|| {
-            let mut ctx = Context::default();
-            match ctx.eval(Source::from_bytes(src)) {
+            let mut ctx = JsRuntime::new().unwrap();
+            match ctx.evaluate_script(src) {
                 Ok(_) => "answer".to_string(),
                 Err(e) => format!("error: {e}"),
             }

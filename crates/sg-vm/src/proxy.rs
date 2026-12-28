@@ -559,6 +559,9 @@ impl<S: Store> Vm<S> {
         } else {
             len_num.trunc().min(9_007_199_254_740_991.0) as u64
         };
+        if len > (1 << 27) {
+            return Err(self.error(ErrorKind::Range, "Invalid array length"));
+        }
         let mut keys = Vec::new();
         let mut seen = HashSet::new();
         for i in 0..len {

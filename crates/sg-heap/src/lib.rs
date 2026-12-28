@@ -279,9 +279,14 @@ impl<W: Word> Heap<W> {
         unsafe {
             space::write(addr, header(kind, slots) | sort);
             space::write(addr + 8, 0);
-            let empty = if sort & (DATA | BYTES) == 0 { W::EMPTY.bits() } else { 0 };
-            for i in HEADER_WORDS..words {
-                space::write(addr + i as u64 * 8, empty);
+            if sort & (DATA | BYTES) != 0 {
+                let start = addr + HEADER_WORDS as u64 * 8;
+                std::ptr::write_bytes(std::ptr::with_exposed_provenance_mut::<u64>(start as usize), 0, slots as usize);
+            } else {
+                let empty = W::EMPTY.bits();
+                for i in HEADER_WORDS..words {
+                    space::write(addr + i as u64 * 8, empty);
+                }
             }
         }
         Ok(addr)

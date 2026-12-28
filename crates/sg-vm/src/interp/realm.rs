@@ -78,7 +78,7 @@ impl<S: Store> Vm<S> {
                 let k = at.consts[usize::from(name)];
                 let mut v = store.global_get(k.global);
                 if v.kind() == Kind::Hole {
-                    if store.global_lex_status(k.global) == 1 {
+                    if matches!(store.global_lex_status(k.global), 1 | 3) {
                         return Err(self.not_initialised(at, name));
                     }
                     if self.has(global.get(), k.key)? {
@@ -96,7 +96,7 @@ impl<S: Store> Vm<S> {
                 if !store.global_put(k.global, r[usize::from(a)].get()) {
                     match store.global_lex_status(k.global) {
                         1 => return Err(self.not_initialised(at, name)),
-                        2 => return Err(self.error(ErrorKind::Type, "Assignment to constant variable.")),
+                        2 | 3 => return Err(self.error(ErrorKind::Type, "Assignment to constant variable.")),
                         _ => {}
                     }
                     let strict = matches!(*op, Op::StoreGlobalStrict { .. });

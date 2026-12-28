@@ -33,6 +33,7 @@ pub struct Handler {
     pub end: u32,
     pub target: u32,
     pub value: u8,
+    pub is_finally: bool,
 }
 
 /// Where the instructions from `pc` on came from. They are listed in the order of the code, one to an instruction.
@@ -181,6 +182,14 @@ impl Function {
     /// The handler that takes an exception thrown at `pc`: the innermost, which in verified code is the first.
     pub fn handler(&self, pc: usize) -> Option<Handler> {
         self.handlers.iter().copied().find(|h| (h.start as usize..h.end as usize).contains(&pc))
+    }
+
+    /// The innermost `finally` handler covering `pc`, used when unwinding an uncatchable stop.
+    pub fn finally_handler(&self, pc: usize) -> Option<Handler> {
+        self.handlers
+            .iter()
+            .copied()
+            .find(|h| h.is_finally && (h.start as usize..h.end as usize).contains(&pc))
     }
 }
 

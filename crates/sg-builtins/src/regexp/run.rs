@@ -7,6 +7,7 @@ use crate::{kept, Out};
 use sg_regexp::{Compiled, Flags, Matcher, Memory, Refused, Stopped, Text};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, Scope, Store};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -37,7 +38,7 @@ pub(super) struct Programs {
     made: Cell<u64>,
     clock: Cell<u64>,
     memory: RefCell<Memory>,
-    pub(super) last: RefCell<last::Last>,
+    pub(super) last: RefCell<HashMap<u16, last::Last>>,
 }
 
 /// How many programs are kept, and how many units of pattern in all (a longer one is kept alone).
@@ -145,7 +146,7 @@ fn find<S: Store>(cx: &Scope<'_, S>, program: &Program, text: Local, start: usiz
         program.matcher.find(text, start, &mut memory, &|| cx.stopped())
     });
     if let Ok(Some(range)) = &found {
-        programs.last.replace(last::Last::new(range.clone(), memory.captures()));
+        programs.last.borrow_mut().insert(cx.active_realm_id(), last::Last::new(range.clone(), memory.captures()));
     }
     drop(memory);
     match found {

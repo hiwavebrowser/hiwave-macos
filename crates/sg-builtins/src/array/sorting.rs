@@ -97,11 +97,51 @@ pub(crate) fn comparison<'s, S: Store>(cx: &Scope<'_, S>, args: &Args<'s>) -> Re
     }
 }
 
+/// Returns own numeric indices `< length` (sorted ascending) when `o` is a sparse plain array/object
+/// with no Proxy and no indexed properties on its prototype chain.
+fn sparse_own_indices<S: Store>(cx: &Scope<'_, S>, o: Local, length: u64) -> Result<Option<Vec<u32>>, Halt> {
+    if length <= 1024 {
+        return Ok(None);
+    }
+    let class = cx.class(o);
+    if !matches!(class, sg_vm::Class::Array | sg_vm::Class::Ordinary) {
+        return Ok(None);
+    }
+    let mut cur = o;
+    for _ in 0..32 {
+        let proto = cx.proto(cur)?;
+        if !cx.is_object(proto) {
+            break;
+        }
+        let pclass = cx.class(proto);
+        if pclass == sg_vm::Class::Proxy || pclass.element_size().is_some() {
+            return Ok(None);
+        }
+        for key in cx.own_keys(proto)? {
+            if matches!(key, Key::Index(_)) {
+                return Ok(None);
+            }
+        }
+        cur = proto;
+    }
+    let mut indices = Vec::new();
+    for key in cx.own_keys(o)? {
+        if let Key::Index(i) = key {
+            if u64::from(i) < length {
+                indices.push(i);
+            }
+        }
+    }
+    indices.sort_unstable();
+    Ok(Some(indices))
+}
+
 /// The elements of an array-like in order: those of `list` as `order` has them, and then so many `undefined`.
 struct Sorted<'s> {
     list: Local<'s>,
     order: Vec<u32>,
     undefineds: u64,
+    sparse_indices: Option<Vec<u32>>,
 }
 
 /// `SortIndexedProperties`: for `sort`, which leaves holes out, or for `toSorted`, which reads them as any element.
@@ -116,23 +156,41 @@ fn sorted<'s, S: Store>(
     let list = cx.array()?;
     let mut present: u32 = 0;
     let mut undefineds: u64 = 0;
-    for k in 0..length {
-        let scope = cx.child();
-        scope.charge(1)?;
-        let value = if in_place {
-            let Some(value) = find_at(&scope, o, k)? else { continue };
-            value
-        } else {
-            get_at(&scope, o, k)?
-        };
-        if scope.is_undefined(value) {
-            undefineds += 1;
-        } else {
-            if present == u32::MAX - 1 {
-                return Err(Halt::Unsupported("sorting an array this long"));
+    let sparse_indices = if in_place { sparse_own_indices(cx, o, length)? } else { None };
+    if let Some(ref indices) = sparse_indices {
+        for &k in indices {
+            let scope = cx.child();
+            scope.charge(1)?;
+            let Some(value) = find_at(&scope, o, u64::from(k))? else { continue };
+            if scope.is_undefined(value) {
+                undefineds += 1;
+            } else {
+                if present == u32::MAX - 1 {
+                    return Err(Halt::Unsupported("sorting an array this long"));
+                }
+                scope.define(list, Key::Index(present), value, Attrs::DATA)?;
+                present += 1;
             }
-            scope.define(list, Key::Index(present), value, Attrs::DATA)?;
-            present += 1;
+        }
+    } else {
+        for k in 0..length {
+            let scope = cx.child();
+            scope.charge(1)?;
+            let value = if in_place {
+                let Some(value) = find_at(&scope, o, k)? else { continue };
+                value
+            } else {
+                get_at(&scope, o, k)?
+            };
+            if scope.is_undefined(value) {
+                undefineds += 1;
+            } else {
+                if present == u32::MAX - 1 {
+                    return Err(Halt::Unsupported("sorting an array this long"));
+                }
+                scope.define(list, Key::Index(present), value, Attrs::DATA)?;
+                present += 1;
+            }
         }
     }
     let texts = if cx.is_undefined(compare) { Texts::of(cx, list, present, Texts::MOST)? } else { None };
@@ -151,7 +209,7 @@ fn sorted<'s, S: Store>(
     } else {
         crate::sort::sort_by_runs(&mut order, &mut ask)?;
     }
-    Ok(Sorted { list, order, undefineds })
+    Ok(Sorted { list, order, undefineds, sparse_indices })
 }
 
 pub(super) fn sort<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -162,7 +220,7 @@ pub(super) fn sort<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s
         // V8 leaves these alone: an only element is neither read nor written.
         return Ok(o);
     }
-    let Sorted { list, order, undefineds } = sorted(cx, o, length, compare, true)?;
+    let Sorted { list, order, undefineds, sparse_indices } = sorted(cx, o, length, compare, true)?;
     let mut k: u64 = 0;
     for position in order {
         let scope = cx.child();
@@ -176,13 +234,33 @@ pub(super) fn sort<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s
         set_at(cx, o, k, cx.undefined())?;
         k += 1;
     }
-    while k < length {
-        cx.charge(1)?;
-        // Only what was there is deleted: the holes moved to the end.
-        if cx.has(o, element(cx, k)?)? {
-            delete_at(cx, o, k)?;
+    if let Some(indices) = sparse_indices {
+        // Re-check own indices in case a comparator mutated `o`.
+        let mut to_delete: Vec<u32> = indices.into_iter().filter(|&i| u64::from(i) >= k).collect();
+        for key in cx.own_keys(o)? {
+            if let Key::Index(i) = key {
+                if u64::from(i) >= k && u64::from(i) < length {
+                    to_delete.push(i);
+                }
+            }
         }
-        k += 1;
+        to_delete.sort_unstable();
+        to_delete.dedup();
+        for idx in to_delete {
+            cx.charge(1)?;
+            if cx.has(o, Key::Index(idx))? {
+                delete_at(cx, o, u64::from(idx))?;
+            }
+        }
+    } else {
+        while k < length {
+            cx.charge(1)?;
+            // Only what was there is deleted: the holes moved to the end.
+            if cx.has(o, element(cx, k)?)? {
+                delete_at(cx, o, k)?;
+            }
+            k += 1;
+        }
     }
     Ok(o)
 }

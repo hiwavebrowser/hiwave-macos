@@ -8,6 +8,7 @@ use crate::convert::{number_to_string, string_to_number, to_int32};
 use crate::interp::{primitive_number, Failure, Halt, Hint, Vm};
 use crate::runtime::Descriptor;
 use crate::scope::{Local, Scope};
+use crate::intrinsic;
 use crate::store::{Class, ErrorKind, Key, Kind, OutOfMemory, Store, Word};
 use std::cell::Cell;
 
@@ -263,6 +264,46 @@ impl<S: Store> Vm<S> {
         self.store.write_bytes(bytes, at, write)
     }
 
+    /// An array's `length = value`.
+    pub(crate) fn set_array_length(&self, array: &Cell<S::V>, value: &Cell<S::V>) -> Result<bool, Halt> {
+        let plain = self.store.proto(array.get()).bits() == self.store.registers()[intrinsic::ARRAY_PROTO].get().bits();
+        let refuse = |kind, why: &str| {
+            if plain {
+                self.error(kind, &format!("Failed to set the 'length' property on 'Array': {why}"))
+            } else {
+                self.unworded(kind, why)
+            }
+        };
+        let to_len_number = |value: &Cell<S::V>| -> Result<f64, Halt> {
+            let v = match self.primitive_of(value, Hint::Number)? {
+                Some(v) => v,
+                None => return Err(self.unworded(ErrorKind::Type, "no primitive for an array's length")),
+            };
+            match primitive_number(&self.store, v) {
+                Some(d) => Ok(d),
+                None if v.kind() == Kind::BigInt => Err(refuse(ErrorKind::Type, "Cannot convert a BigInt value to a number")),
+                None => Err(refuse(ErrorKind::Type, "Cannot convert a Symbol value to a number")),
+            }
+        };
+        // ECMA-262 §10.4.2.4 ArraySetLength: ToUint32(value) then ToNumber(value).
+        let first = to_len_number(value)?;
+        let length = to_int32(first) as u32;
+        let number = if value.get().is_object() { to_len_number(value)? } else { first };
+        if f64::from(length) != number {
+            return Err(refuse(ErrorKind::Range, "Invalid array length"));
+        }
+        let a = array.get();
+        if length == self.store.length(a) {
+            return Ok(true);
+        }
+        if !self.store.length_writable(a) {
+            return Ok(false);
+        }
+        let stop = self.store.last_fixed_index(a, length).map_or(length, |i| i + 1);
+        self.store.set_length(a, stop);
+        Ok(stop == length)
+    }
+
     /// Whether an object of this class is a typed array and `key` stands for one of its elements, there or not. No such
     /// key is ever looked up among the array's properties, nor in its prototype.
     #[inline]
@@ -309,13 +350,30 @@ impl<S: Store> Vm<S> {
         Ok(())
     }
 
+    /// Converts a non-negative integer-valued `Int32` or `Double` (`< u32::MAX`) to an array/element index without allocating.
+    #[inline]
+    fn element_index(key: S::V) -> Option<u32> {
+        if let Some(i) = key.as_int32() {
+            return (i >= 0).then_some(i as u32);
+        }
+        if let Some(d) = key.as_f64() {
+            if d >= 0.0 && d < 4_294_967_295.0 && d.fract() == 0.0 {
+                return Some(d as u32);
+            }
+        }
+        None
+    }
+
     // ---- for the interpreter ----
 
     /// `object[key]` where that is an element of `object`'s own, or known not to be there. `None` where it must be looked
     /// for.
     #[inline]
     pub(crate) fn own_element(&self, object: S::V, key: S::V) -> Option<S::V> {
-        let i = key.as_int32().filter(|&i| i >= 0 && object.is_object())? as u32;
+        if !object.is_object() {
+            return None;
+        }
+        let i = Self::element_index(key)?;
         match self.store.class(object) {
             // Its element may be a parameter, which the stored value does not follow.
             Class::Arguments => None,
@@ -331,13 +389,16 @@ impl<S: Store> Vm<S> {
     /// is no error. `false`, and nothing is done, where it is something else.
     #[inline]
     pub(crate) fn save_primitive(&self, object: S::V, key: S::V, value: S::V) -> bool {
-        let Some(i) = key.as_int32().filter(|&i| i >= 0 && object.is_object()) else { return false };
+        if !object.is_object() {
+            return false;
+        }
+        let Some(i) = Self::element_index(key) else { return false };
         let class = self.store.class(object);
         if class.element_size().is_none() || class.is_bigint_typed() {
             return false;
         }
         let Some(d) = primitive_number(&self.store, value) else { return false };
-        self.save_element(object, class, i as u32, d);
+        self.save_element(object, class, i, d);
         true
     }
 

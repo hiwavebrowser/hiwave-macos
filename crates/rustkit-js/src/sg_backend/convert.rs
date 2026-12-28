@@ -1,6 +1,8 @@
 //! Value conversions, error formatting, host clock, and pure-Rust byte/blob storage for the Striped Gorilla backend.
 
-use crate::types::JsValue;
+use crate::limits::ExecutionDeadline;
+use crate::types::{JsError, JsValue};
+use sg_bytecode::CompileError;
 use sg_store::HeapStore;
 use sg_vm::{Class, Halt, Local, Scope, Side, TagForm, Vm, Zone};
 use std::cell::{Cell, RefCell};
@@ -21,6 +23,15 @@ impl PixelSlot {
 
     pub fn take(&self) -> Option<Vec<u8>> {
         self.0.borrow_mut().take()
+    }
+}
+
+pub(crate) fn map_compile_err(err: CompileError) -> JsError {
+    match err {
+        CompileError::Syntax(msg) => JsError::ParseError(format!("SyntaxError: {msg}")),
+        CompileError::TooDeep => JsError::ExecutionError("RangeError: Maximum call stack size exceeded".into()),
+        CompileError::Unsupported(what) => JsError::ExecutionError(format!("Unsupported: {what}")),
+        CompileError::TooLarge => JsError::ExecutionError("RangeError: Script too large".into()),
     }
 }
 
@@ -155,9 +166,31 @@ pub(crate) fn locale_generation() -> u64 {
     LOCALE_GEN.load(Ordering::Acquire)
 }
 
+/// Resolves the process's IANA timezone name from `TZ` or `/etc/localtime`, falling back to `"UTC"`.
+fn process_timezone() -> String {
+    if let Ok(tz) = std::env::var("TZ") {
+        let trimmed = tz.trim().trim_start_matches(':');
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    #[cfg(unix)]
+    if let Ok(link) = std::fs::read_link("/etc/localtime") {
+        if let Some(s) = link.to_str() {
+            if let Some((_, zone)) = s.split_once("zoneinfo/") {
+                if !zone.is_empty() {
+                    return zone.to_owned();
+                }
+            }
+        }
+    }
+    "UTC".to_owned()
+}
+
 /// System wall clock, host locale, and rejection-tracking toggle for `Date.now()` / `Intl` / Promises.
 pub(crate) struct SystemClock {
     locale: String,
+    timezone: String,
     pub(crate) tracks_rejections: Rc<Cell<bool>>,
 }
 
@@ -165,8 +198,59 @@ impl SystemClock {
     pub(crate) fn current(tracks_rejections: Rc<Cell<bool>>) -> (u64, Self) {
         let generation = locale_generation();
         let locale = locale_cell().read().unwrap_or_else(|e| e.into_inner()).clone();
-        (generation, Self { locale, tracks_rejections })
+        let timezone = process_timezone();
+        (generation, Self { locale, timezone, tracks_rejections })
     }
+}
+
+#[cfg(unix)]
+fn unix_utc_offset_ms(at_ms: i64) -> Option<i32> {
+    extern "C" {
+        fn tzset();
+    }
+    static TZ_INIT: std::sync::Once = std::sync::Once::new();
+    TZ_INIT.call_once(|| {
+        // SAFETY: POSIX `tzset` initializes process timezone state from `TZ` once per process.
+        unsafe { tzset() };
+    });
+    let secs = at_ms.div_euclid(1000);
+    let t = libc::time_t::try_from(secs).ok()?;
+    let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
+    // SAFETY: `localtime_r` writes into our valid stack `tm` and returns null on failure.
+    let ptr = unsafe { libc::localtime_r(&t, tm.as_mut_ptr()) };
+    if ptr.is_null() {
+        return None;
+    }
+    // SAFETY: `localtime_r` succeeded, so `tm` is initialized.
+    let tm = unsafe { tm.assume_init() };
+    i32::try_from(tm.tm_gmtoff.checked_mul(1000)?).ok()
+}
+
+#[cfg(unix)]
+fn unix_zone(tz_name: &str, at: i64, side: Side) -> Option<Zone> {
+    let offset = match side {
+        Side::Utc => unix_utc_offset_ms(at)?,
+        Side::Local => {
+            let day = 86_400_000i64;
+            let before = i64::from(unix_utc_offset_ms(at.saturating_sub(day))?);
+            let after = i64::from(unix_utc_offset_ms(at.saturating_add(day))?);
+            let chosen = if before == after
+                || i64::from(unix_utc_offset_ms(at.saturating_sub(before))?) == before
+                || i64::from(unix_utc_offset_ms(at.saturating_sub(after))?) != after
+            {
+                before
+            } else {
+                after
+            };
+            chosen as i32
+        }
+    };
+    Some(Zone {
+        offset,
+        name: tz_name.into(),
+        from: at,
+        until: at.saturating_add(1),
+    })
 }
 
 impl sg_vm::Host for SystemClock {
@@ -178,7 +262,14 @@ impl sg_vm::Host for SystemClock {
         SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |since| since.as_millis() as f64)
     }
 
-    fn zone(&self, _: i64, _: Side) -> Option<Zone> {
+    fn zone(&self, at: i64, side: Side) -> Option<Zone> {
+        #[cfg(unix)]
+        if let Some(z) = unix_zone(&self.timezone, at, side) {
+            return Some(z);
+        }
+        if let Some(z) = sg_builtins::tzdb_zone(&self.timezone, at, side) {
+            return Some(z);
+        }
         Some(Zone { offset: 0, name: "Coordinated Universal Time".into(), from: i64::MIN, until: i64::MAX })
     }
 
@@ -242,5 +333,48 @@ pub(crate) fn format_halt(vm: &Vm<HeapStore>, halt: Halt) -> String {
         }
         Halt::Interrupted => "Script execution interrupted".to_owned(),
         Halt::Unsupported(what) => format!("Unsupported: {what}"),
+    }
+}
+
+pub(crate) struct JobBudget {
+    pub(crate) limit: u64,
+    pub(crate) timeout: Option<std::time::Duration>,
+}
+
+impl JobBudget {
+    pub(crate) fn drain(&self, vm: &Vm<HeapStore>, deadline: &ExecutionDeadline, explicit: bool) -> Result<(), String> {
+        let timer = self.timeout.map(|limit| (std::time::Instant::now(), limit));
+        let mut left = self.limit;
+        let mut stopped = None;
+        let result = vm.run_jobs_while(|| {
+            if left == 0 {
+                stopped = Some("Job queue iteration limit exceeded");
+                return false;
+            }
+            if timer.is_some_and(|(start, limit)| start.elapsed() >= limit) {
+                stopped = Some("Job queue execution timeout exceeded");
+                return false;
+            }
+            left -= 1;
+            true
+        });
+        let _ = vm.end_of_turn();
+        vm.release_finalized();
+        match result {
+            Err(Halt::Interrupted) => {
+                if let Some(reason) = stopped {
+                    return Err(reason.into());
+                }
+                if deadline.hit.get() || deadline.interrupted() {
+                    deadline.hit.set(true);
+                    crate::limits::note_deadline_trip();
+                    return Err("Script execution interrupted".into());
+                }
+                Err("RuntimeLimitError: Loop iteration limit exceeded".into())
+            }
+            // Only explicit drains report an ordinary job exception to their caller.
+            Err(h) if explicit => Err(format_halt(vm, h)),
+            _ => Ok(()),
+        }
     }
 }

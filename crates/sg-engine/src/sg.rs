@@ -6,7 +6,7 @@ use sg_vm::{intrinsic, Attrs, Halt, Host, ModuleId, NativeFn, Side, Vm, Zone};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Runs on a script thread (`rustkit_js::spawn_script_thread`), whose stack the parser counts on. It does not implement [`crate::Engine`] yet, because that cannot say "not built": see [`SgEngine::try_run`].
+/// Runs on a script thread (`crate::spawn_script_thread`), whose stack the parser counts on. It does not implement [`crate::Engine`] yet, because that cannot say "not built": see [`SgEngine::try_run`].
 pub struct SgEngine {
     vm: Vm<Model>,
 }
@@ -56,7 +56,7 @@ impl SgEngine {
     fn on(store: Model) -> Self {
         let mut vm = Vm::new(store).expect("an empty heap has room");
         // The rest is for the frames of whatever is running when the limit is met, and for the collector.
-        vm.set_native_stack(rustkit_js::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
+        vm.set_native_stack(crate::SCRIPT_THREAD_STACK_SIZE / 8 * 3);
         vm.set_host(Box::new(SystemClock));
         assert!(sg_builtins::install(&vm).is_ok(), "the library fits an empty heap");
         sg_intl::install(&vm);
@@ -83,7 +83,7 @@ impl SgEngine {
 
     /// As `Engine::run`, or what the program needs that is not built yet.
     pub fn try_run(self, source: &str) -> Result<Outcome, String> {
-        let main = match compile(source, rustkit_js::SCRIPT_THREAD_STACK_SIZE / 2) {
+        let main = match compile(source, crate::SCRIPT_THREAD_STACK_SIZE / 2) {
             Ok(main) => main,
             Err(CompileError::Syntax(_)) => return Ok(Outcome { lines: Vec::new(), end: End::Threw("SyntaxError".to_owned()) }),
             Err(other) => return Err(not_compiled(other)),
@@ -147,7 +147,7 @@ impl SgEngine {
             if let Some(id) = made.get(name) {
                 return Ok((*id, false));
             }
-            let code = compile_module(text, rustkit_js::SCRIPT_THREAD_STACK_SIZE / 2).map_err(not_compiled)?;
+            let code = compile_module(text, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(not_compiled)?;
             let id = self.vm.add_module(code, &format!("https://modules.test/{name}")).map_err(|e| format!("bad bytecode: {e:?}"))?;
             made.insert(name, id);
             Ok((id, true))

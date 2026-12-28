@@ -7,17 +7,17 @@
 //! `docs/diagnostics/2026-12-22/class_field_writes_class_cases.json`, written by
 //! `tools/parity_oracle/js_cases_log.mjs --write`.
 
-#![cfg(feature = "boa")]
-use boa_engine::{Context, Source};
+use rustkit_js::{JsRuntime, JsValue};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const CASES: &str = include_str!("../../../docs/diagnostics/2026-12-22/class_field_writes_class_cases.json");
 
 /// The case's answer: its text run as a classic script, the completion value as a string, or the error.
 fn run(js: &str) -> String {
-    let mut ctx = Context::default();
-    match ctx.eval(Source::from_bytes(js)) {
-        Ok(v) => v.to_string(&mut ctx).unwrap().to_std_string_escaped(),
+    let mut ctx = JsRuntime::new().unwrap();
+    match ctx.evaluate_script(&format!("String((0, eval)({}))", serde_json::to_string(js).unwrap())) {
+        Ok(JsValue::String(s)) => s,
+        Ok(other) => panic!("{other:?}"),
         Err(e) => format!("error: {e}"),
     }
 }

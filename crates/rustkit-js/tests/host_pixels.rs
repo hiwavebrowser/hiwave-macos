@@ -84,7 +84,6 @@ fn pixels_in_reads_a_clamped_arrays_own_bytes_and_nothing_else() {
     assert!(slot.take().is_none());
 }
 
-#[cfg(feature = "sg")]
 #[test]
 fn byte_handoffs_use_the_live_view_without_per_byte_roots() {
     let mut rt = JsRuntime::new().unwrap();
