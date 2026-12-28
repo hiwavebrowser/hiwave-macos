@@ -94,6 +94,7 @@ pub(crate) struct Around {
     pub(crate) retag: Cell<Option<Retag>>,
     pub(crate) refusal: Cell<Option<crate::proxy::Refusal>>,
     pub(crate) allow_global_names: Cell<bool>,
+    pub(crate) allow_unworded_messages: Cell<bool>,
     utc: RefCell<Option<Zone>>,
     local: RefCell<Option<Zone>>,
 }

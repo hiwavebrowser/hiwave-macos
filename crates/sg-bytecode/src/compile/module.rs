@@ -5,6 +5,7 @@
 use super::*;
 use crate::module::{Import, Indirect, Local, Module, Name, Wanted};
 use boa_ast::declaration::{ExportDeclaration, ImportAttribute, ImportDeclaration, ImportKind, ReExportKind};
+use boa_ast::function::{AsyncFunctionDeclaration, AsyncGeneratorDeclaration, GeneratorDeclaration};
 use boa_ast::visitor::{VisitWith, Visitor};
 use boa_ast::{ModuleItem, ModuleItemList};
 use std::collections::hash_map::Entry;
@@ -51,6 +52,14 @@ pub fn compile_module(source: &str, stack: usize) -> R<Rc<Module>> {
     parts.compile(module.items().items())
 }
 
+/// A module-level function, generator, async function, or async generator hoisted on entry.
+enum ModuleFn<'t> {
+    Function(&'t FunctionDeclaration),
+    Generator(&'t GeneratorDeclaration),
+    Async(&'t AsyncFunctionDeclaration),
+    AsyncGenerator(&'t AsyncGeneratorDeclaration),
+}
+
 /// What a module declares, imports and exports.
 struct Parts<'a, 't> {
     unit: &'a Unit<'a>,
@@ -63,7 +72,7 @@ struct Parts<'a, 't> {
     /// The bindings kept in the environment: the exported ones and those a function inside names.
     outside: HashSet<Sym>,
     names: Vec<(Sym, Kind)>,
-    functions: Vec<(Sym, &'t FunctionDeclaration)>,
+    functions: Vec<(Sym, ModuleFn<'t>)>,
     has_eval: bool,
 }
 
@@ -190,27 +199,56 @@ impl<'a, 't> Parts<'a, 't> {
                     self.names.push((Sym::DEFAULT_EXPORT, Kind::Let));
                     Ok(())
                 }
-                ExportDeclaration::DefaultGeneratorDeclaration(_) => unsupported("generator"),
-                ExportDeclaration::DefaultAsyncFunctionDeclaration(_) | ExportDeclaration::DefaultAsyncGeneratorDeclaration(_) => unsupported("async function"),
+                ExportDeclaration::DefaultGeneratorDeclaration(g) => {
+                    self.exports.push((g.name().sym(), Sym::DEFAULT));
+                    self.generator(g);
+                    Ok(())
+                }
+                ExportDeclaration::DefaultAsyncFunctionDeclaration(a) => {
+                    self.exports.push((a.name().sym(), Sym::DEFAULT));
+                    self.async_fn(a);
+                    Ok(())
+                }
+                ExportDeclaration::DefaultAsyncGeneratorDeclaration(g) => {
+                    self.exports.push((g.name().sym(), Sym::DEFAULT));
+                    self.async_generator(g);
+                    Ok(())
+                }
             },
         }
     }
 
     fn function(&mut self, f: &'t FunctionDeclaration) {
         self.names.push((f.name().sym(), Kind::Var));
-        self.functions.push((f.name().sym(), f));
+        self.functions.push((f.name().sym(), ModuleFn::Function(f)));
+    }
+
+    fn generator(&mut self, g: &'t GeneratorDeclaration) {
+        self.names.push((g.name().sym(), Kind::Var));
+        self.functions.push((g.name().sym(), ModuleFn::Generator(g)));
+    }
+
+    fn async_fn(&mut self, a: &'t AsyncFunctionDeclaration) {
+        self.names.push((a.name().sym(), Kind::Var));
+        self.functions.push((a.name().sym(), ModuleFn::Async(a)));
+    }
+
+    fn async_generator(&mut self, g: &'t AsyncGeneratorDeclaration) {
+        self.names.push((g.name().sym(), Kind::Var));
+        self.functions.push((g.name().sym(), ModuleFn::AsyncGenerator(g)));
     }
 
     fn declaration(&mut self, d: &'t Declaration) -> R {
         match d {
             Declaration::FunctionDeclaration(f) => self.function(f),
+            Declaration::GeneratorDeclaration(g) => self.generator(g),
+            Declaration::AsyncFunctionDeclaration(a) => self.async_fn(a),
+            Declaration::AsyncGeneratorDeclaration(g) => self.async_generator(g),
             Declaration::ClassDeclaration(c) => self.names.push((c.name().sym(), Kind::Let)),
             Declaration::Lexical(d) => {
                 let kind = if d.is_const() { Kind::Const } else { Kind::Let };
                 self.names.extend(bound_names(d).into_iter().map(|name| (name, kind)));
             }
-            Declaration::GeneratorDeclaration(_) => return unsupported("generator"),
-            _ => return unsupported("async function"),
         }
         Ok(())
     }
@@ -247,7 +285,12 @@ impl<'a, 't> Parts<'a, 't> {
         let hoist = |f: &mut Body, kept: bool| -> R {
             for (name, d) in functions.iter().filter(|(name, _)| outside.contains(name) == kept) {
                 let r = f.temp()?;
-                f.closure_of(d, r)?;
+                match *d {
+                    ModuleFn::Function(d) => f.closure_of(d, r)?,
+                    ModuleFn::Generator(d) => f.generator_declaration(d, r)?,
+                    ModuleFn::Async(d) => f.async_declaration(d, r)?,
+                    ModuleFn::AsyncGenerator(d) => f.async_generator_declaration(d, r)?,
+                }
                 f.initialise(*name, r)?;
                 f.free(r);
             }

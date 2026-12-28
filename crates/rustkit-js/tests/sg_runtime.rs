@@ -282,3 +282,85 @@ fn wrapped_host_compile_errors_are_parse_errors_and_leave_the_runtime_usable() {
     assert_num(rt.install_with_host("return 42;").unwrap(), 42.0);
     assert_num(rt.evaluate_with_host("return 43;").unwrap(), 43.0);
 }
+
+#[test]
+fn vm_type_errors_expose_messages_and_module_exports_async_and_generators() {
+    let mut rt = JsRuntime::new().unwrap();
+    rt.set_error_reports(true, true);
+
+    // Reading e.message and String(e) on VM-thrown TypeErrors must never abort with NOT_BUILT.
+    assert_str(
+        rt.evaluate_script(
+            "(() => {\n\
+                const cases = [\n\
+                    () => { const x = null; return x.prop; },\n\
+                    () => { const f = 1; return f(); },\n\
+                    () => { return new ({})(); },\n\
+                    () => { for (const x of 1) {} },\n\
+                ];\n\
+                return cases.map(fn => {\n\
+                    try { fn(); return 'no-throw'; } catch (e) { return `${e.name}:${e.message.length > 0}:${String(e).includes(e.message)}`; }\n\
+                }).join('|');\n\
+            })()",
+        )
+        .unwrap(),
+        "TypeError:true:true|TypeError:true:true|TypeError:true:true|TypeError:true:true",
+    );
+
+    // Uncaught VM TypeError reports a non-empty message to ErrorReport when keep_text is true.
+    let err = rt.evaluate_script("const o = null; o.boom;");
+    assert!(err.is_err());
+    let reports = rt.take_error_reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].name, Some("TypeError"));
+    assert!(
+        reports[0].message.as_deref().is_some_and(|m| !m.is_empty()),
+        "expected non-empty TypeError message in ErrorReport, got {:?}",
+        reports[0]
+    );
+
+    // ES module exporting default/named async functions, generators, and async generators.
+    let entry = rt
+        .begin_module(
+            "https://example.test/entry.js",
+            "import defAsync, { namedAsync, gen, asyncGen } from './lib.js';\n\
+             import defGen from './g.js';\n\
+             import defAsyncGen from './ag.js';\n\
+             globalThis.__modOut = 'pending';\n\
+             Promise.all([\n\
+                 defAsync(),\n\
+                 namedAsync(),\n\
+                 (async () => { const a = []; for await (const x of asyncGen()) a.push(x); return a.join(','); })(),\n\
+                 (async () => { const a = []; for await (const x of defAsyncGen()) a.push(x); return a.join(','); })(),\n\
+             ]).then(r => { globalThis.__modOut = [...gen(), ...defGen()].join(',') + ':' + r.join('|'); });",
+        )
+        .unwrap();
+    rt.supply_module(
+        "https://example.test/lib.js",
+        Ok(rustkit_js::FetchedModule {
+            source: "export default async function () { return await Promise.resolve('da'); }\n\
+                     export async function namedAsync() { return await Promise.resolve('na'); }\n\
+                     export function* gen() { yield 1; yield 2; }\n\
+                     export async function* asyncGen() { yield await Promise.resolve(3); yield 4; }"
+                .to_owned(),
+            final_url: "https://example.test/lib.js".to_owned(),
+        }),
+    );
+    rt.supply_module(
+        "https://example.test/g.js",
+        Ok(rustkit_js::FetchedModule {
+            source: "export default function* () { yield 5; yield 6; }".to_owned(),
+            final_url: "https://example.test/g.js".to_owned(),
+        }),
+    );
+    rt.supply_module(
+        "https://example.test/ag.js",
+        Ok(rustkit_js::FetchedModule {
+            source: "export default async function* () { yield await Promise.resolve(7); yield 8; }".to_owned(),
+            final_url: "https://example.test/ag.js".to_owned(),
+        }),
+    );
+    assert_eq!(rt.poll_module(&entry), rustkit_js::ModuleState::Done);
+    rt.run_jobs().unwrap();
+    assert_str(rt.evaluate_script("globalThis.__modOut").unwrap(), "1,2,5,6:da|na|3,4|7,8");
+}

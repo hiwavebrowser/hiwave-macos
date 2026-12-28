@@ -1398,14 +1398,12 @@ impl<S: Store> Vm<S> {
         self.raise(kind, Some(message))
     }
 
-    /// Throws an error of `kind` whose message is not built: Chrome's text for this place has parts the interpreter
-    /// cannot give yet (the key, the callee as written), or no recorded program shows it. The error is caught, tested
-    /// and named as any other; reading its `message` stops the program as unsupported. `ours` says what it is about,
-    /// for whoever reads the code.
+    /// Throws an error of `kind` whose exact Chrome wording is not yet pinned. When [`Vm::allow_unworded_messages`]
+    /// is false (bare-VM pinning tests), reading `message` stops as unsupported; when true (browser host), `ours` is
+    /// installed as the error's `message` string so page error handlers and console logs never abort on `e.message`.
     #[cold]
     pub(crate) fn unworded(&self, kind: ErrorKind, ours: &str) -> Halt {
-        let _ = ours;
-        self.raise(kind, None)
+        self.raise(kind, self.around.allow_unworded_messages.get().then_some(ours))
     }
 
     /// A new error object of `kind`, as the pending exception, with `message` or with the marker of what is not built.
