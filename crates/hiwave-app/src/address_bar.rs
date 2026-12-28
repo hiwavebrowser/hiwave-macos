@@ -19,8 +19,13 @@ use tracing::{error, info};
 /// not this tab's until now; one that showed another tab's page is empty from
 /// here.
 pub(crate) fn claim_view(state: &Arc<Mutex<AppState>>, content: &impl ContentWebViewOps) -> bool {
-    let tab = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| t.id.0));
-    tab.is_some_and(|tab| content.set_storage_tab(tab))
+    let tab = state.lock().ok().and_then(|s| s.shell.get_active_tab().map(|t| (t.id.0, s.opened_by_page.contains(&t.id))));
+    let claimed = tab.is_some_and(|(tab, _)| content.set_storage_tab(tab));
+    // WINDOW-CLOSE: the tab's close rights, before its load: its first script may call close().
+    if let Some((_, opened_by_page)) = tab.filter(|_| claimed) {
+        content.set_close_rights(opened_by_page);
+    }
+    claimed
 }
 
 /// `UserEvent::TabPageUpdate`: what `tab`'s page reported, in its tab and, when it is the

@@ -70,13 +70,14 @@
         try { w.dispatchEvent(ev); } catch (e) { try { __rk.reportError(e); } catch (_) {} }
     }
     function failLoad(w, st) {
-        // Chrome fires an `error` event on the Worker, asynchronously.
-        g.setTimeout(function () {
+        // Chrome fires an `error` event on the Worker, asynchronously: a task, which a hidden
+        // page's timer alignment does not hold (VT2).
+        __rk.queueTask(function () {
             if (st.dead) return;
             st.dead = true;
             // A plain Event, not an ErrorEvent, as in Chrome.
             fire(w, new g.Event('error'));
-        }, 0);
+        });
     }
     // The text of a data: URL, or null when it is malformed.
     function dataText(href) {
