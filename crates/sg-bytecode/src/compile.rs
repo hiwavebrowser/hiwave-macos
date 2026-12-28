@@ -625,8 +625,8 @@ impl<'a> Body<'a, '_> {
         // bindings, which are kept in the environment in case a function inside reads them.
         let captured = |name: Sym| {
             has_eval || own.has(name) || {
-                let name = interner.resolve_expect(name).utf16().into();
-                analysed.iter().find_map(|s| s.get_binding_reference(&name)).is_some_and(|b| !b.local())
+                let name = interner.resolve_expect(name).utf16();
+                analysed.iter().find_map(|s| s.get_binding_reference(name)).is_some_and(|b| !b.local())
             }
         };
         self.enter_with(&captured, declare)
