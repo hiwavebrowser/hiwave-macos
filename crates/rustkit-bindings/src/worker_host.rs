@@ -385,6 +385,12 @@ fn worker_main(
                 JsValue::Undefined
             }),
         );
+        let start = std::time::Instant::now();
+        let _ = rt.register_host_function(
+            "__rk_worker_now",
+            0,
+            Box::new(move |_| JsValue::Number(start.elapsed().as_secs_f64() * 1000.0)),
+        );
     }
     let report = |e: String, control: &ViewControl| {
         if !control.stops_all() {
@@ -400,7 +406,11 @@ fn worker_main(
     if crate::web_intl_likely::install(&mut rt).is_ok() {
         let _ = rt.install_with_host(include_str!("web_intl.js"));
     }
-    let entry = if rt.install_script(STRUCTURED_CLONE).is_ok() && rt.install_script(PRELUDE).is_ok() {
+    let _ = rt.install_with_host(include_str!("web_encoding.js"));
+    let _ = rt.install_with_host(include_str!("web_blob.js"));
+    let _ = crate::web_url::install(&mut rt);
+    let _ = rt.install_script("delete globalThis.__rkBlobInternals; delete globalThis.__rkBlobBytes;");
+    let entry = if rt.install_with_host(STRUCTURED_CLONE).is_ok() && rt.install_script(PRELUDE).is_ok() {
         Entry::take(&mut rt)
     } else {
         None
