@@ -392,6 +392,8 @@ struct Body<'a, 'b> {
     eval_in_fn: bool,
     /// Formal parameters (and `arguments` when needed) excluded from Annex B.3.2.1 hoisting in this function.
     annex_b_blocked: HashSet<Sym>,
+    /// True while compiling strict class heritage / computed keys inside a sloppy enclosing function.
+    strict_override: bool,
 }
 
 /// A property of an object: both in registers, or the name a constant.
@@ -443,7 +445,7 @@ impl<'a> Unit<'a> {
                 jumped_over: false, uses_this: false, fields_first: false, generator: None, async_ctx: None,
                 using_stacks: Vec::new(),
                 ctx: Context::default(), derived: false, number_key: false, module: false, completion: None, has_direct_eval: false,
-                fn_var_scope: None, eval_in_fn: false, annex_b_blocked: HashSet::new(),
+                fn_var_scope: None, eval_in_fn: false, annex_b_blocked: HashSet::new(), strict_override: false,
             };
             let done = body(&mut f);
             f.asm.emit(Op::ReturnUndefined {});
@@ -545,37 +547,6 @@ fn nameless_function(e: &Expression) -> bool {
 /// Whether a key is written as a number, which may be `5` or `[5]`: [`Flags::number_key`].
 fn is_number(key: &PropertyName) -> bool {
     matches!(key, PropertyName::Computed(Expression::Literal(l)) if matches!(l.kind(), LiteralKind::Num(_) | LiteralKind::Int(_) | LiteralKind::BigInt(_)))
-}
-
-/// Whether `e` runs the same in strict code as outside it: nothing in it assigns or deletes. A function in it is
-/// compiled by its own mode.
-fn same_when_strict(e: &Expression) -> bool {
-    match e {
-        Expression::Literal(_) | Expression::Identifier(_) | Expression::This(_) => true,
-        Expression::FunctionExpression(_)
-        | Expression::ArrowFunction(_)
-        | Expression::AsyncFunctionExpression(_)
-        | Expression::AsyncArrowFunction(_)
-        | Expression::ClassExpression(_) => true,
-        Expression::Parenthesized(p) => same_when_strict(p.expression()),
-        Expression::Conditional(c) => same_when_strict(c.condition()) && same_when_strict(c.if_true()) && same_when_strict(c.if_false()),
-        Expression::ObjectLiteral(o) => o.properties().iter().all(|p| match p {
-            PropertyDefinition::IdentifierReference(_) | PropertyDefinition::MethodDefinition(_) => true,
-            PropertyDefinition::Property(PropertyName::Literal(_), e) => same_when_strict(e),
-            PropertyDefinition::Property(PropertyName::Computed(k), e) => same_when_strict(k) && same_when_strict(e),
-            _ => false,
-        }),
-        Expression::Unary(u) => u.op() != UnaryOp::Delete && same_when_strict(u.target()),
-        Expression::Binary(b) => same_when_strict(b.lhs()) && same_when_strict(b.rhs()),
-        Expression::Call(c) => same_when_strict(c.function()) && c.args().iter().all(same_when_strict),
-        Expression::ImportCall(i) => same_when_strict(i.specifier()) && i.options().is_none_or(same_when_strict),
-        Expression::TaggedTemplate(t) => same_when_strict(t.tag()) && t.exprs().iter().all(same_when_strict),
-        Expression::New(n) => same_when_strict(n.constructor()) && n.arguments().iter().all(same_when_strict),
-        Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
-            same_when_strict(p.target()) && !matches!(p.field(), PropertyAccessField::Expr(e) if !same_when_strict(e))
-        }
-        _ => false,
-    }
 }
 
 fn small_int(e: &Expression) -> Option<i8> {
@@ -1000,19 +971,12 @@ impl<'a> Body<'a, '_> {
         }
         // Private methods are given to a new object where its fields are, before them.
         has_fields |= private_methods;
-        // All of a class is strict code. What this function runs of it (the keys) is compiled so, but an assignment
-        // or a `delete` that fails goes by the function's own mode when it runs.
-        let outer_strict = self.flags.strict;
-        let neutral = |e: &ClassElement| match e {
-            ClassElement::MethodDefinition(m) => !matches!(m.name(), ClassElementName::PropertyName(PropertyName::Computed(k)) if !same_when_strict(k)),
-            ClassElement::FieldDefinition(f) | ClassElement::StaticFieldDefinition(f) => !matches!(f.name(), PropertyName::Computed(k) if !same_when_strict(k)),
-            _ => true,
-        };
-        let all_neutral = c.elements.iter().all(neutral) && c.heritage.is_none_or(same_when_strict);
-        if !outer_strict && !all_neutral {
-            return unsupported("a class's computed key in sloppy code");
-        }
+        // All of a class (including heritage and computed keys) is strict code even inside a sloppy function.
+        let (outer_strict, outer_override) = (self.flags.strict, self.strict_override);
         self.flags.strict = true;
+        if !outer_strict {
+            self.strict_override = true;
+        }
         let (top, own) = (self.top, self.unit.own);
         // The name's binding inside the class cannot be assigned to, and is not ready until the class is made.
         let bound = c.name.filter(|_| c.name_scope.is_some());
@@ -1322,6 +1286,7 @@ impl<'a> Body<'a, '_> {
         self.leave();
         self.top = top;
         self.flags.strict = outer_strict;
+        self.strict_override = outer_override;
         Ok(())
     }
 
@@ -2336,8 +2301,8 @@ impl<'a> Body<'a, '_> {
                 }
                 match inner {
                     Expression::PropertyAccess(PropertyAccess::Simple(p)) => match self.reference(p, false, false)? {
-                        Ref::Named(o, name) => self.asm.emit(Op::DeleteProp { d, o, name }),
-                        Ref::Keyed(o, k) => self.asm.emit(Op::DeleteElem { d, o, k }),
+                        Ref::Named(o, name) => self.emit_delete_prop(d, o, name),
+                        Ref::Keyed(o, k) => self.emit_delete_elem(d, o, k),
                         Ref::Private(..) | Ref::Super(..) => return unsupported("private name"),
                     },
                     Expression::PropertyAccess(PropertyAccess::Super(s)) => {
@@ -2346,8 +2311,7 @@ impl<'a> Body<'a, '_> {
                     }
                     Expression::PropertyAccess(_) => return unsupported("class"),
                     Expression::Identifier(id) => return self.delete_ident(id.sym(), d),
-                    // What is deleted is the end of the chain, when the chain gets there.
-                    Expression::Optional(_) => return unsupported("delete of an optional chain"),
+                    Expression::Optional(o) => self.delete_optional(o, d)?,
                     _ => {
                         self.effect(e)?;
                         self.asm.emit(Op::LoadImm { d, v: Imm::True });
@@ -2732,14 +2696,26 @@ impl<'a> Body<'a, '_> {
         Ok(())
     }
 
+    pub(super) fn emit_set_prop(&mut self, o: u8, name: u16, a: u8, fb: u16) {
+        self.asm.emit(if self.strict_override { Op::SetPropStrict { o, name, a, fb } } else { Op::SetProp { o, name, a, fb } });
+    }
+
+    pub(super) fn emit_delete_prop(&mut self, d: u8, o: u8, name: u16) {
+        self.asm.emit(if self.strict_override { Op::DeletePropStrict { d, o, name } } else { Op::DeleteProp { d, o, name } });
+    }
+
+    fn emit_delete_elem(&mut self, d: u8, o: u8, k: u8) {
+        self.asm.emit(if self.strict_override { Op::DeleteElemStrict { d, o, k } } else { Op::DeleteElem { d, o, k } });
+    }
+
     fn store(&mut self, r: Ref, a: u8) -> R {
         let fb = self.asm.feedback()?;
-        self.asm.emit(match r {
-            Ref::Named(o, name) => Op::SetProp { o, name, a, fb },
-            Ref::Keyed(o, k) => Op::SetElem { o, k, a, fb },
-            Ref::Private(o, k) => Op::SetPrivate { o, k, a },
-            Ref::Super(o, k, this) => Op::SetWith { o, k, a, this },
-        });
+        match r {
+            Ref::Named(o, name) => self.emit_set_prop(o, name, a, fb),
+            Ref::Keyed(o, k) => self.asm.emit(if self.strict_override { Op::SetElemStrict { o, k, a, fb } } else { Op::SetElem { o, k, a, fb } }),
+            Ref::Private(o, k) => self.asm.emit(Op::SetPrivate { o, k, a }),
+            Ref::Super(o, k, this) => self.asm.emit(if self.strict_override { Op::SetWithStrict { o, k, a, this } } else { Op::SetWith { o, k, a, this } }),
+        }
         Ok(())
     }
 
@@ -2788,12 +2764,51 @@ impl<'a> Body<'a, '_> {
         Ok(())
     }
 
-    /// The chain's value in `v` and, in the register after it, the object that value was read from (`undefined`
-    /// when it was not read from one). The two are a call window: a chain that is then called, in parentheses or by
-    /// a further chain, is called on that object.
-    fn optional_into(&mut self, o: &Optional, v: u8, this: u8) -> R {
+    /// `delete o?.a`, `delete o?.[k]`, `delete o?.a.b`: returns `true` on short-circuit, else deletes the final link.
+    fn delete_optional(&mut self, o: &Optional, d: u8) -> R {
+        let Some((last, prefix)) = o.chain().split_last() else {
+            self.effect(o.target())?;
+            self.asm.emit(Op::LoadImm { d, v: Imm::True });
+            return Ok(());
+        };
+        let (v, this) = (self.temp()?, self.temp()?);
         let (short, end) = (self.asm.label(), self.asm.label());
-        let mut target = o.target();
+        self.optional_target(o.target(), v, this)?;
+        for link in prefix {
+            self.optional_step(link, v, this, short)?;
+        }
+        if last.shorted() {
+            self.asm.jump(Op::JumpNullish { a: v, to: 0 }, short);
+        }
+        match last.kind() {
+            OptionalOperationKind::SimplePropertyAccess { field } => match field {
+                PropertyAccessField::Const(id) => {
+                    let name = self.name(id.sym())?;
+                    self.emit_delete_prop(d, v, name);
+                }
+                PropertyAccessField::Expr(e) => {
+                    let k = self.expr(e)?;
+                    self.emit_delete_elem(d, v, k);
+                }
+            },
+            OptionalOperationKind::PrivatePropertyAccess { .. } => return unsupported("private name"),
+            OptionalOperationKind::Call { args } => {
+                let top = self.top;
+                let argc = self.arguments(args)?;
+                let fb = self.asm.feedback()?;
+                self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                self.top = top;
+                self.asm.emit(Op::LoadImm { d, v: Imm::True });
+            }
+        }
+        self.asm.jump(Op::Jump { to: 0 }, end);
+        self.asm.bind(short);
+        self.asm.emit(Op::LoadImm { d, v: Imm::True });
+        self.asm.bind(end);
+        Ok(())
+    }
+
+    fn optional_target(&mut self, mut target: &Expression, v: u8, this: u8) -> R {
         while let Expression::Parenthesized(p) = target {
             target = p.expression();
         }
@@ -2820,31 +2835,45 @@ impl<'a> Body<'a, '_> {
                 self.undefined(this);
             }
         }
+        Ok(())
+    }
+
+    fn optional_step(&mut self, link: &boa_ast::expression::OptionalOperation, v: u8, this: u8, short: Label) -> R {
+        if link.shorted() {
+            self.asm.jump(Op::JumpNullish { a: v, to: 0 }, short);
+        }
+        match link.kind() {
+            OptionalOperationKind::SimplePropertyAccess { field } => {
+                self.asm.emit(Op::Move { d: this, a: v });
+                self.member(field, this, v)?;
+            }
+            OptionalOperationKind::PrivatePropertyAccess { field } => {
+                self.asm.emit(Op::Move { d: this, a: v });
+                let k = self.temp()?;
+                self.private_name(field.description(), k)?;
+                self.asm.emit(Op::GetPrivate { d: v, o: this, k });
+                self.free(k);
+            }
+            OptionalOperationKind::Call { args } => {
+                let top = self.top;
+                let argc = self.arguments(args)?;
+                let fb = self.asm.feedback()?;
+                self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                self.top = top;
+                self.undefined(this);
+            }
+        }
+        Ok(())
+    }
+
+    /// The chain's value in `v` and, in the register after it, the object that value was read from (`undefined`
+    /// when it was not read from one). The two are a call window: a chain that is then called, in parentheses or by
+    /// a further chain, is called on that object.
+    fn optional_into(&mut self, o: &Optional, v: u8, this: u8) -> R {
+        let (short, end) = (self.asm.label(), self.asm.label());
+        self.optional_target(o.target(), v, this)?;
         for link in o.chain() {
-            if link.shorted() {
-                self.asm.jump(Op::JumpNullish { a: v, to: 0 }, short);
-            }
-            match link.kind() {
-                OptionalOperationKind::SimplePropertyAccess { field } => {
-                    self.asm.emit(Op::Move { d: this, a: v });
-                    self.member(field, this, v)?;
-                }
-                OptionalOperationKind::PrivatePropertyAccess { field } => {
-                    self.asm.emit(Op::Move { d: this, a: v });
-                    let k = self.temp()?;
-                    self.private_name(field.description(), k)?;
-                    self.asm.emit(Op::GetPrivate { d: v, o: this, k });
-                    self.free(k);
-                }
-                OptionalOperationKind::Call { args } => {
-                    let top = self.top;
-                    let argc = self.arguments(args)?;
-                    let fb = self.asm.feedback()?;
-                    self.asm.emit(Op::Call { d: v, w: v, argc, fb });
-                    self.top = top;
-                    self.undefined(this);
-                }
-            }
+            self.optional_step(link, v, this, short)?;
         }
         self.asm.jump(Op::Jump { to: 0 }, end);
         self.asm.bind(short);

@@ -741,9 +741,10 @@ impl<S: Store> Vm<S> {
                 let key = at.consts[usize::from(name)].key;
                 set!(d, ok!(self.get(&r[usize::from(o)], key)));
             }
-            Op::SetProp { o, name, a, fb: _ } => {
+            Op::SetProp { o, name, a, fb: _ } | Op::SetPropStrict { o, name, a, fb: _ } => {
                 let key = at.consts[usize::from(name)].key;
-                ok!(self.assign(&r[usize::from(o)], key, &r[usize::from(a)], at.f.flags.strict));
+                let strict = at.f.flags.strict || matches!(*op, Op::SetPropStrict { .. });
+                ok!(self.assign(&r[usize::from(o)], key, &r[usize::from(a)], strict));
             }
             Op::GetElem { d, o, k, fb: _ } => {
                 let (object, key) = (&r[usize::from(o)], &r[usize::from(k)]);
@@ -752,10 +753,11 @@ impl<S: Store> Vm<S> {
                     None => ok!(self.get_element(object, key)),
                 });
             }
-            Op::SetElem { o, k, a, fb: _ } => {
+            Op::SetElem { o, k, a, fb: _ } | Op::SetElemStrict { o, k, a, fb: _ } => {
                 let (object, key, value) = (&r[usize::from(o)], &r[usize::from(k)], &r[usize::from(a)]);
+                let strict = at.f.flags.strict || matches!(*op, Op::SetElemStrict { .. });
                 if !self.save_primitive(object.get(), key.get(), value.get()) {
-                    ok!(self.write_element(object, key, value, at.f.flags.strict));
+                    ok!(self.write_element(object, key, value, strict));
                 }
             }
             Op::DefineProp { o, name, a, fb: _ } => {
@@ -784,12 +786,13 @@ impl<S: Store> Vm<S> {
                 }
                 set!(d, ok!(self.get_from(base, key, &r[usize::from(this)])));
             }
-            Op::SetWith { o, k, a, this } => {
+            Op::SetWith { o, k, a, this } | Op::SetWithStrict { o, k, a, this } => {
                 let key = ok!(self.to_key(&r[usize::from(k)]));
                 if !get!(o).is_object() {
                     return Err(self.unworded(ErrorKind::Type, "Cannot set properties of null"));
                 }
-                if !ok!(self.set(&r[usize::from(o)], key, &r[usize::from(a)], &r[usize::from(this)])) && at.f.flags.strict {
+                let strict = at.f.flags.strict || matches!(*op, Op::SetWithStrict { .. });
+                if !ok!(self.set(&r[usize::from(o)], key, &r[usize::from(a)], &r[usize::from(this)])) && strict {
                     return Err(self.unworded(ErrorKind::Type, "Cannot assign to read only property"));
                 }
             }
@@ -837,17 +840,19 @@ impl<S: Store> Vm<S> {
                 let array = get!(o);
                 store.set_length(array, store.length(array) + 1);
             }
-            Op::DeleteProp { d, o, name } => {
+            Op::DeleteProp { d, o, name } | Op::DeletePropStrict { d, o, name } => {
                 let key = at.consts[usize::from(name)].key;
-                set!(d, S::V::bool(ok!(self.delete_from(&r[usize::from(o)], key, at.f.flags.strict))));
+                let strict = at.f.flags.strict || matches!(*op, Op::DeletePropStrict { .. });
+                set!(d, S::V::bool(ok!(self.delete_from(&r[usize::from(o)], key, strict))));
             }
-            Op::DeleteElem { d, o, k } => {
+            Op::DeleteElem { d, o, k } | Op::DeleteElemStrict { d, o, k } => {
                 let object = &r[usize::from(o)];
                 if object.get().is_nullish() {
                     return Err(self.error(ErrorKind::Type, "Cannot convert undefined or null to object"));
                 }
                 let key = ok!(self.to_key(&r[usize::from(k)]));
-                set!(d, S::V::bool(ok!(self.delete_from(object, key, at.f.flags.strict))));
+                let strict = at.f.flags.strict || matches!(*op, Op::DeleteElemStrict { .. });
+                set!(d, S::V::bool(ok!(self.delete_from(object, key, strict))));
             }
             Op::In { d, k, o } => {
                 if !get!(o).is_object() {
@@ -1332,12 +1337,12 @@ impl<S: Store> Vm<S> {
                     Op::TypeOf { .. } | Op::Closure { .. } | Op::DeclareVar { .. } | Op::StoreGlobalVar { .. } | Op::DeclareFunction { .. }
                     | Op::CheckGlobalLex { .. } | Op::CheckGlobalVar { .. } | Op::DeclareGlobalLex { .. } | Op::InitGlobalLex { .. } | Op::DeleteGlobal { .. }
                     | Op::NewObject { .. }
-                    | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::DefineProp { .. }
+                    | Op::NewArray { .. } | Op::RegExp { .. } | Op::LoadTemplate { .. } | Op::GetProp { .. } | Op::SetProp { .. } | Op::SetPropStrict { .. } | Op::GetElem { .. } | Op::SetElem { .. } | Op::SetElemStrict { .. } | Op::DefineProp { .. }
                     | Op::DefineElem { .. } | Op::DefineGetter { .. } | Op::DefineSetter { .. } | Op::NameFunction { .. } | Op::Class { .. } | Op::DefineMember { .. } | Op::Inherit { .. } | Op::ProtoOf { .. } | Op::GetWith { .. }
-                    | Op::SetWith { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
+                    | Op::SetWith { .. } | Op::SetWithStrict { .. } | Op::ConstructList { .. } | Op::CheckUnbound { .. } | Op::NewPrivate { .. } | Op::GetPrivate { .. } | Op::SetPrivate { .. }
                     | Op::DefinePrivate { .. } | Op::DefinePrivateAccessor { .. } | Op::HasPrivate { .. } | Op::SetProto { .. } | Op::Push { .. }
                     | Op::Spread { .. } | Op::CopyProps { .. } | Op::CallList { .. } | Op::PushHole { .. }
-                    | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeleteElem { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
+                    | Op::IteratorNext { .. } | Op::IteratorRest { .. } | Op::CopyRest { .. } | Op::DeleteProp { .. } | Op::DeletePropStrict { .. } | Op::DeleteElem { .. } | Op::DeleteElemStrict { .. } | Op::In { .. } | Op::InstanceOf { .. } | Op::ToKey { .. }
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
                     | Op::GetAsyncIterator { .. } | Op::CheckIterResult { .. }
                     | Op::IteratorClose { .. } | Op::AddDisposable { .. } | Op::DisposeSync { .. } | Op::DisposePop { .. } | Op::SuppressError { .. }

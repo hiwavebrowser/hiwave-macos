@@ -388,3 +388,43 @@ fn super_targets_and_object_literal_super_match_chrome() {
         }
     });
 }
+
+#[test]
+fn delete_names_optional_chains_and_sloppy_class_keys_match_chrome() {
+    let cases = [
+        // `delete` of identifiers in sloppy mode (local var, param, global configurable, non-configurable, undeclared).
+        (
+            "var g = 1; globalThis.cfg = 2; function f(p) { var local = 3; return [delete p, delete local, delete g, delete cfg, 'cfg' in globalThis, delete neverDeclared].join(); } print(f(1));",
+            "false,false,true,true,false,true\n# ok\n",
+        ),
+        // `delete` of optional chains (normal, short-circuited, nested, computed key skipped, call, strict frozen).
+        (
+            "var o = { a: 1, b: { c: 2 }, f() { return 5; } }; var n = null; var side = 0; print(delete o?.a, 'a' in o, delete o?.b.c, 'c' in o.b, delete n?.a.b, delete n?.[side++], side, delete o?.f());",
+            "true false true false true true 0 true\n# ok\n",
+        ),
+        (
+            "'use strict'; var f = Object.freeze({ x: 1 }); var n = null; var out = [delete n?.x]; try { delete f?.x; out.push('ok'); } catch (e) { out.push(e.name); } print(out.join());",
+            "true,TypeError\n# ok\n",
+        ),
+        // Sloppy class computed keys and heritage run in strict mode (writes/deletes throw TypeError on frozen objects).
+        (
+            "var o = {}; class C { [o.k = 'm']() { return 42; } } print(o.k, new C().m());",
+            "m 42\n# ok\n",
+        ),
+        (
+            "var f = Object.freeze({ x: 1 }); var out = []; try { class C { [f.x = 2]() {} } out.push('ok'); } catch (e) { out.push(e.name); } try { class D { [delete f.x]() {} } out.push('ok'); } catch (e) { out.push(e.name); } try { class E extends (f.x = 3, Object) {} out.push('ok'); } catch (e) { out.push(e.name); } f.x = 4; out.push(f.x); print(out.join());",
+            "TypeError,TypeError,TypeError,1\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}

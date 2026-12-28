@@ -18,8 +18,6 @@ const NOT_BUILT: &[&str] = &[
     "var f = new Function('return 1'); print(f());",
     "print(typeof console.context);",
     // Found by review: each of these answered, and not as Chrome does.
-    "var o = {a: 1}; print(delete o?.a, 'a' in o);",
-    "var n = null; print(delete n?.a.b);",
     "try { print((function () { return arguments.length; }).apply(null, new Array(70000))); } catch (e) { print(e.name); }",
     "function sloppy() {} try { print(sloppy.caller); } catch (e) { print('threw'); }",
     "function strict() { 'use strict'; } try { strict.arguments = 1; print('assigned'); } catch (e) { print('threw'); }",
