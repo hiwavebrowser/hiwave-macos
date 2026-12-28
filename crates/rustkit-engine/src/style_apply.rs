@@ -1244,14 +1244,22 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "overflow" => {
-                style.overflow_x = parse_overflow(value);
-                style.overflow_y = parse_overflow(value);
+                let mut words = value.split_ascii_whitespace();
+                if let Some(x) = words.next().and_then(parse_overflow) {
+                    let y = words.next().map_or(Some(x), parse_overflow);
+                    if let (Some(y), None) = (y, words.next()) {
+                        (style.overflow_x, style.overflow_y) = (x, y);
+                    }
+                }
             }
-            "overflow-x" => {
-                style.overflow_x = parse_overflow(value);
-            }
-            "overflow-y" => {
-                style.overflow_y = parse_overflow(value);
+            "overflow-x" | "overflow-y" => {
+                if let Some(axis) = parse_overflow(value) {
+                    if property == "overflow-x" {
+                        style.overflow_x = axis;
+                    } else {
+                        style.overflow_y = axis;
+                    }
+                }
             }
             // css-scrollbars-1 (CH2.E7). An invalid value is dropped.
             "scrollbar-width" => {

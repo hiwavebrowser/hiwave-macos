@@ -311,3 +311,25 @@ fn important_keywords_win_over_later_normal_rules() {
     let all = cascade("p{all:revert!important} p{display:inline;color:red}", Some(&parent), "p");
     assert_eq!((all.display, all.color), (rustkit_css::Display::Block, parent.color));
 }
+
+/// Chrome for Testing 148.0.7778.216, getComputedStyle on a block.
+#[test]
+fn overflow_axis_pairs_compute_after_the_cascade() {
+    use rustkit_css::Overflow::{Auto, Clip, Hidden, Scroll, Visible};
+    for (decl, x, y) in [
+        ("overflow:hidden auto", Hidden, Auto),
+        ("overflow:auto HIDDEN", Auto, Hidden),
+        ("overflow:visible scroll", Auto, Scroll),
+        ("overflow:clip auto", Hidden, Auto),
+        ("overflow:clip visible", Clip, Visible),
+        ("overflow:visible hidden;overflow-y:visible", Visible, Visible),
+        ("overflow:overlay", Auto, Auto),
+        ("overflow:hidden;overflow:auto wrong", Hidden, Hidden),
+        ("overflow:auto;overflow:clip clip clip", Auto, Auto),
+        ("overflow:hidden;overflow-x:nope", Hidden, Hidden),
+        ("overflow-x:scroll;overflow-y:clip", Scroll, Hidden),
+    ] {
+        let style = cascade(&format!("div{{{decl}}}"), None, "div");
+        assert_eq!((style.overflow_x, style.overflow_y), (x, y), "{decl}");
+    }
+}
