@@ -60,7 +60,7 @@ impl<'a> Body<'a, '_> {
         let lexical = match s.initializer() {
             Head::Let(b) => Some((bound_names(b), Kind::Let)),
             Head::Const(b) => Some((bound_names(b), Kind::Const)),
-            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_)) | Head::Pattern(_) => None,
+            Head::Identifier(_) | Head::Access(_) | Head::Pattern(_) => None,
             Head::Var(v) => {
                 // `for (var k = v in o)`, which sloppy code may still write.
                 if let (Binding::Identifier(id), Some(init)) = (v.binding(), v.init()) {
@@ -71,7 +71,6 @@ impl<'a> Body<'a, '_> {
                 }
                 None
             }
-            Head::Access(_) => return unsupported("class"),
             Head::Using(_) | Head::AwaitUsing(_) => return unsupported("using"),
         };
         // The object is read where the head's name exists and holds nothing yet.
@@ -93,8 +92,8 @@ impl<'a> Body<'a, '_> {
             f.asm.jump(Op::ForInNext { d: key, a: state, to: 0 }, end);
             let turn: Vec<&Scope> = s.scope().into_iter().collect();
             match s.initializer() {
-                Head::Access(PropertyAccess::Simple(p)) => {
-                    let r = f.reference(p, false, false)?;
+                Head::Access(p) => {
+                    let r = f.reference_of(p, false, false)?;
                     f.store(r, key)?;
                 }
                 head => f.head(head, key, false)?,
@@ -126,8 +125,7 @@ impl<'a> Body<'a, '_> {
             Head::Const(b) => (Some((bound_names(b), Kind::Const)), None),
             Head::Using(b) => (Some((bound_names(b), Kind::Const)), Some(false)),
             Head::AwaitUsing(b) => (Some((bound_names(b), Kind::Const)), Some(true)),
-            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_) | PropertyAccess::Private(_)) | Head::Var(_) | Head::Pattern(_) => (None, None),
-            Head::Access(PropertyAccess::Super(_)) => return unsupported("super"),
+            Head::Identifier(_) | Head::Access(_) | Head::Var(_) | Head::Pattern(_) => (None, None),
         };
         let (iterator, method, why, value) = (self.temp()?, self.temp()?, self.temp()?, self.temp()?);
         // The iterable is read where the head's name exists and holds nothing yet.
@@ -156,31 +154,7 @@ impl<'a> Body<'a, '_> {
         // What `next` throws is not the loop's to close after: the step is outside the guarded part.
         self.asm.jump(Op::IteratorStep { d: item, i: iterator, n: method, to: 0 }, end);
         self.asm.bind(start);
-        let turn: Vec<&Scope> = s.scope().into_iter().collect();
-        match s.initializer() {
-            Head::Access(p) => {
-                let r = self.reference_of(p, false, false)?;
-                self.store(r, item)?;
-            }
-            head => self.head(head, item, false)?,
-        }
-        if let Some((names, kind)) = &lexical {
-            self.enter(&turn, |_, d| d.extend(names.iter().map(|&name| Decl { name, kind: *kind, value: None })))?;
-            if let Some(is_await) = using_kind {
-                self.with_using_scope(is_await, |f| {
-                    let Some(&stack) = f.using_stacks.last() else { return unsupported("using") };
-                    f.asm.emit(Op::AddDisposable { stack, a: item, async_mode: i8::from(is_await) });
-                    f.head(s.initializer(), item, true)?;
-                    f.statement(s.body())
-                })?;
-            } else {
-                self.head(s.initializer(), item, true)?;
-                self.statement(s.body())?;
-            }
-            self.leave();
-        } else {
-            self.statement(s.body())?;
-        }
+        self.for_of_turn(s, item, lexical.as_ref(), using_kind)?;
         self.top = top_of_temps;
         self.asm.bind(stop);
         self.asm.bind(next);
@@ -230,12 +204,12 @@ impl<'a> Body<'a, '_> {
         if self.async_ctx.is_none() {
             return unsupported("for await outside async function");
         }
-        let lexical = match s.initializer() {
-            Head::Let(b) => Some((bound_names(b), Kind::Let)),
-            Head::Const(b) => Some((bound_names(b), Kind::Const)),
-            Head::Identifier(_) | Head::Access(PropertyAccess::Simple(_) | PropertyAccess::Private(_)) | Head::Var(_) | Head::Pattern(_) => None,
-            Head::Access(PropertyAccess::Super(_)) => return unsupported("super"),
-            Head::Using(_) | Head::AwaitUsing(_) => return unsupported("using"),
+        let (lexical, using_kind) = match s.initializer() {
+            Head::Let(b) => (Some((bound_names(b), Kind::Let)), None),
+            Head::Const(b) => (Some((bound_names(b), Kind::Const)), None),
+            Head::Using(b) => (Some((bound_names(b), Kind::Const)), Some(false)),
+            Head::AwaitUsing(b) => (Some((bound_names(b), Kind::Const)), Some(true)),
+            Head::Identifier(_) | Head::Access(_) | Head::Var(_) | Head::Pattern(_) => (None, None),
         };
         let (iterator, method, sync, why, value) = (self.temp()?, self.temp()?, self.temp()?, self.temp()?, self.temp()?);
         let before: Vec<&Scope> = s.iterable_scope().into_iter().collect();
@@ -288,22 +262,7 @@ impl<'a> Body<'a, '_> {
         self.asm.jump(Op::JumpFalse { a: sync, to: 0 }, got_item);
         self.emit_await(item, item)?;
         self.asm.bind(got_item);
-        let turn: Vec<&Scope> = s.scope().into_iter().collect();
-        match s.initializer() {
-            Head::Access(p) => {
-                let r = self.reference_of(p, false, false)?;
-                self.store(r, item)?;
-            }
-            head => self.head(head, item, false)?,
-        }
-        if let Some((names, kind)) = &lexical {
-            self.enter(&turn, |_, d| d.extend(names.iter().map(|&name| Decl { name, kind: *kind, value: None })))?;
-            self.head(s.initializer(), item, true)?;
-        }
-        self.statement(s.body())?;
-        if lexical.is_some() {
-            self.leave();
-        }
+        self.for_of_turn(s, item, lexical.as_ref(), using_kind)?;
         self.top = top_of_temps;
         self.asm.bind(stop);
         self.asm.bind(next);
@@ -343,6 +302,43 @@ impl<'a> Body<'a, '_> {
             self.asm.bind(other);
         }
         self.asm.bind(end);
+        Ok(())
+    }
+
+    /// Compiles one iteration's binding initialization (including per-turn `using` / `await using` disposal) and body.
+    fn for_of_turn(
+        &mut self,
+        s: &ForOfLoop,
+        item: u8,
+        lexical: Option<&(Vec<Sym>, Kind)>,
+        using_kind: Option<bool>,
+    ) -> R {
+        use IterableLoopInitializer as Head;
+        let turn: Vec<&Scope> = s.scope().into_iter().collect();
+        match s.initializer() {
+            Head::Access(p) => {
+                let r = self.reference_of(p, false, false)?;
+                self.store(r, item)?;
+            }
+            head => self.head(head, item, false)?,
+        }
+        if let Some((names, kind)) = lexical {
+            self.enter(&turn, |_, d| d.extend(names.iter().map(|&name| Decl { name, kind: *kind, value: None })))?;
+            if let Some(is_await) = using_kind {
+                self.with_using_scope(is_await, |f| {
+                    let Some(&stack) = f.using_stacks.last() else { return unsupported("using") };
+                    f.asm.emit(Op::AddDisposable { stack, a: item, async_mode: i8::from(is_await) });
+                    f.head(s.initializer(), item, true)?;
+                    f.statement(s.body())
+                })?;
+            } else {
+                self.head(s.initializer(), item, true)?;
+                self.statement(s.body())?;
+            }
+            self.leave();
+        } else {
+            self.statement(s.body())?;
+        }
         Ok(())
     }
 

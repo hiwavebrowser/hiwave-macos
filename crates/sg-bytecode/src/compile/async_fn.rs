@@ -124,7 +124,22 @@ impl<'a> Body<'a, '_> {
             async_fn: matches!(m.kind(), MethodDefinitionKind::Async | MethodDefinitionKind::AsyncGenerator),
             ..Flags::default()
         };
-        self.function_in(Context::default(), literal, prefix, false, flags, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), a)?;
+        let has_super = contains(m.parameters(), ContainsSymbol::SuperProperty)
+            || contains(m.body(), ContainsSymbol::SuperProperty)
+            || contains(m.parameters(), ContainsSymbol::DirectEval)
+            || contains(m.body(), ContainsSymbol::DirectEval);
+        let ctx = if has_super {
+            let home = self.unit.own.home;
+            self.enter(&[], |_, s| s.push(Decl { name: home, kind: Kind::Var, value: Some(d) }))?;
+            Context { home: Home::Prototype, ..Context::default() }
+        } else {
+            Context::default()
+        };
+        let done = self.function_in(ctx, literal, prefix, false, flags, m.parameters(), m.body(), m.scopes(), None, Some(m.linear_span()), a);
+        if has_super {
+            self.leave();
+        }
+        done?;
         if literal.is_none() {
             self.asm.emit(Op::NameFunction { f: a, k, kind });
         }

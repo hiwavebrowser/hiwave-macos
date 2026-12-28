@@ -789,7 +789,7 @@ impl<S: Store> Vm<S> {
                 if !get!(o).is_object() {
                     return Err(self.unworded(ErrorKind::Type, "Cannot set properties of null"));
                 }
-                if !ok!(self.set(&r[usize::from(o)], key, &r[usize::from(a)], &r[usize::from(this)])) {
+                if !ok!(self.set(&r[usize::from(o)], key, &r[usize::from(a)], &r[usize::from(this)])) && at.f.flags.strict {
                     return Err(self.unworded(ErrorKind::Type, "Cannot assign to read only property"));
                 }
             }
@@ -1299,6 +1299,7 @@ impl<S: Store> Vm<S> {
                         break 'op Halt::Throw;
                     }
                     Op::ThrowConst { .. } => break 'op self.error(ErrorKind::Type, "Assignment to constant variable."),
+                    Op::DeleteSuper {} => break 'op self.error(ErrorKind::Reference, "Unsupported reference to 'super'"),
                     Op::CheckHole { a, name } => {
                         if get!(a).kind() == Kind::Hole {
                             break 'op self.not_initialised(&at, name);

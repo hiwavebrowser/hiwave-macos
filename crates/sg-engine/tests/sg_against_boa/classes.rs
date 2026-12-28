@@ -338,3 +338,53 @@ fn private_names_answer_as_chrome_does_where_the_fork_is_wrong() {
         assert_eq!(got.as_deref(), Ok(*expected), "{source}");
     }
 }
+
+#[test]
+fn super_targets_and_object_literal_super_match_chrome() {
+    let cases = [
+        // Update, compound assign, and logical assign on super properties (key evaluated once).
+        (
+            "var keys = 0; var k = { toString() { keys++; return 'x'; } }; class B { x = 10; } B.prototype.x = 5; class D extends B { m() { var a = super.x++; var b = ++super[k]; super.x += 3; super.y ??= 7; super.y ||= 99; super.y &&= 8; return [a, b, this.x, this.y, keys].join(); } } print(new D().m());",
+            "5,6,8,8,1\n# ok\n",
+        ),
+        // Destructuring, for-in, and for-of targeting super properties.
+        (
+            "class B {} B.prototype.a = 0; class D extends B { m() { [super.a, ...super.rest] = [1, 2, 3]; ({ p: super.p } = { p: 4 }); var seen = []; for (super.k in { u: 1, v: 2 }) seen.push(this.k); for (super.v of [9, 8]) seen.push(this.v); return [this.a, this.rest.join(':'), this.p, seen.join()].join('|'); } } print(new D().m());",
+            "1|2:3|4|u,v,9,8\n# ok\n",
+        ),
+        // Optional chaining starting from super.
+        (
+            "class B { m() { return this.tag; } } B.prototype.obj = { z: 42 }; B.prototype.nil = null; class D extends B { tag = 'ok'; run() { return [super.m?.(), super.missing?.(), super.obj?.z, super.nil?.z].join(); } } print(new D().run());",
+            "ok,,42,\n# ok\n",
+        ),
+        // `delete super.x` and `delete super[k]` throw ReferenceError after evaluating key.
+        (
+            "var log = []; class B {} class D extends B { m() { try { delete super.x; } catch (e) { log.push(e.name); } try { delete super[{ toString() { log.push('key'); return 'y'; } }]; } catch (e) { log.push(e.name); } } } new D().m(); print(log.join());",
+            "ReferenceError,key,ReferenceError\n# ok\n",
+        ),
+        // Object literal methods, accessors, arrows, computed key outer super, and sloppy read-only assign.
+        (
+            "var proto = { v: 10, greet() { return 'hi ' + this.name; } }; var o = { __proto__: proto, name: 'sg', m() { return super.greet() + ':' + (() => super.v)(); }, get g() { return super.v + 1; }, set g(x) { super.v = x; } }; print(o.m(), o.g); o.g = 25; print(o.v, proto.v);",
+            "hi sg:10 11\n25 10\n# ok\n",
+        ),
+        (
+            "var proto = {}; Object.defineProperty(proto, 'ro', { value: 1, writable: false }); var o = { __proto__: proto, sloppy() { super.ro = 2; return this.ro; }, strict() { 'use strict'; try { super.ro = 2; return 'ok'; } catch (e) { return e.name; } } }; print(o.sloppy(), o.strict());",
+            "1 TypeError\n# ok\n",
+        ),
+        (
+            "class B { static key = 'k'; } class D extends B { static make() { return { __proto__: { val: 7 }, [super.key]() { return super.val; } }; } } print(D.make().k());",
+            "7\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}

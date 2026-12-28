@@ -161,3 +161,32 @@ fn each_turn_is_chromes() {
 fn errors_of_later_turns_are_chromes() {
     check_later("ASYNC_ERRORS", ASYNC_ERRORS);
 }
+
+#[test]
+fn for_await_of_supports_using_and_super_targets() {
+    let cases = [
+        (
+            "var log = []; async function* gen() { yield { name: 'a', [Symbol.dispose]() { log.push('sync-a'); } }; yield { name: 'b', [Symbol.dispose]() { log.push('sync-b'); } }; } (async () => { for await (using r of gen()) { log.push('body-' + r.name); } print(log.join()); })();",
+            "body-a,sync-a,body-b,sync-b\n# ok\n",
+        ),
+        (
+            "var log = []; async function* gen() { yield { name: 'a', async [Symbol.asyncDispose]() { await Promise.resolve(); log.push('async-a'); } }; yield { name: 'b', async [Symbol.asyncDispose]() { await Promise.resolve(); log.push('async-b'); } }; } (async () => { for await (await using r of gen()) { log.push('body-' + r.name); if (r.name === 'a') break; } print(log.join()); })();",
+            "body-a,async-a\n# ok\n",
+        ),
+        (
+            "var log = []; class B {} class D extends B { async run() { async function* g() { yield 1; yield 2; } for await (super.cur of g()) { log.push(this.cur); } } } (async () => { await new D().run(); print(log.join()); })();",
+            "1,2\n# ok\n",
+        ),
+    ];
+    on_script_thread(move || {
+        for (source, expected) in cases {
+            for stress in [0, 1] {
+                assert_eq!(
+                    SgEngine::with_stress(stress).try_run(source).map(|o| o.render()).as_deref(),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+        }
+    });
+}
