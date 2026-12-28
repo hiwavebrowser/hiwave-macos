@@ -29,9 +29,15 @@ pub(super) fn canonical_time_zone(input: &str) -> Option<String> {
     }
     if matches!(
         input.to_ascii_lowercase().as_str(),
-        "utc" | "etc/utc" | "etc/universal" | "etc/zulu" | "etc/uct" | "universal" | "zulu" | "uct"
+        "utc" | "etc/universal" | "etc/zulu" | "universal" | "zulu"
     ) {
         return Some("UTC".to_owned());
+    }
+    if input.eq_ignore_ascii_case("etc/utc") {
+        return Some("Etc/UTC".to_owned());
+    }
+    if input.eq_ignore_ascii_case("etc/uct") {
+        return Some("Etc/UCT".to_owned());
     }
     if input.eq_ignore_ascii_case("etc/gmt") {
         return Some("Etc/GMT".to_owned());

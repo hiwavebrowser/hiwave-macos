@@ -236,6 +236,7 @@ pub struct Vm<S: Store> {
     pub(crate) resume: Cell<Resume<S>>,
     pub(crate) error_capture: Cell<Option<ErrorCapture<S>>>,
     pub(crate) dynamic_import: Cell<Option<crate::embed::DynamicImport<S>>>,
+    pub(crate) dynamic_import_with: Cell<Option<crate::embed::DynamicImportWith<S>>>,
     pub(crate) running_jobs: Cell<bool>,
     pub(crate) attached: Attached,
     pub(crate) origin: origin::OriginState,
@@ -275,6 +276,7 @@ impl<S: Store> Vm<S> {
             resume: Cell::new(async_resume::<S>),
             error_capture: Cell::new(None),
             dynamic_import: Cell::new(None),
+            dynamic_import_with: Cell::new(None),
             running_jobs: Cell::new(false),
             attached: Attached::default(),
             origin: origin::OriginState::default(),
@@ -924,7 +926,8 @@ impl<S: Store> Vm<S> {
                 }
             }
             Op::ImportMeta { d, env, depth, slot } => set!(d, ok!(self.import_meta(&r[usize::from(env)], depth, slot))),
-            Op::ImportCall { d, a } => set!(d, ok!(self.import_call(get!(a), at.origin.clone()))),
+            Op::ImportCall { d, a } => set!(d, ok!(self.import_call_with(get!(a), None, at.origin.clone()))),
+            Op::ImportCallWith { d, a, b } => set!(d, ok!(self.import_call_with(get!(a), Some(get!(b)), at.origin.clone()))),
             Op::NotBuilt {} => return Err(Halt::Unsupported(at.f.not_built.unwrap_or("a function that is not built"))),
             Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } => self.eval_op(op, r, at)?,
             Op::AddDisposable { stack, a, async_mode } => ok!(self.add_disposable(&r[usize::from(stack)], &r[usize::from(a)], async_mode != 0)),
@@ -1391,7 +1394,7 @@ impl<S: Store> Vm<S> {
                     | Op::CheckObject { .. } | Op::MapArgument { .. } | Op::ForInStart { .. } | Op::GetIterator { .. }
                     | Op::GetAsyncIterator { .. } | Op::CheckIterResult { .. }
                     | Op::IteratorClose { .. } | Op::AddDisposable { .. } | Op::DisposeSync { .. } | Op::DisposePop { .. } | Op::SuppressError { .. }
-                    | Op::ImportMeta { .. } | Op::ImportCall { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
+                    | Op::ImportMeta { .. } | Op::ImportCall { .. } | Op::ImportCallWith { .. } | Op::ToObject { .. } | Op::WithHas { .. } | Op::EvalVarEnv { .. } | Op::HasOwnProp { .. } | Op::DeclareEvalVar { .. } | Op::NotBuilt {} => ok!(self.object_op(op, r, &at)),
                     Op::DirectEval { d, .. } | Op::DirectEvalList { d, .. } => {
                         charge!(); calls += 1;
                         if let Some((number, eval_base)) = ok!(self.prepare_direct_eval(op, base, top, &at)) {

@@ -402,27 +402,34 @@ fn adjust_for_temporal<S: Store>(
     };
     let mut c = cfg;
     c.tz_name = 0;
+    let implicit = c.is_default != 0 || (c.date_style == 0 && c.time_style == 0 && !c.has_date() && !c.has_time());
     match kind {
         TemporalKind::PlainDate => {
             if c.time_style != 0 {
                 return Err(cx.type_error("timeStyle conflicts with Temporal.PlainDate"));
             }
-            if c.is_default != 0 {
+            if implicit {
                 c = Config { year: 1, month: 1, day: 1, ..Config::default() };
             } else if c.date_style == 0 {
                 if !c.has_date() {
                     return Err(cx.type_error("No date options available for Temporal.PlainDate"));
                 }
+                if c.era != 0 && c.year == 0 && c.month == 0 && c.day == 0 {
+                    c.year = 1; c.month = 1; c.day = 1;
+                }
                 c.hour = 0; c.minute = 0; c.second = 0; c.frac_digits = 0; c.day_period = 0;
             }
         }
         TemporalKind::PlainTime => {
-            if c.date_style != 0 || matches!(c.time_style, 1 | 2) {
-                return Err(cx.type_error("dateStyle or full/long timeStyle conflicts with Temporal.PlainTime"));
+            if c.date_style != 0 {
+                return Err(cx.type_error("dateStyle conflicts with Temporal.PlainTime"));
             }
-            if c.is_default != 0 {
+            if implicit {
                 c = Config { hour: 1, minute: 2, second: 2, hour_cycle: default_hc, ..Config::default() };
-            } else if c.time_style == 0 {
+            } else if c.time_style != 0 {
+                c = c.effective();
+                c.time_style = 0; c.tz_name = 0;
+            } else {
                 if !c.has_time() {
                     return Err(cx.type_error("No time options available for Temporal.PlainTime"));
                 }
@@ -430,18 +437,20 @@ fn adjust_for_temporal<S: Store>(
             }
         }
         TemporalKind::PlainDateTime => {
-            if matches!(c.time_style, 1 | 2) {
-                return Err(cx.type_error("full/long timeStyle conflicts with Temporal.PlainDateTime"));
-            }
-            if c.is_default != 0 {
+            if implicit {
                 c = Config { year: 1, month: 1, day: 1, hour: 1, minute: 2, second: 2, hour_cycle: default_hc, ..Config::default() };
+            } else if c.time_style != 0 || c.date_style != 0 {
+                c = c.effective();
+                c.date_style = 0; c.time_style = 0; c.tz_name = 0;
+            } else if c.era != 0 && c.year == 0 && c.month == 0 && c.day == 0 && !c.has_time() {
+                c.year = 1; c.month = 1; c.day = 1;
             }
         }
         TemporalKind::PlainYearMonth => {
             if c.time_style != 0 {
                 return Err(cx.type_error("timeStyle conflicts with Temporal.PlainYearMonth"));
             }
-            if c.is_default != 0 {
+            if implicit {
                 c = Config { year: 1, month: 1, ..Config::default() };
             } else if c.date_style != 0 {
                 c = c.effective();
@@ -450,6 +459,9 @@ fn adjust_for_temporal<S: Store>(
                 if c.year == 0 && c.month == 0 && c.era == 0 {
                     return Err(cx.type_error("No year/month options available for Temporal.PlainYearMonth"));
                 }
+                if c.era != 0 && c.year == 0 && c.month == 0 {
+                    c.year = 1; c.month = 1;
+                }
                 c.day = 0; c.weekday = 0; c.hour = 0; c.minute = 0; c.second = 0; c.frac_digits = 0; c.day_period = 0;
             }
         }
@@ -457,7 +469,7 @@ fn adjust_for_temporal<S: Store>(
             if c.time_style != 0 {
                 return Err(cx.type_error("timeStyle conflicts with Temporal.PlainMonthDay"));
             }
-            if c.is_default != 0 {
+            if implicit {
                 c = Config { month: 1, day: 1, ..Config::default() };
             } else if c.date_style != 0 {
                 c = c.effective();

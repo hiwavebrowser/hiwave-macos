@@ -9,6 +9,9 @@ use std::any::Any;
 /// Host handler for dynamic `import(specifier)`, returning a Promise for the module namespace.
 pub type DynamicImport<S> = for<'s> fn(&'s Scope<'_, S>, Local<'s>) -> Result<Local<'s>, Halt>;
 
+/// Host handler for dynamic `import(specifier, options?)`, returning a Promise for the module namespace.
+pub type DynamicImportWith<S> = for<'s> fn(&'s Scope<'_, S>, Local<'s>, Option<Local<'s>>) -> Result<Local<'s>, Halt>;
+
 /// A GC-rooted handle that outlives a [`Scope`] (for kept JS callbacks and host-held references).
 ///
 /// Released explicitly with [`Vm::unpin`] or [`Scope::unpin`]. Using a handle after it has been unpinned panics.
@@ -22,6 +25,16 @@ pub struct RealmId(pub(crate) u32);
 impl RealmId {
     /// The initial realm created by [`Vm::new`].
     pub const MAIN: RealmId = RealmId(0);
+
+    /// Numeric identifier for storing a realm handle in a JS slot.
+    pub const fn raw(self) -> u32 {
+        self.0
+    }
+
+    /// Reconstructs a [`RealmId`] from its numeric slot value.
+    pub const fn from_raw(id: u32) -> Self {
+        RealmId(id)
+    }
 
     pub fn index(self) -> u32 {
         self.0
@@ -89,6 +102,11 @@ impl<S: Store> Vm<S> {
     /// Installs the host handler for dynamic `import(specifier)`.
     pub fn set_dynamic_import(&self, handler: DynamicImport<S>) {
         self.dynamic_import.set(Some(handler));
+    }
+
+    /// Installs the host handler for dynamic `import(specifier, options?)` (including import attributes).
+    pub fn set_dynamic_import_with(&self, handler: DynamicImportWith<S>) {
+        self.dynamic_import_with.set(Some(handler));
     }
 
     /// Releases a [`Persistent`] handle so the collector no longer roots its value.
@@ -225,6 +243,18 @@ impl<'v, S: Store> Scope<'v, S> {
     pub fn run(&self, main: u32) -> Result<Local<'_>, Halt> {
         let value = self.vm().run(main)?;
         self.root(value)
+    }
+
+    /// Compiles `source` as a classic script in the VM and returns its loaded function ID.
+    pub fn compile_script(&self, source: &str) -> Result<u32, Halt> {
+        let stack = self.vm().native_stack.max(4 << 20);
+        let func = sg_bytecode::compile(source, stack).map_err(|e| match e {
+            sg_bytecode::CompileError::Syntax(msg) => self.error(crate::ErrorKind::Syntax, &msg),
+            sg_bytecode::CompileError::Unsupported(what) => Halt::Unsupported(what),
+            sg_bytecode::CompileError::TooDeep => self.range_error("Maximum call stack size exceeded"),
+            sg_bytecode::CompileError::TooLarge => Halt::Unsupported("a script this large"),
+        })?;
+        self.vm().load(&func).map_err(|_| Halt::Unsupported("bytecode verification failed"))
     }
 
     /// Compiles and instantiates a dynamic function (`Function`, `GeneratorFunction`, `AsyncFunction`, or

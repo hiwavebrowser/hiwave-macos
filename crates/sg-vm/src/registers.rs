@@ -42,15 +42,15 @@ pub mod intrinsic {
         /// and length that stops the program when it is called.
         ARRAY_VALUES: 21, 1;
         /// An array with what the modules keep, once there is one: see `interp/module.rs`.
-        MODULES: 105, 1;
+        MODULES: 106, 1;
         /// An array of the arrays that tagged templates give their functions, once there is one.
-        TEMPLATES: 106, 1;
+        TEMPLATES: 107, 1;
         /// The jobs that wait, `undefined` when there are none: see `jobs.rs`.
-        FIRST_JOB: 107, 1;
-        LAST_JOB: 108, 1;
+        FIRST_JOB: 108, 1;
+        LAST_JOB: 109, 1;
     }
     /// Where the first frame starts.
-    pub const FLOOR: usize = 109;
+    pub const FLOOR: usize = 110;
 }
 
 /// The built-in library's: its own objects that are not reachable from a global. They are between
@@ -132,6 +132,8 @@ pub mod kept {
         /// The eight `Temporal.*.prototype` objects: Instant, Duration, PlainDate, PlainTime, PlainDateTime,
         /// PlainYearMonth, PlainMonthDay, ZonedDateTime.
         TEMPORAL: 97, 8;
+        /// `%ShadowRealm.prototype%`.
+        SHADOW_REALM: 105, 1;
     }
 }
 

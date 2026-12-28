@@ -215,31 +215,75 @@ struct PendingImport {
     promise: Persistent,
     base_dir: PathBuf,
     specifier: String,
+    is_json: bool,
 }
 
 struct HostState {
     realms: RefCell<Vec<RealmId>>,
     base_dir: PathBuf,
-    loaded: RefCell<HashMap<PathBuf, ModuleId>>,
+    loaded: RefCell<HashMap<(PathBuf, bool), ModuleId>>,
     pending: RefCell<VecDeque<PendingImport>>,
+}
+
+fn js_escape_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn validate_static_attrs(attrs: &[(sg_bytecode::Name, sg_bytecode::Name)]) -> Result<bool, (String, String)> {
+    let mut is_json = false;
+    for (k, v) in attrs {
+        let ks = String::from_utf16_lossy(k);
+        let vs = String::from_utf16_lossy(v);
+        if ks != "type" {
+            return Err(("SyntaxError".to_owned(), format!("Unsupported import attribute '{ks}'")));
+        }
+        if vs == "json" {
+            is_json = true;
+        } else {
+            return Err(("SyntaxError".to_owned(), format!("Unsupported import type '{vs}'")));
+        }
+    }
+    Ok(is_json)
 }
 
 fn load_module_graph_into(
     vm: &Vm<HeapStore>,
     path: &Path,
     source: Option<&str>,
-    loaded: &mut HashMap<PathBuf, ModuleId>,
-    visiting: &mut HashSet<PathBuf>,
+    is_json: bool,
+    loaded: &mut HashMap<(PathBuf, bool), ModuleId>,
+    visiting: &mut HashSet<(PathBuf, bool)>,
 ) -> Result<ModuleId, (String, String)> {
     let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    if let Some(&id) = loaded.get(&canon) {
+    let key = (canon.clone(), is_json);
+    if let Some(&id) = loaded.get(&key) {
         return Ok(id);
     }
     let text = match source {
         Some(s) => s.to_owned(),
         None => std::fs::read_to_string(&canon).map_err(|e| ("TypeError".to_owned(), format!("module read: {e}")))?,
     };
-    let compiled = compile_module(&text, COMPILE_STACK).map_err(|e| {
+    let module_src = if is_json {
+        format!("export default JSON.parse({});", js_escape_string(&text))
+    } else {
+        text
+    };
+    let compiled = compile_module(&module_src, COMPILE_STACK).map_err(|e| {
         let (name, desc) = compile_error_info(&e);
         (name.to_owned(), desc)
     })?;
@@ -247,28 +291,89 @@ fn load_module_graph_into(
     let id = vm
         .add_module(compiled, &url)
         .map_err(|_| ("RangeError".to_owned(), "module verify failed".to_owned()))?;
-    loaded.insert(canon.clone(), id);
-    if !visiting.insert(canon.clone()) {
+    loaded.insert(key.clone(), id);
+    if !visiting.insert(key) {
         return Ok(id);
     }
     let base_dir = canon.parent().unwrap_or_else(|| Path::new("."));
     let reqs = vm.module_requests(id);
+    let req_attrs = vm.module_request_attributes(id);
     for (i, req) in reqs.into_iter().enumerate() {
+        let child_json = match req_attrs.get(i) {
+            Some(a) => validate_static_attrs(a)?,
+            None => false,
+        };
         let spec = String::from_utf16_lossy(&req);
         let child_path = base_dir.join(&spec);
-        let child_id = load_module_graph_into(vm, &child_path, None, loaded, visiting)?;
+        let child_id = load_module_graph_into(vm, &child_path, None, child_json, loaded, visiting)?;
         vm.set_module(id, i, child_id);
     }
     Ok(id)
 }
 
-fn host_dynamic_import<'s>(
+fn parse_dynamic_import_attrs<'s>(
+    cx: &'s Scope<'_, HeapStore>,
+    options: Option<Local<'s>>,
+) -> Result<bool, Halt> {
+    let Some(opts) = options else { return Ok(false) };
+    if cx.is_undefined(opts) {
+        return Ok(false);
+    }
+    if !cx.is_object(opts) {
+        return Err(cx.type_error("import() options must be an object"));
+    }
+    let with_val = cx.get_named(opts, "with")?;
+    if cx.is_undefined(with_val) {
+        return Ok(false);
+    }
+    if !cx.is_object(with_val) {
+        return Err(cx.type_error("import() options.with must be an object"));
+    }
+    let mut is_json = false;
+    let mut unsupported_attr: Option<String> = None;
+    for key in cx.own_keys(with_val)? {
+        if matches!(key, Key::Symbol(_)) {
+            continue;
+        }
+        let Some((attrs, ..)) = cx.own(with_val, key)? else { continue };
+        if !attrs.enumerable() {
+            continue;
+        }
+        let val = cx.get(with_val, key)?;
+        if !cx.is_string(val) {
+            return Err(cx.type_error("import attribute value must be a string"));
+        }
+        let k_str = String::from_utf16_lossy(&cx.units(cx.key_value(key)?));
+        let v_str = String::from_utf16_lossy(&cx.units(val));
+        if k_str == "type" && v_str == "json" {
+            is_json = true;
+        } else {
+            unsupported_attr.get_or_insert_with(|| format!("{k_str}={v_str}"));
+        }
+    }
+    if let Some(bad) = unsupported_attr {
+        return Err(cx.type_error(&format!("Unsupported import attribute: {bad}")));
+    }
+    Ok(is_json)
+}
+
+fn host_dynamic_import_with<'s>(
     cx: &'s Scope<'_, HeapStore>,
     specifier: Local<'s>,
+    options: Option<Local<'s>>,
 ) -> Result<Local<'s>, Halt> {
     let promise = sg_builtins::new_promise(cx)?;
     let spec_str = match cx.to_units(specifier) {
         Ok(u) => String::from_utf16_lossy(&u),
+        Err(Halt::Throw) => {
+            let reason = cx.caught()?;
+            sg_builtins::reject_promise(cx, promise, reason)?;
+            return Ok(promise);
+        }
+        Err(halt) => return Err(halt),
+    };
+    let is_json = match parse_dynamic_import_attrs(cx, options) {
+        Ok(flag) => flag,
         Err(Halt::Throw) => {
             let reason = cx.caught()?;
             sg_builtins::reject_promise(cx, promise, reason)?;
@@ -293,6 +398,7 @@ fn host_dynamic_import<'s>(
         promise: pinned,
         base_dir,
         specifier: spec_str,
+        is_json,
     });
     let drain = cx.function("", 0, drain_dynamic_import)?;
     sg_builtins::queue_call(cx, drain)?;
@@ -303,7 +409,7 @@ fn drain_dynamic_import<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result
     let item = cx
         .host_state::<HostState>()
         .and_then(|s| s.pending.borrow_mut().pop_front());
-    let Some(PendingImport { promise, base_dir, specifier }) = item else {
+    let Some(PendingImport { promise, base_dir, specifier, is_json }) = item else {
         return Ok(cx.undefined());
     };
     let p = cx.pinned(promise)?;
@@ -315,7 +421,7 @@ fn drain_dynamic_import<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result
         };
         let mut loaded = state.loaded.borrow_mut();
         let mut visiting = HashSet::new();
-        load_module_graph_into(cx.vm(), &child_path, None, &mut loaded, &mut visiting)
+        load_module_graph_into(cx.vm(), &child_path, None, is_json, &mut loaded, &mut visiting)
     };
     let id = match loaded_id {
         Ok(id) => id,
@@ -561,7 +667,7 @@ impl Runner {
         vm.set_allow_global_names(true);
         vm.set_allow_unworded_messages(true);
         vm.set_interrupt(self.word.clone(), ALL);
-        vm.set_dynamic_import(host_dynamic_import);
+        vm.set_dynamic_import_with(host_dynamic_import_with);
         sg_intl::install(&vm);
         if let Err(h) = sg_builtins::install(&vm) {
             return Outcome::Fail(format!("builtins: {}", describe_halt(&vm, h).1));
@@ -624,7 +730,7 @@ impl Runner {
             let root_id = {
                 let mut visiting = HashSet::new();
                 let mut loaded = HashMap::new();
-                let res = load_module_graph_into(&vm, path, Some(&text), &mut loaded, &mut visiting);
+                let res = load_module_graph_into(&vm, path, Some(&text), false, &mut loaded, &mut visiting);
                 if let Ok(id) = res {
                     let cx = vm.scope();
                     if let Some(state) = cx.host_state::<HostState>() {
