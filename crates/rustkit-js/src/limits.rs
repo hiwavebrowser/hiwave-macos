@@ -167,6 +167,19 @@ pub fn reentry_stack_used() -> usize {
     REENTRY_USED.load(Ordering::Relaxed)
 }
 
+/// Record the current stack address during a `__rk_reenter` climb.
+pub(crate) fn record_reentry_stack(reset_origin: bool) {
+    let marker = 0u8;
+    let sp = (&marker as *const u8) as usize;
+    REENTRY_ORIGIN.with(|origin| {
+        if reset_origin || origin.get() == 0 {
+            origin.set(sp);
+        }
+        let used = origin.get().abs_diff(sp);
+        REENTRY_USED.fetch_max(used, Ordering::Relaxed);
+    });
+}
+
 /// A wall-clock time after which the host stops answering script (see
 /// [`crate::JsRuntime::set_execution_deadline`]), and whether that has happened.
 #[derive(Default)]

@@ -1127,7 +1127,11 @@ impl Store for HeapStore {
             }
             std::mem::swap(&mut *active_globals, &mut slot.globals);
         }
-        let target = realms.get_mut(realm as usize).and_then(|r| r.as_mut()).expect("a live realm");
+        let Some(target) = realms.get_mut(realm as usize).and_then(|r| r.as_mut()) else {
+            // Dropped realm (e.g. a removed iframe whose objects are still held by JS):
+            // stay in the caller's live realm so held getters/closures run without panicking.
+            return;
+        };
         for i in 0..intrinsic::FLOOR {
             if !is_agent_register(i) {
                 regs[i].set(target.regs[i]);

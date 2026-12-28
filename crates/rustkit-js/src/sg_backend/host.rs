@@ -14,9 +14,8 @@ use base64::engine::DecodePaddingMode;
 use base64::Engine as _;
 use sg_bytecode::{compile_direct_eval, compile_script, EvalSite};
 use sg_store::HeapStore;
-use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope, ScriptOrigin, ThrowSite};
+use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Persistent, Scope, ScriptOrigin, ThrowSite};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 const B64_LOOSE: GeneralPurpose = GeneralPurpose::new(
@@ -33,7 +32,10 @@ pub(crate) enum Callback {
 
 /// Shared embedder state stored on `Vm::set_host_state` so native callbacks reach Rust closures without thread-locals.
 pub(crate) struct SgHostState {
-    pub(crate) callbacks: RefCell<HashMap<(sg_vm::RealmId, String), Rc<Callback>>>,
+    /// Private symbol attached to each registered native function, holding its GC-owned `Rc<Callback>`.
+    pub(crate) callback_sym: Persistent,
+    pub(crate) host_reentry_limit: Cell<usize>,
+    pub(crate) host_reentry_depth: Cell<usize>,
     pub(crate) console_state: super::console::SgConsoleState,
     pub(crate) total_parses: Rc<Cell<u64>>,
     pub(crate) byte_stash: Stash,
@@ -62,21 +64,44 @@ fn check_deadline(state: &SgHostState) -> Result<(), Halt> {
     Ok(())
 }
 
+pub(crate) fn make_callback_sym(cx: &Scope<'_, HeapStore>) -> Result<Persistent, Halt> {
+    let desc = cx.string("__rk_cb")?;
+    let sym = cx.private_symbol(desc)?;
+    Ok(cx.pin(sym))
+}
+
+pub(crate) fn attach_global_callback(
+    cx: &Scope<'_, HeapStore>,
+    name: &str,
+    length: usize,
+    cb: Rc<Callback>,
+) -> Result<(), Halt> {
+    let global = cx.at(intrinsic::GLOBAL);
+    let f = cx.function(name, length as u32, dispatch_registered)?;
+    let sym_handle = cx.host_state::<SgHostState>().expect("SgHostState installed").callback_sym;
+    let sym = cx.pinned(sym_handle)?;
+    let sym_key = cx.to_key(sym)?;
+    let holder = cx.alloc_host(cx.null(), Class::Ordinary, 0, Box::new(cb))?;
+    cx.define(f, sym_key, holder, Attrs::NONE)?;
+    let key = cx.key(name)?;
+    cx.define(global, key, f, Attrs::HIDDEN)
+}
+
 /// Dispatches any registered `register_host_function` / `register_host_function_with_stack` / `register_handle_function`
-/// / `register_group_function` by its native name.
+/// / `register_group_function` using the GC-owned `Rc<Callback>` attached to the callee under `callback_sym`.
 pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     let Some(state) = cx.host_state::<SgHostState>() else {
         return Ok(cx.undefined());
     };
     check_deadline(state)?;
-    let name = cx.native_name(args.callee()).unwrap_or_default();
-    let realm = cx.vm().active_realm();
-    let entry = {
-        let cb = state.callbacks.borrow();
-        let Some(entry) = cb.get(&(realm, name)).cloned() else {
-            return Ok(cx.undefined());
-        };
-        entry
+    let sym = cx.pinned(state.callback_sym)?;
+    let key = cx.to_key(sym)?;
+    let holder = cx.get(args.callee(), key)?;
+    let Some(entry) = cx
+        .with_host_data(holder, |any| any.downcast_ref::<Rc<Callback>>().cloned())
+        .flatten()
+    else {
+        return Ok(cx.undefined());
     };
     match &*entry {
         Callback::Plain { func } => {
@@ -186,6 +211,33 @@ pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'
             Ok(made)
         }
     }
+}
+
+/// Test-only re-entry probe (`__rk_reenter`): calls global `__rk_step(n)` up to `host_reentry_limit`,
+/// recording native stack usage in `REENTRY_USED`.
+pub(crate) fn reentry_probe_native<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(state) = cx.host_state::<SgHostState>() else {
+        return Ok(cx.undefined());
+    };
+    let depth = state.host_reentry_depth.get();
+    if depth >= state.host_reentry_limit.get() {
+        return Err(cx.range_error("Maximum host re-entry depth exceeded"));
+    }
+    crate::limits::record_reentry_stack(depth == 0);
+    struct DepthGuard<'a>(&'a Cell<usize>, usize);
+    impl Drop for DepthGuard<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.1);
+        }
+    }
+    state.host_reentry_depth.set(depth + 1);
+    let _guard = DepthGuard(&state.host_reentry_depth, depth);
+    let global = cx.at(intrinsic::GLOBAL);
+    let step = cx.get_named(global, "__rk_step")?;
+    if !cx.is_callable(step) {
+        return Err(cx.type_error("__rk_step is not a function"));
+    }
+    cx.call(step, cx.undefined(), &[args.get(0)])
 }
 
 pub(crate) fn html_dda_native<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
@@ -649,6 +701,12 @@ fn rk_net_sync<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local
         String::new()
     };
     let answer = outside_script(&state.deadline, || handler(&req));
+    if state.deadline.interrupted() {
+        state.deadline.hit.set(true);
+        crate::limits::note_deadline_trip();
+        return Err(Halt::Interrupted);
+    }
+    check_deadline(state)?;
     cx.charge(1)?;
     cx.string(&answer)
 }

@@ -13,8 +13,8 @@ pub(crate) use self::convert::JobBudget;
 use self::convert::{format_halt, from_sg_value, map_compile_err, to_sg_value, Blobs, Stash, SystemClock};
 use self::events::{build_report, describe_value, format_error_with_frames, notify_rejections, SgDiag};
 use self::host::{
-    create_host_object, dispatch_registered, html_dda_native, install_console, script_runner_native, Callback,
-    SgHostState,
+    attach_global_callback, create_host_object, html_dda_native, install_console, make_callback_sym,
+    reentry_probe_native, script_runner_native, Callback, SgHostState,
 };
 use crate::limits::ExecutionDeadline;
 use crate::types::{
@@ -147,8 +147,12 @@ impl SgRuntime {
         let total_parses = Rc::new(Cell::new(0u64));
         let modules = Rc::new(RefCell::new(module::SgModuleHost::default()));
         vm.set_dynamic_import(module::sg_dynamic_import);
+        let callback_sym = make_callback_sym(&vm.scope())
+            .map_err(|h| JsError::ExecutionError(format_halt(&vm, h)))?;
         vm.set_host_state(SgHostState {
-            callbacks: RefCell::new(HashMap::new()),
+            callback_sym,
+            host_reentry_limit: Cell::new(1024),
+            host_reentry_depth: Cell::new(0),
             console_state: console::SgConsoleState::default(),
             total_parses: total_parses.clone(),
             byte_stash: byte_stash.clone(),
@@ -322,9 +326,6 @@ impl SgRuntime {
         self.blobs.borrow_mut().drop_realm(realm.0);
         self.modules.borrow_mut().drop_realm(&self.vm, sg_id.index() as usize);
         self.diag.drop_realm(realm.0, sg_id);
-        if let Some(state) = self.vm.host_state::<SgHostState>() {
-            state.callbacks.borrow_mut().retain(|(r, _), _| *r != sg_id);
-        }
         if let Some(host_slot) = self.realm_hosts.get_mut(realm.0) {
             if let Some(h) = host_slot.take() {
                 self.vm.unpin(h);
@@ -934,20 +935,31 @@ impl SgRuntime {
         })
     }
 
+    fn define_global_callback(&mut self, name: &str, length: usize, callback: Callback) -> Result<(), JsError> {
+        let cb = Rc::new(callback);
+        self.in_current_realm(|vm| {
+            attach_global_callback(&vm.scope(), name, length, cb)
+                .map_err(|h| JsError::ExecutionError(format_halt(vm, h)))
+        })
+    }
+
+    pub(crate) fn set_host_reentry_limit(&mut self, limit: usize) {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state.host_reentry_limit.set(limit);
+        }
+    }
+
+    pub(crate) fn install_reentry_probe(&mut self) {
+        let _ = self.define_global_native("__rk_reenter", 1, reentry_probe_native);
+    }
+
     pub(crate) fn register_plain(
         &mut self,
         name: &str,
         length: usize,
         func: HostFunctionWithCaller,
     ) -> Result<(), JsError> {
-        let sg_realm = self.current_sg_realm()?;
-        if let Some(state) = self.vm.host_state::<SgHostState>() {
-            state
-                .callbacks
-                .borrow_mut()
-                .insert((sg_realm, name.to_owned()), Rc::new(Callback::Plain { func }));
-        }
-        self.define_global_native(name, length, dispatch_registered)
+        self.define_global_callback(name, length, Callback::Plain { func })
     }
 
     pub(crate) fn register_stack(
@@ -956,14 +968,7 @@ impl SgRuntime {
         length: usize,
         func: HostFunctionWithStack,
     ) -> Result<(), JsError> {
-        let sg_realm = self.current_sg_realm()?;
-        if let Some(state) = self.vm.host_state::<SgHostState>() {
-            state
-                .callbacks
-                .borrow_mut()
-                .insert((sg_realm, name.to_owned()), Rc::new(Callback::Stack { func }));
-        }
-        self.define_global_native(name, length, dispatch_registered)
+        self.define_global_callback(name, length, Callback::Stack { func })
     }
 
     pub(crate) fn register_handle(
@@ -972,14 +977,7 @@ impl SgRuntime {
         length: usize,
         func: HandleFunction,
     ) -> Result<(), JsError> {
-        let sg_realm = self.current_sg_realm()?;
-        if let Some(state) = self.vm.host_state::<SgHostState>() {
-            state
-                .callbacks
-                .borrow_mut()
-                .insert((sg_realm, name.to_owned()), Rc::new(Callback::Handle { func }));
-        }
-        self.define_global_native(name, length, dispatch_registered)
+        self.define_global_callback(name, length, Callback::Handle { func })
     }
 
     pub(crate) fn register_group(
@@ -988,14 +986,7 @@ impl SgRuntime {
         length: usize,
         func: GroupFunction,
     ) -> Result<(), JsError> {
-        let sg_realm = self.current_sg_realm()?;
-        if let Some(state) = self.vm.host_state::<SgHostState>() {
-            state
-                .callbacks
-                .borrow_mut()
-                .insert((sg_realm, name.to_owned()), Rc::new(Callback::Group { func }));
-        }
-        self.define_global_native(name, length, dispatch_registered)
+        self.define_global_callback(name, length, Callback::Group { func })
     }
 
     pub(crate) fn register_html_dda(&mut self, name: &str) -> Result<(), JsError> {

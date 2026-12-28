@@ -145,7 +145,9 @@ impl Model {
                 }
             }
         }
-        let target = heap.realms.get_mut(realm as usize).and_then(|r| r.as_mut()).expect("a live realm");
+        let Some(target) = heap.realms.get_mut(realm as usize).and_then(|r| r.as_mut()) else {
+            return;
+        };
         for i in 0..intrinsic::FLOOR {
             if !is_agent_register(i) {
                 self.registers[i].set(target.regs[i]);
