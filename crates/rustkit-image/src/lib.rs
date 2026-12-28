@@ -332,10 +332,6 @@ pub struct ImageManager {
     /// The most pixels one image may have ([`MAX_IMAGE_PIXELS`])
     max_pixels: u64,
 
-    /// Maximum memory cache size in bytes
-    #[allow(dead_code)]
-    max_cache_bytes: usize,
-
     /// Where fetched images are decoded, off the page thread.
     decode_pool: Arc<DecodePool>,
 
@@ -371,7 +367,6 @@ impl ImageManager {
             pending: Arc::new(RwLock::new(HashMap::new())),
             request_tx,
             max_pixels: MAX_IMAGE_PIXELS,
-            max_cache_bytes: 256 * 1024 * 1024, // 256MB
             decode_pool,
             response_urls: Arc::new(RwLock::new(HashMap::new())),
         }
@@ -672,6 +667,11 @@ impl ImageManager {
     /// Preload an image without blocking
     pub fn preload(&self, url: Url) {
         let _ = self.request_tx.try_send(ImageRequest::new(url));
+    }
+
+    /// Start supplying pixels for a new document, retiring the previous document's working set.
+    pub fn begin_page(&self) {
+        self.cache.write().unwrap().begin_page();
     }
 
     /// Clear the cache
