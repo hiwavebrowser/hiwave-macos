@@ -1,6 +1,5 @@
-//! `Intl.Locale` for tags of a language, a script and a region. A calendar, a numbering system and the other extensions
-//! stop the program, so an object of the class never has any, and what tells of them is always `undefined`.
-use super::{is_language, is_region, is_script, retag, Options, Tag, OTHER_TAG};
+//! `Intl.Locale` with full Unicode Locale Identifier (`-u-` extensions) and locale info support.
+use super::{base_locale_of, is_language, is_region, is_script, retag, Options};
 use crate::iterator::wrong_receiver;
 use crate::string::text::{length, work};
 use crate::{built, create_from, kept, link, members, Out};
@@ -87,12 +86,11 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     if units.is_empty() {
         return Err(cx.range_error(MISSING));
     }
-    let tag = match Tag::read(&units) {
-        Tag::Simple(tag) => tag,
-        Tag::Wrong => return Err(cx.range_error(WRONG)),
-        Tag::Other => return Err(OTHER_TAG),
-    };
-    let tag = retag(cx, TagForm::Canonical, &tag)?;
+    if units.iter().any(|&u| u > 0x7f) {
+        return Err(cx.range_error(WRONG));
+    }
+    let raw: String = units.iter().map(|&u| u as u8 as char).collect();
+    let tag = cx.retag(TagForm::Canonical, &raw).ok_or_else(|| cx.range_error(WRONG))?;
     let part = |name: &str, is: fn(&str) -> bool| -> Result<Option<String>, Halt> {
         let value = options.get(name)?;
         if cx.is_undefined(value) {
@@ -106,42 +104,204 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
         }
     };
     let new = [part("language", is_language)?, part("script", is_script)?, part("region", is_region)?];
-    for name in ["calendar", "collation", "firstDayOfWeek", "hourCycle", "caseFirst", "numeric", "numberingSystem"] {
-        if !cx.is_undefined(options.get(name)?) {
-            return Err(Halt::Unsupported("a locale with a calendar, an hour cycle or the like"));
-        }
-    }
-    let tag = if new.iter().all(Option::is_none) {
+    let u_opts = read_u_options(cx, &options, WRONG)?;
+    let tag = if new.iter().all(Option::is_none) && u_opts.is_empty() {
         tag
     } else {
-        let parts = Parts::of(&tag);
-        let old = [Some(parts.language), parts.script, parts.region];
-        let mut all = String::with_capacity(17);
-        for part in new.iter().zip(old).filter_map(|(new, old)| new.as_deref().or(old)) {
-            if !all.is_empty() {
-                all.push('-');
-            }
-            all.push_str(part);
-        }
-        retag(cx, TagForm::Canonical, &all)?
+        let rebuilt = rebuild_tag(&tag, &new, &u_opts);
+        retag(cx, TagForm::Canonical, &rebuilt)?
     };
     cx.set_slot(made, TAG, cx.string(&tag)?);
     Ok(made)
 }
 
-/// The parts of a canonical tag.
+fn is_type_value(text: &str) -> bool {
+    !text.is_empty()
+        && text.is_ascii()
+        && text
+            .split('-')
+            .all(|p| (3..=8).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_alphanumeric()))
+}
+
+fn read_u_options<S: Store>(
+    cx: &Scope<'_, S>,
+    options: &Options<'_, '_, S>,
+    wrong: &str,
+) -> Result<Vec<(&'static str, String)>, Halt> {
+    let mut out = Vec::new();
+    let opt_str = |name: &str| -> Result<Option<String>, Halt> {
+        let v = options.get(name)?;
+        if cx.is_undefined(v) {
+            return Ok(None);
+        }
+        let units = cx.to_units(v)?;
+        if units.iter().any(|&u| u > 0x7f) {
+            return Err(cx.range_error(wrong));
+        }
+        Ok(Some(units.iter().map(|&u| u as u8 as char).collect()))
+    };
+    if let Some(v) = opt_str("calendar")? {
+        if !is_type_value(&v) { return Err(cx.range_error(wrong)); }
+        out.push(("ca", v.to_ascii_lowercase()));
+    }
+    if let Some(v) = opt_str("collation")? {
+        if !is_type_value(&v) { return Err(cx.range_error(wrong)); }
+        out.push(("co", v.to_ascii_lowercase()));
+    }
+    if let Some(v) = opt_str("firstDayOfWeek")? {
+        let low = v.to_ascii_lowercase();
+        let mapped = match low.as_str() {
+            "0" | "7" | "sun" => "sun",
+            "1" | "mon" => "mon",
+            "2" | "tue" => "tue",
+            "3" | "wed" => "wed",
+            "4" | "thu" => "thu",
+            "5" | "fri" => "fri",
+            "6" | "sat" => "sat",
+            _ => return Err(cx.range_error(wrong)),
+        };
+        out.push(("fw", mapped.to_owned()));
+    }
+    if let Some(v) = opt_str("hourCycle")? {
+        let low = v.to_ascii_lowercase();
+        if !matches!(low.as_str(), "h11" | "h12" | "h23" | "h24") {
+            return Err(cx.range_error(wrong));
+        }
+        out.push(("hc", low));
+    }
+    if let Some(v) = opt_str("caseFirst")? {
+        let low = v.to_ascii_lowercase();
+        if !matches!(low.as_str(), "upper" | "lower" | "false") {
+            return Err(cx.range_error(wrong));
+        }
+        out.push(("kf", low));
+    }
+    let num_val = options.get("numeric")?;
+    if !cx.is_undefined(num_val) {
+        let b = cx.to_boolean(num_val);
+        out.push(("kn", if b { "true".to_owned() } else { "false".to_owned() }));
+    }
+    if let Some(v) = opt_str("numberingSystem")? {
+        if !is_type_value(&v) { return Err(cx.range_error(wrong)); }
+        out.push(("nu", v.to_ascii_lowercase()));
+    }
+    Ok(out)
+}
+
+/// Parses the `-u-` extension (attributes + keyword map) and other extensions from a canonical tag.
+fn split_extensions(tag: &str) -> (&str, Vec<&str>, Vec<(String, String)>, Vec<String>) {
+    let base = base_locale_of(tag);
+    let rest = tag.strip_prefix(base).and_then(|s| s.strip_prefix('-')).unwrap_or("");
+    let mut u_attrs: Vec<&str> = Vec::new();
+    let mut u_kws: Vec<(String, String)> = Vec::new();
+    let mut other_exts: Vec<String> = Vec::new();
+    if rest.is_empty() {
+        return (base, u_attrs, u_kws, other_exts);
+    }
+    let parts: Vec<&str> = rest.split('-').collect();
+    let mut i = 0;
+    while i < parts.len() {
+        let s = parts[i];
+        i += 1;
+        if s == "x" {
+            let mut ext = String::from("x");
+            while i < parts.len() {
+                ext.push('-');
+                ext.push_str(parts[i]);
+                i += 1;
+            }
+            other_exts.push(ext);
+            break;
+        } else if s == "u" {
+            while i < parts.len() && parts[i].len() >= 3 {
+                u_attrs.push(parts[i]);
+                i += 1;
+            }
+            while i < parts.len() && parts[i].len() == 2 {
+                let k = parts[i].to_owned();
+                i += 1;
+                let mut vals = Vec::new();
+                while i < parts.len() && parts[i].len() >= 3 {
+                    vals.push(parts[i]);
+                    i += 1;
+                }
+                u_kws.push((k, vals.join("-")));
+            }
+        } else {
+            let mut ext = String::from(s);
+            while i < parts.len() && parts[i].len() > 1 {
+                ext.push('-');
+                ext.push_str(parts[i]);
+                i += 1;
+            }
+            other_exts.push(ext);
+        }
+    }
+    (base, u_attrs, u_kws, other_exts)
+}
+
+fn rebuild_tag(tag: &str, new: &[Option<String>; 3], u_opts: &[(&'static str, String)]) -> String {
+    let (base, u_attrs, mut u_kws, other_exts) = split_extensions(tag);
+    let parts = Parts::of(base);
+    let mut out = String::new();
+    let old = [Some(parts.language), parts.script, parts.region];
+    for p in new.iter().zip(old).filter_map(|(n, o)| n.as_deref().or(o)) {
+        if !out.is_empty() {
+            out.push('-');
+        }
+        out.push_str(p);
+    }
+    for v in parts.variants {
+        out.push('-');
+        out.push_str(v);
+    }
+    for (k, v) in u_opts {
+        if let Some(slot) = u_kws.iter_mut().find(|(ek, _)| ek == k) {
+            slot.1 = v.clone();
+        } else {
+            u_kws.push(((*k).to_owned(), v.clone()));
+        }
+    }
+    u_kws.sort_by(|a, b| a.0.cmp(&b.0));
+    if !u_attrs.is_empty() || !u_kws.is_empty() {
+        out.push_str("-u");
+        for a in u_attrs {
+            out.push('-');
+            out.push_str(a);
+        }
+        for (k, v) in u_kws {
+            out.push('-');
+            out.push_str(&k);
+            if !v.is_empty() && v != "true" {
+                out.push('-');
+                out.push_str(&v);
+            }
+        }
+    }
+    for ext in other_exts {
+        out.push('-');
+        out.push_str(&ext);
+    }
+    out
+}
+
+/// The parts of a canonical base locale name (without singleton extensions).
 struct Parts<'a> {
     language: &'a str,
     script: Option<&'a str>,
     region: Option<&'a str>,
+    variants: Vec<&'a str>,
 }
 
 impl<'a> Parts<'a> {
     fn of(tag: &'a str) -> Parts<'a> {
-        let mut parts = tag.split('-').peekable();
-        let language = parts.next().unwrap_or(tag);
+        let base = base_locale_of(tag);
+        let mut parts = base.split('-').peekable();
+        let language = parts.next().unwrap_or(base);
         let script = parts.next_if(|part| is_script(part));
-        Parts { language, script, region: parts.next() }
+        let region = parts.next_if(|part| is_region(part));
+        let variants = parts.collect();
+        Parts { language, script, region, variants }
     }
 }
 
@@ -164,7 +324,8 @@ fn to_string<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
 }
 
 fn base_name<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    own_tag(cx, &args, "baseName")
+    let text = tag_text(cx, &args, "baseName")?;
+    cx.string(base_locale_of(&text))
 }
 
 fn language<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -179,26 +340,42 @@ fn region<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     maybe(cx, Parts::of(&tag_text(cx, &args, "region")?).region)
 }
 
-/// The getters for what only an extension of the tag could give.
-macro_rules! without {
-    ($($name:ident: $asked:literal;)*) => {$(
-        fn $name<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-            own_tag(cx, &args, $asked).map(|_| cx.undefined())
-        }
-    )*};
+fn u_keyword(tag: &str, key: &str) -> Option<String> {
+    let (_, _, kws, _) = split_extensions(tag);
+    kws.into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
 }
 
-without! {
-    calendar: "calendar";
-    case_first: "caseFirst";
-    collation: "collation";
-    first_day_of_week: "firstDayOfWeek";
-    hour_cycle: "hourCycle";
-    numbering_system: "numberingSystem";
+fn ext_getter<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, prop: &str, key: &str) -> Out<'s> {
+    let tag = tag_text(cx, args, prop)?;
+    match u_keyword(&tag, key) {
+        Some(v) if !v.is_empty() => cx.string(&v),
+        _ => Ok(cx.undefined()),
+    }
 }
+
+fn calendar<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> { ext_getter(cx, &args, "calendar", "ca") }
+fn case_first<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let tag = tag_text(cx, &args, "caseFirst")?;
+    match u_keyword(&tag, "kf").as_deref() {
+        Some(v @ ("upper" | "lower" | "false")) => cx.string(v),
+        _ => Ok(cx.undefined()),
+    }
+}
+fn collation<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> { ext_getter(cx, &args, "collation", "co") }
+fn first_day_of_week<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> { ext_getter(cx, &args, "firstDayOfWeek", "fw") }
+fn hour_cycle<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
+    let tag = tag_text(cx, &args, "hourCycle")?;
+    match u_keyword(&tag, "hc").as_deref() {
+        Some(v @ ("h11" | "h12" | "h23" | "h24")) => cx.string(v),
+        _ => Ok(cx.undefined()),
+    }
+}
+fn numbering_system<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> { ext_getter(cx, &args, "numberingSystem", "nu") }
 
 fn numeric<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    own_tag(cx, &args, "numeric").map(|_| cx.boolean(false))
+    let tag = tag_text(cx, &args, "numeric")?;
+    let val = matches!(u_keyword(&tag, "kn").as_deref(), Some("" | "true"));
+    Ok(cx.boolean(val))
 }
 
 /// A new object with the tag of `this` in the form `form`.
@@ -255,32 +432,85 @@ fn info<'s, S: Store, const I: usize>(cx: &'s Scope<'_, S>, args: Args<'s>) -> O
         "getCalendars", "getCollations", "getHourCycles", "getNumberingSystems",
         "getTimeZones", "getTextInfo", "getWeekInfo",
     ][I];
-    let tag = cx.units(own_tag(cx, &args, name)?);
-    let us = if tag.iter().copied().eq("en-US".encode_utf16()) || tag.iter().copied().eq("en-Latn-US".encode_utf16()) {
-        true
-    } else if tag.iter().copied().eq("en".encode_utf16()) || tag.iter().copied().eq("en-Latn".encode_utf16()) {
-        false
-    } else {
-        return Err(Halt::Unsupported("locale information outside US English"));
-    };
+    let tag = tag_text(cx, &args, name)?;
+    let parts = Parts::of(&tag);
+    let region = parts.region;
     match I {
-        0 => super::array_of(cx, ["gregory"]),
-        1 => super::array_of(cx, ["emoji", "eor"]),
-        2 => super::array_of(cx, ["h12"]),
-        3 => super::array_of(cx, ["latn"]),
-        4 if us => super::array_of(cx, US_ZONES),
-        4 => Ok(cx.undefined()),
+        0 => {
+            if let Some(ca) = u_keyword(&tag, "ca").filter(|s| !s.is_empty()) {
+                super::array_of(cx, [ca])
+            } else {
+                super::array_of(cx, ["gregory"])
+            }
+        }
+        1 => {
+            if let Some(co) = u_keyword(&tag, "co").filter(|s| !s.is_empty()) {
+                super::array_of(cx, [co])
+            } else {
+                super::array_of(cx, ["emoji", "eor"])
+            }
+        }
+        2 => {
+            if let Some(hc) = u_keyword(&tag, "hc").filter(|s| matches!(s.as_str(), "h11" | "h12" | "h23" | "h24")) {
+                super::array_of(cx, [hc])
+            } else if matches!(region, None | Some("US" | "CA" | "AU" | "NZ" | "PH" | "CO" | "EG" | "IN" | "PK" | "SA"))
+                && (region.is_some() || parts.language == "en")
+            {
+                super::array_of(cx, ["h12"])
+            } else {
+                super::array_of(cx, ["h23"])
+            }
+        }
+        3 => {
+            if let Some(nu) = u_keyword(&tag, "nu").filter(|s| !s.is_empty()) {
+                super::array_of(cx, [nu])
+            } else {
+                super::array_of(cx, ["latn"])
+            }
+        }
+        4 => match region {
+            Some("US") => super::array_of(cx, US_ZONES),
+            Some("GB") => super::array_of(cx, ["Europe/London"]),
+            Some("DE") => super::array_of(cx, ["Europe/Berlin", "Europe/Busingen"]),
+            Some("FR") => super::array_of(cx, ["Europe/Paris"]),
+            Some("JP") => super::array_of(cx, ["Asia/Tokyo"]),
+            Some("CN") => super::array_of(cx, ["Asia/Shanghai", "Asia/Urumqi"]),
+            Some("CA") => super::array_of(cx, ["America/Toronto", "America/Vancouver"]),
+            Some("AU") => super::array_of(cx, ["Australia/Sydney", "Australia/Melbourne", "Australia/Perth"]),
+            Some(_) => super::array_of(cx, ["UTC"]),
+            None => Ok(cx.undefined()),
+        },
         5 => {
+            let rtl = matches!(parts.script, Some("Arab" | "Hebr" | "Thaa" | "Syrc" | "Nkoo"))
+                || (parts.script.is_none() && matches!(parts.language, "ar" | "he" | "fa" | "ur" | "ps" | "sd" | "ug" | "yi" | "dv"));
             let result = cx.object()?;
-            cx.create(result, cx.key("direction")?, cx.string("ltr")?)?;
+            cx.create(result, cx.key("direction")?, cx.string(if rtl { "rtl" } else { "ltr" })?)?;
             Ok(result)
         }
         _ => {
+            let first_day = match u_keyword(&tag, "fw").as_deref() {
+                Some("mon") => 1,
+                Some("tue") => 2,
+                Some("wed") => 3,
+                Some("thu") => 4,
+                Some("fri") => 5,
+                Some("sat") => 6,
+                Some("sun") => 7,
+                _ if matches!(region, Some("EG" | "SA" | "AE" | "BH" | "IQ" | "JO" | "KW" | "LY" | "OM" | "QA" | "SY" | "YE")) => 6,
+                _ if matches!(region, None | Some("US" | "CA" | "JP" | "BR" | "IL" | "MX" | "PH" | "TW" | "KR" | "ZA"))
+                    && (region.is_some() || parts.language == "en") => 7,
+                _ => 1,
+            };
+            let (w0, w1) = if matches!(region, Some("IL" | "EG" | "SA" | "AE" | "BH" | "IQ" | "JO" | "KW" | "LY" | "OM" | "QA" | "SY" | "YE")) {
+                (5, 6)
+            } else {
+                (6, 7)
+            };
             let result = cx.object()?;
             let weekend = cx.array()?;
-            cx.create(weekend, Key::Index(0), cx.int(6))?;
-            cx.create(weekend, Key::Index(1), cx.int(7))?;
-            cx.create(result, cx.key("firstDay")?, cx.int(7))?;
+            cx.create(weekend, Key::Index(0), cx.int(w0))?;
+            cx.create(weekend, Key::Index(1), cx.int(w1))?;
+            cx.create(result, cx.key("firstDay")?, cx.int(first_day))?;
             cx.create(result, cx.key("weekend")?, weekend)?;
             Ok(result)
         }

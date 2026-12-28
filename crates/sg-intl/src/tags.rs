@@ -15,12 +15,102 @@ fn tools() -> Option<(LocaleCanonicalizer, LocaleExpander)> {
     Some((canonicalizer, expander()?))
 }
 
-/// `tag` in the form `form`, of any language. `None` for what is no tag, and for a tag that has more to it than a
-/// language, a script and a region: those were not compared with Chrome.
+/// Validates Unicode Locale Identifier (ECMA-402 §6.2.2) structure: rejects empty subtags,
+/// non-ASCII, 4-letter language subtags, duplicate variants, duplicate extension singletons,
+/// and irregular grandfathered or private-use-only tags.
+fn is_valid_unicode_locale_id(tag: &str) -> bool {
+    if tag.is_empty() || !tag.is_ascii() {
+        return false;
+    }
+    let parts: Vec<&str> = tag.split('-').collect();
+    if parts.iter().any(|p| p.is_empty()) {
+        return false;
+    }
+    let mut i = 0;
+    let lang = parts[i];
+    if !matches!(lang.len(), 2 | 3 | 5..=8) || !lang.bytes().all(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    i += 1;
+    if i < parts.len() && parts[i].len() == 4 && parts[i].bytes().all(|c| c.is_ascii_alphabetic()) {
+        i += 1;
+    }
+    if i < parts.len()
+        && ((parts[i].len() == 2 && parts[i].bytes().all(|c| c.is_ascii_alphabetic()))
+            || (parts[i].len() == 3 && parts[i].bytes().all(|c| c.is_ascii_digit())))
+    {
+        i += 1;
+    }
+    let mut variants: Vec<String> = Vec::new();
+    while i < parts.len() {
+        let p = parts[i];
+        let is_var = ((5..=8).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_alphanumeric()))
+            || (p.len() == 4
+                && p.as_bytes()[0].is_ascii_digit()
+                && p.bytes().all(|c| c.is_ascii_alphanumeric()));
+        if !is_var {
+            break;
+        }
+        let low = p.to_ascii_lowercase();
+        if variants.contains(&low) {
+            return false;
+        }
+        variants.push(low);
+        i += 1;
+    }
+    let mut singletons = 0u64;
+    while i < parts.len() {
+        let s = parts[i];
+        if s.len() != 1 || !s.bytes().all(|c| c.is_ascii_alphanumeric()) {
+            return false;
+        }
+        let ch = s.as_bytes()[0].to_ascii_lowercase();
+        let bit = if ch.is_ascii_digit() {
+            1u64 << (ch - b'0')
+        } else {
+            1u64 << (10 + (ch - b'a'))
+        };
+        if singletons & bit != 0 {
+            return false;
+        }
+        singletons |= bit;
+        i += 1;
+        if ch == b'x' {
+            if i >= parts.len() {
+                return false;
+            }
+            while i < parts.len() {
+                let p = parts[i];
+                if !(1..=8).contains(&p.len()) || !p.bytes().all(|c| c.is_ascii_alphanumeric()) {
+                    return false;
+                }
+                i += 1;
+            }
+            return true;
+        }
+        let start = i;
+        while i < parts.len() && parts[i].len() > 1 {
+            let p = parts[i];
+            if !(2..=8).contains(&p.len()) || !p.bytes().all(|c| c.is_ascii_alphanumeric()) {
+                return false;
+            }
+            i += 1;
+        }
+        if i == start {
+            return false;
+        }
+    }
+    true
+}
+
+/// `tag` in the form `form`, of any valid Unicode Locale Identifier (including variants and extensions).
 pub fn retag(form: TagForm, tag: &str) -> Option<String> {
+    if !is_valid_unicode_locale_id(tag) {
+        return None;
+    }
     let language = tag.split('-').next()?;
     // ICU4X stores two or three letters. Longer language subtags have no likely-subtag data.
-    // Use an unassigned language for canonicalizing the script and region only.
+    // Use an unassigned language for canonicalizing the script, region, variants, and extensions.
     if (5..=8).contains(&language.len()) && language.bytes().all(|c| c.is_ascii_alphabetic()) {
         let suffix = tag.get(language.len()..)?;
         let canonical = retag(TagForm::Canonical, &format!("xx{suffix}"))?;
@@ -29,9 +119,6 @@ pub fn retag(form: TagForm, tag: &str) -> Option<String> {
         return Some(result);
     }
     let mut locale = Locale::try_from_str(tag).ok()?;
-    if !locale.extensions.is_empty() || !locale.id.variants.is_empty() {
-        return None;
-    }
     TOOLS.with(|tools| {
         let (canonicalizer, expander) = tools.as_ref()?;
         // Chrome recognizes this older code for Javanese as well as jav and jw.

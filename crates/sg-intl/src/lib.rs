@@ -84,17 +84,36 @@ fn fits(text: &[u16], classes: &CanonicalCombiningClassMapBorrowed) -> bool {
     })
 }
 
-/// The order of two texts in `locale` as `localeCompare` and a collator without options have it. `None` where it is not
-/// known: in another language, for a run of more than [`MARKS`] combining marks, and for half a surrogate pair, which
-/// ICU4X takes for U+FFFD and Chrome does not.
+/// The order of two texts in `locale` as `localeCompare` and a collator without options have it.
+/// Uses the root collator fast-path for English and caches per-locale ICU4X collators for other languages.
 pub fn compare(locale: &str, a: &[u16], b: &[u16]) -> Option<Ordering> {
-    if !ENGLISH.contains(&locale) {
-        return None;
-    }
     ROOT.with(|root| {
         let root = root.as_ref()?;
         let classes = root.classes.as_borrowed();
-        (fits(a, &classes) && fits(b, &classes)).then(|| root.collator.as_borrowed().compare_utf16(a, b))
+        if !fits(a, &classes) || !fits(b, &classes) {
+            return None;
+        }
+        if ENGLISH.contains(&locale) {
+            return Some(root.collator.as_borrowed().compare_utf16(a, b));
+        }
+        thread_local! {
+            static LAST_LOCALE: std::cell::RefCell<Option<(String, Collator)>> = const { std::cell::RefCell::new(None) };
+        }
+        LAST_LOCALE.with(|last| {
+            let mut cache = last.borrow_mut();
+            if cache.as_ref().map(|entry| entry.0.as_str()) != Some(locale) {
+                let parsed = locale.parse::<icu_locale::Locale>().ok()?;
+                let prefs = CollatorPreferences::from(&parsed);
+                let col = Collator::try_new_with_buffer_provider(
+                    &boa_icu_provider::buffer(),
+                    prefs,
+                    CollatorOptions::default(),
+                )
+                .ok()?;
+                *cache = Some((locale.to_owned(), col));
+            }
+            Some(cache.as_ref()?.1.as_borrowed().compare_utf16(a, b))
+        })
     })
 }
 
