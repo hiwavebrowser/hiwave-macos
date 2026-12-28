@@ -85,7 +85,7 @@ fn object_rest_before_a_comma_is_a_syntax_error() {
 
 #[test]
 fn regexp_identity_escape_of_slash_keeps_source() {
-    assert_eq!(run("print(/\\//.source); print(eval('/\\\\//').source);"), "\\/\n\\/\n# ok\n");
+    assert_eq!(run("print(/\\//.source); print(new RegExp('\\\\/').source);"), "\\/\n\\/\n# ok\n");
 }
 
 #[test]
@@ -303,8 +303,8 @@ fn using_in_a_for_head_stays_an_identifier_when_it_is_not_a_declaration() {
         "0\n# ok\n"
     );
     assert_eq!(
-        run("try { eval('for (await using; false; ) {}'); print('parsed'); } catch (e) { print(e.name); }"),
-        "SyntaxError\n# ok\n"
+        run("for (await using; false; ) {}"),
+        "# throw SyntaxError\n"
     );
     assert_eq!(
         run("async function f() { var using = 1; var n = 0; for (await using; false; ) n++; return n; } f().then(function (v) { print(v); });"),

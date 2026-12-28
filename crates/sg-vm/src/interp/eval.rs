@@ -120,7 +120,8 @@ impl<S: Store> Vm<S> {
             CompileError::TooLarge => self.error(ErrorKind::Range, "Script too large"),
             CompileError::Unsupported(what) => Halt::Unsupported(what),
         })?;
-        let loaded_id = self.load_with_origin(&func, at.origin.clone()).map_err(|_| self.error(ErrorKind::Range, "Script load failed"))?;
+        let eval_origin = ScriptOrigin { name: Rc::from(""), withheld: at.origin.withheld };
+        let loaded_id = self.load_with_origin(&func, eval_origin).map_err(|_| self.error(ErrorKind::Range, "Script load failed"))?;
         let registers = self.store.registers();
         if top + 2 + RESERVE > registers.len() {
             return Err(Halt::Unsupported("a register stack this small"));

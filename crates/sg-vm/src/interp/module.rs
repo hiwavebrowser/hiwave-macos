@@ -57,7 +57,8 @@ impl<S: Store> Vm<S> {
     /// A new module, which nothing has linked. Two with the same code and `url` are two modules. `Err(None)` is out of
     /// memory.
     pub fn add_module(&self, code: Rc<Module>, url: &str) -> Result<ModuleId, Option<VerifyError>> {
-        let setup = self.load(&code.setup)?;
+        let origin = ScriptOrigin { name: Rc::from(url), withheld: Some(false) };
+        let setup = self.load_with_origin(&code.setup, origin)?;
         let id = self.modules.borrow_mut().graph.add(code).filter(|id| id.0 < u32::MAX / 8).ok_or(None)?;
         self.modules.borrow_mut().made.push(Made { setup, url: url.into() });
         let cx = Scope::open(self);

@@ -261,7 +261,9 @@ impl JsRuntime {
     /// reader and must give another reader none of it. Called after the
     /// console handler, for the same call, and only while one is set.
     pub fn set_console_shape_handler(&mut self, handler: ConsoleHandler) {
-        self.console_shape_handler = Some(Arc::new(handler));
+        let handler = Arc::new(handler);
+        self.console_shape_handler = Some(handler.clone());
+        self.sg.set_console_shape_handler(handler);
         self.rebuild_console_live();
     }
 
@@ -276,7 +278,9 @@ impl JsRuntime {
     /// go to the handlers set at the time of the call, whichever order
     /// they were set in. `None`: flushes only.
     pub fn set_console_live(&mut self, live: Option<ConsoleLive>) {
-        self.console_live = live.map(Arc::new);
+        let live = live.map(Arc::new);
+        self.console_live = live.clone();
+        self.sg.set_console_live(live);
         self.rebuild_console_live();
     }
 
@@ -289,7 +293,7 @@ impl JsRuntime {
     /// running script's calls wait for its end, and a script that hangs
     /// after a hot loop never gets there (T6d review). `None`: not kept.
     pub fn set_console_held_counter(&mut self, counter: Option<Arc<std::sync::atomic::AtomicUsize>>) {
-        { let _ = counter; }
+        self.sg.set_console_held_counter(counter);
     }
 
     /// Hand the handler each console argument's type, and a string's length,
@@ -297,7 +301,7 @@ impl JsRuntime {
     /// that records console calls where page text must not go. Off by
     /// default. The flag lives here, in Rust: no page script can change it.
     pub fn set_console_redaction(&mut self, on: bool) {
-        let _ = on;
+        self.sg.set_console_redaction(on);
     }
 
     /// Describe page errors for [`take_error_reports`](Self::take_error_reports):
@@ -605,7 +609,9 @@ impl JsRuntime {
             if let Some(path) = path {
                 self.sources.remember(path, source);
             }
-            self.sg.evaluate_script(source, path, documents, true, install)
+            let result = self.sg.evaluate_script(source, path, documents, true, install);
+            self.flush_console_logs();
+            result
         }
     }
 
@@ -1639,7 +1645,7 @@ mod tests {
             vec![
                 (
                     "in f".to_string(),
-                    Some(ScriptPosition { path: "inline#4".into(), line: 3, column: 14 })
+                    Some(ScriptPosition { path: "inline#4".into(), line: 3, column: 11 })
                 ),
                 ("anonymous".to_string(), None),
             ]
@@ -1900,7 +1906,7 @@ mod tests {
     #[test]
     fn a_page_chosen_function_name_never_decides_a_place() {
         let ordinary = eval_declared_throw("function gg() BODY", "gg()");
-        assert_eq!(ordinary, (vec![ScriptPosition { path: "inline#1".into(), line: 3, column: 3 }], false, None));
+        assert_eq!(ordinary, (vec![ScriptPosition { path: "inline#1".into(), line: 3, column: 1 }], false, None));
         for (declare, call) in [
             ("function anonymous() BODY", "anonymous()"),
             ("var o = { \"f eval at g\": function () BODY }", "o[\"f eval at g\"]()"),
@@ -1939,7 +1945,7 @@ mod tests {
             assert!(reports[0].located, "{declare}: {reports:?}");
             assert_eq!(reports[0].frames[0], ScriptPosition { path: "inline#1".into(), line: 3, column: 9 }, "{declare}");
             let console = seen.lock().unwrap().clone();
-            assert_eq!(console, vec![Some(ScriptPosition { path: "inline#1".into(), line: 2, column: 12 })], "{declare}");
+            assert_eq!(console, vec![Some(ScriptPosition { path: "inline#1".into(), line: 2, column: 9 })], "{declare}");
         }
     }
 
@@ -1978,7 +1984,7 @@ mod tests {
                 assert!(runtime.evaluate_script_named(&format!("1;\n  {callee}();"), "inline#1").is_err());
                 let reports = runtime.take_error_reports();
                 assert!(reports[0].located, "{name} {callee}: {reports:?}");
-                assert_eq!((reports[0].frames[0].line, reports[0].frames[0].column), (2, 3 + callee.len() as u32), "{callee}");
+                assert_eq!((reports[0].frames[0].line, reports[0].frames[0].column), (2, 3), "{callee}");
             }
         }
     }

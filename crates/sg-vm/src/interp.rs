@@ -29,7 +29,7 @@ mod template;
 mod with;
 use realm::sync_realm;
 pub use module::ModuleId;
-pub use origin::{ScriptOrigin, ThrowSite};
+pub use origin::{ScriptOrigin, ThrowFrame, ThrowSite};
 pub(crate) use origin::ActiveCall;
 
 /// Back-edges and calls between two looks at the interrupt word.
@@ -176,6 +176,16 @@ impl Trace<'_> {
     pub(crate) fn frame_origin(&self, depth: usize) -> Option<&str> {
         let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
         Some(frame.at.origin.name.as_ref())
+    }
+
+    pub(crate) fn frame_script_origin(&self, depth: usize) -> Option<&ScriptOrigin> {
+        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
+        Some(&frame.at.origin)
+    }
+
+    pub(crate) fn frame_position(&self, depth: usize) -> Option<sg_bytecode::Position> {
+        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
+        frame.at.f.position(frame.pc.saturating_sub(1) as usize)
     }
 
     pub(crate) fn frame_args(&self, depth: usize) -> Option<(u32, &Function, u32)> {

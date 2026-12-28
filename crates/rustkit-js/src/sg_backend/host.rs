@@ -6,8 +6,7 @@ use super::events::{dynamic_eval_origin, SgDiag};
 use super::module::SgModuleHost;
 use crate::limits::ExecutionDeadline;
 use crate::types::{
-    ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller,
-    HostFunctionWithStack, JsValue, LogLevel, ScriptPosition,
+    GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack, JsValue, LogLevel, ScriptPosition,
 };
 use crate::{filtered, outside_script, Modal, ScriptFilter, SyncNet};
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD};
@@ -19,7 +18,6 @@ use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope, S
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 const B64_LOOSE: GeneralPurpose = GeneralPurpose::new(
     &base64::alphabet::STANDARD,
@@ -36,8 +34,6 @@ pub(crate) enum Callback {
 /// Shared embedder state stored on `Vm::set_host_state` so native callbacks reach Rust closures without thread-locals.
 pub(crate) struct SgHostState {
     pub(crate) callbacks: RefCell<HashMap<(sg_vm::RealmId, String), Rc<Callback>>>,
-    pub(crate) console_handler: RefCell<Option<Arc<ConsoleHandler>>>,
-    pub(crate) console_buffer: RefCell<Vec<(LogLevel, String)>>,
     pub(crate) console_state: super::console::SgConsoleState,
     pub(crate) total_parses: Rc<Cell<u64>>,
     pub(crate) byte_stash: Stash,
@@ -222,37 +218,27 @@ pub(crate) fn script_runner_native<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<
     cx.run(prog)
 }
 
-pub(crate) fn emit_console(cx: &Scope<'_, HeapStore>, level: LogLevel, msg: String) {
-    if let Some(state) = cx.host_state::<SgHostState>() {
-        if let Some(handler) = state.console_handler.borrow().as_ref() {
-            handler(level, &msg, None, &ConsoleStacks::default());
-        } else {
-            state.console_buffer.borrow_mut().push((level, msg));
-        }
-    }
-}
-
 fn note_parse(cx: &Scope<'_, HeapStore>) {
     if let Some(state) = cx.host_state::<SgHostState>() {
         state.total_parses.set(state.total_parses.get().wrapping_add(1));
     }
 }
 
-fn console_call<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>, level: LogLevel) -> Result<Local<'s>, Halt> {
-    let mut parts = Vec::with_capacity(args.len());
-    for i in 0..args.len() {
-        let s = cx.to_units(args.get(i)).map(|u| String::from_utf16_lossy(&u)).unwrap_or_default();
-        parts.push(s);
-    }
-    emit_console(cx, level, parts.join(" "));
-    Ok(cx.undefined())
+fn c_log<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    super::console::console_log_level(cx, args, LogLevel::Log)
 }
-
-fn c_log<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Log) }
-fn c_info<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Info) }
-fn c_warn<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Warn) }
-fn c_error<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Error) }
-fn c_debug<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Debug) }
+fn c_info<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    super::console::console_log_level(cx, args, LogLevel::Info)
+}
+fn c_warn<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    super::console::console_log_level(cx, args, LogLevel::Warn)
+}
+fn c_error<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    super::console::console_log_level(cx, args, LogLevel::Error)
+}
+fn c_debug<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    super::console::console_log_level(cx, args, LogLevel::Debug)
+}
 
 fn delete_not_built(cx: &Scope<'_, HeapStore>, obj: Local, not_built: Local) -> Result<(), Halt> {
     for key in cx.own_keys(obj)? {

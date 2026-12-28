@@ -32,6 +32,8 @@ pub(crate) struct SgModuleHost {
     dynamic_waiters: Vec<PendingImport>,
     /// Failures recorded for dynamic imports.
     dynamic_failures: Vec<DynamicImportFailure>,
+    /// Realms waiting for each `(url, integrity)` request handed to the host.
+    waiting_realms: HashMap<WantedModule, Vec<usize>>,
 }
 
 struct PendingImport {
@@ -46,8 +48,15 @@ struct LoadedModule {
     id: ModuleId,
     /// Served URL (post-redirect) used as referrer for its own imports.
     served: String,
+    /// All resolved dependency URLs (for transitive readiness checks).
+    deps: Vec<String>,
     /// Unresolved `(request_index, resolved_url)` pairs still waiting for `supply_module`.
     missing: Vec<(usize, String)>,
+}
+
+enum LoadError {
+    Syntax(String),
+    Resolve(String),
 }
 
 enum RootEntry {
@@ -63,6 +72,10 @@ impl SgModuleHost {
         self.modules.retain(|(r, _), _| *r != realm);
         self.roots.retain(|(r, _), _| *r != realm);
         self.pending.retain(|(r, _)| *r != realm);
+        self.waiting_realms.retain(|_, list| {
+            list.retain(|r| *r != realm);
+            !list.is_empty()
+        });
         let mut keep = Vec::new();
         for w in self.dynamic_waiters.drain(..) {
             if w.realm == realm {
@@ -72,6 +85,10 @@ impl SgModuleHost {
             }
         }
         self.dynamic_waiters = keep;
+    }
+
+    pub(crate) fn take_waiting_realms(&mut self, wanted: &WantedModule) -> Vec<usize> {
+        self.waiting_realms.remove(wanted).unwrap_or_default()
     }
 
     pub(crate) fn unpin_all(&mut self, vm: &Vm<HeapStore>) {
@@ -96,8 +113,8 @@ impl SgModuleHost {
     fn integrity_for(&self, realm: usize, url: &str) -> Option<String> {
         let elems = self.rules.elements.borrow();
         if let Some(list) = elems.get(url) {
-            if let Some(val) = of_realm(list, &realm) {
-                return val.clone();
+            if let Some(Some(val)) = of_realm(list, &realm) {
+                return Some(val.clone());
             }
         }
         let maps = self.rules.import_maps.borrow();
@@ -111,30 +128,36 @@ impl SgModuleHost {
         url: &str,
         served: &str,
         source: &str,
-    ) -> Result<ModuleId, String> {
+    ) -> Result<ModuleId, LoadError> {
         if let Some(existing) = self.modules.get(&(realm, url.to_owned())) {
             return Ok(existing.id);
         }
-        let code = compile_module(source, COMPILE_STACK).map_err(|e| format!("{e:?}"))?;
+        let code = compile_module(source, COMPILE_STACK).map_err(|e| LoadError::Syntax(format!("{e:?}")))?;
         let id = vm
             .add_module(code, served)
-            .map_err(|e| format!("module verification failed: {e:?}"))?;
+            .map_err(|e| LoadError::Syntax(format!("module verification failed: {e:?}")))?;
         let requests = vm.module_requests(id);
-        let mut missing = Vec::new();
-        for (idx, req) in requests.into_iter().enumerate() {
+        let mut resolved_all = Vec::with_capacity(requests.len());
+        for req in requests {
             let spec = String::from_utf16_lossy(&req);
-            let resolved = self.resolve(realm, Some(served), &spec)?;
+            let resolved = self
+                .resolve(realm, Some(served), &spec)
+                .map_err(LoadError::Resolve)?;
+            resolved_all.push(resolved);
+        }
+        let mut missing = Vec::new();
+        for (idx, resolved) in resolved_all.iter().enumerate() {
             if let Some(dep) = self.modules.get(&(realm, resolved.clone())) {
                 vm.set_module(id, idx, dep.id);
             } else {
                 missing.push((idx, resolved.clone()));
-                self.request_if_new(realm, &resolved);
+                self.request_if_new(realm, resolved);
             }
         }
         let has_missing = !missing.is_empty();
         self.modules.insert(
             (realm, url.to_owned()),
-            LoadedModule { id, served: served.to_owned(), missing },
+            LoadedModule { id, served: served.to_owned(), deps: resolved_all, missing },
         );
         if has_missing {
             self.pending.push((realm, url.to_owned()));
@@ -142,16 +165,22 @@ impl SgModuleHost {
         Ok(id)
     }
 
-    fn request_if_new(&self, realm: usize, url: &str) {
-        let mut asked = self.rules.asked.borrow_mut();
-        let entry = asked.entry(url.to_owned()).or_default();
-        if !entry.contains(&realm) {
-            entry.push(realm);
+    fn request_if_new(&mut self, realm: usize, url: &str) {
+        let should_ask = {
+            let mut asked = self.rules.asked.borrow_mut();
+            let entry = asked.entry(url.to_owned()).or_default();
+            if entry.contains(&realm) {
+                false
+            } else {
+                entry.push(realm);
+                true
+            }
+        };
+        if should_ask {
             let integrity = self.integrity_for(realm, url);
-            self.rules
-                .requested
-                .borrow_mut()
-                .push(WantedModule { url: url.to_owned(), integrity });
+            let wanted = WantedModule { url: url.to_owned(), integrity };
+            self.rules.requested.borrow_mut().push(wanted.clone());
+            self.waiting_realms.entry(wanted).or_default().push(realm);
         }
     }
 
@@ -198,6 +227,11 @@ impl SgModuleHost {
             return Ok(false);
         }
         let _ = &m.served;
+        for dep in &m.deps {
+            if !self.graph_ready(realm, dep, seen)? {
+                return Ok(false);
+            }
+        }
         Ok(true)
     }
 
@@ -209,9 +243,21 @@ impl SgModuleHost {
         served: &str,
         source: &str,
     ) -> Result<ModuleHandle, String> {
-        let id = self.load_source(vm, realm, url, served, source)?;
-        self.roots.insert((realm, url.to_owned()), RootEntry::Loading(id));
-        Ok(ModuleHandle(url.to_owned(), realm))
+        let key = (realm, url.to_owned());
+        if self.modules.contains_key(&key) && self.roots.contains_key(&key) {
+            return Ok(ModuleHandle(url.to_owned(), realm));
+        }
+        match self.load_source(vm, realm, url, served, source) {
+            Ok(id) => {
+                self.roots.insert(key, RootEntry::Loading(id));
+                Ok(ModuleHandle(url.to_owned(), realm))
+            }
+            Err(LoadError::Syntax(err)) => Err(err),
+            Err(LoadError::Resolve(err)) => {
+                self.roots.insert(key, RootEntry::Failed(err));
+                Ok(ModuleHandle(url.to_owned(), realm))
+            }
+        }
     }
 
     fn record_supply(
@@ -224,7 +270,7 @@ impl SgModuleHost {
         match outcome {
             Ok(fetched) => match self.load_source(vm, realm, url, &fetched.final_url, &fetched.source) {
                 Ok(id) => self.wire_newly_loaded(vm, realm, url, id),
-                Err(err) => {
+                Err(LoadError::Syntax(err) | LoadError::Resolve(err)) => {
                     self.rules
                         .failed
                         .borrow_mut()
@@ -296,7 +342,11 @@ pub(crate) fn sg_dynamic_import<'s>(
 
     let action = {
         let mut host = modules.borrow_mut();
-        match host.resolve(realm, None, &spec_str) {
+        let referrer = caller_origin
+            .as_ref()
+            .map(|o| o.name.as_ref())
+            .filter(|s| !s.is_empty());
+        match host.resolve(realm, referrer, &spec_str) {
             Err(msg) => Action::Failed(String::new(), msg),
             Ok(url) => {
                 let mut seen = HashSet::new();
@@ -566,15 +616,15 @@ impl JsRuntime {
 
     pub fn name_module(&mut self, url: &str, integrity: Option<&str>) {
         let realm = self.sg.current_module_realm();
-        self.sg
-            .modules
-            .borrow()
-            .rules
-            .elements
-            .borrow_mut()
-            .entry(url.to_owned())
-            .or_default()
-            .push((realm, integrity.map(str::to_owned)));
+        let host = self.sg.modules.borrow();
+        if host.rules.asked.borrow().get(url).is_some_and(|list| list.contains(&realm)) {
+            return;
+        }
+        let mut elems = host.rules.elements.borrow_mut();
+        let list = elems.entry(url.to_owned()).or_default();
+        if of_realm(list, &realm).is_none() {
+            list.push((realm, integrity.map(str::to_owned)));
+        }
     }
 
     pub fn module_integrity(&self, url: &str) -> Option<String> {
@@ -592,7 +642,7 @@ impl JsRuntime {
 
     pub fn supply_module(&mut self, requested: impl Into<WantedModule>, outcome: Result<FetchedModule, String>) {
         let wanted = requested.into();
-        self.sg.supply_module(&wanted.url, outcome);
+        self.sg.supply_module(&wanted, outcome);
     }
 
     pub fn poll_module(&mut self, handle: &ModuleHandle) -> ModuleState {

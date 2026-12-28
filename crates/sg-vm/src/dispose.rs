@@ -30,18 +30,18 @@ impl<S: Store> Vm<S> {
             if cx.is_callable(m) {
                 (m, 1)
             } else if !cx.is_nullish(m) {
-                return Err(self.unworded(ErrorKind::Type, "Symbol(Symbol.asyncDispose) is not a function"));
+                return Err(self.raise(ErrorKind::Type, Some("Symbol(Symbol.asyncDispose) is not a function")));
             } else {
                 let sync_m = cx.get(val, Key::DISPOSE)?;
                 if !cx.is_callable(sync_m) {
-                    return Err(self.unworded(ErrorKind::Type, "Symbol(Symbol.dispose) is not a function"));
+                    return Err(self.raise(ErrorKind::Type, Some("Symbol(Symbol.dispose) is not a function")));
                 }
                 (sync_m, 2)
             }
         } else {
             let m = cx.get(val, Key::DISPOSE)?;
             if !cx.is_callable(m) {
-                return Err(self.unworded(ErrorKind::Type, "Symbol(Symbol.dispose) is not a function"));
+                return Err(self.raise(ErrorKind::Type, Some("Symbol(Symbol.dispose) is not a function")));
             }
             (m, 0)
         };

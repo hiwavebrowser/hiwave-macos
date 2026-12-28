@@ -10,17 +10,17 @@ mod module;
 pub use convert::PixelSlot;
 
 use self::convert::{format_halt, from_sg_value, to_sg_value, Blobs, Stash, SystemClock};
-use self::events::{build_report, describe_value, notify_rejections, SgDiag};
+use self::events::{build_report, describe_value, format_error_with_frames, notify_rejections, SgDiag};
 use self::host::{
     create_host_object, dispatch_registered, html_dda_native, install_console, script_runner_native, Callback,
     SgHostState,
 };
 use crate::limits::ExecutionDeadline;
 use crate::types::{
-    ConsoleHandler, ConsoleStacks, ErrorReport, GroupFunction, HandleFunction, HostFunctionWithCaller,
+    ConsoleHandler, ConsoleLive, ErrorReport, GroupFunction, HandleFunction, HostFunctionWithCaller,
     HostFunctionWithStack, JsError, JsValue, KeptFunction, RealmId, ScriptPosition, SCRIPT_THREAD_STACK_SIZE,
 };
-use crate::module_rules::{FetchedModule, ModuleHandle, ModuleState};
+use crate::module_rules::{FetchedModule, ModuleHandle, ModuleState, WantedModule};
 use crate::{Modal, ScriptFilter, SyncNet};
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use base64::engine::DecodePaddingMode;
@@ -197,8 +197,6 @@ impl SgRuntime {
         vm.set_dynamic_import(module::sg_dynamic_import);
         vm.set_host_state(SgHostState {
             callbacks: RefCell::new(HashMap::new()),
-            console_handler: RefCell::new(None),
-            console_buffer: RefCell::new(Vec::new()),
             console_state: console::SgConsoleState::default(),
             total_parses: total_parses.clone(),
             byte_stash: byte_stash.clone(),
@@ -487,19 +485,37 @@ impl SgRuntime {
 
     pub(crate) fn set_console_handler(&mut self, handler: Arc<ConsoleHandler>) {
         if let Some(state) = self.vm.host_state::<SgHostState>() {
-            *state.console_handler.borrow_mut() = Some(handler);
+            state.console_state.set_handler(handler);
+        }
+    }
+
+    pub(crate) fn set_console_shape_handler(&mut self, handler: Arc<ConsoleHandler>) {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state.console_state.set_shape_handler(handler);
+        }
+    }
+
+    pub(crate) fn set_console_live(&mut self, live: Option<Arc<ConsoleLive>>) {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state.console_state.set_live(live);
+        }
+    }
+
+    pub(crate) fn set_console_redaction(&mut self, on: bool) {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state.console_state.set_redaction(on);
+        }
+    }
+
+    pub(crate) fn set_console_held_counter(&mut self, counter: Option<Arc<std::sync::atomic::AtomicUsize>>) {
+        if let Some(state) = self.vm.host_state::<SgHostState>() {
+            state.console_state.set_held_counter(counter);
         }
     }
 
     pub(crate) fn flush_console(&mut self) {
         if let Some(state) = self.vm.host_state::<SgHostState>() {
-            let handler = state.console_handler.borrow().clone();
-            if let Some(handler) = handler {
-                let queued: Vec<_> = state.console_buffer.borrow_mut().drain(..).collect();
-                for (level, msg) in queued {
-                    handler(level, &msg, None, &ConsoleStacks::default());
-                }
-            }
+            state.console_state.flush();
         }
     }
 
@@ -608,7 +624,7 @@ impl SgRuntime {
                             let _ = cx.error(ErrorKind::Syntax, &msg);
                             if let Ok(err_val) = cx.caught() {
                                 if let Ok(host) = cx.pinned(host_handle) {
-                                    let report = build_report(&cx, err_val, Some(&site), realm_idx, &self.diag, false, false);
+                                    let report = build_report(&cx, err_val, Some(&site), &[], &self.diag, false, false);
                                     let canceled = if announce {
                                         self.diag.announce_error(
                                             &cx,
@@ -650,6 +666,7 @@ impl SgRuntime {
             match cx.run(prog) {
                 Ok(v) => Ok(from_sg_value(&cx, v)),
                 Err(Halt::Throw) => {
+                    let throw_frames = self.vm.take_throw_frames();
                     let site = self.vm.take_throw_site().unwrap_or_else(|| ThrowSite {
                         origin: origin.clone(),
                         line: 0,
@@ -659,7 +676,7 @@ impl SgRuntime {
                         let text = describe_value(&cx, err_val);
                         if announce || self.diag.error_reports_on.get() {
                             let withheld = site.origin.withheld.or(origin.withheld);
-                            let report = build_report(&cx, err_val, Some(&site), realm_idx, &self.diag, false, false);
+                            let report = build_report(&cx, err_val, Some(&site), &throw_frames, &self.diag, false, false);
                             let canceled = if announce {
                                 match withheld {
                                     Some(w) => match cx.pinned(host_handle) {
@@ -683,7 +700,7 @@ impl SgRuntime {
                                 self.diag.push_report(ErrorReport { canceled, ..report });
                             }
                         }
-                        Err(text)
+                        Err(format_error_with_frames(&text, &throw_frames))
                     } else {
                         Err("Uncaught exception".to_owned())
                     }
@@ -1017,15 +1034,25 @@ impl SgRuntime {
         vm.with_realm(sg_realm, || modules.borrow_mut().begin_module_served(vm, realm_idx, url, served, source))
     }
 
-    pub(crate) fn supply_module(&mut self, url: &str, outcome: Result<FetchedModule, String>) {
-        if let Ok(sg_realm) = self.current_sg_realm() {
-            let realm_idx = sg_realm.index() as usize;
-            let vm = &self.vm;
-            let modules = self.modules.clone();
-            vm.with_realm(sg_realm, || {
-                module::supply_and_settle(&modules, vm, realm_idx, url, outcome);
-            });
+    pub(crate) fn supply_module(&mut self, wanted: &WantedModule, outcome: Result<FetchedModule, String>) {
+        let mut realms = self.modules.borrow_mut().take_waiting_realms(wanted);
+        if realms.is_empty() {
+            if let Ok(sg_realm) = self.current_sg_realm() {
+                realms.push(sg_realm.index() as usize);
+            }
         }
+        let vm = &self.vm;
+        let modules = self.modules.clone();
+        for realm_idx in realms {
+            if let Some(sg_realm) = self.realms.iter().flatten().find(|r| r.index() as usize == realm_idx).copied() {
+                vm.with_realm(sg_realm, || {
+                    module::supply_and_settle(&modules, vm, realm_idx, &wanted.url, outcome.clone());
+                });
+            }
+        }
+        let _ = self.jobs.drain(&self.vm, &self.deadline, false);
+        self.notify_rejections();
+        self.sync_work_counters();
     }
 
     pub(crate) fn poll_module(&mut self, handle: &ModuleHandle) -> ModuleState {
