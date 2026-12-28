@@ -18,7 +18,7 @@ checked is in section 7 and in `docs/GATES.md`.
 1. Licences with source or file-level obligations (MPL-2.0)
 2. Works that are not Cargo crates (Chart.js, Unicode CLDR data, SQLite, the Rust standard library)
 3. Vendored and modified source (`third_party/`: Boa, with code ported from V8, atoi_simd and Go; regress), and code adapted from Chromium and Skia in HiWave's own crates
-4. Rust crates in the dependency closure of the `hiwave` binary (376 crates), by licence, with each licence text once
+4. Rust crates in the dependency closure of the `hiwave` binary (375 crates), by licence, with each licence text once
 5. Crates under more than one licence at once, and licence files reproduced in full
 6. What is in the repository but does not ship
 7. How this file was made, and what was not verified
@@ -158,18 +158,17 @@ reproduced here.
 
 ## 3. Vendored and modified source
 
-`third_party/boa_engine`, `third_party/boa_parser`, `third_party/boa_ast`, `third_party/boa_string` and
-`third_party/boa_gc` started as the crates.io 0.22.0 releases of the Boa JavaScript engine (upstream
-`boa-dev/boa` at `337a3668`) and are wired in through `[patch.crates-io]`.
+`third_party/boa_parser`, `third_party/boa_ast`, `third_party/boa_interner`, and
+`third_party/boa_string` started as the crates.io 0.22.0 releases of Boa's parser
+and AST crates (upstream `boa-dev/boa` at `337a3668`) and are wired in through
+`[patch.crates-io]`.
 
-**All five are modified by HiWave.** The changes are marked `HIWAVE PATCH (...)`
-in the source and each patch is described in
-`third_party/boa_engine/PATCHES.md` (which also covers the `boa_parser` and
-`boa_ast` changes), `third_party/boa_string/PATCHES.md` and `third_party/boa_gc/PATCHES.md`: a cross-thread interrupt and its follow-ups, recursion
-and native-stack limits, V8's sort order, evaluation-order and
-temporal-dead-zone fixes, interpreter statistics and performance paths, among
-others. They are not the software Boa published; do not report their
-behaviour upstream as Boa's.
+**All four are modified by HiWave.** The changes are marked `HIWAVE PATCH (...)`
+in the source and documented in `third_party/boa_interner/PATCHES.md` and
+`third_party/boa_string/PATCHES.md` (recursion and native-stack limits, parser
+depth/error parity, and removing the unused `boa_gc` traits from `boa_interner`).
+They are not the software Boa published; do not report their behaviour upstream
+as Boa's.
 
 Upstream licenses Boa `Unlicense OR MIT`; HiWave uses it under MIT. The
 published crates contain no licence file, so the notice is given here:
@@ -182,17 +181,16 @@ crates are listed again with the other MIT crates in section 4.
 ### regress
 
 `third_party/regress` started as the crates.io 0.12.0 release of regress (upstream
-`ridiculousfish/regress`), Boa's regular expression engine, and is wired in through
+`ridiculousfish/regress`), our regular expression engine, and is wired in through
 `[patch.crates-io]`. **It is modified by HiWave**: the changes are marked `HIWAVE PATCH (...)`
 and described in `third_party/regress/PATCHES.md` (a start-anchored shortcut under the `utf16`
 feature, one-position matching for sticky regexes). Upstream licenses it `MIT OR Apache-2.0`;
 the crate's `LICENSE-MIT` and `LICENSE-APACHE` are kept in the directory, and it is listed
 again in section 4.
 
-### Code ported from V8 into the vendored Boa
+### Code ported from V8 into Striped Gorilla
 
-`third_party/boa_engine/src/builtins/array/v8_timsort.rs` (added by HiWave) is
-a Rust port of V8's sorting built-ins:
+`crates/sg-builtins/src/sort.rs` is a Rust port of V8's `Array.prototype.sort`:
 
 - `third_party/v8/builtins/array-sort.tq` (`Array.prototype.sort`). V8 keeps
   that file under the Python licence stack, because it is derived from
@@ -203,45 +201,11 @@ a Rust port of V8's sorting built-ins:
   2026-11-14). Licence: `third_party/v8/builtins/LICENSE` in V8, the Python
   Software Foundation License Version 2 with the BeOpen, CNRI and CWI
   agreements, reproduced in full in section 5.
-- `src/builtins/typed-array-sort.tq` (typed-array sort). "Copyright 2019 the
-  V8 project authors. All rights reserved." BSD-3-Clause; V8's `LICENSE.v8`
-  is reproduced in full in section 5.
 
-Summary of changes, as the Python licence asks of a derivative work: the
-algorithm was rewritten in Rust from V8's Torque version (itself a port of
-CPython's list sort) to work on Boa's value vectors with a fallible
-comparator, and arrays shorter than 8 elements go straight to binary
-insertion to match Chrome's measured behaviour. <https://github.com/v8/v8>
-
-The "join stack" change described in `PATCHES.md` matches V8's observable
-behaviour and ports no V8 code.
-
-Two other HiWave patches to the vendored Boa follow V8 files (V8 14.8, the
-revision in Chromium 148.0.7778.216). Both files: "Copyright 2011 the V8 project
-authors. All rights reserved." BSD-3-Clause, V8's `LICENSE.v8`, section 5.
-
-- `third_party/boa_engine/src/builtins/date/formats.rs` follows V8's
-  `src/date/dateparser-inl.h`, `dateparser.h` and `dateparser.cc`.
-- `third_party/boa_engine/src/builtins/number/globals.rs`: the last loop of
-  `from_js_str_radix`, for the radixes that may be approximated, follows
-  `src/numbers/conversions.cc`.
-
-### Code Boa itself copied
-
-`third_party/boa_engine/src/builtins/date/utils.rs` (`mod fast_atoi`, present
-in upstream Boa) says it is copied from `atoi_simd`'s `src/fallback.rs`.
-atoi_simd is `MIT OR Apache-2.0`: Copyright (c) 2022 Dmitry Rodionov (upstream
-`LICENSE-MIT`). <https://github.com/RoDmitry/atoi_simd>. Used under MIT, text
-in section 4.
-
-`third_party/boa_engine/src/builtins/number/mod.rs` (present in upstream Boa)
-names the sources of two functions:
-
-- `to_js_string_radix`: V8's `src/numbers/conversions.cc`. "Copyright 2011 the V8
-  project authors. All rights reserved." BSD-3-Clause, V8's `LICENSE.v8`,
-  section 5.
-- `next_after`: Go's `src/math/nextafter.go`. "Copyright 2010 The Go Authors. All
-  rights reserved." BSD-3-Clause, Go's `LICENSE`, section 5.
+`crates/sg-builtins/src/number/radix.rs` (`from_digits` and `to_text`) follows
+V8's `src/numbers/conversions.cc` (V8 14.8, Chromium 148.0.7778.216):
+"Copyright 2011 the V8 project authors. All rights reserved." BSD-3-Clause,
+V8's `LICENSE.v8`, section 5.
 
 ### Code adapted from Chromium and Skia in HiWave's own crates
 
@@ -359,7 +323,7 @@ Chromium 148.0.7778.216. Changes: the parts named were rewritten in Rust, in 202
 
 Every crate `cargo tree -p hiwave-app -e normal` reports for
 `aarch64-apple-darwin` and `x86_64-apple-darwin`, HiWave's own crates left out.
-354 of them are compiled and linked into the binary. The other 22 are
+353 of them are compiled and linked into the binary. The other 22 are
 procedural macros (marked in their entries): they run at build time and are
 not linked, but the code they generate is, so they are listed too.
 
@@ -370,7 +334,7 @@ copied from the licence files inside each published crate; where a crate ships
 none, the entry says so and gives the `authors` field of its `Cargo.toml`
 instead.
 
-### MIT License (`MIT`): 309 crates
+### MIT License (`MIT`): 308 crates
 
 - **addr 0.15.6** (declared `MIT/Apache-2.0`). Copyright (c) 2016 Rushmore Mushambi. <https://github.com/addr-rs/addr>
 - **addr2line 0.25.1** (declared `Apache-2.0 OR MIT`). Copyright (c) 2016-2018 The gimli Developers. <https://github.com/gimli-rs/addr2line>
@@ -397,9 +361,8 @@ instead.
 - **block-buffer 0.10.4** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2019 The RustCrypto Project Developers. <https://github.com/RustCrypto/utils>
 - **block2 0.6.2** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: Mads Marquart. <https://github.com/madsmtm/objc2>
 - **boa_ast 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_ast` and modified by HiWave, see section 3]
-- **boa_gc 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_gc` and modified by HiWave, see section 3]
 - **boa_icu_provider 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa>
-- **boa_interner 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa>
+- **boa_interner 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_interner` and modified by HiWave, see section 3]
 - **boa_macros 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **boa_parser 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_parser` and modified by HiWave, see section 3]
 - **boa_string 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_string` and modified by HiWave, see section 3]

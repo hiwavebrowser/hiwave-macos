@@ -1,8 +1,9 @@
 # Code that comes from Chrome
 
-HiWave has its own engine: the HTML and CSS parsers, layout, painting, the browser window and the new JavaScript
-engine (the crates whose names start with `sg-`) are written for this project. It also uses other projects' code under their licences: Boa runs
-JavaScript, tiny-skia draws canvas shapes, and many Rust crates do smaller jobs.
+HiWave has its own engine: the HTML and CSS parsers, layout, painting, the browser window and the Striped Gorilla
+JavaScript engine (the crates whose names start with `sg-`) are written for this project. It also uses other projects'
+code under their licences: `boa_parser`/`boa_ast`/`boa_interner` parse JavaScript, tiny-skia draws canvas shapes, and
+many Rust crates do smaller jobs.
 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) covers those. Chrome 148 (Chrome for Testing 148.0.7778.216) is the
 reference for right answers: we record what it does with a test page and compare.
 
@@ -23,8 +24,7 @@ How to read the tables:
 |---|---|---|---|---|---|
 | `Math` functions: logarithms, exponentials, `tan`, inverse and hyperbolic functions, `cbrt` | `crates/sg-builtins/src/fdlibm/`: `mod.rs`, `cbrt.rs`, `exp.rs`, `hyperbolic.rs`, `inverse.rs`, `log.rs`, `rem_pio2.rs`, `tan.rs`, `tests.rs` | V8 `src/base/ieee754.cc`, from Sun's fdlibm, changed by Google | Sun's permission notice; BSD-3-Clause | The last bit of a result depends on the exact steps, and pages can see it | `tests.rs` there: Chrome's own results, bit for bit |
 | `Math.sin` and `Math.cos` | `crates/sg-builtins/src/glibc/`: `mod.rs`, `s_sin.rs`, `branred.rs`, `sincostab.rs`, `tests.rs` | V8 `third_party/glibc`: `s_sin.c`, `usncs.h`, `branred.c`, `branred.h`, `sincostab.c`, `mydefs.h`, `endian.h` and a constant of `dla.h`, from glibc | LGPL-2.1-or-later | As above | `tests.rs` there: Chrome's own results, bit for bit |
-| `Array.prototype.sort` and `toSorted`, new JavaScript engine | `crates/sg-builtins/src/sort.rs` | V8 `third_party/v8/builtins/array-sort.tq`, from CPython's `listobject.c` | Python Software Foundation licence | The standard leaves the order of comparisons open, and a page's compare function can see it | `array.rs`, `builtins.rs` and `reviewed.rs` in `crates/sg-engine/tests/sg_against_boa/`: Chrome's own output, order of comparisons included |
-| `Array.prototype.sort`, Boa | `third_party/boa_engine/src/builtins/array/v8_timsort.rs` | The same file | Python Software Foundation licence | As above | `crates/rustkit-js/tests/sort_v8_order.rs`: Chrome's results and its order of calls |
+| `Array.prototype.sort` and `toSorted`, Striped Gorilla | `crates/sg-builtins/src/sort.rs` | V8 `third_party/v8/builtins/array-sort.tq`, from CPython's `listobject.c` | Python Software Foundation licence | The standard leaves the order of comparisons open, and a page's compare function can see it | `crates/rustkit-js/tests/sort_v8_order.rs` and `crates/sg-engine/tests/sg_chrome148/`: Chrome's own output, order of comparisons included |
 
 Two sets of public data are used by HiWave and by Chrome, and we take both from their publishers, not from Chrome:
 Unicode's locale data (CLDR 48) and the WHATWG list of HTML character names. Section 2 of THIRD_PARTY_NOTICES.md has them.
@@ -34,10 +34,8 @@ Unicode's locale data (CLDR 48) and the WHATWG list of HTML character names. Sec
 | What | Our file | Their file | Licence | Why we adapted it | Tests |
 |---|---|---|---|---|---|
 | `Math.hypot` | `crates/sg-builtins/src/fdlibm/hypot.rs` | V8 `src/builtins/math.tq` | BSD-3-Clause | The last bit depends on the exact steps | `tests.rs` there: Chrome's own results, bit for bit |
-| Typed array sort with a compare function | `third_party/boa_engine/src/builtins/array/v8_timsort.rs` | V8 `src/builtins/typed-array-sort.tq` | BSD-3-Clause | A page can see the order of comparisons | `crates/rustkit-js/tests/sort_v8_order.rs`: Chrome's results and its order of calls |
-| Reading dates such as `March 10, 2024` | `third_party/boa_engine/src/builtins/date/formats.rs` | V8 `src/date/dateparser-inl.h`, `dateparser.h`, `dateparser.cc` | BSD-3-Clause | The standard leaves these formats to each browser, and pages rely on them | `crates/rustkit-js/tests/date_parse_formats.rs`: Chrome's answers |
-| `parseInt` of long numbers in bases such as 3, 20 or 36 | `third_party/boa_engine/src/builtins/number/globals.rs`; `crates/sg-builtins/src/number/radix.rs` (`from_digits`) | V8 `src/numbers/conversions.cc` | BSD-3-Clause | The standard allows an approximate answer in these bases, and pages see Chrome's | `crates/rustkit-js/tests/parse_int_precision.rs`; `crates/sg-engine/tests/sg_against_boa/global.rs` and `number.rs`: Chrome's answers |
-| `Number.prototype.toString` with a radix | `third_party/boa_engine/src/builtins/number/mod.rs`; `crates/sg-builtins/src/number/radix.rs` (`to_text`) | V8 `src/numbers/conversions.cc` | BSD-3-Clause | In Boa, not our choice: its authors adapted it. In `sg-builtins`: the standard leaves the digits of a fraction open, pages see Chrome's, and exact arithmetic gives others | Boa's: none of this piece alone. Ours: `crates/sg-engine/tests/sg_against_boa/number.rs`, Chrome's answers |
+| `parseInt` of long numbers in bases such as 3, 20 or 36 | `crates/sg-builtins/src/number/radix.rs` (`from_digits`) | V8 `src/numbers/conversions.cc` | BSD-3-Clause | The standard allows an approximate answer in these bases, and pages see Chrome's | `crates/rustkit-js/tests/parse_int_precision.rs` and `crates/sg-engine/tests/sg_chrome148/`: Chrome's answers |
+| `Number.prototype.toString` with a radix | `crates/sg-builtins/src/number/radix.rs` (`to_text`) | V8 `src/numbers/conversions.cc` | BSD-3-Clause | The standard leaves the digits of a fraction open, pages see Chrome's, and exact arithmetic gives others | `crates/sg-engine/tests/sg_chrome148/`: Chrome's answers |
 
 ## From Chrome's own code: pages, text and drawing
 
