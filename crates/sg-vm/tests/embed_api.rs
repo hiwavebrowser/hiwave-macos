@@ -163,7 +163,7 @@ fn host_state_and_reentrant_scope_run_work_and_guard_stack_depth() {
     }
 }
 
-fn stub_eval<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+fn stub_eval<'s, S: Store>(_cx: &'s Scope<'_, S>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     Ok(args.get(0))
 }
 
@@ -207,7 +207,7 @@ fn annex_b_direct_eval_and_classic_script_hoisting() {
     {
         let cx = vm.scope();
         let lex = cx.get_named(cx.at(intrinsic::GLOBAL), "__lex").unwrap();
-        assert_eq!(cx.number_value(lex), Some(10.0));
+        assert_eq!(cx.peek(lex).as_int32(), Some(10));
     }
 
     // Second classic script: `let scriptHoist` collides with non-configurable global var from Annex B script hoisting,
@@ -219,6 +219,6 @@ fn annex_b_direct_eval_and_classic_script_hoisting() {
     {
         let cx = vm.scope();
         let gef = cx.get_named(cx.at(intrinsic::GLOBAL), "__gef").unwrap();
-        assert_eq!(cx.number_value(gef), Some(42.0));
+        assert_eq!(cx.peek(gef).as_int32(), Some(42));
     }
 }
