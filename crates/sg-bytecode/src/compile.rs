@@ -1018,7 +1018,7 @@ impl<'a> Body<'a, '_> {
         let (proto, f) = (self.temp()?, self.temp()?);
         self.asm.emit(Op::NewObject { d: proto });
         let flags = Flags { strict: true, class: true, derived, number_key, ..Flags::default() };
-        let in_constructor = Context { home: Home::Prototype, bound_this: derived, fields: has_fields };
+        let in_constructor = Context { home: Home::Prototype, bound_this: derived, fields: has_fields, in_field_init: false };
         let name = c.name;
         let constructor = match c.constructor {
             Some(k) => self.nest(c.span, |unit, chain| {
