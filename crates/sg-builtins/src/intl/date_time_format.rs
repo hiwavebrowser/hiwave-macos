@@ -2,7 +2,7 @@
 mod format;
 
 use self::format::{format_parts, Config, HOUR_CYCLES, MONTH_OPTS, NUM2, STYLES, TZ_NAMES, WIDTHS3};
-use super::{base_locale_of, canonical_list, invalid, supported_for, values, Options, ENGLISH};
+use super::{base_locale_of, canonical_list, invalid, supported_canonical, values, Options, ENGLISH};
 use crate::iterator::wrong_receiver;
 use crate::{built, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, Scope, Store};
@@ -15,8 +15,6 @@ const TIME_ZONE: u8 = 2;
 const CAL_NU: u8 = 3;
 const BOUND: u8 = 4;
 const SLOTS: u8 = 5;
-
-const DTF_LANGS: &[&str] = &["en", "en-US", "en-GB", "de", "de-DE", "fr", "fr-FR", "ja", "ja-JP"];
 
 pub(super) fn install<S: Store>(outer: &Scope<'_, S>, intl: Local) -> Result<(), Halt> {
     let cx = outer.child();
@@ -47,7 +45,7 @@ pub(super) fn install<S: Store>(outer: &Scope<'_, S>, intl: Local) -> Result<(),
 }
 
 fn supported<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    supported_for(cx, &args, "Intl.DateTimeFormat.supportedLocalesOf", DTF_LANGS)
+    supported_canonical(cx, &args, "Intl.DateTimeFormat.supportedLocalesOf")
 }
 
 #[derive(Clone, Copy)]

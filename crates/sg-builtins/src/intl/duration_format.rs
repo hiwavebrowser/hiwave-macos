@@ -4,7 +4,7 @@ mod parse;
 
 use self::format::{format_duration, Part};
 use self::parse::to_duration_record;
-use super::{base_locale_of, canonical_list, invalid, supported_for, Options};
+use super::{base_locale_of, canonical_list, invalid, supported_canonical, Options};
 use crate::iterator::wrong_receiver;
 use crate::{built, link, members, Out};
 use sg_vm::{names, Args, Attrs, Class, Halt, Key, Local, Scope, Store};
@@ -13,8 +13,6 @@ const PACKED: u8 = 0;
 const LOCALE: u8 = 1;
 const NU: u8 = 2;
 const SLOTS: u8 = 3;
-
-const DF_LANGS: &[&str] = &["en", "en-US", "en-GB", "de", "de-DE", "fr", "fr-FR", "ja", "ja-JP"];
 
 pub(super) const BASE_STYLES: [&str; 4] = ["long", "short", "narrow", "digital"];
 pub(super) const UNIT_STYLES: [&str; 5] = ["long", "short", "narrow", "numeric", "2-digit"];
@@ -109,7 +107,7 @@ pub(super) fn install<S: Store>(outer: &Scope<'_, S>, intl: Local) -> Result<(),
 }
 
 fn supported<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
-    supported_for(cx, &args, "Intl.DurationFormat.supportedLocalesOf", DF_LANGS)
+    supported_canonical(cx, &args, "Intl.DurationFormat.supportedLocalesOf")
 }
 
 fn is_bcp47_type(text: &str) -> bool {
@@ -183,19 +181,12 @@ fn construct<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
             Some(s.to_ascii_lowercase())
         }
     };
+    let nu_from_opt = nu_opt.as_deref().and_then(supported_nu);
     let nu_from_tag = chosen_tag.and_then(extract_u_nu).and_then(supported_nu);
-    let num_sys = nu_opt
-        .as_deref()
-        .and_then(supported_nu)
-        .or(nu_from_tag)
-        .unwrap_or("latn")
-        .to_owned();
-    let final_locale = if nu_opt.is_none() {
-        if let Some(tag_nu) = nu_from_tag {
-            format!("{resolved_locale}-u-nu-{tag_nu}")
-        } else {
-            resolved_locale
-        }
+    let num_sys = nu_from_opt.or(nu_from_tag).unwrap_or("latn").to_owned();
+    let keep_tag_nu = nu_from_tag.is_some() && (nu_from_opt.is_none() || nu_from_opt == nu_from_tag);
+    let final_locale = if keep_tag_nu {
+        format!("{resolved_locale}-u-nu-{}", nu_from_tag.unwrap())
     } else {
         resolved_locale
     };

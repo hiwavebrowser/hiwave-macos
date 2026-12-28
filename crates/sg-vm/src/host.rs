@@ -83,6 +83,9 @@ pub enum TagForm {
 /// A language tag in one of its forms, or `None` where that is not known.
 pub type Retag = fn(form: TagForm, tag: &str) -> Option<String>;
 
+/// Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) over UTF-16 code units.
+pub type Normalize = fn(form: &str, units: &[u16]) -> Option<Vec<u16>>;
+
 /// The host, and its last answer for each side: programs ask about one stretch of time again and again.
 #[derive(Default)]
 pub(crate) struct Around {
@@ -92,6 +95,7 @@ pub(crate) struct Around {
     pub(crate) segment: Cell<Option<Segment>>,
     pub(crate) sort_compare: Cell<Option<SortCompare>>,
     pub(crate) retag: Cell<Option<Retag>>,
+    pub(crate) normalize: Cell<Option<Normalize>>,
     pub(crate) refusal: Cell<Option<crate::proxy::Refusal>>,
     pub(crate) allow_global_names: Cell<bool>,
     pub(crate) allow_unworded_messages: Cell<bool>,

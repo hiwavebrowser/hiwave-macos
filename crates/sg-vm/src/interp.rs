@@ -333,6 +333,11 @@ impl<S: Store> Vm<S> {
         self.around.retag.set(Some(retag));
     }
 
+    /// Supplies Unicode normalization (`NFC`/`NFD`/`NFKC`/`NFKD`) from ICU4X data.
+    pub fn set_normalize(&self, normalize: crate::Normalize) {
+        self.around.normalize.set(Some(normalize));
+    }
+
     /// The host calls this when the system's time zone has changed.
     pub fn zone_changed(&self) {
         self.around.forget();

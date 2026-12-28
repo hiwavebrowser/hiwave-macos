@@ -863,13 +863,21 @@ fn to_upper_case<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> 
     case::change(cx, this_string(cx, &args, "toUpperCase")?, true)
 }
 
-/// `apart` is the one letter of ASCII whose case is not the same in every locale: Turkish has two kinds of `i`.
 fn in_locale<'s, S: Store>(cx: &'s Scope<'_, S>, args: &Args<'s>, name: &str, upper: bool, apart: u8) -> Out<'s> {
     let text = this_string(cx, args, name)?;
-    if !cx.is_undefined(args.get(0)) || !lend(cx, text, |t| t.all(|u| u < 128 && u != u16::from(apart))) {
-        return Err(Halt::Unsupported("a locale's own rules for case"));
+    let list = crate::intl::canonical_list(cx, args.get(0))?;
+    if let Some(tag) = list.first() {
+        let lang = tag.split('-').next().unwrap_or("en").to_ascii_lowercase();
+        return case::change_locale(cx, text, upper, &lang);
     }
-    case::change(cx, text, upper)
+    if let Some(host) = cx.locale() {
+        let lang = host.split('-').next().unwrap_or("en").to_ascii_lowercase();
+        return case::change_locale(cx, text, upper, &lang);
+    }
+    if lend(cx, text, |t| t.all(|u| u < 128 && u != u16::from(apart))) {
+        return case::change(cx, text, upper);
+    }
+    Err(Halt::Unsupported("a locale's own rules for case"))
 }
 
 fn to_locale_lower_case<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
@@ -979,20 +987,21 @@ fn locale_compare<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s>
     order.map(|order| cx.int(order as i32)).ok_or(Halt::Unsupported("the order of two texts in a locale"))
 }
 
-/// The form is checked, and a text is given back where all its characters are below the first that the form can change.
+/// Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`) with ASCII/Latin-1 fast path and ICU4X fallback.
 fn normalize<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let text = this_string(cx, &args, "normalize")?;
     let form = if cx.is_undefined(args.get(0)) { cx.string("NFC")? } else { cx.to_string(args.get(0))? };
-    let forms: [(&'static [u8], u16); 4] = [(b"NFC", 0x100), (b"NFD", 0xC0), (b"NFKC", 0xA0), (b"NFKD", 0xA0)];
-    let Some((_, end)) = lend(cx, form, |f| forms.into_iter().find(|(name, _)| f.same(Lent::One(name)))) else {
+    let forms: [(&'static str, u16); 4] = [("NFC", 0x100), ("NFD", 0xC0), ("NFKC", 0xA0), ("NFKD", 0xA0)];
+    let Some((name, end)) = lend(cx, form, |f| forms.into_iter().find(|(n, _)| f.same(Lent::One(n.as_bytes())))) else {
         return Err(cx.range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD."));
     };
     cx.charge(work(length(cx, text)))?;
     if lend(cx, text, |t| t.all(|u| u < end)) {
-        Ok(text)
-    } else {
-        Err(Halt::Unsupported("String.prototype.normalize where something may change"))
+        return Ok(text);
     }
+    let units = cx.units(text);
+    let out = cx.normalize(name, &units).ok_or(Halt::Unsupported("String.prototype.normalize where something may change"))?;
+    cx.string_units(&out)
 }
 
 fn is_well_formed<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {

@@ -1000,6 +1000,11 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.around.retag.get()?(form, tag)
     }
 
+    /// Normalizes UTF-16 code units into `NFC`/`NFD`/`NFKC`/`NFKD` ([`crate::Vm::set_normalize`]).
+    pub fn normalize(&self, form: &str, units: &[u16]) -> Option<Vec<u16>> {
+        self.vm.around.normalize.get()?(form, units)
+    }
+
     /// Hands `read` the local time zone at `at`, a time on `side`'s clock.
     pub fn zone<T>(&self, at: i64, side: Side, read: impl FnOnce(&Zone) -> T) -> R<T> {
         self.vm.around.zone(at, side, read)
