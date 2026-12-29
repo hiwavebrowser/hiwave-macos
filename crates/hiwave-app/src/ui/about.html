@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>About HiWave</title>
+    <title>HiWave — The First Independent Browser</title>
     <style>
         * {
             margin: 0;
@@ -12,50 +12,46 @@
         }
 
         :root {
-            /* Backgrounds (dark slate) */
-            --bg-primary: #0f172a;
-            --bg-secondary: #1e293b;
-            --bg-tertiary: #334155;
-            --bg-elevated: #475569;
+            color-scheme: dark;
 
-            /* Teal/Cyan Accent */
-            --accent: #06b6d4;
-            --accent-hover: #22d3ee;
-            --accent-dark: #0891b2;
-            --accent-subtle: rgba(6, 182, 212, 0.08);
-            --accent-medium: rgba(6, 182, 212, 0.15);
+            /* Abyssal Ocean & Forge Palette (matches hiwave-web) */
+            --bg-abyss: #020611;
+            --bg-deep: #060e20;
+            --bg-surface: #0b162e;
+            --bg-elevated: #112040;
+            --bg-hover: #172b54;
 
-            /* Text */
-            --text-primary: #f1f5f9;
+            --wave-cyan: #22d3ee;
+            --wave-sky: #38bdf8;
+            --wave-blue: #0ea5e9;
+            --wave-deep: #0369a1;
+
+            --forge-gold: #fbbf24;
+            --forge-amber: #f59e0b;
+            --forge-ember: #fb923c;
+
+            --emerald: #34d399;
+            --crimson: #fb7185;
+
+            --text-primary: #f8fafc;
             --text-secondary: #cbd5e1;
             --text-muted: #94a3b8;
             --text-disabled: #64748b;
 
-            /* Semantic */
-            --success: #10b981;
-            --warning: #f59e0b;
-            --error: #ef4444;
-
-            /* Borders */
-            --border: #1f2937;
-            --border-subtle: #16213e;
-            --border-focus: #475569;
-        }
-
-        @keyframes logoShimmer {
-            0% { background-position: -200% center; }
-            100% { background-position: 200% center; }
+            --border-subtle: rgba(148, 163, 184, 0.16);
+            --border-strong: rgba(56, 189, 248, 0.34);
+            --border-forge: rgba(251, 191, 36, 0.34);
         }
 
         @keyframes heroGlow {
-            0%, 100% { opacity: 0.3; }
-            50% { opacity: 0.6; }
+            0%, 100% { opacity: 0.42; }
+            50% { opacity: 0.72; }
         }
 
         @keyframes fadeInUp {
             from {
                 opacity: 0;
-                transform: translateY(20px);
+                transform: translateY(14px);
             }
             to {
                 opacity: 1;
@@ -63,688 +59,986 @@
             }
         }
 
-        @keyframes shimmerFlow {
-            0% { transform: translateX(-100%); }
-            100% { transform: translateX(100%); }
-        }
-
         html, body {
-            height: 100%;
+            min-height: 100%;
             margin: 0;
+            background-color: var(--bg-abyss);
+            color: var(--text-primary);
         }
 
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-            background: radial-gradient(ellipse at top, rgba(6, 182, 212, 0.15), transparent 50%),
-                        var(--bg-primary);
-            color: var(--text-primary);
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+            line-height: 1.6;
             overflow-y: auto;
+            background-color: var(--bg-abyss);
+            background-image:
+                radial-gradient(ellipse 75% 42% at 50% 0%, rgba(14, 165, 233, 0.18), transparent 68%),
+                radial-gradient(ellipse 45% 32% at 88% 18%, rgba(245, 158, 11, 0.08), transparent 65%),
+                linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+            background-size: 100% 100%, 100% 100%, 56px 56px, 56px 56px;
+        }
+
+        :focus-visible {
+            outline: 2px solid var(--wave-cyan);
+            outline-offset: 3px;
         }
 
         .container {
-            max-width: 720px;
+            max-width: 920px;
             margin: 0 auto;
-            padding: 48px 24px;
+            padding: 44px 28px 56px;
         }
 
-        /* Hero Section with Glow */
+        /* ============================================================
+           HERO SECTION
+           ============================================================ */
         .hero {
             text-align: center;
-            margin-bottom: 48px;
             position: relative;
-            animation: fadeInUp 0.6s ease-out;
+            padding: 20px 0 36px;
+            animation: fadeInUp 0.55s ease-out;
         }
 
         .hero::before {
             content: '';
             position: absolute;
-            top: 50%;
+            top: 40%;
             left: 50%;
             transform: translate(-50%, -50%);
-            width: 300px;
-            height: 300px;
-            background: radial-gradient(circle, rgba(6, 182, 212, 0.2) 0%, transparent 70%);
-            /* Twice after the load, then it rests on the glow's first frame. An animation that never
-               ends has the page drawn about 60 times a second for as long as it is open (IDLE-CPU). */
-            opacity: 0.3;
-            animation: heroGlow 3s ease-in-out 2;
+            width: 380px;
+            height: 240px;
+            background: radial-gradient(circle, rgba(34, 211, 238, 0.16) 0%, transparent 70%);
+            /* Runs twice after load, then rests cleanly (IDLE-CPU). */
+            opacity: 0.42;
+            animation: heroGlow 2.4s ease-in-out 2;
             pointer-events: none;
             z-index: 0;
         }
 
-        .logo {
-            font-size: 4rem;
-            font-weight: 200;
-            letter-spacing: 1rem;
-            margin-bottom: 8px;
-            background: linear-gradient(135deg, #0891b2 0%, #06b6d4 25%, #22d3ee 50%, #06b6d4 75%, #0891b2 100%);
-            background-size: 200% auto;
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            background-clip: text;
+        .hero-inner {
             position: relative;
             z-index: 1;
-            cursor: default;
-            transition: transform 0.3s ease;
         }
 
-        .logo:hover {
-            animation: logoShimmer 2s linear infinite;
-            transform: scale(1.02);
+        .mark-frame {
+            width: 68px;
+            height: 68px;
+            margin: 0 auto 20px;
+            border-radius: 20px;
+            background: linear-gradient(145deg, rgba(14, 42, 76, 0.85), rgba(6, 14, 32, 0.96));
+            border: 1px solid var(--border-strong);
+            box-shadow:
+                0 16px 38px -12px rgba(14, 165, 233, 0.35),
+                inset 0 1px 0 rgba(186, 230, 253, 0.2);
+            display: flex;
+            align-items: center;
+            justify-content: center;
         }
 
-        .tagline {
-            font-size: 1.25rem;
-            color: var(--text-secondary);
-            font-weight: 300;
-            margin-bottom: 16px;
-            position: relative;
-            z-index: 1;
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            padding: 6px 14px;
+            border-radius: 9999px;
+            background: rgba(6, 14, 32, 0.86);
+            border: 1px solid rgba(56, 189, 248, 0.32);
+            font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+            font-size: 11px;
+            letter-spacing: 0.08em;
+            color: #bae6fd;
+            margin-bottom: 22px;
+        }
+
+        .status-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--wave-cyan);
+            box-shadow: 0 0 10px rgba(34, 211, 238, 0.8);
+        }
+
+        .status-sep {
+            color: var(--text-disabled);
         }
 
         .version {
-            display: inline-block;
-            padding: 4px 12px;
-            background: var(--bg-secondary);
-            border: 1px solid var(--border);
-            border-radius: 20px;
-            font-size: 0.875rem;
-            color: var(--text-muted);
-            position: relative;
-            z-index: 1;
+            color: var(--forge-gold);
+            font-weight: 600;
         }
 
-        /* Enhanced Section Cards */
-        .card {
-            background: var(--bg-secondary);
-            border: 1px solid var(--border);
-            border-radius: 16px;
-            padding: 24px;
-            margin-bottom: 24px;
-            position: relative;
-            overflow: hidden;
-            transition: all 0.3s ease;
-            animation: fadeInUp 0.6s ease-out backwards;
+        .hero-title {
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
+            font-size: 46px;
+            font-weight: 700;
+            letter-spacing: -0.03em;
+            line-height: 1.06;
+            color: var(--text-primary);
+            margin-bottom: 14px;
         }
 
-        .card:nth-child(2) { animation-delay: 0.1s; }
-        .card:nth-child(3) { animation-delay: 0.2s; }
-        .card:nth-child(4) { animation-delay: 0.3s; }
-        .card:nth-child(5) { animation-delay: 0.4s; }
-        .card:nth-child(6) { animation-delay: 0.5s; }
-
-        .card::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: -100%;
-            width: 100%;
-            height: 100%;
-            background: linear-gradient(90deg,
-                transparent,
-                rgba(6, 182, 212, 0.05),
-                transparent
-            );
-            transition: left 0.5s ease;
+        .serif-accent {
+            font-family: Georgia, 'Times New Roman', serif;
+            font-style: italic;
+            font-weight: 400;
+            letter-spacing: -0.01em;
+            background: linear-gradient(110deg, #e0f2fe 0%, #38bdf8 48%, #22d3ee 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
         }
 
-        .card:hover {
-            border-color: rgba(6, 182, 212, 0.3);
-            box-shadow: 0 8px 32px rgba(6, 182, 212, 0.1);
+        .tagline {
+            max-width: 620px;
+            margin: 0 auto 28px;
+            font-size: 16px;
+            color: var(--text-secondary);
+            line-height: 1.65;
+        }
+
+        .tagline strong {
+            color: var(--text-primary);
+            font-weight: 600;
+        }
+
+        .hero-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+        }
+
+        .cta-wave {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 11px 22px;
+            border-radius: 9999px;
+            font-size: 14px;
+            font-weight: 700;
+            color: #020611;
+            text-decoration: none;
+            background: linear-gradient(135deg, #7dd3fc 0%, #22d3ee 55%, #38bdf8 100%);
+            box-shadow:
+                0 0 0 1px rgba(186, 230, 253, 0.5),
+                0 12px 28px -8px rgba(34, 211, 238, 0.5);
+            transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+        }
+
+        .cta-wave:hover {
+            transform: translateY(-2px);
+            filter: brightness(1.06);
+            box-shadow:
+                0 0 0 1px rgba(224, 242, 254, 0.8),
+                0 16px 34px -8px rgba(34, 211, 238, 0.68);
+        }
+
+        .cta-ghost {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 11px 20px;
+            border-radius: 9999px;
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text-primary);
+            text-decoration: none;
+            background: rgba(11, 22, 46, 0.78);
+            border: 1px solid rgba(148, 163, 184, 0.32);
+            transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.2s ease;
+        }
+
+        .cta-ghost:hover {
+            border-color: var(--wave-sky);
+            background: rgba(14, 165, 233, 0.14);
             transform: translateY(-2px);
         }
 
-        .card:hover::before {
-            left: 100%;
+        /* ============================================================
+           PROOF RIBBON (matches hiwave-web Hero Ribbon)
+           ============================================================ */
+        .proof-ribbon {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 12px;
+            padding: 16px 20px;
+            margin: 10px 0 32px;
+            border-radius: 18px;
+            background: linear-gradient(145deg, rgba(11, 22, 46, 0.92), rgba(6, 14, 32, 0.96));
+            border: 1px solid var(--border-subtle);
+            box-shadow:
+                0 16px 40px -20px rgba(0, 0, 0, 0.75),
+                inset 0 1px 0 rgba(255, 255, 255, 0.06);
+            animation: fadeInUp 0.55s ease-out 0.06s backwards;
+        }
+
+        .proof-item {
+            padding: 4px 8px;
+            border-right: 1px solid rgba(148, 163, 184, 0.12);
+        }
+
+        .proof-item:last-child {
+            border-right: none;
+        }
+
+        .proof-label {
+            font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+            font-size: 10px;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: var(--text-muted);
+            margin-bottom: 4px;
+        }
+
+        .proof-value {
+            font-size: 17px;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            color: var(--text-primary);
+        }
+
+        .proof-value.wave {
+            color: var(--wave-cyan);
+        }
+
+        .proof-value.forge {
+            color: var(--forge-gold);
+        }
+
+        .proof-value.emerald {
+            color: var(--emerald);
+        }
+
+        /* ============================================================
+           GLASS CARDS & BENTO GRID
+           ============================================================ */
+        .card {
+            background: linear-gradient(145deg, rgba(13, 25, 50, 0.92), rgba(6, 14, 32, 0.96));
+            border: 1px solid var(--border-subtle);
+            border-radius: 18px;
+            padding: 24px 26px;
+            margin-bottom: 20px;
+            box-shadow:
+                0 18px 42px -24px rgba(0, 0, 0, 0.75),
+                inset 0 1px 0 rgba(255, 255, 255, 0.06);
+            transition: border-color 0.2s ease, transform 0.2s ease;
+            animation: fadeInUp 0.5s ease-out backwards;
+        }
+
+        .card:nth-of-type(1) { animation-delay: 0.08s; }
+        .card:nth-of-type(2) { animation-delay: 0.14s; }
+        .card:nth-of-type(3) { animation-delay: 0.20s; }
+        .card:nth-of-type(4) { animation-delay: 0.26s; }
+        .card:nth-of-type(5) { animation-delay: 0.32s; }
+
+        .card:hover {
+            border-color: rgba(56, 189, 248, 0.28);
+        }
+
+        .card-wave {
+            background: linear-gradient(145deg, rgba(14, 38, 70, 0.85), rgba(6, 14, 32, 0.96));
+            border-color: var(--border-strong);
+            box-shadow:
+                0 20px 46px -22px rgba(14, 165, 233, 0.24),
+                inset 0 1px 0 rgba(56, 189, 248, 0.2);
+        }
+
+        .card-forge {
+            background: linear-gradient(145deg, rgba(46, 30, 12, 0.56), rgba(8, 16, 34, 0.96));
+            border-color: var(--border-forge);
+            box-shadow:
+                0 20px 46px -22px rgba(245, 158, 11, 0.18),
+                inset 0 1px 0 rgba(251, 191, 36, 0.18);
+        }
+
+        .card-eyebrow {
+            font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+            font-size: 10px;
+            text-transform: uppercase;
+            letter-spacing: 0.18em;
+            color: var(--wave-sky);
+            margin-bottom: 6px;
+        }
+
+        .card-forge .card-eyebrow {
+            color: var(--forge-gold);
         }
 
         .card-title {
-            font-size: 1.125rem;
-            font-weight: 600;
-            margin-bottom: 16px;
+            font-size: 19px;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            color: var(--text-primary);
+            margin-bottom: 12px;
             display: flex;
             align-items: center;
             gap: 10px;
         }
 
-        .card-title .icon {
-            font-size: 1.25rem;
+        .card-icon {
+            width: 30px;
+            height: 30px;
+            border-radius: 9px;
+            background: rgba(56, 189, 248, 0.12);
+            border: 1px solid rgba(56, 189, 248, 0.26);
+            color: var(--wave-cyan);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .card-forge .card-icon {
+            background: rgba(251, 191, 36, 0.12);
+            border-color: rgba(251, 191, 36, 0.3);
+            color: var(--forge-gold);
         }
 
         .card p {
             color: var(--text-secondary);
+            font-size: 14px;
             line-height: 1.7;
-            margin-bottom: 12px;
+            margin-bottom: 10px;
         }
 
         .card p:last-child {
             margin-bottom: 0;
         }
 
-        /* Enhanced Feature Cards */
+        .card strong {
+            color: var(--text-primary);
+        }
+
+        /* Features Grid */
         .features {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            grid-template-columns: repeat(3, 1fr);
             gap: 12px;
             margin-top: 16px;
         }
 
         .feature {
             display: flex;
-            align-items: center;
-            gap: 8px;
-            padding: 12px;
-            background: var(--bg-tertiary);
-            border-radius: 8px;
-            font-size: 0.875rem;
-            border: 1px solid transparent;
-            transition: all 0.2s ease;
-            position: relative;
-            overflow: hidden;
-        }
-
-        .feature::before {
-            content: '';
-            position: absolute;
-            left: 0;
-            top: 0;
-            width: 3px;
-            height: 100%;
-            background: var(--accent);
-            transform: scaleY(0);
-            transition: transform 0.2s ease;
+            align-items: flex-start;
+            gap: 12px;
+            padding: 14px;
+            background: rgba(6, 14, 32, 0.78);
+            border: 1px solid var(--border-subtle);
+            border-radius: 12px;
+            transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.2s ease;
         }
 
         .feature:hover {
             background: var(--bg-elevated);
-            border-color: var(--accent);
-            transform: translateX(3px);
-        }
-
-        .feature:hover::before {
-            transform: scaleY(1);
+            border-color: rgba(56, 189, 248, 0.36);
+            transform: translateY(-2px);
         }
 
         .feature-icon {
-            font-size: 1.125rem;
-        }
-
-        /* Support Section */
-        .support-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-            gap: 16px;
-            margin-top: 20px;
-        }
-
-        .support-option {
+            width: 30px;
+            height: 30px;
+            border-radius: 8px;
+            background: rgba(56, 189, 248, 0.1);
+            border: 1px solid rgba(56, 189, 248, 0.22);
+            color: var(--wave-sky);
             display: flex;
-            flex-direction: column;
             align-items: center;
-            padding: 24px 16px;
-            background: var(--bg-tertiary);
-            border: 1px solid var(--border);
-            border-radius: 12px;
-            text-decoration: none;
-            color: inherit;
-            transition: all 0.3s ease;
-            position: relative;
-            overflow: hidden;
+            justify-content: center;
+            flex-shrink: 0;
+            margin-top: 1px;
         }
 
-        .support-option::before {
-            content: '';
-            position: absolute;
-            inset: 0;
-            background: radial-gradient(circle at center, rgba(6, 182, 212, 0.1), transparent);
-            opacity: 0;
-            transition: opacity 0.3s ease;
+        .feature-icon.emerald {
+            background: rgba(52, 211, 153, 0.1);
+            border-color: rgba(52, 211, 153, 0.24);
+            color: var(--emerald);
         }
 
-        .support-option:hover {
-            border-color: var(--accent);
-            transform: translateY(-4px);
-            box-shadow: 0 12px 32px rgba(6, 182, 212, 0.25);
+        .feature-icon.forge {
+            background: rgba(251, 191, 36, 0.1);
+            border-color: rgba(251, 191, 36, 0.24);
+            color: var(--forge-gold);
         }
 
-        .support-option:hover::before {
-            opacity: 1;
-        }
-
-        .support-icon {
-            font-size: 2rem;
-            margin-bottom: 12px;
-            position: relative;
-            z-index: 1;
-        }
-
-        .support-title {
-            font-size: 1rem;
+        .feature-name {
+            font-size: 13px;
             font-weight: 600;
-            margin-bottom: 4px;
-            position: relative;
-            z-index: 1;
+            color: var(--text-primary);
+            margin-bottom: 2px;
         }
 
-        .support-desc {
-            font-size: 0.8rem;
+        .feature-desc {
+            font-size: 12px;
             color: var(--text-muted);
-            text-align: center;
-            position: relative;
-            z-index: 1;
+            line-height: 1.45;
         }
 
-        /* Sponsor Button */
-        .sponsor-btn {
+        /* Two-column Split Row */
+        .two-col {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        .two-col .card {
+            margin-bottom: 0;
+        }
+
+        /* Engine Pill Stack */
+        .stack-pills {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 14px;
+        }
+
+        .stack-pill {
             display: inline-flex;
             align-items: center;
-            gap: 8px;
-            padding: 12px 24px;
-            background: linear-gradient(135deg, var(--accent-dark), var(--accent-hover));
-            border: none;
-            border-radius: 8px;
-            color: white;
-            font-size: 1rem;
-            font-weight: 500;
-            cursor: pointer;
-            text-decoration: none;
-            transition: all 0.3s ease;
-            margin-top: 16px;
-            position: relative;
-            overflow: hidden;
+            gap: 6px;
+            padding: 6px 11px;
+            border-radius: 9999px;
+            background: rgba(6, 14, 32, 0.84);
+            border: 1px solid var(--border-subtle);
+            font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+            font-size: 11px;
+            color: var(--text-secondary);
         }
 
-        .sponsor-btn::before {
-            content: '';
-            position: absolute;
-            inset: 0;
-            background: linear-gradient(135deg, transparent, rgba(255,255,255,0.2), transparent);
-            transform: translateX(-100%);
-            transition: transform 0.6s ease;
+        .stack-pill .dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--wave-cyan);
         }
 
-        .sponsor-btn:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 8px 24px rgba(6, 182, 212, 0.4);
+        .stack-pill .dot.forge {
+            background: var(--forge-gold);
         }
 
-        .sponsor-btn:hover::before {
-            transform: translateX(100%);
+        .stack-pill .dot.emerald {
+            background: var(--emerald);
         }
 
         /* Links */
         .links {
             display: flex;
             flex-wrap: wrap;
-            gap: 16px;
+            gap: 10px;
             margin-top: 16px;
         }
 
-        .link {
-            display: flex;
+        .link-chip {
+            display: inline-flex;
             align-items: center;
-            gap: 6px;
-            color: var(--accent-hover);
+            gap: 7px;
+            padding: 7px 13px;
+            border-radius: 9px;
+            background: rgba(6, 14, 32, 0.82);
+            border: 1px solid var(--border-subtle);
+            color: var(--wave-sky);
             text-decoration: none;
-            font-size: 0.9rem;
-            transition: all 0.2s ease;
-            position: relative;
+            font-size: 13px;
+            font-weight: 500;
+            transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
         }
 
-        .link::after {
-            content: '';
-            position: absolute;
-            bottom: -2px;
-            left: 0;
-            width: 0;
-            height: 2px;
-            background: var(--accent);
-            transition: width 0.2s ease;
+        .link-chip:hover {
+            border-color: var(--wave-sky);
+            background: rgba(14, 165, 233, 0.14);
+            color: var(--text-primary);
         }
 
-        .link:hover {
-            color: var(--accent);
-            transform: translateX(2px);
-        }
-
-        .link:hover::after {
-            width: 100%;
-        }
-
-        /* Team */
+        /* Team & Credits */
         .team-member {
             display: flex;
             align-items: center;
-            gap: 16px;
-            padding: 16px;
-            background: var(--bg-tertiary);
+            gap: 14px;
+            padding: 14px 16px;
+            background: rgba(6, 14, 32, 0.8);
+            border: 1px solid var(--border-subtle);
             border-radius: 12px;
-            margin-top: 16px;
-            border: 1px solid transparent;
-            transition: all 0.3s ease;
-        }
-
-        .team-member:hover {
-            border-color: var(--accent);
-            box-shadow: 0 4px 16px rgba(6, 182, 212, 0.15);
+            margin-top: 14px;
         }
 
         .avatar {
-            width: 48px;
-            height: 48px;
-            border-radius: 50%;
-            background: linear-gradient(135deg, var(--accent-dark), var(--accent-hover));
+            width: 44px;
+            height: 44px;
+            border-radius: 12px;
+            background: linear-gradient(135deg, #0ea5e9, #22d3ee);
+            color: #020611;
             display: flex;
             align-items: center;
             justify-content: center;
-            font-size: 1.25rem;
-            font-weight: 600;
-            box-shadow: 0 4px 12px rgba(6, 182, 212, 0.3);
-        }
-
-        .member-info {
-            flex: 1;
+            font-size: 17px;
+            font-weight: 800;
+            flex-shrink: 0;
         }
 
         .member-name {
+            font-size: 14px;
             font-weight: 600;
-            margin-bottom: 2px;
+            color: var(--text-primary);
         }
 
         .member-role {
-            font-size: 0.875rem;
+            font-size: 12px;
             color: var(--text-muted);
         }
 
-        /* Credits */
-        .credits {
-            margin-top: 16px;
-            font-size: 0.875rem;
-            color: var(--text-muted);
-        }
-
-        .credits strong {
+        .supporter-callout {
+            margin-top: 12px;
+            padding: 12px 14px;
+            border-radius: 12px;
+            background: rgba(251, 191, 36, 0.08);
+            border: 1px solid rgba(251, 191, 36, 0.26);
+            font-size: 13px;
             color: var(--text-secondary);
+        }
+
+        .supporter-callout strong {
+            color: var(--forge-gold);
+        }
+
+        /* Keyboard Shortcuts Grid */
+        .shortcut-groups {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 16px;
+            margin-top: 16px;
+        }
+
+        .shortcut-group {
+            padding: 16px;
+            border-radius: 12px;
+            background: rgba(6, 14, 32, 0.78);
+            border: 1px solid var(--border-subtle);
+        }
+
+        .shortcut-group-title {
+            font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: var(--wave-sky);
+            margin-bottom: 10px;
+        }
+
+        .shortcut-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 6px 0;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.09);
+            font-size: 12.5px;
+        }
+
+        .shortcut-row:last-child {
+            border-bottom: none;
+            padding-bottom: 0;
+        }
+
+        .shortcut-desc {
+            color: var(--text-secondary);
+        }
+
+        .shortcut-keys {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            flex-shrink: 0;
+            color: var(--text-disabled);
+            font-size: 11px;
+        }
+
+        kbd {
+            display: inline-block;
+            padding: 2px 6px;
+            background: var(--bg-elevated);
+            border: 1px solid rgba(148, 163, 184, 0.24);
+            border-radius: 5px;
+            font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+            font-size: 11px;
+            color: var(--text-primary);
+            box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.4);
         }
 
         /* Footer */
         .footer {
-            text-align: center;
-            padding: 24px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding-top: 22px;
+            margin-top: 28px;
+            border-top: 1px solid var(--border-subtle);
+            font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+            font-size: 11.5px;
             color: var(--text-muted);
-            font-size: 0.8rem;
-            border-top: 1px solid var(--border);
-            margin-top: 48px;
+        }
+
+        .footer-links {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 18px;
         }
 
         .footer a {
-            color: var(--accent-hover);
+            color: var(--wave-sky);
             text-decoration: none;
-            transition: color 0.2s ease;
+            transition: color 0.15s ease;
         }
 
         .footer a:hover {
-            color: var(--accent);
+            color: var(--text-primary);
             text-decoration: underline;
         }
 
-        /* Keyboard hint */
-        kbd {
-            display: inline-block;
-            padding: 2px 6px;
-            background: var(--bg-tertiary);
-            border: 1px solid var(--border);
-            border-radius: 4px;
-            font-family: monospace;
-            font-size: 0.75rem;
+        @media (max-width: 760px) {
+            .proof-ribbon { grid-template-columns: repeat(2, 1fr); }
+            .proof-item { border-right: none; }
+            .features { grid-template-columns: repeat(2, 1fr); }
+            .two-col, .shortcut-groups { grid-template-columns: 1fr; }
+            .hero-title { font-size: 36px; }
         }
 
-        /* Quote */
-        .quote {
-            font-style: italic;
-            color: var(--text-secondary);
-            border-left: 3px solid var(--accent);
-            padding-left: 16px;
-            margin: 20px 0;
-            position: relative;
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+            }
         }
 
-        .quote::before {
-            content: '';
-            position: absolute;
-            left: -3px;
-            top: 0;
-            width: 3px;
-            height: 100%;
-            background: linear-gradient(180deg, var(--accent-hover), var(--accent-dark));
-            animation: shimmerFlow 2s ease-in-out infinite;
+        @media (forced-colors: active) {
+            .card, .proof-ribbon, .feature, .shortcut-group, .link-chip {
+                background: Canvas;
+                border: 1px solid CanvasText;
+                box-shadow: none;
+            }
+            .serif-accent {
+                background: none;
+                -webkit-text-fill-color: CanvasText;
+                color: CanvasText;
+            }
+            .cta-wave {
+                background: Highlight;
+                color: HighlightText;
+                border: 2px solid ButtonText;
+                box-shadow: none;
+            }
         }
     </style>
 </head>
 <body>
-    <div class="container">
+    <main class="container">
         <!-- Hero -->
-        <div class="hero">
-            <h1 class="logo">HIWAVE</h1>
-            <p class="tagline">A browser that doesn't track you. Doesn't sell you. Doesn't belong to Google.</p>
-            <span class="version" id="versionBadge">{{HIWAVE_VERSION}}</span>
-        </div>
+        <header class="hero">
+            <div class="hero-inner">
+                <div class="mark-frame" aria-hidden="true">
+                    <svg viewBox="0 0 48 48" width="42" height="42" fill="none">
+                        <defs>
+                            <linearGradient id="hw-crest" x1="4" y1="6" x2="44" y2="42" gradientUnits="userSpaceOnUse">
+                                <stop offset="0%" stop-color="#e0f2fe"/>
+                                <stop offset="45%" stop-color="#38bdf8"/>
+                                <stop offset="100%" stop-color="#0284c7"/>
+                            </linearGradient>
+                            <linearGradient id="hw-swell" x1="6" y1="24" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+                                <stop offset="0%" stop-color="#22d3ee"/>
+                                <stop offset="100%" stop-color="#0369a1"/>
+                            </linearGradient>
+                        </defs>
+                        <path d="M6 31C8.5 17 17.5 8 28.5 8C34.8 8 39.2 11.2 40.5 15.8C36.8 14.2 32.8 14.8 29.8 17.4C26.5 20.2 26.2 24.4 28.6 27.2C23.2 26.2 19.6 22.2 20.4 16.6C15.5 19.2 12.2 24.6 11.8 31.8C18.2 36.2 28.6 37.8 42 32.4C37.2 39.4 27.6 42.5 18.2 40.2C11.4 38.6 7.4 35.2 6 31Z" fill="url(#hw-crest)"/>
+                        <path d="M8 36.5C15.4 40.8 26.8 41.2 39.5 35.6C35.2 41.6 25.8 44.5 16.4 42.2C12 41.1 9.4 39 8 36.5Z" fill="url(#hw-swell)" opacity="0.85"/>
+                    </svg>
+                </div>
 
-        <!-- Single Donation CTA -->
-        <div style="text-align: center; margin: 32px 0 48px 0;">
-            <a href="https://ko-fi.com/hiwavebrowser" class="sponsor-btn" target="_blank">
-                ☕ Support Independent Development
-            </a>
-        </div>
+                <div class="status-pill">
+                    <span class="status-dot" aria-hidden="true"></span>
+                    <span>THE FIRST INDEPENDENT BROWSER</span>
+                    <span class="status-sep" aria-hidden="true">&middot;</span>
+                    <span class="version" id="versionBadge">{{HIWAVE_VERSION}}</span>
+                </div>
 
-        <!-- Why HiWave Exists -->
-        <div class="card">
+                <h1 class="hero-title">
+                    Experience <span class="serif-accent">what can be.</span>
+                </h1>
+
+                <p class="tagline">
+                    A browser that doesn&rsquo;t track you, doesn&rsquo;t sell you, and doesn&rsquo;t belong to an ad empire.
+                    Built largely from scratch in <strong>Rust</strong> with <strong>RustKit</strong> and <strong>Striped Gorilla JS</strong>.
+                </p>
+
+                <div class="hero-actions">
+                    <a href="https://ko-fi.com/hiwavebrowser" class="cta-wave" target="_blank">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>
+                        </svg>
+                        <span>Support Independent Development</span>
+                    </a>
+                    <a href="https://github.com/hiwavebrowser/hiwave-macos" class="cta-ghost" target="_blank">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
+                        </svg>
+                        <span>Explore Source on GitHub</span>
+                    </a>
+                </div>
+            </div>
+        </header>
+
+        <!-- Architecture Proof Ribbon -->
+        <section class="proof-ribbon" aria-label="Engine highlights">
+            <div class="proof-item">
+                <div class="proof-label">Rendering Engine</div>
+                <div class="proof-value wave">RustKit</div>
+            </div>
+            <div class="proof-item">
+                <div class="proof-label">JavaScript VM</div>
+                <div class="proof-value forge">Striped Gorilla</div>
+            </div>
+            <div class="proof-item">
+                <div class="proof-label">GPU Pipeline</div>
+                <div class="proof-value">Apple Metal</div>
+            </div>
+            <div class="proof-item">
+                <div class="proof-label">Corporate Overlords</div>
+                <div class="proof-value emerald">Zero</div>
+            </div>
+        </section>
+
+        <!-- Built-In Capabilities -->
+        <section class="card card-wave">
+            <div class="card-eyebrow">Built for Focus &amp; Privacy</div>
             <h2 class="card-title">
-                <span class="icon">🎯</span>
-                Why HiWave Exists
-            </h2>
-            <p>
-                Chrome is Chromium. Edge is Chromium. Brave is Chromium. Opera is Chromium.
-            </p>
-            <p>
-                Chromium is Google. Google's business model is surveillance advertising.
-                Every site you visit, every click you make, every ad you see—tracked, profiled, sold.
-            </p>
-            <p>
-                Even "privacy-focused" Chromium browsers inherit Google's codebase and its priorities.
-            </p>
-            <p>
-                <strong>HiWave is built from scratch on Rust.</strong> No Chromium. No Google code.
-                No ad company calling the shots.
-            </p>
-        </div>
-
-        <!-- Features -->
-        <div class="card">
-            <h2 class="card-title">
-                <span class="icon">✨</span>
+                <span class="card-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                    </svg>
+                </span>
                 What Makes HiWave Different
             </h2>
-            <p style="color: var(--text-secondary); margin-bottom: 16px;">
-                Every feature is designed around privacy, control, and independence.
-            </p>
+            <p>Every tool is crafted around calm focus, local-first privacy, and complete independence from surveillance advertising.</p>
             <div class="features">
                 <div class="feature">
-                    <span class="feature-icon">🛡️</span>
-                    <span>Shield - Native ad/tracker blocking</span>
+                    <span class="feature-icon emerald" aria-hidden="true">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                            <path d="m9 12 2 2 4-4"/>
+                        </svg>
+                    </span>
+                    <div>
+                        <div class="feature-name">Flow Shield</div>
+                        <div class="feature-desc">Native Rust ad and tracker blocking with per-site controls.</div>
+                    </div>
                 </div>
                 <div class="feature">
-                    <span class="feature-icon">🔐</span>
-                    <span>Vault - Local-only password encryption</span>
+                    <span class="feature-icon" aria-hidden="true">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                        </svg>
+                    </span>
+                    <div>
+                        <div class="feature-name">Local Vault</div>
+                        <div class="feature-desc">Encrypted password storage that never leaves your Mac.</div>
+                    </div>
                 </div>
                 <div class="feature">
-                    <span class="feature-icon">📚</span>
-                    <span>Shelf - Privacy-respecting tab management</span>
+                    <span class="feature-icon forge" aria-hidden="true">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+                            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+                        </svg>
+                    </span>
+                    <div>
+                        <div class="feature-name">The Shelf</div>
+                        <div class="feature-desc">Park tabs out of sight without hoarding clutter.</div>
+                    </div>
                 </div>
                 <div class="feature">
-                    <span class="feature-icon">🗂️</span>
-                    <span>Workspaces - Isolated browsing contexts</span>
+                    <span class="feature-icon" aria-hidden="true">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="3" width="7" height="7" rx="1"/>
+                            <rect x="14" y="3" width="7" height="7" rx="1"/>
+                            <rect x="14" y="14" width="7" height="7" rx="1"/>
+                            <rect x="3" y="14" width="7" height="7" rx="1"/>
+                        </svg>
+                    </span>
+                    <div>
+                        <div class="feature-name">Workspaces</div>
+                        <div class="feature-desc">Cleanly separate projects, research, and personal browsing.</div>
+                    </div>
                 </div>
                 <div class="feature">
-                    <span class="feature-icon">⏰</span>
-                    <span>Tab Decay - Auto-cleanup without hoarding</span>
+                    <span class="feature-icon forge" aria-hidden="true">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="10"/>
+                            <polyline points="12 6 12 12 16 14"/>
+                        </svg>
+                    </span>
+                    <div>
+                        <div class="feature-name">Tab Decay</div>
+                        <div class="feature-desc">Gentle visual aging and auto-cleanup into the Cellar.</div>
+                    </div>
                 </div>
                 <div class="feature">
-                    <span class="feature-icon">⌨️</span>
-                    <span>Keyboard First - No telemetry tracking</span>
+                    <span class="feature-icon emerald" aria-hidden="true">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="2" y="4" width="20" height="16" rx="2"/>
+                            <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>
+                        </svg>
+                    </span>
+                    <div>
+                        <div class="feature-name">Keyboard First</div>
+                        <div class="feature-desc">Command palette, Focus Mode, and zero telemetry.</div>
+                    </div>
                 </div>
             </div>
-        </div>
+        </section>
 
-        <!-- Rust Advantage -->
-        <div class="card">
-            <h2 class="card-title">
-                <span class="icon">⚙️</span>
-                Built on Rust, Not Chromium
-            </h2>
-            <div class="features">
-                <div class="feature">
-                    <span class="feature-icon">🔒</span>
-                    <span>Memory Safety</span>
-                </div>
-                <div class="feature">
-                    <span class="feature-icon">⚡</span>
-                    <span>Low Resource Usage</span>
-                </div>
-                <div class="feature">
-                    <span class="feature-icon">🧹</span>
-                    <span>No Legacy Baggage</span>
-                </div>
-                <div class="feature">
-                    <span class="feature-icon">🆓</span>
-                    <span>Independent</span>
-                </div>
-            </div>
-            <p style="margin-top: 16px;">
-                Rust eliminates entire classes of security vulnerabilities that plague C++ browsers.
-                HiWave is fast, efficient, and not beholden to Google's roadmap or business model.
-            </p>
-        </div>
-
-        <!-- Open Source -->
-        <div class="card">
-            <h2 class="card-title">
-                <span class="icon">🔓</span>
-                Open Source
-            </h2>
-            <p>
-                HiWave is open source under AGPL-3.0-or-later. Verify for yourself.
-            </p>
-            <div class="links">
-                <a href="https://github.com/hiwavebrowser/hiwave" class="link" target="_blank">
-                    📂 Source Code
-                </a>
-                <a href="https://github.com/hiwavebrowser/hiwave/issues" class="link" target="_blank">
-                    🐛 Report Issues
-                </a>
-                <a href="https://github.com/hiwavebrowser/hiwave/blob/main/CONTRIBUTING.md" class="link" target="_blank">
-                    🤝 Contribute
-                </a>
-                <a href="https://github.com/hiwavebrowser/hiwave/releases" class="link" target="_blank">
-                    📦 Releases
-                </a>
-            </div>
-        </div>
-
-        <!-- Credits -->
-        <div class="card">
-            <h2 class="card-title">
-                <span class="icon">🙏</span>
-                Credits & Thanks
-            </h2>
-
-            <div class="team-member">
-                <div class="avatar">P</div>
-                <div class="member-info">
-                    <div class="member-name">Pete Copeland</div>
-                    <div class="member-role">Creator & Lead Developer</div>
-                </div>
-            </div>
-
-            <div class="credits">
-                <p><strong>Built With:</strong></p>
+        <!-- Why + Credits Two-Column Split -->
+        <div class="two-col">
+            <section class="card">
+                <div class="card-eyebrow">Why HiWave Exists</div>
+                <h2 class="card-title">
+                    <span class="card-icon" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+                        </svg>
+                    </span>
+                    Pure Rust, Not Chromium
+                </h2>
                 <p>
-                    Rust • Tauri/WRY • WebKit/WebView2 •
-                    <a href="https://github.com/brave/adblock-rust" target="_blank">Brave's adblock-rust</a>
+                    Chrome, Edge, Brave, and Opera all inherit Chromium &mdash; Google&rsquo;s codebase and priorities.
+                    <strong>HiWave is an independent engine from the ground up:</strong> memory-safe Rust, our own
+                    RustKit layout and GPU pipeline, and Striped Gorilla JS.
                 </p>
-            </div>
+                <div class="stack-pills">
+                    <span class="stack-pill"><span class="dot"></span>RustKit HTML/CSS/Layout</span>
+                    <span class="stack-pill"><span class="dot forge"></span>Striped Gorilla JS</span>
+                    <span class="stack-pill"><span class="dot"></span>wgpu + Metal</span>
+                    <span class="stack-pill"><span class="dot emerald"></span>adblock-rust</span>
+                </div>
+                <div class="links">
+                    <a href="https://github.com/hiwavebrowser/hiwave-macos" class="link-chip" target="_blank">Source Code</a>
+                    <a href="https://github.com/hiwavebrowser/hiwave-macos/issues" class="link-chip" target="_blank">Report a Site</a>
+                    <a href="https://github.com/hiwavebrowser/hiwave-macos/releases" class="link-chip" target="_blank">Releases</a>
+                </div>
+            </section>
+
+            <section class="card card-forge">
+                <div class="card-eyebrow">No Sponsors &middot; Open Source AGPL-3.0</div>
+                <h2 class="card-title">
+                    <span class="card-icon" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+                            <circle cx="9" cy="7" r="4"/>
+                            <path d="M22 21v-2a4 4 0 0 0-3-3.87"/>
+                            <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                        </svg>
+                    </span>
+                    Independent Builders
+                </h2>
+                <p>
+                    No ad auctions. No venture strings. Every line of code answers only to the person holding the keyboard.
+                </p>
+                <div class="team-member">
+                    <div class="avatar" aria-hidden="true">P</div>
+                    <div>
+                        <div class="member-name">Pete Copeland</div>
+                        <div class="member-role">Creator &amp; Lead Architect</div>
+                    </div>
+                </div>
+                <div class="supporter-callout">
+                    <strong>First Believer &middot; Grant</strong> &mdash; Thank you to our very first Ko-fi supporter from Round 1.
+                    Early supporters keep independent software moving forward.
+                </div>
+            </section>
         </div>
 
-        <!-- Keyboard Shortcuts -->
-        <div class="card">
+        <!-- Keyboard Shortcuts Reference -->
+        <section class="card">
+            <div class="card-eyebrow">Keyboard-First Reference</div>
             <h2 class="card-title">
-                <span class="icon">⌨️</span>
-                Keyboard Shortcuts Reference
+                <span class="card-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/>
+                    </svg>
+                </span>
+                Essential Shortcuts
             </h2>
-            <p style="color: var(--text-muted); margin-bottom: 16px; font-size: 0.9rem;">
-                HiWave is keyboard-first. Most actions are faster with shortcuts.
-                On macOS, use <kbd>⌘</kbd> instead of <kbd>Ctrl</kbd>.
-            </p>
-
-            <h3 style="font-size: 0.95rem; margin-top: 20px; margin-bottom: 8px; color: var(--accent-hover);">Navigation & Tabs</h3>
-            <p style="line-height: 2;">
-                <kbd>Ctrl</kbd>+<kbd>K</kbd> Command Palette &nbsp;•&nbsp;
-                <kbd>Ctrl</kbd>+<kbd>T</kbd> New Tab &nbsp;•&nbsp;
-                <kbd>Ctrl</kbd>+<kbd>W</kbd> Close Tab<br>
-                <kbd>Ctrl</kbd>+<kbd>1-9</kbd> Switch to Tab 1-9 &nbsp;•&nbsp;
-                <kbd>Ctrl</kbd>+<kbd>L</kbd> Focus Address Bar<br>
-                <kbd>Alt</kbd>+<kbd>←</kbd> Go Back &nbsp;•&nbsp;
-                <kbd>Alt</kbd>+<kbd>→</kbd> Go Forward &nbsp;•&nbsp;
-                <kbd>Alt</kbd>+<kbd>Home</kbd> Go Home
-            </p>
-
-            <h3 style="font-size: 0.95rem; margin-top: 20px; margin-bottom: 8px; color: var(--accent-hover);">Workspace & Organization</h3>
-            <p style="line-height: 2;">
-                <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> Shelve Tab &nbsp;•&nbsp;
-                <kbd>Ctrl</kbd>+<kbd>B</kbd> Toggle Sidebar
-            </p>
-
-            <h3 style="font-size: 0.95rem; margin-top: 20px; margin-bottom: 8px; color: var(--accent-hover);">Page Actions</h3>
-            <p style="line-height: 2;">
-                <kbd>Ctrl</kbd>+<kbd>R</kbd> or <kbd>F5</kbd> Reload &nbsp;•&nbsp;
-                <kbd>Ctrl</kbd>+<kbd>F</kbd> Find on Page &nbsp;•&nbsp;
-                <kbd>F3</kbd> Find Next<br>
-                <kbd>Ctrl</kbd>+<kbd>P</kbd> Print Page &nbsp;•&nbsp;
-                <kbd>Ctrl</kbd>+<kbd>H</kbd> Toggle History
-            </p>
-
-            <h3 style="font-size: 0.95rem; margin-top: 20px; margin-bottom: 8px; color: var(--accent-hover);">Zoom & Display</h3>
-            <p style="line-height: 2;">
-                <kbd>Ctrl</kbd>+<kbd>+</kbd> Zoom In &nbsp;•&nbsp;
-                <kbd>Ctrl</kbd>+<kbd>-</kbd> Zoom Out &nbsp;•&nbsp;
-                <kbd>Ctrl</kbd>+<kbd>0</kbd> Reset Zoom
-            </p>
-
-            <h3 style="font-size: 0.95rem; margin-top: 20px; margin-bottom: 8px; color: var(--accent-hover);">Focus & Privacy</h3>
-            <p style="line-height: 2;">
-                <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> or <kbd>F11</kbd> Toggle Focus Mode<br>
-                <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> Autofill Password (from Vault)<br>
-                <kbd>Esc</kbd> Close Panels / Exit Focus Mode
-            </p>
-        </div>
+            <p>On macOS, use <kbd>&#8984;</kbd> for primary commands.</p>
+            <div class="shortcut-groups">
+                <div class="shortcut-group">
+                    <div class="shortcut-group-title">Navigation &amp; Tabs</div>
+                    <div class="shortcut-row">
+                        <span class="shortcut-desc">Command Palette</span>
+                        <span class="shortcut-keys"><kbd>&#8984;</kbd>+<kbd>K</kbd></span>
+                    </div>
+                    <div class="shortcut-row">
+                        <span class="shortcut-desc">New / Close Tab</span>
+                        <span class="shortcut-keys"><kbd>&#8984;</kbd>+<kbd>T</kbd> / <kbd>&#8984;</kbd>+<kbd>W</kbd></span>
+                    </div>
+                    <div class="shortcut-row">
+                        <span class="shortcut-desc">Focus Address Bar</span>
+                        <span class="shortcut-keys"><kbd>&#8984;</kbd>+<kbd>L</kbd></span>
+                    </div>
+                    <div class="shortcut-row">
+                        <span class="shortcut-desc">Switch Tabs 1&ndash;9</span>
+                        <span class="shortcut-keys"><kbd>&#8984;</kbd>+<kbd>1&ndash;9</kbd></span>
+                    </div>
+                    <div class="shortcut-row">
+                        <span class="shortcut-desc">Back / Forward</span>
+                        <span class="shortcut-keys"><kbd>&#8984;</kbd>+<kbd>[</kbd> / <kbd>]</kbd></span>
+                    </div>
+                </div>
+                <div class="shortcut-group">
+                    <div class="shortcut-group-title">Focus, Workspace &amp; Page</div>
+                    <div class="shortcut-row">
+                        <span class="shortcut-desc">Toggle Sidebar</span>
+                        <span class="shortcut-keys"><kbd>&#8984;</kbd>+<kbd>B</kbd></span>
+                    </div>
+                    <div class="shortcut-row">
+                        <span class="shortcut-desc">Shelve Active Tab</span>
+                        <span class="shortcut-keys"><kbd>&#8984;</kbd>+<kbd>&#8679;</kbd>+<kbd>S</kbd></span>
+                    </div>
+                    <div class="shortcut-row">
+                        <span class="shortcut-desc">Find on Page</span>
+                        <span class="shortcut-keys"><kbd>&#8984;</kbd>+<kbd>F</kbd></span>
+                    </div>
+                    <div class="shortcut-row">
+                        <span class="shortcut-desc">Focus Mode</span>
+                        <span class="shortcut-keys"><kbd>&#8984;</kbd>+<kbd>&#8679;</kbd>+<kbd>F</kbd></span>
+                    </div>
+                    <div class="shortcut-row">
+                        <span class="shortcut-desc">Inspector / Vault Autofill</span>
+                        <span class="shortcut-keys"><kbd>&#8984;</kbd><kbd>&#8997;</kbd><kbd>I</kbd> / <kbd>&#8984;</kbd><kbd>&#8679;</kbd><kbd>L</kbd></span>
+                    </div>
+                </div>
+            </div>
+        </section>
 
         <!-- Footer -->
-        <div class="footer">
-            <p>
-                <a href="https://www.hiwavebrowser.com">www.hiwavebrowser.com</a> &nbsp;•&nbsp;
-                <a href="https://github.com/hiwavebrowser/hiwave">GitHub</a> &nbsp;•&nbsp;
-                <a href="https://twitter.com/hiwavebrowser">Twitter</a>
-            </p>
-            <p style="margin-top: 16px; font-size: 0.7rem;">
-                © 2025-2026 Aleph Null LLC. Licensed under AGPL-3.0-or-later.
-            </p>
-        </div>
-    </div>
+        <footer class="footer">
+            <div>&copy; 2025&ndash;2026 Aleph Null LLC &middot; AGPL-3.0-or-later</div>
+            <div class="footer-links">
+                <a href="https://www.hiwavebrowser.com" target="_blank">hiwavebrowser.com</a>
+                <a href="https://github.com/hiwavebrowser/hiwave-macos" target="_blank">GitHub</a>
+                <a href="https://ko-fi.com/hiwavebrowser" target="_blank">Ko-fi</a>
+            </div>
+        </footer>
+    </main>
 
     <script>
         // Get version from IPC if available
         if (window.ipc) {
-            // Request version info
             window.ipc.postMessage(JSON.stringify({ cmd: 'get_version' }));
         }
 
