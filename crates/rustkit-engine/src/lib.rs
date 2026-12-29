@@ -958,6 +958,9 @@ fn serialize_font_family_list(stored: &str) -> String {
         .map(|item| {
             if item.starts_with('"') {
                 item
+            } else if cfg!(target_os = "macos") && item.eq_ignore_ascii_case("BlinkMacSystemFont") {
+                // Chrome 148 on macOS maps unquoted `BlinkMacSystemFont` to quoted `"system-ui"`.
+                "\"system-ui\"".to_string()
             } else if GENERIC_FONT_FAMILIES.iter().any(|g| item.eq_ignore_ascii_case(g)) || is_css_identifier(&item) {
                 item
             } else {

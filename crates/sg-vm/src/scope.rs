@@ -997,6 +997,11 @@ impl<'v, S: Store> Scope<'v, S> {
         self.vm.around.host.as_ref()?.locale()
     }
 
+    /// The host's default IANA time zone identifier, if it has one.
+    pub fn time_zone_id(&self) -> Option<&str> {
+        self.vm.around.host.as_ref()?.time_zone_id()
+    }
+
     /// The order of two texts in `locale`, where something was given that knows it ([`crate::Vm::set_collate`]).
     pub fn collate(&self, locale: &str, a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
         self.vm.around.collate.get()?(locale, a, b)

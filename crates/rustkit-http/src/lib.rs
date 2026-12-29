@@ -1940,9 +1940,17 @@ async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
         }
     }
 
-    // Read until EOF
+    // Read until EOF. Servers on HTTP/1.1 close-delimited responses (including
+    // bodyless 302 redirects) frequently close TCP without a TLS close_notify;
+    // rustls surfaces that as UnexpectedEof, which browsers treat as normal EOF.
     let mut buf = Vec::new();
-    (&mut *reader).take((cap as u64).saturating_add(1)).read_to_end(&mut buf).await?;
+    match (&mut *reader).take((cap as u64).saturating_add(1)).read_to_end(&mut buf).await {
+        Ok(_) => {}
+        Err(e)
+            if e.kind() == std::io::ErrorKind::UnexpectedEof
+                && e.to_string().contains("close_notify") => {}
+        Err(e) => return Err(e.into()),
+    }
     if buf.len() > cap {
         return Err(HttpError::BodyTooLarge(cap));
     }

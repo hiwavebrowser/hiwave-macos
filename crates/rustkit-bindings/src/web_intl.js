@@ -18,6 +18,15 @@
     // The engine's own Intl (Boa with its ICU4X `intl` feature) is the page's Intl when it is there; this shim
     // then only supplies what that one lacks (today RelativeTimeFormat), so no page loses an API it had.
     var native = typeof g.Intl === 'object' && g.Intl !== null && typeof g.Intl.NumberFormat === 'function';
+    var NATIVE_DEFAULT_TZ = (function () {
+        try {
+            if (native && typeof g.Intl.DateTimeFormat === 'function') {
+                var tz = new g.Intl.DateTimeFormat().resolvedOptions().timeZone;
+                if (typeof tz === 'string' && tz.length > 0 && tz !== 'UTC') return tz;
+            }
+        } catch (e) {}
+        return '';
+    })();
 
     var LOCALE = 'en-US';
 
@@ -685,6 +694,7 @@
         return 'GMT' + sign + h + (m ? ':' + pad2(m) : '');
     }
     function defaultZoneName() {
+        if (NATIVE_DEFAULT_TZ) return NATIVE_DEFAULT_TZ;
         var off = new Date().getTimezoneOffset();
         if (!off) return 'UTC';
         if (off % 60 === 0) return 'Etc/GMT' + (off > 0 ? '+' : '-') + Math.abs(off / 60);

@@ -476,6 +476,8 @@ impl layout_ctx::LayoutCtx {
                 // unset and `hr { border-style: solid }` took medium there
                 // (CH2.B18 R1: 1/3/3/3, height 4). Inset paints as solid here.
                 style.display = rustkit_css::Display::Block;
+                style.overflow_x = rustkit_css::Overflow::Hidden;
+                style.overflow_y = rustkit_css::Overflow::Hidden;
                 let one = rustkit_css::Length::Px(1.0);
                 let gray = rustkit_css::Color::new(128, 128, 128, 1.0);
                 style.border_top_width = one.clone();
@@ -612,6 +614,8 @@ impl layout_ctx::LayoutCtx {
             }
             "iframe" => {
                 style.display = rustkit_css::Display::Inline;
+                style.overflow_x = rustkit_css::Overflow::Clip;
+                style.overflow_y = rustkit_css::Overflow::Clip;
                 // `iframe { border: 2px inset }` (Chrome 148: 2px inset,
                 // currentColor), with nested browsing contexts on only.
                 // The paint styles have no `inset` (rustkit-css

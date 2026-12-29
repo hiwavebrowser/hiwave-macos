@@ -1255,7 +1255,7 @@ fn style_record(
             "grid-auto-flow" => Some(match s.grid_auto_flow {
                 rustkit_css::GridAutoFlow::Row => "row".into(),
                 rustkit_css::GridAutoFlow::Column => "column".into(),
-                rustkit_css::GridAutoFlow::RowDense => "row dense".into(),
+                rustkit_css::GridAutoFlow::RowDense => "dense".into(),
                 rustkit_css::GridAutoFlow::ColumnDense => "column dense".into(),
             }),
             "grid-auto-rows" => Some(track(&s.grid_auto_rows)),

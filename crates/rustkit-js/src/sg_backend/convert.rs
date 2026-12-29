@@ -276,6 +276,10 @@ impl sg_vm::Host for SystemClock {
     fn locale(&self) -> Option<&str> {
         Some(&self.locale)
     }
+
+    fn time_zone_id(&self) -> Option<&str> {
+        Some(&self.timezone)
+    }
 }
 
 pub(crate) fn from_sg_value(cx: &Scope<'_, HeapStore>, value: Local) -> JsValue {

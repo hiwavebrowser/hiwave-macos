@@ -581,7 +581,12 @@ fn format_range<'s, S: Store, const PARTS: bool>(cx: &'s Scope<'_, S>, args: Arg
 fn resolved_options<'s, S: Store>(cx: &'s Scope<'_, S>, args: Args<'s>) -> Out<'s> {
     let (cfg, locale, tz, cal_nu) = check_dtf(cx, args.this(), "Intl.DateTimeFormat.prototype.resolvedOptions")?;
     let (calendar, numbering_system) = cal_nu.split_once('|').unwrap_or(("gregory", "latn"));
-    let tz_name = tz.as_deref().unwrap_or("UTC");
+    let host_tz = if tz.is_none() {
+        cx.time_zone_id().and_then(values::canonical_time_zone)
+    } else {
+        None
+    };
+    let tz_name = tz.as_deref().or(host_tz.as_deref()).unwrap_or("UTC");
     let out = cx.object()?;
     cx.create(out, cx.key("locale")?, cx.string(&locale)?)?;
     cx.create(out, cx.key("calendar")?, cx.string(calendar)?)?;
