@@ -210,7 +210,7 @@ impl SelectorMatcher {
             PreparedSelector::Complex { tokens, compounds, subject, ancestor_keys } => {
                 // A compound such as :is(.a *) has no required keys of its
                 // own, but its members can query suffixes during the walk.
-                if !ancestor_keys.is_empty() && !ancestor_filter_admits(ancestors, ancestor_keys) {
+                if tokens.len() > 1 && !ancestor_filter_admits(ancestors, ancestor_keys) {
                     #[cfg(test)]
                     ANCESTOR_FILTER_REJECTS.with(|n| n.set(n.get() + 1));
                     return false;
