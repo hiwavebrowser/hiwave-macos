@@ -388,7 +388,9 @@ impl Loader {
                     return false;
                 }
                 match source.read(at, end - at) {
-                    Some(bytes) => data.respondWithData(&NSData::with_bytes(&bytes)),
+                    Some(bytes) => objc2::rc::autoreleasepool(|_| {
+                        data.respondWithData(&NSData::with_bytes(&bytes));
+                    }),
                     None => {
                         source.want(at, end);
                         return true;
@@ -447,8 +449,16 @@ impl Feed {
         let loader = OnQueue(self.loader.clone());
         self.queue.exec_async(move || {
             let loader = loader;
-            loader.0.service();
+            objc2::rc::autoreleasepool(|_| loader.0.service());
         });
+    }
+
+    /// Tear down the feed: mark the source failed and drain/fail any waiting
+    /// `AVAssetResourceLoadingRequest`s on the loader's serial queue so
+    /// AVFoundation releases asset/loader resources immediately.
+    pub fn cancel(&self) {
+        self.loader.ivars().source.fail();
+        self.bytes_changed();
     }
 }
 

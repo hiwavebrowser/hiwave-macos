@@ -1190,6 +1190,7 @@ impl Engine {
         // The tab shows the new page's title from here, not once its load ends. Empty: it has none yet.
         let _ = self.event_tx.send(EngineEvent::TitleChanged { view_id: id, title: title.unwrap_or_default() });
         let inspector = view.inspector.clone();
+        self.cleanup_for_navigation(id);
         self.settle_page_images(id);
 
         // Initialize JavaScript if enabled
@@ -1739,6 +1740,7 @@ impl Engine {
         console_log::doc("navigation-commit", "url=about:blank status=-");
         view.inspector.emit(InspectorEvent::NavigationCommit { url: None, status: None });
         let inspector = view.inspector.clone();
+        self.cleanup_for_navigation(id);
         self.settle_page_images(id);
 
         // Initialize JavaScript if enabled

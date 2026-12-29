@@ -172,6 +172,7 @@ fn run(command: Command, outbox: &Outbox, mtm: MainThreadMarker) {
                 let Some(host) = players.get_mut(&id) else {
                     return;
                 };
+                teardown_item(host);
                 let asset: Retained<AVURLAsset> = feed.asset("player");
                 let item = unsafe { AVPlayerItem::playerItemWithAsset(&asset, mtm) };
                 unsafe {
@@ -184,11 +185,12 @@ fn run(command: Command, outbox: &Outbox, mtm: MainThreadMarker) {
         }
         Command::Destroy { .. } => {
             let gone = PLAYERS.with(|p| p.borrow_mut().remove(&id));
-            if let Some(host) = gone {
+            if let Some(mut host) = gone {
                 unsafe {
                     host.player.pause();
                     host.player.replaceCurrentItemWithPlayerItem(None);
                 }
+                teardown_item(&mut host);
             }
             outbox.lock().unwrap().remove(&id);
             return;
@@ -264,6 +266,21 @@ fn run(command: Command, outbox: &Outbox, mtm: MainThreadMarker) {
         }
     });
     report(id, outbox);
+}
+
+/// Detach the video output, cancel asset loading, and fail any pending
+/// resource-loader requests so AVFoundation frees the old item/asset promptly.
+fn teardown_item(host: &mut HostPlayer) {
+    if let Some(feed) = host.feed.take() {
+        feed.cancel();
+    }
+    if let Some(item) = host.item.take() {
+        // SAFETY: called on the main thread where `host.item` and `host.output` live.
+        unsafe {
+            item.removeOutput(&host.output);
+            item.asset().cancelLoading();
+        }
+    }
 }
 
 /// Read `id` and leave its snapshot; while its item is loading, read it again soon.
@@ -366,7 +383,7 @@ struct OutputPuller {
 
 impl FramePuller for OutputPuller {
     fn pull(&self) -> Option<RgbaFrame> {
-        unsafe {
+        objc2::rc::autoreleasepool(|_| unsafe {
             // The item time to show now (the current time while paused).
             let now = self
                 .output
@@ -400,6 +417,6 @@ impl FramePuller for OutputPuller {
                 });
             CVPixelBufferUnlockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly);
             frame
-        }
+        })
     }
 }

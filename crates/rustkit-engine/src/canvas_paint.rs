@@ -104,6 +104,7 @@ fn svg_bitmap_cached(
 ) -> Option<rustkit_bindings::canvas::CanvasBitmap> {
     use std::collections::VecDeque;
     const MAX_ENTRIES: usize = 64;
+    const MAX_BYTES: usize = 16 << 20;
     static CACHE: std::sync::OnceLock<
         std::sync::Mutex<VecDeque<((String, u32, u32), rustkit_bindings::canvas::CanvasBitmap)>>,
     > = std::sync::OnceLock::new();
@@ -114,11 +115,24 @@ fn svg_bitmap_cached(
         }
     }
     let bmp = svg_bitmap(doc, size)?;
-    if let Ok(mut guard) = cache.lock() {
-        if guard.len() >= MAX_ENTRIES {
-            guard.pop_front();
+    let bytes_of = |b: &rustkit_bindings::canvas::CanvasBitmap| {
+        (b.width() as usize)
+            .saturating_mul(b.height() as usize)
+            .saturating_mul(4)
+    };
+    let bmp_bytes = bytes_of(&bmp);
+    if bmp_bytes <= MAX_BYTES {
+        if let Ok(mut guard) = cache.lock() {
+            let mut total: usize = guard.iter().map(|(_, b)| bytes_of(b)).sum();
+            while !guard.is_empty()
+                && (guard.len() >= MAX_ENTRIES || total.saturating_add(bmp_bytes) > MAX_BYTES)
+            {
+                if let Some((_, evicted)) = guard.pop_front() {
+                    total = total.saturating_sub(bytes_of(&evicted));
+                }
+            }
+            guard.push_back(((url.to_string(), size.0, size.1), bmp.clone()));
         }
-        guard.push_back(((url.to_string(), size.0, size.1), bmp.clone()));
     }
     Some(bmp)
 }

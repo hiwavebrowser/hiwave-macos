@@ -77,10 +77,27 @@ pub(crate) fn video_key(node: usize, player: PlayerId) -> String {
 
 /// A new video key for `node`'s attached MediaSource: its frames paint under it. Unique
 /// in the process (the frames are posted to one table for every view), as a player's.
-fn mse_video_key(node: usize) -> String {
+/// RAII key for an MSE element's frame in process-global [`FRAMES`]: dropping
+/// [`Stage::Mse`] on navigation, error, element removal, or view destruction always
+/// releases the last decoded RGBA frame.
+struct MseFrameKey(String);
+
+impl MseFrameKey {
+    fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Drop for MseFrameKey {
+    fn drop(&mut self) {
+        forget_frame(&self.0);
+    }
+}
+
+fn mse_video_key(node: usize) -> MseFrameKey {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    format!("{VIDEO_KEY_PREFIX}{node}@mse{n}")
+    MseFrameKey(format!("{VIDEO_KEY_PREFIX}{node}@mse{n}"))
 }
 
 pub(crate) fn is_video_key(key: &str) -> bool {
@@ -252,9 +269,11 @@ impl MseAudio {
 #[cfg(target_os = "macos")]
 const MSE_AUDIO_AHEAD: f64 = 2.0;
 
-/// How many decoded pictures a [`MseDecoder`] keeps ahead of the one shown.
+/// How many decoded pictures and RGBA bytes a [`MseDecoder`] keeps ahead of the shown frame.
 #[cfg(target_os = "macos")]
-const MSE_PICTURES_KEPT: usize = 16;
+const MSE_PICTURES_KEPT: usize = 6;
+#[cfg(target_os = "macos")]
+const MSE_PICTURES_BUDGET: usize = 32 << 20;
 
 /// The stream does not decode: `MEDIA_ERR_DECODE`.
 #[derive(Debug)]
@@ -360,9 +379,23 @@ fn decode_shown(
     d.last_pts = pts;
     // What is behind the shown frame is not shown again going forward.
     d.pictures.retain(|(t, _)| *t > pts + 1e-3);
-    if d.pictures.len() > MSE_PICTURES_KEPT {
-        d.pictures.drain(..d.pictures.len() - MSE_PICTURES_KEPT);
+    if d.pictures.len() > 1 {
+        d.pictures.sort_by(|a, b| a.0.total_cmp(&b.0));
     }
+    if d.pictures.len() > MSE_PICTURES_KEPT {
+        d.pictures.truncate(MSE_PICTURES_KEPT);
+    }
+    let mut kept_bytes = 0usize;
+    let mut keep_n = 0usize;
+    for (_, pic) in &d.pictures {
+        let bytes = pic.rgba.len();
+        if keep_n >= 2 && kept_bytes.saturating_add(bytes) > MSE_PICTURES_BUDGET {
+            break;
+        }
+        kept_bytes = kept_bytes.saturating_add(bytes);
+        keep_n += 1;
+    }
+    d.pictures.truncate(keep_n);
     Ok(Some(picture))
 }
 
@@ -634,7 +667,7 @@ enum Stage {
         /// The last status changed something: one more turn to see what follows.
         changed: bool,
         /// The display-list key its frames are posted under.
-        key: String,
+        key: MseFrameKey,
         /// The presentation time of the frame shown, once one is.
         shown: Option<f64>,
         /// A decoded frame was posted (the stream has decoded once).
@@ -1355,7 +1388,7 @@ impl MediaElements {
                 *shown = Some(pts);
                 match decode_shown(decoder, codec, gop, shown_idx, pts) {
                     Ok(Some(picture)) => {
-                        post_frame(key, picture);
+                        post_frame(key.as_str(), picture);
                         *presented = true;
                         posted = true;
                     }
@@ -1561,7 +1594,7 @@ impl MediaElements {
                         player: PlayerLink { key: Some(key), .. },
                         ..
                     } => key.clone(),
-                    Stage::Mse { key, .. } => key.clone(),
+                    Stage::Mse { key, .. } => key.as_str().to_string(),
                     _ => format!("{VIDEO_KEY_PREFIX}{n}"),
                 };
                 (*n, (e.state.width, e.state.height, key))
@@ -1710,10 +1743,7 @@ impl MediaElements {
             // second_element).
             let was_empty = entry.state.network_state == 0;
             let old_source = match &entry.stage {
-                Stage::Mse { id, key, .. } => {
-                    forget_frame(key);
-                    Some(*id)
-                }
+                Stage::Mse { id, .. } => Some(*id),
                 _ => None,
             };
             entry.serial += 1;
@@ -1847,8 +1877,13 @@ impl MediaElements {
         for node in gone {
             self.pause(node);
             let e = self.elements.remove(&node).expect("listed");
-            if let Stage::Mse { key, .. } = &e.stage {
-                forget_frame(key);
+            if let Stage::Mse { id, .. } = &e.stage {
+                self.detaches.push_back(*id);
+                self.events.push(MediaEvent {
+                    node,
+                    kind: MSE_DETACH,
+                    state: String::new(),
+                });
             }
             self.departures += 1;
             self.departed.insert(
@@ -2671,5 +2706,26 @@ mod tests {
         assert_eq!(Preload::of(Some("AUTO")), Preload::Auto);
         assert_eq!(Preload::of(Some("none")), Preload::None);
         assert_eq!(Preload::of(Some("bogus")), Preload::Metadata);
+    }
+
+    #[test]
+    fn mse_frame_key_drop_clears_global_frame_store() {
+        let key = mse_video_key(999_999);
+        let raw_key = key.as_str().to_string();
+        post_frame(
+            key.as_str(),
+            RgbaFrame {
+                width: 2,
+                height: 2,
+                rgba: vec![0u8; 16],
+                bgra: false,
+            },
+        );
+        assert!(frame_to_upload(&raw_key, false).is_some());
+        drop(key);
+        assert!(
+            frame_to_upload(&raw_key, false).is_none(),
+            "dropping MseFrameKey must release its frame from static FRAMES"
+        );
     }
 }

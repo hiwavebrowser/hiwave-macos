@@ -23,8 +23,8 @@ use objc2_core_audio_types::{
 };
 use objc2_core_foundation::CFRetained;
 use objc2_core_media::{
-    CMAudioFormatDescriptionCreate, CMAudioSampleBufferCreateReadyWithPacketDescriptions,
-    CMFormatDescription, CMSampleBuffer,
+    kCMTimeInvalid, CMAudioFormatDescriptionCreate,
+    CMAudioSampleBufferCreateReadyWithPacketDescriptions, CMFormatDescription, CMSampleBuffer,
 };
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
@@ -279,6 +279,10 @@ impl AacOutput {
 
     /// Queues one AAC frame (one packet of 1024 samples).
     pub fn enqueue(&self, frame: &CodedFrame) -> Result<(), VtError> {
+        objc2::rc::autoreleasepool(|_| self.enqueue_inner(frame))
+    }
+
+    fn enqueue_inner(&self, frame: &CodedFrame) -> Result<(), VtError> {
         let block = block_buffer(&frame.data)?;
         let packet = AudioStreamPacketDescription {
             mStartOffset: 0,
@@ -356,6 +360,24 @@ impl AacOutput {
     pub fn failed(&self) -> bool {
         // SAFETY: plain getter.
         unsafe { self.renderer.status() == AVQueuedSampleBufferRenderingStatus::Failed }
+    }
+}
+
+impl Drop for AacOutput {
+    fn drop(&mut self) {
+        objc2::rc::autoreleasepool(|_| {
+            // SAFETY: stop the synchronizer clock, flush queued audio buffers, and detach
+            // the audio renderer so AVFoundation breaks internal references immediately.
+            unsafe {
+                self.sync.setRate(0.0);
+                self.renderer.flush();
+                self.sync.removeRenderer_atTime_completionHandler(
+                    ProtocolObject::from_ref(&*self.renderer),
+                    kCMTimeInvalid,
+                    None,
+                );
+            }
+        });
     }
 }
 

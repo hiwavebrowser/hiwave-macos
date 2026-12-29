@@ -616,7 +616,14 @@ impl Engine {
             let requests = parent.take_frame_requests();
             let out = (requests, view.doc.url.clone(), view.doc.script_policy.clone());
             for fid in stale {
-                self.views.remove(&fid);
+                self.destroy_frame_subtree(fid);
+                if let Some(mut child) = self.views.remove(&fid) {
+                    child.doc.bindings = None;
+                    child.doc.media = media::MediaElements::default();
+                    self.lctx.image_manager.forget_view(fid.0);
+                    self.page_commits.remove(&fid);
+                    forget_load_stop(fid);
+                }
             }
             out
         };
@@ -1195,9 +1202,13 @@ impl Engine {
     }
 
     /// Drop the frame of iframe `node` of view `id`, if it has one: its
-    /// offscreen view goes, and its realm with it.
+    /// offscreen view (and any nested descendant frames) goes, and its realm with it.
     pub(crate) fn drop_frame(&mut self, id: EngineViewId, node: usize) -> bool {
         let Some(frame) = self.views.get_mut(&id).and_then(|v| v.frames.remove(&node)) else { return false };
+        self.destroy_frame_subtree(frame.view);
+        self.lctx.image_manager.forget_view(frame.view.0);
+        self.page_commits.remove(&frame.view);
+        forget_load_stop(frame.view);
         let child = self.views.remove(&frame.view).and_then(|mut v| v.doc.bindings.take());
         if let (Some(child), Some(parent)) = (child, self.views.get(&id).and_then(|v| v.doc.live_bindings())) {
             parent.drop_child(child);

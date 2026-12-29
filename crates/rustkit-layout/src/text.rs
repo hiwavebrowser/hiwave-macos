@@ -4687,9 +4687,15 @@ impl FontCacheKey {
     }
 }
 
+/// Maximum bytes of loaded webfont payloads retained across all partitions in [`FontLoader`].
+const FONT_CACHE_MAX_BYTES: usize = 48 << 20;
+const FONT_FAILED_MAX_ENTRIES: usize = 4096;
+
 pub struct FontLoader {
     /// Loaded font faces, keyed by (partition, face identity).
     loaded: RwLock<HashMap<FontCacheKey, LoadedFont>>,
+    /// Monotonic access sequence for LRU eviction of loaded webfonts.
+    access_seq: std::sync::atomic::AtomicU64,
     /// Faces whose source could not be fetched or read. Remembered so a
     /// relayout does not retry (and re-log) the same dead URL every frame.
     failed: RwLock<std::collections::HashSet<FontCacheKey>>,
@@ -4710,6 +4716,7 @@ struct LoadedFont {
     italic: bool,
     data: std::sync::Arc<Vec<u8>>,
     unicode_range: Vec<(u32, u32)>,
+    last_used: std::sync::atomic::AtomicU64,
 }
 
 impl FontLoader {
@@ -4717,6 +4724,7 @@ impl FontLoader {
     pub fn new() -> Self {
         Self {
             loaded: RwLock::new(HashMap::new()),
+            access_seq: std::sync::atomic::AtomicU64::new(1),
             failed: RwLock::new(std::collections::HashSet::new()),
             pending: RwLock::new(Vec::new()),
             rule_order: Default::default(),
@@ -4752,6 +4760,9 @@ impl FontLoader {
     /// the bytes can never be filed under a different identity than the rule
     /// that asked for them.
     pub fn insert_loaded(&self, key: FontCacheKey, data: Vec<u8>) {
+        let seq = self
+            .access_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let entry = LoadedFont {
             family: key.family.clone(),
             weight: key.weight,
@@ -4765,14 +4776,60 @@ impl FontLoader {
             italic: key.style != "Normal",
             data: std::sync::Arc::new(data),
             unicode_range: rustkit_text::webfonts::parse_unicode_range(&key.unicode_range),
+            last_used: std::sync::atomic::AtomicU64::new(seq),
         };
         self.failed.write().unwrap().remove(&key);
-        self.loaded.write().unwrap().insert(key, entry);
+        let mut loaded = self.loaded.write().unwrap();
+        let insert_partition = key.partition.clone();
+        loaded.insert(key, entry);
+        let mut total: usize = loaded.values().map(|f| f.data.len()).sum();
+        while total > FONT_CACHE_MAX_BYTES && loaded.len() > 1 {
+            // Prefer evicting least-recently-used faces from other partitions first.
+            let victim = loaded
+                .iter()
+                .min_by_key(|(k, f)| {
+                    (
+                        k.partition == insert_partition,
+                        f.last_used.load(std::sync::atomic::Ordering::Relaxed),
+                    )
+                })
+                .map(|(k, _)| k.clone());
+            let Some(victim) = victim else { break };
+            if let Some(removed) = loaded.remove(&victim) {
+                total = total.saturating_sub(removed.data.len());
+            }
+        }
+    }
+
+    /// Total bytes of loaded webfont payloads currently retained.
+    pub fn loaded_bytes(&self) -> usize {
+        self.loaded
+            .read()
+            .unwrap()
+            .values()
+            .map(|f| f.data.len())
+            .sum()
+    }
+
+    /// Drop all cached webfonts belonging to a partition (e.g. when its last view closes).
+    pub fn evict_partition(&self, partition: &TopLevelSite) {
+        self.loaded
+            .write()
+            .unwrap()
+            .retain(|k, _| k.partition != *partition);
+        self.failed
+            .write()
+            .unwrap()
+            .retain(|k| k.partition != *partition);
     }
 
     /// Record that this face's source is dead, so relayouts stop retrying it.
     pub fn mark_failed(&self, key: FontCacheKey) {
-        self.failed.write().unwrap().insert(key);
+        let mut failed = self.failed.write().unwrap();
+        if failed.len() >= FONT_FAILED_MAX_ENTRIES {
+            failed.clear();
+        }
+        failed.insert(key);
     }
 
     pub fn is_failed(&self, key: &FontCacheKey) -> bool {
@@ -4789,11 +4846,18 @@ impl FontLoader {
     /// ever returned — this is the slice the engine installs before laying
     /// out a view of that site, and it is the only way faces leave here.
     pub fn faces_for(&self, partition: &TopLevelSite) -> Vec<rustkit_text::webfonts::WebFontFace> {
+        let seq = self
+            .access_seq
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let loaded = self.loaded.read().unwrap();
         let mut faces: Vec<(&FontCacheKey, &LoadedFont)> = loaded
             .iter()
             .filter(|(k, _)| k.partition == *partition)
             .collect();
+        for (_, f) in &faces {
+            f.last_used
+                .store(seq, std::sync::atomic::Ordering::Relaxed);
+        }
         // The rules' own order, whatever order their files arrived in; a face no rule names (another
         // document's) first. Where two faces of a family cover one character the later rule wins.
         // Ties go by identity: HashMap order would move the set between relayouts.
@@ -6758,5 +6822,40 @@ mod font_resolve_tests {
         );
         shape();
         assert_eq!(RESOLUTIONS.with(Cell::get), before + 1, "re-resolved after the set changed");
+    }
+
+    #[test]
+    fn font_loader_enforces_byte_budget_and_evicts_partition() {
+        let loader = FontLoader::new();
+        let site_a = TopLevelSite::from_site("https://a.example");
+        let site_b = TopLevelSite::from_site("https://b.example");
+        let make_rule = |family: &str, src: &str| FontFaceRule {
+            family: family.to_string(),
+            src: src.to_string(),
+            weight: FontWeight::NORMAL,
+            weights: None,
+            stretches: None,
+            variations: None,
+            style: FontStyle::Normal,
+            stretch: FontStretch::Normal,
+            unicode_range: None,
+            display: FontDisplay::Auto,
+        };
+        let chunk = 16 << 20;
+        for i in 0..4 {
+            let rule = make_rule(&format!("Face{i}"), &format!("https://a.example/{i}.woff2"));
+            loader.insert_loaded(FontCacheKey::new(site_a.clone(), &rule), vec![0u8; chunk]);
+        }
+        assert!(
+            loader.loaded_bytes() <= FONT_CACHE_MAX_BYTES,
+            "loaded_bytes {} exceeded budget {}",
+            loader.loaded_bytes(),
+            FONT_CACHE_MAX_BYTES
+        );
+        let rule_b = make_rule("FaceB", "https://b.example/b.woff2");
+        loader.insert_loaded(FontCacheKey::new(site_b.clone(), &rule_b), vec![0u8; 1024]);
+        loader.evict_partition(&site_a);
+        assert_eq!(loader.faces_for(&site_a).len(), 0);
+        assert_eq!(loader.faces_for(&site_b).len(), 1);
     }
 }

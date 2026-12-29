@@ -421,7 +421,14 @@ impl<W: Word> Heap<W> {
         self.unmark_nursery();
         let mut old = self.old.borrow_mut();
         let swept = old.sweep(self.config.stress != 0);
-        self.collect_at.set(self.config.first_old_collection_bytes.max(old.used_bytes() * 2));
+        // Double the threshold for normal heaps, but cap headroom at 48 MiB so large
+        // streaming workloads (e.g. MSE video ArrayBuffers) do not accumulate hundreds of
+        // MiB of dead external buffers before the next mark-sweep.
+        const MAX_OLD_GC_HEADROOM: usize = 48 << 20;
+        let used = old.used_bytes();
+        let next_collect = used.saturating_add(used.min(MAX_OLD_GC_HEADROOM));
+        self.collect_at
+            .set(self.config.first_old_collection_bytes.max(next_collect));
 
         let mut counters = self.counters.get();
         counters.collections_old += 1;
