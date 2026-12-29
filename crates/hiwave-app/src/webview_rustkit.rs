@@ -786,7 +786,14 @@ pub(crate) fn when_cookies_are_ready(_limit: Duration, then: impl FnOnce(bool) +
 /// request from a page with no URL (same-origin by default) never carries
 /// the user's site cookies (R2 on #1842).
 fn app_engine_builder() -> EngineBuilder {
-    content_engine_builder()
+    let disabled_cache = Arc::new(rustkit_net::MemoryCache::with_config(
+        rustkit_net::CacheConfig {
+            enabled: false,
+            max_size_bytes: 0,
+            ..Default::default()
+        },
+    ));
+    content_engine_builder().http_cache(disabled_cache)
 }
 
 /// The builder for a web content view: [`content_engine_builder`] with the
@@ -1409,6 +1416,31 @@ impl RustKitView {
             }
         }
         before != Some(tab)
+    }
+
+    /// Unload the current document and blank the presented frame (used when closing the
+    /// last open tab so its DOM, JS runtime, video players, and GPU textures drop at once).
+    pub fn unload_to_blank(&self) {
+        let _ = self.stop_load();
+        self.page_tab.set(None);
+        self.submit_queued(PageCmd::EmptyView);
+        let mut latest = self.latest_commit.borrow_mut();
+        *latest = latest.take().map(|frame| frame.emptied());
+        drop(latest);
+        self.needs_present.set(true);
+        self.emptied.set(true);
+        *self.loading.borrow_mut() = false;
+        *self.current_url.borrow_mut() = None;
+        *self.current_title.borrow_mut() = None;
+        *self.accessibility.borrow_mut() = None;
+        if let Some(id) = self.input_view().filter(|_| self.accessibility_on.get()) {
+            rustkit_viewhost::set_accessibility_tree(id, None);
+        }
+        let mut updates = self.chrome_updates.borrow_mut();
+        updates.url = Some(String::new());
+        updates.title = Some(String::new());
+        updates.loading = Some(false);
+        updates.history = true;
     }
 
     /// The app's tab whose page this view shows, once it has loaded one.

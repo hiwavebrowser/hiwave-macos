@@ -74,6 +74,12 @@ impl ContentWebViewOps for ContentWebView {
         }
     }
 
+    fn unload_to_blank(&self) {
+        match self {
+            ContentWebView::RustKit(v) => v.unload_to_blank(),
+        }
+    }
+
     fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
         match self {
             ContentWebView::RustKit(v) => v.load_asked_by(url, by),

@@ -984,14 +984,16 @@ impl Renderer {
         }
         // Color glyphs (emoji) drawn on top via the RGBA atlas + blit pipeline.
         if !self.color_glyph_vertices.is_empty() {
-            self.split_draws(
-                &mut draws,
-                DrawKind::ColorGlyph,
-                Some(self.glyph_cache.color_bind_group()),
-                &self.color_glyph_vertices,
-                &self.color_glyph_indices,
-                0..self.color_glyph_indices.len(),
-            );
+            if let Some(bg) = self.glyph_cache.color_bind_group() {
+                self.split_draws(
+                    &mut draws,
+                    DrawKind::ColorGlyph,
+                    Some(bg),
+                    &self.color_glyph_vertices,
+                    &self.color_glyph_indices,
+                    0..self.color_glyph_indices.len(),
+                );
+            }
         }
         draws
     }
