@@ -2687,6 +2687,7 @@ pub enum VerticalAlign {
     Bottom,
     TextBottom,
     Length(f32),
+    Percent(f32),
 }
 
 /// Writing mode.
@@ -3859,6 +3860,8 @@ pub struct ComputedStyle {
     pub flex_wrap: FlexWrap,
     pub justify_content: JustifyContent,
     pub align_items: AlignItems,
+    /// Explicit stretch shares the layout behavior of initial normal.
+    pub align_items_stretch: bool,
     pub align_content: AlignContent,
     pub row_gap: Length,
     pub column_gap: Length,

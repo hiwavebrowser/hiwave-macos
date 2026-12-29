@@ -1,5 +1,27 @@
 use super::*;
 
+fn box_sides<T>(values: &[T]) -> Option<(&T, &T, &T, &T)> {
+    match values {
+        [a] => Some((a, a, a, a)),
+        [tb, lr] => Some((tb, lr, tb, lr)),
+        [t, lr, b] => Some((t, lr, b, lr)),
+        [t, r, b, l] => Some((t, r, b, l)),
+        _ => None,
+    }
+}
+
+fn decoration_style(value: &str) -> Option<rustkit_css::TextDecorationStyle> {
+    use rustkit_css::TextDecorationStyle::*;
+    match value {
+        "solid" => Some(Solid),
+        "double" => Some(Double),
+        "dotted" => Some(Dotted),
+        "dashed" => Some(Dashed),
+        "wavy" => Some(Wavy),
+        _ => None,
+    }
+}
+
 impl layout_ctx::LayoutCtx {
     pub(crate) fn apply_style_property(&self, style: &mut ComputedStyle, property: &str, value: &str) {
         let inherited = style.font_weight;
@@ -434,13 +456,7 @@ impl layout_ctx::LayoutCtx {
             "padding" => {
                 // Shorthand: 1-4 values, split outside parentheses, none of them negative.
                 let sides: Option<Vec<rustkit_css::Length>> = split_top_level_whitespace(value).into_iter().map(padding_length).collect();
-                let four = match sides.as_deref() {
-                    Some([a]) => Some((a, a, a, a)),
-                    Some([tb, lr]) => Some((tb, lr, tb, lr)),
-                    Some([t, lr, b]) => Some((t, lr, b, lr)),
-                    Some([t, r, b, l]) => Some((t, r, b, l)),
-                    _ => None,
-                };
+                let four = sides.as_deref().and_then(box_sides);
                 if let Some((t, r, b, l)) = four {
                     style.padding_top = t.clone();
                     style.padding_right = r.clone();
@@ -581,11 +597,12 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "border-color" => {
-                if let Some(color) = parse_color(value) {
-                    style.border_top_color = color;
-                    style.border_right_color = color;
-                    style.border_bottom_color = color;
-                    style.border_left_color = color;
+                let colors: Option<Vec<_>> = split_top_level_whitespace(value).into_iter().map(parse_color).collect();
+                if let Some((t, r, b, l)) = colors.as_deref().and_then(box_sides) {
+                    style.border_top_color = *t;
+                    style.border_right_color = *r;
+                    style.border_bottom_color = *b;
+                    style.border_left_color = *l;
                 }
             }
             "display" => {
@@ -730,6 +747,7 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "align-items" => {
+                style.align_items_stretch = value.trim() == "stretch";
                 style.align_items = match value.trim() {
                     "flex-start" | "start" => rustkit_css::AlignItems::FlexStart,
                     "flex-end" | "end" => rustkit_css::AlignItems::FlexEnd,
@@ -912,11 +930,7 @@ impl layout_ctx::LayoutCtx {
                 _ => {}
             },
             "vertical-align" => {
-                // Sixth parsed-but-never-applied property found this week
-                // (text-align, background-clip, inheritance, bold system
-                // font, control font — now this). Slice C reads Baseline
-                // and Middle; other values parse and fall through to
-                // baseline behavior at layout (documented subset).
+                use rustkit_css::{Length, VerticalAlign};
                 style.vertical_align = match value.trim() {
                     "middle" => rustkit_css::VerticalAlign::Middle,
                     "top" => rustkit_css::VerticalAlign::Top,
@@ -925,7 +939,16 @@ impl layout_ctx::LayoutCtx {
                     "text-bottom" => rustkit_css::VerticalAlign::TextBottom,
                     "sub" => rustkit_css::VerticalAlign::Sub,
                     "super" => rustkit_css::VerticalAlign::Super,
-                    _ => rustkit_css::VerticalAlign::Baseline,
+                    "baseline" => VerticalAlign::Baseline,
+                    other => match parse_length(other) {
+                        Some(Length::Percent(p)) => VerticalAlign::Percent(p),
+                        Some(Length::Auto) | None => return,
+                        Some(length) => {
+                            let root = rustkit_css::root_font_px();
+                            let font = style.font_size.to_px(root, root, root);
+                            VerticalAlign::Length(length.to_px(font, root, 0.0))
+                        }
+                    },
                 };
             }
             "text-align" => {
@@ -1310,14 +1333,12 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "text-decoration" | "text-decoration-line" => {
-                // `text-decoration` is a shorthand and may carry a colour and
-                // a style as well as the line. Only the line is read here; a
-                // value naming no line keyword at all (a colour on its own)
-                // leaves the existing line alone instead of clearing it
-                // (hiwave-windows #64).
+                let shorthand = property == "text-decoration";
+                let mut color = None;
+                let mut decoration = rustkit_css::TextDecorationStyle::Solid;
                 let mut line = rustkit_css::TextDecorationLine::NONE;
                 let mut saw_line_keyword = false;
-                for part in value.split_whitespace() {
+                for part in split_top_level_whitespace(value) {
                     match part.to_lowercase().as_str() {
                         "underline" => {
                             line.underline = true;
@@ -1335,8 +1356,19 @@ impl layout_ctx::LayoutCtx {
                             line = rustkit_css::TextDecorationLine::NONE;
                             saw_line_keyword = true;
                         }
+                        token if shorthand => {
+                            if let Some(parsed) = decoration_style(token) {
+                                decoration = parsed;
+                            } else if let Some(parsed) = parse_color(token) {
+                                color = Some(parsed);
+                            }
+                        }
                         _ => {}
                     }
+                }
+                if shorthand {
+                    style.text_decoration_color = color;
+                    style.text_decoration_style = decoration;
                 }
                 if saw_line_keyword {
                     style.text_decoration_line = line;
@@ -1348,14 +1380,9 @@ impl layout_ctx::LayoutCtx {
                 }
             }
             "text-decoration-style" => {
-                style.text_decoration_style = match value.trim().to_lowercase().as_str() {
-                    "solid" => rustkit_css::TextDecorationStyle::Solid,
-                    "double" => rustkit_css::TextDecorationStyle::Double,
-                    "dotted" => rustkit_css::TextDecorationStyle::Dotted,
-                    "dashed" => rustkit_css::TextDecorationStyle::Dashed,
-                    "wavy" => rustkit_css::TextDecorationStyle::Wavy,
-                    _ => rustkit_css::TextDecorationStyle::Solid,
-                };
+                if let Some(parsed) = decoration_style(&value.trim().to_ascii_lowercase()) {
+                    style.text_decoration_style = parsed;
+                }
             }
             "letter-spacing" => {
                 if let Some(length) = parse_length(value) {

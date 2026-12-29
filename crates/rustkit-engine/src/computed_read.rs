@@ -841,6 +841,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     }
     match s.vertical_align {
         css::VerticalAlign::Baseline => {}
+        css::VerticalAlign::Percent(p) => row("vertical-align", &format!("{}%", numf(p))),
         css::VerticalAlign::Length(p) => row("vertical-align", &css_px(p)),
         other => row("vertical-align", &keyword(other)),
     }
@@ -1223,19 +1224,9 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     let border_side = |w: f32, style: css::BorderStyle, color: css::Color| {
         format!("{} {} {}", css_px(w), keyword(style), css_color(color))
     };
-    // An unset style is stored as solid; only its zero width tells it apart.
-    let shown = |style: css::BorderStyle, w: f32| {
-        if style == css::BorderStyle::Solid && w == 0.0 {
-            css::BorderStyle::None
-        } else {
-            style
-        }
-    };
+    // The cascade already sets undeclared sides to none, even with a width.
     let (style_t, style_r, style_b, style_l) = (
-        shown(s.border_top_style, css_border.top),
-        shown(s.border_right_style, css_border.right),
-        shown(s.border_bottom_style, css_border.bottom),
-        shown(s.border_left_style, css_border.left),
+        s.border_top_style, s.border_right_style, s.border_bottom_style, s.border_left_style,
     );
     // The engine stores an unset or `currentcolor` border colour as black (its
     // initial); Chromium's initial is currentcolor. Black is read as the text
@@ -1353,7 +1344,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
             &format!("{} {}", keyword(s.flex_direction), keyword(s.flex_wrap)),
         );
     }
-    let justify_content = if matches!(s.justify_content, css::JustifyContent::Normal | css::JustifyContent::FlexStart) {
+    let justify_content = if s.justify_content == css::JustifyContent::Normal {
         "normal".into()
     } else {
         keyword(s.justify_content)
@@ -1363,7 +1354,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     } else {
         keyword(s.align_content)
     };
-    let align_items = if s.align_items == css::AlignItems::Stretch {
+    let align_items = if s.align_items == css::AlignItems::Stretch && !s.align_items_stretch {
         "normal".into()
     } else {
         keyword(s.align_items)
