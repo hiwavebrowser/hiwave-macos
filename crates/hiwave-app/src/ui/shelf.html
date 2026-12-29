@@ -12,51 +12,38 @@
         }
 
         :root {
-            /* Backgrounds (dark slate) */
-            --bg-primary: #0f172a;
-            --bg-secondary: #1e293b;
-            --bg-tertiary: #334155;
-            --bg-elevated: #475569;
+            color-scheme: dark;
 
-            /* Teal/Cyan Accent */
-            --accent: #06b6d4;
+            /* Abyssal Ocean & Forge Palette */
+            --bg-primary: #020611;
+            --bg-deep: #060e20;
+            --bg-secondary: #0b162e;
+            --bg-tertiary: #112040;
+            --bg-elevated: #172b54;
+
+            /* Wave Sky / Cyan Accent */
+            --accent: #38bdf8;
             --accent-hover: #22d3ee;
-            --accent-dark: #0891b2;
-            --accent-subtle: rgba(6, 182, 212, 0.08);
-            --accent-medium: rgba(6, 182, 212, 0.15);
+            --accent-dark: #0284c7;
+            --accent-subtle: rgba(56, 189, 248, 0.10);
+            --accent-medium: rgba(56, 189, 248, 0.18);
 
             /* Text */
-            --text-primary: #f1f5f9;
+            --text-primary: #f8fafc;
             --text-secondary: #cbd5e1;
             --text-muted: #94a3b8;
             --text-disabled: #64748b;
 
             /* Borders */
-            --border: #1f2937;
-            --border-subtle: #16213e;
-            --border-focus: #475569;
-        }
-
-        @keyframes flowGlow {
-            0%, 100% { box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.2); }
-            50% { box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.4), 0 0 20px rgba(6, 182, 212, 0.2); }
-        }
-
-        @keyframes ripple {
-            0% {
-                transform: scale(0.8);
-                opacity: 0.8;
-            }
-            100% {
-                transform: scale(2);
-                opacity: 0;
-            }
+            --border: rgba(148, 163, 184, 0.18);
+            --border-subtle: rgba(148, 163, 184, 0.11);
+            --border-focus: rgba(56, 189, 248, 0.45);
         }
 
         @keyframes slideIn {
             from {
                 opacity: 0;
-                transform: translateY(-10px);
+                transform: translateY(-6px);
             }
             to {
                 opacity: 1;
@@ -71,28 +58,32 @@
         }
 
         body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-            background: var(--bg-secondary);
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+            background: linear-gradient(180deg, #071024 0%, #040a18 100%);
             color: var(--text-primary);
             user-select: none;
             display: flex;
             flex-direction: column;
+            border-top: 1px solid rgba(56, 189, 248, 0.24);
         }
 
-        /* Shelf header with drag handle */
+        /* Shelf header */
         .shelf-header {
             display: flex;
             align-items: center;
             justify-content: space-between;
             padding: 8px 16px;
-            background: var(--bg-tertiary);
+            background: rgba(11, 22, 46, 0.85);
             border-bottom: 1px solid var(--border);
         }
 
         .shelf-title {
-            font-size: 12px;
+            font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+            font-size: 11px;
             font-weight: 600;
-            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.12em;
+            color: var(--accent);
         }
 
         .shelf-close {
@@ -105,15 +96,14 @@
             border: none;
             color: var(--text-muted);
             cursor: pointer;
-            border-radius: 4px;
+            border-radius: 6px;
             font-size: 16px;
-            transition: all 0.2s ease;
+            transition: background 0.15s ease, color 0.15s ease;
         }
 
         .shelf-close:hover {
-            background: var(--bg-primary);
-            color: var(--accent-hover);
-            transform: rotate(90deg);
+            background: rgba(148, 163, 184, 0.15);
+            color: var(--text-primary);
         }
 
         /* Command palette */
@@ -127,39 +117,28 @@
         .command-input-wrapper {
             display: flex;
             align-items: center;
-            background: var(--bg-tertiary);
-            border: 1px solid var(--border);
-            border-radius: 8px;
-            padding: 0 12px;
+            background: #030816;
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            border-radius: 10px;
+            padding: 0 13px;
             margin-bottom: 12px;
-            transition: all 0.3s ease;
+            box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
             position: relative;
         }
 
-        .command-input-wrapper::after {
-            content: '';
-            position: absolute;
-            inset: -2px;
-            border-radius: 10px;
-            background: linear-gradient(135deg, var(--accent), var(--accent-hover));
-            opacity: 0;
-            z-index: -1;
-            transition: opacity 0.3s ease;
-        }
-
         .command-input-wrapper:focus-within {
-            border-color: var(--accent);
-            animation: flowGlow 2s ease-in-out infinite;
-        }
-
-        .command-input-wrapper:focus-within::after {
-            opacity: 0.15;
+            border-color: var(--accent-hover);
+            box-shadow:
+                0 0 0 3px rgba(34, 211, 238, 0.16),
+                inset 0 1px 2px rgba(0, 0, 0, 0.35);
         }
 
         .command-input-icon {
             color: var(--text-muted);
             margin-right: 10px;
-            transition: color 0.2s ease;
+            transition: color 0.15s ease;
+            flex-shrink: 0;
         }
 
         .command-input-wrapper:focus-within .command-input-icon {
@@ -173,12 +152,12 @@
             outline: none;
             color: var(--text-primary);
             font-size: 14px;
-            padding: 12px 0;
+            padding: 10px 0;
             font-family: inherit;
         }
 
         .command-input::placeholder {
-            color: var(--text-muted);
+            color: var(--text-disabled);
         }
 
         .command-results {
@@ -186,61 +165,41 @@
             overflow-y: auto;
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-            gap: 4px;
+            gap: 6px;
             align-content: start;
-            animation: slideIn 0.3s ease-out;
+            animation: slideIn 0.2s ease-out;
         }
 
         .command-item {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 8px 10px;
-            border-radius: 6px;
+            padding: 9px 11px;
+            border-radius: 9px;
             cursor: pointer;
-            transition: all 0.2s ease;
-            background: var(--bg-tertiary);
+            transition: background 0.14s ease, border-color 0.14s ease;
+            background: rgba(11, 22, 46, 0.82);
             min-width: 0;
-            border: 1px solid transparent;
+            border: 1px solid var(--border-subtle);
             position: relative;
             overflow: hidden;
         }
 
-        .command-item::before {
-            content: '';
-            position: absolute;
-            top: 50%;
-            left: 50%;
-            width: 0;
-            height: 0;
-            border-radius: 50%;
-            background: rgba(6, 182, 212, 0.3);
-            transform: translate(-50%, -50%);
-            transition: width 0.3s ease, height 0.3s ease;
-        }
-
         .command-item:hover {
-            background: var(--bg-elevated);
-            border-color: rgba(6, 182, 212, 0.3);
-            transform: translateX(2px);
+            background: var(--bg-tertiary);
+            border-color: rgba(56, 189, 248, 0.34);
         }
 
         .command-item.selected {
-            background: var(--accent);
-            border-color: var(--accent-hover);
-            box-shadow: 0 4px 12px rgba(6, 182, 212, 0.3);
-        }
-
-        .command-item.selected::before {
-            width: 100%;
-            height: 100%;
-            animation: ripple 0.6s ease-out;
+            background: linear-gradient(135deg, rgba(14, 165, 233, 0.28), rgba(34, 211, 238, 0.14));
+            border-color: rgba(56, 189, 248, 0.55);
+            box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.2);
         }
 
         .command-item-left {
             display: flex;
             flex-direction: column;
-            gap: 1px;
+            gap: 2px;
             min-width: 0;
             flex: 1;
             position: relative;
@@ -248,46 +207,49 @@
         }
 
         .command-item-name {
-            font-size: 12px;
+            font-size: 12.5px;
             font-weight: 500;
+            color: var(--text-primary);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
         }
 
         .command-item-category {
-            font-size: 9px;
+            font-size: 10px;
             color: var(--text-muted);
-            transition: color 0.2s ease;
+            transition: color 0.15s ease;
         }
 
         .command-item:hover .command-item-category,
         .command-item.selected .command-item-category {
-            color: rgba(255,255,255,0.7);
+            color: #bae6fd;
         }
 
         .command-item-shortcut {
             font-size: 10px;
-            color: var(--text-muted);
-            font-family: monospace;
-            background: var(--bg-primary);
-            padding: 2px 5px;
-            border-radius: 3px;
-            margin-left: 6px;
+            color: var(--text-secondary);
+            font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+            background: rgba(2, 6, 17, 0.72);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            padding: 2px 6px;
+            border-radius: 5px;
+            margin-left: 8px;
             flex-shrink: 0;
             position: relative;
             z-index: 1;
-            transition: all 0.2s ease;
+            transition: all 0.15s ease;
         }
 
         .command-item:hover .command-item-shortcut {
-            background: rgba(0, 0, 0, 0.3);
-            color: var(--text-secondary);
+            border-color: rgba(56, 189, 248, 0.34);
+            color: var(--text-primary);
         }
 
         .command-item.selected .command-item-shortcut {
-            background: rgba(255,255,255,0.2);
-            color: white;
+            background: rgba(56, 189, 248, 0.2);
+            border-color: rgba(56, 189, 248, 0.45);
+            color: var(--text-primary);
         }
 
         .command-empty {

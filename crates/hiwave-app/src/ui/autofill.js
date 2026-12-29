@@ -65,14 +65,14 @@
         autofillPopup.style.cssText = `
             position: fixed;
             z-index: 2147483647;
-            background: #1e293b;
-            border: 1px solid #334155;
-            border-radius: 8px;
-            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+            background: linear-gradient(155deg, #0d1b36, #060e20);
+            border: 1px solid rgba(56, 189, 248, 0.32);
+            border-radius: 12px;
+            box-shadow: 0 18px 44px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.07);
             padding: 8px;
             min-width: 250px;
             max-width: 350px;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
             font-size: 14px;
         `;
 
@@ -100,13 +100,13 @@
             const id = String(entry && entry.id);
             const item = document.createElement('div');
             item.style.cssText = `
-                padding: 10px 12px;
-                border-radius: 6px;
+                padding: 9px 12px;
+                border-radius: 8px;
                 cursor: pointer;
-                color: #f1f5f9;
-                transition: background 0.1s;
+                color: #f8fafc;
+                transition: background 0.12s;
             `;
-            item.onmouseenter = () => item.style.background = '#334155';
+            item.onmouseenter = () => item.style.background = 'rgba(56, 189, 248, 0.14)';
             item.onmouseleave = () => item.style.background = 'transparent';
             const name = document.createElement('div');
             name.style.fontWeight = '500';

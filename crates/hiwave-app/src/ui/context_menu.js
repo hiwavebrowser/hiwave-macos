@@ -16,24 +16,24 @@
         .hiwave-context-menu {
             position: fixed;
             z-index: 2147483647;
-            background: #1e293b;
-            border: 1px solid #334155;
-            border-radius: 10px;
-            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+            background: linear-gradient(155deg, #0d1b36, #060e20);
+            border: 1px solid rgba(148, 163, 184, 0.24);
+            border-radius: 12px;
+            box-shadow: 0 18px 44px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.07);
             padding: 6px;
-            color: #e2e8f0;
+            color: #f8fafc;
             display: flex;
             flex-direction: column;
             gap: 2px;
-            min-width: 180px;
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            min-width: 192px;
+            font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
             font-size: 13px;
             opacity: 0;
             visibility: hidden;
             pointer-events: none;
-            transform: scale(0.95) translateY(-4px);
+            transform: scale(0.96) translateY(-4px);
             transform-origin: top left;
-            transition: opacity 0.15s ease, visibility 0.15s ease, transform 0.15s ease;
+            transition: opacity 0.14s ease, visibility 0.14s ease, transform 0.14s ease;
         }
         .hiwave-context-menu.visible {
             opacity: 1;
@@ -44,28 +44,28 @@
         .hiwave-context-menu-item {
             background: transparent;
             border: none;
-            border-radius: 6px;
-            color: #94a3b8;
+            border-radius: 7px;
+            color: #cbd5e1;
             text-align: left;
-            padding: 8px 12px;
+            padding: 7px 11px;
             cursor: pointer;
             display: flex;
             align-items: center;
             gap: 10px;
-            transition: all 0.15s ease;
+            transition: background 0.14s ease, color 0.14s ease;
             width: 100%;
         }
         .hiwave-context-menu-item:hover {
-            background: #334155;
-            color: #f1f5f9;
+            background: rgba(56, 189, 248, 0.14);
+            color: #f8fafc;
         }
         .hiwave-context-menu-item:active {
             transform: scale(0.98);
         }
         .hiwave-context-menu-item.disabled {
-            color: #475569;
+            color: #64748b;
             cursor: default;
-            opacity: 0.5;
+            opacity: 0.45;
         }
         .hiwave-context-menu-item.disabled:hover {
             background: transparent;
@@ -73,11 +73,12 @@
         .hiwave-context-menu-item .icon {
             width: 18px;
             text-align: center;
-            font-size: 14px;
+            font-size: 13px;
+            color: #38bdf8;
         }
         .hiwave-context-menu-divider {
             height: 1px;
-            background: #334155;
+            background: rgba(148, 163, 184, 0.14);
             margin: 4px 8px;
         }
     `;
