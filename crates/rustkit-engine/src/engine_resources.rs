@@ -105,9 +105,8 @@ pub(crate) async fn fetch_raster_image(
 /// ([`Engine::plan_image_loads`]). It owns its parts, so the fetch can
 /// outlive the call that planned it.
 pub(crate) struct ImagePlan {
-    /// Raster images (and anything not named `.svg`).
+    /// Unique image URLs in submission order, independent of file format.
     pub(crate) pending: Vec<Url>,
-    pub(crate) svg_urls: Vec<Url>,
     /// Images already in a cache that the pass counts as loaded.
     pub(crate) already_loaded: usize,
     /// The URLs only an `<img>` outside the document asks for (E54).
@@ -136,7 +135,7 @@ pub(crate) struct ImagePlan {
 impl ImagePlan {
     /// Nothing to fetch and nothing to lay out for.
     pub(crate) fn is_empty(&self) -> bool {
-        self.pending.is_empty() && self.svg_urls.is_empty() && self.already_loaded == 0
+        self.pending.is_empty() && self.already_loaded == 0
     }
 }
 
@@ -734,15 +733,7 @@ impl Engine {
 
         let deadline = self.subresource_deadline();
         let referrer = self.subresource_referrer(id);
-        let mut late = self.spawn_nonblocking_stylesheets(
-            id,
-            nonblocking_requests,
-            &referrer,
-            deadline,
-            &view.inspector,
-            view.url.as_ref(),
-        );
-        let fetches = blocking_requests
+        let mut fetches = blocking_requests
             .into_iter()
             .map(|request| {
                 let mut get = referrer.get_for(request.url.clone(), RequestDestination::Style);
@@ -769,12 +760,23 @@ impl Engine {
                     }
                 }
             });
-        let fetched: Vec<_> = futures::stream::iter(fetches)
-            .buffer_unordered(MAX_CONCURRENT_CSS_LOADS)
-            .collect()
-            .await;
+        // Submit the first render-blocking window before speculative work
+        // can claim network slots. Refill on completion, independent of URL order.
+        let mut active: futures::stream::FuturesUnordered<_> =
+            fetches.by_ref().take(MAX_CONCURRENT_CSS_LOADS).collect();
+        let mut late = self.spawn_nonblocking_stylesheets(
+            id,
+            nonblocking_requests,
+            &referrer,
+            deadline,
+            &view.inspector,
+            view.url.as_ref(),
+        );
         let mut sheets = std::collections::HashMap::new();
-        for (request, outcome) in fetched {
+        while let Some((request, outcome)) = active.next().await {
+            if let Some(fetch) = fetches.next() {
+                active.push(fetch);
+            }
             match outcome {
                 Ok(sheet) => {
                     sheets.insert(request, sheet);
@@ -1253,14 +1255,12 @@ impl Engine {
             false => std::collections::HashSet::new(),
         };
         let inspector = view.inspector.clone();
-        for (_, url) in &backgrounds {
-            offscreen.remove(url);
-        }
         let mut posters = Self::video_posters(document.as_ref(), base_url);
         answered += self.ask_for_blobs(id, &mut posters).1;
         let posters: Vec<(String, Url)> = posters.into_iter().map(|(_, src, url)| (src, url)).collect();
         for (_, url) in backgrounds.iter().chain(&posters) {
             image_sets.remove(url);
+            offscreen.remove(url);
         }
         images.extend(backgrounds);
         images.extend(posters);
@@ -1278,7 +1278,6 @@ impl Engine {
         }
 
         let mut pending = Vec::new();
-        let mut svg_urls = Vec::new();
         // An image whose picture was there before the store's answer paints it (or stops to) with a layout.
         let mut loaded = answered;
         let mut requested = std::collections::HashSet::new();
@@ -1294,22 +1293,18 @@ impl Engine {
             if !requested.insert(url.clone()) {
                 continue;
             }
-            // SVG is vector content: ImageManager's raster decode rejects it
-            // ("Unknown image format", every Wikipedia logo in the live
-            // session). Routed by URL extension here; SVG served from an
-            // extensionless URL goes to the raster lane, which hands it
-            // back by its `image/svg+xml` type (ImageError::Svg).
-            if url.path().to_ascii_lowercase().ends_with(".svg") {
-                svg_urls.push(url);
-            } else {
-                pending.push(url);
-            }
+            pending.push(url);
+        }
+        // Detached Image objects still receive events, but must not jump
+        // ahead of the document's backgrounds and video posters.
+        if !offscreen.is_empty() {
+            pending.sort_by_key(|url| offscreen.contains(url));
         }
         if let Some(view) = self.views.get(&id) {
             // Nor given up on: its elements hear what this request brings.
             let mut loaded = view.lay.loaded_images.borrow_mut();
             if !loaded.gave_up.is_empty() {
-                for url in pending.iter().chain(&svg_urls) {
+                for url in pending.iter() {
                     loaded.gave_up.remove(url.as_str());
                 }
             }
@@ -1320,7 +1315,7 @@ impl Engine {
                 // A URL asked for again is in flight again, not failed.
                 // If it fails again, its elements hear so again.
                 let mut again = false;
-                for url in pending.iter().chain(&svg_urls) {
+                for url in pending.iter() {
                     again |= failed.urls.remove(url.as_str());
                 }
                 if again {
@@ -1341,11 +1336,10 @@ impl Engine {
             }
         }
 
-        let blobs = self.blobs_of(id, pending.iter().chain(&svg_urls));
+        let blobs = self.blobs_of(id, pending.iter());
         let budget = std::time::Duration::from_millis(self.config.subresource_budget_ms);
         Ok(Some(ImagePlan {
             pending,
-            svg_urls,
             already_loaded: loaded,
             offscreen,
             wait_until: tokio::time::Instant::now() + budget,
@@ -1642,7 +1636,6 @@ impl Engine {
     pub(crate) fn start_planned_images(plan: ImagePlan) -> Vec<script_net::LiveFuture<FetchedImages>> {
         let ImagePlan {
             pending,
-            svg_urls,
             already_loaded,
             offscreen,
             wait_until: _,
@@ -1663,9 +1656,11 @@ impl Engine {
         if already_loaded > 0 {
             started.push(Box::pin(std::future::ready(FetchedImages::loaded(already_loaded, Vec::new()))));
         }
-        let svgs = svg_urls.into_iter().map(|url| (url, true));
-        let rasters = pending.into_iter().map(|url| (url, false));
-        for (url, svg) in svgs.chain(rasters) {
+        for url in pending {
+            // Choose the decoder without moving SVGs ahead of earlier rasters.
+            // Extensionless SVGs still go through the MIME-type fallback.
+            let path = url.path().as_bytes();
+            let svg = path.len() >= 4 && path[path.len() - 4..].eq_ignore_ascii_case(b".svg");
             let blob = blobs.remove(&url);
             let from_set = image_sets.contains(&url);
             let job = ImageJob {

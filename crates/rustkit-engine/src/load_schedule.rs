@@ -349,18 +349,22 @@ impl Engine {
         let mut blocking = Vec::new();
         let mut nonblocking = Vec::new();
         for link in links {
-            if !seen.insert(link.request.clone()) {
+            if seen.contains(&link.request) {
                 continue;
             }
             let matches_media = document
                 .get_node(link.owner)
                 .is_none_or(|n| stylesheet_media_matches(&n, viewport));
             if matches_media {
+                seen.insert(link.request.clone());
                 blocking.push(link.request.clone());
             } else {
                 nonblocking.push(link.request.clone());
             }
         }
+        // A print link can precede a screen link to the same sheet. Give the
+        // first matching owner the fetch slot while keeping every cascade owner.
+        nonblocking.retain(|request| seen.insert(request.clone()));
         (seen, blocking, nonblocking)
     }
 
@@ -538,13 +542,16 @@ impl Engine {
         }
         let flush_images = self.coalesce_live_image_relayout(id, arrived, next_timer_ms);
         if flush_images > 0 {
+            // A late stylesheet or font may have changed the display list
+            // since discovery. Only carry forward an already current plan.
+            let planned = self.views.get(&id).is_some_and(|v| v.images_planned_for == v.frame_generation);
             info!(count = flush_images, "Loaded images added by live page scripts");
             let mut relaid = false;
             match self.relayout_for(id, RelayoutCause::ImageLoaded { count: flush_images }) {
                 Ok(()) => relaid = true,
                 Err(e) => debug!(?id, error = %e, "relayout after live images failed"),
             }
-            if let Some(view) = self.views.get_mut(&id) {
+            if let Some(view) = self.views.get_mut(&id).filter(|_| planned && relaid) {
                 view.images_planned_for = view.frame_generation;
             }
             return relaid;
@@ -564,23 +571,22 @@ impl Engine {
         };
         if arrived > 0 {
             view.pending_image_relayout_count += arrived;
-            view.pending_image_relayout_since
-                .get_or_insert_with(std::time::Instant::now);
         }
-        let due = view.pending_image_relayout_count > 0
-            && (view.live_images.is_empty()
-                || view
-                    .pending_image_relayout_since
-                    .is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(LIVE_FRAME_MS)));
-        if due {
-            view.pending_image_relayout_since = None;
-            std::mem::take(&mut view.pending_image_relayout_count)
-        } else {
-            if view.pending_image_relayout_count > 0 {
-                *next_timer_ms = Some(next_timer_ms.map_or(LIVE_FRAME_MS, |ms| ms.min(LIVE_FRAME_MS)));
+        if view.pending_image_relayout_count == 0 {
+            return 0;
+        }
+        // Another live turn (e.g. video) must not restart the full frame wait.
+        if !view.live_images.is_empty() {
+            let since = view.pending_image_relayout_since.get_or_insert_with(std::time::Instant::now);
+            let elapsed = since.elapsed().as_millis();
+            if elapsed < u128::from(LIVE_FRAME_MS) {
+                let remaining = LIVE_FRAME_MS - elapsed as u64;
+                *next_timer_ms = Some(next_timer_ms.map_or(remaining, |ms| ms.min(remaining)));
+                return 0;
             }
-            0
         }
+        view.pending_image_relayout_since = None;
+        std::mem::take(&mut view.pending_image_relayout_count)
     }
 }
 
