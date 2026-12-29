@@ -1450,6 +1450,9 @@ mod attr_value_escape_tests;
 #[path = "tests/css_has_tests.rs"]
 mod css_has_tests;
 #[cfg(test)]
+#[path = "tests/stylebench_tests.rs"]
+mod stylebench_tests;
+#[cfg(test)]
 #[path = "tests/container_query_tests.rs"]
 mod container_query_tests;
 #[cfg(test)]

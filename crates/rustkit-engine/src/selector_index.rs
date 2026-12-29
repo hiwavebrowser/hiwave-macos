@@ -695,7 +695,8 @@ pub(crate) struct WalkState {
     pub(crate) focus_visible: bool,
     /// `nearest_earlier_sibling_matching` by (compound address, raw NodeId
     /// it looks back from, inclusive): the nearest element at or before it
-    /// that matches. Valid for one scope: the DOM, checkedness and the
+    /// that ends a matching run, stored as its leftmost sibling.
+    /// Valid for one scope: the DOM, checkedness and the
     /// prepared selectors (kept by the rule index or the query) stand
     /// still in it. None outside a scope: nothing is kept.
     pub(crate) memo: Option<HashMap<(usize, usize), Option<Rc<Node>>>>,
@@ -926,15 +927,16 @@ pub(crate) fn dom_sibling_key(node: &Rc<Node>) -> Option<SiblingKey> {
     Some((tag, classes, attributes.get("id").cloned(), state))
 }
 
-/// The nearest element sibling before `from` that `test` (a `~` step's
-/// compound, as the sibling) accepts. Memoised in the scope's [`WalkState`]:
+/// Return the left edge of the nearest matching sibling run before `from`.
+/// `test` includes any adjacent steps to the left of the general sibling.
+/// Memoised in the scope's [`WalkState`]:
 /// every subject under one parent asks it, and a compound that matches no
 /// sibling (`.absent ~ li span`) would rescan them all per subject. The
 /// siblings share their ancestors, so the answer is the same for all.
 pub(crate) fn nearest_earlier_sibling_matching(
     from: &Rc<Node>,
     compound: &AncestorCompound,
-    test: &dyn Fn(&Rc<Node>) -> bool,
+    test: &dyn Fn(Rc<Node>) -> Option<Rc<Node>>,
 ) -> Option<Rc<Node>> {
     let id = compound as *const AncestorCompound as usize;
     let mut visited: Vec<usize> = Vec::new();
@@ -946,8 +948,8 @@ pub(crate) fn nearest_earlier_sibling_matching(
             break hit;
         }
         visited.push(n.id.raw());
-        if test(&n) {
-            break Some(n);
+        if let Some(left) = test(n.clone()) {
+            break Some(left);
         }
         at = previous_element_sibling(&n);
     };
