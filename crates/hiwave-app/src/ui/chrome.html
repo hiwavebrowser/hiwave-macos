@@ -6097,6 +6097,13 @@
                         if (document.activeElement !== urlInput && !urlInputWasFocused) {
                             if (urlInput.value !== shown) urlInput.value = shown;
                         }
+                    } else {
+                        urlBarPageUrl = '';
+                        activeTabId = null;
+                        if (document.activeElement !== urlInput && !urlInputWasFocused) {
+                            if (urlInput.value !== '') urlInput.value = '';
+                        }
+                        setDocumentTitle('HiWave');
                     }
                 } catch (e) { console.log('[UrlBar] sync skipped:', e); }
                 currentTabs = tabs;
