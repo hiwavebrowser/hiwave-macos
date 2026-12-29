@@ -723,8 +723,15 @@ impl Engine {
         let base_url = base_url.as_ref();
         let viewport = self.view_viewport(id);
         let links = self.discover_stylesheet_links(document.as_ref(), base_url);
-        let (seen, blocking_requests, nonblocking_requests) =
+        let (seen, mut blocking_requests, mut nonblocking_requests) =
             Self::partition_stylesheet_links(document.as_ref(), &links, viewport);
+
+        // A capture has no live turn to collect nonmatching sheets. Fetch
+        // them after matching requests in the same bounded queue so a resize
+        // or a script changing media can activate them without another load.
+        if !self.config.post_load_requests_live {
+            blocking_requests.append(&mut nonblocking_requests);
+        }
 
         // link_sheets reconstructs the cascade from the links in document order.
         // Refill a network slot as soon as any sheet completes.
@@ -1267,17 +1274,17 @@ impl Engine {
         if only_new {
             images.retain(|(_, url)| !view.images_attempted.contains(url));
         }
-        let discovered: Vec<Url> = images.iter().map(|(_, url)| url.clone()).collect();
         if let Some(view) = self.views.get_mut(&id) {
             // A full pass starts the record over: it is the first thing a
             // navigation's subresource load does with the new document.
             if !only_new {
                 view.images_attempted.clear();
             }
-            view.images_attempted.extend(discovered);
+            view.images_attempted.extend(images.iter().map(|(_, url)| url.clone()));
         }
 
         let mut pending = Vec::new();
+        let mut detached_pending = Vec::new();
         // An image whose picture was there before the store's answer paints it (or stops to) with a layout.
         let mut loaded = answered;
         let mut requested = std::collections::HashSet::new();
@@ -1293,13 +1300,15 @@ impl Engine {
             if !requested.insert(url.clone()) {
                 continue;
             }
-            pending.push(url);
+            if offscreen.contains(&url) {
+                detached_pending.push(url);
+            } else {
+                pending.push(url);
+            }
         }
         // Detached Image objects still receive events, but must not jump
         // ahead of the document's backgrounds and video posters.
-        if !offscreen.is_empty() {
-            pending.sort_by_key(|url| offscreen.contains(url));
-        }
+        pending.append(&mut detached_pending);
         if let Some(view) = self.views.get(&id) {
             // Nor given up on: its elements hear what this request brings.
             let mut loaded = view.lay.loaded_images.borrow_mut();

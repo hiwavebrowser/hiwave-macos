@@ -385,9 +385,13 @@ fn image_plan_keeps_first_use_across_formats_and_deduplicates_posters() {
         <img src='https://example.test/mark.SVG'>\
         <img src='https://example.test/hero.png'>\
         <video poster='https://example.test/poster.jpg'></video>").unwrap();
+    engine.execute_script(view, "var preload=new Image(), shared=new Image();        preload.src='https://example.test/later.png';shared.src='https://example.test/poster.jpg';0").unwrap();
+    engine.note_image_writes(view);
     let plan = engine.plan_image_loads(view, false).unwrap().unwrap();
+    assert_eq!(plan.offscreen.len(), 1);
+    assert!(plan.offscreen.iter().any(|url| url.path() == "/later.png"));
     let paths: Vec<_> = plan.pending.iter().map(Url::path).collect();
-    assert_eq!(paths, ["/hero.png", "/mark.SVG", "/poster.jpg"]);
+    assert_eq!(paths, ["/hero.png", "/mark.SVG", "/poster.jpg", "/later.png"]);
 }
 
 #[test]
