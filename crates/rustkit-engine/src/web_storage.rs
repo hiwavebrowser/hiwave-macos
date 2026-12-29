@@ -560,15 +560,6 @@ pub(crate) fn flush() -> bool {
     disk.map_or(true, |disk| disk.flush(FLUSH_TIMEOUT))
 }
 
-/// Tests: forget a `localStorage` area held in memory, as a restart of the app would; the next
-/// document of its partition reads it from disk again.
-#[cfg(test)]
-pub(crate) fn forget_in_memory(partition: &Partition) {
-    with(|s| {
-        s.local.remove(partition);
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

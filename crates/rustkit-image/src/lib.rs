@@ -332,10 +332,6 @@ pub struct ImageManager {
     /// The most pixels one image may have ([`MAX_IMAGE_PIXELS`])
     max_pixels: u64,
 
-    /// Maximum memory cache size in bytes
-    #[allow(dead_code)]
-    max_cache_bytes: usize,
-
     /// Where fetched images are decoded, off the page thread.
     decode_pool: Arc<DecodePool>,
 
@@ -371,7 +367,6 @@ impl ImageManager {
             pending: Arc::new(RwLock::new(HashMap::new())),
             request_tx,
             max_pixels: MAX_IMAGE_PIXELS,
-            max_cache_bytes: 256 * 1024 * 1024, // 256MB
             decode_pool,
             response_urls: Arc::new(RwLock::new(HashMap::new())),
         }
@@ -674,6 +669,11 @@ impl ImageManager {
         let _ = self.request_tx.try_send(ImageRequest::new(url));
     }
 
+    /// Start supplying pixels for a new document, retiring the previous document's working set.
+    pub fn begin_page(&self) {
+        self.cache.write().unwrap().begin_page();
+    }
+
     /// Clear the cache
     pub fn clear_cache(&self) {
         self.cache.write().unwrap().clear();
@@ -682,6 +682,12 @@ impl ImageManager {
     /// Get cache statistics
     pub fn cache_stats(&self) -> CacheStats {
         self.cache.read().unwrap().stats()
+    }
+
+    /// Monotonic count of `begin_page()` transitions so GPU texture caches can purge
+    /// outgoing-page textures on same-site navigations.
+    pub fn page_generation(&self) -> u64 {
+        self.cache.read().unwrap().page_generation()
     }
 
     /// How many times the memory cache changed ([`ImageCache::changes`]): it moves whenever an
@@ -709,9 +715,12 @@ impl ImageManager {
             return Ok(cached);
         }
 
-        // For data URLs, decode synchronously
+        // For data URLs, decode synchronously and cache so repeated data: icons/sprites don't
+        // re-decode on every layout/paint pass.
         if url.scheme() == "data" {
-            return self.decode_data_url(&url);
+            let decoded = self.decode_data_url(&url)?;
+            self.cache.write().unwrap().insert(url, Arc::clone(&decoded));
+            return Ok(decoded);
         }
 
         Err(Self::not_fetched(&url))

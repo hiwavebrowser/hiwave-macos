@@ -25,7 +25,7 @@
         Object.defineProperty(NodeFilter, 'FILTER_ACCEPT', { value: FILTER_ACCEPT, enumerable: true });
         Object.defineProperty(NodeFilter, 'FILTER_REJECT', { value: FILTER_REJECT, enumerable: true });
         Object.defineProperty(NodeFilter, 'FILTER_SKIP', { value: FILTER_SKIP, enumerable: true });
-        Object.defineProperty(NodeFilter, Symbol.toStringTag, { value: 'NodeFilter' });
+        Object.defineProperty(NodeFilter, Symbol.toStringTag, { value: 'NodeFilter', configurable: true });
         Object.defineProperty(g, 'NodeFilter', { value: NodeFilter, writable: true, configurable: true, enumerable: false });
     }
 

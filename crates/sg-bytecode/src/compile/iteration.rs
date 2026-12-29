@@ -387,6 +387,12 @@ impl<'a> Body<'a, '_> {
         args.iter().any(|e| matches!(e, Expression::Spread(_)))
     }
 
+    /// Whether a call's arguments should pass through an array: either `...spread` is present or holding every
+    /// argument simultaneously in near registers would exhaust the 256-register window.
+    pub(super) fn uses_list(&self, args: &[Expression]) -> bool {
+        Self::spreads(args) || self.top + args.len() > 192
+    }
+
     /// Evaluates a call's arguments into a new array, and returns its register.
     pub(super) fn argument_list(&mut self, args: &[Expression]) -> R<u8> {
         let list = self.temp()?;

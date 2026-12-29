@@ -25,7 +25,8 @@ pub struct AttrMap {
     /// Every name in `pairs`, from the first time there are more than
     /// `NAME_SET_FROM` until the map is cleared. Exactly those names:
     /// every change to `pairs` changes it too.
-    names: Option<std::collections::HashSet<String>>,
+    // Keep the hash table header out of every node until the threshold is crossed.
+    names: Option<Box<std::collections::HashSet<String>>>,
 }
 
 const NAME_SET_FROM: usize = 32;
@@ -94,7 +95,7 @@ impl AttrMap {
                 if self.names.is_some() || self.pairs.len() >= NAME_SET_FROM {
                     let pairs = &self.pairs;
                     self.names
-                        .get_or_insert_with(|| pairs.iter().map(|(n, _)| n.clone()).collect())
+                        .get_or_insert_with(|| Box::new(pairs.iter().map(|(n, _)| n.clone()).collect()))
                         .insert(name.clone());
                 }
                 self.pairs.push((name, value));
@@ -114,8 +115,8 @@ impl AttrMap {
 
     pub fn retain(&mut self, mut keep: impl FnMut(&String, &mut String) -> bool) {
         self.pairs.retain_mut(|(n, v)| keep(n, v));
-        if self.names.is_some() {
-            self.names = Some(self.pairs.iter().map(|(n, _)| n.clone()).collect());
+        if let Some(names) = self.names.as_deref_mut() {
+            *names = self.pairs.iter().map(|(n, _)| n.clone()).collect();
         }
     }
 
@@ -180,7 +181,7 @@ impl From<std::collections::HashMap<String, String>> for AttrMap {
     fn from(map: std::collections::HashMap<String, String>) -> Self {
         let mut pairs: Vec<(String, String)> = map.into_iter().collect();
         pairs.sort();
-        let names = (pairs.len() > NAME_SET_FROM).then(|| pairs.iter().map(|(n, _)| n.clone()).collect());
+        let names = (pairs.len() > NAME_SET_FROM).then(|| Box::new(pairs.iter().map(|(n, _)| n.clone()).collect()));
         Self { pairs, names }
     }
 }
@@ -234,7 +235,7 @@ mod tests {
             assert!(map.contains_key(name), "{step}: contains_key({name})");
             assert_eq!(&map[name.as_str()], value, "{step}: index {name}");
         }
-        if let Some(names) = &map.names {
+        if let Some(names) = map.names.as_deref() {
             assert_eq!(names, &seen, "{step}: the name set is the pairs' names");
         }
         assert!(map.get("never-set").is_none(), "{step}");

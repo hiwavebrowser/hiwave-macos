@@ -84,15 +84,43 @@ pub(crate) fn image_loader(
             return None;
         }
         let doc = [&svgs, &data_svgs].into_iter().find_map(|svgs| svgs.lock().ok()?.get(url).cloned());
-        let url = url::Url::parse(url).ok()?;
-        let hops = images.response_urls(&url);
+        let parsed = url::Url::parse(url).ok()?;
+        let hops = images.response_urls(&parsed);
         if let Some(doc) = doc {
-            return svg_bitmap(&doc, size).map(|b| (b, hops));
+            return svg_bitmap_cached(url, &doc, size).map(|b| (b, hops));
         }
-        let image = images.get_cached(&url)?;
+        let image = images.get_cached(&parsed)?;
         let frame = image.current_frame(std::time::Duration::ZERO);
         rustkit_bindings::canvas::CanvasBitmap::from_rgba(frame.width(), frame.height(), frame.data()).map(|b| (b, hops))
     })
+}
+
+/// Bounded cache of rasterized SVG bitmaps keyed by `(url, w, h)` so `drawImage(svg, ...)` in
+/// animation/render loops does not re-rasterize the same vector paths every frame.
+fn svg_bitmap_cached(
+    url: &str,
+    doc: &rustkit_svg::SvgDocument,
+    size: (u32, u32),
+) -> Option<rustkit_bindings::canvas::CanvasBitmap> {
+    use std::collections::VecDeque;
+    const MAX_ENTRIES: usize = 64;
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<VecDeque<((String, u32, u32), rustkit_bindings::canvas::CanvasBitmap)>>,
+    > = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Ok(guard) = cache.lock() {
+        if let Some((_, bmp)) = guard.iter().find(|((u, w, h), _)| u == url && (*w, *h) == size) {
+            return Some(bmp.clone());
+        }
+    }
+    let bmp = svg_bitmap(doc, size)?;
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= MAX_ENTRIES {
+            guard.pop_front();
+        }
+        guard.push_back(((url.to_string(), size.0, size.1), bmp.clone()));
+    }
+    Some(bmp)
 }
 
 /// `doc` rasterized at `size` (its natural size for `(0, 0)`, 300x150

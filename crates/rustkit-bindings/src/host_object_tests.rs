@@ -217,8 +217,8 @@ fn exercise(b: &DomBindings, doc: &Document, net: bool) {
     let _ = b.set_focus(None);
     let _ = b.wheel_blocks(para);
     let _ = b.fire_wheel_event(para, &mouse, 0.0, 10.0, true);
-    b.notify_scrolled();
-    b.notify_element_scrolled(para);
+    b.notify_scrolled().unwrap();
+    b.notify_element_scrolled(para).unwrap();
     let _ = b.tick_observers();
     let _ = b.fire_media_query_changes();
     let _ = b.fire_script_event(id("img"), "load");
@@ -336,7 +336,7 @@ fn net_bookkeeping_calls_nothing_a_page_replaced() {
 const HOST_NATIVES: &[&str] = &[
     "compileDocumentFunction", "runDocumentScript",
     "reportError", "unsupported", "base64Decode", "base64Encode", "binaryDecode", "binaryEncode", "blobGet",
-    "blobRevoke", "blobUrl", "takeBytes", "utf8Decode", "utf8Encode", "pixelsIn", "pixelsOut",
+    "blobRevoke", "blobUrl", "stashBytes", "takeBytes", "utf8Decode", "utf8Encode", "pixelsIn", "pixelsOut",
     // SYNC-XHR: a synchronous request (`__rk.net.requestSync`).
     "netSync",
     // DIALOGS: an alert, confirm or prompt (`web_dialogs.js`).

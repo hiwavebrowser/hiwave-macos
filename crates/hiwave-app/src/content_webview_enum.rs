@@ -66,6 +66,14 @@ impl ContentWebViewOps for ContentWebView {
         }
     }
 
+    fn set_close_rights(&self, opened_by_page: bool) {
+        match self {
+            ContentWebView::RustKit(v) => {
+                v.set_close_rights(opened_by_page);
+            }
+        }
+    }
+
     fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
         match self {
             ContentWebView::RustKit(v) => v.load_asked_by(url, by),

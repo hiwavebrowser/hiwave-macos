@@ -9,14 +9,14 @@
 //! results per box and, on a hit, writes the recorded OUTPUT fields back instead of laying the
 //! subtree out again.
 //!
-//! `RUSTKIT_LAYOUT_MEMO=off|verify|on`, default on (since batch 127; the batch-126 memo-on arm moved
+//! [`set_memo_mode`] overrides the default on this thread. The default is on (since batch 127; the batch-126 memo-on arm moved
 //! no campaign, board, A/B or WPT capture, and the verify corpus is clean):
 //! - `off`: nothing changes.
 //! - `verify`: never restores. When a restore would have applied, the subtree is laid out anyway and
 //!   compared with what the restore would have produced; any difference panics.
 //! - `on`: restores.
 //!
-//! `RUSTKIT_LAYOUT_MEMO_MIN=n` sets the smallest subtree (in descendant boxes) that is memoised
+//! [`set_memo_min_subtree`] sets the smallest subtree (in descendant boxes) that is memoised
 //! (default 1, since FLEX-MEMO: NewsSite's repeated flex containers are small rows; at 33 they
 //! bypassed the memo, and at 1 NewsSite-Nuxt/Next took about half the time with TipTap and Lit
 //! unchanged; the corpus has always run with 1 so every child layout is checked).
@@ -89,7 +89,7 @@ fn count(f: impl FnOnce(&mut MemoCounters)) {
         c.refused += d.refused;
         c.restored_boxes += d.restored_boxes;
     });
-    // Process-wide totals count only runs whose mode came from the environment (a corpus run),
+    // Process-wide totals count only runs using the default mode (a corpus run),
     // not the tests that set a mode on their thread.
     if MODE_OVERRIDE.with(|m| m.get()).is_none() {
         use std::sync::atomic::Ordering::Relaxed;
@@ -104,7 +104,7 @@ fn count(f: impl FnOnce(&mut MemoCounters)) {
 
 static TOTALS: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
 
-/// What the memo did in this process over every layout whose mode came from `RUSTKIT_LAYOUT_MEMO`
+/// What the memo did in this process over every layout using the default mode
 /// (not a per-thread override): the corpus run's evidence that it was exercised.
 pub fn memo_totals() -> MemoCounters {
     use std::sync::atomic::Ordering::Relaxed;
@@ -1109,7 +1109,7 @@ impl LayoutBox {
     /// memoises block children. A container nested directly in flex containers is laid out again
     /// at each level's measuring passes with the same inputs (NewsSite: ~3,800 flex-container
     /// layouts per forced layout for at most ~330 containers), and those calls never reached the
-    /// block-children memo. Same modes (`RUSTKIT_LAYOUT_MEMO`), same refusals (fixed or sticky
+    /// block-children memo. Same modes, same refusals (fixed or sticky
     /// descendants, a shared float context, tables), the container's own width and height restored
     /// with its descendants' outputs.
     pub(crate) fn flex_layout_memoised(

@@ -84,6 +84,7 @@ impl FakeHost {
             rgba: (0..64 * 48)
                 .flat_map(|_| [rgb[0], rgb[1], rgb[2], 255])
                 .collect(),
+            bgra: false,
         });
     }
 

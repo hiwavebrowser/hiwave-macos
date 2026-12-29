@@ -139,6 +139,7 @@ fn a_cross_origin_link_sheets_rules_throw_a_security_error() {
             redirect_chain: Vec::new(),
             redirect_headers: Vec::new(),
             any_address: false,
+            vary_headers: Vec::new(),
         },
     );
     let view = engine

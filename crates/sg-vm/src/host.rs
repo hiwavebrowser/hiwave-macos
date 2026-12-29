@@ -46,6 +46,10 @@ pub trait Host {
     fn locale(&self) -> Option<&str> {
         None
     }
+    /// The host's default IANA time zone identifier (e.g. `America/New_York`), if known.
+    fn time_zone_id(&self) -> Option<&str> {
+        None
+    }
     /// A call of `console.method` made a message, and this is its text.
     fn console(&self, _method: &str, _text: &str) {}
 }

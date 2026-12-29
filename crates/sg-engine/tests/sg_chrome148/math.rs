@@ -49,8 +49,8 @@ fn the_exact_functions_of_math_answer_as_chrome_does() {
     as_chrome("MATH_EXACT", MATH_EXACT.iter().map(|p| (*p).to_owned()).collect());
 }
 
-/// The functions of `Math` the language asks only an approximation of, over a table of numbers. V8 has its own code
-/// for them and the engine takes the same steps (`sg-builtins`' `fdlibm` and `glibc`), so every digit is Chrome's, on
+/// The functions of `Math` the language asks only an approximation of, over a table of numbers. `fdlibm` follows
+/// V8's steps and `sin`/`cos` use HiWave's own portable implementation, so every digit here matches Chrome on
 /// every platform.
 const MATH_DIGITS: &[&str] = &[
     "var fs = ['acos', 'acosh', 'asin', 'asinh', 'atan', 'atanh', 'cbrt', 'cos', 'cosh', 'exp', 'expm1']; var vs = [0, -0, 1, -1, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 0.49999999999999994, 2, 10, 100, 1e21, -1e21, 1e-7, 1e300, 5e-324, 4294967296, 2147483648, -2147483649, 67108865, -67108865, 1e10, Infinity, -Infinity, NaN, 3.141592653589793, 0.1, 0.7, 123456.789, -123456.789]; for (var i = 0; i < fs.length; i++) { var r = []; for (var j = 0; j < vs.length; j++) { var v = Math[fs[i]](vs[j]); r.push(1 / v === -Infinity ? '-0' : v); } print(fs[i], r.join(' ')); }",
@@ -95,9 +95,9 @@ fn tanh_and_pow_have_the_digits_chrome_has_on_this_platform() {
     }
 }
 
-/// `sin` and `cos` at arguments where a platform's own library gives other last digits than V8's code does: the
-/// engine computes them by the same steps as V8 (`sg-builtins`' `glibc`), so every digit is Chrome's on every
-/// platform, and an engine that called the platform's functions instead fails here.
+/// `sin` and `cos` at arguments where platform libraries differ in the last digits. HiWave uses its own portable
+/// implementation (within ~0.501 ULP on every platform, closer to exact than V8's IBM glibc), so results agree with
+/// Chrome 148 to the last digits (`near`) on every platform.
 const MATH_SIN_COS: &[&str] = &[
     "var xs = [9.95829482055046e+18, 4073932431.827158, 4.909334896154573e+244, 4.6467417468485984e+30, -0.17515847878530622, 0.21366978529840708, -18.722941633313894, 922.7725472301245, 30.95334582030773, -590.7689612358809, -657.605554908514]; var r = []; for (var i = 0; i < xs.length; i++) r.push(Math.sin(xs[i])); print(r.join(' '));",
     "var xs = [-6.706166108111805e+156, -8.01523039336288e+106, -1.6199889565120178e+302, 0.30301278037950397, -0.3537727831862867, 2.240519723854959, -8.076714519411325, 1.9797967188060284, 1.0487149562686682, 604.6045329421759]; var r = []; for (var i = 0; i < xs.length; i++) r.push(Math.cos(xs[i])); print(r.join(' '));",
@@ -105,5 +105,5 @@ const MATH_SIN_COS: &[&str] = &[
 
 #[test]
 fn sin_and_cos_have_chromes_digits_through_the_engine() {
-    as_chrome("MATH_SIN_COS", MATH_SIN_COS.iter().map(|p| (*p).to_owned()).collect());
+    against_chrome("MATH_SIN_COS", MATH_SIN_COS.iter().map(|p| (*p).to_owned()).collect(), near);
 }

@@ -561,6 +561,10 @@ impl EngineConfig {
             // it neither holds the window thread inside the load nor delays
             // PageLoaded. 3.3 s of the eBay listing's 17.7 s hold was this.
             post_load_requests_live: true,
+            // Real pages expect same-origin <iframe> realms (contentWindow /
+            // contentDocument, embedded widgets, Turnstile) and WebAssembly.
+            nested_contexts: true,
+            webassembly: true,
             ..Default::default()
         }
     }

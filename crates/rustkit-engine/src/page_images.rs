@@ -47,8 +47,10 @@ impl PageImages {
 
     fn with_slots(decoder: &ImageManager, site: Option<String>, slots: Arc<ImageSlots>) -> Rc<Self> {
         static NEXT: AtomicU64 = AtomicU64::new(1);
+        let manager = Arc::new(decoder.empty_sibling());
+        manager.begin_page();
         Rc::new(Self {
-            manager: Arc::new(decoder.empty_sibling()),
+            manager,
             svgs: RefCell::default(),
             canvas_svgs: Default::default(),
             slots,
@@ -150,7 +152,9 @@ impl Engine {
         let kept = site.is_some()
             && held.site == site
             && held.urls().into_iter().all(|url| self.loader.permits(&referrer.get_for(url, RequestDestination::Image)));
-        if !kept {
+        if kept {
+            held.manager.begin_page();
+        } else {
             *view.lay.images.borrow_mut() = Some(PageImages::new(&self.lctx.image_manager, site));
         }
     }

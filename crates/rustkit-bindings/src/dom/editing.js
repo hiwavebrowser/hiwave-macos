@@ -184,7 +184,7 @@
     function Clipboard() { throw new TypeError('Illegal constructor'); }
     Object.defineProperty(Clipboard, 'name', { value: 'Clipboard' });
     if (g.EventTarget) Object.setPrototypeOf(Clipboard.prototype, g.EventTarget.prototype);
-    Object.defineProperty(Clipboard.prototype, Symbol.toStringTag, { value: 'Clipboard' });
+    Object.defineProperty(Clipboard.prototype, Symbol.toStringTag, { value: 'Clipboard', configurable: true });
     hidden(Clipboard.prototype, 'readText', function () {
         return new Promise(function (resolve, reject) {
             var t = READ(false);

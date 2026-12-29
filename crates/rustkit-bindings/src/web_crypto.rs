@@ -45,6 +45,24 @@ pub(crate) fn random_bytes(n: usize) -> Option<Vec<u8>> {
     (ok != 0).then_some(bytes)
 }
 
+fn decode_hex(hex: &str) -> Option<Vec<u8>> {
+    let b = hex.as_bytes();
+    if b.len() % 2 != 0 {
+        return None;
+    }
+    let nib = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    };
+    let mut out = Vec::with_capacity(b.len() / 2);
+    for pair in b.chunks_exact(2) {
+        out.push((nib(pair[0])? << 4) | nib(pair[1])?);
+    }
+    Some(out)
+}
+
 pub(crate) fn install(runtime: &mut JsRuntime) -> Result<(), JsError> {
     runtime.register_host_function(
         "__rustkit_random_bytes",
@@ -55,6 +73,24 @@ pub(crate) fn install(runtime: &mut JsRuntime) -> Result<(), JsError> {
                 _ => return JsValue::Null,
             };
             match random_bytes(n) {
+                Some(bytes) => JsValue::String(bytes.iter().map(|b| format!("{b:02x}")).collect()),
+                None => JsValue::Null,
+            }
+        }),
+    )?;
+    runtime.register_host_function(
+        "__rustkit_subtle_digest",
+        2,
+        Box::new(|args| {
+            let (Some(JsValue::String(alg)), Some(JsValue::String(hex_in))) =
+                (args.first(), args.get(1))
+            else {
+                return JsValue::Null;
+            };
+            let Some(data) = decode_hex(hex_in) else {
+                return JsValue::Null;
+            };
+            match rustkit_common::integrity::digest_bytes(alg, &data) {
                 Some(bytes) => JsValue::String(bytes.iter().map(|b| format!("{b:02x}")).collect()),
                 None => JsValue::Null,
             }

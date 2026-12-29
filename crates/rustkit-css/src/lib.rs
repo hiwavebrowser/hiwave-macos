@@ -1511,6 +1511,8 @@ pub enum JustifyContent {
     Normal,
     FlexStart,
     FlexEnd,
+    Left,
+    Right,
     Center,
     SpaceBetween,
     SpaceAround,
@@ -3536,6 +3538,8 @@ pub struct ComputedStyle {
     pub max_width: Length,
     pub max_height: Length,
     pub aspect_ratio: Option<f32>, // width / height ratio
+    /// Original `(width, height)` operands of `aspect-ratio` for Chrome-matching computed serialization.
+    pub aspect_ratio_pair: Option<(f32, f32)>,
     /// `aspect-ratio: auto <ratio>` (either order): a replaced box with a
     /// natural ratio uses that instead of `aspect_ratio`; every other box
     /// uses `aspect_ratio` as if `auto` were absent.
@@ -3797,6 +3801,12 @@ pub struct ComputedStyle {
     /// The winning `width` is `min-content` (prefixed or any case), as `width_max_content` is for
     /// max-content (CB3d). Not inherited.
     pub width_min_content: bool,
+    /// Intrinsic sizing keywords (`min-content` / `max-content`, prefixed or any case) on
+    /// `min-width` / `min-height`, which `Length` cannot carry. Not inherited.
+    pub min_width_min_content: bool,
+    pub min_width_max_content: bool,
+    pub min_height_min_content: bool,
+    pub min_height_max_content: bool,
     /// A `writing-mode` other than `horizontal-tb` was declared. Layout
     /// does not honour it yet, but `@container` treats the box's width as
     /// unknown (its inline size is the physical height). Not inherited.

@@ -35,6 +35,9 @@ pub trait ContentWebViewOps {
     fn set_storage_tab(&self, _tab: u64) -> bool {
         false
     }
+    /// WINDOW-CLOSE: what this tab's page may do with `window.close()`
+    /// ([`super::webview_rustkit::RustKitView::set_close_rights`]). A view that is not RustKit: nothing.
+    fn set_close_rights(&self, _opened_by_page: bool) {}
     /// Who asked for `url`, right before it is loaded here ([`rustkit_engine::AskedBy`]).
     #[cfg(target_os = "macos")]
     fn load_asked_by(&self, _url: &str, _by: rustkit_engine::AskedBy) {}
@@ -73,6 +76,10 @@ impl ContentWebViewOps for super::webview_rustkit::RustKitView {
 
     fn set_storage_tab(&self, tab: u64) -> bool {
         super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
+    }
+
+    fn set_close_rights(&self, opened_by_page: bool) {
+        super::webview_rustkit::RustKitView::set_close_rights(self, opened_by_page);
     }
 
     fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
@@ -115,6 +122,10 @@ impl ContentWebViewOps for Arc<super::webview_rustkit::RustKitView> {
         super::webview_rustkit::RustKitView::set_storage_tab(self, tab)
     }
 
+    fn set_close_rights(&self, opened_by_page: bool) {
+        super::webview_rustkit::RustKitView::set_close_rights(self, opened_by_page);
+    }
+
     fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
         super::webview_rustkit::RustKitView::load_asked_by(self, url, by)
     }
@@ -153,6 +164,10 @@ impl ContentWebViewOps for Arc<super::content_webview_enum::ContentWebView> {
 
     fn set_storage_tab(&self, tab: u64) -> bool {
         (**self).set_storage_tab(tab)
+    }
+
+    fn set_close_rights(&self, opened_by_page: bool) {
+        (**self).set_close_rights(opened_by_page)
     }
 
     fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {

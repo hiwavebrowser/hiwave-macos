@@ -29,6 +29,8 @@ pub struct Assembler {
     strings: HashMap<Rc<[u16]>, u16>,
     doubles: HashMap<u64, u16>,
     bigints: HashMap<Rc<[u64]>, u16>,
+    /// True once an in-place call/construct has been emitted, which can dirty frame registers past `near`.
+    has_inline_call: bool,
 }
 
 fn index(len: usize) -> Result<u16, AsmError> {
@@ -58,7 +60,14 @@ impl Assembler {
     }
 
     pub fn emit(&mut self, op: Op) {
+        if matches!(op, Op::Call { .. } | Op::Construct { .. } | Op::ConstructAs { .. }) {
+            self.has_inline_call = true;
+        }
         self.function.code.push(op);
+    }
+
+    pub fn has_inline_call(&self) -> bool {
+        self.has_inline_call
     }
 
     /// Emits a jump whose target field is replaced by where `label` ends up.

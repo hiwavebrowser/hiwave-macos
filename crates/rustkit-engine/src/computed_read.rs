@@ -1140,10 +1140,18 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     }
 
     // Sizing. Auto is what an unset min and max hold.
-    if !matches!(s.min_width, Length::Auto) {
+    if s.min_width_min_content {
+        row("min-width", "min-content");
+    } else if s.min_width_max_content {
+        row("min-width", "max-content");
+    } else if !matches!(s.min_width, Length::Auto) {
         row("min-width", &len(&s.min_width));
     }
-    if !matches!(s.min_height, Length::Auto) {
+    if s.min_height_min_content {
+        row("min-height", "min-content");
+    } else if s.min_height_max_content {
+        row("min-height", "max-content");
+    } else if !matches!(s.min_height, Length::Auto) {
         row("min-height", &len(&s.min_height));
     }
     if !matches!(s.max_width, Length::Auto) {

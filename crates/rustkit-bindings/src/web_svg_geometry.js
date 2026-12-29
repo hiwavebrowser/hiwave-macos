@@ -17,7 +17,7 @@
     function valueType(name, fields) {
         var ctor = function () { illegal(); };
         Object.defineProperty(ctor, 'name', { value: name });
-        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name });
+        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name, configurable: true });
         if (g[name] === undefined) Object.defineProperty(g, name, { value: ctor, writable: true, configurable: true });
         return function (values) {
             var o = Object.create(ctor.prototype);
@@ -386,7 +386,7 @@
     // from getCTM, not a DOMMatrix): six numbers and the operations d3 and
     // charting code call on them.
     function SVGMatrix() { illegal(); }
-    Object.defineProperty(SVGMatrix.prototype, Symbol.toStringTag, { value: 'SVGMatrix' });
+    Object.defineProperty(SVGMatrix.prototype, Symbol.toStringTag, { value: 'SVGMatrix', configurable: true });
     if (g.SVGMatrix === undefined) Object.defineProperty(g, 'SVGMatrix', { value: SVGMatrix, writable: true, configurable: true });
     var FIELDS = ['a', 'b', 'c', 'd', 'e', 'f'];
     function matrix(m) {
@@ -462,7 +462,7 @@
     }
     var T = { UNKNOWN: 0, MATRIX: 1, TRANSLATE: 2, SCALE: 3, ROTATE: 4, SKEWX: 5, SKEWY: 6 };
     function SVGTransform() { illegal(); }
-    Object.defineProperty(SVGTransform.prototype, Symbol.toStringTag, { value: 'SVGTransform' });
+    Object.defineProperty(SVGTransform.prototype, Symbol.toStringTag, { value: 'SVGTransform', configurable: true });
     if (g.SVGTransform === undefined) Object.defineProperty(g, 'SVGTransform', { value: SVGTransform, writable: true, configurable: true });
     Object.keys(T).forEach(function (k) {
         var d = { value: T[k], enumerable: true };
@@ -619,10 +619,10 @@
     }
 
     function SVGTransformList() { illegal(); }
-    Object.defineProperty(SVGTransformList.prototype, Symbol.toStringTag, { value: 'SVGTransformList' });
+    Object.defineProperty(SVGTransformList.prototype, Symbol.toStringTag, { value: 'SVGTransformList', configurable: true });
     if (g.SVGTransformList === undefined) Object.defineProperty(g, 'SVGTransformList', { value: SVGTransformList, writable: true, configurable: true });
     function SVGAnimatedTransformList() { illegal(); }
-    Object.defineProperty(SVGAnimatedTransformList.prototype, Symbol.toStringTag, { value: 'SVGAnimatedTransformList' });
+    Object.defineProperty(SVGAnimatedTransformList.prototype, Symbol.toStringTag, { value: 'SVGAnimatedTransformList', configurable: true });
     if (g.SVGAnimatedTransformList === undefined) {
         Object.defineProperty(g, 'SVGAnimatedTransformList', { value: SVGAnimatedTransformList, writable: true, configurable: true });
     }

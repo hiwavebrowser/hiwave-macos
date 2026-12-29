@@ -54,7 +54,7 @@ class TheDocument(unittest.TestCase):
         doc = DOC.read_text(encoding="utf-8")
         found = [p for p in tracked_sources() if (REPO / p).is_file()
                  and says_it_is_a_translation((REPO / p).read_text(encoding="utf-8", errors="replace"))]
-        self.assertIn("crates/sg-builtins/src/glibc/s_sin.rs", found, "the search finds the files known to say so")
+        self.assertIn("crates/sg-builtins/src/fdlibm/tan.rs", found, "the search finds the files known to say so")
         missing = [p for p in found if not is_named(p, doc)]
         self.assertEqual(missing, [], "add these to docs/CHROME-DERIVED-CODE.md")
 

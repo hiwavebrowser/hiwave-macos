@@ -21,6 +21,8 @@
 
 pub mod bidi;
 pub mod line_break;
+#[cfg(target_os = "macos")]
+mod macos_scratch;
 pub mod segmentation;
 pub mod webfonts;
 

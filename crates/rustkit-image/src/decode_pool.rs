@@ -32,11 +32,23 @@ use tracing::warn;
 
 use crate::{DecodedPixels, ImageError, ImageResult};
 
-/// Decode threads per pool.
+/// Minimum / fallback decode threads when parallelism cannot be queried.
 pub const DECODE_THREADS: usize = 2;
 
-/// Jobs the queue holds before the page thread decodes inline instead.
+/// Maximum decode threads in the process-wide shared pool.
+pub const MAX_DECODE_THREADS: usize = 6;
+
+/// Jobs each pool may have queued/in-flight before the caller decodes inline instead.
 pub const DECODE_QUEUE: usize = 64;
+
+/// Total slots in the shared worker channel across all active pools.
+const SHARED_DECODE_QUEUE: usize = DECODE_QUEUE * 4;
+
+fn shared_worker_count() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(DECODE_THREADS, MAX_DECODE_THREADS))
+        .unwrap_or(DECODE_THREADS)
+}
 
 /// The navigation a decode belongs to: the view's id and the view's
 /// navigation generation when the image was asked for.
@@ -69,13 +81,49 @@ struct Counters {
     pooled: AtomicU64,
     inline: AtomicU64,
     superseded: AtomicU64,
+    in_flight: std::sync::atomic::AtomicUsize,
+}
+
+struct InFlightGuard(Arc<Counters>);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.in_flight.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 struct DecodeJob {
     nav: DecodeNav,
+    navs: Arc<NavTable>,
+    counters: Arc<Counters>,
+    _in_flight: InFlightGuard,
     bytes: Vec<u8>,
     max_pixels: u64,
     reply: oneshot::Sender<DecodeReply>,
+}
+
+/// Process-wide shared decode worker queue so multiple tabs/panels share one
+/// bounded set of CPU decode threads (`2..=6`) instead of spawning per-view
+/// thread pools, while each [`DecodePool`] keeps isolated nav & stat tables
+/// and its own [`DECODE_QUEUE`] fair-share backpressure cap.
+static SHARED_QUEUE: OnceLock<Option<SyncSender<DecodeJob>>> = OnceLock::new();
+
+fn start_shared_workers() -> Option<SyncSender<DecodeJob>> {
+    let (sender, receiver) = sync_channel::<DecodeJob>(SHARED_DECODE_QUEUE);
+    let receiver = Arc::new(Mutex::new(receiver));
+    let count = shared_worker_count();
+    let mut started = 0;
+    for i in 0..count {
+        let receiver = receiver.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("rustkit-decode-{i}"))
+            .spawn(move || decode_thread(&receiver));
+        match spawned {
+            Ok(_) => started += 1,
+            Err(e) => warn!(error = %e, "Could not start a decode thread"),
+        }
+    }
+    (started > 0).then_some(sender)
 }
 
 /// The latest navigation of each view that has started one. A view with no
@@ -95,9 +143,6 @@ impl NavTable {
 /// See the module documentation.
 #[derive(Default)]
 pub struct DecodePool {
-    /// `None` inside: the threads could not be spawned; every decode is
-    /// inline.
-    queue: OnceLock<Option<SyncSender<DecodeJob>>>,
     navs: Arc<NavTable>,
     counters: Arc<Counters>,
 }
@@ -141,20 +186,29 @@ impl DecodePool {
         self.counters.superseded.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Queue `bytes` for a decode thread. Never blocks: with the queue full
-    /// (or no threads), the bytes come back for the caller to decode inline.
+    /// Queue `bytes` for a decode thread. Never blocks: with this pool's
+    /// [`DECODE_QUEUE`] budget (or the shared queue) full, the bytes come back
+    /// for the caller to decode inline.
     pub fn try_submit(
         &self,
         nav: DecodeNav,
         bytes: Vec<u8>,
         max_pixels: u64,
     ) -> Result<oneshot::Receiver<DecodeReply>, Vec<u8>> {
-        let Some(queue) = self.queue.get_or_init(|| self.start()) else {
+        let Some(queue) = SHARED_QUEUE.get_or_init(start_shared_workers) else {
             return Err(bytes);
         };
+        if self.counters.in_flight.fetch_add(1, Ordering::AcqRel) >= DECODE_QUEUE {
+            self.counters.in_flight.fetch_sub(1, Ordering::AcqRel);
+            return Err(bytes);
+        }
+        let guard = InFlightGuard(Arc::clone(&self.counters));
         let (reply, receiver) = oneshot::channel();
         let job = DecodeJob {
             nav,
+            navs: Arc::clone(&self.navs),
+            counters: Arc::clone(&self.counters),
+            _in_flight: guard,
             bytes,
             max_pixels,
             reply,
@@ -163,25 +217,6 @@ impl DecodePool {
             Ok(()) => Ok(receiver),
             Err(TrySendError::Full(job) | TrySendError::Disconnected(job)) => Err(job.bytes),
         }
-    }
-
-    fn start(&self) -> Option<SyncSender<DecodeJob>> {
-        let (sender, receiver) = sync_channel::<DecodeJob>(DECODE_QUEUE);
-        let receiver = Arc::new(Mutex::new(receiver));
-        let mut started = 0;
-        for i in 0..DECODE_THREADS {
-            let receiver = receiver.clone();
-            let navs = self.navs.clone();
-            let counters = self.counters.clone();
-            let spawned = std::thread::Builder::new()
-                .name(format!("rustkit-decode-{i}"))
-                .spawn(move || decode_thread(&receiver, &navs, &counters));
-            match spawned {
-                Ok(_) => started += 1,
-                Err(e) => warn!(error = %e, "Could not start a decode thread"),
-            }
-        }
-        (started > 0).then_some(sender)
     }
 }
 
@@ -204,20 +239,20 @@ pub(crate) fn decode_pixels_caught(
     catch_decode_panic(|| crate::decode_pixels(bytes, max_pixels))
 }
 
-fn decode_thread(receiver: &Mutex<Receiver<DecodeJob>>, navs: &NavTable, counters: &Counters) {
+fn decode_thread(receiver: &Mutex<Receiver<DecodeJob>>) {
     loop {
         // The lock is held only while waiting for the next job.
         let job = match receiver.lock() {
             Ok(receiver) => receiver.recv(),
             Err(_) => return,
         };
-        // Every sender is gone: the pool was dropped.
+        // Every sender is gone.
         let Ok(job) = job else { return };
-        counters.pooled.fetch_add(1, Ordering::Relaxed);
-        let reply = if navs.is_current(job.nav) {
+        job.counters.pooled.fetch_add(1, Ordering::Relaxed);
+        let reply = if job.navs.is_current(job.nav) {
             DecodeReply::Decoded(decode_pixels_caught(&job.bytes, job.max_pixels))
         } else {
-            counters.superseded.fetch_add(1, Ordering::Relaxed);
+            job.counters.superseded.fetch_add(1, Ordering::Relaxed);
             DecodeReply::Superseded
         };
         // The receiver may be gone (its fetch was dropped); nothing to do.
@@ -423,5 +458,31 @@ mod tests {
             NAV,
         ));
         assert!(matches!(svg, Err(ImageError::Svg(xml)) if xml == "<svg/>"));
+    }
+
+    #[test]
+    fn multiple_pools_share_workers_with_isolated_stats_and_navs() {
+        let a = DecodePool::new();
+        let b = DecodePool::new();
+        a.begin_navigation(1, 1);
+        b.begin_navigation(1, 1);
+        // Supersede view 1 on pool `a` only; pool `b`'s view 1 must still decode.
+        a.begin_navigation(1, 2);
+        let rx_a = a
+            .try_submit(DecodeNav { view: 1, nav_id: 1 }, JPEG.to_vec(), crate::MAX_IMAGE_PIXELS)
+            .expect("submit a");
+        let rx_b = b
+            .try_submit(DecodeNav { view: 1, nav_id: 1 }, JPEG.to_vec(), crate::MAX_IMAGE_PIXELS)
+            .expect("submit b");
+        runtime().block_on(async {
+            assert!(matches!(rx_a.await.unwrap(), DecodeReply::Superseded));
+            match rx_b.await.unwrap() {
+                DecodeReply::Decoded(Ok(px)) => assert_eq!((px.width, px.height), (640, 480)),
+                other => panic!("expected Decoded(Ok), got {}", matches!(other, DecodeReply::Superseded)),
+            }
+        });
+        assert_eq!(a.stats().superseded, 1);
+        assert_eq!(b.stats().superseded, 0);
+        assert_eq!(b.stats().pooled, 1);
     }
 }

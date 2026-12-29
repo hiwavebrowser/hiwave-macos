@@ -3359,6 +3359,11 @@ impl Animations {
         self.svg_base.is_empty() && self.svg_transitions.is_empty()
     }
 
+    /// Whether any svg paint transition is currently active or waiting out its delay.
+    pub(crate) fn has_svg_transitions(&self) -> bool {
+        !self.svg_transitions.is_empty()
+    }
+
     /// Whether the svg lane holds anything for `node`'s `prop`.
     pub(crate) fn svg_holds(&self, node: usize, prop: &'static str) -> bool {
         self.svg_base.contains_key(&(node, prop))

@@ -101,3 +101,45 @@ fn heap_store_multiple_realms_with_full_builtins_under_stress() {
 
     vm.drop_realm(iframe);
 }
+
+#[test]
+fn held_global_keeps_properties_after_drop_realm() {
+    let vm = Vm::new(HeapStore::new(8192, 1)).unwrap();
+    sg_builtins::install(&vm).unwrap();
+
+    let child = vm.new_realm().unwrap();
+    vm.with_realm(child, || sg_builtins::install(&vm)).unwrap();
+
+    let setup = vm
+        .load(&compile_ok(
+            "(function (g) {\
+               var d = { title: 'child-title' };\
+               g.doc = d;\
+               Object.defineProperty(g, 'acc', { get: function () { return d.title; }, enumerable: true, configurable: true });\
+             })(globalThis);",
+        ))
+        .unwrap();
+    vm.run_in_realm(child, setup).unwrap();
+
+    {
+        let cx = vm.scope();
+        let main_global = cx.at(intrinsic::GLOBAL);
+        let child_global = cx.realm_global(child).unwrap();
+        cx.define(main_global, cx.key("held").unwrap(), child_global, Attrs::DATA).unwrap();
+    }
+
+    vm.drop_realm(child);
+    vm.collect();
+
+    let check = vm
+        .load(&compile_ok(
+            "held.extra = 42;\
+             globalThis.__res = [held.doc.title, held.acc, held.extra, Object.keys(held).indexOf('doc') >= 0].join(',');",
+        ))
+        .unwrap();
+    vm.run(check).unwrap();
+
+    let cx = vm.scope();
+    let res = cx.get_named(cx.at(intrinsic::GLOBAL), "__res").unwrap();
+    assert_eq!(String::from_utf16_lossy(&cx.units(res)), "child-title,child-title,42,true");
+}

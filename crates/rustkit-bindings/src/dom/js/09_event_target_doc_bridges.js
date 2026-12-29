@@ -693,7 +693,7 @@
     getter(Event.prototype, 'target', function () { return mapHas(EV_TARGET, this) ? mapGet(EV_TARGET, this) : null; });
     getter(Event.prototype, 'currentTarget', function () { return mapHas(EV_CURRENT, this) ? mapGet(EV_CURRENT, this) : null; });
     getter(Event.prototype, 'eventPhase', function () { return mapHas(EV_PHASE, this) ? mapGet(EV_PHASE, this) : 0; });
-    Object.defineProperty(Event.prototype, Symbol.toStringTag, { value: 'Event' });
+    Object.defineProperty(Event.prototype, Symbol.toStringTag, { value: 'Event', configurable: true });
     ['NONE', 'CAPTURING_PHASE', 'AT_TARGET', 'BUBBLING_PHASE'].forEach(function (k, i) {
         Event[k] = Event.prototype[k] = i;
     });
@@ -707,7 +707,7 @@
     CustomEvent.prototype = Object.create(Event.prototype, {
         constructor: { value: CustomEvent, writable: true, configurable: true }
     });
-    Object.defineProperty(CustomEvent.prototype, Symbol.toStringTag, { value: 'CustomEvent' });
+    Object.defineProperty(CustomEvent.prototype, Symbol.toStringTag, { value: 'CustomEvent', configurable: true });
     CustomEvent.prototype.initCustomEvent = function (type, bubbles, cancelable, detail) {
         if (setHas(DISPATCHING, this)) return;
         this.initEvent(type, bubbles, cancelable);
@@ -785,7 +785,7 @@
         Object.setPrototypeOf(parsed, HTMLDocument.prototype);
         return parsed;
     };
-    Object.defineProperty(DOMParser.prototype, Symbol.toStringTag, { value: 'DOMParser' });
+    Object.defineProperty(DOMParser.prototype, Symbol.toStringTag, { value: 'DOMParser', configurable: true });
     g.DOMParser = DOMParser;
     // HTML §6.4.4 "click()": nothing on a disabled form control; otherwise a
     // synthetic pointer event, which in Chrome for Testing 148 is an

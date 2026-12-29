@@ -19,6 +19,8 @@ use hiwave_analytics::Analytics;
 use crate::import::ImportResult;
 use crate::ipc::json_fault;
 
+pub(crate) use crate::disk_writer::{enable_async_persistence, flush_persistence_on_exit, write_atomic_bg};
+
 /// Write `data` to `path` so that a crash or a full disk leaves the OLD file, never a truncated
 /// one: write `<name>.<pid>.tmp` next to it, sync it, rename it over the real file. The temp file
 /// is removed when the write, the sync or the rename fails.
@@ -738,6 +740,9 @@ pub struct AppState {
     /// For each tab a page or another app opened: the tab shown before it, to go back to if its URL turns
     /// out to be a file.
     pub(crate) opened_from: HashMap<TabId, TabId>,
+    /// WINDOW-CLOSE: the tabs a page opened, whose page may close them (`window.close()`).
+    /// Not saved: a restored tab was opened by nobody (Chrome 148).
+    pub(crate) opened_by_page: std::collections::HashSet<TabId>,
 
     /// Monotonic visit identifier generator
     pub next_visit_id: u64,
@@ -865,6 +870,7 @@ impl AppState {
             next_download_id: 1,
             running_downloads: HashMap::new(),
             opened_from: HashMap::new(),
+            opened_by_page: std::collections::HashSet::new(),
             next_visit_id: 1,
             user_blocklist,
             recent_popups: Vec::new(),
@@ -1465,6 +1471,7 @@ impl AppState {
         self.shell.close_tab(id)?;
         self.pending_urls.remove(&id);
         self.opened_from.remove(&id);
+        self.opened_by_page.remove(&id);
         crate::tab_storage_closed(id.0);
         Ok(())
     }
@@ -1499,7 +1506,7 @@ impl AppState {
         let data = serde_json::to_vec(&snapshot).map_err(|err| {
             hiwave_core::HiWaveError::Config(format!("Failed to save workspace state: {}", err))
         })?;
-        write_atomic(&path, &data)?;
+        write_atomic_bg(&path, data)?;
         self.tab_selection_save_pending.set(None);
         Ok(())
     }
@@ -1690,7 +1697,7 @@ impl AppState {
         let data = serde_json::to_string_pretty(&snapshot).map_err(|err| {
             hiwave_core::HiWaveError::Config(format!("Failed to save visit history: {}", err))
         })?;
-        write_atomic(&self.visit_history_path(), data.as_bytes())?;
+        write_atomic_bg(&self.visit_history_path(), data.into_bytes())?;
         Ok(())
     }
 

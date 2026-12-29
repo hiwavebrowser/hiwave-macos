@@ -91,7 +91,7 @@ pub(crate) fn test_compositor() -> Result<Compositor, rustkit_compositor::Compos
 #[cfg(test)]
 #[path = "tests/test_gpu.rs"]
 pub(crate) mod test_gpu;
-use rustkit_core::{LoadEvent, NavigationRequest, NavigationStateMachine};
+use rustkit_core::{NavigationRequest, NavigationStateMachine};
 use rustkit_css::background::{
     parse_background_origin, parse_background_position,
     parse_background_repeat, parse_background_size, split_top_level_whitespace,
@@ -109,6 +109,7 @@ mod accessibility;
 pub use accessibility::AccessibilityKey;
 pub mod inspector;
 mod inspector_glue;
+mod load_schedule;
 mod svg_computed;
 mod media;
 mod console_log;
@@ -967,6 +968,9 @@ fn serialize_font_family_list(stored: &str) -> String {
         .map(|item| {
             if item.starts_with('"') {
                 item
+            } else if cfg!(target_os = "macos") && item.eq_ignore_ascii_case("BlinkMacSystemFont") {
+                // Chrome 148 on macOS maps unquoted `BlinkMacSystemFont` to quoted `"system-ui"`.
+                "\"system-ui\"".to_string()
             } else if GENERIC_FONT_FAMILIES.iter().any(|g| item.eq_ignore_ascii_case(g)) || is_css_identifier(&item) {
                 item
             } else {
@@ -1253,6 +1257,9 @@ mod media_fetch_tests;
 #[path = "tests/media_host_tests.rs"]
 mod media_host_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/render_pacing_tests.rs"]
+mod render_pacing_tests;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/media_mse_attach_tests.rs"]
 mod media_mse_attach_tests;
 // AAC through AVFoundation (`Media::mse_audio`, `rustkit_media::audio_sync`): macOS only.
@@ -1342,6 +1349,9 @@ mod paint_only_web_font_tests;
 #[path = "tests/paint_style_read_tests.rs"]
 mod paint_style_read_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/animation_test_support.rs"]
+mod animation_test_support;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/animation_layer_reset_tests.rs"]
 mod animation_layer_reset_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -1384,6 +1394,8 @@ mod style_apply;
 mod style_font;
 mod css_wide;
 mod style_share;
+mod ua_defaults;
+use ua_defaults::{apply_ua_control_defaults, replaced_aspect_ratio_hints};
 use style_share::*;
 mod restyle_plan;
 use restyle_plan::*;
@@ -1679,6 +1691,8 @@ thread_local! {
     pub(crate) static INLINE_SVG_MARKUP_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Svg elements whose author paint style was computed afresh (SVG-PREPASS-CACHE's tests).
     pub(crate) static SVG_PAINT_COMPUTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Svg paint maps worked out on this thread (SVG-PAINT-TWO-STATES' tests).
+    pub(crate) static SVG_PAINT_MAPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Nodes whose custom properties an svg `var()` read folded afresh (SVG-CUSTOM-PROPS-MEMO's tests).
     pub(crate) static SVG_CUSTOM_FOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Svg paint rule selector lists split into members, or members' specificities
@@ -2103,7 +2117,6 @@ static SPARES_BUILT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// View state.
-#[allow(dead_code)]
 /// The document side of a subresource request (see
 /// [`Engine::subresource_referrer`]).
 #[derive(Debug, Clone, Default)]
@@ -2289,7 +2302,6 @@ struct DocState {
     /// that came from no response (`load_html`).
     http_status: Option<u16>,
     document: Option<Rc<Document>>,
-    #[allow(dead_code)]
     layout: Option<Rc<LayoutBox>>,
     /// Where `layout` has its `position: fixed` boxes that the scroll
     /// leaves in place (`LayoutBox::held_fixed_paths`), read when the
@@ -2300,9 +2312,7 @@ struct DocState {
     /// The view's display list, shared with the presenter's newest
     /// `FrameCommit` for it (`Arc`: one allocation, two owners; a new
     /// layout replaces it, nothing writes into it).
-    #[allow(dead_code)]
     display_list: Option<Arc<DisplayList>>,
-    #[allow(dead_code)]
     bindings: Option<DomBindings>,
     /// The canvases of the page's bindings, held apart from them: the
     /// display list reads what they drew while the page's own scripts have
@@ -2399,6 +2409,16 @@ struct DocState {
     /// Image fetches the live loop has started for what the current
     /// document's scripts added, and not yet kept.
     live_images: Vec<script_net::LiveFuture<FetchedImages>>,
+    /// Coalesced count and arrival timestamp of live images waiting for a frame-aligned relayout.
+    pending_image_relayout_count: usize,
+    pending_image_relayout_since: Option<std::time::Instant>,
+    /// Scroll Y offset at which `<img loading="lazy">` visibility was last evaluated.
+    lazy_images_scroll_y: f32,
+    /// Remote `@font-face` fetches running in the background on `rustkit-net` (live app mode and
+    /// late/dynamically inserted stylesheets).
+    live_fonts: Vec<script_net::LiveFuture<(rustkit_layout::FontCacheKey, String, Result<Vec<u8>, String>)>>,
+    /// Remote font URLs already started for this document (prevents duplicate background fetches).
+    fonts_requested: std::collections::HashSet<Url>,
     /// MEDIA-AVF: the document's `<video>` / `<audio>` elements and their resources'
     /// fetches in flight (`media.rs`).
     media: media::MediaElements,
@@ -2495,8 +2515,6 @@ struct FrameState {
     /// the parent's at the iframe's content box.
     view: EngineViewId,
     scroll_index: rustkit_renderer::ScrollIndex,
-    #[allow(dead_code)]
-    url: Url,
 }
 
 /// The display-list key of the iframe element `node`'s replaced box.
@@ -2577,6 +2595,11 @@ struct ViewState {
     frames_presented: u64,
     /// SKIP-IDENTICAL-RENDER: commits that were the frame on screen, so not drawn again.
     frames_unchanged: u64,
+    /// Nesting depth of deferred-render scopes: while > 0, `Engine::render`
+    /// records `render_deferred = true` instead of committing/presenting
+    /// immediately so multi-relayout turns coalesce into one frame at turn end.
+    defer_render: u32,
+    render_deferred: bool,
     /// CH3.A7: the app owns this view (its chrome, a panel). Only a
     /// document the app loads into such a view (`load_html`) gets the app
     /// bridge (`window.ipc`, `window.hiwaveChrome`); web content never does.
@@ -2620,8 +2643,6 @@ struct ViewState {
     /// so Stop on a loaded page still drops the decodes it has out while
     /// later images on the same document (and `nav_id`) decode normally.
     decode_epoch: u64,
-    #[allow(dead_code)]
-    nav_event_rx: mpsc::UnboundedReceiver<LoadEvent>,
     /// A listener cancelled the `pointerdown` of the press in progress:
     /// its `mousedown` and `mouseup` are not fired (Pointer Events §11.3).
     compat_mouse_suppressed: bool,
@@ -2971,6 +2992,11 @@ impl ViewState {
         self.live_modules.clear();
         self.live_modules_started = 0;
         self.live_images.clear();
+        self.pending_image_relayout_count = 0;
+        self.pending_image_relayout_since = None;
+        self.lazy_images_scroll_y = 0.0;
+        self.live_fonts.clear();
+        self.fonts_requested.clear();
         self.media = media::MediaElements::default();
         self.live_media.clear();
         self.lay.media_sizes.borrow_mut().clear();
@@ -3113,12 +3139,10 @@ pub struct EngineConfig {
     pub script_network_rounds: u32,
     /// Same-origin `<iframe>` documents (nested browsing contexts, Stage 2
     /// of docs/diagnostics/2026-11-11/nested-browsing-contexts-plan.md).
-    /// Off by default: an iframe stays an empty box with `contentWindow`
-    /// null, as before.
+    /// Enabled by the macOS app. Other callers can opt in with `HIWAVE_NESTED_CONTEXTS=1`.
     pub nested_contexts: bool,
-    /// `WebAssembly` in every realm (WASM W1, docs/design/WASM-W1.md). Off
-    /// unless `HIWAVE_WEBASSEMBLY=1`: defining it changes what real pages do
-    /// (they take their wasm path), and W1 has stated gaps (no memory grow).
+    /// `WebAssembly` in every realm (WASM W1, docs/design/WASM-W1.md).
+    /// Enabled by the macOS app. Other callers can opt in with `HIWAVE_WEBASSEMBLY=1`.
     pub webassembly: bool,
     /// `WebSocket` in every realm with the script network. On unless `HIWAVE_WEBSOCKET=0`; to ship it off,
     /// make the default `== Some("1")`, as for `webassembly`.
@@ -3134,6 +3158,10 @@ pub struct EngineConfig {
     /// A cookie jar shared with other engines (MULTI-VIEW-TABS: the app's one
     /// jar for every tab). `None`: the engine's loader keeps a jar of its own.
     pub cookie_jar: Option<Arc<rustkit_net::CookieJar>>,
+    /// A shared HTTP memory cache across engines/tabs (`None`: isolated per engine).
+    pub http_cache: Option<Arc<rustkit_net::MemoryCache>>,
+    /// A shared HTTP/2 + HTTP/1.1 connection pool and DNS cache across engines/tabs (`None`: isolated).
+    pub connection_pool: Option<Arc<rustkit_net::ConnectionPool>>,
     /// Each site's page zoom, shared with other engines and the app (#988): a document starts at
     /// its site's. `None`: a view keeps the zoom it was given ([`Engine::set_view_zoom`]).
     pub site_zooms: Option<SiteZooms>,
@@ -3230,8 +3258,8 @@ impl Default for EngineConfig {
             network_silence_ms: 30_000,
             script_network_enabled: true,
             script_network_rounds: 8,
-            // Off unless `HIWAVE_NESTED_CONTEXTS=1`: the switch for trying
-            // frames in a built app or parity-capture before the flip.
+            // These switches control engine defaults. The macOS app explicitly
+            // enables both nested contexts and WebAssembly.
             nested_contexts: std::env::var("HIWAVE_NESTED_CONTEXTS").ok().as_deref() == Some("1"),
             webassembly: std::env::var("HIWAVE_WEBASSEMBLY").ok().as_deref() == Some("1"),
             web_socket: std::env::var("HIWAVE_WEBSOCKET").ok().as_deref() != Some("0"),
@@ -3239,6 +3267,8 @@ impl Default for EngineConfig {
             replay_proxy: None,
             any_loopback_web_socket: false,
             cookie_jar: None,
+            http_cache: None,
+            connection_pool: None,
             site_zooms: None,
             interrupt_scripts_at_budget: false,
             live_turn_budget_ms: 5_000,
@@ -4478,6 +4508,8 @@ impl Engine {
             replay_proxy: config.replay_proxy.clone(),
             any_loopback_web_socket: config.any_loopback_web_socket,
             cookie_jar: config.cookie_jar.clone(),
+            http_cache: config.http_cache.clone(),
+            connection_pool: config.connection_pool.clone(),
             default_timeout: std::time::Duration::from_millis(config.network_silence_ms),
             ..Default::default()
         };
@@ -4552,7 +4584,9 @@ impl Engine {
         viewhost_id: ViewId,
         headless_bounds: Option<Bounds>,
     ) -> ViewState {
-        let (nav_tx, nav_rx) = mpsc::unbounded_channel();
+        // The engine publishes its own EngineEvents. Drop the unused core
+        // receiver immediately so load events cannot accumulate for the life of the view.
+        let (nav_tx, _) = mpsc::unbounded_channel();
         let navigation = NavigationStateMachine::new(nav_tx);
         ViewState {
             frames: HashMap::new(),
@@ -4601,6 +4635,11 @@ impl Engine {
                 live_modules: Vec::new(),
                 live_modules_started: 0,
                 live_images: Vec::new(),
+                pending_image_relayout_count: 0,
+                pending_image_relayout_since: None,
+                lazy_images_scroll_y: 0.0,
+                live_fonts: Vec::new(),
+                fonts_requested: std::collections::HashSet::new(),
                 media: media::MediaElements::default(),
                 live_media: Vec::new(),
                 live_sheets: Vec::new(),
@@ -4636,11 +4675,12 @@ impl Engine {
             presented: None,
             frames_presented: 0,
             frames_unchanged: 0,
+            defer_render: 0,
+            render_deferred: false,
             navigation,
             nav_id: 0,
             nav_signal: Arc::new(tokio::sync::Notify::new()),
             decode_epoch: 0,
-            nav_event_rx: nav_rx,
             compat_mouse_suppressed: false,
             wheel_gesture: None,
             scrollbar_drag: None,
@@ -5431,6 +5471,18 @@ impl EngineBuilder {
         self
     }
 
+    /// Share an HTTP memory cache across engines/tabs.
+    pub fn http_cache(mut self, cache: Arc<rustkit_net::MemoryCache>) -> Self {
+        self.config.http_cache = Some(cache);
+        self
+    }
+
+    /// Share an HTTP/2 + HTTP/1.1 connection pool and DNS cache across engines/tabs.
+    pub fn connection_pool(mut self, pool: Arc<rustkit_net::ConnectionPool>) -> Self {
+        self.config.connection_pool = Some(pool);
+        self
+    }
+
     /// MEDIA-AVF step 3: media elements play through AVFoundation, on the main-thread
     /// `MediaHost` (`rustkit_media::avf_host`). The main thread's queue has to drain
     /// (AppKit's does in the app).
@@ -5906,7 +5958,7 @@ mod error_response_tests;
 #[path = "tests/scroll_extent_tests.rs"]
 mod scroll_extent_tests;
 
-// ── `<style>` sheet cache and O(1) rule-index reuse (`RUSTKIT_SHEET_CACHE`) ──
+// ── `<style>` sheet cache and O(1) rule-index reuse ──
 #[cfg(test)]
 #[path = "tests/sheet_cache_tests.rs"]
 mod sheet_cache_tests;

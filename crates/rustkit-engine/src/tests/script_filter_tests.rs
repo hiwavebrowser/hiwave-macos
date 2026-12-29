@@ -69,6 +69,41 @@ fn on_yahoo_the_adshield_bootstrap_does_not_run_and_the_body_survives() {
     assert_eq!(engine.execute_script(view, "window.carrier === true").unwrap(), "Boolean(true)");
 }
 
+/// WEATHER-ADBLOCK (2026-12-24, recorded page): weather.com's Admiral bootstrap tries its loader
+/// script, and when that fails (the shield blocks it) puts a full-window "disable your
+/// adblocker" overlay over the page. Its shape, with the name the running script has.
+const ADMIRAL: &str = "var o=\"__apEarlyInstalled\"; var s = document.createElement('script'); s.src = '/ads/nvp.js'; \
+s.onerror = function () { setTimeout(function () { var d = document.createElement('div'); d.id = 'wall'; \
+document.body.appendChild(d); }, 0); }; document.head.appendChild(s);";
+
+/// The bootstrap as Next.js inserts it, from flight data that carries its text escaped (weather.com's
+/// `self.__next_f`), which must still run.
+fn admiral_inserted_page() -> String {
+    let escaped = ADMIRAL.replace('"', "\\\"");
+    format!(
+        "<html><head><script>window.carrier = true; var t = document.createElement('script'); \
+         t.textContent = \"{escaped}\"; document.head.appendChild(t);</script></head>\
+         <body><p id=p>kept</p></body></html>"
+    )
+}
+
+/// Loads `page` as [`body_survives`] does and says whether Admiral's overlay went up.
+fn admiral_wall(page: String, site: &'static str) -> (bool, Engine, EngineViewId) {
+    let (_, mut engine, view) = body_survives(page, site);
+    let wall = engine.execute_script(view, "document.getElementById('wall') !== null").unwrap() == "Boolean(true)";
+    (wall, engine, view)
+}
+
+/// Run by the engine suite (`cargo test -p rustkit-engine --features headless --lib script_filter`).
+#[test]
+fn on_weather_com_the_admiral_bootstrap_does_not_run_and_no_wall_goes_up() {
+    let (wall, mut engine, view) = admiral_wall(admiral_inserted_page(), "weather.com");
+    assert!(!wall, "inserted script: {:#?}", engine.script_log(view));
+    assert_eq!(engine.execute_script(view, "window.carrier === true").unwrap(), "Boolean(true)");
+    let (wall, engine, view) = admiral_wall(admiral_inserted_page(), "www.example.com");
+    assert!(wall, "the wall should go up off weather.com: {:#?}", engine.script_log(view));
+}
+
 #[test]
 fn on_another_site_the_rule_does_nothing() {
     for page in [parser_page(), inserted_page()] {

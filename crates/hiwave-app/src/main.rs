@@ -11,6 +11,7 @@
 //! objc 0.2's `msg_send!` tests `feature = "cargo-clippy"`, which this toolchain does not declare.
 #![allow(unexpected_cfgs)]
 
+mod disk_writer;
 mod import;
 mod platform;
 
@@ -42,6 +43,10 @@ const SIDEBAR_WIDTH: f64 = 220.0;
 /// slice, so the load keeps its pace and tao still takes events in between.
 #[cfg(target_os = "macos")]
 const LOAD_WAKE: std::time::Duration = std::time::Duration::from_millis(1);
+/// Coalesces off-thread `UserEvent::LiveTurn` wakes to at most one pending event per
+/// `Event::MainEventsCleared` drain.
+#[cfg(target_os = "macos")]
+static LIVE_WAKE_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 mod ipc;
 mod state;
@@ -715,11 +720,12 @@ fn observe_app_hiding(changed: impl Fn() + 'static) {
         let changed = changed.clone();
         let block = block::ConcreteBlock::new(move |_note: id| changed()).copy();
         // SAFETY: plain Foundation calls on the main thread; the centre copies the block and keeps
-        // it with the observer token, which is never removed.
+        // it with the observer token, which is never removed. `name` is ours (alloc/init): the
+        // centre keeps its own copy, and ours is released when it drops.
         unsafe {
-            let name = NSString::alloc(nil).init_str(name);
+            let name = objc::rc::StrongPtr::new(NSString::alloc(nil).init_str(name));
             let center: id = msg_send![class!(NSNotificationCenter), defaultCenter];
-            let _token: id = msg_send![center, addObserverForName: name object: nil queue: nil usingBlock: &*block];
+            let _token: id = msg_send![center, addObserverForName: *name object: nil queue: nil usingBlock: &*block];
         }
     }
 }
@@ -836,7 +842,7 @@ fn pump_background_tab(
     };
     // WINDOW-CLOSE: a background page may close its own tab too (an inline one only on its turn).
     if turned {
-        if let Some(script) = page_close::turn(view, Some(tab.0), views, state) {
+        if let Some(script) = page_close::turn(view, Some(tab.0), state) {
             let _ = proxy.send_event(UserEvent::EvaluateScript(script));
         }
     }
@@ -1299,6 +1305,33 @@ impl<T: ChromeUi + ?Sized> ChromeUi for Arc<T> {
     fn flush_state(&self) {
         (**self).flush_state()
     }
+}
+
+fn apply_locked_layout(
+    window: &tao::window::Window,
+    chrome: &impl ChromeUi,
+    #[cfg(target_os = "macos")] content: &UnifiedContentWebView,
+    #[cfg(not(target_os = "macos"))] content: &WebView,
+    shelf: &LazyPanel,
+    inspector: &LazyPanel,
+    chrome_height: &std::sync::Mutex<f64>,
+    shelf_height: &std::sync::Mutex<f64>,
+    inspector_height: &std::sync::Mutex<f64>,
+    sidebar_width: &std::sync::Mutex<f64>,
+    right_sidebar_open: &std::sync::Mutex<bool>,
+) {
+    apply_layout(
+        window,
+        chrome,
+        content,
+        shelf,
+        inspector,
+        *chrome_height.lock().unwrap(),
+        *shelf_height.lock().unwrap(),
+        *inspector_height.lock().unwrap(),
+        *sidebar_width.lock().unwrap(),
+        *right_sidebar_open.lock().unwrap(),
+    );
 }
 
 fn apply_layout(
@@ -2350,6 +2383,10 @@ fn on_open_request(
     let tab = open_page_tab(state, &open.url);
     if let Some(tab) = tab {
         rustkit_engine::note_opened_tab(tab.0, &open.url, open.from.as_ref());
+        // WINDOW-CLOSE: its page may close it. Not a tab from another app's link (`open_external_url`).
+        if let Ok(mut s) = state.lock() {
+            s.opened_by_page.insert(tab);
+        }
     }
     views.borrow_mut().note_open_request(opener, open, tab);
     tab
@@ -2691,7 +2728,6 @@ fn dispatch_view_input(
             address_bar::click_takes_keyboard(view, target == InputTarget::Chrome, chrome);
             if let Some(tag) = outcome.focused {
                 info!(tag = tag_for_log(&tag), "Focused content element");
-                view.relayout();
             }
             if let Some(url) = outcome.navigate.filter(|_| target == InputTarget::Page) {
                 info!(url = %crate::page_url_for_log(&url), "Link clicked");
@@ -2771,7 +2807,6 @@ fn dispatch_view_input(
             };
             info!(?action, "Edit menu action");
             view.edit_command(command);
-            view.relayout();
         }
         rustkit_viewhost::InputKind::Key(key) => {
             // Cmd chords are menu shortcuts, except the editing
@@ -2828,7 +2863,8 @@ fn dispatch_view_input(
             }
             let focused = view.has_focused_element();
             if view.handle_text_key(vk, text, key.ctrl || key.cmd, key.shift, key.alt) {
-                view.relayout();
+                // `Engine::handle_text_key` already flushes DOM writes or runs one internal
+                // relayout for value/selection edits; no redundant second relayout here.
             } else if !focused && target == InputTarget::Page {
                 // Nothing focused and the page did not take
                 // the key: the keys that scroll, as in the
@@ -3854,6 +3890,9 @@ fn main() {
     };
 
     info!("Application state initialized");
+    // Offload atomic `file.sync_all()` saves for workspace state and visit history off the
+    // AppKit main thread (flushed synchronously on clean exit).
+    state::enable_async_persistence();
 
     // Attach persistent cookies to the shared content jar before any content
     // view is built (PROFILE-PERSISTENCE phase 1, #1844).
@@ -4033,11 +4072,14 @@ fn main() {
             .expect("Failed to create RustKit view");
         // An inserted script's fetch finishes off this thread. Posting
         // here wakes `MainEventsCleared`, which runs the script. The loop
-        // does not poll for it.
+        // does not poll for it. Coalesce bursting wakes into a single
+        // `UserEvent::LiveTurn` per `MainEventsCleared` drain.
         let wake_proxy = Arc::new(Mutex::new(proxy.clone()));
         rustkit_engine::set_live_wake(Arc::new(move || {
-            if let Ok(proxy) = wake_proxy.lock() {
-                let _ = proxy.send_event(UserEvent::LiveTurn);
+            if !LIVE_WAKE_PENDING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                if let Ok(proxy) = wake_proxy.lock() {
+                    let _ = proxy.send_event(UserEvent::LiveTurn);
+                }
             }
         }));
         // A restored tab is queued below as `UserEvent::Navigate`. With the
@@ -4337,6 +4379,10 @@ fn main() {
     // When the content page's next timer is due. The loop sleeps until
     // input otherwise, and a sleeping loop runs no timers.
     let live_wake = std::rc::Rc::new(std::cell::Cell::new(None::<std::time::Instant>));
+    // Coalesce burst WindowEvent::Resized notifications during live drag into
+    // one apply_layout() per MainEventsCleared turn on macOS.
+    #[cfg(target_os = "macos")]
+    let mut pending_main_resize = false;
     // The Inspector's native path for RustKit content: picking, the
     // selection and the console's place.
     #[cfg(target_os = "macos")]
@@ -4513,9 +4559,6 @@ fn main() {
                             let (vk, text) = window_key_to_vk(&key_event.logical_key);
                             if vk != 0 || !text.is_empty() {
                                 if view.handle_text_key_with(vk, &text, held) {
-                                    // The edit lives in engine state, so
-                                    // nothing else would repaint it.
-                                    view.relayout();
                                     return;
                                 }
                             }
@@ -4552,7 +4595,6 @@ fn main() {
                                     mods.alt_key(),
                                 )
                             {
-                                view.relayout();
                                 return;
                             }
                         }
@@ -4598,6 +4640,7 @@ fn main() {
                     // The frame log's last lines (a scroll right before closing); waits at
                     // most 200 ms.
                     rustkit_engine::flush_frame_log_on_exit();
+                    state::flush_persistence_on_exit();
                     #[cfg(target_os = "macos")]
                     webview_rustkit::close_profile_on_exit();
                     *control_flow = ControlFlow::Exit;
@@ -4651,27 +4694,32 @@ fn main() {
                 ..
             } => {
                 #[cfg(target_os = "macos")]
-                sync_page_visibility(&window, &chrome_for_events, &content_for_events);
-                let ch = *chrome_height_for_events.lock().unwrap();
-                let sh = *shelf_height_for_events.lock().unwrap();
-                let ih = *inspector_height_for_events.lock().unwrap();
-                let sw = *sidebar_width_for_events.lock().unwrap();
-                let right_sidebar_open = *right_sidebar_open_for_events.lock().unwrap();
-                apply_layout(
-                    &window,
-                    &chrome_for_events,
-                    &content_for_events,
-                    &shelf_for_events,
-                    &inspector_for_events,
-                    ch,
-                    sh,
-                    ih,
-                    sw,
-                    right_sidebar_open,
+                {
+                    pending_main_resize = true;
+                }
+                #[cfg(not(target_os = "macos"))]
+                apply_locked_layout(
+                    &window, &chrome_for_events, &content_for_events,
+                    &shelf_for_events, &inspector_for_events,
+                    &chrome_height_for_events, &shelf_height_for_events,
+                    &inspector_height_for_events, &sidebar_width_for_events,
+                    &right_sidebar_open_for_events,
                 );
             }
             #[cfg(target_os = "macos")]
             Event::MainEventsCleared => {
+                // Allow the next off-thread event after this drain begins to schedule a wake.
+                LIVE_WAKE_PENDING.store(false, std::sync::atomic::Ordering::Release);
+                if std::mem::take(&mut pending_main_resize) {
+                    sync_page_visibility(&window, &chrome_for_events, &content_for_events);
+                    apply_locked_layout(
+                        &window, &chrome_for_events, &content_for_events,
+                        &shelf_for_events, &inspector_for_events,
+                        &chrome_height_for_events, &shelf_height_for_events,
+                        &inspector_height_for_events, &sidebar_width_for_events,
+                        &right_sidebar_open_for_events,
+                    );
+                }
                 // CH3.A10: the chrome state this turn's events changed goes
                 // as one script, before the chrome's own turn.
                 chrome_for_events.flush_state();
@@ -4908,7 +4956,7 @@ fn main() {
                             }
                         }
                         // WINDOW-CLOSE: the page's window.close().
-                        if let Some(script) = page_close::turn(view, view.page_tab(), &tab_views, &state_for_events) {
+                        if let Some(script) = page_close::turn(view, view.page_tab(), &state_for_events) {
                             let _ = click_proxy.send_event(UserEvent::EvaluateScript(script));
                         }
                         if let Some((url, from_user)) = view.take_script_navigation() {

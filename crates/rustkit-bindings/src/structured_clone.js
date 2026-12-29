@@ -19,6 +19,8 @@
     var jsonParse = JSON.parse, jsonStringify = JSON.stringify, objKeys = Object.keys, isArray = Array.isArray;
     var defineProp = Object.defineProperty, objCreate = Object.create, toStr = uncurry(Object.prototype.toString);
     var indexOf = uncurry(Array.prototype.indexOf);
+    var b64Enc = typeof __rk === 'object' && __rk && typeof __rk.base64Encode === 'function' ? __rk.base64Encode : null;
+    var b64Dec = typeof __rk === 'object' && __rk && typeof __rk.base64Decode === 'function' ? __rk.base64Decode : null;
     var HEX = [];
     for (var h = 0; h < 256; h++) HEX.push((h < 16 ? '0' : '') + h.toString(16));
     var ERROR_NAMES = ['Error', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError'];
@@ -59,10 +61,15 @@
             if (transfer === undefined || transfer === null) transfer = [];
             for (var t = 0; t < transfer.length; t++) {
                 var b = transfer[t];
-                if (!(b instanceof g.ArrayBuffer)) throw cloneError('Value not transferable.', where);
-                if (list.indexOf(b) >= 0) throw cloneError('ArrayBuffer at index ' + t + ' is a duplicate of an earlier ArrayBuffer.', where);
-                if (b.detached) throw cloneError('ArrayBuffer at index ' + t + ' is already detached.', where);
-                list.push(b);
+                var isBuf = b instanceof g.ArrayBuffer;
+                var isPort = typeof g.MessagePort === 'function' && b instanceof g.MessagePort;
+                var isStream = (typeof g.ReadableStream === 'function' && b instanceof g.ReadableStream)
+                    || (typeof g.WritableStream === 'function' && b instanceof g.WritableStream)
+                    || (typeof g.TransformStream === 'function' && b instanceof g.TransformStream);
+                if (!isBuf && !isPort && !isStream) throw cloneError('Value not transferable.', where);
+                if (list.indexOf(b) >= 0) throw cloneError('Transferable at index ' + t + ' is a duplicate of an earlier transferable.', where);
+                if (isBuf && b.detached) throw cloneError('ArrayBuffer at index ' + t + ' is already detached.', where);
+                if (isBuf) list.push(b);
             }
         }
 
@@ -86,7 +93,8 @@
                 v.forEach(function (val) { rec.e.push(enc(val)); });
             } else if (v instanceof g.ArrayBuffer) {
                 if (v.detached) throw cloneError('An ArrayBuffer is detached and could not be cloned.', where);
-                rec.t = 'AB'; rec.d = hex(v);
+                if (b64Enc) { rec.t = 'AB64'; rec.d = b64Enc(new g.Uint8Array(v)); }
+                else { rec.t = 'AB'; rec.d = hex(v); }
             } else if (g.ArrayBuffer.isView(v)) {
                 if (v.buffer.detached) throw cloneError('An ArrayBuffer is detached and could not be cloned.', where);
                 rec.t = tag === 'DataView' ? 'DV' : 'TA';
@@ -193,6 +201,12 @@
                 case 'AB':
                     if (typeof rec.d !== 'string') throw refused();
                     out = unhex(rec.d); made[id] = out; return out;
+                case 'AB64': {
+                    if (typeof rec.d !== 'string' || !b64Dec) throw refused();
+                    var bytes = b64Dec(rec.d);
+                    if (!bytes) throw refused();
+                    out = bytes.buffer; made[id] = out; return out;
+                }
                 case 'TA':
                     if (indexOf(VIEWS, rec.c) < 0) throw refused();
                     out = new g[rec.c](dec(rec.b), rec.o, rec.l); made[id] = out; return out;

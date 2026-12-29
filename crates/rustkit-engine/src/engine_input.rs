@@ -67,14 +67,11 @@ impl Engine {
         } else if self.presenter.is_none() {
             publish(self);
         }
-        if let Some(doc) = self.views.get_mut(&id).map(|v| &mut v.doc) {
-            if let Some(bindings) = doc.bindings.as_ref().filter(|_| !doc.script_retired) {
-                let _loan = forced_reuse::LayoutLoan::new(&mut doc.layout, &doc.lay);
-                bindings.set_scroll_state(offset, max);
-                // The page hears the scroll, and its observers report.
-                bindings.notify_scrolled();
-            }
+        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
+            bindings.set_scroll_state(offset, max);
         }
+        // The page hears the scroll, and its observers report.
+        self.listeners_turn(id, 0, "scroll", (), true, DomBindings::notify_scrolled);
         self.flush_script_dom_writes(id, Some(RelayoutCause::Scroll))?;
 
         Ok(true)
@@ -381,9 +378,7 @@ impl Engine {
         if let Err(e) = self.render(id) {
             debug!(?id, ?e, "Render at the new element scroll failed; the next wake draws it");
         }
-        if let Some(bindings) = self.views.get(&id).and_then(|v| v.live_bindings()) {
-            bindings.notify_element_scrolled(node);
-        }
+        self.run_listeners(id, node, "scroll", (), |bindings| bindings.notify_element_scrolled(node));
         self.flush_script_dom_writes(id, Some(RelayoutCause::Scroll))?;
         Ok(())
     }
@@ -843,6 +838,20 @@ impl Engine {
         clicks: u32,
         shift: bool,
     ) -> bool {
+        self.begin_defer_render(id);
+        let not_cancelled = self.mouse_down_with_inner(id, viewport_x, viewport_y, clicks, shift);
+        self.end_defer_render(id);
+        not_cancelled
+    }
+
+    fn mouse_down_with_inner(
+        &mut self,
+        id: EngineViewId,
+        viewport_x: f32,
+        viewport_y: f32,
+        clicks: u32,
+        shift: bool,
+    ) -> bool {
         let _hold = wgate::hold("press");
         // An open `<select>` drop-down takes the press.
         if let Some(took) = self.select_popup_press(id, viewport_x, viewport_y) {
@@ -956,6 +965,13 @@ impl Engine {
     /// returns true: the browser shows its context menu. The primary
     /// button's state (drag, `:active`, selection drag) is not touched.
     pub fn context_menu_at_point(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> bool {
+        self.begin_defer_render(id);
+        let shown = self.context_menu_at_point_inner(id, viewport_x, viewport_y);
+        self.end_defer_render(id);
+        shown
+    }
+
+    fn context_menu_at_point_inner(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> bool {
         let _hold = wgate::hold("press");
         if !self.views.contains_key(&id) {
             return false;
@@ -1782,6 +1798,20 @@ impl Engine {
         fallback: T,
         fire: impl FnOnce(&DomBindings) -> Result<T, rustkit_bindings::BindingError>,
     ) -> T {
+        self.listeners_turn(id, target, event_type, fallback, false, fire)
+    }
+
+    /// [`Self::run_listeners`]; `lend_layout`: a geometry read in a listener may take the published tree
+    /// (`LayoutLoan`), as in a live turn.
+    fn listeners_turn<T>(
+        &mut self,
+        id: EngineViewId,
+        target: usize,
+        event_type: &str,
+        fallback: T,
+        lend_layout: bool,
+        fire: impl FnOnce(&DomBindings) -> Result<T, rustkit_bindings::BindingError>,
+    ) -> T {
         let Some(view) = self.views.get_mut(&id) else {
             return fallback;
         };
@@ -1803,9 +1833,14 @@ impl Engine {
         }
         let source = format!("event:{event_type}");
         let _turn = rustkit_js::DiagTurn::enter("live");
+        let script = wgate::script_turn();
         let armed = arm_live_turn(&self.config, bindings);
-        let fired = fire(bindings);
+        let fired = {
+            let _loan = if lend_layout { Some(forced_reuse::LayoutLoan::new(&mut view.doc.layout, &view.doc.lay)) } else { None };
+            fire(bindings)
+        };
         let stopped = end_live_turn(&self.config, armed, bindings, &source);
+        drop(script);
         let answer = match fired {
             Ok(answer) => answer,
             Err(e) => {
@@ -2002,15 +2037,25 @@ impl Engine {
             if let (Some(stopped), Some(view)) = (stopped, self.views.get_mut(&id)) {
                 view.script_log.push(stopped);
             }
-            if let Err(e) = self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
-                debug!(?id, error = %e, "relayout after input event failed");
+            let mut relaid_out = false;
+            match self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
+                Ok(ran) => relaid_out = ran,
+                Err(e) => debug!(?id, error = %e, "relayout after input event failed"),
             }
             self.update_validity_bubble(id, true);
+            // If no script listener dirtied the DOM, relayout once here so the updated
+            // engine-owned control value paints without forcing a redundant second relayout
+            // from the embedder.
+            if !relaid_out {
+                let _ = self.relayout_for(id, RelayoutCause::Input);
+            }
+            return true;
         }
-        matches!(
-            result,
-            KeyHandleResult::ValueChanged | KeyHandleResult::SelectionChanged
-        )
+        if matches!(result, KeyHandleResult::SelectionChanged) {
+            let _ = self.relayout_for(id, RelayoutCause::Input);
+            return true;
+        }
+        false
     }
 
     /// An edit command (a clipboard, history or delete-word shortcut) in the
@@ -2036,13 +2081,19 @@ impl Engine {
         if let (Some(stopped), Some(view)) = (stopped, self.views.get_mut(&id)) {
             view.script_log.push(stopped);
         }
-        if let Err(e) = self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
-            debug!(?id, error = %e, "relayout after edit command failed");
+        let mut relaid_out = false;
+        match self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
+            Ok(ran) => relaid_out = ran,
+            Err(e) => debug!(?id, error = %e, "relayout after edit command failed"),
         }
         if outcome.changed {
             self.update_validity_bubble(id, true);
         }
-        Some(outcome.changed || outcome.selection_changed)
+        let edited = outcome.changed || outcome.selection_changed;
+        if edited && !relaid_out {
+            let _ = self.relayout_for(id, RelayoutCause::Input);
+        }
+        Some(edited)
     }
 
     /// The key was released: `keyup` at the focused element, or at the

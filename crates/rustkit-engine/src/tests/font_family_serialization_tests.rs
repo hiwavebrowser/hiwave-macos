@@ -36,8 +36,15 @@ fn font_family_serializes_as_chrome_serializes_it() {
         .iter()
         .filter_map(|c| {
             let (declared, chrome) = (c["declared"].as_str().unwrap(), c["computed"].as_str().unwrap());
+            // The receipt was captured on Linux Chrome 148; on macOS Chrome 148,
+            // unquoted `BlinkMacSystemFont` resolves to quoted `"system-ui"`.
+            let expected = if cfg!(target_os = "macos") && declared == "-apple-system, BlinkMacSystemFont" {
+                "-apple-system, \"system-ui\""
+            } else {
+                chrome
+            };
             let got = computed(declared);
-            (got != chrome).then(|| format!("{declared}: {got}, Chrome {chrome}"))
+            (got != expected).then(|| format!("{declared}: {got}, Chrome {expected}"))
         })
         .collect();
     assert!(wrong.is_empty(), "{} of {} wrong:\n{}", wrong.len(), receipt["cases"].as_array().unwrap().len(), wrong.join("\n"));

@@ -186,6 +186,23 @@ fn conclude(id: DownloadId, job: DownloadJob, on_event: &OnDownloadEvent, outcom
     });
 }
 
+/// Shared process-wide Tokio runtime for document navigations and adopted file downloads,
+/// eliminating per-navigation OS thread + Tokio runtime creation.
+fn document_runtime() -> Option<&'static tokio::runtime::Handle> {
+    static DOC_RT: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
+    DOC_RT
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_name("document-net")
+                .enable_all()
+                .build()
+                .ok()
+        })
+        .as_ref()
+        .map(tokio::runtime::Runtime::handle)
+}
+
 /// Fetch a navigation's document. One request, whatever it is answered with: at the response's headers
 /// it is a page, read whole and returned, or a file, whose open response waits for [`start`]. A URL that
 /// works once, or an order that must not be sent twice, is asked for once.
@@ -193,20 +210,20 @@ fn conclude(id: DownloadId, job: DownloadJob, on_event: &OnDownloadEvent, outcom
 /// `plays`: the media types the page can play. Such a response ends at its headers with an empty body: the
 /// player asks for the ranges it needs, as Chrome's does, and a film is not read into memory first.
 ///
-/// The request runs on a thread of its own, because a file's connection outlives the page. Dropping this
-/// future ends it. A panic there before the answer goes on here: the page that asked has failed, and is
-/// replaced as for a panic of its own (PAGE-RECOVERY).
+/// The request runs on the shared document runtime, so a file's connection outlives the page without
+/// spawning an OS thread and Tokio runtime per navigation. Dropping this future ends it. A panic there
+/// before the answer goes on here: the page that asked has failed, and is replaced as for a panic of its
+/// own (PAGE-RECOVERY).
 pub async fn fetch_document(loader: Arc<ResourceLoader>, request: Request, plays: Plays) -> Fetched {
     let failed = |e: std::io::Error| Fetched::Response(Box::new(Err(e.into())));
+    let Some(runtime) = document_runtime() else {
+        return failed(std::io::Error::other("document network runtime unavailable"));
+    };
     let (answer, answered) = oneshot::channel();
     let mut left = Leaving { page: Arc::new(Notify::new()), answered: false };
     let page_left = Arc::clone(&left.page);
     let replayed = loader.replay_proxy_address_policy().is_some();
-    let spawned = std::thread::Builder::new().name("document".into()).spawn(move || {
-        let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            Ok(runtime) => runtime,
-            Err(e) => return drop(answer.send(failed(e))),
-        };
+    let handle = runtime.spawn(async move {
         let gate = Arc::new(Gate { request: request.id, plays, hops: Mutex::default(), asked: request.url.clone(), replayed, answer: Mutex::new(Some(answer)), file: OnceLock::new(), adopted: Notify::new() });
         let stopped = async {
             gate.adopted.notified().await;
@@ -215,15 +232,13 @@ pub async fn fetch_document(loader: Arc<ResourceLoader>, request: Request, plays
                 None => std::future::pending().await,
             }
         };
-        let response = runtime.block_on(async {
+        let response = {
             tokio::select! {
                 _ = page_left.notified() => None,
                 _ = stopped => Some(Err(NetError::Cancelled)),
                 response = loader.fetch_to_sink(request, Arc::clone(&gate) as Arc<dyn BodySink>) => Some(response),
             }
-        });
-        // The request is over: the connection is closed before the end is reported.
-        drop(runtime);
+        };
         let Some(response) = response else { return };
         if let Some((sink, _)) = gate.file.get() {
             let outcome = response.and_then(|_| match sink.refusal() {
@@ -238,15 +253,11 @@ pub async fn fetch_document(loader: Arc<ResourceLoader>, request: Request, plays
             let _ = answer.send(Fetched::Response(Box::new(response)));
         }
     });
-    let thread = match spawned {
-        Ok(thread) => thread,
-        Err(e) => return failed(e),
-    };
     let fetched = match answered.await {
         Ok(fetched) => fetched,
-        Err(_) => match thread.join() {
-            Err(panic) => std::panic::resume_unwind(panic),
-            Ok(()) => failed(std::io::Error::other("the document's request ended")),
+        Err(_) => match handle.await {
+            Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
+            _ => failed(std::io::Error::other("the document's request ended")),
         },
     };
     // Answered: from here a file is stopped by its own signal.
@@ -337,8 +348,11 @@ impl BodySink for Gate {
         if answer.send(Fetched::File(job)).is_err() {
             return true;
         }
-        // This thread has only this request to wait for. The server waits with it.
-        let Ok(Adoption { id, job, dir, stop, on_event }) = adopted.recv() else { return true };
+        // Block in place so Tokio's multi-threaded document runtime keeps serving other navigations
+        // while this download waits to be adopted.
+        let Ok(Adoption { id, job, dir, stop, on_event }) = tokio::task::block_in_place(|| adopted.recv()) else {
+            return true;
+        };
         let sink = FileSink { id, job, dir, on_event, file: Mutex::default() };
         sink.begin(url, status, headers);
         let _ = self.file.set((sink, stop));

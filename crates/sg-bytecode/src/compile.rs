@@ -625,8 +625,8 @@ impl<'a> Body<'a, '_> {
         // bindings, which are kept in the environment in case a function inside reads them.
         let captured = |name: Sym| {
             has_eval || own.has(name) || {
-                let name = interner.resolve_expect(name).utf16().into();
-                analysed.iter().find_map(|s| s.get_binding_reference(&name)).is_some_and(|b| !b.local())
+                let name = interner.resolve_expect(name).utf16();
+                analysed.iter().find_map(|s| s.get_binding_reference(name)).is_some_and(|b| !b.local())
             }
         };
         self.enter_with(&captured, declare)
@@ -664,7 +664,7 @@ impl<'a> Body<'a, '_> {
             } else if let Some(r) = d.value {
                 Place::Near(r)
             } else if self.top < LOCAL_LIMIT {
-                clean = self.top >= self.near;
+                clean = self.top >= self.near && !self.asm.has_inline_call();
                 Place::Near(self.temp()?)
             } else {
                 clean = true;
@@ -1492,7 +1492,7 @@ impl<'a> Body<'a, '_> {
         let (w, target) = (self.temp()?, self.temp()?);
         self.parent_constructor(w)?;
         self.get(i, b.place, target)?;
-        if Self::spreads(args) {
+        if self.uses_list(args) {
             let list = self.argument_list(args)?;
             self.asm.emit(Op::ConstructList { d: w, f: w, t: target, list });
         } else {
@@ -2255,7 +2255,7 @@ impl<'a> Body<'a, '_> {
                 // The window's `this`, which the call fills in.
                 self.temp()?;
                 let at = n.call().span().start();
-                if Self::spreads(n.arguments()) {
+                if self.uses_list(n.arguments()) {
                     let list = self.argument_list(n.arguments())?;
                     self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
                     self.asm.emit(Op::ConstructList { d, f: w, t: w, list });
@@ -2627,7 +2627,7 @@ impl<'a> Body<'a, '_> {
             Expression::PropertyAccess(PropertyAccess::Simple(p)) => p.field().span().start(),
             _ => c.span().start(),
         };
-        if Self::spreads(c.args()) {
+        if self.uses_list(c.args()) {
             let list = self.argument_list(c.args())?;
             self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
             self.asm.emit(Op::CallList { d, f: w, this, list });
@@ -2831,9 +2831,14 @@ impl<'a> Body<'a, '_> {
             }
             OptionalOperationKind::Call { args } => {
                 let top = self.top;
-                let argc = self.arguments(args)?;
-                let fb = self.asm.feedback()?;
-                self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                if self.uses_list(args) {
+                    let list = self.argument_list(args)?;
+                    self.asm.emit(Op::CallList { d: v, f: v, this, list });
+                } else {
+                    let argc = self.arguments(args)?;
+                    let fb = self.asm.feedback()?;
+                    self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                }
                 self.top = top;
                 self.asm.emit(Op::LoadImm { d, v: Imm::True });
             }
@@ -2893,9 +2898,14 @@ impl<'a> Body<'a, '_> {
             }
             OptionalOperationKind::Call { args } => {
                 let top = self.top;
-                let argc = self.arguments(args)?;
-                let fb = self.asm.feedback()?;
-                self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                if self.uses_list(args) {
+                    let list = self.argument_list(args)?;
+                    self.asm.emit(Op::CallList { d: v, f: v, this, list });
+                } else {
+                    let argc = self.arguments(args)?;
+                    let fb = self.asm.feedback()?;
+                    self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                }
                 self.top = top;
                 self.undefined(this);
             }

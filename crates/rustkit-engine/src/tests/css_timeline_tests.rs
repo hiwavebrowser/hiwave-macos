@@ -11,14 +11,8 @@
 //!   animation given the CSS animation's start time runs at the same current time (0 in 15 of 15).
 
 use super::*;
+use crate::animation_test_support::{pump, read, rt};
 use crate::script_net_tests::serve_routes;
-
-fn rt() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
 
 fn load_with(config: EngineConfig, routes: Vec<(&'static str, &'static str, String)>) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
     let server = serve_routes(routes);
@@ -31,29 +25,8 @@ fn load_with(config: EngineConfig, routes: Vec<(&'static str, &'static str, Stri
     (engine, view, server)
 }
 
-fn read(engine: &mut Engine, view: EngineViewId, expr: &str) -> String {
-    let value = engine
-        .execute_script(view, &format!("String({expr})"))
-        .unwrap();
-    value
-        .strip_prefix("String(\"")
-        .and_then(|v| v.strip_suffix("\")"))
-        .unwrap_or(&value)
-        .to_string()
-}
-
 fn run(engine: &mut Engine, view: EngineViewId, script: &str) {
     engine.execute_script(view, script).unwrap();
-}
-
-/// Live turns of `step` ms until `total` ms have passed (the window loop).
-fn pump(engine: &mut Engine, view: EngineViewId, total: u64, step: u64) {
-    let rt = rt();
-    let mut t = 0;
-    while t < total {
-        rt.block_on(engine.pump_live(view, step));
-        t += step;
-    }
 }
 
 /// Live turns of `step` ms until `done` reads true, at most `turns` of them.

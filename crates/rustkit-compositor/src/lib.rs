@@ -120,11 +120,21 @@ pub struct Compositor {
     config: CompositorConfig,
 }
 
+/// Process-wide GPU device/queue shared across all [`Compositor`] instances so opening a new
+/// window, panel, or tab never pays the ~150 ms Metal device creation stall or duplicates GPU
+/// pipeline/memory state.
+struct SharedGpu {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: Arc<wgpu::Device>,
+    queue: Arc<wgpu::Queue>,
+}
+
+static SHARED_GPU: std::sync::OnceLock<Result<SharedGpu, String>> = std::sync::OnceLock::new();
+
 impl Compositor {
-    #[cfg(feature = "test-support")]
     /// A compositor that shares this one's GPU instance, adapter, device and queue
-    /// and has its own empty surface and headless-texture maps. For tests: building
-    /// a device costs ~0.15 s and used to be paid by every engine a test builds.
+    /// and has its own empty surface and headless-texture maps.
     pub fn share_device(&self) -> Self {
         Self {
             instance: self.instance.clone(),
@@ -137,13 +147,50 @@ impl Compositor {
         }
     }
 
-    /// Create a new compositor with default configuration.
+    /// Create a compositor backed by the process-wide shared GPU device/queue.
+    pub fn new_shared() -> Result<Self, CompositorError> {
+        Self::with_config_shared(CompositorConfig::default())
+    }
+
+    /// Create a compositor with `config` backed by the process-wide shared GPU device/queue.
+    pub fn with_config_shared(config: CompositorConfig) -> Result<Self, CompositorError> {
+        let shared = SHARED_GPU.get_or_init(|| {
+            Self::create_gpu(&config).map_err(|e| e.to_string())
+        });
+        match shared {
+            Ok(gpu) => Ok(Self {
+                instance: gpu.instance.clone(),
+                adapter: gpu.adapter.clone(),
+                device: Arc::clone(&gpu.device),
+                queue: Arc::clone(&gpu.queue),
+                surfaces: RwLock::new(HashMap::new()),
+                headless_textures: RwLock::new(HashMap::new()),
+                config,
+            }),
+            Err(msg) => Err(CompositorError::DeviceCreation(msg.clone())),
+        }
+    }
+
+    /// Create a new compositor with default configuration (uses the shared GPU device).
     pub fn new() -> Result<Self, CompositorError> {
-        Self::with_config(CompositorConfig::default())
+        Self::new_shared()
     }
 
     /// Create a new compositor with custom configuration.
     pub fn with_config(config: CompositorConfig) -> Result<Self, CompositorError> {
+        let gpu = Self::create_gpu(&config)?;
+        Ok(Self {
+            instance: gpu.instance,
+            adapter: gpu.adapter,
+            device: gpu.device,
+            queue: gpu.queue,
+            surfaces: RwLock::new(HashMap::new()),
+            headless_textures: RwLock::new(HashMap::new()),
+            config,
+        })
+    }
+
+    fn create_gpu(config: &CompositorConfig) -> Result<SharedGpu, CompositorError> {
         info!("Initializing compositor");
 
         // Create wgpu instance - use all backends to allow fallback options
@@ -199,14 +246,11 @@ impl Compositor {
         })
         .map_err(|e| CompositorError::DeviceCreation(e.to_string()))?;
 
-        Ok(Self {
+        Ok(SharedGpu {
             instance,
             adapter,
             device: Arc::new(device),
             queue: Arc::new(queue),
-            surfaces: RwLock::new(HashMap::new()),
-            headless_textures: RwLock::new(HashMap::new()),
-            config,
         })
     }
 
@@ -654,8 +698,11 @@ impl Compositor {
         if transparent && mode.is_none() {
             warn!(?view_id, "no non-opaque composite alpha mode on this adapter; the surface stays opaque");
         }
-        state.config.alpha_mode = mode.unwrap_or(wgpu::CompositeAlphaMode::Auto);
-        state.surface.configure(&self.device, &state.config);
+        let next_mode = mode.unwrap_or(wgpu::CompositeAlphaMode::Auto);
+        if state.config.alpha_mode != next_mode {
+            state.config.alpha_mode = next_mode;
+            state.surface.configure(&self.device, &state.config);
+        }
         Ok(mode.is_some())
     }
 

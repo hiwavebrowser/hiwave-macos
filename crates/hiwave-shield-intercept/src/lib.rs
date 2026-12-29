@@ -130,17 +130,13 @@ impl ShieldInterceptHandler {
 
     /// What the interim floor says about `request` while the filter lists are still building: the
     /// built-in defaults (SH2), the same rules the compiled engine carries as its own, so a request
-    /// is judged the same before and after the lists are ready. It was a separate hand-kept domain
-    /// list that blocked more than the engine (all of criteo.com, connect.facebook.net and
-    /// googletagmanager.com) and judged a tracker's own site by the same rule. The engine is
-    /// neither `Send` nor `Sync`, so each thread that asks builds its own, once (about 40 rules).
+    /// is judged the same before and after the lists are ready.
     fn pending_floor(&self, request: &Request) -> Option<BlockReason> {
-        thread_local! {
-            static FLOOR: hiwave_shield::AdBlocker = hiwave_shield::AdBlocker::new();
-        }
+        static FLOOR: std::sync::OnceLock<hiwave_shield::AdBlocker> = std::sync::OnceLock::new();
+        let engine = FLOOR.get_or_init(hiwave_shield::AdBlocker::new);
         let source = first_party(request);
-        FLOOR
-            .with(|engine| engine.check(&request.url, &source, dest_to_shield(request.destination)))
+        engine
+            .check(&request.url, &source, dest_to_shield(request.destination))
             .map(|found| BlockReason { list: "domain-floor".into(), rule: found.rule })
     }
 
@@ -300,25 +296,21 @@ impl InterceptHandler for ShieldInterceptHandler {
 }
 
 
-/// The ONE filter engine per process, owned by a dedicated worker thread.
+/// The ONE filter engine per process, built asynchronously on a one-shot init thread and then
+/// published into a lock-free [`std::sync::OnceLock`] for direct parallel matching on every
+/// caller thread.
 ///
-/// Two constraints meet here. #346's scar: with_filter_lists() can DOWNLOAD
-/// EasyList on a stale cache and compiles ~60k rules — seconds, never on a
-/// request path, never per handler. And adblock-rust's inner resource
-/// backend is !Sync + !Send (caught by f1-test-compile on the Mac CI; this
-/// Linux seat cannot compile the app crate — the declared platform split),
-/// so no shared static can hold the engine at all. The engine therefore
-/// lives on ONE worker thread that answers queries over channels: a check
-/// is two channel hops (~µs) against a network fetch it may save. While the
-/// worker is still building — or if it ever dies — callers get None and use
-/// the pending FLOOR, so protection never drops below the pre-EasyList tip.
-struct ShieldQuery {
-    url: String,
-    source: String,
-    resource_type: hiwave_shield::ResourceType,
-    /// The list and rule that block it, `None` when allowed.
-    reply: std::sync::mpsc::Sender<Option<hiwave_shield::BlockMatch>>,
-}
+/// With `adblock`'s default `single-thread` feature disabled, `hiwave_shield::AdBlocker` is
+/// `Send + Sync`. Building EasyList/EasyPrivacy (~60k rules) still runs once off-path on a
+/// one-shot background thread (which exits as soon as compilation finishes), and while it is
+/// building callers get `None` and fall back to the built-in `FLOOR`. Once ready, every network
+/// request checks `&Url` directly in parallel with zero channel hops, zero Mutex contention,
+/// zero `Url::parse` round-trips, and zero blocking of Tokio worker threads.
+static SHARED_ENGINE: std::sync::OnceLock<Arc<hiwave_shield::AdBlocker>> =
+    std::sync::OnceLock::new();
+
+/// Ensures the one-shot background engine builder has been started.
+static BUILD_STARTED: std::sync::Once = std::sync::Once::new();
 
 /// The worker's engine is built (see [`shield_worker`]).
 static READY: AtomicBool = AtomicBool::new(false);
@@ -370,65 +362,36 @@ pub fn wait_until_ready(timeout: std::time::Duration) -> bool {
     true
 }
 
-fn shield_worker() -> Option<std::sync::mpsc::Sender<ShieldQuery>> {
-    use std::sync::mpsc;
-    static WORKER: std::sync::OnceLock<Option<std::sync::Mutex<mpsc::Sender<ShieldQuery>>>> =
-        std::sync::OnceLock::new();
-
-    let slot = WORKER.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<ShieldQuery>();
-        let spawned = std::thread::Builder::new()
-            .name("shield-filter-worker".into())
-            .spawn(move || {
+fn shield_worker() -> Option<&'static Arc<hiwave_shield::AdBlocker>> {
+    BUILD_STARTED.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("shield-filter-init".into())
+            .spawn(|| {
                 let engine = if NAME_RULES.load(Ordering::Acquire) {
                     hiwave_shield::AdBlocker::with_filter_lists_naming_rules()
                 } else {
                     hiwave_shield::AdBlocker::with_filter_lists()
                 };
-                READY.store(true, std::sync::atomic::Ordering::Release);
+                let _ = SHARED_ENGINE.set(Arc::new(engine));
+                READY.store(true, Ordering::Release);
                 tracing::info!("shield filter engine ready");
-                while let Ok(q) = rx.recv() {
-                    let verdict = match (Url::parse(&q.url), Url::parse(&q.source)) {
-                        (Ok(url), Ok(source)) => engine.check(&url, &source, q.resource_type),
-                        _ => None,
-                    };
-                    let _ = q.reply.send(verdict);
-                }
-            })
-            .is_ok();
-        if spawned {
-            Some(std::sync::Mutex::new(tx))
-        } else {
-            None
-        }
+            });
     });
-    // Not ready yet (still downloading/compiling) => None => pending floor.
-    if !READY.load(std::sync::atomic::Ordering::Acquire) {
+    if !READY.load(Ordering::Acquire) {
         return None;
     }
-    slot.as_ref()
-        .and_then(|m| m.lock().ok().map(|tx| tx.clone()))
+    SHARED_ENGINE.get()
 }
 
-/// Ask the worker; None means "floor decides" (building, dead, or hop
-/// failed), `Some(None)` allowed, `Some(Some(_))` blocked by that rule.
+/// Check directly against the shared lock-free engine; `None` means "floor decides" (still
+/// building), `Some(None)` allowed, `Some(Some(_))` blocked by that rule.
 fn shared_block(
     url: &Url,
     source: &Url,
     rt: hiwave_shield::ResourceType,
 ) -> Option<Option<hiwave_shield::BlockMatch>> {
-    let tx = shield_worker()?;
-    let (reply_tx, reply_rx) = std::sync::mpsc::channel();
-    tx.send(ShieldQuery {
-        url: url.as_str().to_string(),
-        source: source.as_str().to_string(),
-        resource_type: rt,
-        reply: reply_tx,
-    })
-    .ok()?;
-    reply_rx
-        .recv_timeout(std::time::Duration::from_millis(250))
-        .ok()
+    let engine = shield_worker()?;
+    Some(engine.check(url, source, rt))
 }
 
 /// Map the loader's fetch destination onto adblock-rust's resource type.
@@ -1044,5 +1007,11 @@ mod tests {
         assert_eq!(handler.blocked_count(), 2, "the old page is still shown");
         handler.top_level_committed(&next);
         assert_eq!(handler.blocked_count(), 0);
+    }
+
+    #[test]
+    fn adblocker_is_send_and_sync_for_lock_free_parallel_matching() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<hiwave_shield::AdBlocker>();
     }
 }

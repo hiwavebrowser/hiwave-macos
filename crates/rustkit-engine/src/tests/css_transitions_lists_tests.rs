@@ -23,132 +23,7 @@
 //! that start, and the events once finished.
 
 use super::*;
-use crate::script_net_tests::serve_routes;
-
-fn rt() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
-
-fn load(page: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
-    let server = serve_routes(vec![("/", "text/html", page.to_string())]);
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let view = engine
-        .create_headless_view(Bounds {
-            x: 0,
-            y: 0,
-            width: 800,
-            height: 600,
-        })
-        .expect("view");
-    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
-    rt().block_on(engine.load_url(view, url)).expect("load_url");
-    (engine, view, server)
-}
-
-fn read(engine: &mut Engine, view: EngineViewId, expr: &str) -> String {
-    let value = engine
-        .execute_script(view, &format!("String({expr})"))
-        .unwrap();
-    value
-        .strip_prefix("String(\"")
-        .and_then(|v| v.strip_suffix("\")"))
-        .unwrap_or(&value)
-        .to_string()
-}
-
-fn pump(engine: &mut Engine, view: EngineViewId, total: u64, step: u64) {
-    let rt = rt();
-    let mut t = 0;
-    while t < total {
-        rt.block_on(engine.pump_live(view, step));
-        t += step;
-    }
-}
-
-/// The oracle's page: `#h` 100x50, 16px text, a gradient background that
-/// does not repeat, `transition: all 100ms linear`, and `css` after.
-fn page(css: &str) -> String {
-    format!(
-        "<!doctype html><style>body{{margin:0}}\
-#h{{width:100px;height:50px;font:16px sans-serif;background:linear-gradient(red,blue) no-repeat;\
-transition:all 100ms linear}}{css}</style><div id=h>text</div>\
-<script>var h=document.getElementById('h');window.log=[];\
-['transitionrun','transitionstart','transitionend','transitioncancel'].forEach(function(t){{\
-h.addEventListener(t,function(e){{log.push(e.type.slice(10)+':'+e.propertyName)}})}});</script>"
-    )
-}
-
-fn computed(engine: &mut Engine, view: EngineViewId, prop: &str) -> String {
-    read(
-        engine,
-        view,
-        &format!("getComputedStyle(h).getPropertyValue('{prop}')"),
-    )
-}
-
-/// `read` at 50 ms; the transitions running (sorted); after the end, the
-/// events (sorted) and `read`'s end value.
-fn run_case(css: &str, read_prop: &str) -> (String, Vec<String>, Vec<String>, String) {
-    let (mut engine, view, _server) = load(&page(css));
-    engine
-        .execute_script(
-            view,
-            &format!("h.classList.add('on');getComputedStyle(h).getPropertyValue('{read_prop}')"),
-        )
-        .unwrap();
-    pump(&mut engine, view, 50, 10);
-    let mid = computed(&mut engine, view, read_prop);
-    let mut names: Vec<String> = read(
-        &mut engine,
-        view,
-        "h.getAnimations().map(function(a){return a.transitionProperty}).join()",
-    )
-    .split(',')
-    .filter(|s| !s.is_empty())
-    .map(str::to_string)
-    .collect();
-    names.sort();
-    pump(&mut engine, view, 100, 10);
-    let mut events: Vec<String> = read(&mut engine, view, "log.join()")
-        .split(',')
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect();
-    events.sort();
-    let end = computed(&mut engine, view, read_prop);
-    (mid, names, events, end)
-}
-
-/// Chrome 148's midpoint and end; `props` transition, each firing run,
-/// start and end once.
-fn check(css: &str, read_prop: &str, props: &[&str], chrome_mid: &str, chrome_end: &str) {
-    let (mid, names, events, end) = run_case(css, read_prop);
-    assert_eq!(mid, chrome_mid, "{css}: {read_prop} at 50 ms");
-    let mut want: Vec<String> = props.iter().map(|p| p.to_string()).collect();
-    want.sort();
-    assert_eq!(names, want, "{css}: the transitions running");
-    let mut want_events: Vec<String> = props
-        .iter()
-        .flat_map(|p| [format!("end:{p}"), format!("run:{p}"), format!("start:{p}")])
-        .collect();
-    want_events.sort();
-    assert_eq!(events, want_events, "{css}: the events");
-    assert_eq!(end, chrome_end, "{css}: {read_prop} at the end");
-}
-
-/// Chrome 148 starts no transition: the value is the end value at once.
-fn check_discrete(css: &str, read_prop: &str, chrome_end: &str) {
-    let (mid, names, events, end) = run_case(css, read_prop);
-    assert_eq!(
-        (mid.as_str(), names.len(), events.len()),
-        (chrome_end, 0, 0),
-        "{css}: no transition"
-    );
-    assert_eq!(end, chrome_end, "{css}");
-}
+use crate::animation_test_support::{check, check_discrete, load, pump, run_case};
 
 const BS: [&str; 1] = ["box-shadow"];
 const FILTER: [&str; 1] = ["filter"];
@@ -159,14 +34,14 @@ const FILTER: [&str; 1] = ["filter"];
 /// is that many shadows (Chrome 148 reads them in that order).
 #[test]
 fn a_box_shadow_declaration_sets_the_whole_list() {
-    let (end, ..) = run_case_end(
+    let end = run_case_end(
         "#h{box-shadow:1px 1px 0px 0px rgb(0,0,255)}#h.on{box-shadow:2px 2px 0px 0px rgb(255,0,0)}",
     );
     assert_eq!(end, "rgb(255, 0, 0) 2px 2px 0px 0px");
-    let (end, ..) =
+    let end =
         run_case_end("#h{box-shadow:1px 1px 0px 0px rgb(0,0,255)}#h.on{box-shadow:none}");
     assert_eq!(end, "none");
-    let (end, ..) =
+    let end =
         run_case_end("#h.on{box-shadow:1px 1px 0px 0px rgb(255,0,0),2px 2px 0px 0px rgb(0,0,255)}");
     assert_eq!(
         end,
@@ -175,11 +50,11 @@ fn a_box_shadow_declaration_sets_the_whole_list() {
 }
 
 /// The end value of `box-shadow` after the toggle, with no transition.
-fn run_case_end(css: &str) -> (String, ()) {
+fn run_case_end(css: &str) -> String {
     let css = format!("{css}#h{{transition:none}}");
     let (mid, _, _, end) = run_case(&css, "box-shadow");
     assert_eq!(mid, end, "{css}: no transition");
-    (end, ())
+    end
 }
 
 /// The CSS-wide keywords replace the list too (R1 on #1290): `initial`,

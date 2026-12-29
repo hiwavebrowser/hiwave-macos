@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-# Vendored with a patch, not workspace members (see third_party/boa_interner/PATCHES.md,
-# third_party/regress/PATCHES.md, and third_party/boa_string/PATCHES.md).
-exclude = ["third_party/regress", "third_party/boa_interner", "third_party/boa_string"]
+# Vendored with a patch, not workspace members (see third_party/boa_interner/PATCHES.md
+# and third_party/regress/PATCHES.md).
+exclude = ["third_party/regress", "third_party/boa_interner"]
 members = [
     "crates/hiwave-core",
     "crates/hiwave-shield",
@@ -65,7 +65,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.7.1"
+version = "1.8.0"
 edition = "2021"
 authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
@@ -85,7 +85,7 @@ tracing-log = "0.2"
 wry = "0.49"
 tao = "0.31"
 muda = "0.15"
-adblock = "0.12"
+adblock = { version = "0.12", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 aes-gcm = "0.10"
 argon2 = "0.5"
@@ -232,5 +232,3 @@ boa_ast = { path = "third_party/boa_ast" }
 # boa_interner 0.22.0 without unused boa_gc traits. See third_party/boa_interner/PATCHES.md.
 boa_interner = { path = "third_party/boa_interner" }
 regress = { path = "third_party/regress" }
-# boa_string 0.22.0: string building. See third_party/boa_string/PATCHES.md.
-boa_string = { path = "third_party/boa_string" }

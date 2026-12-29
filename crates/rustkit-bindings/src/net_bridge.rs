@@ -58,13 +58,32 @@ pub enum NetDelivery {
         status: u16,
         status_text: String,
         headers: Vec<(String, String)>,
-        body_b64: String,
+        /// Raw decoded response bytes, delivered directly into the JS runtime's byte stash
+        /// without base64 encode/decode overhead.
+        body: Vec<u8>,
         /// `basic`, `cors`, `opaque` or `opaqueredirect`.
         kind: String,
         redirected: bool,
     },
     /// A denial or network failure. Script only ever sees "it failed".
     Error(String),
+}
+
+/// Minimal standard RFC 4648 base64 encoder used only for synchronous XHR JSON replies.
+fn encode_base64_standard(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[(n & 63) as usize] as char } else { '=' });
+    }
+    out
 }
 
 /// `__rustkit_integrity_allows(metadata, base64 body)`, for web_fetch.js, which takes it off the global: a `blob:`
@@ -146,17 +165,14 @@ impl DomBindings {
                 status,
                 status_text,
                 headers,
-                body_b64,
+                body,
                 kind,
                 redirected,
             } => {
-                // The body goes to the host's byte stash and script takes
-                // it as one buffer (`web_net_bridge.js` `deliver`). Inside
-                // the delivery's source text, megabytes of base64 had to
-                // be lexed, parsed and decoded by script loops: 3 s for
-                // 256 KB.
-                let stashed = self.runtime.borrow_mut().stash_base64(id, &body_b64);
-                let mut payload = serde_json::json!({
+                // Move raw bytes directly into the host's byte stash so `fetch()`, XHR, and MSE
+                // video segments bypass base64 encoding, whitespace filtering, and decoding.
+                self.runtime.borrow_mut().stash_bytes(id, body);
+                serde_json::json!({
                     "id": id,
                     "ok": true,
                     "url": url,
@@ -165,11 +181,7 @@ impl DomBindings {
                     "headers": headers,
                     "kind": kind,
                     "redirected": redirected,
-                });
-                if !stashed {
-                    payload["body_b64"] = serde_json::Value::String(body_b64);
-                }
-                payload
+                })
             }
             NetDelivery::Error(reason) => serde_json::json!({
                 "id": id,
@@ -202,7 +214,7 @@ impl DomBindings {
                     Err(_) => NetDelivery::Error("malformed request".into()),
                 };
                 let payload = match outcome {
-                    NetDelivery::Response { url, status, status_text, headers, body_b64, kind, redirected } => serde_json::json!({
+                    NetDelivery::Response { url, status, status_text, headers, body, kind, redirected } => serde_json::json!({
                         "id": 0,
                         "ok": true,
                         "url": url,
@@ -211,7 +223,7 @@ impl DomBindings {
                         "headers": headers,
                         "kind": kind,
                         "redirected": redirected,
-                        "body_b64": body_b64,
+                        "body_b64": encode_base64_standard(&body),
                     }),
                     NetDelivery::Error(reason) => serde_json::json!({ "id": 0, "ok": false, "error": reason }),
                 };

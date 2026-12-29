@@ -514,14 +514,7 @@ pub(crate) fn page_address_policy(page: &Url, target: &Url) -> AddressPolicy {
         return AddressPolicy::PublicOnly;
     }
     let port = target.port_or_known_default().unwrap_or(0);
-    AddressPolicy::Custom(Arc::new(move |a| {
-        rustkit_http::is_public_ip(a.ip())
-            || (a.port() == port
-                && match page_ip {
-                    Some(ip) => a.ip() == ip,
-                    None => a.ip().is_loopback(),
-                })
-    }))
+    AddressPolicy::PublicOrOrigin { ip: page_ip, port }
 }
 
 /// True when `url`'s host is an IP literal outside the public range or a
@@ -1156,10 +1149,10 @@ impl FetchPolicy {
         request.container = Container::Document(Some(self.container.clone()));
         request.referrer_policy = hop.referrer_policy;
         request.cache_site = self.cache_site.clone();
-        // The shared cache is keyed by URL alone, so only a same-origin GET
-        // may be served from it: a CORS response varies by `Origin`, and a
-        // cross-origin hit would skip the address vet.
-        let use_cache = !cross && !hop.tainted && hop.method == Method::GET;
+        // The cache is partitioned by `(url, site, cookies, origin)` and checks `Vary` headers,
+        // so untainted public GETs (including cross-origin CORS fonts/modules/assets) can reuse
+        // cached responses while private hosts always connect and vet addresses.
+        let use_cache = !hop.tainted && hop.method == Method::GET && !url_host_is_private(&hop.url);
         let resp = loader
             .fetch_governed_hop(
                 request,

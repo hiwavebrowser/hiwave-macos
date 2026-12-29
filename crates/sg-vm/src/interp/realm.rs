@@ -177,6 +177,61 @@ impl<S: Store> Vm<S> {
     fn already_declared(&self, at: &Loaded, name: u16) -> Halt {
         self.error(ErrorKind::Syntax, &format!("Identifier '{}' has already been declared", Self::name_at(at, name)))
     }
+
+    /// Prepares a script call frame in place when the caller has no far registers, or above `top` when `far > 0`
+    /// so the callee cannot overwrite live far locals in `base + near..top`.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_script_call(
+        &self,
+        caller_far: u16,
+        callee_realm: u16,
+        next: &Loaded,
+        this: Option<S::V>,
+        from: usize,
+        top: usize,
+        argc: usize,
+        construct: bool,
+        depth: usize,
+    ) -> Result<(usize, usize, u16), Halt> {
+        if caller_far > 0 {
+            return self.prepare_far_call(callee_realm, next, this, from, top, argc, construct, depth);
+        }
+        let (end, caller_realm) = self.prepare_in_realm(callee_realm, next, this, from, argc, construct, depth)?;
+        Ok((from, end, caller_realm))
+    }
+
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_far_call(
+        &self,
+        callee_realm: u16,
+        next: &Loaded,
+        this: Option<S::V>,
+        from: usize,
+        top: usize,
+        argc: usize,
+        construct: bool,
+        depth: usize,
+    ) -> Result<(usize, usize, u16), Halt> {
+        let registers = self.store.registers();
+        let needed = argc + 2;
+        if top + needed + RESERVE > registers.len() {
+            return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
+        }
+        for i in 0..needed {
+            registers[top + i].set(registers[from + i].get());
+        }
+        self.store.set_top(top + needed);
+        match self.prepare_in_realm(callee_realm, next, this, top, argc, construct, depth) {
+            Ok((end, caller_realm)) => Ok((top, end, caller_realm)),
+            Err(e) => {
+                self.store.set_top(top);
+                Err(e)
+            }
+        }
+    }
 }
 
 #[inline(always)]

@@ -15,43 +15,14 @@
 //! a channel.
 
 use super::*;
+use crate::animation_test_support::{read, rt};
 use crate::script_net_tests::serve_routes;
 
 const RECEIPT: &str =
     include_str!("../../../../docs/diagnostics/2026-11-17/css_transitions_svg_paint_cft148.json");
 
-fn rt() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
-
 fn load(page: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
-    let server = serve_routes(vec![("/", "text/html", page.to_string())]);
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let view = engine
-        .create_headless_view(Bounds {
-            x: 0,
-            y: 0,
-            width: 200,
-            height: 200,
-        })
-        .expect("view");
-    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
-    rt().block_on(engine.load_url(view, url)).expect("load_url");
-    (engine, view, server)
-}
-
-fn read(engine: &mut Engine, view: EngineViewId, expr: &str) -> String {
-    let value = engine
-        .execute_script(view, &format!("String({expr})"))
-        .unwrap();
-    value
-        .strip_prefix("String(\"")
-        .and_then(|v| v.strip_suffix("\")"))
-        .unwrap_or(&value)
-        .to_string()
+    crate::animation_test_support::load_at(page, 200, 200)
 }
 
 fn pump(engine: &mut Engine, view: EngineViewId, total: u64) {
