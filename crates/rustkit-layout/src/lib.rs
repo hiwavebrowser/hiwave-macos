@@ -1004,6 +1004,8 @@ pub struct LayoutBox {
     /// css-grid-1 §6), so its auto height encloses its floats. Set by the
     /// flex and grid containers on their in-flow children.
     pub formatting_root: bool,
+    /// Final grid track sizes for CSSOM. Only grid containers allocate this.
+    pub used_grid_tracks: Option<std::sync::Arc<grid::UsedTracks>>,
     /// SET2: the step between the lines of a WRAPPED text run when it is
     /// larger than the run's own line-height: every line box is the union of
     /// the block's strut and the run's box on the baseline (CSS2 §10.8), so a
@@ -1090,6 +1092,7 @@ impl LayoutBox {
             list_marker: None,
             inside_marker: false,
             formatting_root: false,
+            used_grid_tracks: None,
             text_line_pitch: None,
             hit_overflow: HitOverflowMark::default(),
             stack_order: StackOrderCache::default(),

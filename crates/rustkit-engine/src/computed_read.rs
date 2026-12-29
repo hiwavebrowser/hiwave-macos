@@ -154,12 +154,18 @@ pub(crate) fn sides(top: &str, right: &str, bottom: &str, left: &str) -> String 
 }
 
 fn transform_matrix(ops: &[TransformOp], font_px: f32, w: f32, h: f32) -> String {
+    let mut z = 0.0;
     let mut m = [1.0f64, 0.0, 0.0, 1.0, 0.0, 0.0];
     let px = |l: &Length, size: f32| f64::from(l.to_px(font_px, root_font(), size));
     let tan = |d: f32| f64::from(d).to_radians().tan();
     for op in ops {
         let n = match op {
             TransformOp::Translate(x, y) => [1.0, 0.0, 0.0, 1.0, px(x, w), px(y, h)],
+            TransformOp::Translate3d(args) => {
+                // The other supported operations act only in the XY plane.
+                z += px(&args.2, 0.0);
+                [1.0, 0.0, 0.0, 1.0, px(&args.0, w), px(&args.1, h)]
+            }
             TransformOp::TranslateX(x) => [1.0, 0.0, 0.0, 1.0, px(x, w), 0.0],
             TransformOp::TranslateY(y) => [1.0, 0.0, 0.0, 1.0, 0.0, px(y, h)],
             TransformOp::Scale(x, y) => [f64::from(*x), 0.0, 0.0, f64::from(*y), 0.0, 0.0],
@@ -183,7 +189,13 @@ fn transform_matrix(ops: &[TransformOp], font_px: f32, w: f32, h: f32) -> String
             m[1] * n[4] + m[3] * n[5] + m[5],
         ];
     }
-    format!("matrix({})", m.map(num).join(", "))
+    if z == 0.0 {
+        format!("matrix({})", m.map(num).join(", "))
+    } else {
+        let [a, b, c, d, x, y] = m;
+        let matrix = [a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., x, y, z, 1.];
+        format!("matrix3d({})", matrix.map(num).join(", "))
+    }
 }
 
 /// `name(args)` at the top level of a value, in order; `None` for anything else.
@@ -617,10 +629,13 @@ fn track(t: &css::TrackSize) -> String {
     }
 }
 
-/// A track list: Chrome reads declared tracks off a box that is not a grid and
-/// used pixels off a grid. The engine keeps no used tracks, so a grid's list is
-/// known only when every track is a length already. `''` otherwise.
-fn track_list(t: &css::GridTemplate, is_grid: bool) -> String {
+/// Grid boxes expose used sizes. Other boxes expose the declared track list.
+fn track_list(t: &css::GridTemplate, is_grid: bool, used: Option<&[f32]>) -> String {
+    if is_grid && t.final_line_names.is_empty() && t.tracks.iter().all(|d| d.line_names.is_empty()) {
+        if let Some(sizes) = used.filter(|sizes| !sizes.is_empty()) {
+            return sizes.iter().map(|p| css_px(*p)).collect::<Vec<_>>().join(" ");
+        }
+    }
     let mut tracks: Vec<&css::TrackDefinition> = t.tracks.iter().collect();
     for (at, repeat) in t.repeats.iter().rev() {
         let css::TrackRepeat::Count(n, list) = repeat else {
@@ -723,6 +738,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
             )
         };
         let unknown = s.transform.ops.iter().any(|op| match op {
+            TransformOp::Translate3d(args) => viewport(&args.0) || viewport(&args.1) || viewport(&args.2),
             TransformOp::Translate(x, y) => viewport(x) || viewport(y),
             TransformOp::TranslateX(x) | TransformOp::TranslateY(x) => viewport(x),
             _ => false,
@@ -1407,8 +1423,8 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     let is_grid = matches!(s.display, css::Display::Grid | css::Display::InlineGrid);
     let blank = |t: &css::GridTemplate| t.tracks.is_empty() && t.repeats.is_empty();
     let (columns, rows_list) = (
-        track_list(&s.grid_template_columns, is_grid),
-        track_list(&s.grid_template_rows, is_grid),
+        track_list(&s.grid_template_columns, is_grid, b.used_grid_tracks.as_ref().map(|t| t.columns.as_slice())),
+        track_list(&s.grid_template_rows, is_grid, b.used_grid_tracks.as_ref().map(|t| t.rows.as_slice())),
     );
     if !blank(&s.grid_template_columns) {
         row("grid-template-columns", &columns);

@@ -2,9 +2,7 @@
 //! every property the engine stores. The expected values are Chromium
 //! 143.0.7499.4's answers on this same page, written into
 //! `tools/parity_oracle/computed_read_cases.json` by `computed_read_log.mjs`;
-//! none is typed by hand. A case with a `gap` is one the engine cannot answer
-//! yet, with the reason: it is required to stay wrong, so the list of gaps
-//! cannot go stale.
+//! Every case must match its recorded value.
 
 #![cfg(all(target_os = "macos", feature = "headless"))]
 
@@ -74,15 +72,9 @@ fn family(name: &str) {
                 "getComputedStyle(document.getElementById('c{i}')).getPropertyValue('{prop}')"
             ),
         );
-        let gap = c.get("gap").is_some();
-        if (read == chrome) == gap {
-            let why = if gap {
-                "gap now right, drop the mark"
-            } else {
-                "wrong"
-            };
+        if read != chrome {
             wrong.push(format!(
-                "{prop}: {:?} read {read:?}, Chromium {chrome:?} ({why})",
+                "{prop}: {:?} read {read:?}, Chromium {chrome:?}",
                 c["value"]
             ));
         }

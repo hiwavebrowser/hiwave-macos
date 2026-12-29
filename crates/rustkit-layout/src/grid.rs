@@ -35,6 +35,13 @@ use track_lengths::with_track_lengths;
 
 // ==================== Grid Container ====================
 
+/// Used track widths and heights, without the intervening gutters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsedTracks {
+    pub columns: Vec<f32>,
+    pub rows: Vec<f32>,
+}
+
 /// A resolved grid track (computed from template).
 #[derive(Debug, Clone)]
 pub struct GridTrack {
@@ -4421,6 +4428,13 @@ fn layout_grid_pass(
         }
         child.reanchor_absolute_children();
     }
+
+    // Keep the final sizes after row growth and subgrid corrections. Do not
+    // reconstruct them from child boxes, which can span or leave tracks empty.
+    container.used_grid_tracks = Some(std::sync::Arc::new(UsedTracks {
+        columns: grid.columns.iter().map(|t| t.size).collect(),
+        rows: grid.rows.iter().map(|t| t.size).collect(),
+    }));
 
     debug!(
         "Grid layout complete: {} columns, {} rows, {} items",
