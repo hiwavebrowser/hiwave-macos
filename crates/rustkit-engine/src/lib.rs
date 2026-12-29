@@ -109,6 +109,7 @@ mod accessibility;
 pub use accessibility::AccessibilityKey;
 pub mod inspector;
 mod inspector_glue;
+mod load_schedule;
 mod svg_computed;
 mod media;
 mod console_log;
@@ -2389,6 +2390,16 @@ struct DocState {
     /// Image fetches the live loop has started for what the current
     /// document's scripts added, and not yet kept.
     live_images: Vec<script_net::LiveFuture<FetchedImages>>,
+    /// Coalesced count and arrival timestamp of live images waiting for a frame-aligned relayout.
+    pending_image_relayout_count: usize,
+    pending_image_relayout_since: Option<std::time::Instant>,
+    /// Scroll Y offset at which `<img loading="lazy">` visibility was last evaluated.
+    lazy_images_scroll_y: f32,
+    /// Remote `@font-face` fetches running in the background on `rustkit-net` (live app mode and
+    /// late/dynamically inserted stylesheets).
+    live_fonts: Vec<script_net::LiveFuture<(rustkit_layout::FontCacheKey, String, Result<Vec<u8>, String>)>>,
+    /// Remote font URLs already started for this document (prevents duplicate background fetches).
+    fonts_requested: std::collections::HashSet<Url>,
     /// MEDIA-AVF: the document's `<video>` / `<audio>` elements and their resources'
     /// fetches in flight (`media.rs`).
     media: media::MediaElements,
@@ -2961,6 +2972,11 @@ impl ViewState {
         self.live_modules.clear();
         self.live_modules_started = 0;
         self.live_images.clear();
+        self.pending_image_relayout_count = 0;
+        self.pending_image_relayout_since = None;
+        self.lazy_images_scroll_y = 0.0;
+        self.live_fonts.clear();
+        self.fonts_requested.clear();
         self.media = media::MediaElements::default();
         self.live_media.clear();
         self.lay.media_sizes.borrow_mut().clear();
@@ -4599,6 +4615,11 @@ impl Engine {
                 live_modules: Vec::new(),
                 live_modules_started: 0,
                 live_images: Vec::new(),
+                pending_image_relayout_count: 0,
+                pending_image_relayout_since: None,
+                lazy_images_scroll_y: 0.0,
+                live_fonts: Vec::new(),
+                fonts_requested: std::collections::HashSet::new(),
                 media: media::MediaElements::default(),
                 live_media: Vec::new(),
                 live_sheets: Vec::new(),

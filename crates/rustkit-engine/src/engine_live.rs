@@ -633,6 +633,9 @@ impl Engine {
                 debug!(error = %e, "frames: the layout before a frame's load failed");
             }
         }
+        let mut prefetched_frames = self
+            .prefetch_same_origin_frames(&requests, &ancestry, page_url.as_ref(), &referrer, MAX_FRAME_DEPTH)
+            .await;
         for request in requests {
             changed |= self.drop_frame(id, request.node);
             let Some(mut target) = request.url.as_deref().and_then(|u| Url::parse(u).ok()) else { continue };
@@ -708,9 +711,14 @@ impl Engine {
             let (html, target) = if blank {
                 ("<html><head></head><body></body></html>".to_string(), target)
             } else {
-                let mut asked = referrer.get_for(target.clone(), RequestDestination::Iframe);
-                asked.cache_site = rustkit_http::fetch_site::framed_site(asked.cache_site.as_deref(), &target);
-                let fetched = fetch_in_turn(&loader, asked).await;
+                let fetched = match prefetched_frames.remove(&request.node) {
+                    Some(res) => res,
+                    None => {
+                        let mut asked = referrer.get_for(target.clone(), RequestDestination::Iframe);
+                        asked.cache_site = rustkit_http::fetch_site::framed_site(asked.cache_site.as_deref(), &target);
+                        fetch_in_turn(&loader, asked).await
+                    }
+                };
                 let page_origin = page_url.as_ref().map(|page| page.origin());
                 let ours = |url: &Url| page_origin.as_ref().is_some_and(|origin| *origin == url.origin());
                 match fetched {
@@ -2052,9 +2060,13 @@ impl Engine {
                 offset != v.scroll_offset && generation == v.frame_generation && dom == rustkit_dom::mutation_generation()
             })
         });
-        if (out.relaid_out && !scroll_only) || unplanned || rewritten {
+        let lazy_scroll_moved = self.views.get(&id).is_some_and(|v| {
+            (v.scroll_offset.1 - v.lazy_images_scroll_y).abs() >= 200.0
+        });
+        if (out.relaid_out && !scroll_only) || unplanned || rewritten || lazy_scroll_moved {
             if let Some(view) = self.views.get_mut(&id) {
                 view.images_planned_for = view.frame_generation;
+                view.lazy_images_scroll_y = view.scroll_offset.1;
             }
             match self.plan_image_loads(id, true) {
                 Ok(Some(plan)) if !plan.is_empty() => {
@@ -2085,6 +2097,7 @@ impl Engine {
         // script's link asked for: each lands under its URL and the sheets
         // are rebuilt in link order, then the page restyles.
         let late_sheets = match self.views.get_mut(&id) {
+            Some(view) if script_net::has_net_runtime() => script_net::drain_ready_live(&mut view.live_sheets).await,
             Some(view) => script_net::settle_live(&mut view.live_sheets, LIVE_NETWORK_SLICE).await,
             None => Vec::new(),
         };
@@ -2110,6 +2123,8 @@ impl Engine {
         if sheets_arrived > 0 {
             info!(count = sheets_arrived, "Applied external stylesheets that arrived after the load");
             let fonts = self.load_local_web_fonts(id);
+            let demanded_rules = self.demanded_font_face_rules(id);
+            let _ = self.start_live_remote_web_fonts(id, demanded_rules);
             if fonts > 0 {
                 debug!(count = fonts, "Loaded web fonts from late stylesheets");
             }
@@ -2125,30 +2140,13 @@ impl Engine {
                 }
             }
         }
+        out.relaid_out |= self.settle_live_fonts(id).await;
         // YAHOO-Y1: each stylesheet link whose sheet has an outcome fires
         // `load` (a sheet) or `error` (a failed fetch or parse) once, as
         // HTML's link fetch does. webpack settles a route's CSS chunk only
         // from these, with no timeout.
         out.relaid_out |= self.fire_sheet_link_events(id);
-        let fetched = match self.views.get_mut(&id) {
-            Some(view) => script_net::settle_live(&mut view.live_images, LIVE_NETWORK_SLICE).await,
-            None => Vec::new(),
-        };
-        let mut arrived = 0;
-        for images in fetched {
-            arrived += self.keep_fetched_images(id, images);
-        }
-        if arrived > 0 {
-            info!(count = arrived, "Loaded images added by live page scripts");
-            match self.relayout_for(id, RelayoutCause::ImageLoaded { count: arrived }) {
-                Ok(()) => out.relaid_out = true,
-                Err(e) => debug!(?id, error = %e, "relayout after live images failed"),
-            }
-            // An arrival shows no image the page did not already ask for.
-            if let Some(view) = self.views.get_mut(&id) {
-                view.images_planned_for = view.frame_generation;
-            }
-        }
+        out.relaid_out |= self.settle_live_images(id, &mut out.next_timer_ms).await;
         // Images that settled (E54, LAT9-r1): each `<img>` whose image is
         // in hears `load`; for one that failed, the old image of a swapped
         // `src` goes and the element hears `error`. What a listener wrote
@@ -2188,7 +2186,10 @@ impl Engine {
             }
         }
         if let Some(view) = self.views.get(&id) {
-            out.in_flight += view.live_images.len() + view.live_sheets.len() + view.live_media.len();
+            out.in_flight += view.live_images.len()
+                + view.live_sheets.len()
+                + view.live_fonts.len()
+                + view.live_media.len();
             // Re-check `media.busy()` after `settle_media` so newly discovered `<video>`
             // elements or fresh `play()` calls schedule the next tick in 16 ms instead of
             // waiting out the 50 ms `idle_cap`.
