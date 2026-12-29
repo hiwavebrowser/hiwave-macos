@@ -529,13 +529,28 @@ impl Engine {
 
     /// Drain completed live image fetches and trigger a frame-coalesced relayout when due.
     pub(crate) async fn settle_live_images(&mut self, id: EngineViewId, next_timer_ms: &mut Option<u64>) -> bool {
-        let fetched = match self.views.get_mut(&id) {
+        let mut fetched = Vec::new();
+        if let Some(view) = self.views.get_mut(&id) {
+            if let Some(batch) = view.markup_images.as_mut() {
+                fetched = crate::script_net::drain_ready_live(&mut batch.jobs).await;
+                let expired = tokio::time::Instant::now() >= batch.until;
+                if batch.jobs.is_empty() || expired {
+                    let late = std::mem::take(&mut batch.jobs);
+                    view.live_images.extend(late);
+                    view.markup_images = None;
+                    if view.load_tail.is_some() {
+                        *next_timer_ms = Some(0);
+                    }
+                }
+            }
+        }
+        fetched.extend(match self.views.get_mut(&id) {
             Some(view) if crate::script_net::has_net_runtime() => {
                 crate::script_net::drain_ready_live(&mut view.live_images).await
             }
             Some(view) => crate::script_net::settle_live(&mut view.live_images, LIVE_NETWORK_SLICE).await,
             None => Vec::new(),
-        };
+        });
         let mut arrived = 0;
         for images in fetched {
             arrived += self.keep_fetched_images(id, images);
@@ -576,7 +591,7 @@ impl Engine {
             return 0;
         }
         // Another live turn (e.g. video) must not restart the full frame wait.
-        if !view.live_images.is_empty() {
+        if !view.live_images.is_empty() || view.markup_images.is_some() {
             let since = view.pending_image_relayout_since.get_or_insert_with(std::time::Instant::now);
             let elapsed = since.elapsed().as_millis();
             if elapsed < u128::from(LIVE_FRAME_MS) {

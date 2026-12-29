@@ -105,6 +105,7 @@ pub(crate) async fn fetch_raster_image(
 /// ([`Engine::plan_image_loads`]). It owns its parts, so the fetch can
 /// outlive the call that planned it.
 pub(crate) struct ImagePlan {
+    eager: std::collections::HashSet<Url>,
     /// Unique image URLs in submission order, independent of file format.
     pub(crate) pending: Vec<Url>,
     /// Images already in a cache that the pass counts as loaded.
@@ -130,6 +131,12 @@ pub(crate) struct ImagePlan {
     pub(crate) css_urls: std::collections::HashSet<Url>,
     /// The http URLs only a `srcset` or a `<picture>` names, for the mixed content rules.
     pub(crate) image_sets: std::collections::HashSet<Url>,
+}
+
+/// Initial eager requests delay window.load only within the original budget.
+pub(super) struct MarkupImages {
+    pub(super) until: tokio::time::Instant,
+    pub(super) jobs: Vec<script_net::LiveFuture<FetchedImages>>,
 }
 
 impl ImagePlan {
@@ -1158,8 +1165,17 @@ impl Engine {
         let Some(plan) = self.plan_image_loads(id, only_new)? else {
             return Ok(0);
         };
-        let until = plan.wait_until;
-        let (fetched, late) = Self::collect_images_until(Self::start_planned_images(plan), until).await;
+        let mut until = plan.wait_until;
+        let mut jobs = Self::start_planned_images(plan);
+        // A synchronous load joins the requests already started before parsing.
+        if only_new {
+            if let Some(mut batch) = self.views.get_mut(&id).and_then(|v| v.markup_images.take()) {
+                until = until.min(batch.until);
+                batch.jobs.append(&mut jobs);
+                jobs = batch.jobs;
+            }
+        }
+        let (fetched, late) = Self::collect_images_until(jobs, until).await;
         self.keep_late_images(id, late);
         Ok(self.keep_fetched_images(id, fetched))
     }
@@ -1194,6 +1210,17 @@ impl Engine {
         };
         let mut offscreen: std::collections::HashSet<Url> =
             detached.iter().map(|(_, _, url)| url.clone()).filter(|url| !shown.contains(url)).collect();
+        let mut eager = std::collections::HashSet::new();
+        if !only_new && self.config.post_load_requests_live {
+            for (node, _, url) in &elements {
+                let lazy = document.get_node(rustkit_dom::NodeId::new(*node))
+                    .as_ref().and_then(|node| node.get_attribute("loading"))
+                    .is_some_and(|value| value.eq_ignore_ascii_case("lazy"));
+                if !lazy && !view.stopped_images.contains(node) {
+                    eager.insert(url.clone());
+                }
+            }
+        }
         elements.extend(detached);
         if !view.stopped_images.is_empty() {
             elements.retain(|(node, _, _)| !view.stopped_images.contains(node));
@@ -1348,6 +1375,7 @@ impl Engine {
         let blobs = self.blobs_of(id, pending.iter());
         let budget = std::time::Duration::from_millis(self.config.subresource_budget_ms);
         Ok(Some(ImagePlan {
+            eager,
             pending,
             already_loaded: loaded,
             offscreen,
@@ -1643,7 +1671,12 @@ impl Engine {
     }
 
     pub(crate) fn start_planned_images(plan: ImagePlan) -> Vec<script_net::LiveFuture<FetchedImages>> {
+        Self::start_image_jobs(plan, None)
+    }
+
+    fn start_image_jobs(plan: ImagePlan, mut markup: Option<&mut MarkupImages>) -> Vec<script_net::LiveFuture<FetchedImages>> {
         let ImagePlan {
+            eager,
             pending,
             already_loaded,
             offscreen,
@@ -1688,6 +1721,7 @@ impl Engine {
             };
             let on_page = job.url.scheme() == "data";
             let url = job.url.clone();
+            let blocks_load = eager.contains(&url);
             let unshown = offscreen.contains(&url);
             let work = async move {
                 let mut fetched = Self::fetch_one_image(job).await;
@@ -1707,7 +1741,11 @@ impl Engine {
                     Err(work) => Box::pin(work),
                 }
             };
-            started.push(fetch);
+            if let Some(batch) = markup.as_deref_mut().filter(|_| blocks_load) {
+                batch.jobs.push(fetch);
+            } else {
+                started.push(fetch);
+            }
         }
         started
     }
@@ -2516,8 +2554,10 @@ impl Engine {
         if self.config.post_load_requests_live {
             if let Ok(Some(plan)) = self.plan_image_loads(id, false) {
                 if !plan.is_empty() {
-                    let started = Self::start_planned_images(plan);
+                    let mut batch = MarkupImages { until: plan.wait_until, jobs: Vec::new() };
+                    let started = Self::start_image_jobs(plan, Some(&mut batch));
                     if let Some(view) = self.views.get_mut(&id) {
+                        view.markup_images = (!batch.jobs.is_empty()).then_some(batch);
                         view.images_planned_for = view.frame_generation;
                         view.lazy_images_scroll_y = view.scroll_offset.1;
                         view.live_images.extend(started);

@@ -2389,8 +2389,9 @@ struct DocState {
     /// for the current document (the page's module cap).
     live_modules: Vec<script_net::LiveModule>,
     live_modules_started: usize,
-    /// Image fetches the live loop has started for what the current
-    /// document's scripts added, and not yet kept.
+    /// Eager markup requests that can still delay window.load.
+    markup_images: Option<engine_resources::MarkupImages>,
+    /// Other image requests, including late arrivals after the load budget.
     live_images: Vec<script_net::LiveFuture<FetchedImages>>,
     /// Coalesced count and arrival timestamp of live images waiting for a frame-aligned relayout.
     pending_image_relayout_count: usize,
@@ -2451,11 +2452,8 @@ struct DocState {
     live_inserted: script_net::InsertedScripts,
     /// The large scripts the document has run, for the limit on them.
     script_sizes: Rc<script_sizes::ScriptSizes>,
-    /// Navigation whose `window` `load` is waiting on [`Self::live_inserted`].
-    /// Set only by [`Engine::load_url_yielding`], after `DOMContentLoaded`,
-    /// when an inserted script is still queued. `None` for [`Engine::load_url`]
-    /// and for a page that inserted nothing: those fire `load` before they
-    /// return. A newer document clears it without firing `load`.
+    /// Yielded navigation waiting on inserted scripts or eager markup images
+    /// after DOMContentLoaded. A new document abandons it without firing load.
     load_tail: Option<u64>,
     /// POST-NAVIGATION: a form POST handed to the embedder as a navigation to its action URL and
     /// not yet loaded. The embedder navigates by URL, so the body waits here and the next load of
@@ -2974,6 +2972,7 @@ impl ViewState {
         self.web_sockets.clear();
         self.live_modules.clear();
         self.live_modules_started = 0;
+        self.markup_images = None;
         self.live_images.clear();
         self.pending_image_relayout_count = 0;
         self.pending_image_relayout_since = None;
@@ -3783,7 +3782,7 @@ pub enum LoadYield {
     /// `window` `load` has fired and `PageLoaded` was sent.
     Complete,
     /// `DOMContentLoaded` has fired. `readyState` is `interactive`.
-    /// Inserted scripts are still arriving; live turns finish the load.
+    /// Inserted scripts or eager images are still arriving; live turns finish the load.
     Yielded,
 }
 
@@ -4617,6 +4616,7 @@ impl Engine {
                 web_sockets: Vec::new(),
                 live_modules: Vec::new(),
                 live_modules_started: 0,
+                markup_images: None,
                 live_images: Vec::new(),
                 pending_image_relayout_count: 0,
                 pending_image_relayout_since: None,

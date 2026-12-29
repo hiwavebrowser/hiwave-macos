@@ -208,7 +208,7 @@ impl Engine {
         let idle = self
             .views
             .get(&id)
-            .is_some_and(|view| view.load_tail == Some(nav_id) && !view.live_inserted.pending());
+            .is_some_and(|view| view.load_tail == Some(nav_id) && !view.live_inserted.pending() && view.markup_images.is_none());
         if idle {
             self.complete_load_tail(id, nav_id).await;
         }
@@ -2181,6 +2181,7 @@ impl Engine {
         }
         if let Some(view) = self.views.get(&id) {
             out.in_flight += view.live_images.len()
+                + view.markup_images.as_ref().map_or(0, |batch| batch.jobs.len())
                 + view.live_sheets.len()
                 + view.live_fonts.len()
                 + view.live_media.len();
