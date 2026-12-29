@@ -125,7 +125,7 @@
         };
         Object.defineProperty(ctor, 'name', { value: name });
         if (parent) Object.setPrototypeOf(ctor.prototype, parent.prototype);
-        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name });
+        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name, configurable: true });
         g[name] = ctor;
         return ctor;
     }
@@ -140,7 +140,7 @@
         }
         PLAIN.add(this);
     };
-    Object.defineProperty(EventTarget.prototype, Symbol.toStringTag, { value: 'EventTarget' });
+    Object.defineProperty(EventTarget.prototype, Symbol.toStringTag, { value: 'EventTarget', configurable: true });
     g.EventTarget = EventTarget;
     var Node = iface('Node', EventTarget);
     var Document = iface('Document', Node);

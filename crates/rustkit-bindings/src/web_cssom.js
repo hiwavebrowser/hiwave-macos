@@ -765,7 +765,7 @@
     }
     if (!g.CSS) {
         var CSS = {};
-        Object.defineProperty(CSS, Symbol.toStringTag, { value: 'CSS' });
+        Object.defineProperty(CSS, Symbol.toStringTag, { value: 'CSS', configurable: true });
         Object.defineProperty(g, 'CSS', { value: CSS, writable: true, configurable: true, enumerable: false });
     }
     g.CSS.supports = supports;

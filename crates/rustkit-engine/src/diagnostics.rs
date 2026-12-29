@@ -354,6 +354,7 @@ pub(crate) struct DiagnosticsSource<'a> {
     pub scroll: (f32, f32),
     pub viewport: (u32, u32),
     pub checked: std::cell::Ref<'a, HashMap<usize, bool>>,
+    pub svg_inline_display: std::cell::Ref<'a, std::collections::HashSet<usize>>,
 }
 
 struct Builder<'a> {
@@ -906,11 +907,16 @@ impl<'a> Builder<'a> {
                 ContainingBlock { selector: None, content_box: DiagRect { x: 0.0, y: 0.0, w: w as f32, h: h as f32 } }
             }
         });
+        if b.node_id.is_some_and(|n| self.src.svg_inline_display.contains(&n)) {
+            style.insert("display", Some("inline".into()));
+        }
         insets(&mut style, b, ctx, scroll, self.src.viewport, unavailable);
         let parent_display = ctx.parent.map(|p| p.style.display);
-        // min-width/min-height: auto computes to 0 except on flex and grid
-        // items, where getComputedStyle keeps `auto`.
-        if !parent_display.is_some_and(|d| d.is_flex() || matches!(d, Display::Grid | Display::InlineGrid)) {
+        // min-width/min-height: auto computes to 0 except on in-flow flex and grid
+        // items (out-of-flow abspos/fixed children are not flex/grid items).
+        let is_flex_or_grid_item = !matches!(position, rustkit_css::Position::Absolute | rustkit_css::Position::Fixed)
+            && parent_display.is_some_and(|d| d.is_flex() || matches!(d, Display::Grid | Display::InlineGrid));
+        if !is_flex_or_grid_item {
             for p in ["min-width", "min-height"] {
                 if style.get(p).and_then(|v| v.as_deref()) == Some("auto") {
                     style.insert(p, Some("0px".into()));
@@ -1258,9 +1264,11 @@ fn style_record(
             "grid-column-end" => Some(grid_line(&s.grid_column_end)),
             "grid-row-start" => Some(grid_line(&s.grid_row_start)),
             "grid-row-end" => Some(grid_line(&s.grid_row_end)),
-            "aspect-ratio" => Some(s.aspect_ratio.map_or("auto".into(), |r| {
-                format!("{}{} / 1", if s.aspect_ratio_auto { "auto " } else { "" }, num(r))
-            })),
+            "aspect-ratio" => Some(match (s.aspect_ratio_pair, s.aspect_ratio) {
+                (Some((w, h)), _) => format!("{}{} / {}", if s.aspect_ratio_auto { "auto " } else { "" }, num(w), num(h)),
+                (None, Some(r)) => format!("{}{} / 1", if s.aspect_ratio_auto { "auto " } else { "" }, num(r)),
+                (None, None) => "auto".into(),
+            }),
             "vertical-align" => Some(match s.vertical_align {
                 rustkit_css::VerticalAlign::Length(px) => css_px(px),
                 v => kw(&v),
@@ -1469,6 +1477,7 @@ impl Engine {
             scroll: view.scroll_offset,
             viewport: page.viewport,
             checked: view.lay.checked_states.borrow(),
+            svg_inline_display: view.lay.svg_inline_display.borrow(),
         })
     }
 
