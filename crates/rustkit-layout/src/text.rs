@@ -4693,12 +4693,12 @@ const FONT_FAILED_MAX_ENTRIES: usize = 4096;
 
 pub struct FontLoader {
     /// Loaded font faces, keyed by (partition, face identity).
-    loaded: RwLock<HashMap<FontCacheKey, LoadedFont>>,
+    pub(crate) loaded: RwLock<HashMap<FontCacheKey, LoadedFont>>,
     /// Monotonic access sequence for LRU eviction of loaded webfonts.
     access_seq: std::sync::atomic::AtomicU64,
     /// Faces whose source could not be fetched or read. Remembered so a
     /// relayout does not retry (and re-log) the same dead URL every frame.
-    failed: RwLock<std::collections::HashSet<FontCacheKey>>,
+    pub(crate) failed: RwLock<std::collections::HashSet<FontCacheKey>>,
     /// Queued loads, each carrying the partition it was requested in.
     pending: RwLock<Vec<(FontCacheKey, FontFaceRule)>>,
     /// The order each document declares its faces in.
@@ -4707,16 +4707,16 @@ pub struct FontLoader {
 
 /// The bytes of one fetched face plus the descriptors its rule declared.
 /// The bytes are shared, not copied, into the platform registry on install.
-struct LoadedFont {
+pub(crate) struct LoadedFont {
     family: String,
     weight: u16,
     weights: Option<(u16, u16)>,
     stretches: Option<(u32, u32)>,
     variations: Vec<([u8; 4], f32)>,
     italic: bool,
-    data: std::sync::Arc<Vec<u8>>,
+    pub(crate) data: std::sync::Arc<Vec<u8>>,
     unicode_range: Vec<(u32, u32)>,
-    last_used: std::sync::atomic::AtomicU64,
+    pub(crate) last_used: std::sync::atomic::AtomicU64,
 }
 
 impl FontLoader {
@@ -4782,45 +4782,7 @@ impl FontLoader {
         let mut loaded = self.loaded.write().unwrap();
         let insert_partition = key.partition.clone();
         loaded.insert(key, entry);
-        let mut total: usize = loaded.values().map(|f| f.data.len()).sum();
-        while total > FONT_CACHE_MAX_BYTES && loaded.len() > 1 {
-            // Prefer evicting least-recently-used faces from other partitions first.
-            let victim = loaded
-                .iter()
-                .min_by_key(|(k, f)| {
-                    (
-                        k.partition == insert_partition,
-                        f.last_used.load(std::sync::atomic::Ordering::Relaxed),
-                    )
-                })
-                .map(|(k, _)| k.clone());
-            let Some(victim) = victim else { break };
-            if let Some(removed) = loaded.remove(&victim) {
-                total = total.saturating_sub(removed.data.len());
-            }
-        }
-    }
-
-    /// Total bytes of loaded webfont payloads currently retained.
-    pub fn loaded_bytes(&self) -> usize {
-        self.loaded
-            .read()
-            .unwrap()
-            .values()
-            .map(|f| f.data.len())
-            .sum()
-    }
-
-    /// Drop all cached webfonts belonging to a partition (e.g. when its last view closes).
-    pub fn evict_partition(&self, partition: &TopLevelSite) {
-        self.loaded
-            .write()
-            .unwrap()
-            .retain(|k, _| k.partition != *partition);
-        self.failed
-            .write()
-            .unwrap()
-            .retain(|k| k.partition != *partition);
+        Self::evict_over_budget(&mut loaded, &insert_partition);
     }
 
     /// Record that this face's source is dead, so relayouts stop retrying it.
