@@ -17,7 +17,7 @@
         var ctor = function () { illegal(); };
         Object.defineProperty(ctor, 'name', { value: name });
         if (parent) Object.setPrototypeOf(ctor.prototype, parent.prototype);
-        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name });
+        Object.defineProperty(ctor.prototype, Symbol.toStringTag, { value: name, configurable: true });
         Object.defineProperty(g, name, { value: ctor, writable: true, configurable: true });
         return ctor;
     }

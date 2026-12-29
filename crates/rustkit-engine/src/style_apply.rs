@@ -881,11 +881,14 @@ impl layout_ctx::LayoutCtx {
                 };
                 if value == "auto" {
                     style.aspect_ratio = None;
+                    style.aspect_ratio_pair = None;
                     style.aspect_ratio_auto = false;
                 } else if let (Ok(w), Ok(h)) = (w, h) {
                     if w >= 0.0 && h >= 0.0 {
                         let ratio = w / h;
-                        style.aspect_ratio = (ratio.is_finite() && ratio > 0.0).then_some(ratio);
+                        let valid = ratio.is_finite() && ratio > 0.0;
+                        style.aspect_ratio = valid.then_some(ratio);
+                        style.aspect_ratio_pair = valid.then_some((w, h));
                         style.aspect_ratio_auto = has_auto;
                     }
                 }

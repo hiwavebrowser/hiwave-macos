@@ -53,7 +53,7 @@
     function fire(target, type) { target.dispatchEvent(new g.Event(type)); }
     function fireLater(target, type) { task(function () { fire(target, type); }); }
     function tag(C, name) {
-        Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name });
+        Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
         hide(g, name, C);
     }
 
@@ -188,46 +188,40 @@
             var isKey = typeof payload === 'number';
             st.updating = true;
             var run = ++st.run;
+            fireLater(sb, 'updatestart');
             task(function () {
                 if (st.run !== run || st.removed) {
                     if (isKey) call(0, 0, 'mseDropBytes', payload);
                     return;
                 }
-                fire(sb, 'updatestart');
-                task(function () {
-                    if (st.run !== run || st.removed) {
-                        if (isKey) call(0, 0, 'mseDropBytes', payload);
-                        return;
+                var out = call(0, 0, 'mseAppend', m.id, st.index, st.windowStart, st.windowEnd, payload);
+                if (out === null || out === undefined) {
+                    // MSE §3.5.3 append error, then end of stream with "decode".
+                    st.updating = false;
+                    fire(sb, 'error');
+                    fire(sb, 'updateend');
+                    m.errored = true;
+                    endStream(st.ms);
+                    return;
+                }
+                var got = JSON.parse(out);
+                st.offset = got.offset;
+                if (got.init) {
+                    // MSE §3.5.7 initialization segment received. The attached element
+                    // reads it (and the video size) through __rk.mseStatus.
+                    if (got.video) m.video = got.video;
+                    if (m.duration !== m.duration) m.duration = got.duration === null ? Infinity : got.duration;
+                    if (!st.active) {
+                        st.active = true;
+                        var active = state(m.active);
+                        active.items.push(sb);
+                        active.items.sort(function (x, y) { return state(x).index - state(y).index; });
+                        fireLater(m.active, 'addsourcebuffer');
                     }
-                    var out = call(0, 0, 'mseAppend', m.id, st.index, st.windowStart, st.windowEnd, payload);
-                    if (out === null || out === undefined) {
-                        // MSE §3.5.3 append error, then end of stream with "decode".
-                        st.updating = false;
-                        fire(sb, 'error');
-                        fire(sb, 'updateend');
-                        m.errored = true;
-                        endStream(st.ms);
-                        return;
-                    }
-                    var got = JSON.parse(out);
-                    st.offset = got.offset;
-                    if (got.init) {
-                        // MSE §3.5.7 initialization segment received. The attached element
-                        // reads it (and the video size) through __rk.mseStatus.
-                        if (got.video) m.video = got.video;
-                        if (m.duration !== m.duration) m.duration = got.duration === null ? Infinity : got.duration;
-                        if (!st.active) {
-                            st.active = true;
-                            var active = state(m.active);
-                            active.items.push(sb);
-                            active.items.sort(function (x, y) { return state(x).index - state(y).index; });
-                            fireLater(m.active, 'addsourcebuffer');
-                        }
-                        // The metadata waits for every SourceBuffer's (MSE §3.5.7 step 5).
-                        m.init = m.init || state(m.buffers).items.every(function (x) { return state(x).active; });
-                    }
-                    done(sb, st);
-                });
+                    // The metadata waits for every SourceBuffer's (MSE §3.5.7 step 5).
+                    m.init = m.init || state(m.buffers).items.every(function (x) { return state(x).active; });
+                }
+                done(sb, st);
             });
         }
         abort() {
@@ -553,7 +547,7 @@
             return Promise.reject(e);
         }
     };
-    Object.defineProperty(MediaCapabilities.prototype, Symbol.toStringTag, { value: 'MediaCapabilities' });
+    Object.defineProperty(MediaCapabilities.prototype, Symbol.toStringTag, { value: 'MediaCapabilities', configurable: true });
     hide(g, 'MediaCapabilities', MediaCapabilities);
     var capabilities = new MediaCapabilities(KEY);
     var nav = g.navigator;
