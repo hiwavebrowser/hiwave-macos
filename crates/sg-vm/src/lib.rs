@@ -38,6 +38,10 @@ pub use jobs::{Promises, Resume};
 pub use proxy::Refusal;
 pub use registers::{intrinsic, is_agent_register, kept};
 pub use scope::{Args, Local, Property, Scope};
-pub use store::{index_of, names, Attrs, BytesInfo, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, Put, Room, Store, Word, MOST_BYTES};
+pub use store::{
+    index_of, names, Attrs, BytesInfo, CallIc, Callable, Class, Cursor, ErrorKind, Key, Kind, OutOfMemory, Own, PropIc,
+    PropIcSlot, Put, Room, Store, Word, IC_ARRAY_LENGTH, IC_ELEM_DENSE, IC_EMPTY, IC_FLAG_OVERFLOW, IC_FLAG_WRITABLE,
+    IC_OWN_INLINE, IC_OWN_OVERFLOW, IC_PROTO_DATA, IC_TRANSITION_INLINE, MOST_BYTES,
+};
 pub use sg_bytecode::DynamicFunctionKind;
 pub use typed::View;

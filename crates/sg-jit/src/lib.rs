@@ -1,0 +1,389 @@
+//! `sg-jit`: W^X ARM64 baseline + inline-cache JIT compiler for Striped Gorilla.
+//!
+//! Safety & security posture:
+//! - Executable memory allocation is strictly isolated to [`mem::JitArena`] (`MAP_JIT` +
+//!   `pthread_jit_write_protect_np` + `sys_icache_invalidate`; never RWX).
+//! - Kill switch: `HIWAVE_JS_JIT=0` disables JIT compilation globally.
+//! - Exposes a completely safe Rust API (`JitHost`, `JitArena`, `CompiledFn`, `execute`) so
+//!   `sg-vm` retains `#![forbid(unsafe_code)]`.
+
+#![deny(unsafe_op_in_unsafe_fn)]
+
+pub mod arm64;
+pub mod compile;
+pub mod mem;
+mod trampolines;
+
+use sg_bytecode::Function;
+use sg_value::Value;
+use std::cell::Cell;
+use std::ffi::c_void;
+use std::sync::OnceLock;
+
+pub use mem::{JitArena, MemError};
+
+/// Inline-cache kind tags shared between `sg-vm` and `sg-jit`.
+pub const IC_EMPTY: u8 = 0;
+pub const IC_OWN_INLINE: u8 = 1;
+pub const IC_OWN_OVERFLOW: u8 = 2;
+pub const IC_PROTO_DATA: u8 = 3;
+pub const IC_TRANSITION_INLINE: u8 = 4;
+pub const IC_ARRAY_LENGTH: u8 = 5;
+pub const IC_ELEM_DENSE: u8 = 6;
+
+/// Inline-cache flag bits for [`PropIc::flags`].
+pub const IC_FLAG_OVERFLOW: u8 = 1;
+pub const IC_FLAG_WRITABLE: u8 = 2;
+
+/// Fixed-size inline-cache entry stored per feedback slot on a loaded function.
+///
+/// Layout is `#[repr(C)]` so ARM64 JIT code can inspect `shape`, `p1_shape`, `p2_shape`,
+/// `to_shape`, `slot`, `kind`, and `flags` directly. Contains no heap pointers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct PropIc {
+    pub shape: u32,
+    pub p1_shape: u32,
+    pub p2_shape: u32,
+    pub to_shape: u32,
+    pub slot: u32,
+    pub kind: u8,
+    pub flags: u8,
+    pub _pad: u16,
+}
+
+const _: () = assert!(std::mem::size_of::<PropIc>() == 24);
+
+/// Number of polymorphic inline-cache ways per feedback slot.
+pub const IC_WAYS: usize = 4;
+
+/// 4-way polymorphic inline-cache bucket per feedback slot (`#[repr(C)]`, 96 bytes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(C)]
+pub struct PropIcSlot {
+    pub entries: [PropIc; IC_WAYS],
+}
+
+impl PropIcSlot {
+    /// Inserts or updates `entry` in this 4-way bucket (replaces matching shape, fills first empty,
+    /// or rotates slot 0..3 so polymorphic OOP call sites stabilize without thrashing).
+    #[inline]
+    pub fn insert(&mut self, entry: PropIc) {
+        for e in &mut self.entries {
+            if e.kind == IC_EMPTY || (e.shape == entry.shape && e.kind == entry.kind) {
+                *e = entry;
+                return;
+            }
+        }
+        self.entries[3] = self.entries[2];
+        self.entries[2] = self.entries[1];
+        self.entries[1] = self.entries[0];
+        self.entries[0] = entry;
+    }
+}
+
+const _: () = assert!(std::mem::size_of::<PropIcSlot>() == 96);
+
+/// JIT execution exit codes (returned in `w0` and stored in `JitCtx::exit_kind`).
+pub const EXIT_RETURN: u32 = 0;
+pub const EXIT_THROW: u32 = 1;
+pub const EXIT_INTERRUPTED: u32 = 2;
+pub const EXIT_BAILOUT: u32 = 3;
+
+/// Returns whether the ARM64 JIT is enabled for this process.
+///
+/// Controlled by `HIWAVE_JS_JIT`: `"0"` / `"false"` / `"off"` disables it; otherwise enabled
+/// on supported platforms (`macos` + `aarch64`).
+pub fn jit_enabled_by_env() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            return false;
+        }
+        match std::env::var("HIWAVE_JS_JIT") {
+            Ok(v) => !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"),
+            Err(_) => true,
+        }
+    })
+}
+
+/// Information for a direct JIT-to-JIT monomorphic call site.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+pub struct CallIc {
+    /// Expected script function code ID (`u32::MAX` = empty / uncached).
+    pub code_id: u32,
+    /// Callee `Function::params` count.
+    pub params: u16,
+    /// Callee `Function::frame_size()` (number of near registers; always <= 256 for fast calls).
+    pub frame_size: u16,
+    /// Expected packed `TAG` int32 value (`(realm << 2) | SCRIPT`).
+    pub expected_tag: u32,
+    /// Non-zero when callee is sloppy and reads `this` (requires `r[w + 1]` to already be `T_OBJECT`).
+    pub needs_this_obj: u8,
+    pub _pad: [u8; 3],
+    /// Compiled native entry pointer for `pc = 0`.
+    pub entry: *const u8,
+    /// Pointer to callee's `PropIcSlot` slice (`Loaded.ic.as_ptr()`).
+    pub ic_ptr: *const PropIcSlot,
+    /// Pointer to callee's `CallIc` slice (`Loaded.call_ic.as_ptr()`).
+    pub call_ic_ptr: *const CallIc,
+}
+
+impl CallIc {
+    pub const fn empty() -> Self {
+        Self {
+            code_id: u32::MAX,
+            params: 0,
+            frame_size: 0,
+            expected_tag: 0,
+            needs_this_obj: 0,
+            _pad: [0; 3],
+            entry: std::ptr::null(),
+            ic_ptr: std::ptr::null(),
+            call_ic_ptr: std::ptr::null(),
+        }
+    }
+}
+
+/// Metadata for a compiled function residing in a [`JitArena`].
+#[derive(Clone, Debug)]
+pub struct CompiledFn {
+    /// Entry pointer for `pc = 0` inside the owning [`JitArena`].
+    pub(crate) entry: *const u8,
+    /// Byte offset from `entry` for each bytecode `pc` (`u32::MAX` if not an OSR entry).
+    pub(crate) pc_offsets: Box<[u32]>,
+    /// True if this function is eligible for fast direct JIT-to-JIT calls.
+    pub fast_callable: bool,
+    /// True if callee is sloppy and accesses `this` (fast call requires `this` to be an object).
+    pub needs_this_obj: bool,
+    pub params: u16,
+    pub frame_size: u16,
+}
+
+impl CompiledFn {
+    /// Raw entry pointer for `pc = 0` (used by `CallIc`).
+    #[inline]
+    pub fn entry_ptr(&self) -> *const u8 {
+        self.entry
+    }
+
+    /// Returns true if `pc` has a valid compiled code offset (suitable for OSR entry).
+    #[inline]
+    pub fn has_pc_entry(&self, pc: usize) -> bool {
+        self.pc_offsets.get(pc).is_some_and(|&off| off != u32::MAX)
+    }
+}
+
+/// Outcome of executing a [`CompiledFn`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JitExit {
+    /// Function executed `Return` / `ReturnUndefined` with raw NaN-boxed value `bits`.
+    Return(u64),
+    /// An exception was thrown at bytecode `pc` (pending value is in the store).
+    Throw { pc: u32 },
+    /// Execution was interrupted (watchdog or loop iteration limit) at bytecode `pc`.
+    Interrupted { pc: u32 },
+    /// JIT bailed out cleanly; interpreter should resume execution at bytecode `pc`.
+    Bailout { pc: u32 },
+}
+
+/// Runtime context shared between `sg-jit` ARM64 code and `extern "C"` slow-path trampolines.
+#[repr(C)]
+pub struct JitCtx {
+    pub regs_base: *mut u64,
+    pub regs_len: usize,
+    pub host: *const c_void,
+    pub helpers: *const JitHelpers,
+    pub ic_ptr: *const PropIcSlot,
+    pub call_ic_ptr: *const CallIc,
+    pub loaded_id: u32,
+    pub fuel: u32,
+    pub bounded: u32,
+    pub depth: u32,
+    pub remaining: u64,
+    pub refuels: u64,
+    pub calls: u64,
+    pub nursery_start: u64,
+    pub nursery_end: u64,
+    pub exit_kind: u32,
+    pub exit_pc: u32,
+    pub return_value: u64,
+    pub frame_base: u32,
+    pub frame_top: u32,
+    /// Non-zero when the current frame was invoked via `new` (`construct == true`).
+    pub constructing: u32,
+    pub _pad: u32,
+}
+
+/// Vtable of `extern "C"` helper trampolines called by generated ARM64 code on slow paths.
+#[repr(C)]
+pub struct JitHelpers {
+    pub refuel: extern "C" fn(*mut JitCtx, u32) -> u32,
+    pub exec_op: extern "C" fn(*mut JitCtx, u32) -> u32,
+    pub get_prop_slow: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32) -> u32,
+    pub set_prop_slow: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32, u32) -> u32,
+    pub get_elem_slow: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32) -> u32,
+    pub set_elem_slow: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32, u32) -> u32,
+    pub load_global: extern "C" fn(*mut JitCtx, u32, u32, u32, u32) -> u32,
+    pub store_global: extern "C" fn(*mut JitCtx, u32, u32, u32, u32) -> u32,
+    pub load_env: extern "C" fn(*mut JitCtx, u32, u32, u32, u32),
+    pub store_env: extern "C" fn(*mut JitCtx, u32, u32, u32, u32),
+    pub call_op: extern "C" fn(*mut JitCtx, u32, u32, u32, u32, u32) -> u32,
+    pub load_const_atom: extern "C" fn(*mut JitCtx, u32) -> u64,
+    pub write_barrier: extern "C" fn(*mut JitCtx, u64, u32, u64),
+    pub truthy: extern "C" fn(*mut JitCtx, u64) -> u32,
+    pub cmp_slow: extern "C" fn(*mut JitCtx, u32) -> u32,
+}
+
+/// Safe trait implemented by `sg-vm::Vm<S>` to service JIT slow paths with zero `unsafe` in `sg-vm`.
+pub trait JitHost {
+    /// Refuels execution (interrupt check). Returns `0` to continue or `EXIT_INTERRUPTED`.
+    fn jit_refuel(&self) -> u32;
+    /// Syncs `store.set_top(top)` and executes the single bytecode instruction at `(loaded_id, pc)`.
+    /// Returns `0` on success, `EXIT_THROW`, `EXIT_INTERRUPTED`, or `EXIT_BAILOUT`.
+    fn jit_exec_op(&self, loaded_id: u32, pc: u32, base: u32, top: u32) -> u32;
+    /// Slow path for `GetProp`: performs full lookup and populates `Loaded.ic[fb]`.
+    fn jit_get_prop_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, o: u8, name: u16, fb: u16) -> u32;
+    /// Slow path for `SetProp` / `SetPropStrict`: performs full assign and populates `Loaded.ic[fb]`.
+    #[allow(clippy::too_many_arguments)]
+    fn jit_set_prop_slow(
+        &self,
+        loaded_id: u32,
+        pc: u32,
+        base: u32,
+        top: u32,
+        o: u8,
+        name: u16,
+        a: u8,
+        fb: u16,
+        strict: bool,
+    ) -> u32;
+    /// Slow path for `GetElem`.
+    #[allow(clippy::too_many_arguments)]
+    fn jit_get_elem_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, o: u8, k: u8, fb: u16) -> u32;
+    /// Slow path for `SetElem` / `SetElemStrict`.
+    #[allow(clippy::too_many_arguments)]
+    fn jit_set_elem_slow(
+        &self,
+        loaded_id: u32,
+        pc: u32,
+        base: u32,
+        top: u32,
+        o: u8,
+        k: u8,
+        a: u8,
+        fb: u16,
+        strict: bool,
+    ) -> u32;
+    /// Executes `LoadGlobal` / `LoadGlobalOrUndefined`.
+    fn jit_load_global(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, name: u16, or_undef: bool) -> u32;
+    /// Executes `StoreGlobal` / `StoreGlobalStrict`.
+    fn jit_store_global(&self, loaded_id: u32, pc: u32, base: u32, top: u32, name: u16, a: u8, strict: bool) -> u32;
+    /// Executes `LoadEnv`.
+    fn jit_load_env(&self, base: u32, d: u8, env: u8, depth: u8, slot: u16);
+    /// Executes `StoreEnv`.
+    fn jit_store_env(&self, base: u32, env: u8, depth: u8, slot: u16, a: u8);
+    /// Slow path for `Call` (`kind=0`), `Construct` (`kind=1`), `ConstructAs` (`kind=2`).
+    /// Also populates `CallIc[fb]` when the callee is a fast-callable compiled script function.
+    #[allow(clippy::too_many_arguments)]
+    fn jit_call_op(&self, loaded_id: u32, pc: u32, base: u32, top: u32, d: u8, w: u8, argc: u8, fb: u16, kind: u8) -> u32;
+    /// Returns raw bits of interned constant `k` (String or BigInt atom) in `loaded_id`.
+    fn jit_load_const_atom(&self, loaded_id: u32, k: u16) -> u64;
+    /// Runs the generational GC write barrier for an old-to-young store performed by JIT code.
+    fn jit_write_barrier(&self, obj_bits: u64, slot: u32, val_bits: u64);
+    /// Evaluates JS `ToBoolean(val)` for non-trivial values (strings, BigInts, HtmlDda objects).
+    fn jit_truthy(&self, val_bits: u64) -> bool;
+    /// Slow path for comparison/equality ops: returns `0` = false, `1` = true, `2` = throw/halt.
+    fn jit_cmp_slow(&self, loaded_id: u32, pc: u32, base: u32, top: u32) -> u32;
+    /// Returns current active nursery `[start, end)` after any helper that may have triggered GC,
+    /// and synchronizes any VM-wide inline-cache epochs if shapes were swept.
+    fn jit_nursery_range(&self) -> (u64, u64);
+}
+
+/// Compiles `func` into ARM64 machine code inside `arena`, returning `None` if the function
+/// is ineligible (e.g. generator/async/direct-eval/too large) or on unsupported targets.
+pub fn compile_function(arena: &mut JitArena, func: &Function) -> Option<CompiledFn> {
+    compile::compile_function(arena, func)
+}
+
+/// Executes `compiled` starting at `entry_pc` (`0` for function entry, or a loop target for OSR).
+///
+/// Safe wrapper: all raw pointers stay within the stack lifetime of this call.
+#[allow(clippy::too_many_arguments)]
+pub fn execute<H: JitHost>(
+    compiled: &CompiledFn,
+    host: &H,
+    registers: &[Cell<Value>],
+    ic: &[Cell<PropIcSlot>],
+    call_ic: &[Cell<CallIc>],
+    loaded_id: u32,
+    entry_pc: u32,
+    base: u32,
+    top: u32,
+    constructing: bool,
+    fuel: &mut u32,
+    refuels: &mut u64,
+    calls: &mut u64,
+    bounded: bool,
+    remaining: &mut u64,
+    nursery_range: (u64, u64),
+    depth: u32,
+) -> JitExit {
+    let Some(&byte_off) = compiled.pc_offsets.get(entry_pc as usize) else {
+        return JitExit::Bailout { pc: entry_pc };
+    };
+    if byte_off == u32::MAX {
+        return JitExit::Bailout { pc: entry_pc };
+    }
+    const { assert!(std::mem::size_of::<Cell<Value>>() == 8) };
+    const { assert!(std::mem::size_of::<Cell<PropIcSlot>>() == std::mem::size_of::<PropIcSlot>()) };
+    const { assert!(std::mem::size_of::<Cell<CallIc>>() == std::mem::size_of::<CallIc>()) };
+
+    let helpers = trampolines::make_helpers::<H>();
+    let mut ctx = JitCtx {
+        regs_base: registers.as_ptr().cast_mut().cast::<u64>(),
+        regs_len: registers.len(),
+        host: (host as *const H).cast::<c_void>(),
+        helpers: &helpers,
+        ic_ptr: ic.as_ptr().cast::<PropIcSlot>(),
+        call_ic_ptr: call_ic.as_ptr().cast::<CallIc>(),
+        loaded_id,
+        fuel: *fuel,
+        bounded: u32::from(bounded),
+        depth,
+        remaining: *remaining,
+        refuels: 0,
+        calls: 0,
+        nursery_start: nursery_range.0,
+        nursery_end: nursery_range.1,
+        exit_kind: EXIT_RETURN,
+        exit_pc: 0,
+        return_value: Value::undefined().bits(),
+        frame_base: base,
+        frame_top: top,
+        constructing: u32::from(constructing),
+        _pad: 0,
+    };
+
+    // Entry signature: extern "C" fn(ctx: *mut JitCtx, entry_off_bytes: u64) -> u32
+    // SAFETY: `compiled.entry` was emitted by `compile::compile_function` into an active `JitArena`
+    // following AAPCS64, with prologue saving x19-x28/fp/lr and dispatching to `entry + entry_off_bytes`
+    // (which is a verified instruction boundary within the same function).
+    let status = unsafe {
+        let f: extern "C" fn(*mut JitCtx, u64) -> u32 = std::mem::transmute(compiled.entry);
+        f(&mut ctx, u64::from(byte_off))
+    };
+
+    *fuel = ctx.fuel;
+    *refuels += ctx.refuels;
+    *calls += ctx.calls;
+    *remaining = ctx.remaining;
+
+    match status {
+        EXIT_RETURN => JitExit::Return(ctx.return_value),
+        EXIT_THROW => JitExit::Throw { pc: ctx.exit_pc },
+        EXIT_INTERRUPTED => JitExit::Interrupted { pc: ctx.exit_pc },
+        _ => JitExit::Bailout { pc: ctx.exit_pc },
+    }
+}

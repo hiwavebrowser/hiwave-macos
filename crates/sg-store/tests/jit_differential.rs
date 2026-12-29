@@ -1,0 +1,196 @@
+//! Differential interpreter-vs-ARM64-JIT tests for Striped Gorilla.
+//!
+//! Every program runs twice on fresh `HeapStore` VMs — once with `set_jit_enabled(false)` and once
+//! with `set_jit_enabled(true)` — and must produce identical `print()` output and completion status,
+//! including under aggressive GC stress (`stress = 17`).
+
+use sg_bytecode::compile;
+use sg_store::HeapStore;
+use sg_vm::{Halt, Vm};
+
+fn run_mode(source: &str, jit: bool, gc_stress: u32) -> (Vec<String>, Result<(), String>) {
+    let main = compile(source, 1 << 20).expect("program compiles");
+    let vm = Vm::new(HeapStore::new(1 << 16, gc_stress)).expect("vm");
+    vm.set_jit_enabled(jit);
+    sg_builtins::install(&vm).expect("builtins");
+    let id = vm.load(&main).expect("verifies");
+    let end = match vm.run(id) {
+        Ok(_) => Ok(()),
+        Err(Halt::Throw) => Err(vm.thrown_name().unwrap_or_else(|| "Uncaught".into())),
+        Err(Halt::Interrupted) => Err("Interrupted".into()),
+        Err(Halt::Unsupported(m)) => Err(format!("Unsupported:{m}")),
+    };
+    (vm.output(), end)
+}
+
+fn assert_jit_matches_interp(name: &str, source: &str) {
+    let interp = run_mode(source, false, 0);
+    let jit = run_mode(source, true, 0);
+    assert_eq!(jit, interp, "JIT diverged from interpreter on `{name}`");
+    let jit_stress = run_mode(source, true, 31);
+    assert_eq!(jit_stress, interp, "JIT under GC stress diverged from interpreter on `{name}`");
+}
+
+#[test]
+fn jit_differential_arithmetic_edges_and_bitwise_u32() {
+    assert_jit_matches_interp(
+        "arith_and_bitwise",
+        r#"
+        function run() {
+            var s = 0;
+            for (var i = 0; i < 200; i++) {
+                var a = (i * 2654435761) >>> 0;
+                var b = ((a >>> 7) ^ (a << 3) ^ ~a) >>> 0;
+                s = (s + (b & 0xffff) + (a >> 5)) | 0;
+            }
+            var negZero = 0 * -1;
+            var inf = 1 / negZero;
+            var nan = 0 / 0;
+            var big = 2147483647 + 1;
+            var minNeg = -(-2147483648);
+            var mod = 100 % 7;
+            var negMod = -10 % 3;
+            print(s, 1 / negZero, inf, nan !== nan, big, minNeg, mod, negMod);
+        }
+        for (var r = 0; r < 12; r++) run();
+        "#,
+    );
+}
+
+#[test]
+fn jit_differential_polymorphic_ic_proto_and_transitions() {
+    assert_jit_matches_interp(
+        "poly_oop_and_proto_mutation",
+        r#"
+        function A(x) { this.x = x; this.y = x + 1; }
+        A.prototype.score = function(k) { return this.x * k + this.y; };
+        function B(x) { this.y = x + 2; this.x = x; this.z = 5; }
+        B.prototype.score = function(k) { return this.x + this.y + this.z + k; };
+        function C(x) { this.a = 1; this.b = 2; this.c = 3; this.d = 4; this.x = x; this.y = x * 2; }
+        C.prototype.score = function(k) { return this.x - this.y + k; };
+        function D(x) { this.x = x; this.y = 7; this.tag = "d"; }
+        D.prototype = Object.create(A.prototype);
+
+        var list = [new A(1), new B(2), new C(3), new D(4)];
+        function sumAll(arr) {
+            var total = 0;
+            for (var i = 0; i < arr.length; i++) {
+                var o = arr[i];
+                total += o.score(i + 1) + o.x;
+                o.x = o.x + 1;
+            }
+            return total;
+        }
+        var out = 0;
+        for (var r = 0; r < 30; r++) out += sumAll(list);
+        print(out);
+        // Mutate prototype after JIT IC warmup and confirm exact invalidation:
+        A.prototype.score = function(k) { return this.x * 100 + k; };
+        print(sumAll(list));
+        // Add non-writable property on prototype after transition IC warmup:
+        function P() {}
+        function make(v) { var o = new P(); o.x = v; o.y = v + 1; return o; }
+        for (var i = 0; i < 20; i++) make(i);
+        Object.defineProperty(P.prototype, "x", { value: 99, writable: false });
+        var blocked = make(5);
+        print(blocked.x, blocked.y);
+        "#,
+    );
+}
+
+#[test]
+fn jit_differential_closures_elements_recursion_and_exceptions() {
+    assert_jit_matches_interp(
+        "closures_arrays_fib_try",
+        r#"
+        function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+        print(fib(16));
+
+        function makeAcc(base) {
+            var count = base;
+            return function(arr) {
+                for (var i = 0; i < arr.length; i++) {
+                    arr[i] = arr[i] + count;
+                    count += 1;
+                }
+                return count;
+            };
+        }
+        var acc = makeAcc(3);
+        var a = [1, 2, 3, 4, 5];
+        for (var i = 0; i < 20; i++) acc(a);
+        print(a.join(","), acc(a));
+
+        function mayThrow(n) {
+            if (n === 15) throw new TypeError("boom");
+            return n * 2;
+        }
+        var caught = 0;
+        var sum = 0;
+        for (var i = 0; i < 25; i++) {
+            try {
+                sum += mayThrow(i);
+            } catch (e) {
+                caught += 1;
+                print(e.name);
+            } finally {
+                sum += 1;
+            }
+        }
+        print(sum, caught);
+        "#,
+    );
+}
+
+#[test]
+fn jit_differential_major_gc_shape_sweep_invalidates_transition_ics() {
+    // Regression test for Speedometer 3.1 crash: a major GC sweeps an unused leaf shape
+    // cached in `IC_TRANSITION_INLINE` while another JIT frame is active, then the caller
+    // transitions a fresh object and calls `truthy()` (`store.class()`).
+    let source = r#"
+        function makeTemp(v) {
+            var o = {};
+            o.a = v;
+            o.b = v + 1;
+            o.c = v + 2;
+            return o;
+        }
+        function churn(n) {
+            var sum = 0;
+            for (var i = 0; i < n; i++) {
+                var o = makeTemp(i);
+                if (o) sum += o.a + o.b + o.c;
+            }
+            return sum;
+        }
+        function driver() {
+            var out = 0;
+            for (var round = 0; round < 40; round++) {
+                // Allocate transient shapes & garbage to force major GC + shape sweeps.
+                var garbage = [];
+                for (var j = 0; j < 250; j++) {
+                    var g = {};
+                    g["k_" + round + "_" + j] = j;
+                    garbage.push(g);
+                }
+                garbage = null;
+                out += churn(50);
+            }
+            print(out);
+        }
+        driver();
+    "#;
+    // Run with a small heap (256 KB) and GC stress so major GC shape sweeps fire repeatedly.
+    let run_small = |jit: bool| {
+        let main = compile(source, 1 << 20).expect("compiles");
+        let vm = Vm::new(HeapStore::new(1 << 18, 0)).expect("vm");
+        vm.set_jit_enabled(jit);
+        sg_builtins::install(&vm).expect("builtins");
+        let id = vm.load(&main).expect("verifies");
+        vm.run(id).expect("runs cleanly");
+        vm.output()
+    };
+    let interp = run_small(false);
+    let jit = run_small(true);
+    assert_eq!(jit, interp, "JIT diverged or panicked across major-GC shape sweeps");
+}

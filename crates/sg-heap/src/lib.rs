@@ -164,6 +164,9 @@ pub struct Heap<W: Word> {
     /// The semispace that allocates, and the empty one a scavenge copies into.
     active: RefCell<Space>,
     idle: RefCell<Space>,
+    /// Cached bounds of `active` so `is_young` and JIT write-barrier checks avoid `RefCell::borrow`.
+    active_start: Cell<u64>,
+    active_end: Cell<u64>,
     old: RefCell<OldSpace>,
     /// The old space is collected before an allocation once it holds more than this.
     collect_at: Cell<usize>,
@@ -198,9 +201,16 @@ impl<W: Word> Heap<W> {
         assert!(config.max_all_maximums <= 1 << 62, "more than can be counted");
         let words = (config.nursery_bytes / 8).max(HEADER_WORDS);
         let semispace = || RefCell::new(Space::new(words).expect("no memory for the nursery"));
+        let active = semispace();
+        let (active_start, active_end) = {
+            let s = active.borrow();
+            (s.start(), s.end())
+        };
         Heap {
-            active: semispace(),
+            active,
             idle: semispace(),
+            active_start: Cell::new(active_start),
+            active_end: Cell::new(active_end),
             old: RefCell::default(),
             collect_at: Cell::new(config.first_old_collection_bytes),
             roots: RefCell::new(Vec::new()),
@@ -333,6 +343,26 @@ impl<W: Word> Heap<W> {
         // Survivors can fill the new semispace; the object is then old from birth.
         let addr = self.active.borrow_mut().bump(words);
         addr.map_or_else(|| self.old.borrow_mut().alloc(words), Ok)
+    }
+
+    /// The shape word of a live object (validated by a handle or `object_at`).
+    #[inline(always)]
+    pub(crate) fn shape_raw(&self, object: u64) -> u64 {
+        // SAFETY: `object` is a live object address; its second word is always its shape word.
+        unsafe { space::read(object + 8) }
+    }
+
+    /// Writes the shape word of a live object (validated by a handle or `object_at`).
+    #[inline(always)]
+    pub(crate) fn set_shape_raw(&self, object: u64, shape: u64) {
+        // SAFETY: `object` is a live object address; its second word is always its shape word.
+        unsafe { space::write(object + 8, shape) }
+    }
+
+    /// Active nursery address range `[start, end)` for fast young-pointer checks.
+    #[inline(always)]
+    pub fn active_nursery_range(&self) -> (u64, u64) {
+        (self.active_start.get(), self.active_end.get())
     }
 
     /// The header of an object that no collection has freed.
@@ -661,6 +691,11 @@ impl<W: Word> Heap<W> {
 
         drop((from, to));
         self.active.swap(&self.idle);
+        {
+            let active = self.active.borrow();
+            self.active_start.set(active.start());
+            self.active_end.set(active.end());
+        }
         let mut idle = self.idle.borrow_mut();
         idle.reset();
         if self.config.stress != 0 {
