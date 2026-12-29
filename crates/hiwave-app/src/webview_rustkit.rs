@@ -414,6 +414,24 @@ fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
     Arc::clone(JAR.get_or_init(|| Arc::new(rustkit_net::CookieJar::new())))
 }
 
+/// Process-wide partitioned HTTP cache shared across content views/tabs (isolated in tests).
+fn content_http_cache() -> Arc<rustkit_net::MemoryCache> {
+    if cfg!(test) {
+        return Arc::new(rustkit_net::MemoryCache::new());
+    }
+    static CACHE: std::sync::OnceLock<Arc<rustkit_net::MemoryCache>> = std::sync::OnceLock::new();
+    Arc::clone(CACHE.get_or_init(|| Arc::new(rustkit_net::MemoryCache::new())))
+}
+
+/// Process-wide HTTP/2 + HTTP/1.1 connection pool and DNS cache shared across content views/tabs.
+fn content_connection_pool() -> Arc<rustkit_net::ConnectionPool> {
+    if cfg!(test) {
+        return Arc::new(rustkit_net::ConnectionPool::new());
+    }
+    static POOL: std::sync::OnceLock<Arc<rustkit_net::ConnectionPool>> = std::sync::OnceLock::new();
+    Arc::clone(POOL.get_or_init(|| Arc::new(rustkit_net::ConnectionPool::new())))
+}
+
 /// The process-lifetime persistent cookie profile attached to
 /// [`content_cookie_jar`] (PROFILE-PERSISTENCE phase 1, #1844).
 #[cfg(not(test))]
@@ -695,6 +713,7 @@ fn apply_site_storage(data_dir: &std::path::Path, persist: bool) -> Option<Strin
 #[cfg(not(test))]
 pub(crate) fn clear_saved_cookies(data_dir: &std::path::Path) -> Result<(), String> {
     content_cookie_jar().clear();
+    content_http_cache().clear();
     if std::env::var("HIWAVE_TEST_HOOKS").is_ok() || std::env::var("HIWAVE_TEST_SIDEBAR").is_ok() {
         // An unattended harness keeps cookies in memory only and never touches the profile.
         return Ok(());
@@ -769,7 +788,10 @@ fn app_engine_builder() -> EngineBuilder {
 /// The builder for a web content view: [`content_engine_builder`] with the
 /// cookie jar every tab shares.
 fn content_view_builder() -> EngineBuilder {
-    content_engine_builder().cookie_jar(content_cookie_jar())
+    content_engine_builder()
+        .cookie_jar(content_cookie_jar())
+        .http_cache(content_http_cache())
+        .connection_pool(content_connection_pool())
 }
 
 /// EVERYDAY-TASKS (D2): the replay proxy `raw` names, when it is a loopback http URL with a port and

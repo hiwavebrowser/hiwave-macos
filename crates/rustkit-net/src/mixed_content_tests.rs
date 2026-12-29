@@ -276,6 +276,7 @@ async fn a_cache_hit_is_held_to_its_redirects() {
             redirect_headers: vec![Default::default(); chain.len()],
             redirect_chain: chain.clone(),
             any_address: false,
+            vary_headers: Vec::new(),
         };
         for cookies in [None, Some(rustkit_http::SiteAccess::CrossSite)] {
             loader.cache().put(crate::CacheKey::new(&start, "https://page.test", cookies), cached.clone());

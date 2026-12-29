@@ -5,6 +5,7 @@
 use bytes::Bytes;
 use http::{HeaderMap, StatusCode};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::RwLock;
 use std::time::{Duration, Instant};
 use tracing::{debug, info, trace};
@@ -60,6 +61,9 @@ pub struct CachedResponse {
     pub redirect_headers: Vec<HeaderMap>,
     /// Loaded by a client free to connect anywhere (a navigation). A restricted one loads for itself.
     pub any_address: bool,
+    /// RFC 9111 §4.1: nominating request headers named in the response's `Vary` header
+    /// `(lowercase_header_name, normalized_request_value)` captured when this entry was stored.
+    pub vary_headers: Vec<(String, Option<String>)>,
 }
 
 impl CachedResponse {
@@ -72,6 +76,34 @@ impl CachedResponse {
     pub fn remaining_ttl(&self) -> Duration {
         self.expires_at.saturating_duration_since(Instant::now())
     }
+
+    /// True when this cached response carries a validator (`ETag` or `Last-Modified`) suitable for
+    /// conditional revalidation (`If-None-Match` / `If-Modified-Since`).
+    pub fn has_validator(&self) -> bool {
+        self.headers.contains_key(http::header::ETAG)
+            || self.headers.contains_key(http::header::LAST_MODIFIED)
+    }
+
+    /// Check whether `incoming_headers` satisfy every `Vary` header recorded when this entry was
+    /// stored (RFC 9111 §4.1).
+    pub fn matches_vary(&self, incoming_headers: &HeaderMap) -> bool {
+        self.vary_headers.iter().all(|(name, stored)| {
+            let current = combined_list(incoming_headers, name);
+            current.as_deref() == stored.as_deref()
+        })
+    }
+}
+
+/// Outcome of a request-aware cache lookup.
+#[derive(Debug, Clone)]
+pub enum CacheLookup {
+    /// Fresh entry matching `Vary`.
+    Hit(CachedResponse),
+    /// Stale entry matching `Vary` that has an `ETag` or `Last-Modified` validator for conditional
+    /// `304 Not Modified` revalidation.
+    Revalidate(CachedResponse),
+    /// No usable entry.
+    Miss,
 }
 
 /// Cache key for HTTP requests.
@@ -86,31 +118,62 @@ pub struct CacheKey {
     pub site: String,
     /// Which cookies went out, by their `SameSite`; `None` for a request that sends none.
     pub cookies: Option<rustkit_http::SiteAccess>,
+    /// The request's `Origin` header for CORS requests (`None` for no-cors / non-CORS requests),
+    /// keeping CORS and no-cors responses strictly partitioned.
+    pub origin: Option<String>,
 }
 
 impl CacheKey {
     pub fn new(url: &Url, site: &str, cookies: Option<rustkit_http::SiteAccess>) -> Self {
+        Self::with_origin(url, site, cookies, None)
+    }
+
+    pub fn with_origin(
+        url: &Url,
+        site: &str,
+        cookies: Option<rustkit_http::SiteAccess>,
+        origin: Option<String>,
+    ) -> Self {
         Self {
             url: url.to_string(),
             method: "GET".to_string(),
             site: site.to_string(),
             cookies,
+            origin,
         }
     }
 }
 
-/// Memory cache entry with LRU tracking.
+/// Memory cache entry with lock-free atomic LRU tracking.
 struct CacheEntry {
     response: CachedResponse,
-    last_accessed: Instant,
+    last_accessed: AtomicU64,
+}
+
+#[derive(Default)]
+struct AtomicCacheStats {
+    hits: AtomicU64,
+    misses: AtomicU64,
+    evictions: AtomicU64,
+    insertions: AtomicU64,
+    total_bytes_served: AtomicU64,
 }
 
 /// Memory cache for HTTP responses.
 pub struct MemoryCache {
     entries: RwLock<HashMap<CacheKey, CacheEntry>>,
     config: CacheConfig,
-    current_size: RwLock<usize>,
-    stats: RwLock<CacheStats>,
+    current_size: AtomicUsize,
+    access_seq: AtomicU64,
+    stats: AtomicCacheStats,
+}
+
+impl std::fmt::Debug for MemoryCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemoryCache")
+            .field("size_bytes", &self.current_size.load(Ordering::Relaxed))
+            .finish_non_exhaustive()
+    }
 }
 
 /// Cache statistics.
@@ -151,8 +214,9 @@ impl MemoryCache {
         Self {
             entries: RwLock::new(HashMap::new()),
             config,
-            current_size: RwLock::new(0),
-            stats: RwLock::new(CacheStats::default()),
+            current_size: AtomicUsize::new(0),
+            access_seq: AtomicU64::new(1),
+            stats: AtomicCacheStats::default(),
         }
     }
     
@@ -180,53 +244,89 @@ impl MemoryCache {
         self.config.respect_cache_control
     }
 
-    /// Get a cached response.
+    /// Get a cached response under a shared read lock (lock-free atomic LRU touch + stats).
     pub fn get(&self, key: &CacheKey) -> Option<CachedResponse> {
-        let mut entries = self.entries.write().ok()?;
-        
-        if let Some(entry) = entries.get_mut(key) {
-            // Check if expired
-            if entry.response.is_expired() {
-                trace!(url = %key.url, "Cache entry expired");
-                let size = entry.response.size;
-                entries.remove(key);
-                
-                if let Ok(mut current) = self.current_size.write() {
-                    *current = current.saturating_sub(size);
+        let mut remove_expired = false;
+        {
+            let entries = self.entries.read().ok()?;
+            if let Some(entry) = entries.get(key) {
+                if !entry.response.is_expired() {
+                    let seq = self.access_seq.fetch_add(1, Ordering::Relaxed);
+                    entry.last_accessed.store(seq, Ordering::Relaxed);
+                    self.stats.hits.fetch_add(1, Ordering::Relaxed);
+                    self.stats
+                        .total_bytes_served
+                        .fetch_add(entry.response.body.len() as u64, Ordering::Relaxed);
+                    debug!(
+                        url = %key.url,
+                        size = entry.response.size,
+                        remaining_ttl_secs = entry.response.remaining_ttl().as_secs(),
+                        "Cache hit"
+                    );
+                    return Some(entry.response.clone());
                 }
-                
-                if let Ok(mut stats) = self.stats.write() {
-                    stats.misses += 1;
+                remove_expired = true;
+            }
+        }
+        if remove_expired {
+            trace!(url = %key.url, "Cache entry expired");
+            if let Ok(mut entries) = self.entries.write() {
+                if entries.get(key).is_some_and(|e| e.response.is_expired()) {
+                    if let Some(removed) = entries.remove(key) {
+                        self.current_size.fetch_sub(removed.response.size, Ordering::Relaxed);
+                    }
                 }
-                
-                return None;
             }
-            
-            // Update LRU
-            entry.last_accessed = Instant::now();
-            
-            // Update stats
-            if let Ok(mut stats) = self.stats.write() {
-                stats.hits += 1;
-                stats.total_bytes_served += entry.response.body.len() as u64;
-            }
-            
-            debug!(
-                url = %key.url,
-                size = entry.response.size,
-                remaining_ttl_secs = entry.response.remaining_ttl().as_secs(),
-                "Cache hit"
-            );
-            
-            return Some(entry.response.clone());
         }
-        
-        if let Ok(mut stats) = self.stats.write() {
-            stats.misses += 1;
-        }
-        
+        self.stats.misses.fetch_add(1, Ordering::Relaxed);
         trace!(url = %key.url, "Cache miss");
         None
+    }
+
+    /// Look up a cached entry for `key`, verifying RFC 9111 `Vary` headers against
+    /// `incoming_headers`. Stale entries carrying an `ETag` or `Last-Modified` validator are
+    /// returned as [`CacheLookup::Revalidate`] so the caller can issue a conditional request.
+    pub fn lookup_for_request(&self, key: &CacheKey, incoming_headers: &HeaderMap) -> CacheLookup {
+        let mut remove_expired = false;
+        {
+            let Ok(entries) = self.entries.read() else {
+                return CacheLookup::Miss;
+            };
+            if let Some(entry) = entries.get(key) {
+                if !entry.response.matches_vary(incoming_headers) {
+                    self.stats.misses.fetch_add(1, Ordering::Relaxed);
+                    return CacheLookup::Miss;
+                }
+                if !entry.response.is_expired() {
+                    let seq = self.access_seq.fetch_add(1, Ordering::Relaxed);
+                    entry.last_accessed.store(seq, Ordering::Relaxed);
+                    self.stats.hits.fetch_add(1, Ordering::Relaxed);
+                    self.stats
+                        .total_bytes_served
+                        .fetch_add(entry.response.body.len() as u64, Ordering::Relaxed);
+                    return CacheLookup::Hit(entry.response.clone());
+                }
+                if entry.response.has_validator() {
+                    self.stats.misses.fetch_add(1, Ordering::Relaxed);
+                    return CacheLookup::Revalidate(entry.response.clone());
+                }
+                remove_expired = true;
+            }
+        }
+        if remove_expired {
+            if let Ok(mut entries) = self.entries.write() {
+                if entries
+                    .get(key)
+                    .is_some_and(|e| e.response.is_expired() && !e.response.has_validator())
+                {
+                    if let Some(removed) = entries.remove(key) {
+                        self.current_size.fetch_sub(removed.response.size, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+        self.stats.misses.fetch_add(1, Ordering::Relaxed);
+        CacheLookup::Miss
     }
     
     /// Store a response in the cache.
@@ -246,30 +346,19 @@ impl MemoryCache {
         
         // Insert
         if let Ok(mut entries) = self.entries.write() {
-            // Remove old entry if exists
-            if let Some(old) = entries.get(&key) {
-                if let Ok(mut current) = self.current_size.write() {
-                    *current = current.saturating_sub(old.response.size);
-                }
-            }
-            
             let size = response.size;
-            entries.insert(
+            let seq = self.access_seq.fetch_add(1, Ordering::Relaxed);
+            if let Some(old) = entries.insert(
                 key.clone(),
                 CacheEntry {
                     response,
-                    last_accessed: Instant::now(),
+                    last_accessed: AtomicU64::new(seq),
                 },
-            );
-            
-            if let Ok(mut current) = self.current_size.write() {
-                *current += size;
+            ) {
+                self.current_size.fetch_sub(old.response.size, Ordering::Relaxed);
             }
-            
-            if let Ok(mut stats) = self.stats.write() {
-                stats.insertions += 1;
-            }
-            
+            self.current_size.fetch_add(size, Ordering::Relaxed);
+            self.stats.insertions.fetch_add(1, Ordering::Relaxed);
             debug!(url = %key.url, size, "Cached response");
         }
     }
@@ -281,16 +370,16 @@ impl MemoryCache {
             Err(_) => return,
         };
         
-        let current = self.current_size.read().map(|s| *s).unwrap_or(0);
+        let current = self.current_size.load(Ordering::Relaxed);
         
         if current + needed <= self.config.max_size_bytes {
             return;
         }
         
-        // Collect entries sorted by last access time
+        // Collect entries sorted by last access sequence
         let mut by_access: Vec<_> = entries
             .iter()
-            .map(|(k, v)| (k.clone(), v.last_accessed, v.response.size))
+            .map(|(k, v)| (k.clone(), v.last_accessed.load(Ordering::Relaxed), v.response.size))
             .collect();
         
         by_access.sort_by_key(|(_k, accessed, _size)| *accessed);
@@ -311,13 +400,8 @@ impl MemoryCache {
             entries.remove(key);
         }
         
-        if let Ok(mut current_size) = self.current_size.write() {
-            *current_size = current_size.saturating_sub(freed);
-        }
-        
-        if let Ok(mut stats) = self.stats.write() {
-            stats.evictions += to_remove.len() as u64;
-        }
+        self.current_size.fetch_sub(freed, Ordering::Relaxed);
+        self.stats.evictions.fetch_add(to_remove.len() as u64, Ordering::Relaxed);
         
         if !to_remove.is_empty() {
             debug!(evicted = to_remove.len(), freed_bytes = freed, "Evicted cache entries");
@@ -328,9 +412,7 @@ impl MemoryCache {
     pub fn remove(&self, key: &CacheKey) -> bool {
         if let Ok(mut entries) = self.entries.write() {
             if let Some(entry) = entries.remove(key) {
-                if let Ok(mut current) = self.current_size.write() {
-                    *current = current.saturating_sub(entry.response.size);
-                }
+                self.current_size.fetch_sub(entry.response.size, Ordering::Relaxed);
                 return true;
             }
         }
@@ -353,15 +435,13 @@ impl MemoryCache {
         if let Ok(mut entries) = self.entries.write() {
             entries.clear();
         }
-        if let Ok(mut current) = self.current_size.write() {
-            *current = 0;
-        }
+        self.current_size.store(0, Ordering::Relaxed);
         info!("Cache cleared");
     }
     
     /// Get current cache size in bytes.
     pub fn size(&self) -> usize {
-        self.current_size.read().map(|s| *s).unwrap_or(0)
+        self.current_size.load(Ordering::Relaxed)
     }
     
     /// Get number of cached entries.
@@ -376,7 +456,13 @@ impl MemoryCache {
     
     /// Get cache statistics.
     pub fn stats(&self) -> CacheStats {
-        self.stats.read().map(|s| s.clone()).unwrap_or_default()
+        CacheStats {
+            hits: self.stats.hits.load(Ordering::Relaxed),
+            misses: self.stats.misses.load(Ordering::Relaxed),
+            evictions: self.stats.evictions.load(Ordering::Relaxed),
+            insertions: self.stats.insertions.load(Ordering::Relaxed),
+            total_bytes_served: self.stats.total_bytes_served.load(Ordering::Relaxed),
+        }
     }
     
     /// Prune expired entries.
@@ -401,9 +487,7 @@ impl MemoryCache {
             freed += size;
         }
         
-        if let Ok(mut current) = self.current_size.write() {
-            *current = current.saturating_sub(freed);
-        }
+        self.current_size.fetch_sub(freed, Ordering::Relaxed);
         
         if count > 0 {
             debug!(pruned = count, freed_bytes = freed, "Pruned expired entries");
@@ -461,7 +545,31 @@ fn combined_list(headers: &HeaderMap, name: &str) -> Option<String> {
     }
 }
 
+/// Extract nominating request headers required by a response's `Vary` header (RFC 9111 §4.1).
+pub fn capture_vary_headers(
+    request_headers: &HeaderMap,
+    response_headers: &HeaderMap,
+) -> Vec<(String, Option<String>)> {
+    let Some(vary) = combined_list(response_headers, "vary") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for field in vary.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let lower = field.to_ascii_lowercase();
+        if out.iter().any(|(n, _)| n == &lower) {
+            continue;
+        }
+        let val = combined_list(request_headers, &lower);
+        out.push((lower, val));
+    }
+    out
+}
+
 /// Decide whether a response may be stored at all.
+///
+/// `Vary: *` and `Vary: Cookie` (whose value is injected at the transport layer after cache
+/// lookup) remain ineligible; all other `Vary` headers (e.g. `Accept-Encoding`, `Accept`,
+/// `Accept-Language`, `Origin`) are captured via [`capture_vary_headers`] and matched on lookup.
 pub fn cache_eligibility(
     enabled: bool,
     request_headers: &HeaderMap,
@@ -482,7 +590,11 @@ pub fn cache_eligibility(
         }
     }
     if let Some(vary) = combined_list(response_headers, "vary") {
-        return Some(Ineligible::VariesOnRequestHeaders(vary));
+        for field in vary.split(',').map(str::trim) {
+            if field == "*" || field.eq_ignore_ascii_case("cookie") {
+                return Some(Ineligible::VariesOnRequestHeaders(vary));
+            }
+        }
     }
     None
 }
@@ -556,6 +668,7 @@ mod tests {
             redirect_chain: Vec::new(),
             redirect_headers: Vec::new(),
             any_address: false,
+            vary_headers: Vec::new(),
         };
         
         cache.put(key.clone(), response);
@@ -581,6 +694,7 @@ mod tests {
             redirect_chain: Vec::new(),
             redirect_headers: Vec::new(),
             any_address: false,
+            vary_headers: Vec::new(),
         };
         
         cache.put(key.clone(), response);
@@ -606,20 +720,21 @@ mod tests {
     }
     
     #[test]
-    fn test_vary_makes_most_real_responses_ineligible() {
-        // This is why the early-return bug mattered so much. Almost every real
-        // server sends `Vary: Accept-Encoding`, so the ineligible branch is the
-        // COMMON path, not an edge case. A field mismatch there hits nearly
-        // every page load rather than a rare one.
+    fn test_vary_accept_encoding_is_eligible_and_vary_star_is_refused() {
         let mut resp = HeaderMap::new();
         resp.insert("vary", HeaderValue::from_static("Accept-Encoding"));
-        assert!(
-            matches!(
-                cache_eligibility(true, &HeaderMap::new(), &resp),
-                Some(Ineligible::VariesOnRequestHeaders(_))
-            ),
-            "Vary: Accept-Encoding must be ineligible — and it is the common case"
+        assert_eq!(
+            cache_eligibility(true, &HeaderMap::new(), &resp),
+            None,
+            "Vary: Accept-Encoding is cacheable when nominating headers are captured"
         );
+
+        let mut star = HeaderMap::new();
+        star.insert("vary", HeaderValue::from_static("*"));
+        assert!(matches!(
+            cache_eligibility(true, &HeaderMap::new(), &star),
+            Some(Ineligible::VariesOnRequestHeaders(_))
+        ));
     }
 
     #[test]
@@ -683,13 +798,37 @@ mod tests {
     }
 
     #[test]
-    fn test_vary_is_refused_because_the_key_does_not_record_it() {
+    fn test_vary_accept_language_matches_same_and_rejects_different_request_header() {
+        let cache = MemoryCache::new();
+        let key = CacheKey::new(&Url::parse("https://example.com/lang.js").unwrap(), "https://example.com", None);
+        let mut req_en = HeaderMap::new();
+        req_en.insert("accept-language", HeaderValue::from_static("en-US"));
         let mut resp = HeaderMap::new();
         resp.insert("vary", HeaderValue::from_static("Accept-Language"));
-        assert_eq!(
-            cache_eligibility(true, &HeaderMap::new(), &resp),
-            Some(Ineligible::VariesOnRequestHeaders("Accept-Language".into()))
+        assert_eq!(cache_eligibility(true, &req_en, &resp), None);
+
+        let vary_headers = capture_vary_headers(&req_en, &resp);
+        cache.put(
+            key.clone(),
+            CachedResponse {
+                status: StatusCode::OK,
+                headers: resp,
+                body: Bytes::from("english"),
+                cached_at: Instant::now(),
+                expires_at: Instant::now() + Duration::from_secs(300),
+                size: 7,
+                url: None,
+                redirect_chain: Vec::new(),
+                redirect_headers: Vec::new(),
+                any_address: false,
+                vary_headers,
+            },
         );
+        assert!(matches!(cache.lookup_for_request(&key, &req_en), CacheLookup::Hit(_)));
+
+        let mut req_fr = HeaderMap::new();
+        req_fr.insert("accept-language", HeaderValue::from_static("fr-FR"));
+        assert!(matches!(cache.lookup_for_request(&key, &req_fr), CacheLookup::Miss));
     }
 
     #[test]
@@ -778,6 +917,7 @@ mod tests {
             redirect_chain: Vec::new(),
             redirect_headers: Vec::new(),
             any_address: false,
+            vary_headers: Vec::new(),
         };
         cache.put(key.clone(), response);
         

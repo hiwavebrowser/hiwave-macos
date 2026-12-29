@@ -23,6 +23,9 @@ use tracing::{debug, info, trace, warn};
 use url::Url;
 
 pub mod cache;
+mod cache_http;
+#[cfg(test)]
+mod cache_vary_tests;
 pub mod document_type;
 pub mod download;
 pub mod download_name;
@@ -46,8 +49,11 @@ pub use open_files::open_file_limit;
 pub use open_files::raise_open_file_limit;
 pub use rustkit_common::integrity;
 pub use mixed_content::{mixed_content, Container, MixedContent};
-pub use rustkit_http::{CookieJar, CookieSite, SiteAccess};
-pub use cache::{cache_eligibility, CacheConfig, CacheKey, CacheStats, CachedResponse, Ineligible, MemoryCache, parse_cache_control};
+pub use rustkit_http::{ConnectionPool, CookieJar, CookieSite, SiteAccess};
+pub use cache::{
+    cache_eligibility, capture_vary_headers, parse_cache_control, CacheConfig, CacheKey,
+    CacheLookup, CacheStats, CachedResponse, Ineligible, MemoryCache,
+};
 pub use rustkit_http::BodySink;
 pub use download::{DownloadEvent, DownloadId, DownloadJob, DownloadSource, OnDownloadEvent};
 pub use intercept::{BlockReason, InterceptAction, InterceptHandler, RequestInterceptor};
@@ -850,6 +856,10 @@ pub struct LoaderConfig {
     /// engine uses the app's one jar). `None`: the loader keeps a jar of its
     /// own. Ignored with cookies disabled.
     pub cookie_jar: Option<Arc<CookieJar>>,
+    /// A shared HTTP memory cache across views/tabs (`None`: isolated per loader).
+    pub http_cache: Option<Arc<MemoryCache>>,
+    /// A shared HTTP/2 + HTTP/1.1 connection pool and DNS cache across views/tabs (`None`: isolated per loader).
+    pub connection_pool: Option<Arc<ConnectionPool>>,
 }
 
 impl Default for LoaderConfig {
@@ -864,6 +874,8 @@ impl Default for LoaderConfig {
             replay_proxy: None,
             any_loopback_web_socket: false,
             cookie_jar: None,
+            http_cache: None,
+            connection_pool: None,
         }
     }
 }
@@ -897,6 +909,9 @@ impl ResourceLoader {
         if let (true, Some(jar)) = (config.cookies_enabled, config.cookie_jar.as_ref()) {
             client = client.with_cookies(Some(Arc::clone(jar)));
         }
+        if let Some(pool) = config.connection_pool.as_ref() {
+            client = client.with_connection_pool(Arc::clone(pool));
+        }
 
         if interceptor.is_some() {
             info!("ResourceLoader initialized with request interceptor and cache");
@@ -904,11 +919,16 @@ impl ResourceLoader {
             info!("ResourceLoader initialized with cache");
         }
 
+        let cache = config
+            .http_cache
+            .clone()
+            .unwrap_or_else(|| Arc::new(MemoryCache::new()));
+
         Ok(Self {
             client,
             config,
             interceptor: interceptor.map(|i| Arc::new(RwLock::new(i))),
-            cache: Arc::new(MemoryCache::new()),
+            cache,
         })
     }
     
@@ -952,9 +972,7 @@ impl ResourceLoader {
     pub fn replay_proxy_address_policy(&self) -> Option<rustkit_http::AddressPolicy> {
         self.config.replay_proxy.as_ref().map(|proxy| {
             let port = proxy.port_or_known_default().unwrap_or(80);
-            rustkit_http::AddressPolicy::Custom(Arc::new(move |a| {
-                a.ip().is_loopback() && a.port() == port
-            }))
+            rustkit_http::AddressPolicy::LoopbackPort(port)
         })
     }
 
@@ -1298,55 +1316,8 @@ impl ResourceLoader {
             self.cache.remove_url(&request.url);
         }
 
-        // Check cache for GET requests
-        // A CORS request (one with an `Origin`) is never answered from the cache, which is keyed by URL
-        // alone: the entry may be a no-cors load's, without the Access-Control-Allow-Origin a request with
-        // an Origin gets (#1967). It is not stored either: the next no-cors load fetches its own.
-        let cors = request.headers.contains_key(http::header::ORIGIN);
-        let site = request.cache_site.as_deref().filter(|_| use_cache && !cors && request.method == Method::GET);
-        let cache_key = if let Some(site) = site.filter(|_| self.cache.enabled()) {
-            // Which cookies go out is part of the key: the same URL can answer otherwise to a page that sends more.
-            let cookies = (sends_cookies(&request) && client.cookie_jar().is_some())
-                .then(|| request.cookie_site.access(&request.url, &request.method));
-            let key = CacheKey::new(&request.url, site, cookies);
-            // What a load of its own would check, a hit must not skip: a client that vets each redirect itself
-            // gets the redirect, and one that vets addresses connects.
-            let hit = self.cache.get(&key).filter(|hit| {
-                (hit.redirect_chain.is_empty() || client.follows_redirects())
-                    && (!hit.any_address || client.reaches_any_address())
-                    && hit.body.len() <= client.body_limit()
-                    && hops_of(hit).all(|hop| vet_hop(&request, hop, self.interceptor.as_ref(), true).is_ok())
-            });
-            if let Some(cached) = hit {
-                debug!(url = %request.url, "Serving from cache");
-                
-                // Parse content type
-                let content_type = cached.headers
-                    .get("content-type")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|s| s.parse::<Mime>().ok());
-                
-                return Ok(Response {
-                    request_id: request.id,
-                    url: cached.url.unwrap_or_else(|| request.url.clone()),
-                    status: cached.status,
-                    headers: cached.headers,
-                    content_type,
-                    content_length: Some(cached.body.len() as u64),
-                    from_cache: true,
-                    encoded_body_size: None,
-                    over_http2: false,
-                    redirect_chain: cached.redirect_chain,
-                    redirect_headers: cached.redirect_headers,
-                    body: ResponseBody::Full(cached.body),
-                });
-            }
-            Some(key)
-        } else {
-            None
-        };
-
-        // Build headers for rustkit-http request
+        // Build outgoing headers before cache lookup so `Vary` matching and CORS `Origin`
+        // partitioning observe the exact nominating headers that would go on the wire.
         let mut headers = request.headers.clone();
 
         // Fetch Metadata and Accept by destination (REQUEST-DEST-HEADERS); a header the caller set stays.
@@ -1368,6 +1339,16 @@ impl ResourceLoader {
                 headers.insert(HeaderName::from_static("referer"), value);
             }
         }
+
+        // Check HTTP cache (with RFC 9111 Vary matching and Origin partitioning) or attach
+        // conditional revalidation headers for stale entries.
+        let (vary_req_headers, cache_key, revalidate) =
+            match self.probe_http_cache(&request, client, use_cache, &mut headers) {
+                (_, cache_http::CacheProbe::Hit(resp)) => return Ok(resp),
+                (vary_req_headers, cache_http::CacheProbe::Miss { key, revalidate }) => {
+                    (vary_req_headers, key, revalidate)
+                }
+            };
 
         // Each redirect hop's Referer follows the same policy, applied to the hop's URL (POST-FORM-REFERRER).
         let policy = request.referrer_policy;
@@ -1402,6 +1383,18 @@ impl ResourceLoader {
             }
         };
 
+        if http_response.status == StatusCode::NOT_MODIFIED {
+            if let Some(stale) = revalidate {
+                return Ok(self.apply_revalidation_304(
+                    &request,
+                    &http_response,
+                    stale,
+                    cache_key,
+                    &vary_req_headers,
+                ));
+            }
+        }
+
         let url = http_response.url.clone();
 
         // Parse content type
@@ -1421,86 +1414,8 @@ impl ResourceLoader {
             "Response received"
         );
         
-        // Cache successful GET responses. Never a 206: a partial body under the plain
-        // URL would answer a request for the whole resource (`Ineligible::Ranged`
-        // keeps every ranged request out; this also covers a server that sends 206
-        // unasked).
-        // Nor a body a sink took: it is not here to keep.
-        let taken = http_response.body.is_empty() && http_response.encoded_body_size > 0;
-        if let Some(key) = cache_key.filter(|_| !taken) {
-            // One whose redirects left the first URL's site is not kept: what the last site answered can depend on
-            // who asked, which the key does not say.
-            let one_site = http_response
-                .redirect_chain
-                .iter()
-                .map(|(hop, _)| hop)
-                .chain([&url])
-                .all(|hop| rustkit_http::fetch_site::same_site(&request.url, hop));
-            if one_site && http_response.status.is_success() && http_response.status != StatusCode::PARTIAL_CONTENT {
-                use std::time::Instant;
-                
-                // Determine TTL from Cache-Control, falling back to the
-                // CACHE's default TTL.
-                //
-                // This used to fall back to `self.config.default_timeout` —
-                // the loader's NETWORK REQUEST TIMEOUT (30s). Two separate
-                // bugs in one expression: header-less responses were cached
-                // for the wrong duration, and `CacheConfig::default_ttl`
-                // (300s) became dead config that the cache still announces in
-                // its startup log. A number printed at boot and applied
-                // nowhere is worse than no number.
-                // Eligibility BEFORE freshness. A response can carry a
-                // perfectly good max-age and still be ineligible — credentialed
-                // requests, Cache-Control: private, and anything carrying Vary
-                // (which this cache does not key on, so serving it would return
-                // the wrong body for a differing request).
-                // Eligibility BEFORE freshness: a response can carry a
-                // perfectly good max-age and still be ineligible.
-                //
-                // Deliberately NOT an early return. The first version of this
-                // returned a second Response here, which duplicated the exit at
-                // the bottom of the function and got one field wrong: it sent
-                // `request.url` (pre-redirect) where the real exit sends `url`
-                // (post-redirect, from http_response). Every relative CSS,
-                // image and script path then resolved against the wrong base on
-                // any site that redirects — which is nearly all of them — and
-                // because Vary makes most real responses ineligible, that rare
-                // path became the common one. One exit means the mismatch cannot
-                // recur.
-                match cache_eligibility(
-                    self.cache.enabled(),
-                    &request.headers,
-                    &http_response.headers,
-                ) {
-                    Some(reason) => {
-                        debug!(url = %url, ?reason, "Response not cacheable");
-                    }
-                    None => {
-                        let ttl = if self.cache.respects_cache_control() {
-                            parse_cache_control(&http_response.headers)
-                                .unwrap_or_else(|| self.cache.default_ttl())
-                        } else {
-                            self.cache.default_ttl()
-                        };
-
-                        if ttl > Duration::ZERO {
-                            let cached = CachedResponse {
-                                status: http_response.status,
-                                headers: http_response.headers.clone(),
-                                body: http_response.body.clone(),
-                                cached_at: Instant::now(),
-                                expires_at: Instant::now() + ttl,
-                                size: http_response.body.len(),
-                                url: Some(url.clone()),
-                                redirect_chain: http_response.redirect_chain.clone(),
-                                redirect_headers: http_response.redirect_headers.clone(),
-                                any_address: client.reaches_any_address(),
-                            };
-                            self.cache.put(key, cached);
-                        }
-                    }
-                }
-            }
+        if let Some(key) = cache_key {
+            self.store_http_cache(key, &request, client, &http_response, &vary_req_headers);
         }
 
         Ok(Response {

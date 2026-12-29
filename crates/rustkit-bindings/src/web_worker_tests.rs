@@ -25,22 +25,6 @@ addEventListener('message', function (e) { if (e.data === 'both') postMessage('l
 postMessage('ready');
 ";
 
-fn b64(bytes: &[u8]) -> String {
-    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for c in bytes.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            if i <= c.len() {
-                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
 pub(super) fn bound() -> DomBindings {
     let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
     b.set_document(Rc::new(
@@ -72,7 +56,7 @@ pub(super) fn serve(b: &DomBindings, source: &str) {
                 status: 200,
                 status_text: "OK".into(),
                 headers: vec![("content-type".into(), "text/javascript".into())],
-                body_b64: b64(source.as_bytes()),
+                body: source.as_bytes().to_vec(),
                 kind: "basic".into(),
                 redirected: false,
             },
@@ -306,7 +290,7 @@ fn observe(key: &str, file: &str, post: Option<&str>) -> serde_json::Value {
                     status,
                     status_text: "".into(),
                     headers: vec![("content-type".into(), content_type.into())],
-                    body_b64: b64(body.as_bytes()),
+                    body: body.as_bytes().to_vec(),
                     kind: "basic".into(),
                     redirected: false,
                 },

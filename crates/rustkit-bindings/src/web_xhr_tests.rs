@@ -25,19 +25,6 @@ fn ev(b: &DomBindings, script: &str) -> String {
     }
 }
 
-fn b64(bytes: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let n = (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
-        out.push(T[(n >> 18) as usize & 63] as char);
-        out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
-    }
-    out
-}
-
 fn unb64(s: &str) -> Vec<u8> {
     let mut out = Vec::new();
     let mut acc = 0u32;
@@ -70,7 +57,7 @@ fn ok(b: &DomBindings, id: u64, status: u16, headers: &[(&str, &str)], body: &[u
             status,
             status_text: "OK".into(),
             headers: headers.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
-            body_b64: b64(body),
+            body: body.to_vec(),
             kind: "basic".into(),
             redirected: false,
         },
@@ -333,7 +320,7 @@ fn an_opaque_response_has_no_status_or_body() {
             status: 200,
             status_text: "OK".into(),
             headers: vec![("x".into(), "y".into())],
-            body_b64: b64(b"secret"),
+            body: b"secret".to_vec(),
             kind: "opaque".into(),
             redirected: false,
         },

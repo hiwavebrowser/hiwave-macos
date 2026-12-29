@@ -3124,6 +3124,10 @@ pub struct EngineConfig {
     /// A cookie jar shared with other engines (MULTI-VIEW-TABS: the app's one
     /// jar for every tab). `None`: the engine's loader keeps a jar of its own.
     pub cookie_jar: Option<Arc<rustkit_net::CookieJar>>,
+    /// A shared HTTP memory cache across engines/tabs (`None`: isolated per engine).
+    pub http_cache: Option<Arc<rustkit_net::MemoryCache>>,
+    /// A shared HTTP/2 + HTTP/1.1 connection pool and DNS cache across engines/tabs (`None`: isolated).
+    pub connection_pool: Option<Arc<rustkit_net::ConnectionPool>>,
     /// Each site's page zoom, shared with other engines and the app (#988): a document starts at
     /// its site's. `None`: a view keeps the zoom it was given ([`Engine::set_view_zoom`]).
     pub site_zooms: Option<SiteZooms>,
@@ -3229,6 +3233,8 @@ impl Default for EngineConfig {
             replay_proxy: None,
             any_loopback_web_socket: false,
             cookie_jar: None,
+            http_cache: None,
+            connection_pool: None,
             site_zooms: None,
             interrupt_scripts_at_budget: false,
             live_turn_budget_ms: 5_000,
@@ -4468,6 +4474,8 @@ impl Engine {
             replay_proxy: config.replay_proxy.clone(),
             any_loopback_web_socket: config.any_loopback_web_socket,
             cookie_jar: config.cookie_jar.clone(),
+            http_cache: config.http_cache.clone(),
+            connection_pool: config.connection_pool.clone(),
             default_timeout: std::time::Duration::from_millis(config.network_silence_ms),
             ..Default::default()
         };
@@ -5418,6 +5426,18 @@ impl EngineBuilder {
     /// (MULTI-VIEW-TABS: one jar for every tab).
     pub fn cookie_jar(mut self, jar: Arc<rustkit_net::CookieJar>) -> Self {
         self.config.cookie_jar = Some(jar);
+        self
+    }
+
+    /// Share an HTTP memory cache across engines/tabs.
+    pub fn http_cache(mut self, cache: Arc<rustkit_net::MemoryCache>) -> Self {
+        self.config.http_cache = Some(cache);
+        self
+    }
+
+    /// Share an HTTP/2 + HTTP/1.1 connection pool and DNS cache across engines/tabs.
+    pub fn connection_pool(mut self, pool: Arc<rustkit_net::ConnectionPool>) -> Self {
+        self.config.connection_pool = Some(pool);
         self
     }
 

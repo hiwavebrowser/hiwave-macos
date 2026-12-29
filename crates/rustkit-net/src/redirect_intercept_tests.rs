@@ -156,6 +156,7 @@ fn cached(chain: &[&Url], end: Url) -> crate::CachedResponse {
         redirect_chain: chain.iter().map(|&url| (url.clone(), http::StatusCode::FOUND)).collect(),
         redirect_headers: vec![Default::default(); chain.len()],
         any_address: false,
+        vary_headers: Vec::new(),
     }
 }
 
