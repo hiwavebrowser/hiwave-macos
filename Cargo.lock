@@ -2446,7 +2446,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-app"
-version = "1.7.1"
+version = "1.8.0"
 dependencies = [
  "block",
  "cocoa 0.25.0",
@@ -2485,7 +2485,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-core"
-version = "1.7.1"
+version = "1.8.0"
 dependencies = [
  "anyhow",
  "log",
@@ -2498,7 +2498,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-crash"
-version = "1.7.1"
+version = "1.8.0"
 dependencies = [
  "libc",
  "log",
@@ -2522,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-profile"
-version = "1.7.1"
+version = "1.8.0"
 dependencies = [
  "aes-gcm",
  "rand 0.8.5",
@@ -2536,7 +2536,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-shell"
-version = "1.7.1"
+version = "1.8.0"
 dependencies = [
  "fuzzy-matcher",
  "hiwave-core",
@@ -2548,7 +2548,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-shield"
-version = "1.7.1"
+version = "1.8.0"
 dependencies = [
  "adblock",
  "dirs",
@@ -2561,7 +2561,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-shield-intercept"
-version = "1.7.1"
+version = "1.8.0"
 dependencies = [
  "dirs",
  "hiwave-shield",
@@ -2574,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-smoke"
-version = "1.7.1"
+version = "1.8.0"
 dependencies = [
  "raw-window-handle",
  "rustkit-compositor",
@@ -2591,7 +2591,7 @@ dependencies = [
 
 [[package]]
 name = "hiwave-vault"
-version = "1.7.1"
+version = "1.8.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -5391,7 +5391,7 @@ dependencies = [
 
 [[package]]
 name = "rustkit-common"
-version = "1.7.1"
+version = "1.8.0"
 dependencies = [
  "backtrace",
  "base64",

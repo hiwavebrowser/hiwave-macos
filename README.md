@@ -1,22 +1,31 @@
 # HiWave
 
 HiWave is a web browser for macOS. It renders pages with its own engine,
-RustKit, written in Rust. JavaScript runs on a fork of the Boa engine,
-vendored in `third_party/boa_engine`.
+RustKit, written in Rust, and executes JavaScript on its own bytecode engine,
+Striped Gorilla (`crates/sg-*`; the parser/AST still uses `boa_parser` /
+`boa_ast` / `boa_interner` in `third_party/`).
 
-Status: alpha. Latest release: V1.7.1 (2026-12-24). Work lands on `develop`
+Status: alpha. Latest release: V1.8.0 (2026-12-29). Work lands on `develop`
 first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
 
 ## What it does
 
 - Loads and renders web pages with RustKit: HTML parsing, CSS, layout, text,
-  and GPU drawing through wgpu. Page script, style, layout and loading run
-  on a content thread, off the window's thread.
+  AVIF/raster/SVG image decoding on a shared worker pool, and GPU drawing
+  through wgpu on a shared Metal device. Page script, style, layout and loading
+  run on a content thread, off the window's thread.
+- Connects over persistent HTTP/2 multiplexed and HTTP/1.1 keep-alive
+  connection pools with a shared `Vary`-aware HTTP cache and site-partitioned
+  cookies.
+- Runs same-origin `<iframe>` documents and WebAssembly (via `wasmi`) in the
+  macOS app by default, alongside IndexedDB, dedicated workers, Canvas 2D, and
+  early AVFoundation/VideoToolbox + MSE media support.
 - Draws its own UI (tabs, address bar, sidebar, panels) with RustKit.
 - Blocks ads and trackers inside the engine (`hiwave-shield`, built on
-  Brave's `adblock-rust`). No extension needed. On a few sites that blank
-  the page when ads are blocked, it also keeps one script from running;
-  Settings > Shield lists them (`hiwave-shield/src/script_filters.rs`).
+  Brave's `adblock-rust`, queried lock-free in parallel). No extension needed.
+  On a few sites that blank the page when ads are blocked, it also keeps one
+  script from running; Settings > Shield lists them
+  (`hiwave-shield/src/script_filters.rs`).
 - Sends referrers with `strict-origin-when-cross-origin` by default, as
   Chrome does.
 - Browser features: tabs, workspaces, the Shelf (parked tabs that age and
@@ -25,16 +34,19 @@ first. Licence: AGPL-3.0-or-later. Goals: [MISSION.md](MISSION.md).
   Inspector (Elements and Console) for RustKit pages.
 - Has no extension system, by design.
 
-## What it does not do
+## What it does not do (and work in progress)
 
+- **Video playback and loading edge cases (work in progress).** Video playback
+  (AVFoundation/VideoToolbox and MediaSource Extensions stability and playback
+  speed across live sites) and a few remaining page-loading edge cases on
+  complex sites are still actively being worked on.
 - **No DRM.** Encrypted Media Extensions are out of scope.
-- **No embedded frames by default.** An `<iframe>` is laid out as an empty
-  box and its document is not loaded. `HIWAVE_NESTED_CONTEXTS=1` loads
-  same-origin frames, for testing only.
-- **No WebAssembly by default.** `HIWAVE_WEBASSEMBLY=1` turns it on. It runs
-  on an interpreter (wasmi).
-- **No JIT.** JavaScript runs in Boa's bytecode interpreter. This is the
-  main reason the speed benchmarks below are far behind Chrome.
+- **No cross-origin embedded frames.** The macOS app enables same-origin
+  `<iframe>` documents by default (`HIWAVE_NESTED_CONTEXTS=1` in standalone
+  engine tools); cross-origin frames are not loaded yet.
+- **No JIT.** JavaScript runs in Striped Gorilla's bytecode VM interpreter, and
+  WebAssembly runs on the `wasmi` interpreter. This is the main reason the
+  compute speed benchmarks below trail Chrome.
 - **Cookies are not saved to disk.** The app keeps cookies in memory, so they
   are gone when it quits. An encrypted on-disk store (`hiwave-profile`)
   exists but is not wired into the app yet.
@@ -48,7 +60,7 @@ All runs on our test Mac (Apple Silicon). Chrome is Chrome for Testing
 
 | Metric | HiWave | Chrome 148 | Ladybird | Same test set? | Date / develop commit |
 |---|---|---|---|---|---|
-| test262, our gate (all files, sloppy and strict runs, test262 pin `2e58f87`) | 98,473 / 103,352 runs pass (95.28%) | not measured | not measured | n/a | 2026-12-16 / `822b990a8` |
+| test262, our gate (all files, sloppy and strict runs, test262 pin `2e58f87`, Striped Gorilla + Intl) | 99,988 / 103,352 runs pass (96.75%) in `summary.txt`; 100,022 / 103,352 (96.78%) in `expectations.txt` (Temporal 99.94%) | not measured | not measured | n/a | 2026-12-25 / `d287fd391` |
 | test262, test262.fyi rules, test262 `e4a5a93` | 51,380 / 53,999 files (95.15%) | V8 16.1.168: 52,705 / 53,999 (97.60%), from test262.fyi | no run at this revision | yes (V8 is Chrome's JS engine, not Chrome 148) | 2026-12-16 / `ad8d3e8ab` |
 | test262.fyi rules, `e4a5a93`, `language/` only (core syntax and semantics) | 23,642 / 23,979 (98.59%) | V8: 23,335 / 23,979 (97.31%) | no per-directory data | yes | 2026-12-16 / `ad8d3e8ab` |
 | test262.fyi rules, `e4a5a93`, all except `intl402/` | 49,404 / 50,578 (97.68%) | V8: 49,327 / 50,578 (97.53%) | no per-directory data | yes | 2026-12-16 / `ad8d3e8ab` |
@@ -62,7 +74,10 @@ All runs on our test Mac (Apple Silicon). Chrome is Chrome for Testing
 | Everyday tasks, replayed (home-page tasks only) | 7 / 11 | 10 / 11 | not measured | yes | 2026-12-16 / PR #1950 branch build |
 | HiWave UI pages vs Chrome's rendering of them (42 page/state/size rows) | 42 / 42 rows within the pixel gate | is the reference | n/a | n/a | 2026-12-16 / `822b990a8` |
 | Real-window checks (the built app driven by mouse and keyboard) | 605 / 605 pass | n/a | n/a | n/a | 2026-12-16 / `822b990a8` |
-| Crate unit tests counted by the gate | engine, headless build: 3,740 (3,739 in the suite run plus 1 run on its own); engine, default build: 1,128; bindings 973; layout 1,054; js 390; net 140; parity-capture 115; scripts 1,103 | n/a | n/a | n/a | 2026-12-16 / `822b990a8` |
+| V1.8.0 subresource load (`heavy_subresources`, median, parity-capture) | 434.6 ms, 13 TCP conns (was 912.8 ms, 90 TCP conns at `d3543f333`: -52.4% / 2.10× faster) | n/a | n/a | same harness vs pre-perf `develop` | 2026-12-29 / `9ca9415ab` |
+| V1.8.0 shield burst (`shield_burst`, parity-capture) | 361.7–551.1 ms, 11–13 TCP conns (was 1,040.5 ms, 89 TCP conns at `d3543f333`: -47% to -65%) | n/a | n/a | same harness vs pre-perf `develop` | 2026-12-29 / `9ca9415ab` |
+| V1.8.0 live Top-20 real-site A/B (`tools/site_ab/ab.py` vs `d3543f333`) | -12% to -28% faster on Google, Facebook, Instagram, Shopify, Apple, Weather, X, and Wikipedia (-3% to -9% on Reddit, LinkedIn, Netflix) at 0.00%–0.21% cross-arm pixel diff | n/a | n/a | A/B/A/B on same Mac | 2026-12-29 / `9ca9415ab` |
+| Crate unit tests (workspace inventory on `develop`) | engine headless lib: 4,276; engine default lib: 1,277; layout 1,106; bindings 1,095; hiwave-app 441; renderer 290; net 242; http 183; js + sg-* lib 176; parity-capture 115; media 72 lib + 9 AVF; image 36; Python script guards 1,995 across 135 files | n/a | n/a | n/a | 2026-12-29 / `55deb41a1` |
 
 Notes on the table:
 
@@ -90,8 +105,12 @@ Notes on the table:
 - **Everyday tasks** (`tools/everyday_tasks/`) replay recorded visits to
   popular home pages and check whether a task (search, open a story, open a
   menu) completes. Each browser replays its own recording.
-- **Develop commit.** Gate rows were measured on the batch-236 candidate,
-  whose tree is identical to develop `822b990a8`.
+- **Develop commits.** Earlier gate rows (`822b990a8`, `ad8d3e8ab`, etc.)
+  were measured on the 2026-12-16 batch-236 candidate prior to the Striped
+  Gorilla JS switch and V1.8.0 performance work; Speedometer, MotionMark,
+  JetStream, Census2x, and WPT have not yet been re-measured on V1.8.0. V1.8.0
+  performance and unit-test rows were measured on `develop` `9ca9415ab` /
+  `55deb41a1` (2026-12-29).
 
 ## Build and run
 
@@ -146,7 +165,7 @@ Chrome baselines need `npm ci` in `tools/parity_oracle`. Cases are listed in
 | App | `hiwave-app` (entry point, event loop, IPC, UI in `src/ui/`), `hiwave-core`, `hiwave-shell` (tabs, workspaces, command palette), `hiwave-shield` and `hiwave-shield-intercept` (ad and tracker blocking), `hiwave-vault` (passwords), `hiwave-profile` (on-disk cookie store, not wired in yet), `hiwave-analytics` (local only) |
 | Engine core | `rustkit-engine`, `rustkit-core`, `rustkit-common`, `rustkit-dom`, `rustkit-html`, `rustkit-css`, `rustkit-cssparser`, `rustkit-layout`, `rustkit-text` |
 | Rendering | `rustkit-renderer` (wgpu), `rustkit-compositor`, `rustkit-viewhost`, `rustkit-image`, `rustkit-codecs`, `rustkit-svg`, `rustkit-canvas`, `rustkit-webgl` |
-| Script and web APIs | `rustkit-js` (Boa fork), `rustkit-bindings`, `rustkit-wasm` (wasmi), `rustkit-animation`, `rustkit-worker`, `rustkit-sw`, `rustkit-idb`, `rustkit-media`, `rustkit-a11y` |
+| Script and web APIs | `sg-engine`, `sg-vm`, `sg-bytecode`, `sg-builtins`, `sg-intl`, `sg-heap`, `sg-object`, `sg-store`, `sg-regexp`, `sg-bigint`, `sg-value`, `hiwave-math` (Striped Gorilla JS), `rustkit-js`, `rustkit-bindings`, `rustkit-wasm` (wasmi), `rustkit-animation`, `rustkit-worker`, `rustkit-sw`, `rustkit-idb`, `rustkit-media`, `rustkit-a11y` |
 | Network | `rustkit-net`, `rustkit-http` |
 | Testing and tools | `rustkit-test`, `rustkit-bench`, `rustkit-flight` (event recorder), `parity-capture`, `hiwave-mcp`, `hiwave-smoke` |
 
@@ -197,8 +216,8 @@ AGPL-3.0-or-later larger work (MPL-2.0 section 3.3).
 - `crates/hiwave-app/src/ui/context_menu.js`
 
 Commercial licensing: [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md).
-Third-party works (Rust crates, the vendored Boa engine, Chart.js, Unicode
-CLDR data) and their licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Third-party works (Rust crates, the vendored Boa parser/AST crates, Chart.js,
+Unicode CLDR data) and their licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Links
 
