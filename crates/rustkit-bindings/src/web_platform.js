@@ -146,5 +146,39 @@
         def(nav, 'pdfViewerEnabled', false);
         def(nav, 'sendBeacon', function () { return false; });
         def(nav, 'javaEnabled', function () { return false; });
+        def(nav, 'storage', {
+            estimate: function () { return Promise.resolve({ usage: 0, quota: 1073741824, usageDetails: {} }); },
+            persisted: function () { return Promise.resolve(false); },
+            persist: function () { return Promise.resolve(false); }
+        });
+        def(nav, 'webkitTemporaryStorage', {
+            queryUsageAndQuota: function (cb) { if (typeof cb === 'function') cb(0, 1073741824); }
+        });
+        def(nav, 'webkitPersistentStorage', {
+            queryUsageAndQuota: function (cb) { if (typeof cb === 'function') cb(0, 0); }
+        });
+        if (nav.serviceWorker === undefined) {
+            var sw = (typeof g.EventTarget === 'function') ? Object.create(g.EventTarget.prototype) : {};
+            if (typeof g.EventTarget === 'function') {
+                try { g.EventTarget.call(sw); } catch (_) {}
+            } else {
+                sw.addEventListener = noop; sw.removeEventListener = noop; sw.dispatchEvent = function () { return true; };
+            }
+            sw.controller = null;
+            sw.oncontrollerchange = null;
+            sw.onmessage = null;
+            sw.onmessageerror = null;
+            sw.ready = new Promise(function () {});
+            sw.register = function () {
+                var D = g.DOMException;
+                return Promise.reject(typeof D === 'function'
+                    ? new D('Service workers are not enabled in this context.', 'SecurityError')
+                    : new Error('Service workers are not enabled in this context.'));
+            };
+            sw.getRegistration = function () { return Promise.resolve(undefined); };
+            sw.getRegistrations = function () { return Promise.resolve([]); };
+            sw.startMessages = noop;
+            def(nav, 'serviceWorker', sw);
+        }
     }
 })(globalThis);

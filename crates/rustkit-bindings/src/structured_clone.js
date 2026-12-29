@@ -61,10 +61,15 @@
             if (transfer === undefined || transfer === null) transfer = [];
             for (var t = 0; t < transfer.length; t++) {
                 var b = transfer[t];
-                if (!(b instanceof g.ArrayBuffer)) throw cloneError('Value not transferable.', where);
-                if (list.indexOf(b) >= 0) throw cloneError('ArrayBuffer at index ' + t + ' is a duplicate of an earlier ArrayBuffer.', where);
-                if (b.detached) throw cloneError('ArrayBuffer at index ' + t + ' is already detached.', where);
-                list.push(b);
+                var isBuf = b instanceof g.ArrayBuffer;
+                var isPort = typeof g.MessagePort === 'function' && b instanceof g.MessagePort;
+                var isStream = (typeof g.ReadableStream === 'function' && b instanceof g.ReadableStream)
+                    || (typeof g.WritableStream === 'function' && b instanceof g.WritableStream)
+                    || (typeof g.TransformStream === 'function' && b instanceof g.TransformStream);
+                if (!isBuf && !isPort && !isStream) throw cloneError('Value not transferable.', where);
+                if (list.indexOf(b) >= 0) throw cloneError('Transferable at index ' + t + ' is a duplicate of an earlier transferable.', where);
+                if (isBuf && b.detached) throw cloneError('ArrayBuffer at index ' + t + ' is already detached.', where);
+                if (isBuf) list.push(b);
             }
         }
 
