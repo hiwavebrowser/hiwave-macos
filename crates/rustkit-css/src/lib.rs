@@ -2687,6 +2687,7 @@ pub enum VerticalAlign {
     Bottom,
     TextBottom,
     Length(f32),
+    Percent(f32),
 }
 
 /// Writing mode.
@@ -2757,11 +2758,13 @@ impl LogicalFlow {
 
 // ==================== Transform Types ====================
 
-/// A single 2D transform operation.
+/// A transform operation, projected onto the page plane for painting.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TransformOp {
     /// translate(x, y)
     Translate(Length, Length),
+    /// Preserve depth for computed reads without enlarging every operation.
+    Translate3d(Box<(Length, Length, Length)>),
     /// translateX(x)
     TranslateX(Length),
     /// translateY(y)
@@ -2814,6 +2817,11 @@ impl TransformList {
                 TransformOp::Translate(x, y) => {
                     let tx = x.to_px(16.0, root_font_px(), container_width);
                     let ty = y.to_px(16.0, root_font_px(), container_height);
+                    [1.0, 0.0, 0.0, 1.0, tx, ty]
+                }
+                TransformOp::Translate3d(args) => {
+                    let tx = args.0.to_px(16.0, root_font_px(), container_width);
+                    let ty = args.1.to_px(16.0, root_font_px(), container_height);
                     [1.0, 0.0, 0.0, 1.0, tx, ty]
                 }
                 TransformOp::TranslateX(x) => {
@@ -3859,6 +3867,8 @@ pub struct ComputedStyle {
     pub flex_wrap: FlexWrap,
     pub justify_content: JustifyContent,
     pub align_items: AlignItems,
+    /// Explicit stretch shares the layout behavior of initial normal.
+    pub align_items_stretch: bool,
     pub align_content: AlignContent,
     pub row_gap: Length,
     pub column_gap: Length,

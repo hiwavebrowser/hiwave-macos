@@ -61,3 +61,16 @@ fn the_longhands_reach_the_layers_wherever_the_image_comes_in_the_cascade() {
     }
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+#[test]
+fn axes_repeat_independently_before_or_after_the_images() {
+    let engine = Engine::new(EngineConfig::default()).expect("engine");
+    let images = "background-image:url(a),url(b),url(c)";
+    let equivalent = |decls: &[&str]| {
+        layers(&engine, &decls.iter().map(|d| serde_json::Value::from(*d)).collect::<Vec<_>>())
+    };
+    let paired = equivalent(&[images, "background-position:20px 10px,40px 10px,20px 10px"]);
+    assert_eq!(paired, equivalent(&["background-position-x:20px,40px", images, "background-position-y:10px"]));
+    assert_eq!(paired, equivalent(&[images, "background-position:20px 0,40px 0", "background-position-y:10px"]));
+    assert_eq!(paired, equivalent(&["background-position-y:10px", "background-position-x:20px,40px", images]));
+}

@@ -154,12 +154,18 @@ pub(crate) fn sides(top: &str, right: &str, bottom: &str, left: &str) -> String 
 }
 
 fn transform_matrix(ops: &[TransformOp], font_px: f32, w: f32, h: f32) -> String {
+    let mut z = 0.0;
     let mut m = [1.0f64, 0.0, 0.0, 1.0, 0.0, 0.0];
     let px = |l: &Length, size: f32| f64::from(l.to_px(font_px, root_font(), size));
     let tan = |d: f32| f64::from(d).to_radians().tan();
     for op in ops {
         let n = match op {
             TransformOp::Translate(x, y) => [1.0, 0.0, 0.0, 1.0, px(x, w), px(y, h)],
+            TransformOp::Translate3d(args) => {
+                // The other supported operations act only in the XY plane.
+                z += px(&args.2, 0.0);
+                [1.0, 0.0, 0.0, 1.0, px(&args.0, w), px(&args.1, h)]
+            }
             TransformOp::TranslateX(x) => [1.0, 0.0, 0.0, 1.0, px(x, w), 0.0],
             TransformOp::TranslateY(y) => [1.0, 0.0, 0.0, 1.0, 0.0, px(y, h)],
             TransformOp::Scale(x, y) => [f64::from(*x), 0.0, 0.0, f64::from(*y), 0.0, 0.0],
@@ -183,7 +189,13 @@ fn transform_matrix(ops: &[TransformOp], font_px: f32, w: f32, h: f32) -> String
             m[1] * n[4] + m[3] * n[5] + m[5],
         ];
     }
-    format!("matrix({})", m.map(num).join(", "))
+    if z == 0.0 {
+        format!("matrix({})", m.map(num).join(", "))
+    } else {
+        let [a, b, c, d, x, y] = m;
+        let matrix = [a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., x, y, z, 1.];
+        format!("matrix3d({})", matrix.map(num).join(", "))
+    }
 }
 
 /// `name(args)` at the top level of a value, in order; `None` for anything else.
@@ -617,10 +629,13 @@ fn track(t: &css::TrackSize) -> String {
     }
 }
 
-/// A track list: Chrome reads declared tracks off a box that is not a grid and
-/// used pixels off a grid. The engine keeps no used tracks, so a grid's list is
-/// known only when every track is a length already. `''` otherwise.
-fn track_list(t: &css::GridTemplate, is_grid: bool) -> String {
+/// Grid boxes expose used sizes. Other boxes expose the declared track list.
+fn track_list(t: &css::GridTemplate, is_grid: bool, used: Option<&[f32]>) -> String {
+    if is_grid && t.final_line_names.is_empty() && t.tracks.iter().all(|d| d.line_names.is_empty()) {
+        if let Some(sizes) = used.filter(|sizes| !sizes.is_empty()) {
+            return sizes.iter().map(|p| css_px(*p)).collect::<Vec<_>>().join(" ");
+        }
+    }
     let mut tracks: Vec<&css::TrackDefinition> = t.tracks.iter().collect();
     for (at, repeat) in t.repeats.iter().rev() {
         let css::TrackRepeat::Count(n, list) = repeat else {
@@ -723,6 +738,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
             )
         };
         let unknown = s.transform.ops.iter().any(|op| match op {
+            TransformOp::Translate3d(args) => viewport(&args.0) || viewport(&args.1) || viewport(&args.2),
             TransformOp::Translate(x, y) => viewport(x) || viewport(y),
             TransformOp::TranslateX(x) | TransformOp::TranslateY(x) => viewport(x),
             _ => false,
@@ -841,6 +857,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     }
     match s.vertical_align {
         css::VerticalAlign::Baseline => {}
+        css::VerticalAlign::Percent(p) => row("vertical-align", &format!("{}%", numf(p))),
         css::VerticalAlign::Length(p) => row("vertical-align", &css_px(p)),
         other => row("vertical-align", &keyword(other)),
     }
@@ -946,8 +963,22 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
         row("background-repeat", &each(&|l| keyword(l.repeat)));
         row("background-origin", &each(&|l| keyword(l.origin)));
         row("background-clip", &each(&clip_of));
-    } else if s.background_clip != css::BackgroundClip::BorderBox {
-        row("background-clip", &keyword(s.background_clip));
+    } else {
+        // The initial image is none, but the other longhands still compute.
+        let mut layer = css::BackgroundLayer::default();
+        s.background_longhands.apply(std::slice::from_mut(&mut layer));
+        if layer.size != css::BackgroundSize::Auto {
+            row("background-size", &bg_size(&layer.size));
+        }
+        if layer.position != css::BackgroundPosition::default() {
+            let (x, y) = (bg_axis(&layer.position.x), bg_axis(&layer.position.y));
+            row("background-position", &format!("{x} {y}"));
+            row("background-position-x", &x);
+            row("background-position-y", &y);
+        }
+        if s.background_clip != css::BackgroundClip::BorderBox {
+            row("background-clip", &keyword(s.background_clip));
+        }
     }
     let clip_declared = s.background_clip != css::BackgroundClip::BorderBox;
     if !layers.is_empty() || clip_declared || s.background_color != css::Color::TRANSPARENT {
@@ -1010,50 +1041,35 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
         );
     }
 
-    // Transitions and animations: one of each is what the engine keeps.
-    let property = s
-        .transition_property
-        .split(',')
-        .map(str::trim)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let property = if property.is_empty() {
-        "all".to_string()
-    } else {
-        property
-    };
-    let (duration, delay) = (s.transition_duration, s.transition_delay);
-    let eased = s.transition_timing_function == TimingFunction::Ease;
-    if property != "all" {
-        row("transition-property", &property);
-    }
-    if duration != 0.0 {
-        row("transition-duration", &seconds(duration));
-    }
-    if delay != 0.0 {
-        row("transition-delay", &seconds(delay));
-    }
-    if !eased {
-        row(
-            "transition-timing-function",
-            &timing(&s.transition_timing_function),
-        );
-    }
-    if property != "all" || duration != 0.0 || delay != 0.0 || !eased {
-        let mut parts = Vec::new();
-        if property != "all" {
-            parts.push(property.clone());
-        }
-        if duration != 0.0 || delay != 0.0 {
-            parts.push(seconds(duration));
-        }
-        if !eased {
-            parts.push(timing(&s.transition_timing_function));
-        }
-        if delay != 0.0 {
-            parts.push(seconds(delay));
-        }
-        row("transition", &parts.join(" "));
+    // Use the same ordered items as the animation engine. The legacy scalars
+    // only carry the timing of the first item.
+    if !s.transitions.is_empty() {
+        let list = |format: fn(&css::TransitionItem) -> String| {
+            s.transitions.iter().map(format).collect::<Vec<_>>().join(", ")
+        };
+        row("transition-property", &list(|item| item.property.clone()));
+        row("transition-duration", &list(|item| seconds(item.duration)));
+        row("transition-delay", &list(|item| seconds(item.delay)));
+        row("transition-timing-function", &list(|item| timing(&item.timing)));
+        row("transition", &list(|item| {
+            let mut parts = Vec::new();
+            if item.property != "all" {
+                parts.push(item.property.clone());
+            }
+            if item.duration != 0.0 || item.delay != 0.0 {
+                parts.push(seconds(item.duration));
+            }
+            if item.timing != TimingFunction::Ease {
+                parts.push(timing(&item.timing));
+            }
+            if item.delay != 0.0 {
+                parts.push(seconds(item.delay));
+            }
+            if parts.is_empty() { "all".into() } else { parts.join(" ") }
+        }));
+    } else if s.transition_property == "none" {
+        row("transition-property", "none");
+        row("transition", "none");
     }
     let name = if s.animation_name.is_empty() {
         "none"
@@ -1223,19 +1239,9 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     let border_side = |w: f32, style: css::BorderStyle, color: css::Color| {
         format!("{} {} {}", css_px(w), keyword(style), css_color(color))
     };
-    // An unset style is stored as solid; only its zero width tells it apart.
-    let shown = |style: css::BorderStyle, w: f32| {
-        if style == css::BorderStyle::Solid && w == 0.0 {
-            css::BorderStyle::None
-        } else {
-            style
-        }
-    };
+    // The cascade already sets undeclared sides to none, even with a width.
     let (style_t, style_r, style_b, style_l) = (
-        shown(s.border_top_style, css_border.top),
-        shown(s.border_right_style, css_border.right),
-        shown(s.border_bottom_style, css_border.bottom),
-        shown(s.border_left_style, css_border.left),
+        s.border_top_style, s.border_right_style, s.border_bottom_style, s.border_left_style,
     );
     // The engine stores an unset or `currentcolor` border colour as black (its
     // initial); Chromium's initial is currentcolor. Black is read as the text
@@ -1353,7 +1359,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
             &format!("{} {}", keyword(s.flex_direction), keyword(s.flex_wrap)),
         );
     }
-    let justify_content = if matches!(s.justify_content, css::JustifyContent::Normal | css::JustifyContent::FlexStart) {
+    let justify_content = if s.justify_content == css::JustifyContent::Normal {
         "normal".into()
     } else {
         keyword(s.justify_content)
@@ -1363,7 +1369,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     } else {
         keyword(s.align_content)
     };
-    let align_items = if s.align_items == css::AlignItems::Stretch {
+    let align_items = if s.align_items == css::AlignItems::Stretch && !s.align_items_stretch {
         "normal".into()
     } else {
         keyword(s.align_items)
@@ -1417,8 +1423,8 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     let is_grid = matches!(s.display, css::Display::Grid | css::Display::InlineGrid);
     let blank = |t: &css::GridTemplate| t.tracks.is_empty() && t.repeats.is_empty();
     let (columns, rows_list) = (
-        track_list(&s.grid_template_columns, is_grid),
-        track_list(&s.grid_template_rows, is_grid),
+        track_list(&s.grid_template_columns, is_grid, b.used_grid_tracks.as_ref().map(|t| t.columns.as_slice())),
+        track_list(&s.grid_template_rows, is_grid, b.used_grid_tracks.as_ref().map(|t| t.rows.as_slice())),
     );
     if !blank(&s.grid_template_columns) {
         row("grid-template-columns", &columns);

@@ -162,6 +162,7 @@ pub(crate) struct MemoKey {
 struct BoxOutputs {
     dimensions: Dimensions,
     text_lines: Option<Vec<TextLine>>,
+    used_grid_tracks: Option<std::sync::Arc<crate::grid::UsedTracks>>,
     text_flow_first_offset: Option<f32>,
     table_caption_shift: Option<(f32, f32)>,
     percent_height_is_auto: bool,
@@ -403,6 +404,7 @@ fn classify_every_field(b: &LayoutBox) {
         // A note width measuring keeps on a table: its measured widths, used only within the
         // measuring pass that wrote them (`table::MeasuredWidths`), never by a later layout.
         table_widths: _,
+        used_grid_tracks: _,
     } = b;
 }
 
@@ -431,6 +433,7 @@ fn snapshot(b: &LayoutBox) -> Option<Vec<BoxOutputs>> {
             out.push(BoxOutputs {
                 dimensions,
                 text_lines: c.text_lines.clone(),
+                used_grid_tracks: c.used_grid_tracks.clone(),
                 text_flow_first_offset: c.text_flow_first_offset,
                 table_caption_shift: c.table_caption_shift,
                 percent_height_is_auto: c.percent_height_is_auto,
@@ -481,6 +484,7 @@ fn restore(b: &mut LayoutBox, outputs: &[BoxOutputs]) -> bool {
                 continue;
             }
             c.text_lines = o.text_lines.clone();
+            c.used_grid_tracks.clone_from(&o.used_grid_tracks);
             c.text_flow_first_offset = o.text_flow_first_offset;
             c.table_caption_shift = o.table_caption_shift;
             c.percent_height_is_auto = o.percent_height_is_auto;
@@ -625,6 +629,7 @@ impl BoxOutputs {
                 (Some(x), Some(y)) => close_rect(x, y),
                 _ => false,
             }
+            && self.used_grid_tracks == other.used_grid_tracks
             && match (self.text_line_pitch, other.text_line_pitch) {
                 (None, None) => true,
                 (Some(a), Some(b)) => close(a, b),
@@ -847,6 +852,19 @@ mod restore_tests {
         let mut other = outputs.clone();
         other[0].text_line_pitch = None;
         assert!(!outputs[0].close_to(&other[0]));
+    }
+
+    #[test]
+    fn restoring_a_grid_replaces_stale_used_tracks() {
+        let mut parent = LayoutBox::new(BoxType::Block, rustkit_css::ComputedStyle::default());
+        let mut grid = LayoutBox::new(BoxType::Block, rustkit_css::ComputedStyle::default());
+        let tracks = std::sync::Arc::new(crate::grid::UsedTracks { columns: vec![90., 10.], rows: vec![20.] });
+        grid.used_grid_tracks = Some(tracks.clone());
+        parent.children.push(grid);
+        let outputs = snapshot(&parent).expect("snapshot");
+        parent.children[0].used_grid_tracks = None;
+        assert!(restore(&mut parent, &outputs));
+        assert_eq!(parent.children[0].used_grid_tracks.as_ref(), Some(&tracks));
     }
 
     /// The controls of a media element take its height in their style, once per layout of the element.

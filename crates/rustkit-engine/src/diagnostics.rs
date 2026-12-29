@@ -1282,6 +1282,7 @@ fn style_record(
                 (None, None) => "auto".into(),
             }),
             "vertical-align" => Some(match s.vertical_align {
+                rustkit_css::VerticalAlign::Percent(p) => format!("{p}%"),
                 rustkit_css::VerticalAlign::Length(px) => css_px(px),
                 v => kw(&v),
             }),

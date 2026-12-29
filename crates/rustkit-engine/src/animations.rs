@@ -518,6 +518,7 @@ fn interpolate_color(a: &Color, b: &Color, t: f32) -> Color {
 fn identity_of(op: &TransformOp) -> TransformOp {
     use TransformOp::*;
     match op {
+        Translate3d(_) => Translate3d(Box::new((Length::Zero, Length::Zero, Length::Zero))),
         Translate(..) => Translate(Length::Zero, Length::Zero),
         TranslateX(_) => TranslateX(Length::Zero),
         TranslateY(_) => TranslateY(Length::Zero),
@@ -535,6 +536,11 @@ fn identity_of(op: &TransformOp) -> TransformOp {
 fn interpolate_op(a: &TransformOp, b: &TransformOp, t: f32) -> Option<TransformOp> {
     use TransformOp::*;
     Some(match (a, b) {
+        (Translate3d(a), Translate3d(b)) => Translate3d(Box::new((
+            interpolate_length(&a.0, &b.0, t)?,
+            interpolate_length(&a.1, &b.1, t)?,
+            interpolate_length(&a.2, &b.2, t)?,
+        ))),
         (Translate(ax, ay), Translate(bx, by)) => Translate(
             interpolate_length(ax, bx, t)?,
             interpolate_length(ay, by, t)?,
@@ -2853,6 +2859,11 @@ pub(crate) fn compose(underlying: &AnimValue, value: &AnimValue, composite: &str
                     .zip(&v.ops)
                     .map(|(a, b)| {
                         Some(match (a, b) {
+                            (Translate3d(a), Translate3d(b)) => Translate3d(Box::new((
+                                add_length(&a.0, &b.0)?,
+                                add_length(&a.1, &b.1)?,
+                                add_length(&a.2, &b.2)?,
+                            ))),
                             (Translate(ax, ay), Translate(bx, by)) => {
                                 Translate(add_length(ax, bx)?, add_length(ay, by)?)
                             }
