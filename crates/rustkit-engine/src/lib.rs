@@ -1375,6 +1375,8 @@ mod style_apply;
 mod style_font;
 mod css_wide;
 mod style_share;
+mod ua_defaults;
+use ua_defaults::{apply_ua_control_defaults, replaced_aspect_ratio_hints};
 use style_share::*;
 mod restyle_plan;
 use restyle_plan::*;

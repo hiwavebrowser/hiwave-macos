@@ -4136,7 +4136,7 @@ is compiled into `hiwave` or copied into an app bundle.
   full in section 5. The `sg-*` crates are not in the dependency closure of the
   `hiwave` binary.
 - **Mathematics translated into the `sg-builtins` crate**
-  (`crates/sg-builtins/src/fdlibm/`, `crates/sg-builtins/src/glibc/`). The `sg-*`
+  (`crates/sg-builtins/src/fdlibm/`). The `sg-*`
   crates are not in the dependency closure of the `hiwave` binary. Each file
   carries its notice.
   - `fdlibm/`: Rust translations of the fdlibm routines in V8 14.8's
@@ -4149,16 +4149,6 @@ is compiled into `hiwave` or copied into an app bundle.
     `Math.hypot` in V8's `src/builtins/math.tq`, "Copyright 2019 the V8
     project authors. All rights reserved." BSD-3-Clause. V8's `LICENSE.v8`
     is reproduced in full in section 5.
-  - `glibc/`: Rust translations of `s_sin.c`, `branred.c`, `sincostab.c` and
-    their headers (`usncs.h`, `branred.h`, `mydefs.h`, `endian.h`, `dla.h`) from glibc's
-    IBM Accurate Mathematical Library, as carried in V8 14.8's
-    `third_party/glibc` (glibc revision
-    4e21c2075193e406a92c0d1cb091a7c804fda4d9). Copyright (C) 2001-2022 Free
-    Software Foundation, Inc. **LGPL-2.1-or-later**; the text is in
-    `LICENSES/LGPL-2.1.txt`. Carrying this code is the owner's decision of
-    2026-12-24 (docs/GATES.md sends an LGPL component to the owner). Before an
-    `sg-*` crate enters the binary, this entry moves to section 3 and the
-    statement at the top of this file about LGPL components changes with it.
 - **Array sort translated into the `sg-builtins` crate**
   (`crates/sg-builtins/src/sort.rs`): V8 14.8's
   `third_party/v8/builtins/array-sort.tq`, itself from CPython's

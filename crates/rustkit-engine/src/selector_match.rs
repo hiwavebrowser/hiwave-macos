@@ -22,15 +22,32 @@ impl SelectorMatcher {
         selector: &str,
         checked: &HashMap<usize, bool>,
     ) -> Option<bool> {
-        #[cfg(test)]
-        QUERY_NODE_VISITS.with(|n| n.set(n.get() + 1));
         let selector = selector.trim();
-        // A query asks this for every node of the tree with one selector, so
-        // the selector is validated and prepared once, not once per node.
         let (valid, prepared) = Self::query_selector_prepared(selector);
         if selector.is_empty() || !valid {
             return None;
         }
+        let form_state = mentions_form_state(selector);
+        let carry = selector.contains(['[', ':']);
+        let reads_siblings = selector.contains(['+', '~', '\\'])
+            || selector.contains("child")
+            || selector.contains("of-type")
+            || selector.contains(":has");
+        self.node_matches_prepared(node, &prepared, form_state, carry, reads_siblings, checked)
+    }
+
+    /// `node_matches` for a selector already validated and prepared once (`svg_paint_rules`).
+    pub(crate) fn node_matches_prepared(
+        &self,
+        node: &Rc<Node>,
+        prepared: &PreparedSelector,
+        form_state: bool,
+        carry: bool,
+        reads_siblings: bool,
+        checked: &HashMap<usize, bool>,
+    ) -> Option<bool> {
+        #[cfg(test)]
+        QUERY_NODE_VISITS.with(|n| n.set(n.get() + 1));
         let NodeType::Element { tag_name, attributes, .. } = &node.node_type else {
             return Some(false);
         };
@@ -59,7 +76,7 @@ impl SelectorMatcher {
             }
         }
         // `:indeterminate` and `:default` on the element itself, for a query whose selector names them.
-        let _form_state = FormStateScope::enter(FORM_STATE_ON.with(|f| f.get()) || mentions_form_state(selector));
+        let _form_state = FormStateScope::enter(FORM_STATE_ON.with(|f| f.get()) || form_state);
         let query_checked = |other: &Node, own: &rustkit_dom::AttrMap| {
             checked.get(&other.id.raw()).copied().unwrap_or_else(|| own.contains_key("checked"))
         };
@@ -83,7 +100,7 @@ impl SelectorMatcher {
         // `querySelector('x-tag')` cost milliseconds.
         if prepared.is_context_free() {
             return Some(SelectorMatcher.selector_matches_prepared(
-                &prepared,
+                prepared,
                 &tag,
                 attributes,
                 &[],
@@ -102,30 +119,9 @@ impl SelectorMatcher {
         // checkedness (`dom_sibling_key`).
         let _walk_checked = WalkCheckedScope::enter((!checked.is_empty()).then(|| checked.clone()), None);
 
-        // ancestors[0] is the parent, as in the cascade. Each carries its
-        // attributes, as the cascade's do (`ancestor_entry_attributes`): an
-        // ancestor without them leaves a compound's `[...]`, `:not()` and
-        // `:is()` parts permissive, and `#tabs .tab[data-id="1"] .title`
-        // matched every tab's title (CH2.E50). Only a compound with `[` or
-        // `:` reads them; a selector without either does not pay the copy.
-        // Within one script query the keys are shared (`QueryKeys`,
-        // NODE-MATCHES-NO-COPY): a query built every ancestor's key again for
-        // each descendant, and every earlier sibling's for each sibling.
-        let carry = selector.contains(['[', ':']);
         let ancestors = QueryKeys::ancestors(node, carry, attr, checked);
 
         let has_children = Engine::node_has_children(node);
-        // Placing the element among its siblings reads every child of its
-        // parent, so a query that visits each of N siblings pays N^2 (Suits'
-        // `#shape-k path` over a few thousand particles: seconds). Only a
-        // sibling combinator and the `*-child` / `*-of-type` pseudo-classes
-        // read the place; `:has()` and an escape are kept on the full path
-        // rather than parsed here. An attribute value that happens to hold
-        // one of these only costs the walk.
-        let reads_siblings = selector.contains(['+', '~', '\\'])
-            || selector.contains("child")
-            || selector.contains("of-type")
-            || selector.contains(":has");
         let mut siblings: Option<Rc<SiblingKeys>> = None;
         let sib = match node.parent() {
             None => SiblingContext::SOLE.with_children(has_children),
@@ -139,7 +135,7 @@ impl SelectorMatcher {
         };
         let siblings_before = siblings.as_ref().map_or(&[][..], |list| &list.keys[..sib.index.min(list.keys.len())]);
         let ancestors = ancestors.as_deref().unwrap_or(&[]);
-        Some(self.selector_matches(selector, &tag, attributes, ancestors, siblings_before, sib))
+        Some(self.selector_matches_prepared(prepared, &tag, attributes, ancestors, siblings_before, sib))
     }
 
     /// Whether `selector` is a valid selector list, with its prepared form,

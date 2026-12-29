@@ -82,7 +82,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            nursery_bytes: 1 << 20,
+            nursery_bytes: 4 << 20,
             max_old_bytes: 4 << 30,
             max_all_maximums: 1 << 40,
             max_external_bytes: 1 << 30,
@@ -548,13 +548,19 @@ impl<W: Word> Heap<W> {
             // Held so that every handle method fails on its own borrow while the source has control: a store
             // made now would be measured against the semispace that is being left, and miss the write barrier.
             let _handles = self.roots.borrow_mut();
-            outside.visit(&mut |value| {
+            let to_start = pass.to.start();
+            let to_end = pass.to.end();
+            let in_to = |v: W| v.addr().is_some_and(|a| a >= to_start && a < to_end);
+            outside.visit_young(&in_to, &mut |value| {
                 let Some(object) = value.addr() else { return value };
-                // In `to` or the old space: this pass has moved it, or it never moves.
-                let known =
-                    pass.from.is_start(object) || pass.to.is_start(object) || self.old.borrow().is_start(object);
-                assert!(known, "an outside root points at no object");
-                let moved = pass.forward(value);
+                let moved = if pass.from.contains(object) {
+                    assert!(pass.from.is_start(object), "an outside root points at no object");
+                    pass.forward(value)
+                } else {
+                    let known = pass.to.is_start(object) || self.old.borrow().is_start(object);
+                    assert!(known, "an outside root points at no object");
+                    value
+                };
                 // The tag is checked after the move: before it, the old header may be a forwarding word.
                 let new = moved.addr().expect("a pointer stays one");
                 assert_tag(value, object, self.header_of(new));

@@ -782,7 +782,15 @@ impl JsRuntime {
     /// compiled once (IDLE-GROWTH).
     pub fn evaluate_host_bookkeeping_with(&mut self, body: &str, args: &[&str]) -> Result<JsValue, JsError> {
         self.realm_gone()?;
-        self.sg.call_with_host(body, args, false, false)
+        let was_armed = self.deadline.armed.get();
+        if was_armed {
+            self.arm(false);
+        }
+        let result = self.sg.call_with_host(body, args, false, false);
+        if was_armed {
+            self.arm(true);
+        }
+        result
     }
 
     /// Evaluate the embedder's own bookkeeping script (reading a queue or a
@@ -794,7 +802,15 @@ impl JsRuntime {
     /// still stops it.
     pub fn evaluate_bookkeeping(&mut self, source: &str) -> Result<JsValue, JsError> {
         self.realm_gone()?;
-        self.sg.evaluate_script(source, None, false, false, false)
+        let was_armed = self.deadline.armed.get();
+        if was_armed {
+            self.arm(false);
+        }
+        let result = self.sg.evaluate_script(source, None, false, false, false);
+        if was_armed {
+            self.arm(true);
+        }
+        result
     }
 
     /// How long after the deadline the host call that stopped script came,
@@ -823,12 +839,12 @@ impl JsRuntime {
     /// Set only the host re-entry cap. The frame cap and the operand-stack
     /// cap are left as they are.
     pub fn set_host_reentry_limit(&mut self, limit: usize) {
-        {
-            let _ = limit;
-        }
+        self.sg.set_host_reentry_limit(limit);
     }
 
-    pub fn install_reentry_probe(&mut self) {}
+    pub fn install_reentry_probe(&mut self) {
+        self.sg.install_reentry_probe();
+    }
 
     /// DIALOGS: set the handler `__rk.modal(json)` calls for an alert, confirm or prompt, in every
     /// realm of this runtime: it takes the calling document's origin as the embedder gave it
@@ -1027,7 +1043,22 @@ impl JsRuntime {
     ) -> Result<(), JsError> {
         #[cfg(feature = "tape")]
         tape::note(|| tape::Entry::Function { name: name.to_owned(), length, kind: "plain" });
-        { let _ = (with_caller, op_arg); self.sg.register_plain(name, length, function) }
+        let _ = with_caller;
+        let slot = host_calls::slot(name);
+        let wrapped: HostFunctionWithCaller = Box::new(move |args, caller| {
+            let mut call = host_calls::enter(slot);
+            if call.timed() {
+                if let Some(i) = op_arg {
+                    let op = args.get(i).and_then(|v| match v {
+                        JsValue::String(s) => Some(s.as_str()),
+                        _ => None,
+                    });
+                    call.op(host_calls::op_key(op));
+                }
+            }
+            function(args, caller)
+        });
+        self.sg.register_plain(name, length, wrapped)
     }
 
     /// Register `name` in the current realm: a function that runs its first

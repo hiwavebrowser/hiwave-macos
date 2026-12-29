@@ -27,14 +27,15 @@ const fn class(words: usize) -> usize {
     words.ilog2() as usize
 }
 
-#[derive(Default)]
+const STARTS_CACHE_LEN: usize = 1024;
+
 pub(crate) struct OldSpace {
     /// Both by first address, so the block an address is in can be found.
     pages: BTreeMap<u64, Space>,
     large: BTreeMap<u64, Space>,
     /// Exact, positive object starts. Zero is never a mapped object. Old objects do
     /// not move, and only sweep can remove a start or release a mapping.
-    starts: [Cell<u64>; 32],
+    starts: [Cell<u64>; STARTS_CACHE_LEN],
     /// Free chunks as (address, words), by size class.
     free: [Vec<(u64, usize)>; class(PAGE_WORDS) + 1],
     pub(crate) blocks: Blocks,
@@ -44,6 +45,23 @@ pub(crate) struct OldSpace {
     /// Bytes of objects and their blocks, dead ones included until they are swept.
     used: usize,
     mapped: usize,
+}
+
+impl Default for OldSpace {
+    fn default() -> Self {
+        Self {
+            pages: BTreeMap::new(),
+            large: BTreeMap::new(),
+            starts: std::array::from_fn(|_| Cell::new(0)),
+            free: std::array::from_fn(|_| Vec::new()),
+            blocks: Blocks::default(),
+            cards: Cards::default(),
+            host: HostPayloads::default(),
+            weak: WeakState::default(),
+            used: 0,
+            mapped: 0,
+        }
+    }
 }
 
 impl OldSpace {
@@ -86,13 +104,22 @@ impl OldSpace {
 
     /// Whether an object starts at `addr`, which may be any number. One that is dead and not yet swept counts.
     pub(crate) fn is_start(&self, addr: u64) -> bool {
-        let slot = &self.starts[(addr >> 4) as usize % self.starts.len()];
+        let idx = (((addr >> 4) ^ (addr >> 14)) as usize) & (STARTS_CACHE_LEN - 1);
+        let slot = &self.starts[idx];
         if addr != 0 && slot.get() == addr {
             return true;
         }
-        let found = [&self.pages, &self.large]
-            .iter()
-            .any(|blocks| blocks.range(..=addr).next_back().is_some_and(|(_, block)| block.is_start(addr)));
+        let found = self
+            .pages
+            .range(..=addr)
+            .next_back()
+            .is_some_and(|(_, block)| block.is_start(addr))
+            || (!self.large.is_empty()
+                && self
+                    .large
+                    .range(..=addr)
+                    .next_back()
+                    .is_some_and(|(_, block)| block.is_start(addr)));
         if found {
             slot.set(addr);
         }

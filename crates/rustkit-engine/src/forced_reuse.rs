@@ -397,7 +397,7 @@ pub(crate) fn animations_refuse(lay: &ViewLayout) -> Option<&'static str> {
     if anims.has_css_animations() {
         return Some("miss:css_animations");
     }
-    if !anims.svg_lane_empty() {
+    if anims.has_svg_transitions() {
         return Some("miss:svg_transitions");
     }
     if !anims.captured.is_empty() {
