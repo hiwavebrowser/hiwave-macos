@@ -158,6 +158,38 @@ python3 scripts/generate_baselines.py             # regenerate Chrome baselines
 Chrome baselines need `npm ci` in `tools/parity_oracle`. Cases are listed in
 `cases/registry.json`. Gate rules are in [docs/GATES.md](docs/GATES.md).
 
+### Agentic DevTools & Chrome Comparison (MCP / Antigravity)
+
+For interactive, screenshot-free Chrome vs HiWave visual rendering debugging
+across `DOM -> STYLE -> GEOMETRY -> PAINT` (including RustKit CSS cascade
+provenance, display-list paint commands, and Striped Gorilla JS console
+telemetry), use the **HiWave DevTools** Antigravity plugin and universal stdio
+MCP server in the umbrella repository:
+[`hiwavebrowser/hiwave/hiwave-devtools`](https://github.com/hiwavebrowser/hiwave/tree/master/hiwave-devtools).
+
+```bash
+# Build the headless engine binaries used by hiwave-devtools
+cargo build -p parity-capture -p hiwave-mcp
+# (Or fast opt-level 3 measurement builds)
+cargo build --profile parity -p parity-capture -p hiwave-mcp
+```
+
+From a clone of [`hiwavebrowser/hiwave`](https://github.com/hiwavebrowser/hiwave):
+
+```bash
+# Install into Antigravity (~/.gemini/config/plugins/hiwave-devtools)
+./hiwave-devtools/scripts/install-antigravity-plugin.sh /path/to/hiwave-macos
+
+# Or print MCP configs for Claude Code, Claude Desktop, Cursor, Codex CLI, Gemini CLI, or VS Code
+./hiwave-devtools/scripts/install-mcp.sh
+```
+
+Key MCP tools include `hiwave_compare_chrome` (one-call structured diff against
+pinned Chrome 148 without screenshots), `hiwave_inspect_element`,
+`hiwave_style_cascade`, `hiwave_layout_tree`, `hiwave_display_list`,
+`hiwave_page_report`, `hiwave_console`, `hiwave_run_actions`, and opt-in
+`hiwave_screenshot`.
+
 ## Layout
 
 | Area | Crates |
