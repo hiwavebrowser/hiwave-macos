@@ -3098,12 +3098,10 @@ pub struct EngineConfig {
     pub script_network_rounds: u32,
     /// Same-origin `<iframe>` documents (nested browsing contexts, Stage 2
     /// of docs/diagnostics/2026-11-11/nested-browsing-contexts-plan.md).
-    /// Off by default: an iframe stays an empty box with `contentWindow`
-    /// null, as before.
+    /// Enabled by the macOS app. Other callers can opt in with `HIWAVE_NESTED_CONTEXTS=1`.
     pub nested_contexts: bool,
-    /// `WebAssembly` in every realm (WASM W1, docs/design/WASM-W1.md). Off
-    /// unless `HIWAVE_WEBASSEMBLY=1`: defining it changes what real pages do
-    /// (they take their wasm path), and W1 has stated gaps (no memory grow).
+    /// `WebAssembly` in every realm (WASM W1, docs/design/WASM-W1.md).
+    /// Enabled by the macOS app. Other callers can opt in with `HIWAVE_WEBASSEMBLY=1`.
     pub webassembly: bool,
     /// `WebSocket` in every realm with the script network. On unless `HIWAVE_WEBSOCKET=0`; to ship it off,
     /// make the default `== Some("1")`, as for `webassembly`.
@@ -3215,8 +3213,8 @@ impl Default for EngineConfig {
             network_silence_ms: 30_000,
             script_network_enabled: true,
             script_network_rounds: 8,
-            // Off unless `HIWAVE_NESTED_CONTEXTS=1`: the switch for trying
-            // frames in a built app or parity-capture before the flip.
+            // These switches control engine defaults. The macOS app explicitly
+            // enables both nested contexts and WebAssembly.
             nested_contexts: std::env::var("HIWAVE_NESTED_CONTEXTS").ok().as_deref() == Some("1"),
             webassembly: std::env::var("HIWAVE_WEBASSEMBLY").ok().as_deref() == Some("1"),
             web_socket: std::env::var("HIWAVE_WEBSOCKET").ok().as_deref() != Some("0"),
@@ -5892,7 +5890,7 @@ mod error_response_tests;
 #[path = "tests/scroll_extent_tests.rs"]
 mod scroll_extent_tests;
 
-// ── `<style>` sheet cache and O(1) rule-index reuse (`RUSTKIT_SHEET_CACHE`) ──
+// ── `<style>` sheet cache and O(1) rule-index reuse ──
 #[cfg(test)]
 #[path = "tests/sheet_cache_tests.rs"]
 mod sheet_cache_tests;

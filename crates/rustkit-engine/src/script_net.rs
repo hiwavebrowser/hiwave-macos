@@ -507,7 +507,7 @@ const TASK_PANICKED: &str = "engine failure: request task panicked";
 
 #[cfg(test)]
 thread_local! {
-    /// `HIWAVE_NET_RUNTIME=0` for requests this thread starts (T7 test 9).
+    /// Force page polling for requests this thread starts (T7 test 9).
     static PAGE_POLLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -687,7 +687,7 @@ pub(crate) const SYNC_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration
 /// document's promises never settle, because the document is gone. Each
 /// request still passes the policy (shield, budgets, slots) and is
 /// recorded; it fails at `deadline`. Only on the network runtime: on the
-/// page-polled path (`HIWAVE_NET_RUNTIME=0`) nothing would poll it, so
+/// page-polled path nothing would poll it, so
 /// nothing is sent; that request, and one past [`MAX_LIVE_NET_TASKS`], is
 /// recorded as failed. Returns how many went out.
 pub(crate) fn send_for_leaving_page(

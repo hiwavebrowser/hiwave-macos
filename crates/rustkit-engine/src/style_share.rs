@@ -332,7 +332,7 @@ pub(crate) struct StyleShare {
     pub(crate) untracked: usize,
     pub(crate) mismatches: usize,
     pub(crate) parent_mismatches: usize,
-    /// Match sharing; `None` under `RUSTKIT_STYLE_SHARE=style`.
+    /// Match sharing; `None` in `StyleShareMode::StyleOnly`.
     pub(crate) matches: Option<MatchShare>,
 }
 
@@ -1178,7 +1178,7 @@ thread_local! {
 
 #[cfg(test)]
 thread_local! {
-    /// Overrides `RUSTKIT_STYLE_SHARE` for the builds of one test.
+    /// Overrides style sharing for the builds of one test.
     pub(crate) static STYLE_SHARE_TEST_MODE: Cell<Option<StyleShareMode>> = const { Cell::new(None) };
     /// The last build's (hits, misses, mismatches, parent mismatches).
     pub(crate) static STYLE_SHARE_LAST: Cell<(usize, usize, usize, usize)> = const { Cell::new((0, 0, 0, 0)) };

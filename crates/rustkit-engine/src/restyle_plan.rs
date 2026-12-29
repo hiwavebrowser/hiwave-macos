@@ -538,8 +538,6 @@ pub(crate) fn apply_animation_frame(b: &mut LayoutBox, changes: &HashMap<usize, 
     }
 }
 
-/// Unless `RUSTKIT_RESTYLE_REPAINT=0`: a pointer restyle that changes only
-/// paint keeps the laid-out tree. Read once.
 /// LPF1: the most relayouts the script restyle path sits out after writes that changed more than
 /// paint (LPF3: reached only by misses in a row; a one-off miss sits out none).
 pub(crate) const SCRIPT_RESTYLE_COOLDOWN: u32 = 60;

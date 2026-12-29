@@ -4,7 +4,7 @@ fn engine() -> Engine {
     Engine::new(EngineConfig::default()).expect("engine")
 }
 
-/// Sets `RUSTKIT_SHEET_CACHE` for one test, and puts it back.
+/// Sets sheet caching for one test, and puts it back.
 struct CacheMode;
 
 impl CacheMode {

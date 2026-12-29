@@ -1546,7 +1546,7 @@ impl layout_ctx::LayoutCtx {
                 .unwrap_or(0),
         };
 
-        // Unless RUSTKIT_TREE_REUSE=0: the images relayout takes the box tree
+        // The images relayout can reuse the box tree
         // the sheets relayout built instead of walking the DOM again. Not
         // while a transition runs: its frames come from the walk.
         let traced = self.style_trace.borrow().is_some()
@@ -2118,7 +2118,7 @@ impl layout_ctx::LayoutCtx {
 
 impl layout_ctx::LayoutCtx {
     /// Leave a recording build's tree for the next build with its key, or
-    /// (RUSTKIT_TREE_REUSE=verify) compare it with the tree a replaying
+    /// in verification tests, compare it with the tree a replaying
     /// build has just walked.
     pub(crate) fn snapshot_tree(&self, build: &StyleMemoBuild, root_box: &LayoutBox) {
         let mode = STYLE_MEMO.with(|m| m.borrow().as_ref().map(|memo| memo.tree_reuse));

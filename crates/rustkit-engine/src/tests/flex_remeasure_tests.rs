@@ -3,7 +3,7 @@
 //! column flex > `flex: 1` editor with padding > ProseMirror's paragraphs) laid its 270 KB document
 //! out three times per layout: by the block pre-pass and twice by the flex pass, with the same
 //! width and height each time (docs/diagnostics/2026-11-24/STRESS-SPEED-editor-tiptap.md). LAT21's
-//! memo (`RUSTKIT_LAYOUT_MEMO`) restored only the third: the item's `formatting_root` flips between
+//! memo restored only the third: the item's `formatting_root` flips between
 //! the pre-pass and the flex pass (it only matters when the subtree has floats), and the content
 //! blocks share an empty float context, which the memo refused outright.
 //!

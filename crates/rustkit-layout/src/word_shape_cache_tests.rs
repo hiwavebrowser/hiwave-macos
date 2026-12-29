@@ -460,7 +460,7 @@ fn a_web_face_is_probed_off_the_layout_thread_with_this_threads_fonts() {
     rustkit_text::webfonts::clear();
 }
 
-/// Verify mode (RUSTKIT_WORD_SHAPE=verify) catches a composed run that differs from the whole
+/// Verify mode catches a composed run that differs from the whole
 /// shape in any bit: here the width, by 1/1024 px.
 #[test]
 #[should_panic(expected = "WORD-SHAPE-CACHE verify")]

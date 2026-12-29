@@ -282,7 +282,7 @@ fn mirror_lines_from_the_network_runtime_carry_the_pages_nav_and_no_query() {
 
 #[test]
 fn the_kill_switch_and_an_unlistened_view_keep_requests_working() {
-    // T7 test 9. HIWAVE_NET_RUNTIME=0: the page-polled path of before,
+    // T7 test 9. Force the page-polled path,
     // where nothing happens, not even the request record, until polled.
     struct Reset;
     impl Drop for Reset {
