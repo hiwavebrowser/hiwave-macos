@@ -91,7 +91,7 @@ pub(crate) fn test_compositor() -> Result<Compositor, rustkit_compositor::Compos
 #[cfg(test)]
 #[path = "tests/test_gpu.rs"]
 pub(crate) mod test_gpu;
-use rustkit_core::{LoadEvent, NavigationRequest, NavigationStateMachine};
+use rustkit_core::{NavigationRequest, NavigationStateMachine};
 use rustkit_css::background::{
     parse_background_origin, parse_background_position,
     parse_background_repeat, parse_background_size, split_top_level_whitespace,
@@ -2093,7 +2093,6 @@ static SPARES_BUILT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// View state.
-#[allow(dead_code)]
 /// The document side of a subresource request (see
 /// [`Engine::subresource_referrer`]).
 #[derive(Debug, Clone, Default)]
@@ -2279,7 +2278,6 @@ struct DocState {
     /// that came from no response (`load_html`).
     http_status: Option<u16>,
     document: Option<Rc<Document>>,
-    #[allow(dead_code)]
     layout: Option<Rc<LayoutBox>>,
     /// Where `layout` has its `position: fixed` boxes that the scroll
     /// leaves in place (`LayoutBox::held_fixed_paths`), read when the
@@ -2290,9 +2288,7 @@ struct DocState {
     /// The view's display list, shared with the presenter's newest
     /// `FrameCommit` for it (`Arc`: one allocation, two owners; a new
     /// layout replaces it, nothing writes into it).
-    #[allow(dead_code)]
     display_list: Option<Arc<DisplayList>>,
-    #[allow(dead_code)]
     bindings: Option<DomBindings>,
     /// The canvases of the page's bindings, held apart from them: the
     /// display list reads what they drew while the page's own scripts have
@@ -2485,8 +2481,6 @@ struct FrameState {
     /// the parent's at the iframe's content box.
     view: EngineViewId,
     scroll_index: rustkit_renderer::ScrollIndex,
-    #[allow(dead_code)]
-    url: Url,
 }
 
 /// The display-list key of the iframe element `node`'s replaced box.
@@ -2610,8 +2604,6 @@ struct ViewState {
     /// so Stop on a loaded page still drops the decodes it has out while
     /// later images on the same document (and `nav_id`) decode normally.
     decode_epoch: u64,
-    #[allow(dead_code)]
-    nav_event_rx: mpsc::UnboundedReceiver<LoadEvent>,
     /// A listener cancelled the `pointerdown` of the press in progress:
     /// its `mousedown` and `mouseup` are not fired (Pointer Events §11.3).
     compat_mouse_suppressed: bool,
@@ -4542,7 +4534,9 @@ impl Engine {
         viewhost_id: ViewId,
         headless_bounds: Option<Bounds>,
     ) -> ViewState {
-        let (nav_tx, nav_rx) = mpsc::unbounded_channel();
+        // The engine publishes its own EngineEvents. Drop the unused core
+        // receiver immediately so load events cannot accumulate for the life of the view.
+        let (nav_tx, _) = mpsc::unbounded_channel();
         let navigation = NavigationStateMachine::new(nav_tx);
         ViewState {
             frames: HashMap::new(),
@@ -4630,7 +4624,6 @@ impl Engine {
             nav_id: 0,
             nav_signal: Arc::new(tokio::sync::Notify::new()),
             decode_epoch: 0,
-            nav_event_rx: nav_rx,
             compat_mouse_suppressed: false,
             wheel_gesture: None,
             scrollbar_drag: None,
