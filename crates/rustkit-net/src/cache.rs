@@ -525,6 +525,9 @@ pub enum Ineligible {
     /// the key (the URL) does not say which part. Stored, it would answer a later
     /// request for the whole resource, or for another range, with the wrong bytes.
     Ranged,
+    /// Streaming audio/video responses (`video/*`, `audio/*`): never pinned in the
+    /// process-global in-memory HTTP cache.
+    MediaStream,
 }
 
 /// RFC 9110 §5.3: repeated field lines are one comma-separated list. Empty
@@ -565,11 +568,18 @@ pub fn capture_vary_headers(
     out
 }
 
+/// Single responses larger than this (e.g. streamed video/audio segments or large
+/// downloads) bypass the in-memory HTTP cache so they cannot evict hot subresources or
+/// remain pinned in process memory after navigating away.
+pub const MAX_CACHEABLE_BODY_BYTES: usize = 4 << 20;
+
 /// Decide whether a response may be stored at all.
 ///
 /// `Vary: *` and `Vary: Cookie` (whose value is injected at the transport layer after cache
 /// lookup) remain ineligible; all other `Vary` headers (e.g. `Accept-Encoding`, `Accept`,
 /// `Accept-Language`, `Origin`) are captured via [`capture_vary_headers`] and matched on lookup.
+/// Media streams (`video/*`, `audio/*`) are also excluded so MSE segments fetched via
+/// `200 OK` XHR/fetch do not fill and pin the 50 MiB process-global HTTP memory cache.
 pub fn cache_eligibility(
     enabled: bool,
     request_headers: &HeaderMap,
@@ -583,6 +593,15 @@ pub fn cache_eligibility(
     }
     if request_headers.contains_key("range") {
         return Some(Ineligible::Ranged);
+    }
+    if let Some(ct) = combined_list(response_headers, "content-type") {
+        let mime = ct.split(';').next().unwrap_or("").trim();
+        if mime.len() >= 6
+            && (mime[..6].eq_ignore_ascii_case("video/")
+                || mime[..6].eq_ignore_ascii_case("audio/"))
+        {
+            return Some(Ineligible::MediaStream);
+        }
     }
     if let Some(cc) = combined_list(response_headers, "cache-control") {
         if cc.split(',').any(|d| d.trim().eq_ignore_ascii_case("private")) {
@@ -928,6 +947,23 @@ mod tests {
         assert_eq!(stats.misses, 1);
         assert_eq!(stats.insertions, 1);
         assert_eq!(stats.hits, 1);
+    }
+
+    #[test]
+    fn media_stream_responses_are_cache_ineligible() {
+        let req = HeaderMap::new();
+        for ct in ["video/mp4", "VIDEO/webm; codecs=\"vp9\"", "audio/mp4", "audio/mpeg"] {
+            let mut res = HeaderMap::new();
+            res.insert("content-type", HeaderValue::from_str(ct).unwrap());
+            assert_eq!(
+                cache_eligibility(true, &req, &res),
+                Some(Ineligible::MediaStream),
+                "expected {ct} to bypass MemoryCache"
+            );
+        }
+        let mut js = HeaderMap::new();
+        js.insert("content-type", HeaderValue::from_static("text/javascript"));
+        assert_eq!(cache_eligibility(true, &req, &js), None);
     }
 }
 

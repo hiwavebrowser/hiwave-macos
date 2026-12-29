@@ -156,6 +156,12 @@ impl TrackBuffer {
         for (pos, &frame_idx) in self.dts_index.iter().enumerate() {
             self.pts_to_dts_pos[frame_idx] = pos;
         }
+        if self.dts_index.capacity() > n.saturating_mul(2).max(256) {
+            self.dts_index.shrink_to_fit();
+        }
+        if self.pts_to_dts_pos.capacity() > n.saturating_mul(2).max(256) {
+            self.pts_to_dts_pos.shrink_to_fit();
+        }
     }
 }
 
@@ -176,6 +182,9 @@ impl SourceBuffer {
         match self.parse(&pending) {
             Ok((out, used)) => {
                 pending.drain(..used);
+                if pending.is_empty() && pending.capacity() > 256 * 1024 {
+                    pending.shrink_to_fit();
+                }
                 self.pending = pending;
                 Ok(out)
             }
@@ -187,6 +196,9 @@ impl SourceBuffer {
     /// complete are dropped, and each track waits for a random access point again.
     pub fn reset_parser(&mut self) {
         self.pending.clear();
+        if self.pending.capacity() > 256 * 1024 {
+            self.pending.shrink_to_fit();
+        }
         for t in &mut self.tracks {
             t.need_sync = true;
         }
@@ -496,28 +508,28 @@ impl SourceBuffer {
                 continue;
             }
             let need = held + share - limit;
-            // GOP starts in presentation order, then how far to cut.
-            let mut order: Vec<&CodedFrame> = t.frames.iter().collect();
-            order.sort_by(|a, b| a.pts.total_cmp(&b.pts));
+            // `t.frames` is maintained in ascending `pts` order; walk GOPs directly
+            // without allocating or re-sorting.
             let mut freed = 0;
             let mut cut = None;
             let mut i = 0;
-            while i < order.len() && freed < need {
+            while i < t.frames.len() && freed < need {
                 let mut j = i + 1;
-                while j < order.len() && !order[j].sync {
+                while j < t.frames.len() && !t.frames[j].sync {
                     j += 1;
                 }
-                let end = order
+                let end = t
+                    .frames
                     .get(j)
-                    .map_or(order[j - 1].pts + order[j - 1].duration, |f| f.pts);
+                    .map_or(t.frames[j - 1].pts + t.frames[j - 1].duration, |f| f.pts);
                 if end > now {
                     break;
                 }
-                freed += order[i..j]
+                freed += t.frames[i..j]
                     .iter()
                     .map(|f| f.data.len() + FRAME_OVERHEAD)
                     .sum::<usize>();
-                cut = Some(order.get(j).map_or(f64::INFINITY, |f| f.pts));
+                cut = Some(t.frames.get(j).map_or(f64::INFINITY, |f| f.pts));
                 i = j;
             }
             if let Some(cut) = cut {
@@ -759,6 +771,9 @@ fn remove_frames(t: &mut TrackBuffer, start: f64, end: f64) {
         .find(|r| r.0 <= kept_end + JOIN && kept_end < r.1)
         .map_or(removal_end, |r| removal_end.min(r.1));
     subtract_span(&mut t.ranges, (kept_end, cut_end));
+    if t.frames.capacity() > t.frames.len().saturating_mul(2).max(256) {
+        t.frames.shrink_to_fit();
+    }
     t.rebuild_dts_index();
 }
 
@@ -1525,5 +1540,44 @@ mod tests {
         assert_eq!(gop_after.len(), 30);
         assert_eq!(idx_after, 15);
         assert!((pts_after - 45.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn remove_and_reset_parser_shrink_excess_capacity() {
+        let mut sb = SourceBuffer::new();
+        sb.pending.reserve(1 << 20);
+        assert!(sb.pending.capacity() >= (1 << 20));
+        sb.reset_parser();
+        assert_eq!(sb.pending.capacity(), 0, "reset_parser must shrink large pending buffer");
+
+        sb.tracks.push(TrackBuffer {
+            video: true,
+            codec: Codec::Avc(vec![1]),
+            configs: vec![Codec::Avc(vec![1])],
+            config: 0,
+            id: 1,
+            timescale: 1,
+            edit_start: 0,
+            need_sync: false,
+            ranges: Vec::new(),
+            frames: Vec::new(),
+            longest: 0.0,
+            dts_index: Vec::new(),
+            pts_to_dts_pos: Vec::new(),
+        });
+        let frames: Vec<fmp4::Frame> = (0..1000i64)
+            .map(|i| fmp4::Frame {
+                track: 1,
+                dts: i,
+                pts: i,
+                duration: 1,
+                sync: true,
+                data: 0..1,
+            })
+            .collect();
+        sb.add_group(&[0], frames).unwrap();
+        sb.remove(0.0, 990.0);
+        assert!(sb.tracks[0].frames.capacity() <= 64);
+        assert!(sb.tracks[0].dts_index.capacity() <= 64);
     }
 }

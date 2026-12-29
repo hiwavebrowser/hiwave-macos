@@ -6915,6 +6915,25 @@ impl Renderer {
         self.forget_canvases(keep);
     }
 
+    /// Release per-page GPU scratch surfaces and caches when navigating away or emptying a
+    /// view so VRAM does not remain pinned across documents.
+    pub fn on_navigation(&mut self) {
+        self.layer_slots.clear();
+        self.layer_slots.shrink_to_fit();
+        self.canvas_gpu = None;
+        self.intermediate_texture = None;
+        self.intermediate_size = (0, 0);
+        self.backdrop_scratch.clear();
+        self.backdrop_scratch.shrink_to_fit();
+        self.backdrop_scratch_size = (0, 0);
+        self.clip_mask_cache.clear();
+        self.clip_mask_cache.shrink_to_fit();
+        self.shadow_meshes = shadow_blur::MeshCache::default();
+        for key in self.gradient_cache.clear_all() {
+            self.texture_cache.remove(&key);
+        }
+    }
+
 
     /// Push a clipping rectangle.
     fn push_clip(&mut self, rect: Rect) {

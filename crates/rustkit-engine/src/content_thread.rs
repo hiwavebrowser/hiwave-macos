@@ -303,6 +303,23 @@ impl ContentThread {
                         .on_thread_unpark(move || unparked.idle(false))
                         .build()
                         .map_err(|e| e.to_string())?;
+                    #[cfg(target_os = "macos")]
+                    {
+                        struct AutoreleaseFuture<F>(F);
+                        impl<F: std::future::Future> std::future::Future for AutoreleaseFuture<F> {
+                            type Output = F::Output;
+                            fn poll(
+                                self: std::pin::Pin<&mut Self>,
+                                cx: &mut std::task::Context<'_>,
+                            ) -> std::task::Poll<Self::Output> {
+                                // SAFETY: structural pinning of the single inner future field.
+                                let inner = unsafe { self.map_unchecked_mut(|s| &mut s.0) };
+                                objc::rc::autoreleasepool(|| inner.poll(cx))
+                            }
+                        }
+                        runtime.block_on(AutoreleaseFuture(endpoint.run()));
+                    }
+                    #[cfg(not(target_os = "macos"))]
                     runtime.block_on(endpoint.run());
                     Ok(())
                 };

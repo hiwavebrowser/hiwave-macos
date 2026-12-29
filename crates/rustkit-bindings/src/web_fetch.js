@@ -218,8 +218,15 @@
         b.used = true;
         return Promise.resolve(b.ready).then(function () {
             var bytes = b.bytes || new Uint8Array(0);
-            if (how === 'arrayBuffer') return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-            if (how === 'bytes') return new Uint8Array(bytes);
+            var owned = !b.shared && !b.stream;
+            if (owned) b.bytes = null;
+            if (how === 'arrayBuffer') {
+                if (owned && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
+                    return bytes.buffer;
+                }
+                return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+            }
+            if (how === 'bytes') return owned ? bytes : new Uint8Array(bytes);
             if (how === 'blob') return new g.Blob([bytes], { type: contentType(obj) || '' });
             var text = new g.TextDecoder().decode(bytes);
             if (how === 'text') return text;
@@ -406,6 +413,8 @@
         if (this[B].used) throw typeError("Failed to execute 'clone' on 'Request': Request body is already used");
         if (this[B].stream && this[B].stream.locked) throw typeError("Failed to execute 'clone' on 'Request': body stream is locked");
         var copy = new Request(this);
+        this[B].shared = true;
+        copy[B].shared = true;
         this[B].used = false; // a clone shares the bytes; the original stays readable
         return copy;
     });
@@ -450,7 +459,10 @@
         if (this[B].stream && this[B].stream.locked) throw typeError("Failed to execute 'clone' on 'Response': body stream is locked");
         var c = makeResponse(this[B].bytes ? new Uint8Array(this[B].bytes) : null, this[P].type, this[P].status, this[P].statusText, cloneHeaders(this[H]), this[P].url, this[P].redirected);
         var source = this[B];
-        if (source.ready) { c[B].ready = source.ready.then(function () { c[B].bytes = source.bytes ? new Uint8Array(source.bytes) : null; c[B].ready = null; }); }
+        if (source.ready) {
+            source.shared = true;
+            c[B].ready = source.ready.then(function () { c[B].bytes = source.bytes ? new Uint8Array(source.bytes) : null; c[B].ready = null; });
+        }
         return c;
     });
     function cloneHeaders(h) {

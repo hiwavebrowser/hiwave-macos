@@ -218,6 +218,14 @@ impl VideoDecoder {
         frame: &CodedFrame,
         min_pts: Option<f64>,
     ) -> Result<Vec<(f64, RgbaFrame)>, VtError> {
+        objc2::rc::autoreleasepool(|_| self.decode_since_inner(frame, min_pts))
+    }
+
+    fn decode_since_inner(
+        &mut self,
+        frame: &CodedFrame,
+        min_pts: Option<f64>,
+    ) -> Result<Vec<(f64, RgbaFrame)>, VtError> {
         self.min_pts_bits.store(
             min_pts.map_or(NO_MIN_PTS, f64::to_bits),
             Ordering::Relaxed,
@@ -279,6 +287,13 @@ impl VideoDecoder {
     /// Flushes any delayed frames held in VideoToolbox's B-frame reorder buffer (at GOP
     /// end or seek), discarding pictures below `min_pts`.
     pub fn finish_delayed_frames(
+        &mut self,
+        min_pts: Option<f64>,
+    ) -> Result<Vec<(f64, RgbaFrame)>, VtError> {
+        objc2::rc::autoreleasepool(|_| self.finish_delayed_frames_inner(min_pts))
+    }
+
+    fn finish_delayed_frames_inner(
         &mut self,
         min_pts: Option<f64>,
     ) -> Result<Vec<(f64, RgbaFrame)>, VtError> {
