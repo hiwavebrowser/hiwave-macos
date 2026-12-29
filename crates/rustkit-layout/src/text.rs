@@ -4688,7 +4688,7 @@ impl FontCacheKey {
 }
 
 /// Maximum bytes of loaded webfont payloads retained across all partitions in [`FontLoader`].
-const FONT_CACHE_MAX_BYTES: usize = 48 << 20;
+pub(crate) const FONT_CACHE_MAX_BYTES: usize = 48 << 20;
 const FONT_FAILED_MAX_ENTRIES: usize = 4096;
 
 pub struct FontLoader {
@@ -6822,40 +6822,5 @@ mod font_resolve_tests {
         );
         shape();
         assert_eq!(RESOLUTIONS.with(Cell::get), before + 1, "re-resolved after the set changed");
-    }
-
-    #[test]
-    fn font_loader_enforces_byte_budget_and_evicts_partition() {
-        let loader = FontLoader::new();
-        let site_a = TopLevelSite::from_site("https://a.example");
-        let site_b = TopLevelSite::from_site("https://b.example");
-        let make_rule = |family: &str, src: &str| FontFaceRule {
-            family: family.to_string(),
-            src: src.to_string(),
-            weight: FontWeight::NORMAL,
-            weights: None,
-            stretches: None,
-            variations: None,
-            style: FontStyle::Normal,
-            stretch: FontStretch::Normal,
-            unicode_range: None,
-            display: FontDisplay::Auto,
-        };
-        let chunk = 16 << 20;
-        for i in 0..4 {
-            let rule = make_rule(&format!("Face{i}"), &format!("https://a.example/{i}.woff2"));
-            loader.insert_loaded(FontCacheKey::new(site_a.clone(), &rule), vec![0u8; chunk]);
-        }
-        assert!(
-            loader.loaded_bytes() <= FONT_CACHE_MAX_BYTES,
-            "loaded_bytes {} exceeded budget {}",
-            loader.loaded_bytes(),
-            FONT_CACHE_MAX_BYTES
-        );
-        let rule_b = make_rule("FaceB", "https://b.example/b.woff2");
-        loader.insert_loaded(FontCacheKey::new(site_b.clone(), &rule_b), vec![0u8; 1024]);
-        loader.evict_partition(&site_a);
-        assert_eq!(loader.faces_for(&site_a).len(), 0);
-        assert_eq!(loader.faces_for(&site_b).len(), 1);
     }
 }

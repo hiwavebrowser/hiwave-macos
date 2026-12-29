@@ -76,6 +76,8 @@ pub(crate) use replaced_forms::{
 mod panel;
 pub use panel::PaintCommands;
 pub mod text;
+#[cfg(test)]
+mod font_loader_tests;
 mod text_memo;
 mod float_ctx;
 pub use float_ctx::{FloatContext, FloatExclusion};
