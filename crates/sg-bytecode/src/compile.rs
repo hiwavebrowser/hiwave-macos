@@ -37,6 +37,7 @@ use std::rc::Rc;
 
 mod annex_b;
 mod async_fn;
+mod chain;
 mod dynamic_fn;
 mod eval;
 mod generator;
@@ -499,24 +500,45 @@ impl<'a> Unit<'a> {
 }
 
 /// Whether evaluating `e` can assign to a local. Calls cannot reach a register, so only syntax counts.
-fn may_assign(e: &Expression) -> bool {
-    match e {
-        Expression::Literal(_) | Expression::Identifier(_) | Expression::This(_) => false,
-        Expression::FunctionExpression(_)
-        | Expression::ArrowFunction(_)
-        | Expression::AsyncFunctionExpression(_)
-        | Expression::AsyncArrowFunction(_) => false,
-        Expression::Parenthesized(p) => may_assign(p.expression()),
-        Expression::Unary(u) => may_assign(u.target()),
-        Expression::Binary(b) => may_assign(b.lhs()) || may_assign(b.rhs()),
-        Expression::Call(c) => may_assign(c.function()) || c.args().iter().any(may_assign),
-        Expression::ImportCall(i) => may_assign(i.specifier()) || i.options().is_some_and(may_assign),
-        Expression::New(n) => may_assign(n.constructor()) || n.arguments().iter().any(may_assign),
-        Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
-            may_assign(p.target()) || matches!(p.field(), PropertyAccessField::Expr(e) if may_assign(e))
+fn may_assign(root: &Expression) -> bool {
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        match e {
+            Expression::Literal(_) | Expression::Identifier(_) | Expression::This(_) => {}
+            Expression::FunctionExpression(_)
+            | Expression::ArrowFunction(_)
+            | Expression::AsyncFunctionExpression(_)
+            | Expression::AsyncArrowFunction(_) => {}
+            Expression::Parenthesized(p) => stack.push(p.expression()),
+            Expression::Unary(u) => stack.push(u.target()),
+            Expression::Binary(b) => {
+                stack.push(b.rhs());
+                stack.push(b.lhs());
+            }
+            Expression::Call(c) => {
+                stack.extend(c.args().iter());
+                stack.push(c.function());
+            }
+            Expression::ImportCall(i) => {
+                if let Some(opt) = i.options() {
+                    stack.push(opt);
+                }
+                stack.push(i.specifier());
+            }
+            Expression::New(n) => {
+                stack.extend(n.arguments().iter());
+                stack.push(n.constructor());
+            }
+            Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
+                if let PropertyAccessField::Expr(k) = p.field() {
+                    stack.push(k);
+                }
+                stack.push(p.target());
+            }
+            _ => return true,
         }
-        _ => true,
     }
+    false
 }
 
 /// Whether [`Body::expr_to`] writes the destination only once, last: then it may be a variable the expression reads.
@@ -603,8 +625,8 @@ impl<'a> Body<'a, '_> {
         // bindings, which are kept in the environment in case a function inside reads them.
         let captured = |name: Sym| {
             has_eval || own.has(name) || {
-                let name = interner.resolve_expect(name).utf16().into();
-                analysed.iter().find_map(|s| s.get_binding_reference(&name)).is_some_and(|b| !b.local())
+                let name = interner.resolve_expect(name).utf16();
+                analysed.iter().find_map(|s| s.get_binding_reference(name)).is_some_and(|b| !b.local())
             }
         };
         self.enter_with(&captured, declare)
@@ -642,7 +664,7 @@ impl<'a> Body<'a, '_> {
             } else if let Some(r) = d.value {
                 Place::Near(r)
             } else if self.top < LOCAL_LIMIT {
-                clean = self.top >= self.near;
+                clean = self.top >= self.near && !self.asm.has_inline_call();
                 Place::Near(self.temp()?)
             } else {
                 clean = true;
@@ -1470,7 +1492,7 @@ impl<'a> Body<'a, '_> {
         let (w, target) = (self.temp()?, self.temp()?);
         self.parent_constructor(w)?;
         self.get(i, b.place, target)?;
-        if Self::spreads(args) {
+        if self.uses_list(args) {
             let list = self.argument_list(args)?;
             self.asm.emit(Op::ConstructList { d: w, f: w, t: target, list });
         } else {
@@ -2028,7 +2050,7 @@ impl<'a> Body<'a, '_> {
         self.asm.emit(Op::LoadInt { d: why, i: 0 });
         self.asm.jump(Op::Jump { to: 0 }, run);
         self.asm.bind(handler);
-        self.asm.handler(start, stop, handler, value);
+        self.asm.finally_handler(start, stop, handler, value);
         self.asm.emit(Op::LoadInt { d: why, i: 1 });
         self.asm.bind(run);
         // A normal finally preserves the pending completion. An abrupt exit
@@ -2147,8 +2169,7 @@ impl<'a> Body<'a, '_> {
             }
             Expression::Assign(a) => self.assign(a, None)?,
             Expression::Binary(b) if b.op() == BinaryOp::Comma => {
-                self.effect(b.lhs())?;
-                self.effect(b.rhs())?;
+                self.comma_effect(b)?;
             }
             _ => {
                 self.expr(e)?;
@@ -2187,10 +2208,18 @@ impl<'a> Body<'a, '_> {
                 self.expr_to(c.if_false(), d)?;
                 self.asm.bind(end);
             }
-            Expression::Call(c) => self.call(c, d)?,
-            Expression::TaggedTemplate(t) => self.tagged_template(t, d)?,
+            Expression::Call(c) => {
+                if !self.try_postfix_chain(e, d)? {
+                    self.call(c, d)?;
+                }
+            }
+            Expression::TaggedTemplate(t) => {
+                if !self.try_postfix_chain(e, d)? {
+                    self.tagged_template(t, d)?;
+                }
+            }
             Expression::PropertyAccess(PropertyAccess::Simple(p)) => {
-                if !self.load_member(p, d)? {
+                if !self.try_postfix_chain(e, d)? && !self.load_member(p, d)? {
                     let r = self.reference(p, false, false)?;
                     self.load(r, d)?;
                 }
@@ -2226,7 +2255,7 @@ impl<'a> Body<'a, '_> {
                 // The window's `this`, which the call fills in.
                 self.temp()?;
                 let at = n.call().span().start();
-                if Self::spreads(n.arguments()) {
+                if self.uses_list(n.arguments()) {
                     let list = self.argument_list(n.arguments())?;
                     self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
                     self.asm.emit(Op::ConstructList { d, f: w, t: w, list });
@@ -2469,24 +2498,7 @@ impl<'a> Body<'a, '_> {
     }
 
     fn binary(&mut self, b: &Binary, d: u8) -> R {
-        match b.op() {
-            BinaryOp::Comma => {
-                self.effect(b.lhs())?;
-                self.expr_to(b.rhs(), d)
-            }
-            BinaryOp::Logical(op) => {
-                let end = self.asm.label();
-                self.expr_to(b.lhs(), d)?;
-                self.short_circuit(op, d, end);
-                self.expr_to(b.rhs(), d)?;
-                self.asm.bind(end);
-                Ok(())
-            }
-            op => {
-                let a = self.operand(b.lhs(), b.rhs())?;
-                self.arithmetic_with(op, d, a, b.rhs())
-            }
-        }
+        self.binary_chain(b, d)
     }
 
     /// Jumps to `end` when `a` is already the result.
@@ -2615,7 +2627,7 @@ impl<'a> Body<'a, '_> {
             Expression::PropertyAccess(PropertyAccess::Simple(p)) => p.field().span().start(),
             _ => c.span().start(),
         };
-        if Self::spreads(c.args()) {
+        if self.uses_list(c.args()) {
             let list = self.argument_list(c.args())?;
             self.asm.position(at.line_number(), self.unit.source.column(at.line_number(), at.column_number()));
             self.asm.emit(Op::CallList { d, f: w, this, list });
@@ -2819,9 +2831,14 @@ impl<'a> Body<'a, '_> {
             }
             OptionalOperationKind::Call { args } => {
                 let top = self.top;
-                let argc = self.arguments(args)?;
-                let fb = self.asm.feedback()?;
-                self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                if self.uses_list(args) {
+                    let list = self.argument_list(args)?;
+                    self.asm.emit(Op::CallList { d: v, f: v, this, list });
+                } else {
+                    let argc = self.arguments(args)?;
+                    let fb = self.asm.feedback()?;
+                    self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                }
                 self.top = top;
                 self.asm.emit(Op::LoadImm { d, v: Imm::True });
             }
@@ -2881,9 +2898,14 @@ impl<'a> Body<'a, '_> {
             }
             OptionalOperationKind::Call { args } => {
                 let top = self.top;
-                let argc = self.arguments(args)?;
-                let fb = self.asm.feedback()?;
-                self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                if self.uses_list(args) {
+                    let list = self.argument_list(args)?;
+                    self.asm.emit(Op::CallList { d: v, f: v, this, list });
+                } else {
+                    let argc = self.arguments(args)?;
+                    let fb = self.asm.feedback()?;
+                    self.asm.emit(Op::Call { d: v, w: v, argc, fb });
+                }
                 self.top = top;
                 self.undefined(this);
             }

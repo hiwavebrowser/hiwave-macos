@@ -144,7 +144,7 @@ fn parse_line(f: &mut Function, line: &str) -> Option<()> {
         let (range, rest) = rest.split_once(" -> ")?;
         let (start, end) = range.split_once("..")?;
         let (target, value) = rest.split_once(" r")?;
-        f.handlers.push(Handler { start: start.parse().ok()?, end: end.parse().ok()?, target: target.parse().ok()?, value: value.parse().ok()? });
+        f.handlers.push(Handler { start: start.parse().ok()?, end: end.parse().ok()?, target: target.parse().ok()?, value: value.parse().ok()?, is_finally: false });
         return Some(());
     }
     let (head, rest) = line.split_once(':')?;

@@ -348,4 +348,35 @@
         str(S, 'formTarget', 'formtarget');
         bool(S, 'formNoValidate', 'formnovalidate');
     });
+    // ---- <dialog> (HTML §4.11.4 HTMLDialogElement)
+    var DLG = P('HTMLDialogElement');
+    if (DLG) {
+        var dlgRet = new WeakMap();
+        bool(DLG, 'open', 'open');
+        def(DLG, 'returnValue',
+            function () { return dlgRet.has(this) ? dlgRet.get(this) : ''; },
+            function (v) { dlgRet.set(this, String(v)); });
+        DLG.show = function show() {
+            if (!this.hasAttribute('open')) this.setAttribute('open', '');
+        };
+        DLG.showModal = function showModal() {
+            if (!this.isConnected) {
+                throw new g.DOMException("Failed to execute 'showModal' on 'HTMLDialogElement': The element is not in a Document.", 'InvalidStateError');
+            }
+            if (this.hasAttribute('open')) {
+                throw new g.DOMException("Failed to execute 'showModal' on 'HTMLDialogElement': The element already has an 'open' attribute, and therefore cannot be opened modally.", 'InvalidStateError');
+            }
+            this.setAttribute('open', '');
+        };
+        DLG.close = function close(returnValue) {
+            if (!this.hasAttribute('open')) return;
+            this.removeAttribute('open');
+            if (returnValue !== undefined) dlgRet.set(this, String(returnValue));
+            var self = this;
+            var q = typeof __rk === 'object' && __rk && typeof __rk.queueTask === 'function' ? __rk.queueTask : g.setTimeout;
+            if (typeof q === 'function' && typeof g.Event === 'function') {
+                q(function () { try { self.dispatchEvent(new g.Event('close')); } catch (_) {} }, 0);
+            }
+        };
+    }
 })(typeof globalThis === 'object' ? globalThis : this);

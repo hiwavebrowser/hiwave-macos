@@ -11,9 +11,9 @@ use url::Url;
 /// Chrome's number of HTTP/1.1 connections to one host (148, measured).
 pub(crate) const PER_HOST: usize = 6;
 
-/// For a host that has answered over HTTP/2. Chrome sends about a hundred requests over one connection there; the
-/// client here opens a connection for each request, so this stays well below that.
-pub(crate) const PER_HTTP2_HOST: usize = 16;
+/// For a host that has answered over HTTP/2. With HTTP/2 connection pooling/multiplexing active,
+/// many concurrent streams share a single TCP+TLS socket.
+pub(crate) const PER_HTTP2_HOST: usize = 64;
 
 /// All hosts of a page and its frames together. Chrome's limit is the browser's, about 256.
 pub(crate) const PER_PAGE: usize = 128;
@@ -93,14 +93,15 @@ mod tests {
     #[test]
     fn a_host_has_its_own_places_and_more_over_http2() {
         let slots = ImageSlots::default();
-        let first = taken(&slots, 1, 40);
+        let probe = PER_HTTP2_HOST + 16;
+        let first = taken(&slots, 1, probe);
         assert_eq!(first.len(), PER_HOST);
-        assert_eq!(taken(&slots, 2, 40).len(), PER_HOST, "another host has its own");
+        assert_eq!(taken(&slots, 2, probe).len(), PER_HOST, "another host has its own");
         first[0].answered_over_http2();
         first[1].answered_over_http2();
-        assert_eq!(taken(&slots, 1, 40).len(), PER_HTTP2_HOST - PER_HOST);
+        assert_eq!(taken(&slots, 1, probe).len(), PER_HTTP2_HOST - PER_HOST);
         drop(first);
-        assert_eq!(taken(&slots, 1, 40).len(), PER_HTTP2_HOST, "each comes back");
+        assert_eq!(taken(&slots, 1, probe).len(), PER_HTTP2_HOST, "each comes back");
     }
 
     #[test]

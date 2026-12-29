@@ -7,9 +7,7 @@ authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
 [features]
-default = ["boa"]
-boa = ["rustkit-js/boa"]
-sg = ["rustkit-js/sg"]
+default = []
 # FLIGHT-RECORDER: compile the event recorder in (rustkit-flight).
 flight-recorder = ["rustkit-js/flight-recorder", "rustkit-flight/enabled"]
 profile-bundle = ["rustkit-js/script-phase-tracing"]
@@ -59,4 +57,3 @@ sg-intl = { path = "../sg-intl" }
 sg-store = { path = "../sg-store" }
 sg-vm = { path = "../sg-vm" }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-

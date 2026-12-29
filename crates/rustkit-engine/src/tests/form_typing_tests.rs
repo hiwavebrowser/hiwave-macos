@@ -170,3 +170,52 @@ fn keys_go_nowhere_when_nothing_is_focused() {
         engine_with_html(r#"<html><body><input type="text"></body></html>"#);
     assert!(!engine.handle_text_key(id, 0, "c", false, false, false));
 }
+
+#[test]
+#[cfg(all(target_os = "macos", feature = "headless"))]
+fn typing_into_input_triggers_exactly_one_relayout_with_or_without_listener() {
+    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
+    let id = engine
+        .create_headless_view(Bounds::new(0, 0, 800, 600))
+        .expect("headless view");
+    engine
+        .load_html(
+            id,
+            r#"<html><body>
+                <input id="plain" type="text" value="">
+                <input id="bound" type="text" value="">
+                <div id="out"></div>
+                <script>
+                    document.getElementById('bound').addEventListener('input', function(e) {
+                        document.getElementById('out').textContent = e.target.value;
+                    });
+                </script>
+            </body></html>"#,
+        )
+        .expect("load_html");
+
+    let doc = engine.views.get(&id).unwrap().document.clone().unwrap();
+    let plain = doc.get_element_by_id("plain").expect("plain").id.raw();
+    let bound = doc.get_element_by_id("bound").expect("bound").id.raw();
+
+    // Focus plain input (no JS listener mutating DOM): typing must still trigger 1 relayout.
+    engine.set_focus(id, Some((plain, "input".to_string())));
+    let before_plain = engine.views[&id].frame_generation;
+    assert!(engine.handle_text_key(id, 0, "a", false, false, false));
+    assert_eq!(
+        engine.views[&id].frame_generation,
+        before_plain + 1,
+        "plain input keystroke should trigger exactly one relayout"
+    );
+
+    // Focus input with JS input listener mutating DOM: typing must trigger at most 1 relayout
+    // (no duplicate relayout after flush_script_dom_writes already laid out).
+    engine.set_focus(id, Some((bound, "input".to_string())));
+    let before_bound = engine.views[&id].frame_generation;
+    assert!(engine.handle_text_key(id, 0, "b", false, false, false));
+    assert_eq!(
+        engine.views[&id].frame_generation,
+        before_bound + 1,
+        "JS-bound input keystroke should trigger exactly one relayout"
+    );
+}

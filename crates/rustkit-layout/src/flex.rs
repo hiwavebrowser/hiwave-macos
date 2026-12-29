@@ -386,6 +386,19 @@ fn clear_percent_height_marks(b: &mut LayoutBox) {
     }
 }
 
+/// Synchronize `percent_height_is_auto` on a block flex item's children before
+/// flowing them: clear when flex made the item's height definite, or restore
+/// `auto` when the item has no definite height (a prior pass's step-11 stretch
+/// may have cleared the mark before an ancestor grid/flex re-laid this row out).
+fn sync_item_percent_height_marks(b: &mut LayoutBox, clear: bool, has_definite_height: bool) {
+    if clear {
+        clear_percent_height_marks(b);
+    } else if !has_definite_height && b.definite_content_height_for_children(0.0, false).is_none() {
+        let cb = b.dimensions.clone();
+        b.mark_percent_height_bases(None, &cb);
+    }
+}
+
 /// Whether `container_box` is `container`'s own content box (what every
 /// production caller passes) rather than its containing block.
 fn is_own_box(container_box: &Dimensions, container: &LayoutBox) -> bool {
@@ -1105,16 +1118,19 @@ fn layout_flex_container_at_run(
                     // `auto` for the same reason.
                     let resolved_cross = cross_axis == Axis::Vertical
                         && item.explicit_cross_size.is_some();
-                    if fixed_by_flex.is_some() || resolved_cross {
-                        clear_percent_height_marks(item.layout_box);
-                    }
+                    let child_percent_base = definite_cross_height.or(fixed_by_flex);
+                    sync_item_percent_height_marks(
+                        item.layout_box,
+                        fixed_by_flex.is_some() || resolved_cross,
+                        child_percent_base.is_some() || resolved_main_height.is_some(),
+                    );
                     item.layout_box.layout_block_children_with_collapse(
                         &mut item_margin_context,
                         &mut item_float_context,
                         // Same definite height, same rule: a percentage-height
                         // child resolves against the item's used cross size
                         // (CSS 2.1 §10.5), not against the item's flow cursor.
-                        definite_cross_height.or(fixed_by_flex),
+                        child_percent_base,
                     );
                     // A grid container that is a flex item: the flow above
                     // only measured its items, as the block path's own flow
@@ -1919,8 +1935,8 @@ pub(crate) fn place_static_position_children(
         // top of the padding box, not the content box.
         let free_main = used_inner_main - outer_main;
         let main_share = match container_justify {
-            JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::SpaceBetween => 0.0,
-            JustifyContent::FlexEnd => 1.0,
+            JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::Left | JustifyContent::SpaceBetween => 0.0,
+            JustifyContent::FlexEnd | JustifyContent::Right => 1.0,
             JustifyContent::Center
             | JustifyContent::SpaceAround
             | JustifyContent::SpaceEvenly => 0.5,
@@ -3251,11 +3267,11 @@ fn distribute_main_axis(
         free_space
     };
     let (initial_offset, spacing) = match justify_content {
-        JustifyContent::Normal | JustifyContent::FlexStart => (0.0, main_gap),
+        JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::Left => (0.0, main_gap),
         // `center` / `flex-end` place the signed space (auto margins take
         // none of a negative one, §9.5.12); the space-* values read the
         // clamped one, so they fall back to the start, as in Chromium.
-        JustifyContent::FlexEnd => (unsafe_space, main_gap),
+        JustifyContent::FlexEnd | JustifyContent::Right => (unsafe_space, main_gap),
         JustifyContent::Center => (unsafe_space / 2.0, main_gap),
         JustifyContent::SpaceBetween => {
             if line.items.len() > 1 {
@@ -7485,5 +7501,79 @@ mod windows_flex_pins {
 
         let x = container.children[0].dimensions.content.x;
         assert!(x.abs() < 0.5, "an overflowing item starts at x=0, got {x}");
+    }
+
+    /// Re-laying out an auto-height flex row (e.g. a flex row inside a grid
+    /// item laid out first in the block pre-pass and again in grid Phase 9)
+    /// must not let a `height: 100%` child of a previously stretched item
+    /// resolve against the viewport height instead of computing to `auto`.
+    #[test]
+    fn relayed_auto_height_row_keeps_percent_height_children_auto() {
+        let mut short_inner = LayoutBox::new(BoxType::Block, ComputedStyle {
+            width: Length::Px(100.0),
+            height: Length::Px(20.0),
+            ..Default::default()
+        });
+        short_inner.set_viewport(1280.0, 800.0);
+
+        let mut pct_child = LayoutBox::new(BoxType::Block, ComputedStyle {
+            display: rustkit_css::Display::Flex,
+            height: Length::Percent(100.0),
+            ..Default::default()
+        });
+        pct_child.set_viewport(1280.0, 800.0);
+        pct_child.children.push(short_inner);
+
+        let mut item_a = LayoutBox::new(BoxType::Block, ComputedStyle {
+            width: Length::Px(200.0),
+            ..Default::default()
+        });
+        item_a.set_viewport(1280.0, 800.0);
+        item_a.children.push(pct_child);
+
+        let mut tall_inner = LayoutBox::new(BoxType::Block, ComputedStyle {
+            width: Length::Px(200.0),
+            height: Length::Px(280.0),
+            ..Default::default()
+        });
+        tall_inner.set_viewport(1280.0, 800.0);
+
+        let mut item_b = LayoutBox::new(BoxType::Block, ComputedStyle {
+            width: Length::Px(200.0),
+            ..Default::default()
+        });
+        item_b.set_viewport(1280.0, 800.0);
+        item_b.children.push(tall_inner);
+
+        let mut row = LayoutBox::new(BoxType::Block, ComputedStyle {
+            display: rustkit_css::Display::Flex,
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            align_items: AlignItems::Stretch,
+            width: Length::Px(600.0),
+            ..Default::default()
+        });
+        row.set_viewport(1280.0, 800.0);
+        row.children.push(item_a);
+        row.children.push(item_b);
+
+        let cb = Dimensions {
+            content: Rect::new(0.0, 0.0, 600.0, 800.0),
+            ..Default::default()
+        };
+        // First pass: block pre-pass + flex (stretches item_a and clears its
+        // children's percent_height_is_auto marks).
+        row.layout_with_collapse(&cb, &mut crate::MarginCollapseContext::new(), &mut crate::FloatContext::new());
+        let first_h = row.dimensions.content.height;
+        assert!((first_h - 280.0).abs() < 1.0, "first pass height should be 280, got {first_h}");
+
+        // Second pass: ancestor grid Phase 9 re-runs layout_flex_container.
+        let row_box = row.dimensions.clone();
+        layout_flex_container(&mut row, &row_box);
+        let second_h = row.dimensions.content.height;
+        assert!(
+            (second_h - 280.0).abs() < 1.0,
+            "second pass height must stay 280 (not fall back to 800px viewport), got {second_h}"
+        );
     }
 }

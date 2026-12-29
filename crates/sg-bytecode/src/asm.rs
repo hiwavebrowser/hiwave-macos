@@ -25,10 +25,12 @@ pub struct Assembler {
     labels: Vec<Option<u32>>,
     /// Jumps to patch: the instruction and its label.
     jumps: Vec<(usize, Label)>,
-    handlers: Vec<(Label, Label, Label, u8)>,
+    handlers: Vec<(Label, Label, Label, u8, bool)>,
     strings: HashMap<Rc<[u16]>, u16>,
     doubles: HashMap<u64, u16>,
     bigints: HashMap<Rc<[u64]>, u16>,
+    /// True once an in-place call/construct has been emitted, which can dirty frame registers past `near`.
+    has_inline_call: bool,
 }
 
 fn index(len: usize) -> Result<u16, AsmError> {
@@ -58,7 +60,14 @@ impl Assembler {
     }
 
     pub fn emit(&mut self, op: Op) {
+        if matches!(op, Op::Call { .. } | Op::Construct { .. } | Op::ConstructAs { .. }) {
+            self.has_inline_call = true;
+        }
         self.function.code.push(op);
+    }
+
+    pub fn has_inline_call(&self) -> bool {
+        self.has_inline_call
     }
 
     /// Emits a jump whose target field is replaced by where `label` ends up.
@@ -127,7 +136,12 @@ impl Assembler {
 
     /// Protects `start..end`. Call for inner ranges first.
     pub fn handler(&mut self, start: Label, end: Label, target: Label, value: u8) {
-        self.handlers.push((start, end, target, value));
+        self.handlers.push((start, end, target, value, false));
+    }
+
+    /// Protects `start..end` with a `finally` handler that also runs while unwinding an uncatchable stop.
+    pub fn finally_handler(&mut self, start: Label, end: Label, target: Label, value: u8) {
+        self.handlers.push((start, end, target, value, true));
     }
 
     /// The instructions from here on come from this place in the source.
@@ -153,8 +167,8 @@ impl Assembler {
             let rel = i16::try_from(i64::from(target) - pc as i64 - 1);
             patch(&mut self.function.code[pc], target, rel.map_err(|_| AsmError::JumpTooFar))?;
         }
-        for (start, end, target, value) in std::mem::take(&mut self.handlers) {
-            let handler = Handler { start: self.at(start)?, end: self.at(end)?, target: self.at(target)?, value };
+        for (start, end, target, value, is_finally) in std::mem::take(&mut self.handlers) {
+            let handler = Handler { start: self.at(start)?, end: self.at(end)?, target: self.at(target)?, value, is_finally };
             if handler.start < handler.end {
                 self.function.handlers.push(handler);
             }

@@ -142,6 +142,8 @@ pub(crate) struct Pump {
     pub rounds: u32,
     /// What each inserted script did, for the script log.
     pub records: Vec<crate::ScriptRecord>,
+    /// True when ready inserted scripts remain queued after yielding for the frame slice.
+    pub yielded: bool,
 }
 
 /// Run take / fetch / deliver rounds until the queue is empty or `rounds`
@@ -344,49 +346,34 @@ pub(crate) type LiveFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 /// A script request that is out: its id and, in the end, its outcome.
 pub(crate) type LiveRequest = LiveFuture<(u64, NetDelivery)>;
 
-/// Number of `rustkit-net` worker threads for live script requests (T8).
-const NET_WORKERS: usize = 2;
+/// Number of `rustkit-net` worker threads for live script requests, subresources, and media (T8).
+fn net_worker_count() -> usize {
+    std::thread::available_parallelism()
+        .map_or(2, |n| n.get().clamp(2, 4))
+}
 
-/// The process's network runtime (T7): `NET_WORKERS` `rustkit-net` workers
-/// that run live script requests, so their bytes are read and their response
-/// and failure records written while the page thread is busy. Built on first
-/// use. `None` only when it could not be built (or forced off in unit tests);
-/// the page then polls its requests itself.
-/// It is never shut down: requests still out at process exit end
-/// unrecorded, with the ring that would have held their records.
-///
-/// The worker count does not reorder requests (T8): the policy's per-origin
-/// slots are FIFO semaphores, and [`start_live`] takes each request's place
-/// in them on the page thread ([`FetchPolicy::reserve`]), in the order the
-/// page started them. Before that the place was taken at the task's first
-/// poll, which two workers raced (T2's combined fixture: `/hang/4` capped
-/// instead of `/hang/6`), so T7a ran one thread (D1). [`DiagContext`] is
-/// set per poll, which a work-stealing runtime needs. What runs here:
-/// socket waits, TLS handshakes, body decode, the base64 of [`delivery`],
-/// Shield matching and the Inspector records. Nothing runs a page script.
+/// The process's network runtime (T7): `rustkit-net` workers that run live script requests,
+/// subresources, and media range fetches while the page thread is busy. Built on first use and
+/// stored directly in a static `OnceLock` (no extra parked keeper OS thread).
 fn net_runtime() -> Option<&'static tokio::runtime::Handle> {
-    static NET: OnceLock<Option<tokio::runtime::Handle>> = OnceLock::new();
+    static NET: OnceLock<Option<tokio::runtime::Runtime>> = OnceLock::new();
     #[cfg(test)]
     if PAGE_POLLED.with(std::cell::Cell::get) {
         return None;
     }
     NET.get_or_init(|| {
         let mut builder = tokio::runtime::Builder::new_multi_thread();
-        builder.worker_threads(NET_WORKERS).thread_name("rustkit-net");
-        let runtime = builder
+        builder
+            .worker_threads(net_worker_count())
+            .thread_name("rustkit-net");
+        builder
             .enable_all()
             .build()
             .map_err(|e| tracing::warn!(error = %e, "network runtime not built; the page polls its requests"))
-            .ok()?;
-        let handle = runtime.handle().clone();
-        std::thread::Builder::new()
-            .name("rustkit-net".into())
-            .spawn(move || runtime.block_on(std::future::pending::<()>()))
-            .map_err(|e| tracing::warn!(error = %e, "network thread not started; the page polls its requests"))
-            .ok()?;
-        Some(handle)
+            .ok()
     })
     .as_ref()
+    .map(tokio::runtime::Runtime::handle)
 }
 
 /// A task on the network runtime, aborted when its page side is dropped (a
@@ -505,7 +492,7 @@ const TASK_PANICKED: &str = "engine failure: request task panicked";
 
 #[cfg(test)]
 thread_local! {
-    /// `HIWAVE_NET_RUNTIME=0` for requests this thread starts (T7 test 9).
+    /// Force page polling for requests this thread starts (T7 test 9).
     static PAGE_POLLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -685,7 +672,7 @@ pub(crate) const SYNC_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration
 /// document's promises never settle, because the document is gone. Each
 /// request still passes the policy (shield, budgets, slots) and is
 /// recorded; it fails at `deadline`. Only on the network runtime: on the
-/// page-polled path (`HIWAVE_NET_RUNTIME=0`) nothing would poll it, so
+/// page-polled path nothing would poll it, so
 /// nothing is sent; that request, and one past [`MAX_LIVE_NET_TASKS`], is
 /// recorded as failed. Returns how many went out.
 pub(crate) fn send_for_leaving_page(
@@ -739,6 +726,36 @@ pub(crate) fn send_for_leaving_page(
 ///
 /// The work lives on the runtime that polls it: every turn of one view must
 /// come from the same runtime.
+/// Non-blocking drain of every future in `in_flight` that is already `Poll::Ready`, registering
+/// the caller's waker on pending ones without sleeping. Used for tasks already running on the
+/// background `rustkit-net` runtime (which wake the page via `poke_live_turn()` on completion).
+pub(crate) async fn drain_ready_live<T>(in_flight: &mut Vec<LiveFuture<T>>) -> Vec<T> {
+    let mut done = Vec::new();
+    if in_flight.is_empty() {
+        return done;
+    }
+    std::future::poll_fn(|cx| {
+        let mut i = 0;
+        while i < in_flight.len() {
+            match in_flight[i].as_mut().poll(cx) {
+                Poll::Ready(outcome) => {
+                    drop(in_flight.remove(i));
+                    done.push(outcome);
+                }
+                Poll::Pending => i += 1,
+            }
+        }
+        Poll::Ready(())
+    })
+    .await;
+    done
+}
+
+/// Whether the dedicated `rustkit-net` background runtime is active for this thread.
+pub(crate) fn has_net_runtime() -> bool {
+    net_runtime().is_some()
+}
+
 pub(crate) async fn settle_live<T>(in_flight: &mut Vec<LiveFuture<T>>, slice: std::time::Duration) -> Vec<T> {
     let mut done = Vec::new();
     if in_flight.is_empty() {
@@ -996,7 +1013,7 @@ fn delivery(response: ScriptResponse) -> NetDelivery {
             .iter()
             .filter_map(|(name, value)| Some((name.as_str().to_string(), value.to_str().ok()?.to_string())))
             .collect(),
-        body_b64: B64.encode(&response.body),
+        body: response.body.to_vec(),
         kind: match response.kind {
             ResponseKind::Basic => "basic",
             ResponseKind::Cors => "cors",
@@ -1592,6 +1609,54 @@ pub(crate) fn drive_at_most_one(
         scripts.abandon();
     }
     out
+}
+
+/// Run arrived inserted scripts within a live turn's frame slice without
+/// waiting for pending fetches. Stops once `slice_end` has passed (after
+/// running at least one script when `had_prior_work` is false) and sets
+/// `out.yielded` when ready scripts remain queued for the next turn.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn drive_inserted_scripts_in_slice(
+    bindings: &DomBindings,
+    loader: &Arc<ResourceLoader>,
+    referrer: &crate::SubresourceReferrer,
+    inspector: &Arc<Inspector>,
+    scripts: &InsertedScripts,
+    sizes: &crate::script_sizes::ScriptSizes,
+    execute: bool,
+    slice_end: std::time::Instant,
+    had_prior_work: bool,
+) -> Pump {
+    let mut out = Pump::default();
+    let mut ran = 0u32;
+    loop {
+        if !enqueue_inserted(bindings, loader, referrer, inspector, scripts) {
+            out.poisoned = true;
+            scripts.abandon();
+            return out;
+        }
+        if !scripts.has_jobs() || !execute || super::script_js_exhausted() || !scripts.has_ready() {
+            return out;
+        }
+        if (had_prior_work || ran > 0) && std::time::Instant::now() >= slice_end {
+            out.yielded = true;
+            return out;
+        }
+        ran += 1;
+        out.rounds += 1;
+        if run_inserted(bindings, inspector, scripts, sizes, &mut out) {
+            scripts.abandon();
+            return out;
+        }
+        if ran >= MAX_INSERTED_SCRIPT_ROUNDS {
+            if !enqueue_inserted(bindings, loader, referrer, inspector, scripts) {
+                out.poisoned = true;
+                scripts.abandon();
+            }
+            out.yielded = scripts.has_ready();
+            return out;
+        }
+    }
 }
 
 /// Fetch and run the external classic scripts the page inserted

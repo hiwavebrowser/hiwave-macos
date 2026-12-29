@@ -85,7 +85,7 @@ impl<S: Store> Vm<S> {
         if self.running_jobs.replace(true) {
             return Ok(());
         }
-        self.mark_stack();
+        let _stack_guard = self.enter_stack();
         let end = loop {
             let cx = self.scope();
             match self.take_job(&cx).and_then(|job| match job {

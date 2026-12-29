@@ -43,6 +43,9 @@ impl<S: Store> Vm<S> {
         }
         // The copy is work a long loop of small additions never shows otherwise.
         self.charge(1 + ((x + y) >> 6) as u32)?;
+        if sides[0].1.is_none() && sides[1].1.is_none() {
+            return self.store.concat_strings(a, b).map_err(OutOfMemory::halt);
+        }
         let mut joined = self.joined.take();
         joined.reserve(x + y);
         for (v, units) in &sides {

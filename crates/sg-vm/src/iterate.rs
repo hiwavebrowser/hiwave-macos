@@ -241,6 +241,9 @@ impl<S: Store> Vm<S> {
     pub(crate) fn call_list(&self, f: &Cell<S::V>, this: &Cell<S::V>, list: &Cell<S::V>) -> R<S::V> {
         let cx = Scope::open(self);
         let length = self.store.length(list.get());
+        if length > (1 << 17) {
+            return Err(self.error(ErrorKind::Range, "Maximum call stack size exceeded"));
+        }
         let mut args = Vec::new();
         for i in 0..length {
             let value = self.store.own(list.get(), Key::Index(i)).map_or(S::V::undefined(), |p| p.value);

@@ -29,7 +29,7 @@ mod template;
 mod with;
 use realm::sync_realm;
 pub use module::ModuleId;
-pub use origin::{ScriptOrigin, ThrowSite};
+pub use origin::{ScriptOrigin, ThrowFrame, ThrowSite};
 pub(crate) use origin::ActiveCall;
 
 /// Back-edges and calls between two looks at the interrupt word.
@@ -178,9 +178,34 @@ impl Trace<'_> {
         Some(frame.at.origin.name.as_ref())
     }
 
+    pub(crate) fn frame_script_origin(&self, depth: usize) -> Option<&ScriptOrigin> {
+        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
+        Some(&frame.at.origin)
+    }
+
+    pub(crate) fn frame_position(&self, depth: usize) -> Option<sg_bytecode::Position> {
+        let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
+        frame.at.f.position(frame.pc.saturating_sub(1) as usize)
+    }
+
     pub(crate) fn frame_args(&self, depth: usize) -> Option<(u32, &Function, u32)> {
         let frame = if depth == 0 { &self.current } else { self.callers.get(self.callers.len().checked_sub(depth)?)? };
         Some((frame.base, &frame.at.f, frame.argc))
+    }
+}
+
+/// Resets `Vm::stack` back to zero when the outermost host entry exits.
+pub(crate) struct StackGuard<'a> {
+    stack: &'a Cell<usize>,
+    owned: bool,
+}
+
+impl Drop for StackGuard<'_> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        if self.owned {
+            self.stack.set(0);
+        }
     }
 }
 
@@ -437,18 +462,20 @@ impl<S: Store> Vm<S> {
         registers[base].set(S::V::undefined());
         registers[base + 1].set(registers[intrinsic::GLOBAL].get());
         self.store.set_top(base + 2);
-        self.mark_stack();
+        let _stack_guard = self.enter_stack();
         let result = self.execute(self.loaded(main), None, base, 0, false);
         self.store.set_top(base);
         result
     }
 
-    /// Remembers where the native stack was when the host first came in.
+    /// Remembers where the native stack was when the host first came in, resetting on outermost exit.
     #[inline(always)]
-    pub(crate) fn mark_stack(&self) {
-        if self.stack.get() == 0 {
+    pub(crate) fn enter_stack(&self) -> StackGuard<'_> {
+        let owned = self.stack.get() == 0;
+        if owned {
             self.stack.set(stack_address());
         }
+        StackGuard { stack: &self.stack, owned }
     }
 
     /// As `run`, counting every instruction from now on.
@@ -482,7 +509,8 @@ impl<S: Store> Vm<S> {
 
     /// Whether native code is as deep as it may call back in.
     pub(crate) fn too_deep(&self) -> bool {
-        self.stack.get().abs_diff(stack_address()) > self.native_stack
+        let origin = self.stack.get();
+        origin != 0 && origin.abs_diff(stack_address()) > self.native_stack
     }
 
     pub(crate) fn execute(&self, entry: &Loaded, this: Option<S::V>, base: usize, argc: usize, construct: bool) -> Result<S::V, Halt> {
@@ -612,7 +640,7 @@ impl<S: Store> Vm<S> {
     /// Readies the window at `from` to be `next`'s frame and returns the frame's end: `this`, then `undefined` in
     /// every register that is not an argument.
     #[inline(always)]
-    fn prepare(&self, next: &Loaded, this: Option<S::V>, from: usize, argc: usize, construct: bool, frames: usize) -> Result<usize, Halt> {
+    pub(super) fn prepare(&self, next: &Loaded, this: Option<S::V>, from: usize, argc: usize, construct: bool, frames: usize) -> Result<usize, Halt> {
         let registers = self.store.registers();
         let f = &*next.f;
         let end = from + f.frame_size();
@@ -667,7 +695,7 @@ impl<S: Store> Vm<S> {
 
     /// Prepares a call frame, switching to `callee_realm` when crossing realms and restoring `caller_realm` on error.
     #[inline(always)]
-    fn prepare_in_realm(
+    pub(super) fn prepare_in_realm(
         &self,
         callee_realm: u16,
         next: &Loaded,
@@ -999,6 +1027,7 @@ impl<S: Store> Vm<S> {
         let mut remaining = self.loop_limit;
         let mut fuel = FUEL;
         let (mut refuels, mut calls) = (0u64, 0u64);
+        let mut stop_grace: Option<u32> = None;
 
         macro_rules! get {
             ($a:expr) => {
@@ -1040,7 +1069,7 @@ impl<S: Store> Vm<S> {
                         if fuel == 0 {
                             fuel = FUEL;
                             refuels += 1;
-                            if stopped(self.interrupt.as_ref()) {
+                            if self.check_stop(&mut stop_grace) {
                                 break 'op Halt::Interrupted;
                             }
                         }
@@ -1288,11 +1317,11 @@ impl<S: Store> Vm<S> {
                         match store.callable(registers[from].get()) {
                             Some(Callable::Script { code: number, this, realm }) => {
                                 let next = self.loaded(number);
-                                let (end, caller_realm) = ok!(self.prepare_in_realm(realm, &next, this, from, usize::from(argc), construct, frames.len()));
+                                let (call_base, end, caller_realm) = ok!(self.prepare_script_call(at.f.far, realm, &next, this, from, top, usize::from(argc), construct, frames.len()));
                                 frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: caller_realm, argc: cur_argc });
-                                self.origin.push_call(from as u32, number, u32::from(argc));
+                                self.origin.push_call(call_base as u32, number, u32::from(argc));
                                 if BOUNDED { remaining = self.loop_limit; }
-                                (pc, base, constructing, cur_argc) = (0, from, construct, u32::from(argc));
+                                (pc, base, constructing, cur_argc) = (0, call_base, construct, u32::from(argc));
                                 (code, feedback, r, top) = (&at.f.code, &at.feedback, window(registers, base), top.max(end));
                                 store.set_top(top);
                             }
@@ -1305,26 +1334,15 @@ impl<S: Store> Vm<S> {
                         }
                     }
                     Op::Return { .. } | Op::ReturnUndefined {} | Op::ReturnDerived { .. } => {
-                        let mut v = match *op {
-                            Op::Return { a } | Op::ReturnDerived { a, .. } => get!(a),
-                            _ => S::V::undefined(),
+                        let (v, refused) = match *op {
+                            Op::Return { a } => (if constructing && !get!(a).is_object() { get!(1u8) } else { get!(a) }, None),
+                            Op::ReturnUndefined {} => (if constructing { get!(1u8) } else { S::V::undefined() }, None),
+                            Op::ReturnDerived { a, this } => Self::derived_return(get!(a), get!(this)),
+                            _ => unreachable!(),
                         };
-                        // What a constructor that extends may not return. It is thrown once the frame is gone.
-                        let mut refused = None;
-                        if let Op::ReturnDerived { this, .. } = *op {
-                            if v.is_object() {
-                            } else if !v.is_undefined() {
-                                refused = Some((ErrorKind::Type, "Derived constructors may only return object or undefined"));
-                            } else if get!(this).kind() == Kind::Hole {
-                                refused = Some((ErrorKind::Reference, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor"));
-                            } else {
-                                v = get!(this);
-                            }
-                        } else if constructing && !v.is_object() {
-                            v = get!(1u8);
-                        }
                         let Some(caller) = frames.pop() else {
                             leave!();
+                            if stop_grace.is_some() { return Err(Halt::Interrupted); }
                             return match refused {
                                 Some((kind, message)) => Err(self.error(kind, message)),
                                 None => Ok(v),
@@ -1335,9 +1353,7 @@ impl<S: Store> Vm<S> {
                         (pc, base, top, constructing, cur_argc) = (caller.pc as usize, caller.base as usize, caller.top as usize, caller.construct, caller.argc);
                         store.set_top(top);
                         at = caller.at;
-                        code = &at.f.code;
-                        feedback = &at.feedback;
-                        r = window(registers, base);
+                        (code, feedback, r) = (&at.f.code, &at.feedback, window(registers, base));
                         if let Some((kind, message)) = refused {
                             let err = self.error(kind, message);
                             sync_realm(store, caller.realm);
@@ -1347,8 +1363,10 @@ impl<S: Store> Vm<S> {
                         set!(caller.d, v);
                     }
                     Op::Throw { a } => {
+                        let thrown = get!(a);
+                        if thrown.kind() == Kind::Hole && stop_grace.is_some() { break 'op Halt::Interrupted; }
                         self.origin.clear_throw();
-                        store.set_pending(get!(a));
+                        store.set_pending(thrown);
                         break 'op Halt::Throw;
                     }
                     Op::ThrowConst { .. } => break 'op self.error(ErrorKind::Type, "Assignment to constant variable."),
@@ -1399,7 +1417,7 @@ impl<S: Store> Vm<S> {
                         charge!(); calls += 1;
                         if let Some((number, eval_base)) = ok!(self.prepare_direct_eval(op, base, top, &at)) {
                             let next = self.loaded(number);
-                            let end = ok!(self.prepare(next, None, eval_base, 0, false, frames.len()));
+                            let end = ok!(self.prepare_eval_frame(next, eval_base, top, frames.len()));
                             frames.push(Frame { remaining: if BOUNDED { remaining } else { u64::MAX }, at: std::mem::replace(&mut at, next), pc: pc as u32, base: base as u32, top: top as u32, d, construct: constructing, realm: store.active_realm() as u16, argc: cur_argc });
                             self.origin.push_call(eval_base as u32, number, 0);
                             if BOUNDED { remaining = self.loop_limit; }
@@ -1419,18 +1437,20 @@ impl<S: Store> Vm<S> {
                 continue 'run;
             };
 
-            // Unwind to a handler. A stop has none.
-            if halt != Halt::Throw {
+            let interrupted = halt == Halt::Interrupted;
+            if (!interrupted && halt != Halt::Throw) || (interrupted && stop_grace == Some(0)) {
                 leave!();
                 return Err(halt);
             }
-            self.origin.record_throw_in(at, pc.saturating_sub(1) as u32, &frames);
-            self.capture_in_frame(at, pc, base, top, constructing, bridge, &frames);
+            if !interrupted {
+                self.origin.record_throw_in(at, pc.saturating_sub(1) as u32, &frames);
+                self.capture_in_frame(at, pc, base, top, constructing, bridge, &frames);
+            }
             loop {
-                if let Some(h) = at.f.handler(pc - 1) {
+                if let Some(h) = if interrupted { at.f.finally_handler(pc - 1) } else { at.f.handler(pc - 1) } {
                     pc = h.target as usize;
                     store.set_top(top);
-                    r[usize::from(h.value)].set(store.take_pending());
+                    r[usize::from(h.value)].set(self.unwind_value(interrupted, &mut stop_grace));
                     break;
                 }
                 let Some(caller) = frames.pop() else {
@@ -1445,9 +1465,43 @@ impl<S: Store> Vm<S> {
                 at = caller.at;
                 r = window(registers, base);
             }
-            code = &at.f.code;
-            feedback = &at.feedback;
+            (code, feedback) = (&at.f.code, &at.feedback);
         }
+    }
+
+    fn derived_return(v: S::V, this: S::V) -> (S::V, Option<(ErrorKind, &'static str)>) {
+        if v.is_object() {
+            (v, None)
+        } else if !v.is_undefined() {
+            (v, Some((ErrorKind::Type, "Derived constructors may only return object or undefined")))
+        } else if this.kind() == Kind::Hole {
+            (v, Some((ErrorKind::Reference, "Must call super constructor in derived class before accessing 'this' or returning from derived constructor")))
+        } else {
+            (this, None)
+        }
+    }
+
+    #[cold]
+    fn unwind_value(&self, interrupted: bool, stop_grace: &mut Option<u32>) -> S::V {
+        if interrupted {
+            stop_grace.get_or_insert(64);
+            S::V::hole()
+        } else {
+            self.store.take_pending()
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn check_stop(&self, stop_grace: &mut Option<u32>) -> bool {
+        if let Some(left) = stop_grace {
+            if *left == 0 {
+                return true;
+            }
+            *left -= 1;
+            return false;
+        }
+        stopped(self.interrupt.as_ref())
     }
 
     /// Throws an error of `kind` whose message is `message`: Chrome's text for this place, word for word, with a

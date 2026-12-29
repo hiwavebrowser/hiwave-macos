@@ -544,6 +544,13 @@ pub trait Store {
     fn top(&self) -> usize;
 
     fn new_string(&self, units: &[u16]) -> Result<Self::V, OutOfMemory>;
+    /// Concatenates two rooted string values directly without an intermediate copy when supported.
+    fn concat_strings(&self, a: &Cell<Self::V>, b: &Cell<Self::V>) -> Result<Self::V, OutOfMemory> {
+        let mut units = Vec::new();
+        self.with_string(a.get(), |u| units.extend_from_slice(u));
+        self.with_string(b.get(), |u| units.extend_from_slice(u));
+        self.new_string(&units)
+    }
     /// Reads a string's code units.
     fn with_string<R>(&self, string: Self::V, f: impl FnOnce(&[u16]) -> R) -> R;
     /// A BigInt: its sign and its magnitude as 64-bit limbs, the least significant first and the last not zero. Zero has

@@ -7,6 +7,10 @@ async fn fetch_in_turn(loader: &ResourceLoader, request: Request) -> Result<rust
     fetched.unwrap_or(Err(NetError::Timeout(LIVE_REQUEST_TIMEOUT)))
 }
 
+fn live_frame_slice_spent(turn_began: std::time::Instant, did_work: bool) -> bool {
+    did_work && turn_began.elapsed() >= std::time::Duration::from_millis(LIVE_FRAME_MS)
+}
+
 impl Engine {
     /// One turn of the live loop for a loaded page: run the timers that came
     /// due in the `elapsed_ms` since the last turn, answer what the page
@@ -629,6 +633,9 @@ impl Engine {
                 debug!(error = %e, "frames: the layout before a frame's load failed");
             }
         }
+        let mut prefetched_frames = self
+            .prefetch_same_origin_frames(&requests, &ancestry, page_url.as_ref(), &referrer, MAX_FRAME_DEPTH)
+            .await;
         for request in requests {
             changed |= self.drop_frame(id, request.node);
             let Some(mut target) = request.url.as_deref().and_then(|u| Url::parse(u).ok()) else { continue };
@@ -704,9 +711,14 @@ impl Engine {
             let (html, target) = if blank {
                 ("<html><head></head><body></body></html>".to_string(), target)
             } else {
-                let mut asked = referrer.get_for(target.clone(), RequestDestination::Iframe);
-                asked.cache_site = rustkit_http::fetch_site::framed_site(asked.cache_site.as_deref(), &target);
-                let fetched = fetch_in_turn(&loader, asked).await;
+                let fetched = match prefetched_frames.remove(&request.node) {
+                    Some(res) => res,
+                    None => {
+                        let mut asked = referrer.get_for(target.clone(), RequestDestination::Iframe);
+                        asked.cache_site = rustkit_http::fetch_site::framed_site(asked.cache_site.as_deref(), &target);
+                        fetch_in_turn(&loader, asked).await
+                    }
+                };
                 let page_origin = page_url.as_ref().map(|page| page.origin());
                 let ours = |url: &Url| page_origin.as_ref().is_some_and(|origin| *origin == url.origin());
                 match fetched {
@@ -783,6 +795,12 @@ impl Engine {
             }
             (child, document, target, width, height)
             };
+            // VT2: a frame made while its page is hidden starts hidden, with no event, before its
+            // first script runs.
+            let hidden_at_start = self.views.get(&id).is_some_and(|v| v.page_hidden);
+            if hidden_at_start {
+                let _ = child.set_page_hidden(true, false);
+            }
             // The iframe's margins are its document's body's (HTML §15.3.6): Blink gives the body the
             // attributes, and so does this, before the document's own scripts.
             for name in ["marginwidth", "marginheight"] {
@@ -824,15 +842,7 @@ impl Engine {
             // `querySelector` fell back to the bindings' own, which does not
             // look inside a shadow tree), the microtask cap, and the view's
             // interrupt word, so a stop reaches a script running in a frame.
-            child.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
-            let lay = self.views.get(&fid).map(|view| view.lay.clone());
-            child.set_selector_matcher(Rc::new(move |node, selector, checked| {
-                let _focus = lay
-                    .as_ref()
-                    .filter(|_| selector.contains(":focus"))
-                    .map(|lay| WalkFocusScope::enter(lay.focus_chain.borrow().clone(), lay.focus_visible.get()));
-                SelectorMatcher.node_matches(node, selector, checked)
-            }));
+            self.configure_script_access(fid, &child);
             if let Some(control) = self.views.get(&id).map(|view| view.control.clone()) {
                 child.set_view_control(Some(control));
             }
@@ -1020,10 +1030,10 @@ impl Engine {
                     child.set_module_base(page.as_str());
                 }
             }
-            // VT2: a frame made while its page is hidden starts hidden, with no event.
+            // The page may have been shown or hidden while the frame's scripts were fetched.
             let hidden = self.views.get(&id).is_some_and(|v| v.page_hidden);
-            if hidden {
-                let _ = child.set_page_hidden(true, false);
+            if hidden != hidden_at_start {
+                let _ = child.set_page_hidden(hidden, false);
             }
             if let Some(frame) = self.views.get_mut(&fid) {
                 // The frame's first layout starts its animations: at the timeline's time now,
@@ -1041,7 +1051,7 @@ impl Engine {
                 let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load");
             }
             if let Some(view) = self.views.get_mut(&id) {
-                view.frames.insert(request.node, FrameState { view: fid, url: target, scroll_index: Default::default() });
+                view.frames.insert(request.node, FrameState { view: fid, scroll_index: Default::default() });
                 view.frames_sized_at = None;
             }
             // The initial about:blank of a frame nothing listened to at
@@ -1285,11 +1295,13 @@ impl Engine {
     /// tree's turn is on one clock, so its frames' turns take the same.
     pub(crate) async fn pump_live_on(&mut self, id: EngineViewId, elapsed_ms: u64, real_clock: bool) -> LivePump {
         self.spread_retirement(id);
+        self.begin_defer_render(id);
         let mut out = self.pump_live_on_turns(id, elapsed_ms, real_clock).await;
         self.validity_bubble_turn(id, &mut out);
         // A panic in this view's turn retires the views that share its runtime now, not at the next
         // pump: an input event into a frame in between must not run script in the panicked runtime.
         self.spread_retirement(id);
+        self.end_defer_render(id);
         out
     }
 
@@ -1735,9 +1747,11 @@ impl Engine {
                 .await
                 .into_iter();
             while !net_panicked && !script_js_exhausted() && !script_js_resume_would_be_stopped() {
-                let Some((request_id, outcome)) = answers.next() else {
+                if live_frame_slice_spent(turn_began, out.timers_ran > 0 || out.requests > 0) {
+                    if answers.len() > 0 { out.yielded_for_frame = true; }
                     break;
-                };
+                }
+                let Some((request_id, outcome)) = answers.next() else { break; };
                 out.requests += 1;
                 script_net::log_live_handoff(&outcome, "delivered");
                 let (delivered, stopped) = with_script_js(bindings, || {
@@ -1809,6 +1823,7 @@ impl Engine {
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_net_requests())) {
                 Ok(requests) if !requests.is_empty() => {
                     let deadline = tokio::time::Instant::now() + LIVE_REQUEST_TIMEOUT;
+                    let any_beacon = requests.iter().any(|r| r.beacon);
                     for request in requests {
                         let out = live_requests.len();
                         live_requests.push(script_net::start_live(
@@ -1820,11 +1835,18 @@ impl Engine {
                             out,
                         ));
                     }
-                    let handed =
-                        script_net::settle_live(live_requests, LIVE_HANDOFF_SLICE).await;
-                    for (at, answer) in handed.into_iter().enumerate() {
-                        script_net::log_live_handoff(&answer.1, "handed off");
-                        live_requests.insert(at, Box::pin(std::future::ready(answer)));
+                    // Only wait `LIVE_HANDOFF_SLICE` (50 ms) when the turn is actually leaving
+                    // the document or firing a beacon. For ordinary chained `fetch()` calls (such
+                    // as HLS/DASH MSE video segment fetches), `start_live` has already spawned
+                    // them on `rustkit-net` and waiting 50 ms stalls playback on every segment.
+                    let needs_handoff_wait = any_beacon || bindings.navigation_requested();
+                    if needs_handoff_wait {
+                        let handed =
+                            script_net::settle_live(live_requests, LIVE_HANDOFF_SLICE).await;
+                        for (at, answer) in handed.into_iter().enumerate() {
+                            script_net::log_live_handoff(&answer.1, "handed off");
+                            live_requests.insert(at, Box::pin(std::future::ready(answer)));
+                        }
                     }
                     out.in_flight = live_requests.len();
                 }
@@ -1850,9 +1872,11 @@ impl Engine {
                     .await
                     .into_iter();
                 while !script_js_exhausted() && !script_js_resume_would_be_stopped() {
-                    let Some((wanted, outcome)) = arrived.next() else {
+                    if live_frame_slice_spent(turn_began, out.timers_ran > 0 || out.requests > 0) {
+                        if arrived.len() > 0 { out.yielded_for_frame = true; }
                         break;
-                    };
+                    }
+                    let Some((wanted, outcome)) = arrived.next() else { break; };
                     out.requests += 1;
                     supplied_modules = true;
                     let (supplied, _) = with_script_js(bindings, || {
@@ -1910,18 +1934,12 @@ impl Engine {
             // The open tail already ran its one script for this turn.
             if view.doc.load_tail.is_none() {
                 let (inserted, sizes) = (view.doc.live_inserted.clone(), view.doc.script_sizes.clone());
-                let execute = !script_js_exhausted();
-                let found = script_net::drive_inserted_scripts(
-                    bindings,
-                    loader.clone(),
-                    &referrer,
-                    &inspector,
-                    &inserted,
-                    &sizes,
-                    tokio::time::Instant::now(),
-                    execute,
-                )
-                .await;
+                let slice_end = turn_began + std::time::Duration::from_millis(LIVE_FRAME_MS);
+                let found = script_net::drive_inserted_scripts_in_slice(
+                    bindings, &loader, &referrer, &inspector, &inserted, &sizes,
+                    !script_js_exhausted(), slice_end, out.timers_ran > 0 || out.requests > 0,
+                );
+                out.yielded_for_frame |= found.yielded;
                 out.requests += found.requests;
                 threw.extend(found.threw.into_iter().map(|message| ("network", ScriptOutcome::Threw(message))));
                 if found.poisoned {
@@ -2036,9 +2054,13 @@ impl Engine {
                 offset != v.scroll_offset && generation == v.frame_generation && dom == rustkit_dom::mutation_generation()
             })
         });
-        if (out.relaid_out && !scroll_only) || unplanned || rewritten {
+        let lazy_scroll_moved = self.views.get(&id).is_some_and(|v| {
+            (v.scroll_offset.1 - v.lazy_images_scroll_y).abs() >= 200.0
+        });
+        if (out.relaid_out && !scroll_only) || unplanned || rewritten || lazy_scroll_moved {
             if let Some(view) = self.views.get_mut(&id) {
                 view.images_planned_for = view.frame_generation;
+                view.lazy_images_scroll_y = view.scroll_offset.1;
             }
             match self.plan_image_loads(id, true) {
                 Ok(Some(plan)) if !plan.is_empty() => {
@@ -2069,6 +2091,7 @@ impl Engine {
         // script's link asked for: each lands under its URL and the sheets
         // are rebuilt in link order, then the page restyles.
         let late_sheets = match self.views.get_mut(&id) {
+            Some(view) if script_net::has_net_runtime() => script_net::drain_ready_live(&mut view.live_sheets).await,
             Some(view) => script_net::settle_live(&mut view.live_sheets, LIVE_NETWORK_SLICE).await,
             None => Vec::new(),
         };
@@ -2094,6 +2117,8 @@ impl Engine {
         if sheets_arrived > 0 {
             info!(count = sheets_arrived, "Applied external stylesheets that arrived after the load");
             let fonts = self.load_local_web_fonts(id);
+            let demanded_rules = self.demanded_font_face_rules(id);
+            let _ = self.start_live_remote_web_fonts(id, demanded_rules);
             if fonts > 0 {
                 debug!(count = fonts, "Loaded web fonts from late stylesheets");
             }
@@ -2109,30 +2134,13 @@ impl Engine {
                 }
             }
         }
+        out.relaid_out |= self.settle_live_fonts(id).await;
         // YAHOO-Y1: each stylesheet link whose sheet has an outcome fires
         // `load` (a sheet) or `error` (a failed fetch or parse) once, as
         // HTML's link fetch does. webpack settles a route's CSS chunk only
         // from these, with no timeout.
         out.relaid_out |= self.fire_sheet_link_events(id);
-        let fetched = match self.views.get_mut(&id) {
-            Some(view) => script_net::settle_live(&mut view.live_images, LIVE_NETWORK_SLICE).await,
-            None => Vec::new(),
-        };
-        let mut arrived = 0;
-        for images in fetched {
-            arrived += self.keep_fetched_images(id, images);
-        }
-        if arrived > 0 {
-            info!(count = arrived, "Loaded images added by live page scripts");
-            match self.relayout_for(id, RelayoutCause::ImageLoaded { count: arrived }) {
-                Ok(()) => out.relaid_out = true,
-                Err(e) => debug!(?id, error = %e, "relayout after live images failed"),
-            }
-            // An arrival shows no image the page did not already ask for.
-            if let Some(view) = self.views.get_mut(&id) {
-                view.images_planned_for = view.frame_generation;
-            }
-        }
+        out.relaid_out |= self.settle_live_images(id, &mut out.next_timer_ms).await;
         // Images that settled (E54, LAT9-r1): each `<img>` whose image is
         // in hears `load`; for one that failed, the old image of a swapped
         // `src` goes and the element hears `error`. What a listener wrote
@@ -2172,7 +2180,16 @@ impl Engine {
             }
         }
         if let Some(view) = self.views.get(&id) {
-            out.in_flight += view.live_images.len() + view.live_sheets.len() + view.live_media.len();
+            out.in_flight += view.live_images.len()
+                + view.live_sheets.len()
+                + view.live_fonts.len()
+                + view.live_media.len();
+            // Re-check `media.busy()` after `settle_media` so newly discovered `<video>`
+            // elements or fresh `play()` calls schedule the next tick in 16 ms instead of
+            // waiting out the 50 ms `idle_cap`.
+            if view.media.busy() {
+                out.next_timer_ms = Some(out.next_timer_ms.map_or(LIVE_FRAME_MS, |ms| ms.min(LIVE_FRAME_MS)));
+            }
         }
         if out.timers_ran > 0 || out.requests > 0 {
             debug!(?id, ?out, "Live turn");

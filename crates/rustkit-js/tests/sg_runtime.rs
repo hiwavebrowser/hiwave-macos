@@ -1,5 +1,4 @@
-//! Integration tests for `JsRuntime` running on the Striped Gorilla (`--no-default-features --features sg`) backend.
-#![cfg(feature = "sg")]
+//! Integration tests for `JsRuntime` running on the Striped Gorilla backend.
 
 use rustkit_js::{JsRuntime, JsValue, LogLevel, RealmId};
 use std::rc::Rc;

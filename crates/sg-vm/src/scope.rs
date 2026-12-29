@@ -65,6 +65,16 @@ impl<'s> Args<'s> {
         self.trace?.frame_origin(depth)
     }
 
+    /// The full script origin (name and withheld flag) for frame `depth`.
+    pub fn frame_script_origin(&self, depth: usize) -> Option<&'s crate::ScriptOrigin> {
+        self.trace?.frame_script_origin(depth)
+    }
+
+    /// The call-site source position (1-based line and column) for frame `depth`.
+    pub fn frame_position(&self, depth: usize) -> Option<sg_bytecode::Position> {
+        self.trace?.frame_position(depth)
+    }
+
     /// The register base, bytecode function, and argument count of frame `depth`.
     pub fn frame_args_info(&self, depth: usize) -> Option<(u32, &'s sg_bytecode::Function, u32)> {
         self.trace?.frame_args(depth)
@@ -744,6 +754,12 @@ impl<'v, S: Store> Scope<'v, S> {
         Ok(f)
     }
 
+    /// Returns the `[[BoundTargetFunction]]` if `value` is a bound function created with [`Scope::standing_for`].
+    pub fn stands_for(&self, value: Local) -> Option<Local<'_>> {
+        let target = self.vm.stands_for(self.peek(value))?;
+        self.root(target).ok()
+    }
+
     /// Whether `value` is a function in native code.
     pub fn is_native(&self, value: Local) -> bool {
         matches!(self.store().callable(self.peek(value)), Some(crate::store::Callable::Native(_)))
@@ -979,6 +995,11 @@ impl<'v, S: Store> Scope<'v, S> {
     /// The host's locale, if it has one.
     pub fn locale(&self) -> Option<&str> {
         self.vm.around.host.as_ref()?.locale()
+    }
+
+    /// The host's default IANA time zone identifier, if it has one.
+    pub fn time_zone_id(&self) -> Option<&str> {
+        self.vm.around.host.as_ref()?.time_zone_id()
     }
 
     /// The order of two texts in `locale`, where something was given that knows it ([`crate::Vm::set_collate`]).

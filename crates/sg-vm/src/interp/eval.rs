@@ -26,6 +26,19 @@ impl<S: Store> Vm<S> {
         }
     }
 
+    /// Roots `closure` and `caller_this` at `eval_base..eval_base + 2` before preparing the direct-eval frame.
+    #[cold]
+    pub(super) fn prepare_eval_frame(&self, next: &Loaded, eval_base: usize, top: usize, depth: usize) -> Result<usize, Halt> {
+        self.store.set_top(eval_base + 2);
+        match self.prepare(next, None, eval_base, 0, false, depth) {
+            Ok(end) => Ok(end),
+            Err(e) => {
+                self.store.set_top(top);
+                Err(e)
+            }
+        }
+    }
+
     /// Allocates a 1-slot heap `Env` inside `outer` whose slot 0 holds a null-prototype object for sloppy direct `eval` `var`s.
     #[cold]
     pub(super) fn eval_var_env(&self, r: &[Cell<S::V>; NEAR], d: u8, outer: u8) -> Result<(), Halt> {
@@ -114,13 +127,14 @@ impl<S: Store> Vm<S> {
         }
         let source = self.store.with_string(arg0, |units| String::from_utf16_lossy(units));
         let eval_site = &at.f.eval_sites[usize::from(site)];
-        let func = compile_direct_eval(&source, eval_site, self.native_stack.max(4 << 20)).map_err(|e| match e {
+        let func = compile_direct_eval(&source, eval_site, self.native_stack).map_err(|e| match e {
             CompileError::Syntax(msg) => self.error(ErrorKind::Syntax, &msg),
             CompileError::TooDeep => self.error(ErrorKind::Range, "Maximum call stack size exceeded"),
             CompileError::TooLarge => self.error(ErrorKind::Range, "Script too large"),
             CompileError::Unsupported(what) => Halt::Unsupported(what),
         })?;
-        let loaded_id = self.load_with_origin(&func, at.origin.clone()).map_err(|_| self.error(ErrorKind::Range, "Script load failed"))?;
+        let eval_origin = ScriptOrigin { name: Rc::from(""), withheld: at.origin.withheld };
+        let loaded_id = self.load_with_origin(&func, eval_origin).map_err(|_| self.error(ErrorKind::Range, "Script load failed"))?;
         let registers = self.store.registers();
         if top + 2 + RESERVE > registers.len() {
             return Err(Halt::Unsupported("a register stack this small"));

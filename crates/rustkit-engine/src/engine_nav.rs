@@ -1,6 +1,62 @@
 use super::*;
 
 impl Engine {
+    /// Apply the same microtask limit and focus-aware selector matching to frames and top-level documents.
+    pub(super) fn configure_script_access(&self, id: EngineViewId, bindings: &DomBindings) {
+        bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
+        // Script's `matches(':focus')` reads the view's focus as the
+        // cascade does (CH2.E22).
+        let lay = self.views.get(&id).map(|view| view.lay.clone());
+        bindings.set_selector_matcher(Rc::new(move |node, selector, checked| {
+            // Only a selector that names a focus pseudo-class reads it:
+            // a `querySelectorAll` of anything else clones nothing.
+            let _focus = lay
+                .as_ref()
+                .filter(|_| selector.contains(":focus"))
+                .map(|lay| WalkFocusScope::enter(lay.focus_chain.borrow().clone(), lay.focus_visible.get()));
+            SelectorMatcher.node_matches(node, selector, checked)
+        }));
+    }
+
+    /// Install the hooks shared by URL and in-memory loads before setting the document.
+    fn configure_document_bindings(&mut self, id: EngineViewId, bindings: &DomBindings) -> Result<(), EngineError> {
+        // navigator reports the identity this engine's requests send
+        // (docs/NETWORK_IDENTITY.md); the profile is already installed.
+        if self.config.user_agent != identity::user_agent() {
+            bindings
+                .set_user_agent(&self.config.user_agent)
+                .map_err(|e| EngineError::JsError(e.to_string()))?;
+        }
+        // A capture (animations disabled for determinism) reads a page clock with no real time in it.
+        bindings.set_deterministic_clock(self.config.deterministic_page_clock);
+        bindings.set_grid_frame_stamps(self.config.grid_frame_stamps);
+        self.configure_script_access(id, bindings);
+        bindings.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
+        bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
+        bindings.set_media_playback(self.media_backend.is_some());
+        bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
+        bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(
+            &self.images_of(id),
+            self.lctx.canvas_svgs.clone(),
+            self.views.get(&id).map(|view| view.lay.clone()),
+        )));
+        if self.config.nested_contexts {
+            if let Err(e) = bindings.enable_frames() {
+                warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
+            }
+        }
+        if self.config.webassembly {
+            if let Err(e) = bindings.enable_webassembly() {
+                warn!(error = %e, "WebAssembly did not install");
+            }
+        }
+        if let Some(view) = self.views.get_mut(&id) {
+            view.canvases = Some(bindings.canvas_source());
+            view.blob_urls = Some(bindings.blob_urls());
+        }
+        Ok(())
+    }
+
     /// The default action of a click on a link: the URL to load, or `None`
     /// when there is nothing to load because the link was handled here. A
     /// URL that differs from the document's only in its fragment scrolls
@@ -1169,52 +1225,7 @@ impl Engine {
                 view.page_audible = false;
                 bindings.set_close_rights(view.close_rights);
             }
-            // navigator reports the identity this engine's requests send
-            // (docs/NETWORK_IDENTITY.md); the profile is already installed.
-            if self.config.user_agent != identity::user_agent() {
-                bindings
-                    .set_user_agent(&self.config.user_agent)
-                    .map_err(|e| EngineError::JsError(e.to_string()))?;
-            }
-            // A capture (animations disabled for determinism) reads a page clock with no real time in it.
-            bindings.set_deterministic_clock(self.config.deterministic_page_clock);
-            bindings.set_grid_frame_stamps(self.config.grid_frame_stamps);
-            bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
-            // Script's `matches(':focus')` reads the view's focus as the
-            // cascade does (CH2.E22).
-            let lay = self.views.get(&id).map(|view| view.lay.clone());
-            bindings.set_selector_matcher(Rc::new(move |node, selector, checked| {
-                // Only a selector that names a focus pseudo-class reads it:
-                // a `querySelectorAll` of anything else clones nothing.
-                let _focus = lay
-                    .as_ref()
-                    .filter(|_| selector.contains(":focus"))
-                    .map(|lay| WalkFocusScope::enter(lay.focus_chain.borrow().clone(), lay.focus_visible.get()));
-                SelectorMatcher.node_matches(node, selector, checked)
-            }));
-            bindings.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
-            bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
-            bindings.set_media_playback(self.media_backend.is_some());
-            bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
-            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(
-                &self.images_of(id),
-                self.lctx.canvas_svgs.clone(),
-                self.views.get(&id).map(|view| view.lay.clone()),
-            )));
-            if self.config.nested_contexts {
-                if let Err(e) = bindings.enable_frames() {
-                    warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
-                }
-            }
-            if self.config.webassembly {
-                if let Err(e) = bindings.enable_webassembly() {
-                    warn!(error = %e, "WebAssembly did not install");
-                }
-            }
-            if let Some(view) = self.views.get_mut(&id) {
-                view.canvases = Some(bindings.canvas_source());
-                view.blob_urls = Some(bindings.blob_urls());
-            }
+            self.configure_document_bindings(id, &bindings)?;
 
             bindings
                 .set_document(document.clone())
@@ -1330,16 +1341,22 @@ impl Engine {
         // Initial layout and render (inline data:-sourced faces first; the
         // remote ones arrive with the other subresources below)
         self.load_local_web_fonts(id);
-        // ...unless the document links stylesheets. Those block rendering
-        // (as in Chrome), so a layout now would cascade the whole page
-        // without its sheets only for the sheets relayout to redo it:
-        // the first of three full cascades per load on wikipedia.
+        // ...unless the document links render-blocking stylesheets (matching the viewport's
+        // `media` query). Non-matching sheets like `media="print"` do not block first paint.
+        let viewport = self.view_viewport(id);
         let defer = self
             .views
             .get(&id)
             .and_then(|v| {
                 let doc = v.document.as_ref()?;
-                Some(!self.discover_external_stylesheets(doc, v.url.as_ref()).is_empty())
+                Some(
+                    self.discover_stylesheet_links(doc, v.url.as_ref())
+                        .iter()
+                        .any(|link| {
+                            doc.get_node(link.owner)
+                                .is_none_or(|n| load_schedule::stylesheet_media_matches(&n, viewport))
+                        }),
+                )
             })
             .unwrap_or(false);
         if let Some(view) = self.views.get_mut(&id) {
@@ -1754,51 +1771,7 @@ impl Engine {
             if let Some(view) = self.views.get_mut(&id) {
                 view.page_audible = false;
             }
-            // navigator reports the identity this engine's requests send
-            // (docs/NETWORK_IDENTITY.md); the profile is already installed.
-            if self.config.user_agent != identity::user_agent() {
-                bindings
-                    .set_user_agent(&self.config.user_agent)
-                    .map_err(|e| EngineError::JsError(e.to_string()))?;
-            }
-            bindings.set_deterministic_clock(self.config.deterministic_page_clock);
-            bindings.set_grid_frame_stamps(self.config.grid_frame_stamps);
-            bindings.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
-            // Script's `matches(':focus')` reads the view's focus as the
-            // cascade does (CH2.E22).
-            let lay = self.views.get(&id).map(|view| view.lay.clone());
-            bindings.set_selector_matcher(Rc::new(move |node, selector, checked| {
-                // Only a selector that names a focus pseudo-class reads it:
-                // a `querySelectorAll` of anything else clones nothing.
-                let _focus = lay
-                    .as_ref()
-                    .filter(|_| selector.contains(":focus"))
-                    .map(|lay| WalkFocusScope::enter(lay.focus_chain.borrow().clone(), lay.focus_visible.get()));
-                SelectorMatcher.node_matches(node, selector, checked)
-            }));
-            bindings.set_canvas_text_measurer(Some(canvas_paint::text_measurer()));
-            bindings.set_media_can_play(Some(Box::new(media::can_play_type)));
-            bindings.set_media_playback(self.media_backend.is_some());
-            bindings.set_dialog_handler(Some(self.dialog_forwarder(id)));
-            bindings.set_canvas_image_loader(Some(canvas_paint::image_loader(
-                &self.images_of(id),
-                self.lctx.canvas_svgs.clone(),
-                self.views.get(&id).map(|view| view.lay.clone()),
-            )));
-            if self.config.nested_contexts {
-                if let Err(e) = bindings.enable_frames() {
-                    warn!(error = %e, "nested browsing contexts: the frame bindings did not install");
-                }
-            }
-            if self.config.webassembly {
-                if let Err(e) = bindings.enable_webassembly() {
-                    warn!(error = %e, "WebAssembly did not install");
-                }
-            }
-            if let Some(view) = self.views.get_mut(&id) {
-                view.canvases = Some(bindings.canvas_source());
-                view.blob_urls = Some(bindings.blob_urls());
-            }
+            self.configure_document_bindings(id, &bindings)?;
 
             bindings
                 .set_document(document.clone())

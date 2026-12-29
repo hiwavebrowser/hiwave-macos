@@ -364,16 +364,7 @@ impl layout_ctx::LayoutCtx {
                 // (CH2.B3: the painter used to put ButtonFace back under
                 // every alpha-0 button, so chrome.html's transparent
                 // expanders and lock buttons painted as white blocks).
-                let button_like = tag_name == "button"
-                    || (tag_name == "input"
-                        && attributes.get("type").is_some_and(|t| {
-                            matches!(t.to_ascii_lowercase().as_str(), "button" | "submit" | "reset")
-                        }));
-                style.background_color = if button_like {
-                    rustkit_css::Color::new(239, 239, 239, 1.0)
-                } else {
-                    rustkit_css::Color::WHITE
-                };
+                apply_ua_control_defaults(tag_name, attributes, &mut style);
                 if tag_name == "textarea" {
                     style.font_family = "monospace".to_string();
                 }
@@ -485,6 +476,8 @@ impl layout_ctx::LayoutCtx {
                 // unset and `hr { border-style: solid }` took medium there
                 // (CH2.B18 R1: 1/3/3/3, height 4). Inset paints as solid here.
                 style.display = rustkit_css::Display::Block;
+                style.overflow_x = rustkit_css::Overflow::Hidden;
+                style.overflow_y = rustkit_css::Overflow::Hidden;
                 let one = rustkit_css::Length::Px(1.0);
                 let gray = rustkit_css::Color::new(128, 128, 128, 1.0);
                 style.border_top_width = one.clone();
@@ -602,36 +595,27 @@ impl layout_ctx::LayoutCtx {
             "colgroup" => {
                 style.display = rustkit_css::Display::TableColumnGroup;
             }
-            // Media
-            "img" => {
+            // Media (Chrome 148 UA sheet: `img, video, canvas { overflow: clip }`, `svg:not(:root) { overflow: hidden }`).
+            "img" | "canvas" => {
                 style.display = rustkit_css::Display::Inline;
+                style.overflow_x = rustkit_css::Overflow::Clip; style.overflow_y = rustkit_css::Overflow::Clip;
             }
-            // MEDIA-AVF M1.1 (Chrome 148's UA sheet): `video { object-fit: contain }`,
-            // and an `<audio>` without `controls` is not displayed.
             "video" => {
                 style.display = rustkit_css::Display::Inline;
                 style.object_fit = "contain".to_string();
+                style.overflow_x = rustkit_css::Overflow::Clip; style.overflow_y = rustkit_css::Overflow::Clip;
             }
             "audio" => {
-                style.display = if attributes.contains_key("controls") {
-                    rustkit_css::Display::Inline
-                } else {
-                    rustkit_css::Display::None
-                };
+                style.display = if attributes.contains_key("controls") { rustkit_css::Display::Inline } else { rustkit_css::Display::None };
             }
-            "canvas" => {
-                style.display = rustkit_css::Display::Inline;
-            }
-            // Chrome's UA sheet has no display rule for <svg>: an inline
-            // svg is an inline-level replaced element. The `_ => {}`
-            // fallback below leaves ComputedStyle's default (Block), which
-            // made every inline svg a block — and, being childless with no
-            // visible styling, a dropped one.
             "svg" => {
                 style.display = rustkit_css::Display::Inline;
+                style.overflow_x = rustkit_css::Overflow::Hidden; style.overflow_y = rustkit_css::Overflow::Hidden;
             }
             "iframe" => {
                 style.display = rustkit_css::Display::Inline;
+                style.overflow_x = rustkit_css::Overflow::Clip;
+                style.overflow_y = rustkit_css::Overflow::Clip;
                 // `iframe { border: 2px inset }` (Chrome 148: 2px inset,
                 // currentColor), with nested browsing contexts on only.
                 // The paint styles have no `inset` (rustkit-css
@@ -945,13 +929,15 @@ impl layout_ctx::LayoutCtx {
             css_wide::CssWideScope::note_ua(&style);
         }
 
-        // HTML presentational hints for tables (HTML §15.3.8): declarations
-        // that sit above the UA defaults and below every author rule.
-        let mut hints = table_presentational_hints(&lower_tag(tag_name), attributes);
+        // HTML presentational hints (tables HTML §15.3.8, replaced aspect-ratio §15.4.2):
+        // declarations that sit above the UA defaults and below every author rule.
+        let lower_t = lower_tag(tag_name);
+        let mut hints = table_presentational_hints(&lower_t, attributes);
+        replaced_aspect_ratio_hints(&lower_t, attributes, &mut hints);
         if self.nested_contexts.get() {
-            hints.extend(frame_presentational_hints(&lower_tag(tag_name), attributes));
+            hints.extend(frame_presentational_hints(&lower_t, attributes));
         }
-        lists::list_hints(&lower_tag(tag_name), attributes, sib.type_index == 0, &mut hints);
+        lists::list_hints(&lower_t, attributes, sib.type_index == 0, &mut hints);
         for (property, value) in &hints {
             if lists::apply_hint(&mut style, parent_style, property, value) {
                 continue;

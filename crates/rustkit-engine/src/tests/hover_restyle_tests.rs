@@ -611,9 +611,7 @@ fn large_page(miss: bool) -> String {
 }
 
 /// Timing, not a check: `--release -- --ignored --nocapture
-/// zz_timing_of_a_hover_on_a_large_page`, once with the default and once
-/// with `RUSTKIT_RESTYLE_REPAINT=0` (every pointer restyle laid out, as
-/// before the short path). Prints the median milliseconds of a pointer move
+/// zz_timing_of_a_hover_on_a_large_page`. Prints the median milliseconds of a pointer move
 /// onto a card and off it, of the same on the page whose hover changes a
 /// height, and of a relayout nobody named.
 #[test]

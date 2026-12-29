@@ -1,7 +1,6 @@
 //! `JsRuntime::keep_function` / `call_kept`: the embedder keeps a function and calls it by handle (the
 //! worker host keeps the prelude's entry points this way).
 
-#![cfg(feature = "boa")]
 use rustkit_js::{JsRuntime, JsValue};
 
 /// A handle belongs to the runtime that issued it: another runtime refuses it instead of calling its own
@@ -27,8 +26,8 @@ fn a_kept_function_survives_its_global_and_a_collection() {
     let kept = rt.keep_function("__k").unwrap();
     rt.evaluate_script("delete globalThis.__k; var junk = []; for (var i = 0; i < 20000; i++) junk.push({ i: i }); junk = null;")
         .unwrap();
-    boa_gc::force_collect();
-    boa_gc::force_collect();
+    rustkit_js::collect();
+    rustkit_js::collect();
     let got = rt.call_kept(kept, &[JsValue::String("x".into())]);
     assert!(matches!(got, Ok(JsValue::String(ref s)) if s == "42:x"), "{got:?}");
 }

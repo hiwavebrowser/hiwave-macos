@@ -33,7 +33,7 @@ pub(super) fn write<'s, const FAST: bool, S: Store>(cx: &'s Scope<'_, S>, value:
     cx.define(holder, names::EMPTY, value, Attrs::DATA)?;
     let replacer = call.then_some(replacer);
     let (register, open, raw) = (register(cx)?, Open::new(NEAR), cx.key(RAW_JSON)?);
-    let writer = Writer { cx, holder, value: register, open, replacer, list, gap, to_json, raw, limit, levels: Vec::new(), out: Vec::new() };
+    let writer = Writer { cx, holder, value: register, open, replacer, list, gap, to_json, raw, limit, levels: Vec::new(), out: Vec::new(), overflow: false };
     match writer.write()? {
         Some(text) => cx.string_units(&text),
         None => Ok(cx.undefined()),
@@ -88,7 +88,13 @@ fn gap<S: Store>(outer: &Scope<'_, S>, space: Local) -> Result<Option<Vec<u16>>,
 /// cost of what was passed over. Once `out` is longer than `limit` the rest is left out: the caller looks at the length
 /// before it uses the text.
 pub(super) fn quote(out: &mut Vec<u16>, units: &[u16], limit: usize, charge: impl Fn(u32) -> Result<(), Halt>) -> Result<(), Halt> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push(u16::from(b'"'));
+    if out.len().saturating_add(units.len()).saturating_add(1) > limit {
+        // Reserve one extra slot past `limit` so the caller detects overflow without allocating `units`.
+        out.resize(limit + 1, b'"' as u16);
+        return Ok(());
+    }
     let mut at = 0;
     while at < units.len() && out.len() <= limit {
         let part = &units[at..units.len().min(at + CHUNK)];
@@ -115,7 +121,15 @@ pub(super) fn quote(out: &mut Vec<u16>, units: &[u16], limit: usize, charge: imp
                 continue;
             }
             _ => {
-                push(out, &format!("\\u{unit:04x}"));
+                let u = unit as usize;
+                out.extend([
+                    b'\\' as u16,
+                    b'u' as u16,
+                    u16::from(HEX[(u >> 12) & 0xF]),
+                    u16::from(HEX[(u >> 8) & 0xF]),
+                    u16::from(HEX[(u >> 4) & 0xF]),
+                    u16::from(HEX[u & 0xF]),
+                ]);
                 continue;
             }
         };
@@ -164,34 +178,46 @@ struct Writer<'a, 'v, S: Store> {
     /// The containers under way, and whether anything was written into each.
     levels: Vec<(Level, bool)>,
     out: Vec<u16>,
+    overflow: bool,
 }
 
 impl<S: Store> Writer<'_, '_, S> {
+    fn note_overflow(&mut self) {
+        if self.out.len() > self.limit {
+            self.overflow = true;
+            self.out.clear();
+        }
+    }
+
     fn write(mut self) -> Result<Option<Vec<u16>>, Halt> {
         if !self.property(names::EMPTY)? {
             return Ok(None);
         }
+        self.note_overflow();
         while let Some((level, wrote)) = self.levels.last_mut() {
-            if self.out.len() > self.limit {
-                return Err(self.cx.range_error("Invalid string length"));
-            }
             if let Some(key) = level.next(self.cx)? {
                 let array = matches!(level.keys, Keys::Below(_));
                 if !self.property(key)? && array {
                     self.begin(key)?;
-                    push(&mut self.out, "null");
+                    if !self.overflow {
+                        push(&mut self.out, "null");
+                    }
                 }
+                self.note_overflow();
                 continue;
             }
             let (wrote, array) = (*wrote, matches!(level.keys, Keys::Below(_)));
             self.levels.pop();
-            if wrote {
-                self.line();
+            if !self.overflow {
+                if wrote {
+                    self.line();
+                }
+                self.out.push(u16::from(if array { b']' } else { b'}' }));
+                self.note_overflow();
             }
-            self.out.push(u16::from(if array { b']' } else { b'}' }));
             self.open.take(self.cx, self.levels.len(), self.holder)?;
         }
-        if self.out.len() > self.limit {
+        if self.overflow || self.out.len() > self.limit {
             return Err(self.cx.range_error("Invalid string length"));
         }
         Ok(Some(self.out))
@@ -258,24 +284,41 @@ impl<S: Store> Writer<'_, '_, S> {
         match kind {
             // Its text, as it is. The property is frozen, so it is still the one it was made with.
             Kind::Object if each.class(value) == Class::RawJson => {
-                let store = self.cx.store();
-                let text = store.own(each.peek(value), self.raw).ok_or(Halt::Unsupported("raw JSON without a text"))?;
-                store.with_string(text.value, |units| {
-                    self.out.extend_from_slice(units);
-                    self.cx.charge((units.len() / UNITS_PER_CHARGE) as u32)
-                })?;
+                if !self.overflow {
+                    let store = self.cx.store();
+                    let text = store.own(each.peek(value), self.raw).ok_or(Halt::Unsupported("raw JSON without a text"))?;
+                    store.with_string(text.value, |units| {
+                        self.out.extend_from_slice(units);
+                        self.cx.charge((units.len() / UNITS_PER_CHARGE) as u32)
+                    })?;
+                }
             }
             Kind::Object => {
                 drop(each);
                 self.enter(key)?;
             }
             Kind::String => {
-                let store = self.cx.store();
-                store.with_string(each.peek(value), |units| quote(&mut self.out, units, self.limit, |n| self.cx.charge(n)))?;
+                if !self.overflow {
+                    let store = self.cx.store();
+                    store.with_string(each.peek(value), |units| quote(&mut self.out, units, self.limit, |n| self.cx.charge(n)))?;
+                }
             }
-            Kind::Bool => push(&mut self.out, if each.to_boolean(value) { "true" } else { "false" }),
-            Kind::Null => push(&mut self.out, "null"),
-            _ => write_number(&mut self.out, each.to_number(value)?),
+            Kind::Bool => {
+                if !self.overflow {
+                    push(&mut self.out, if each.to_boolean(value) { "true" } else { "false" });
+                }
+            }
+            Kind::Null => {
+                if !self.overflow {
+                    push(&mut self.out, "null");
+                }
+            }
+            _ => {
+                let n = each.to_number(value)?;
+                if !self.overflow {
+                    write_number(&mut self.out, n);
+                }
+            }
         }
         Ok(true)
     }
@@ -293,7 +336,11 @@ impl<S: Store> Writer<'_, '_, S> {
         let each = cx.child();
         let array = each.is_array(self.value)?;
         let keys = if array {
-            Keys::Below(length_of(&each, self.value)?)
+            let len = length_of(&each, self.value)?;
+            if len > (self.limit as u64) / 2 {
+                return Err(each.range_error("Invalid string length"));
+            }
+            Keys::Below(len)
         } else {
             Keys::These(match &self.list {
                 Some(list) => list.clone(),

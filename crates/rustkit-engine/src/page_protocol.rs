@@ -1344,31 +1344,21 @@ impl EndpointSide {
                 engine.load_url_serving(view, url, nav_id, lend).await
             });
             let forward = |side: &std::cell::RefCell<&mut EndpointSide>| side.borrow_mut().forward_events(nav_id);
-            loop {
-                // Polled on the runtime's waker via the sleep below: a fetch
-                // that completes during the sleep is observed on the next poll.
-                // `yield_now` inside the load returns Pending on the first poll
-                // and Ready on the next, so a frame sent before that yield is
-                // forwarded before the load continues into scripts.
-                let polled = std::future::Future::poll(
-                    load.as_mut(),
-                    &mut std::task::Context::from_waker(futures::task::noop_waker_ref()),
-                );
-                match polled {
-                    std::task::Poll::Ready(result) => {
-                        let failed = result.as_ref().err().map(|e| e.to_string());
-                        if let Some(e) = &failed {
-                            tracing::error!(error = %e, "Failed to load URL");
-                        }
-                        forward(&side);
-                        break failed;
-                    }
-                    std::task::Poll::Pending => {
-                        forward(&side);
-                        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
-                    }
-                }
+            let result = std::future::poll_fn(|cx| {
+                // Poll with the runtime's real waker so I/O and timer completions wake
+                // the load immediately without a 2 ms busy-sleep loop. `yield_now` inside
+                // the load wakes `cx` and returns Pending once, letting `forward` publish
+                // the frame before the load continues into scripts.
+                let polled = std::future::Future::poll(load.as_mut(), cx);
+                forward(&side);
+                polled
+            })
+            .await;
+            let failed = result.as_ref().err().map(|e| e.to_string());
+            if let Some(e) = &failed {
+                tracing::error!(error = %e, "Failed to load URL");
             }
+            failed
         };
         self.end_uncommitted_nav(engine, nav_id, failed);
     }
@@ -1805,6 +1795,13 @@ impl EndpointSide {
         }
     }
 
+    /// Takes what came meanwhile behind the rest of the portion, and says whether the page is left by a
+    /// command that waits (a load's safe point may have taken it already, `serve_mid_load`).
+    fn is_left_meanwhile(&mut self) -> bool {
+        self.deferred.extend(self.rx.try_iter());
+        self.deferred.iter().any(PageCmd::leaves_the_page)
+    }
+
     /// The content thread's loop. One current-thread runtime, already
     /// entered by the caller: timers and fetches progress on every idle wait.
     pub(crate) async fn run(&mut self, engine: &mut Engine) {
@@ -1842,19 +1839,26 @@ impl EndpointSide {
                 if cmds.is_empty() {
                     // A timer this turn's own timers set is aimed at its exact instant (to the
                     // microsecond), otherwise the whole-millisecond wait (LINKS-SLOW).
+                    // When the page is genuinely idle (no in-flight fetches/media/images/sockets,
+                    // not yielded for a frame, and a `cmd_wake` handle is wired so incoming
+                    // commands/input wake the thread immediately), park up to 2 s instead of
+                    // waking at 20 Hz.
+                    let can_idle_park = turn.in_flight == 0
+                        && !turn.yielded_for_frame
+                        && self.cmd_wake.is_some();
+                    let cap_ms = if can_idle_park { IDLE_PARK_CAP_MS } else { 50 };
                     let exact = exact_wait(turn.next_timer_ms, turn.next_timer_exact_us, self.visible);
-                    let wait = exact.unwrap_or_else(|| content_turn_wait(turn.next_timer_ms));
+                    let wait = exact.unwrap_or_else(|| content_turn_wait_capped(turn.next_timer_ms, cap_ms));
                     #[cfg(test)]
                     let wait = IDLE_WAIT.get().unwrap_or(wait);
                     let now = std::time::Instant::now();
                     let due = clock.deadline(now, wait);
                     // What ends this wait when no command or wake comes first: the page's next
-                    // timer or frame, or the loop's 50 ms cap with no timer (`idle_cap`) or with
+                    // timer or frame, or the loop's cap with no timer (`idle_cap`) or with
                     // a later one (`cap`).
-                    // An exact wait is capped at 50 ms too.
                     wake_reason = match turn.next_timer_ms {
                         None => "idle_cap",
-                        Some(ms) if ms > 50 => "cap",
+                        Some(ms) if ms > cap_ms => "cap",
                         Some(_) => "timer",
                     };
                     if due <= now {
@@ -1905,11 +1909,17 @@ impl EndpointSide {
             // order (LAT15).
             self.deferred.extend(cmds);
             wake_reason = "after_cmd";
-            while let Some(cmd) = self.deferred.pop_front() {
+            // LEAVING-BETWEEN-COMMANDS: one step can take seconds. The portion ends where a navigation or a
+            // close has come meanwhile: the next one drops the pointer input before it (`coalesce`).
+            for _ in 0..self.deferred.len() {
+                let Some(cmd) = self.deferred.pop_front() else { break };
                 let close = matches!(cmd, PageCmd::Close);
                 self.apply_async(engine, cmd).await;
                 if close {
                     return;
+                }
+                if self.is_left_meanwhile() {
+                    break;
                 }
             }
         }
@@ -1969,13 +1979,22 @@ thread_local! {
 /// time.) parity-capture's live loop paces with this function, so a
 /// headless capture paces as the app does.
 
+/// Maximum idle park duration (ms) when a page has no pending timers, no
+/// in-flight network/image/media work, and a `cmd_wake` notifier is installed
+/// so incoming commands or input still wake the content thread immediately.
+const IDLE_PARK_CAP_MS: u64 = 2_000;
+
 pub fn content_turn_wait(next_timer_ms: Option<u64>) -> std::time::Duration {
+    content_turn_wait_capped(next_timer_ms, 50)
+}
+
+pub(crate) fn content_turn_wait_capped(next_timer_ms: Option<u64>, cap_ms: u64) -> std::time::Duration {
     // The 2 ms floor is for a page whose timer is always due (a wait of 0): a timer due in 1 ms is
     // waited for 1 ms (LINKS-SLOW).
     let ms = match next_timer_ms {
         Some(0) => 2,
-        Some(ms) => ms.min(50),
-        None => 50,
+        Some(ms) => ms.min(cap_ms),
+        None => cap_ms,
     };
     std::time::Duration::from_millis(ms)
 }
@@ -2498,6 +2517,13 @@ fn translate_events(
         pending.extend(mapped);
     }
     pending
+}
+
+impl PageCmd {
+    /// Whether the view gets another document, or none, by this one.
+    fn leaves_the_page(&self) -> bool {
+        matches!(self, PageCmd::Navigate { .. } | PageCmd::LoadHtml { .. } | PageCmd::Reload { .. } | PageCmd::Close)
+    }
 }
 
 /// A 60 Hz frame, in microseconds: wheel steps whose marks fall in one

@@ -35,7 +35,7 @@ use crate::devtools_service::{
     ask_console as devtools_ask_console, ask_network as devtools_ask_network, watch as devtools_watch, DevtoolsCount, DevtoolsCounters,
 };
 use crate::inspector::Inspector;
-use crate::{DevtoolsAnswer, DevtoolsQuery, EngineBuilder, EngineViewId, PageCmd, PageEvent, PageInput};
+use crate::{DevtoolsAnswer, DevtoolsQuery, EngineBuilder, PageCmd, PageEvent, PageInput};
 
 /// `HIWAVE_CONTENT_THREAD=1` (or true/on/yes). Anything else, including an
 /// unset variable, leaves the page on the window thread.
@@ -80,8 +80,6 @@ struct Boot {
     /// The view's Inspector, for reads the page need not answer.
     inspector: Arc<Inspector>,
     devtools_counters: Arc<DevtoolsCounters>,
-    #[allow(dead_code)]
-    view: EngineViewId,
     thread: std::thread::ThreadId,
 }
 
@@ -152,6 +150,7 @@ impl CmdSender {
 pub struct PageAccessibility {
     cmd: CmdSender,
     generation: Arc<AtomicU64>,
+    cached: Mutex<Option<(u64, Option<Arc<rustkit_a11y::AxSnapshot>>)>>,
 }
 
 impl rustkit_viewhost::AccessibilitySource for PageAccessibility {
@@ -159,24 +158,39 @@ impl rustkit_viewhost::AccessibilitySource for PageAccessibility {
         self.generation.load(Ordering::Acquire)
     }
 
-    /// Waits at most `wait` for the answer (`None` past it, or once the
-    /// page is gone): the window thread waits inside the platform's
-    /// question, so the wait is short and bounded, and only taken when
-    /// the window's tree is not of the current generation.
+    /// Returns the cached snapshot in O(1) when its generation is current;
+    /// otherwise waits at most `wait` for the content thread to answer with
+    /// exponential backoff instead of busy-sleeping at a fixed 200 us rate.
     fn build(&self, wait: Duration) -> Option<Arc<rustkit_a11y::AxSnapshot>> {
+        let gen_now = self.generation.load(Ordering::Acquire);
+        if let Ok(guard) = self.cached.lock() {
+            if let Some((cached_gen, snapshot)) = guard.as_ref() {
+                if *cached_gen == gen_now {
+                    return snapshot.clone();
+                }
+            }
+        }
         let (reply, mut rx) = oneshot::channel();
         self.cmd.send(PageCmd::AccessibilityNow { reply }).ok()?;
         let deadline = Instant::now() + wait;
+        let mut step = Duration::from_micros(50);
         loop {
             match rx.try_recv() {
-                Ok(tree) => return tree,
+                Ok(tree) => {
+                    if let Ok(mut guard) = self.cached.lock() {
+                        *guard = Some((gen_now, tree.clone()));
+                    }
+                    return tree;
+                }
                 Err(oneshot::error::TryRecvError::Closed) => return None,
                 Err(oneshot::error::TryRecvError::Empty) => {}
             }
-            if Instant::now() >= deadline {
+            let now = Instant::now();
+            if now >= deadline {
                 return None;
             }
-            std::thread::sleep(Duration::from_micros(200));
+            std::thread::sleep(step.min(deadline - now));
+            step = (step * 2).min(Duration::from_millis(1));
         }
     }
 }
@@ -271,7 +285,6 @@ impl ContentThread {
                         canceller,
                         inspector,
                         devtools_counters: endpoint.devtools_counters(),
-                        view,
                         thread: std::thread::current().id(),
                     }));
                     let (parked, unparked) = (Arc::clone(&progress), Arc::clone(&progress));
@@ -549,6 +562,7 @@ impl ContentThread {
         PageAccessibility {
             cmd: self.cmd.clone(),
             generation: Arc::clone(&self.accessibility_generation),
+            cached: Mutex::new(None),
         }
     }
 
@@ -2850,6 +2864,52 @@ mod tests {
         let (stop_reply, _) = oneshot::channel();
         let out = coalesce(vec![mv(1.0), PageCmd::Stop { reply: stop_reply }]);
         assert_eq!(out.len(), 2, "a Stop dropped the move");
+    }
+
+    /// LEAVING-BETWEEN-COMMANDS: a navigation or a close that comes while the page works through a portion
+    /// of commands is seen before the next of them, so the clicks and moves before it are not run on a page
+    /// the user has left. Only one in the same portion was seen: eight pointer steps of 1.8 s each ran
+    /// before a navigation on a heavy page.
+    #[test]
+    fn a_navigation_drops_the_pointer_input_left_of_the_portion_at_work() {
+        click_left_behind(|page| drop(page.load_html("<p>next</p>")));
+    }
+
+    #[test]
+    fn a_close_drops_the_pointer_input_left_of_the_portion_at_work() {
+        click_left_behind(ContentThread::shutdown);
+    }
+
+    /// `leave` comes while the page works on a portion with a click still in it: that click does nothing.
+    fn click_left_behind(leave: impl FnOnce(&ContentThread)) {
+        let page = page();
+        let mut loaded = page.load_html("<body style='margin:0'><a href='https://next.test/' style='display:block;height:100px'>next</a>");
+        assert!(wait_recv(&mut loaded, Duration::from_secs(60)).unwrap().is_ok());
+        let hold = || {
+            let ((held, is_held), (let_go, release)) = (mpsc::channel(), mpsc::channel());
+            page.enqueue(PageCmd::HoldUntil { held, release, gave_up: Arc::default() });
+            (is_held, let_go)
+        };
+        let on = |is_held: mpsc::Receiver<()>| is_held.recv_timeout(Duration::from_secs(60)).expect("the page is held");
+        let click = || {
+            let (reply, outcome) = oneshot::channel();
+            page.enqueue(PageCmd::Input(PageInput::Click { x: 20.0, y: 20.0, reply }));
+            outcome
+        };
+        // What waits behind the first hold is one portion: a click, the second hold, a click.
+        let (first, go) = hold();
+        on(first);
+        let mut before = click();
+        let (second, go_second) = hold();
+        let mut after = click();
+        drop(go);
+        on(second);
+        leave(&page);
+        drop(go_second);
+        let before = wait_recv(&mut before, Duration::from_secs(60)).expect("an answer");
+        assert!(before.navigate.is_some(), "with nothing to leave for, a click counts");
+        let after = wait_recv(&mut after, Duration::from_secs(60)).expect("an answer");
+        assert!(after.navigate.is_none(), "the click ran on the page being left: {after:?}");
     }
 
     fn poll_until(page: &ContentThread, budget: Duration, mut done: impl FnMut(&[PageEvent]) -> bool) -> Vec<PageEvent> {

@@ -495,3 +495,80 @@ fn removing_the_source_buffer_it_waits_for_answers_as_chrome() {
          steps.end = r.state();",
     );
 }
+
+#[test]
+fn video_inside_shadow_root_opens_media_source_and_builds_controls() {
+    let mut page = Page::open();
+    let got = page.case_without_decoder(
+        r#"
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const shadow = host.attachShadow({ mode: 'open' });
+        const v = document.createElement('video');
+        v.setAttribute('controls', '');
+        shadow.appendChild(v);
+        const ms = new MediaSource();
+        const url = URL.createObjectURL(ms);
+        const opened = new Promise(resolve => ms.addEventListener('sourceopen', () => resolve(ms.readyState), { once: true }));
+        v.src = url;
+        const state = await opened;
+        return { state };
+        "#,
+    );
+    assert_eq!(got["state"], "open", "shadow <video> never opened MediaSource: {got:#}");
+    let view = page.engine.views.get(&page.view).expect("view");
+    let doc = view.document.as_ref().expect("document");
+    let shadow_videos = doc.get_elements_by_tag_name_shadow_including("video");
+    assert_eq!(shadow_videos.len(), 1, "expected 1 video inside shadow root");
+    assert!(
+        shadow_videos[0].shadow_root().is_some(),
+        "controls UA shadow root should be attached to <video controls> inside an author shadow root"
+    );
+}
+
+#[test]
+fn video_inside_shadow_root_attaches_media_source_and_controls() {
+    let mut page = Page::open();
+    let got = page.case(
+        r#"
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const shadow = host.attachShadow({ mode: 'open' });
+        const v = document.createElement('video');
+        v.setAttribute('controls', '');
+        shadow.appendChild(v);
+        const ms = new MediaSource();
+        const url = URL.createObjectURL(ms);
+        const opened = new Promise(resolve => ms.addEventListener('sourceopen', resolve, { once: true }));
+        v.src = url;
+        await opened;
+        const sb = ms.addSourceBuffer('video/mp4; codecs="avc1.42E01E"');
+        const append = async (path) => {
+            const bytes = await (await fetch(path)).arrayBuffer();
+            const done = new Promise(resolve => sb.addEventListener('updateend', resolve, { once: true }));
+            sb.appendBuffer(bytes);
+            await done;
+        };
+        await append('/v64/init.mp4');
+        await append('/v64/seg1.m4s');
+        await sleep(200);
+        return { rs: v.readyState, w: v.videoWidth, h: v.videoHeight, buffered: v.buffered.length };
+        "#,
+    );
+    assert!(got["rs"].as_u64().unwrap_or(0) >= 2, "shadow <video> never loaded metadata: {got:#}");
+    assert_eq!(got["w"], 64, "shadow <video> videoWidth: {got:#}");
+    assert_eq!(got["h"], 48, "shadow <video> videoHeight: {got:#}");
+    assert!(got["buffered"].as_u64().unwrap_or(0) >= 1, "shadow <video> buffered: {got:#}");
+    let view = page.engine.views.get(&page.view).expect("view");
+    let doc = view.document.as_ref().expect("document");
+    let shadow_videos = doc.get_elements_by_tag_name_shadow_including("video");
+    assert_eq!(shadow_videos.len(), 1, "expected 1 video inside shadow root");
+    assert!(
+        shadow_videos[0].shadow_root().is_some(),
+        "controls UA shadow root should be attached to <video controls> inside an author shadow root"
+    );
+    assert!(
+        view.lay.media_sizes.borrow().contains_key(&shadow_videos[0].id.raw()),
+        "media_sizes should track the shadow-root video's dimensions"
+    );
+}

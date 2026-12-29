@@ -57,12 +57,26 @@ pub trait RootSource<W: Word> {
     /// reading panic. So does `visit` itself for a pointer at no object or one with the wrong tag, and that panic,
     /// inside the collector, ends the process.
     fn visit(&self, visit: &mut dyn FnMut(W) -> W);
+
+    /// Visits every root that may point into the nursery during a minor scavenge, storing what `visit` returns back.
+    /// `in_to(v)` returns true when `v` still resides in the nursery (to-space) after forwarding; once false, the
+    /// root has been promoted to old space (or is non-pointer) and need not be visited again in future scavenges
+    /// until overwritten. Default implementation visits all roots via [`Self::visit`].
+    fn visit_young(&self, _in_to: &dyn Fn(W) -> bool, visit: &mut dyn FnMut(W) -> W) {
+        self.visit(visit);
+    }
 }
 
 impl<W: Word> Heap<W> {
     /// Makes `source` part of the roots from now on, in place of any before it.
     pub fn set_root_source(&self, source: Rc<dyn RootSource<W>>) {
         self.outside.replace(Some(source));
+    }
+
+    /// Whether `value` currently points into the active nursery semispace.
+    #[inline]
+    pub fn is_young(&self, value: W) -> bool {
+        value.addr().is_some_and(|a| self.active.borrow().contains(a))
     }
 
     /// The address and header of the object `value` points at, if it points at one.
@@ -144,6 +158,67 @@ impl<W: Word> Heap<W> {
             unsafe { std::slice::from_raw_parts(std::ptr::with_exposed_provenance(at as usize), units as usize) };
         let _lent = Lent::to_reader(&self.lent);
         Some(f(slice))
+    }
+
+    /// Copies `units` directly into a data object starting at `first_word` plus `unit_offset` 16-bit units.
+    pub fn write_units(&self, object: W, first_word: u32, unit_offset: usize, units: &[u16]) -> bool {
+        const { assert!(cfg!(target_endian = "little"), "a word's lowest bits are its first unit") };
+        self.lent.assert_none("a write");
+        let Some((addr, header)) = self.object_at(object) else { return false };
+        let Some(end_units) = unit_offset.checked_add(units.len()) else { return false };
+        let words = u64::from(first_word) + (end_units as u64).div_ceil(4);
+        if header & DATA == 0 || words > header_slots(header) as u64 {
+            return false;
+        }
+        let at = addr + (HEADER_WORDS as u64 + u64::from(first_word)) * 8 + (unit_offset as u64) * 2;
+        // SAFETY: `words <= header_slots(header)` guarantees `[at, at + units.len() * 2)` lies inside this
+        // initialized data object, is 2-byte aligned, has no active loans (`assert_none`), and cannot overlap `units`.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                units.as_ptr(),
+                std::ptr::with_exposed_provenance_mut::<u16>(at as usize),
+                units.len(),
+            );
+        }
+        true
+    }
+
+    /// Copies `units` 16-bit units directly from `src` into `dst` without allocating an intermediate buffer.
+    pub fn copy_units(
+        &self,
+        dst: W,
+        dst_first: u32,
+        dst_unit_offset: usize,
+        src: W,
+        src_first: u32,
+        units: u32,
+    ) -> bool {
+        const { assert!(cfg!(target_endian = "little"), "a word's lowest bits are its first unit") };
+        self.lent.assert_none("a write");
+        let Some((dst_addr, dst_header)) = self.object_at(dst) else { return false };
+        let Some((src_addr, src_header)) = self.object_at(src) else { return false };
+        let Some(dst_end) = dst_unit_offset.checked_add(units as usize) else { return false };
+        let dst_words = u64::from(dst_first) + (dst_end as u64).div_ceil(4);
+        let src_words = u64::from(src_first) + u64::from(units).div_ceil(4);
+        if dst_header & DATA == 0
+            || src_header & DATA == 0
+            || dst_words > header_slots(dst_header) as u64
+            || src_words > header_slots(src_header) as u64
+        {
+            return false;
+        }
+        let dst_at = dst_addr + (HEADER_WORDS as u64 + u64::from(dst_first)) * 8 + (dst_unit_offset as u64) * 2;
+        let src_at = src_addr + (HEADER_WORDS as u64 + u64::from(src_first)) * 8;
+        // SAFETY: both ranges were bounds-checked against their respective data objects, are 2-byte aligned,
+        // and no loans exist. `ptr::copy` handles aliasing cleanly if `dst == src`.
+        unsafe {
+            std::ptr::copy(
+                std::ptr::with_exposed_provenance::<u16>(src_at as usize),
+                std::ptr::with_exposed_provenance_mut::<u16>(dst_at as usize),
+                units as usize,
+            );
+        }
+        true
     }
 
     pub fn shape_of(&self, object: W) -> Option<u64> {

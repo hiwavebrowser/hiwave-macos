@@ -3371,15 +3371,11 @@
                         0 2px 16px rgba(6, 182, 212, 0.15);
         }
 
-        /* Loading indicator enhancement */
-        @keyframes loadingGlow {
-            0%, 100% { box-shadow: 0 0 5px var(--accent); }
-            50% { box-shadow: 0 0 15px var(--accent-hover); }
-        }
-
+        /* Loading indicator enhancement: static glow + pure transform pulse
+           avoids 60 Hz full-window blur-shadow repaints while pages load. */
         .loading-indicator.active {
-            animation: loadingPulse 1.5s ease-in-out infinite,
-                       loadingGlow 2s ease-in-out infinite;
+            box-shadow: 0 0 8px var(--accent);
+            animation: loadingPulse 1.5s ease-in-out infinite;
         }
 
         /* Context menu entrance bounce */

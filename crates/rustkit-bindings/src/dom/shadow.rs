@@ -136,6 +136,7 @@ pub(super) fn install(
                     Some(name) => id_list(shadow_including_named(&node, name)),
                     None => JsValue::Null,
                 },
+                Some("defined") => id_list(shadow_including_defined(document, &node)),
                 Some("define") => {
                     if let Some(name) = string_arg(args, 3) {
                         document.define_custom_element(name);
@@ -231,6 +232,34 @@ fn event_path(start: &Rc<rustkit_dom::Node>, composed: bool) -> String {
             root = tree_root(&cur);
         }
     }
+}
+
+/// All elements at or under `root` whose local name is in `document`'s defined custom elements set,
+/// in shadow-including tree order. Iterative stack, O(1) HashSet check per element (zero CSS selector
+/// parsing and zero JS wrapper allocations for non-custom elements).
+fn shadow_including_defined(
+    document: &rustkit_dom::Document,
+    root: &Rc<rustkit_dom::Node>,
+) -> Vec<Rc<rustkit_dom::Node>> {
+    let mut out = Vec::new();
+    if !document.has_any_defined_custom_elements() {
+        return out;
+    }
+    let mut stack = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        if node.is_element() {
+            if node.tag_name().is_some_and(|tag| document.has_defined_custom_element(tag)) {
+                out.push(node.clone());
+            }
+            stack.extend(node.children().into_iter().rev());
+            if let Some(shadow) = node.shadow_root() {
+                stack.push(shadow);
+            }
+        } else {
+            stack.extend(node.children().into_iter().rev());
+        }
+    }
+    out
 }
 
 /// The elements named `name` (a local name) under `root`, in shadow-including tree order. An explicit

@@ -25,22 +25,6 @@ addEventListener('message', function (e) { if (e.data === 'both') postMessage('l
 postMessage('ready');
 ";
 
-fn b64(bytes: &[u8]) -> String {
-    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for c in bytes.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            if i <= c.len() {
-                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
 pub(super) fn bound() -> DomBindings {
     let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
     b.set_document(Rc::new(
@@ -72,7 +56,7 @@ pub(super) fn serve(b: &DomBindings, source: &str) {
                 status: 200,
                 status_text: "OK".into(),
                 headers: vec![("content-type".into(), "text/javascript".into())],
-                body_b64: b64(source.as_bytes()),
+                body: source.as_bytes().to_vec(),
                 kind: "basic".into(),
                 redirected: false,
             },
@@ -306,7 +290,7 @@ fn observe(key: &str, file: &str, post: Option<&str>) -> serde_json::Value {
                     status,
                     status_text: "".into(),
                     headers: vec![("content-type".into(), content_type.into())],
-                    body_b64: b64(body.as_bytes()),
+                    body: body.as_bytes().to_vec(),
                     kind: "basic".into(),
                     redirected: false,
                 },
@@ -913,4 +897,61 @@ fn worker_inherits_webassembly_flag_and_stays_disabled_by_default() {
         assert!(pump_until(&b_on, "got !== null"), "no answer from wasm-enabled worker");
         assert_eq!(ev(&b_on, "String(got)"), "object:42");
     }
+}
+
+#[test]
+fn worker_exposes_media_player_globals_and_transfers_binary_buffers() {
+    let b = bound();
+    b.evaluate(
+        "var got = null, w = new Worker('http://a.test/media_worker.js'); \
+         w.onmessage = function (e) { got = e.data; };",
+    )
+    .unwrap();
+    serve(
+        &b,
+        "self.onmessage = function (e) { \
+           var u = new Uint8Array(e.data.buf); \
+           var ok = u.length === 262144; \
+           for (var i = 0; i < u.length && ok; i += 257) { if (u[i] !== (i & 255)) ok = false; } \
+           var t0 = performance.now(); \
+           var enc = new TextEncoder().encode('hi'); \
+           var dec = new TextDecoder().decode(enc); \
+           var b64 = atob(btoa('abc')); \
+           var parsed = new URL('https://example.test/seg.m4s?a=1'); \
+           var blob = new Blob([enc], { type: 'video/mp4' }); \
+           var t1 = performance.now(); \
+           var leaked = Object.getOwnPropertyNames(self).filter(function (n) { return n.indexOf('__') === 0; }).join(','); \
+           var out = new Uint8Array(4096); \
+           for (var j = 0; j < out.length; j++) out[j] = (j * 7) & 255; \
+           postMessage({ \
+             ok: ok, \
+             perf: typeof performance.now === 'function' && typeof performance.timeOrigin === 'number' && t0 >= 0 && t1 >= t0, \
+             console: typeof console === 'object' && typeof console.log === 'function', \
+             text: dec === 'hi' && b64 === 'abc', \
+             url: parsed.pathname + parsed.searchParams.get('a'), \
+             blob: blob.size === 2 && blob.type === 'video/mp4', \
+             leaked: leaked, \
+             reply: out \
+           }, [out.buffer]); \
+           self.close(); \
+         }; \
+         postMessage('ready');",
+    );
+    assert!(pump_until(&b, "got === 'ready'"), "worker did not start");
+    b.evaluate(
+        "got = null; \
+         var payload = new Uint8Array(262144); \
+         for (var i = 0; i < payload.length; i++) payload[i] = i & 255; \
+         w.postMessage({ buf: payload.buffer }, [payload.buffer]);",
+    )
+    .unwrap();
+    assert!(pump_until(&b, "got !== null"), "no binary reply from worker");
+    assert_eq!(
+        ev(
+            &b,
+            "JSON.stringify([got.ok, got.perf, got.console, got.text, got.url, got.blob, got.leaked, \
+             got.reply instanceof Uint8Array && got.reply.length === 4096 && got.reply[13] === ((13 * 7) & 255)])"
+        ),
+        "[true,true,true,true,\"/seg.m4s1\",true,\"\",true]"
+    );
 }

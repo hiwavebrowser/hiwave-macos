@@ -133,13 +133,13 @@ fn an_expired_cookie_swept_out_is_a_removal() {
 #[test]
 fn eviction_past_the_cap_removes_the_evicted_rows() {
     let (jar, seen) = observed();
-    let u = url("https://example.com/");
     for i in 0..3001 {
+        let u = url(&format!("https://s{}.test/", i / 100));
         jar.set(&u, &format!("c{i}=1; Max-Age=3600"), CookieSource::Http, SiteAccess::SameSite);
     }
     let seen = seen.lock().unwrap();
     let removed: Vec<_> = seen.iter().filter(|c| matches!(c, CookieChange::Remove(_))).collect();
-    assert_eq!(removed, [&CookieChange::Remove(key("c0", "example.com", "/"))]);
+    assert_eq!(removed, [&CookieChange::Remove(key("c0", "s0.test", "/"))]);
 }
 
 /// A jar with no observer (every engine the tools build) reports to no one.
@@ -156,9 +156,11 @@ fn a_jar_without_an_observer_still_works() {
 #[test]
 fn restore_names_what_the_cap_left_out() {
     let jar = CookieJar::new();
-    let cookies = (0..3001u64).map(|i| kept(&format!("c{i}"), "1", hour(), i + 1)).collect();
-    assert_eq!(jar.restore(cookies), [key("c0", "example.com", "/")]);
-    assert_eq!(jar.restore(vec![kept("one", "1", hour(), 9000)]), [key("c1", "example.com", "/")]);
+    let cookies = (0..3001u64)
+        .map(|i| PersistentCookie { domain: format!("s{}.test", i / 100), ..kept(&format!("c{i}"), "1", hour(), i + 1) })
+        .collect();
+    assert_eq!(jar.restore(cookies), [key("c0", "s0.test", "/")]);
+    assert_eq!(jar.restore(vec![kept("one", "1", hour(), 9000)]), [key("c1", "s0.test", "/")]);
 }
 
 /// CLEAR-DATA-COOKIES (R1 6302569261 on #1843): clearing the jar tells its

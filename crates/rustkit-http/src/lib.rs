@@ -23,6 +23,7 @@ use url::Url;
 
 mod addr;
 mod exchange;
+mod pool;
 pub mod cookies;
 pub mod same_site;
 pub mod fetch_site;
@@ -36,10 +37,13 @@ mod host_header_tests;
 #[cfg(test)]
 mod no_body_tests;
 #[cfg(test)]
+mod pool_tests;
+#[cfg(test)]
 mod redirect_method_tests;
 #[cfg(test)]
 mod silence_tests;
 pub use cookies::{CookieChange, CookieJar, CookieKey, CookieObserver, CookieSource, PersistentCookie, SameSite};
+pub use pool::ConnectionPool;
 pub use same_site::{CookieSite, SiteAccess};
 use exchange::{answered, Connection, Progress};
 pub use addr::{is_local_name, is_public_ip, AddressPolicy, Resolve, ResolveFuture, SystemResolver};
@@ -666,7 +670,9 @@ impl Default for ClientConfig2 {
 pub struct Client {
     config: ClientConfig2,
     address_policy: AddressPolicy,
+    policy_tag: pool::PolicyTag,
     resolver: Arc<dyn Resolve>,
+    pool: Arc<ConnectionPool>,
     max_body: Option<usize>,
     /// Where a response body goes as it arrives, instead of being kept ([`BodySink`]).
     sink: Option<Arc<SinkSlot>>,
@@ -707,7 +713,9 @@ impl Client {
         Ok(Self {
             config,
             address_policy: AddressPolicy::default(),
+            policy_tag: pool::PolicyTag::Any,
             resolver: Arc::new(SystemResolver),
+            pool: Arc::new(ConnectionPool::new()),
             max_body: None,
             sink: None,
             cookies: None,
@@ -782,7 +790,14 @@ impl Client {
 
     /// The same client restricted to the given resolved-address policy.
     pub fn with_address_policy(mut self, policy: AddressPolicy) -> Self {
+        self.policy_tag = pool::PolicyTag::for_policy(&policy);
         self.address_policy = policy;
+        self
+    }
+
+    /// Share a connection pool and DNS cache across clients/views.
+    pub fn with_connection_pool(mut self, pool: Arc<ConnectionPool>) -> Self {
+        self.pool = pool;
         self
     }
 
@@ -799,6 +814,8 @@ impl Client {
     /// The same client with a different name resolver (tests, DoH later).
     pub fn with_resolver(mut self, resolver: Arc<dyn Resolve>) -> Self {
         self.resolver = resolver;
+        // Detach from any prior pool so custom-resolver lookups don't collide with cached DNS.
+        self.pool = Arc::new(ConnectionPool::new());
         self
     }
 
@@ -847,7 +864,14 @@ impl Client {
 
     /// Resolve `host`, vet every address, connect to a vetted one.
     async fn connect(&self, host: &str, port: u16) -> Result<Connection, HttpError> {
-        let stream = addr::connect_vetted(&*self.resolver, &self.address_policy, host, port).await?;
+        let stream = addr::connect_vetted_cached(
+            self.pool.dns(),
+            &*self.resolver,
+            &self.address_policy,
+            host,
+            port,
+        )
+        .await?;
         Ok(Connection::new(stream))
     }
 
@@ -1028,176 +1052,20 @@ impl Client {
         (progress.status(), response)
     }
 
-    /// HTTPS request.
-    async fn request_https(
+    /// Send HTTP/1.1 request over `reader` (retaining `BufReader` for keep-alive reuse).
+    /// Returns `(response, keep_alive_reusable)`.
+    pub(crate) async fn send_request_buffered<S>(
         &self,
-        host: &str,
-        port: u16,
-        method: &Method,
-        url: &Url,
-        headers: &HeaderMap,
-        body: &Option<Bytes>,
-    ) -> Result<RawResponse, HttpError> {
-        let addr = format!("{}:{}", host, port);
-        let stream = self.connect(host, port).await?;
-
-        let (tls_stream, negotiated) = self.connect_tls(host, &addr, stream).await?;
-
-        match negotiated {
-            NegotiatedProtocol::H2 => {
-                self.send_request_h2(tls_stream, method, url, headers, body)
-                    .await
-            }
-            NegotiatedProtocol::Http1 => {
-                self.send_request(tls_stream, host, method, url, headers, body)
-                    .await
-            }
-        }
-    }
-
-    /// Send one request over a freshly negotiated HTTP/2 connection.
-    ///
-    /// Real h2 (the `h2` crate over the rustls stream), not a facade: HPACK,
-    /// flow control (capacity released as body chunks arrive), server
-    /// half-close honored. One request per connection for now — matching the
-    /// existing h1 path, which also reconnects per request; connection reuse
-    /// is a lane follow-up for BOTH protocols, not an h2 regression.
-    ///
-    /// Connection-specific headers (Connection family) are h2-ILLEGAL and are
-    /// not sent; the browser-shaped known set from the h1 emission carries
-    /// over minus those, callers' headers after, all lowercase per RFC 9113.
-    async fn send_request_h2<S>(
-        &self,
-        stream: S,
-        method: &Method,
-        url: &Url,
-        headers: &HeaderMap,
-        body: &Option<Bytes>,
-    ) -> Result<RawResponse, HttpError>
-    where
-        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-    {
-        let (mut send_request, connection) = h2_client_builder()
-            .handshake(stream)
-            .await
-            .map_err(|e| HttpError::ConnectionFailed(format!("h2 handshake: {e}")))?;
-
-        // Drive the connection; ends when the request completes and both
-        // sides close. JoinHandle dropped deliberately: the task owns nothing
-        // beyond the connection it is draining.
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
-
-        // `:authority` is host and port, without a user name (RFC 9113 8.3.1); h2 takes it from the URI as it stands.
-        let mut target = url.clone();
-        let _ = target.set_username("");
-        let _ = target.set_password(None);
-        let mut request = http::Request::builder()
-            .method(method.clone())
-            .uri(target.as_str())
-            .version(http::Version::HTTP_2);
-
-        // Browser-shaped known set, minus h2-illegal connection headers.
-        for (name, value) in h2_request_headers(&self.config.user_agent, headers) {
-            request = request.header(name, value);
-        }
-
-        let request = request
-            .body(())
-            .map_err(|e| HttpError::InvalidResponse(format!("h2 request build: {e}")))?;
-
-        let has_body = body.is_some();
-        let (response_fut, mut send_stream) = send_request
-            .send_request(request, !has_body)
-            .map_err(|e| HttpError::ConnectionFailed(format!("h2 send: {e}")))?;
-        if let Some(b) = body {
-            send_stream
-                .send_data(b.clone(), true)
-                .map_err(|e| HttpError::ConnectionFailed(format!("h2 body: {e}")))?;
-        }
-
-        let response = response_fut
-            .await
-            .map_err(h2_response_error)?;
-        let status = response.status();
-        answered(status);
-        let mut response_headers = HeaderMap::new();
-        for (name, value) in response.headers() {
-            add_header(&mut response_headers, name.clone(), value.clone())?;
-        }
-
-        let mut recv = response.into_body();
-        if let Some(slot) = self.sink.as_ref().filter(|slot| slot.takes(url, status, &response_headers)) {
-            let mut encoded_len = 0;
-            while let Some(chunk) = recv.data().await {
-                let chunk = chunk.map_err(|e| HttpError::InvalidResponse(format!("h2 body read: {e}")))?;
-                slot.write(&chunk)?;
-                encoded_len += chunk.len() as u64;
-                let _ = recv.flow_control().release_capacity(chunk.len());
-            }
-            return Ok(RawResponse {
-                status,
-                version: Version::HTTP_2,
-                headers: response_headers,
-                body: Bytes::new(),
-                encoded_len,
-            });
-        }
-        let mut collected: Vec<u8> = Vec::new();
-        while let Some(chunk) = recv.data().await {
-            let chunk = chunk.map_err(|e| HttpError::InvalidResponse(format!("h2 body read: {e}")))?;
-            collected.extend_from_slice(&chunk);
-            if collected.len() > body_cap(self.max_body) {
-                return Err(HttpError::BodyTooLarge(body_cap(self.max_body)));
-            }
-            // Flow control: hand the window back or the peer stalls at 64KB.
-            let _ = recv.flow_control().release_capacity(chunk.len());
-        }
-
-        let encoded_len = collected.len() as u64;
-        let body = decode_content_encoding_capped(Bytes::from(collected), &mut response_headers, self.max_body)?;
-
-        Ok(RawResponse {
-            status,
-            version: Version::HTTP_2,
-            headers: response_headers,
-            body,
-            encoded_len,
-        })
-    }
-
-    /// HTTP request.
-    async fn request_http(
-        &self,
-        host: &str,
-        port: u16,
-        method: &Method,
-        url: &Url,
-        headers: &HeaderMap,
-        body: &Option<Bytes>,
-    ) -> Result<RawResponse, HttpError> {
-        let stream = self.connect(host, port).await?;
-
-        self.send_request(stream, host, method, url, headers, body)
-            .await
-    }
-
-    /// Send HTTP request and read response.
-    async fn send_request<S>(
-        &self,
-        stream: S,
+        reader: &mut BufReader<S>,
         host: &str,
         method: &Method,
         url: &Url,
         headers: &HeaderMap,
         body: &Option<Bytes>,
-    ) -> Result<RawResponse, HttpError>
+    ) -> Result<(RawResponse, bool), HttpError>
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     {
-        let (reader, mut writer) = tokio::io::split(stream);
-        let mut reader = BufReader::new(reader);
 
         // Build request
         let path = if let Some(query) = url.query() {
@@ -1315,14 +1183,14 @@ image/avif,image/webp,*/*;q=0.8",
         writeln!(request, "\r")?;
 
         // Send headers
-        writer.write_all(&request).await?;
+        reader.get_mut().write_all(&request).await?;
 
         // Send body
         if let Some(b) = body {
-            writer.write_all(b).await?;
+            reader.get_mut().write_all(b).await?;
         }
 
-        writer.flush().await?;
+        reader.get_mut().flush().await?;
 
         // Read the status line and headers. Interim 1xx responses (100
         // Continue, 103 Early Hints) come ahead of the final one on the same
@@ -1331,13 +1199,16 @@ image/avif,image/webp,*/*;q=0.8",
         let mut room = HEAD_MAX;
         let (version, status, response_headers) = loop {
             let mut status_line = String::new();
-            read_head_line(&mut reader, &mut status_line, &mut room).await?;
+            let read_n = read_head_line(reader, &mut status_line, &mut room).await?;
+            if read_n == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+            }
             let (version, status) = parse_status_line(&status_line)?;
 
             let mut response_headers = HeaderMap::new();
             loop {
                 let mut line = String::new();
-                read_head_line(&mut reader, &mut line, &mut room).await?;
+                read_head_line(reader, &mut line, &mut room).await?;
                 let line = line.trim();
                 if line.is_empty() {
                     break;
@@ -1367,25 +1238,29 @@ image/avif,image/webp,*/*;q=0.8",
         // (RFC 9112 §6.3): reading on would wait forever on a keep-alive
         // connection (vk's adblock HEAD probe: 301 + chunked, no body).
         // Its headers are kept as sent, so no decoding either.
-        let (body, encoded_len) = if response_has_no_body(method, status) {
-            (Bytes::new(), 0)
+        let (body, encoded_len, cleanly_framed) = if response_has_no_body(method, status) {
+            (Bytes::new(), 0, true)
         } else if let Some(slot) = self.sink.as_ref().filter(|slot| slot.takes(url, status, &response_headers)) {
-            (Bytes::new(), sink_body(&mut reader, &response_headers, slot).await?)
+            (Bytes::new(), sink_body(reader, &response_headers, slot).await?, false)
         } else {
-            let body = read_body(&mut reader, &response_headers, self.max_body).await?;
+            let (body, framed) = read_body(reader, &response_headers, self.max_body).await?;
             let encoded_len = body.len() as u64;
-            (decode_content_encoding_capped(body, &mut response_headers, self.max_body)?, encoded_len)
+            (decode_content_encoding_capped(body, &mut response_headers, self.max_body)?, encoded_len, framed)
         };
 
-        trace!(status = %status, body_len = body.len(), "Response received");
+        let reusable = cleanly_framed && pool::response_allows_keep_alive(version, &response_headers);
+        trace!(status = %status, body_len = body.len(), reusable, "Response received");
 
-        Ok(RawResponse {
-            status,
-            version,
-            headers: response_headers,
-            body,
-            encoded_len,
-        })
+        Ok((
+            RawResponse {
+                status,
+                version,
+                headers: response_headers,
+                body,
+                encoded_len,
+            },
+            reusable,
+        ))
     }
 }
 
@@ -1907,12 +1782,14 @@ async fn read_head_line<R: tokio::io::AsyncBufRead + Unpin>(
     Ok(read)
 }
 
-/// Read response body based on headers.
+/// Read response body based on headers. Returns `(body, cleanly_framed)` where `cleanly_framed`
+/// is true iff the body ended at a known framing boundary (`Content-Length` or complete chunked)
+/// so the underlying TCP/TLS stream can be returned to the HTTP/1.1 keep-alive pool.
 async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
     headers: &HeaderMap,
     max: Option<usize>,
-) -> Result<Bytes, HttpError> {
+) -> Result<(Bytes, bool), HttpError> {
     // The cap holds with no caller cap too, and no buffer is sized from a header (#1957 R2): a server's
     // announced length is untrusted, so the body grows as bytes arrive, up to the cap.
     let cap = body_cap(max);
@@ -1930,7 +1807,7 @@ async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
         if buf.len() < len {
             return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
         }
-        return Ok(Bytes::from(buf));
+        return Ok((Bytes::from(buf), true));
     }
 
     // Check for chunked transfer encoding
@@ -1940,13 +1817,21 @@ async fn read_body<R: tokio::io::AsyncBufRead + Unpin>(
         }
     }
 
-    // Read until EOF
+    // Read until EOF. Servers on HTTP/1.1 close-delimited responses (including
+    // bodyless 302 redirects) frequently close TCP without a TLS close_notify;
+    // rustls surfaces that as UnexpectedEof, which browsers treat as normal EOF.
     let mut buf = Vec::new();
-    (&mut *reader).take((cap as u64).saturating_add(1)).read_to_end(&mut buf).await?;
+    match (&mut *reader).take((cap as u64).saturating_add(1)).read_to_end(&mut buf).await {
+        Ok(_) => {}
+        Err(e)
+            if e.kind() == std::io::ErrorKind::UnexpectedEof
+                && e.to_string().contains("close_notify") => {}
+        Err(e) => return Err(e.into()),
+    }
     if buf.len() > cap {
         return Err(HttpError::BodyTooLarge(cap));
     }
-    Ok(Bytes::from(buf))
+    Ok((Bytes::from(buf), false))
 }
 
 /// Takes a response's body as it arrives ([`Client::with_body_sink`]): for a download, which may be
@@ -2059,13 +1944,14 @@ async fn copy_to_sink<R: tokio::io::AsyncBufRead + Unpin>(
     Ok(copied)
 }
 
-/// Read chunked transfer encoding body.
+/// Read chunked transfer encoding body. Returns `(body, cleanly_terminated)`.
 async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
     max: Option<usize>,
-) -> Result<Bytes, HttpError> {
+) -> Result<(Bytes, bool), HttpError> {
     let max = body_cap(max);
     let mut body = Vec::new();
+    let mut clean = false;
 
     loop {
         let mut size_line = String::new();
@@ -2085,10 +1971,19 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
             .map_err(|_| HttpError::InvalidResponse("Invalid chunk size".to_string()))?;
 
         if size == 0 {
-            // Read trailing CRLF
-            let mut _trailer = String::new();
-            let mut room = CHUNK_LINE_MAX;
-            let _ = read_head_line(reader, &mut _trailer, &mut room).await;
+            // Drain any optional trailer lines up to the terminating empty CRLF.
+            let mut trailer_room = HEAD_MAX;
+            loop {
+                let mut trailer = String::new();
+                match read_head_line(reader, &mut trailer, &mut trailer_room).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) if trailer.trim().is_empty() => {
+                        clean = true;
+                        break;
+                    }
+                    Ok(_) => {}
+                }
+            }
             break;
         }
 
@@ -2107,10 +2002,12 @@ async fn read_chunked_body<R: tokio::io::AsyncBufRead + Unpin>(
 
         // Read trailing CRLF after chunk
         let mut _crlf = [0u8; 2];
-        let _ = reader.read_exact(&mut _crlf).await;
+        if reader.read_exact(&mut _crlf).await.is_err() {
+            break;
+        }
     }
 
-    Ok(Bytes::from(body))
+    Ok((Bytes::from(body), clean))
 }
 
 /// Streaming response for downloads.
@@ -2789,7 +2686,7 @@ mod tests {
             .build()
             .unwrap();
         let mut reader = BufReader::new(raw);
-        rt.block_on(read_chunked_body(&mut reader, None))
+        rt.block_on(read_chunked_body(&mut reader, None)).map(|(b, _)| b)
     }
 
     #[test]
@@ -2909,7 +2806,8 @@ mod tests {
                     String::from_utf8_lossy(&got).to_ascii_lowercase()
                 });
                 let host = url.host_str().unwrap().to_string();
-                let _ = client.send_request(near, &host, &Method::GET, &url, &headers, &None).await;
+                let mut reader = BufReader::new(near);
+                let _ = client.send_request_buffered(&mut reader, &host, &Method::GET, &url, &headers, &None).await;
                 server.await.unwrap()
             })
         };

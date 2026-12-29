@@ -217,7 +217,7 @@
         // makeRange already set the prototype via Object.create; copy the slot.
         this[RANGE] = made[RANGE];
     }
-    Object.defineProperty(Range.prototype, Symbol.toStringTag, { value: 'Range' });
+    Object.defineProperty(Range.prototype, Symbol.toStringTag, { value: 'Range', configurable: true });
     g.Range = Range;
     // AbstractRange and StaticRange (DOM §5.3, §5.4): a StaticRange is four
     // plain values, never updated and never validated beyond its containers'
@@ -509,7 +509,7 @@
     var DOMRectList = g.DOMRectList;
     if (typeof DOMRectList !== 'function') {
         DOMRectList = function DOMRectList() { throw new TypeError('Illegal constructor'); };
-        Object.defineProperty(DOMRectList.prototype, Symbol.toStringTag, { value: 'DOMRectList' });
+        Object.defineProperty(DOMRectList.prototype, Symbol.toStringTag, { value: 'DOMRectList', configurable: true });
         DOMRectList.prototype.item = function (i) { i = i >>> 0; return i < this.length ? this[i] : null; };
         g.DOMRectList = DOMRectList;
     }
@@ -637,7 +637,7 @@
     }
     function Selection() { throw new TypeError('Illegal constructor'); }
     var selection = Object.create(Selection.prototype);
-    Object.defineProperty(Selection.prototype, Symbol.toStringTag, { value: 'Selection' });
+    Object.defineProperty(Selection.prototype, Symbol.toStringTag, { value: 'Selection', configurable: true });
     g.Selection = Selection;
     getter(Selection.prototype, 'anchorNode', function () { var e = selEnds(); return e ? e.anchor.node : null; });
     getter(Selection.prototype, 'anchorOffset', function () { var e = selEnds(); return e ? e.anchor.offset : 0; });

@@ -6,20 +6,17 @@ use super::events::{dynamic_eval_origin, SgDiag};
 use super::module::SgModuleHost;
 use crate::limits::ExecutionDeadline;
 use crate::types::{
-    ConsoleHandler, ConsoleStacks, GroupFunction, HandleFunction, HostFunctionWithCaller,
-    HostFunctionWithStack, JsValue, LogLevel, ScriptPosition,
+    GroupFunction, HandleFunction, HostFunctionWithCaller, HostFunctionWithStack, JsValue, LogLevel, ScriptPosition,
 };
 use crate::{filtered, outside_script, Modal, ScriptFilter, SyncNet};
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, STANDARD};
 use base64::engine::DecodePaddingMode;
 use base64::Engine as _;
-use sg_bytecode::compile_script;
+use sg_bytecode::{compile_direct_eval, compile_script, EvalSite};
 use sg_store::HeapStore;
-use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Scope, ScriptOrigin, ThrowSite};
+use sg_vm::{intrinsic, Args, Attrs, Class, ErrorKind, Halt, Key, Local, Persistent, Scope, ScriptOrigin, ThrowSite};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
 const B64_LOOSE: GeneralPurpose = GeneralPurpose::new(
     &base64::alphabet::STANDARD,
@@ -35,12 +32,14 @@ pub(crate) enum Callback {
 
 /// Shared embedder state stored on `Vm::set_host_state` so native callbacks reach Rust closures without thread-locals.
 pub(crate) struct SgHostState {
-    pub(crate) callbacks: RefCell<HashMap<(sg_vm::RealmId, String), Rc<Callback>>>,
-    pub(crate) console_handler: RefCell<Option<Arc<ConsoleHandler>>>,
-    pub(crate) console_buffer: RefCell<Vec<(LogLevel, String)>>,
+    /// Private symbol attached to each registered native function, holding its GC-owned `Rc<Callback>`.
+    pub(crate) callback_sym: Persistent,
+    pub(crate) host_reentry_limit: Cell<usize>,
+    pub(crate) host_reentry_depth: Cell<usize>,
     pub(crate) console_state: super::console::SgConsoleState,
     pub(crate) total_parses: Rc<Cell<u64>>,
     pub(crate) byte_stash: Stash,
+    pub(crate) next_stash_key: Cell<u64>,
     pub(crate) pixel_slot: PixelSlot,
     pub(crate) blobs: Blobs,
     pub(crate) modules: Rc<RefCell<SgModuleHost>>,
@@ -66,21 +65,44 @@ fn check_deadline(state: &SgHostState) -> Result<(), Halt> {
     Ok(())
 }
 
+pub(crate) fn make_callback_sym(cx: &Scope<'_, HeapStore>) -> Result<Persistent, Halt> {
+    let desc = cx.string("__rk_cb")?;
+    let sym = cx.private_symbol(desc)?;
+    Ok(cx.pin(sym))
+}
+
+pub(crate) fn attach_global_callback(
+    cx: &Scope<'_, HeapStore>,
+    name: &str,
+    length: usize,
+    cb: Rc<Callback>,
+) -> Result<(), Halt> {
+    let global = cx.at(intrinsic::GLOBAL);
+    let f = cx.function(name, length as u32, dispatch_registered)?;
+    let sym_handle = cx.host_state::<SgHostState>().expect("SgHostState installed").callback_sym;
+    let sym = cx.pinned(sym_handle)?;
+    let sym_key = cx.to_key(sym)?;
+    let holder = cx.alloc_host(cx.null(), Class::Ordinary, 0, Box::new(cb))?;
+    cx.define(f, sym_key, holder, Attrs::NONE)?;
+    let key = cx.key(name)?;
+    cx.define(global, key, f, Attrs::HIDDEN)
+}
+
 /// Dispatches any registered `register_host_function` / `register_host_function_with_stack` / `register_handle_function`
-/// / `register_group_function` by its native name.
+/// / `register_group_function` using the GC-owned `Rc<Callback>` attached to the callee under `callback_sym`.
 pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
     let Some(state) = cx.host_state::<SgHostState>() else {
         return Ok(cx.undefined());
     };
     check_deadline(state)?;
-    let name = cx.native_name(args.callee()).unwrap_or_default();
-    let realm = cx.vm().active_realm();
-    let entry = {
-        let cb = state.callbacks.borrow();
-        let Some(entry) = cb.get(&(realm, name)).cloned() else {
-            return Ok(cx.undefined());
-        };
-        entry
+    let sym = cx.pinned(state.callback_sym)?;
+    let key = cx.to_key(sym)?;
+    let holder = cx.get(args.callee(), key)?;
+    let Some(entry) = cx
+        .with_host_data(holder, |any| any.downcast_ref::<Rc<Callback>>().cloned())
+        .flatten()
+    else {
+        return Ok(cx.undefined());
     };
     match &*entry {
         Callback::Plain { func } => {
@@ -192,6 +214,33 @@ pub(crate) fn dispatch_registered<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'
     }
 }
 
+/// Test-only re-entry probe (`__rk_reenter`): calls global `__rk_step(n)` up to `host_reentry_limit`,
+/// recording native stack usage in `REENTRY_USED`.
+pub(crate) fn reentry_probe_native<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(state) = cx.host_state::<SgHostState>() else {
+        return Ok(cx.undefined());
+    };
+    let depth = state.host_reentry_depth.get();
+    if depth >= state.host_reentry_limit.get() {
+        return Err(cx.range_error("Maximum host re-entry depth exceeded"));
+    }
+    crate::limits::record_reentry_stack(depth == 0);
+    struct DepthGuard<'a>(&'a Cell<usize>, usize);
+    impl Drop for DepthGuard<'_> {
+        fn drop(&mut self) {
+            self.0.set(self.1);
+        }
+    }
+    state.host_reentry_depth.set(depth + 1);
+    let _guard = DepthGuard(&state.host_reentry_depth, depth);
+    let global = cx.at(intrinsic::GLOBAL);
+    let step = cx.get_named(global, "__rk_step")?;
+    if !cx.is_callable(step) {
+        return Err(cx.type_error("__rk_step is not a function"));
+    }
+    cx.call(step, cx.undefined(), &[args.get(0)])
+}
+
 pub(crate) fn html_dda_native<'s>(cx: &'s Scope<'_, HeapStore>, _: Args<'s>) -> Result<Local<'s>, Halt> {
     cx.html_dda(html_all_call)
 }
@@ -212,7 +261,7 @@ pub(crate) fn script_runner_native<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<
     let units = cx.to_units(args.get(0))?;
     let source = String::from_utf16_lossy(&units);
     note_parse(cx);
-    let main = compile_script(&source, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
+    let main = compile_script(&source, crate::limits::native_stack_budget()).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
         sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
@@ -222,37 +271,27 @@ pub(crate) fn script_runner_native<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<
     cx.run(prog)
 }
 
-pub(crate) fn emit_console(cx: &Scope<'_, HeapStore>, level: LogLevel, msg: String) {
-    if let Some(state) = cx.host_state::<SgHostState>() {
-        if let Some(handler) = state.console_handler.borrow().as_ref() {
-            handler(level, &msg, None, &ConsoleStacks::default());
-        } else {
-            state.console_buffer.borrow_mut().push((level, msg));
-        }
-    }
-}
-
 fn note_parse(cx: &Scope<'_, HeapStore>) {
     if let Some(state) = cx.host_state::<SgHostState>() {
         state.total_parses.set(state.total_parses.get().wrapping_add(1));
     }
 }
 
-fn console_call<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>, level: LogLevel) -> Result<Local<'s>, Halt> {
-    let mut parts = Vec::with_capacity(args.len());
-    for i in 0..args.len() {
-        let s = cx.to_units(args.get(i)).map(|u| String::from_utf16_lossy(&u)).unwrap_or_default();
-        parts.push(s);
-    }
-    emit_console(cx, level, parts.join(" "));
-    Ok(cx.undefined())
+fn c_log<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    super::console::console_log_level(cx, args, LogLevel::Log)
 }
-
-fn c_log<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Log) }
-fn c_info<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Info) }
-fn c_warn<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Warn) }
-fn c_error<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Error) }
-fn c_debug<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> { console_call(cx, args, LogLevel::Debug) }
+fn c_info<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    super::console::console_log_level(cx, args, LogLevel::Info)
+}
+fn c_warn<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    super::console::console_log_level(cx, args, LogLevel::Warn)
+}
+fn c_error<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    super::console::console_log_level(cx, args, LogLevel::Error)
+}
+fn c_debug<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    super::console::console_log_level(cx, args, LogLevel::Debug)
+}
 
 fn delete_not_built(cx: &Scope<'_, HeapStore>, obj: Local, not_built: Local) -> Result<(), Halt> {
     for key in cx.own_keys(obj)? {
@@ -279,7 +318,7 @@ fn global_function_ctor<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Res
     let wrapped = format!("(function anonymous({params}\n) {{\n{body}\n}})");
     note_parse(cx);
     let origin = dynamic_eval_origin(cx);
-    let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
+    let main = compile_script(&wrapped, crate::limits::native_stack_budget()).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
         sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
@@ -303,7 +342,7 @@ fn global_eval<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local
     let source = String::from_utf16_lossy(&cx.units(first));
     note_parse(cx);
     let origin = dynamic_eval_origin(cx);
-    let main = compile_script(&source, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| match e {
+    let main = compile_direct_eval(&source, &EvalSite::default(), crate::limits::native_stack_budget()).map_err(|e| match e {
         sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
         sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
         sg_bytecode::CompileError::Unsupported(w) => Halt::Unsupported(w),
@@ -327,9 +366,10 @@ fn string_normalize<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<
     } else {
         String::from_utf16_lossy(&cx.to_units(args.get(0))?)
     };
-    match sg_intl::normalize(&form, &units) {
-        Some(out) => cx.string_units(&out),
-        None => Err(cx.range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD.")),
+    match sg_intl::normalize_bounded(&form, &units, sg_vm::MAX_STRING_LENGTH) {
+        sg_intl::NormalizeResult::Ok(out) => cx.string_units(&out),
+        sg_intl::NormalizeResult::TooLong => Err(cx.range_error("Invalid string length")),
+        sg_intl::NormalizeResult::BadForm => Err(cx.range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD.")),
     }
 }
 
@@ -424,6 +464,15 @@ fn rk_take_bytes<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Loc
         return Ok(cx.undefined());
     };
     sg_builtins::host_buffer(cx, vec)
+}
+
+fn rk_stash_bytes<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local<'s>, Halt> {
+    let Some(state) = cx.host_state::<SgHostState>() else { return Ok(cx.null()) };
+    let Some(bytes) = read_bytes_from(cx, args.get(0))? else { return Ok(cx.null()) };
+    let key = state.next_stash_key.get();
+    state.next_stash_key.set(key.wrapping_add(1));
+    state.byte_stash.borrow_mut().insert(key, bytes);
+    Ok(cx.number(key as f64))
 }
 
 fn read_bytes_from<'s>(cx: &'s Scope<'_, HeapStore>, value: Local<'s>) -> Result<Option<Vec<u8>>, Halt> {
@@ -611,7 +660,7 @@ fn rk_run_document_script<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> R
         }
     }
     let doc_origin = ScriptOrigin { name: Rc::from(""), withheld: Some(false) };
-    let main = compile_script(&text, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| {
+    let main = compile_script(&text, crate::limits::native_stack_budget()).map_err(|e| {
         let halt = match e {
             sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
             sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
@@ -636,7 +685,7 @@ fn rk_compile_document_function<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>
     let body = String::from_utf16_lossy(&cx.units(args.get(1)));
     let wrapped = format!("(function({params}) {{\n{body}\n}})");
     let doc_origin = ScriptOrigin { name: Rc::from(""), withheld: Some(false) };
-    let main = compile_script(&wrapped, crate::SCRIPT_THREAD_STACK_SIZE / 2).map_err(|e| {
+    let main = compile_script(&wrapped, crate::limits::native_stack_budget()).map_err(|e| {
         let halt = match e {
             sg_bytecode::CompileError::Syntax(msg) => cx.error(ErrorKind::Syntax, &msg),
             sg_bytecode::CompileError::TooDeep => cx.error(ErrorKind::Range, "Maximum call stack size exceeded"),
@@ -662,6 +711,12 @@ fn rk_net_sync<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Local
         String::new()
     };
     let answer = outside_script(&state.deadline, || handler(&req));
+    if state.deadline.interrupted() {
+        state.deadline.hit.set(true);
+        crate::limits::note_deadline_trip();
+        return Err(Halt::Interrupted);
+    }
+    check_deadline(state)?;
     cx.charge(1)?;
     cx.string(&answer)
 }
@@ -720,8 +775,9 @@ fn rk_unsupported<'s>(cx: &'s Scope<'_, HeapStore>, args: Args<'s>) -> Result<Lo
 pub(crate) fn create_host_object<'s>(cx: &'s Scope<'_, HeapStore>, shared: Local<'s>) -> Result<Local<'s>, Halt> {
     let host = cx.object_with(cx.null(), Class::Ordinary, 0)?;
     cx.define(host, cx.key("shared")?, shared, Attrs::DATA)?;
-    let natives: [(&str, u32, sg_vm::NativeFn<HeapStore>); 18] = [
+    let natives: [(&str, u32, sg_vm::NativeFn<HeapStore>); 19] = [
         ("takeBytes", 1, rk_take_bytes),
+        ("stashBytes", 1, rk_stash_bytes),
         ("utf8Encode", 1, rk_utf8_encode),
         ("utf8Decode", 2, rk_utf8_decode),
         ("binaryDecode", 1, rk_binary_decode),

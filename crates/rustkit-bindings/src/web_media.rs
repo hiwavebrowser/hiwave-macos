@@ -71,6 +71,8 @@ pub(crate) struct MediaStore {
     pub(crate) playback: bool,
     /// The document has had a user activation (sticky activation, HTML §6.4.1).
     pub(crate) activated: bool,
+    /// Shared byte stash (`__rk.stashBytes`) for zero-string-copy `appendBuffer`.
+    pub(crate) byte_stash: Option<Rc<RefCell<HashMap<u64, Vec<u8>>>>>,
 }
 
 impl MediaStore {
@@ -107,14 +109,14 @@ impl MediaStore {
         Some(f(codec, &frames))
     }
 
-    /// `f` over MediaSource `id`'s video at `t`: the shown frame's codec, the coded frames to decode
-    /// (decode order) and the shown frame's presentation time
-    /// ([`mse::SourceBuffer::video_run`]), from its first buffer with a video track.
+    /// `f` over MediaSource `id`'s video GOP at `t`: the shown frame's codec, the full GOP
+    /// in decode order, the shown frame's index within that GOP, and its presentation time
+    /// ([`mse::SourceBuffer::video_gop`]), from its first buffer with a video track.
     pub(crate) fn with_mse_video<R>(
         &self,
         id: u32,
         t: f64,
-        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&mse::CodedFrame], f64) -> R,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&mse::CodedFrame], usize, f64) -> R,
     ) -> Option<R> {
         let buffer = self
             .sources
@@ -124,8 +126,8 @@ impl MediaStore {
             .find(|b| b.codec(true).is_some())?;
         // The shown frame's own configuration, not the latest init segment's (a frame
         // buffered before a quality switch decodes with the configuration it was coded with).
-        let (codec, frames, shown) = buffer.video_run(t)?;
-        Some(f(codec, &frames, shown))
+        let (codec, gop, shown_idx, shown) = buffer.video_gop(t)?;
+        Some(f(codec, &gop, shown_idx, shown))
     }
 
     fn buffer(&mut self, args: &[JsValue]) -> Option<&mut mse::SourceBuffer> {
@@ -169,6 +171,18 @@ fn spans_json(spans: &[mse::Span]) -> String {
         .map(|(a, b)| format!("[{},{}]", f(*a), f(*b)))
         .collect();
     format!("[{}]", parts.join(","))
+}
+
+fn take_append_bytes(store: &MediaStore, arg: Option<&JsValue>) -> Vec<u8> {
+    match arg {
+        Some(JsValue::Number(key)) => store
+            .byte_stash
+            .as_ref()
+            .and_then(|stash| stash.borrow_mut().remove(&(*key as u64)))
+            .unwrap_or_default(),
+        Some(JsValue::String(s)) => s.chars().map(|c| c as u32 as u8).collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The MediaSource ops of `__rk.mediaCall` (arguments from index 3).
@@ -218,19 +232,16 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
             }
             JsValue::Undefined
         }
-        // `(id, index, windowStart, windowEnd, bytes)`, the bytes as a binary string
-        // (`__rk.binaryDecode`): `{"init": bool, "duration": n|null, "offset": n}` as
-        // JSON (the offset now, which sequence mode moves), or `null` when the bytes do
-        // not parse (the append error algorithm).
+        // `(id, index, windowStart, windowEnd, bytes_or_stash_key)`: bytes either as a
+        // stashed key from `__rk.stashBytes` (zero string conversion) or a binary string
+        // (`__rk.binaryDecode`). Returns `{"init": bool, "duration": n|null, "offset": n}`
+        // as JSON, or `null` when the bytes do not parse (the append error algorithm).
         "mseAppend" => {
             let (start, end) = (
                 num(args, 5).unwrap_or(0.0),
                 num(args, 6).unwrap_or(f64::INFINITY),
             );
-            let bytes: Vec<u8> = match args.get(7) {
-                Some(JsValue::String(s)) => s.chars().map(|c| c as u32 as u8).collect(),
-                _ => Vec::new(),
-            };
+            let bytes = take_append_bytes(store, args.get(7));
             let Some(sb) = store.buffer(args) else {
                 return JsValue::Null;
             };
@@ -266,6 +277,13 @@ fn mse_call(store: &mut MediaStore, op: &str, args: &[JsValue]) -> JsValue {
                     JsValue::Null
                 }
             }
+        }
+        // `(key)`: drop stashed appendBuffer bytes when an append is aborted/removed.
+        "mseDropBytes" => {
+            if let (Some(key), Some(stash)) = (num(args, 3), store.byte_stash.as_ref()) {
+                stash.borrow_mut().remove(&(key as u64));
+            }
+            JsValue::Undefined
         }
         // `(id, index, now, bytes)`: coded frame eviction before an append of `bytes`
         // bytes with the element at `now`; false when there is no room.
@@ -342,6 +360,7 @@ pub(crate) fn install(
     store: &SharedMedia,
     host: &SharedDomHost,
 ) -> Result<(), JsError> {
+    store.borrow_mut().byte_stash = Some(runtime.byte_stash());
     let (s, h) = (store.clone(), host.clone());
     runtime.register_host_function_by_op(
         "__rustkit_media",

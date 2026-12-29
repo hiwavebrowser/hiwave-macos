@@ -87,6 +87,10 @@ impl Space {
         self.start
     }
 
+    pub(crate) fn end(&self) -> u64 {
+        self.end
+    }
+
     pub(crate) fn top(&self) -> u64 {
         self.top
     }

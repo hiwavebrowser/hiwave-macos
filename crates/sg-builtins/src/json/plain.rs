@@ -265,7 +265,11 @@ impl<S: Store> Pass<'_, '_, '_, S> {
         let array = class == Class::Array;
         let keys = self.keys.len();
         let left = if array {
-            0..self.read.length(object) as usize
+            let len = self.read.length(object) as usize;
+            if len > self.limit / 2 {
+                return Err(Left::NotPlain);
+            }
+            0..len
         } else {
             self.read.own_keys(object, &mut self.keys);
             keys..self.keys.len()

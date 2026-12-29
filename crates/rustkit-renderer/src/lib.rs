@@ -252,338 +252,14 @@ pub struct Uniforms {
 
 // ==================== Texture Cache ====================
 
-/// Cached texture entry.
-pub struct CachedTexture {
-    pub texture: wgpu::Texture,
-    pub view: wgpu::TextureView,
-    pub bind_group: wgpu::BindGroup,
-    pub width: u32,
-    pub height: u32,
-    /// The texels are premultiplied by alpha (a canvas bitmap), so a quad
-    /// filters them premultiplied and unpremultiplies after (blit.wgsl).
-    pub premultiplied: bool,
-    repeat_groups: std::sync::OnceLock<Box<image_repeat::Repeats<wgpu::BindGroup>>>,
-}
-
-/// The vertex colour's red channel that marks a quad's texture as
-/// premultiplied for blit.wgsl (a real colour channel is never negative).
-pub(crate) const PREMULTIPLIED_TEXELS: f32 = -1.0;
-
-/// The screen rect and texture coordinates `[u0, v0, u1, v1]` a replaced
-/// image paints with: `object-fit`/`object-position` (CSS Images 3 §5.5,
-/// §5.6) resolved against the texture's intrinsic size, clipped to the
-/// content box. `cover` therefore crops by UV instead of squashing the
-/// whole texture into the box.
-pub(crate) fn image_paint_quad(
-    content_box: Rect,
-    natural: (f32, f32),
-    object_fit: ObjectFit,
-    object_position: (f32, f32),
-    object_position_offset: (f32, f32),
-) -> Option<(Rect, [f32; 4])> {
-    object_fit.paint_quad(
-        content_box,
-        natural.0,
-        natural.1,
-        object_position,
-        object_position_offset,
-    )
-}
-
-/// Shrink an RGBA image so neither side exceeds `limit`, keeping its aspect.
-/// Box filter: each output pixel is the mean of the source pixels it covers.
-/// Returns `(width, height, pixels)`.
-pub(crate) fn downscale_rgba_to_fit(width: u32, height: u32, data: &[u8], limit: u32) -> (u32, u32, Vec<u8>) {
-    let limit = limit.max(1);
-    let scale = (limit as f64 / width as f64).min(limit as f64 / height as f64).min(1.0);
-    let out_w = ((width as f64 * scale).floor() as u32).clamp(1, limit);
-    let out_h = ((height as f64 * scale).floor() as u32).clamp(1, limit);
-    let mut out = Vec::with_capacity((out_w * out_h * 4) as usize);
-    for oy in 0..out_h {
-        let y0 = (oy as u64 * height as u64 / out_h as u64) as u32;
-        let y1 = (((oy + 1) as u64 * height as u64 / out_h as u64) as u32).max(y0 + 1).min(height);
-        for ox in 0..out_w {
-            let x0 = (ox as u64 * width as u64 / out_w as u64) as u32;
-            let x1 = (((ox + 1) as u64 * width as u64 / out_w as u64) as u32).max(x0 + 1).min(width);
-            let mut acc = [0u64; 4];
-            for y in y0..y1 {
-                let row = (y as usize * width as usize + x0 as usize) * 4;
-                for px in data[row..row + (x1 - x0) as usize * 4].chunks_exact(4) {
-                    for c in 0..4 {
-                        acc[c] += px[c] as u64;
-                    }
-                }
-            }
-            let n = ((y1 - y0) as u64 * (x1 - x0) as u64).max(1);
-            out.extend(acc.iter().map(|&v| ((v + n / 2) / n) as u8));
-        }
-    }
-    (out_w, out_h, out)
-}
-
-/// Texture cache for images.
-pub struct TextureCache {
-    textures: HashMap<String, CachedTexture>,
-    sampler: wgpu::Sampler,
-    repeat_samplers: image_repeat::Repeats<wgpu::Sampler>,
-    /// Nearest filtering, for baked gradients (SCROLL-LAG-2 A2b): a texel is one CPU strip or
-    /// cell and must land on exactly the pixels that strip or cell covered, not blend into its
-    /// neighbours as images do.
-    nearest_sampler: wgpu::Sampler,
-    bind_group_layout: wgpu::BindGroupLayout,
-}
-
-impl TextureCache {
-    /// Create a new texture cache.
-    pub fn new(device: &wgpu::Device, bind_group_layout: wgpu::BindGroupLayout) -> Self {
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Nearest,
-            ..Default::default()
-        });
-
-        let nearest_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            address_mode_u: wgpu::AddressMode::ClampToEdge,
-            address_mode_v: wgpu::AddressMode::ClampToEdge,
-            address_mode_w: wgpu::AddressMode::ClampToEdge,
-            mag_filter: wgpu::FilterMode::Nearest,
-            min_filter: wgpu::FilterMode::Nearest,
-            mipmap_filter: wgpu::FilterMode::Nearest,
-            ..Default::default()
-        });
-
-        Self {
-            textures: HashMap::new(),
-            sampler,
-            repeat_samplers: Default::default(),
-            nearest_sampler,
-            bind_group_layout,
-        }
-    }
-
-    /// Put `data` under `key` sampled nearest (a baked gradient tile, at most the device's
-    /// texture side): written into the texture already there when the size is the same, else a
-    /// new texture.
-    pub(crate) fn put_nearest(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        key: &str,
-        width: u32,
-        height: u32,
-        data: &[u8],
-    ) {
-        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
-        let same = self.textures.get(key).is_some_and(|t| t.width == width && t.height == height);
-        if !same {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(key),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                layout: &self.bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.nearest_sampler) },
-                ],
-                label: Some("gradient_bind_group"),
-            });
-            self.textures.insert(
-                key.to_string(),
-                CachedTexture { texture, view, bind_group, width, height, premultiplied: false, repeat_groups: Default::default() },
-            );
-        }
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.textures[key].texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            data,
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * width), rows_per_image: Some(height) },
-            size,
-        );
-    }
-
-    /// Get or create a texture from RGBA data.
-    pub fn get_or_create(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        key: &str,
-        width: u32,
-        height: u32,
-        data: &[u8],
-    ) -> &CachedTexture {
-        if !self.textures.contains_key(key) {
-            // An image larger than the device allows in either direction
-            // (8192 under wgpu's default limits; hulu ships an 11501 px
-            // sprite) is downscaled to fit. `create_texture` would otherwise
-            // raise a validation error that takes the whole page down. The
-            // cache entry keeps the intrinsic size: background sizing reads
-            // it, and drawing samples by UV so the smaller texture is
-            // stretched back over the same rect.
-            let limit = device.limits().max_texture_dimension_2d;
-            let scaled;
-            let (tex_w, tex_h, data) = if width > limit || height > limit {
-                let (w, h, px) = downscale_rgba_to_fit(width, height, data, limit);
-                scaled = px;
-                (w, h, scaled.as_slice())
-            } else {
-                (width, height, data)
-            };
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(key),
-                size: wgpu::Extent3d {
-                    width: tex_w,
-                    height: tex_h,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                // Rgba8Unorm, NOT Rgba8UnormSrgb: the render targets are linear
-                // formats and every other pipeline writes sRGB bytes through
-                // unconverted. An Srgb view would linearize on sample and paint
-                // images darker than the rest of the page.
-                format: wgpu::TextureFormat::Rgba8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4 * tex_w),
-                    rows_per_image: Some(tex_h),
-                },
-                wgpu::Extent3d {
-                    width: tex_w,
-                    height: tex_h,
-                    depth_or_array_layers: 1,
-                },
-            );
-
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                layout: &self.bind_group_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-                label: Some(&format!("{}_bind_group", key)),
-            });
-
-            self.textures.insert(key.to_string(), CachedTexture {
-                texture,
-                view,
-                bind_group,
-                width,
-                height,
-                premultiplied: false,
-                repeat_groups: Default::default(),
-            });
-        }
-
-        self.textures.get(key).unwrap()
-    }
-
-    /// Replace the pixels under `key`: written into its texture when the size is the
-    /// same (no new texture, no new bind group), else a new texture (MEDIA-AVF §3.3: a
-    /// video's frames, one key for the video's life).
-    pub fn update(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        key: &str,
-        width: u32,
-        height: u32,
-        data: &[u8],
-    ) {
-        let same = self.textures.get(key).is_some_and(|t| {
-            t.width == width && t.height == height && {
-                let size = t.texture.size();
-                size.width == width && size.height == height
-            }
-        });
-        if !same {
-            self.textures.remove(key);
-            self.get_or_create(device, queue, key, width, height, data);
-            return;
-        }
-        let texture = &self.textures[key].texture;
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            data,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(4 * width),
-                rows_per_image: Some(height),
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-    }
-
-    /// Check if a texture exists.
-    pub fn contains(&self, key: &str) -> bool {
-        self.textures.contains_key(key)
-    }
-
-    /// Get an existing texture.
-    pub fn get(&self, key: &str) -> Option<&CachedTexture> {
-        self.textures.get(key)
-    }
-
-    /// Clear all cached textures.
-    pub fn clear(&mut self) {
-        self.textures.clear();
-    }
-    
-    /// Remove a specific texture.
-    pub fn remove(&mut self, key: &str) {
-        self.textures.remove(key);
-    }
-
-    /// Keep only the textures whose key `keep` accepts.
-    pub fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        self.textures.retain(|k, _| keep(k));
-    }
-}
+mod draw_arena;
+use draw_arena::{ArenaSlice, DrawArena};
+mod image_scale;
+#[cfg(test)]
+use image_scale::downscale_rgba_to_fit;
+mod texture_cache;
+pub use texture_cache::{CachedTexture, TextureCache};
+use texture_cache::{image_paint_quad, PREMULTIPLIED_TEXELS};
 
 // ==================== Renderer ====================
 
@@ -1163,6 +839,9 @@ impl Renderer {
     }
 
     pub fn set_viewport_size(&mut self, width: u32, height: u32) {
+        if self.viewport_size == (width, height) {
+            return;
+        }
         // The uniform write below must not reach passes recorded earlier.
         self.submit_frame();
         self.viewport_size = (width, height);
@@ -1321,7 +1000,7 @@ impl Renderer {
     /// buffer; `split_draws` keeps each push under it).
     fn arena_push(&self, bytes: &[u8]) -> ArenaSlice {
         self.arena_bytes.add(bytes.len() as u64);
-        lock_arena(&self.arena).push(&self.device, bytes, self.max_buffer_bytes)
+        lock_arena(&self.arena).push(&self.device, &self.queue, bytes, self.max_buffer_bytes)
     }
 
     /// One render pass on `target` drawing `draws` in order, recorded into
@@ -1329,7 +1008,7 @@ impl Renderer {
     fn record_pass(&self, target: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>, draws: &[Draw]) {
         let buffers = {
             let mut arena = lock_arena(&self.arena);
-            arena.upload(&self.device);
+            arena.upload(&self.device, &self.queue);
             arena.buffers.clone()
         };
         let slice = |s: &ArenaSlice| buffers[s.chunk].slice(s.range.clone());
@@ -1876,6 +1555,31 @@ impl Renderer {
         }
     }
 
+    /// Evict expired or over-budget clip-mask entries in LRU order.
+    fn trim_clip_mask_cache(&mut self) {
+        self.clip_mask_frame += 1;
+        let frame = self.clip_mask_frame;
+        self.clip_mask_cache
+            .retain(|_, mask| mask.used + CLIP_MASK_KEEP_FRAMES >= frame);
+        let mut bytes: usize = self.clip_mask_cache.values().map(|m| m.bytes).sum();
+        while (self.clip_mask_cache.len() > MAX_CACHED_CLIP_MASKS
+            || bytes > MAX_CACHED_CLIP_MASK_BYTES)
+            && !self.clip_mask_cache.is_empty()
+        {
+            let Some(oldest) = self
+                .clip_mask_cache
+                .iter()
+                .min_by_key(|(_, m)| m.used)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some(removed) = self.clip_mask_cache.remove(&oldest) {
+                bytes = bytes.saturating_sub(removed.bytes);
+            }
+        }
+    }
+
     fn execute_once(
         &mut self,
         parts: &[&[DisplayCommand]],
@@ -1924,17 +1628,8 @@ impl Renderer {
             let grouped = parts.iter().copied().flatten()
                 .any(|cmd| matches!(cmd, DisplayCommand::PushOpacity(_) | DisplayCommand::PushFilter(_) | DisplayCommand::PushClipPath { .. }));
             // Outlines no list drew in the last `CLIP_MASK_KEEP_FRAMES` are
-            // dropped. Not just the last one: a fractional scroll cycles an
-            // outline through its sub-pixel phases, and a phase comes back
-            // a few frames later (#1052 R1 nit 1). Past the count or byte
-            // budget the cache starts over.
-            self.clip_mask_frame += 1;
-            let frame = self.clip_mask_frame;
-            let bytes: usize = self.clip_mask_cache.values().map(|m| m.bytes).sum();
-            if self.clip_mask_cache.len() > MAX_CACHED_CLIP_MASKS || bytes > MAX_CACHED_CLIP_MASK_BYTES {
-                self.clip_mask_cache.clear();
-            }
-            self.clip_mask_cache.retain(|_, mask| mask.used + CLIP_MASK_KEEP_FRAMES >= frame);
+            // dropped; past the count or byte budget evict oldest entries LRU.
+            self.trim_clip_mask_cache();
             if layered && grouped && !has_backdrop && self.defer_layers() {
                 let sticky = (
                     self.window_sticky,
@@ -1964,6 +1659,7 @@ impl Renderer {
             // rest clip to their bounding boxes.
             let mut clip_path_layers = 0usize;
             let mut cleared = false;
+            let mut flat = (!grouped && !has_backdrop && self.defer_layers()).then(DeferredFrame::default);
             let mut layers: Vec<(wgpu::TextureView, LayerEffect)> = Vec::new();
             // One entry per open clip: whether its `PopClip` closes a
             // `PushClipPath` layer.
@@ -2029,11 +1725,14 @@ impl Renderer {
                     continue;
                 }
                 let culled = self.culled(cmd);
-                if self.order_flush_needed(commands, i, culled) {
-                    self.stats.overlap_flushes += 1;
-                    self.flush_mid_stream(target, &layers, &mut cleared)?;
-                } else if !culled && self.batches_full() && !is_decoration(cmd) {
-                    self.flush_mid_stream(target, &layers, &mut cleared)?;
+                let overlap = self.order_flush_needed(commands, i, culled);
+                self.stats.overlap_flushes += u64::from(overlap);
+                if overlap || (!culled && self.batches_full() && !is_decoration(cmd)) {
+                    if let Some(frame) = flat.as_mut() {
+                        self.flush_flat(frame, target, &mut cleared, false);
+                    } else {
+                        self.flush_mid_stream(target, &layers, &mut cleared)?;
+                    }
                 }
                 if culled {
                     continue;
@@ -2049,7 +1748,9 @@ impl Renderer {
             while !layers.is_empty() {
                 self.end_opacity_layer(target, &mut layers, &mut cleared)?;
             }
-            if cleared {
+            if let Some(frame) = flat.as_mut().filter(|frame| frame.base_used) {
+                self.flush_flat(frame, target, &mut cleared, true);
+            } else if cleared {
                 self.flush_batches_to(target, false)?;
             } else {
                 self.flush_to(target)?;
@@ -2168,6 +1869,41 @@ impl Renderer {
             && self.path_vertices.is_empty()
             && self.image_vertices.is_empty()
             && self.color_glyph_vertices.is_empty())
+    }
+
+    /// On one target, paint order requires separate draws, not a new render pass per
+    /// overlap. Record a bounded run together. Once recorded, none of its arena
+    /// slices can be used by a later draw (there are no pending layer composites).
+    fn flush_flat(
+        &mut self,
+        frame: &mut DeferredFrame,
+        target: &wgpu::TextureView,
+        cleared: &mut bool,
+        last: bool,
+    ) {
+        self.defer_flush(frame);
+        if frame.base.is_empty() {
+            return;
+        }
+        // Preserve the original submission boundary for atlas updates and retries,
+        // even though those batches now cost fewer Metal render encoders.
+        let submit = self.stats.batch_flushes % u64::from(MAX_PASSES_PER_SUBMIT) == 0;
+        if !last && !submit && frame.base.len() < 128 {
+            let arena = lock_arena(&self.arena);
+            if arena.buffers.is_empty() && arena.open.len() < 4 * 1024 * 1024 {
+                return;
+            }
+        }
+        let load = if *cleared { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(self.first_clear()) };
+        self.record_pass(target, load, &frame.base);
+        if submit {
+            self.submit_part();
+            lock_arena(&self.arena).clear();
+        } else {
+            lock_arena(&self.arena).clear_pass();
+        }
+        *cleared = true;
+        frame.base.clear();
     }
 
     /// Draw the batches now, into the innermost open opacity layer or, with
@@ -2810,7 +2546,7 @@ impl Renderer {
         }
         let pieces = self.textured_pieces(rect, tex);
         self.pop_clip();
-        let mut vertices = Vec::with_capacity(pieces.len() * 4);
+        let mut vertices = Vec::with_capacity(pieces.size_hint().1.unwrap_or(0) * 4);
         for (corners, t, coverage) in pieces {
             let color = [coverage; 4];
             let uv = [[t[0], t[1]], [t[2], t[1]], [t[2], t[3]], [t[0], t[3]]];
@@ -7100,6 +6836,32 @@ impl Renderer {
         Ok(())
     }
 
+    /// Upload a video frame under `url` (RGBA or native macOS BGRA8 with zero CPU swizzle).
+    pub fn update_video_image(
+        &mut self,
+        url: &str,
+        width: u32,
+        height: u32,
+        data: &[u8],
+        bgra: bool,
+    ) -> Result<(), RendererError> {
+        if data.len() != (width as usize) * (height as usize) * 4 {
+            return Err(RendererError::TextureUpload(format!(
+                "Invalid video frame data size: expected {} bytes, got {}",
+                (width as usize) * (height as usize) * 4,
+                data.len()
+            )));
+        }
+        let format = if bgra {
+            wgpu::TextureFormat::Bgra8Unorm
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
+        self.texture_cache
+            .update_with_format(&self.device, &self.queue, url, width, height, data, format);
+        Ok(())
+    }
+
     /// Upload premultiplied RGBA (a canvas bitmap, STR-7b). Its quads
     /// filter the premultiplied texels, as Chrome composites a canvas, so a
     /// scaled bitmap blends an opaque texel with a transparent neighbour
@@ -7188,11 +6950,10 @@ impl Renderer {
         self.clip_stack.pop();
     }
 
-    /// Get the current clip rectangle (screen space).
     /// A textured quad (glyph, image) cut to the current clip and taken to
     /// screen space: the four corner positions in emit order (top-left,
     /// top-right, bottom-right, bottom-left) and the texture coordinates of
-    /// the surviving part. `None` when nothing survives. One rule for every
+    /// the surviving part. One rule for every
     /// textured site so text, images and tiles are clipped under a transform
     /// exactly as color quads are.
     ///
@@ -7200,39 +6961,9 @@ impl Renderer {
     /// pieces, each with the coverage its vertices' alpha is to be scaled
     /// by; any other quad is one piece with coverage 1. Empty when nothing
     /// survives.
-    fn textured_pieces(&self, rect: Rect, tex: [f32; 4]) -> Vec<([[f32; 2]; 4], [f32; 4], f32)> {
-        let mut pieces = Vec::with_capacity(1);
-        let space = clip_textured_pieces_under(
-            self.current_transform(),
-            self.clip_stack.last(),
-            rect,
-            tex,
-            self.target_rows(),
-            &mut pieces,
-        );
-        pieces
-            .into_iter()
-            .map(|(g, tex, coverage)| {
-                let corners = match space {
-                    QuadSpace::Screen => [
-                        [g.x, g.y],
-                        [g.x + g.width, g.y],
-                        [g.x + g.width, g.y + g.height],
-                        [g.x, g.y + g.height],
-                    ],
-                    QuadSpace::Document => {
-                        let (x0, y0) = self.transform_point(g.x, g.y);
-                        let (x1, y1) = self.transform_point(g.x + g.width, g.y);
-                        let (x2, y2) = self.transform_point(g.x + g.width, g.y + g.height);
-                        let (x3, y3) = self.transform_point(g.x, g.y + g.height);
-                        [[x0, y0], [x1, y1], [x2, y2], [x3, y3]]
-                    }
-                };
-                (corners, tex, coverage)
-            })
-            .collect()
+    fn textured_pieces(&self, rect: Rect, tex: [f32; 4]) -> impl Iterator<Item = ([[f32; 2]; 4], [f32; 4], f32)> {
+        texture_pieces::corners(self.current_transform(), self.clip_stack.last(), rect, tex, self.target_rows())
     }
-
 
     fn batch_lens(&self) -> BatchLens {
         [
@@ -7511,11 +7242,14 @@ impl Renderer {
 
 
     fn flush_to(&mut self, target: &wgpu::TextureView) -> Result<(), RendererError> {
-        // Check for debug visual mode (RUSTKIT_DEBUG_VISUAL=1)
+        // Check for debug visual mode (RUSTKIT_DEBUG_VISUAL=1), cached once per process.
         // When enabled, clear to magenta to prove pixels are hitting the screen
-        let debug_visual = std::env::var("RUSTKIT_DEBUG_VISUAL")
-            .map(|v| v == "1" || v.to_lowercase() == "true")
-            .unwrap_or(false);
+        static DEBUG_VISUAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let debug_visual = *DEBUG_VISUAL.get_or_init(|| {
+            std::env::var("RUSTKIT_DEBUG_VISUAL")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false)
+        });
 
         let clear_color = if debug_visual {
             // Magenta - very visible, proves rendering works
@@ -7677,12 +7411,6 @@ struct Draw {
 }
 
 /// Bytes in the frame's draw arena: buffer `chunk`, `range` within it.
-#[derive(Clone)]
-struct ArenaSlice {
-    chunk: usize,
-    range: std::ops::Range<u64>,
-}
-
 /// The variant name of `cmd` (measure mode only: it formats the command).
 fn command_kind(cmd: &DisplayCommand) -> &'static str {
     let s = format!("{cmd:?}");
@@ -7696,49 +7424,6 @@ fn command_kind(cmd: &DisplayCommand) -> &'static str {
     let n: &'static str = Box::leak(name.to_string().into_boxed_str());
     names.push(n);
     n
-}
-
-/// The vertex and index bytes of a frame's draws (LAT13), uploaded in as
-/// few buffers as the device's buffer limit allows instead of a vertex and
-/// an index buffer per draw (four buffers per layer, most of the CPU cost of
-/// a layer once its passes were recorded together). Bytes collect in `open`
-/// until a pass needs them; then they become one buffer and later bytes
-/// start the next. Emptied when the frame is submitted.
-#[derive(Default)]
-struct DrawArena {
-    open: Vec<u8>,
-    buffers: Vec<wgpu::Buffer>,
-}
-
-impl DrawArena {
-    fn push(&mut self, device: &wgpu::Device, bytes: &[u8], cap: u64) -> ArenaSlice {
-        if !self.open.is_empty() && (self.open.len() + bytes.len()) as u64 > cap {
-            self.upload(device);
-        }
-        let start = self.open.len() as u64;
-        self.open.extend_from_slice(bytes);
-        ArenaSlice {
-            chunk: self.buffers.len(),
-            range: start..start + bytes.len() as u64,
-        }
-    }
-
-    fn upload(&mut self, device: &wgpu::Device) {
-        if self.open.is_empty() {
-            return;
-        }
-        self.buffers.push(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Draw Arena Buffer"),
-            contents: &self.open,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX,
-        }));
-        self.open.clear();
-    }
-
-    fn clear(&mut self) {
-        self.open.clear();
-        self.buffers.clear();
-    }
 }
 
 /// The pipeline a `Draw` goes through.
@@ -9027,62 +8712,9 @@ fn quad_inside_rounded(quad: Rect, rounded: &[(Rect, rustkit_layout::BorderRadiu
     })
 }
 
-/// A textured quad (glyph, image, background tile) drawn under transform `m`
-/// and cut to `clip`, rounded corners included: each surviving piece with its
-/// texture coordinates and coverage, appended to `out`. The return value says
-/// which space the pieces are in.
-///
-/// The rectangular half is `clip_textured_under`. The rounded half is the
-/// decomposition colour quads get (`clip_quad_to_rounded`), with each piece
-/// taking the texels that were under it, so an `<img>` in a rounded
-/// `overflow: hidden` box (an avatar, a card's cover photo) loses its corners
-/// the way the box's background does. A quad clear of every corner comes back
-/// as the one piece it always was.
-///
-/// Under a rotation or skew only the rectangular part applies, as for colour
-/// quads.
-fn clip_textured_pieces_under(
-    m: [f32; 6],
-    clip: Option<&ClipEntry>,
-    rect: Rect,
-    tex: [f32; 4],
-    rows: (f32, f32),
-    out: &mut Vec<(Rect, [f32; 4], f32)>,
-) -> QuadSpace {
-    let Some((quad, tex, space)) = clip_textured_under(m, clip.map(|entry| entry.rect), rect, tex)
-    else {
-        return QuadSpace::Screen;
-    };
-    let rounded = match (space, clip) {
-        (QuadSpace::Screen, Some(entry)) => entry.rounded.as_slice(),
-        _ => &[],
-    };
-    if rounded.is_empty() || quad_inside_rounded(quad, rounded) {
-        out.push((quad, tex, 1.0));
-        return space;
-    }
-
-    let u_per_px = (tex[2] - tex[0]) / quad.width;
-    let v_per_px = (tex[3] - tex[1]) / quad.height;
-    for (piece, coverage) in clip_quad_to_rounded(quad, rounded, rows) {
-        // An antialiased end cell is a whole pixel and can start before the
-        // quad does; a piece only has texels where the quad is.
-        let Some(piece) = piece.intersect(&quad) else {
-            continue;
-        };
-        if piece.width <= 0.0 || piece.height <= 0.0 {
-            continue;
-        }
-        let u0 = tex[0] + (piece.x - quad.x) * u_per_px;
-        let v0 = tex[1] + (piece.y - quad.y) * v_per_px;
-        out.push((
-            piece,
-            [u0, v0, u0 + piece.width * u_per_px, v0 + piece.height * v_per_px],
-            coverage,
-        ));
-    }
-    space
-}
+mod texture_pieces;
+#[cfg(test)]
+use texture_pieces::clip_textured_pieces_under;
 
 /// How much of the pixel centred on `(px, py)` the rounded rect covers: 1
 /// inside, 0 outside, and the fill's own ramp across a corner's curve
@@ -9793,9 +9425,7 @@ mod tests {
         rect: Rect,
         tex: [f32; 4],
     ) -> Vec<(Rect, [f32; 4], f32)> {
-        let mut out = Vec::new();
-        clip_textured_pieces_under(IDENTITY_2D, clip, rect, tex, EVERY_ROW, &mut out);
-        out
+        clip_textured_pieces_under(IDENTITY_2D, clip, rect, tex, EVERY_ROW).1.collect()
     }
 
     /// An avatar: an image filling a circular `overflow: hidden` box. Its

@@ -171,6 +171,10 @@ pub struct RustKitView {
     harvested_initiator: RefCell<String>,
     /// Newest commit whose navigation is still the one on screen.
     latest_commit: RefCell<Option<FrameCommit>>,
+    /// Dirty flag for the content-thread render path: true when a new commit
+    /// arrived, the picture was emptied, or a previous present failed so
+    /// `render()` avoids cloning `FrameCommit` and re-checking on idle wakes.
+    needs_present: Cell<bool>,
     /// When the picture of a document the page has left is cleared, if its
     /// next one has not drawn by then ([`Self::clear_left_page`]).
     clear_at: Cell<Option<Instant>>,
@@ -412,6 +416,24 @@ fn delete_cookie_profile_files(data_dir: &std::path::Path) -> bool {
 fn content_cookie_jar() -> Arc<rustkit_net::CookieJar> {
     static JAR: std::sync::OnceLock<Arc<rustkit_net::CookieJar>> = std::sync::OnceLock::new();
     Arc::clone(JAR.get_or_init(|| Arc::new(rustkit_net::CookieJar::new())))
+}
+
+/// Process-wide partitioned HTTP cache shared across content views/tabs (isolated in tests).
+fn content_http_cache() -> Arc<rustkit_net::MemoryCache> {
+    if cfg!(test) {
+        return Arc::new(rustkit_net::MemoryCache::new());
+    }
+    static CACHE: std::sync::OnceLock<Arc<rustkit_net::MemoryCache>> = std::sync::OnceLock::new();
+    Arc::clone(CACHE.get_or_init(|| Arc::new(rustkit_net::MemoryCache::new())))
+}
+
+/// Process-wide HTTP/2 + HTTP/1.1 connection pool and DNS cache shared across content views/tabs.
+fn content_connection_pool() -> Arc<rustkit_net::ConnectionPool> {
+    if cfg!(test) {
+        return Arc::new(rustkit_net::ConnectionPool::new());
+    }
+    static POOL: std::sync::OnceLock<Arc<rustkit_net::ConnectionPool>> = std::sync::OnceLock::new();
+    Arc::clone(POOL.get_or_init(|| Arc::new(rustkit_net::ConnectionPool::new())))
 }
 
 /// The process-lifetime persistent cookie profile attached to
@@ -695,6 +717,7 @@ fn apply_site_storage(data_dir: &std::path::Path, persist: bool) -> Option<Strin
 #[cfg(not(test))]
 pub(crate) fn clear_saved_cookies(data_dir: &std::path::Path) -> Result<(), String> {
     content_cookie_jar().clear();
+    content_http_cache().clear();
     if std::env::var("HIWAVE_TEST_HOOKS").is_ok() || std::env::var("HIWAVE_TEST_SIDEBAR").is_ok() {
         // An unattended harness keeps cookies in memory only and never touches the profile.
         return Ok(());
@@ -769,7 +792,10 @@ fn app_engine_builder() -> EngineBuilder {
 /// The builder for a web content view: [`content_engine_builder`] with the
 /// cookie jar every tab shares.
 fn content_view_builder() -> EngineBuilder {
-    content_engine_builder().cookie_jar(content_cookie_jar())
+    content_engine_builder()
+        .cookie_jar(content_cookie_jar())
+        .http_cache(content_http_cache())
+        .connection_pool(content_connection_pool())
 }
 
 /// EVERYDAY-TASKS (D2): the replay proxy `raw` names, when it is a loopback http URL with a port and
@@ -1012,6 +1038,7 @@ impl RustKitView {
         counter_clone: Option<Arc<AtomicU64>>,
         host_view: isize,
     ) -> Self {
+        let inline_mode = content.is_none();
         let devtools_page = endpoint.as_ref().and_then(|endpoint| {
             let endpoint = endpoint.borrow();
             Some((endpoint.inspector()?, endpoint.devtools_counters()))
@@ -1032,6 +1059,7 @@ impl RustKitView {
             downloads: RefCell::default(),
             harvested_initiator: RefCell::new(String::new()),
             latest_commit: RefCell::new(None),
+            needs_present: Cell::new(false),
             clear_at: Cell::new(None),
             picture_hold: Cell::new(PICTURE_HOLD),
             window_scroll: RefCell::default(),
@@ -1059,11 +1087,17 @@ impl RustKitView {
             replace_next: Cell::new(false),
             live_clock: Cell::new(Instant::now()),
             next_turn_at: Cell::new(None),
-            live_runtime: tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| warn!(error = %e, "No runtime for the live loop; page timers will not run"))
-                .ok(),
+            // Only inline mode (`HIWAVE_CONTENT_THREAD=0`) polls a window-thread Tokio runtime;
+            // content-thread views own their own runtime on the page thread.
+            live_runtime: if inline_mode {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| warn!(error = %e, "No runtime for the live loop; page timers will not run"))
+                    .ok()
+            } else {
+                None
+            },
             host_view,
             closed: Cell::new(false),
             context_menu: Cell::new(None),
@@ -1242,7 +1276,10 @@ impl RustKitView {
         rustkit_viewhost::clip_raw_view(self.host_view);
         if self.content.is_some() {
             self.harvest();
-            self.present_latest();
+            let _ = self.clear_left_page();
+            if self.needs_present.replace(false) || render_every_wake() {
+                self.present_latest();
+            }
             return;
         }
         // The live turn lays out a resized view; without a live runtime
@@ -1364,6 +1401,7 @@ impl RustKitView {
             self.chrome_updates.borrow_mut().history = true;
             let mut latest = self.latest_commit.borrow_mut();
             *latest = latest.take().map(|frame| frame.emptied());
+            self.needs_present.set(true);
             self.emptied.set(true);
             *self.accessibility.borrow_mut() = None;
             if let Some(id) = self.input_view().filter(|_| self.accessibility_on.get()) {
@@ -2607,6 +2645,7 @@ impl RustKitView {
                     }
                     self.window_scroll.borrow_mut().reconcile(&mut commit);
                     *latest = Some(commit);
+                    self.needs_present.set(true);
                 }
                 PageEvent::Title { text, .. } => {
                     self.chrome_updates.borrow_mut().title = Some(text.clone());
@@ -2867,11 +2906,13 @@ impl RustKitView {
         }
         self.clear_at.set(None);
         *latest = latest.take().map(|frame| rustkit_engine::FrameCommit { document: current, ..frame.emptied() });
+        self.needs_present.set(true);
         None
     }
 
     fn present_latest(&self) {
         let _ = self.clear_left_page();
+        self.needs_present.set(false);
         let Some(commit) = self.latest_commit.borrow().clone() else {
             return;
         };
@@ -2887,6 +2928,7 @@ impl RustKitView {
         // The presenter reports the first failure and the recovery. Logging
         // every retry here would block the window on console output.
         if presented.is_err() {
+            self.needs_present.set(true);
             return;
         }
         // The region follows the frame just presented, on this same turn.
@@ -3399,6 +3441,8 @@ mod tests {
             live_script_stop_ms: Some(30_000),
             follows_script_navigation: true,
             post_load_requests_live: true,
+            nested_contexts: true,
+            webassembly: true,
             system_clipboard: false,
             ..rustkit_engine::EngineConfig::default()
         };

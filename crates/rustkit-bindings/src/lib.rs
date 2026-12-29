@@ -193,6 +193,8 @@ mod web_match_media_tests;
 #[cfg(test)]
 mod mutation_observer_tests;
 #[cfg(test)]
+mod sprint_a_tests;
+#[cfg(test)]
 mod web_messaging_tests;
 #[cfg(test)]
 mod clock_parity_tests;
@@ -238,6 +240,8 @@ mod window_close_tests;
 mod window_error_event_tests;
 #[cfg(test)]
 mod window_frame_element_tests;
+#[cfg(test)]
+mod hidden_page_tasks_tests;
 #[cfg(test)]
 mod host_object_tests;
 #[cfg(test)]
@@ -781,7 +785,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     var first = !Q;
     if (first) {
         Q = SHARED.timerQueue = objCreate(null);
-        Q.now = 0; Q.nextId = 1; Q.timers = objCreate(null); Q.count = 0;
+        Q.now = 0; Q.nextId = 1; Q.timers = objCreate(null); Q.count = 0; Q.timerNesting = 0;
         Q.pumps = objCreate(null); Q.pumpCount = 0;
         // A new page clock starts at 0: the recorder's copy too, or the first events of a page
         // loaded after another carried the last page's time.
@@ -1035,6 +1039,10 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     function schedule(cb, ms, args, repeat, frame, task) {
         var delay = toNumber(ms) || 0;
         if (delay < 0) delay = 0;
+        // HTML §8.6 Timers: clamp nested timers deeper than 5 levels to >= 4 ms
+        // so zero-delay setTimeout/setInterval polling loops cannot spin at 100% CPU.
+        var nesting = (!frame && !task) ? ((Q.timerNesting | 0) + 1) : 0;
+        if (nesting > 5 && delay < 4) delay = 4;
         var id = Q.nextId++;
         var timer = objCreate(null);
         // A timer set outside a real turn's timer slice (a frame callback, an event handler, a network
@@ -1042,6 +1050,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         // (LINKS-SLOW R1: a 10 ms timeout set after 8 ms of frame work ran 2 ms after it was set).
         var base = frame ? Q.now : Q.liveAt >= 0 ? liveNow() : Q.realTurn && !Q.det ? turnNow() : Q.now;
         timer.id = id; timer.seq = id; timer.due = base + delay; timer.cb = cb; timer.args = args;
+        timer.nesting = nesting;
         // LINKS-SLOW: in a real turn a timeout also keeps the page clock's reading when it is set
         // (`performance.now()`'s, on the tree's clock), and does not run until that clock has
         // moved its delay: the page never sees a timeout early, whatever the turn's real-time base
@@ -1218,6 +1227,8 @@ const PAGE_LIFECYCLE_JS: &str = r#"
             if (timer.every) {
                 // Only an interval's first run is held for the page clock; the rest keep its grid.
                 timer.setPage = undefined;
+                timer.nesting = (timer.nesting | 0) + 1;
+                if (timer.nesting > 5 && timer.every < 4) timer.every = 4;
                 timer.due += timer.every;
                 var from = liveNow();
                 if (timer.due <= from) {
@@ -1232,7 +1243,13 @@ const PAGE_LIFECYCLE_JS: &str = r#"
             else removeAt(best);
             ran++;
             if (timer.frame) { Q.frameDue = timer.due; runFrame(timer); }
-            else { if (FR) FR(3, timer.id, 0, Q.now); Q.taskFrom = Q.nextId; timer.run(timer); }
+            else {
+                if (FR) FR(3, timer.id, 0, Q.now);
+                Q.taskFrom = Q.nextId;
+                var prevNest = Q.timerNesting | 0;
+                Q.timerNesting = timer.nesting | 0;
+                try { timer.run(timer); } finally { Q.timerNesting = prevNest; }
+            }
         }
         return ran;
     }
@@ -3017,7 +3034,7 @@ impl DomBindings {
         // Dedicated workers: a thread and a runtime each (worker_host.rs, web_worker.js).
         let workers = worker_host::install(&mut *runtime)?;
         // The structured clone algorithm postMessage uses (structured_clone.js).
-        runtime.install_script(include_str!("structured_clone.js"))?;
+        runtime.install_with_host(include_str!("structured_clone.js"))?;
         // BroadcastChannel: the process-wide hub and the page side (broadcast_host.rs,
         // web_broadcast.js). Before web_worker.js, which takes the clone helper off the global.
         let broadcast = broadcast_host::install(&mut *runtime)?;
@@ -3131,7 +3148,7 @@ impl DomBindings {
         &self,
         id: u32,
         t: f64,
-        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame], f64) -> R,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame], usize, f64) -> R,
     ) -> Option<R> {
         self.media.borrow().with_mse_video(id, t, f)
     }
@@ -3876,8 +3893,14 @@ impl DomBindings {
         // `URL` and `URLSearchParams` (parsing is the `url` crate's).
         web_url::install(runtime)?;
 
-        // crypto.getRandomValues / randomUUID over the OS random source.
+        // crypto.getRandomValues / randomUUID / subtle.digest.
         web_crypto::install(runtime)?;
+
+        // EventSource (HTML §9.2 Server-Sent Events).
+        runtime.install_script(include_str!("web_eventsource.js"))?;
+
+        // IndexedDB (W3C IndexedDB 3.0 in-memory per-realm surface).
+        runtime.install_with_host(include_str!("web_idb.js"))?;
 
         // btoa/atob, escape/unescape, TextEncoder/TextDecoder (web_encoding.js).
         runtime.install_with_host(include_str!("web_encoding.js"))?;
@@ -4459,16 +4482,17 @@ impl DomBindings {
     }
 
     /// Tell the page its window was scrolled by the user: fires `scroll`.
-    pub fn notify_scrolled(&self) {
-        let _ = self.host_turn("return typeof __rk.userScrolled === 'function' && __rk.userScrolled()", &[]);
+    pub fn notify_scrolled(&self) -> Result<(), BindingError> {
+        self.host_turn("return typeof __rk.userScrolled === 'function' && __rk.userScrolled()", &[]).map(drop)
     }
 
     /// Tell the page the user scrolled an element: `scroll` fires at it.
-    pub fn notify_element_scrolled(&self, node: usize) {
-        let _ = self.host_turn_with(
+    pub fn notify_element_scrolled(&self, node: usize) -> Result<(), BindingError> {
+        self.host_turn_with(
             "return typeof __rk.userScrolledElement === 'function' && __rk.userScrolledElement(+__a[0])",
             &[&node],
-        );
+        )
+        .map(drop)
     }
 
     /// Publish the computed style of each laid-out element (raw NodeId to

@@ -2818,8 +2818,11 @@ class Driver:
         self.expect(c, "minimised: the window minimised", code == 0, json.dumps(out))
         self.expect(c, "minimised: the page heard visibilitychange (hidden)",
                     self.fixture.wait("beacon?vtmin-hidden", 5, mark))
-        self.hw("hide", pid, 1)
-        self.hw("hide", pid, 0)   # its window stays off screen: code 2 is expected here
+        # Shown again, its window stays off screen: judged by the app's state, not the exit code (2).
+        code, out = self.hw("hide", pid, 1)
+        self.expect(c, "minimised: the app hid", code == 0 and out.get("is_hidden") is True, json.dumps(out))
+        code, out = self.hw("hide", pid, 0)
+        self.expect(c, "minimised: the app showed again", out.get("is_hidden") is False, json.dumps(out))
         time.sleep(2.0)
         self.expect(c, "minimised: hiding and showing the app leaves its page hidden",
                     got("visible-", mark) is None, got("visible-", mark) or "")
