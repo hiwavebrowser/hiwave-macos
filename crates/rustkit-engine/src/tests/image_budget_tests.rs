@@ -376,3 +376,51 @@ fn a_good_src_after_a_failed_swap_shows_the_new_image() {
     let read = card(&mut engine, view);
     assert!(read.starts_with("complete=true naturalWidth=0 ") && read.ends_with("events=load|error|load|error"), "{read}");
 }
+
+#[test]
+fn image_plan_keeps_first_use_across_formats_and_deduplicates_posters() {
+    let mut engine = Engine::new(EngineConfig::default()).unwrap();
+    let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).unwrap();
+    engine.load_html(view, "<img src='https://example.test/hero.png'>\
+        <img src='https://example.test/mark.SVG'>\
+        <img src='https://example.test/hero.png'>\
+        <video poster='https://example.test/poster.jpg'></video>").unwrap();
+    let plan = engine.plan_image_loads(view, false).unwrap().unwrap();
+    let paths: Vec<_> = plan.pending.iter().map(Url::path).collect();
+    assert_eq!(paths, ["/hero.png", "/mark.SVG", "/poster.jpg"]);
+}
+
+#[test]
+fn an_intervening_turn_does_not_restart_the_image_frame_wait() {
+    let mut engine = Engine::new(EngineConfig::default()).unwrap();
+    let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).unwrap();
+    let state = engine.views.get_mut(&view).unwrap();
+    state.live_images.push(Box::pin(std::future::pending()));
+    state.pending_image_relayout_count = 1;
+    state.pending_image_relayout_since = Some(std::time::Instant::now()
+        - std::time::Duration::from_millis(LIVE_FRAME_MS / 2));
+    let mut timer = None;
+    let flushed = engine.coalesce_live_image_relayout(view, 1, &mut timer);
+    // A preempted test may already be due. Otherwise only half a frame remains.
+    if flushed == 0 {
+        assert!(timer.unwrap() <= LIVE_FRAME_MS / 2);
+        engine.views.get_mut(&view).unwrap().live_images.clear();
+        assert_eq!(engine.coalesce_live_image_relayout(view, 0, &mut timer), 2);
+    } else {
+        assert_eq!(flushed, 2);
+    }
+}
+
+#[test]
+fn an_image_completion_cannot_mark_a_new_stylesheets_images_as_planned() {
+    let mut engine = Engine::new(EngineConfig::default()).unwrap();
+    let view = engine.create_headless_view(Bounds::new(0, 0, 800, 600)).unwrap();
+    engine.load_html(view, "<div>content</div>").unwrap();
+    let state = engine.views.get_mut(&view).unwrap();
+    // A new display list landed between discovery and the image completion.
+    state.images_planned_for = state.frame_generation.wrapping_sub(1);
+    state.pending_image_relayout_count = 1;
+    assert!(runtime().block_on(engine.settle_live_images(view, &mut None)));
+    let state = &engine.views[&view];
+    assert_ne!(state.images_planned_for, state.frame_generation);
+}

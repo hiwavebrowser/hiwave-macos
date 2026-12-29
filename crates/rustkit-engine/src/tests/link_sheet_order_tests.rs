@@ -282,3 +282,14 @@ fn a_links_media_follows_script_and_the_viewport() {
         .expect("resize");
     assert_eq!(width(&mut engine, view), "77", "the media query is re-evaluated on resize");
 }
+
+#[test]
+fn a_print_link_cannot_hide_a_later_screen_request_for_the_same_sheet() {
+    let (mut engine, view, _server, _rt) = served(
+        "<link rel=stylesheet media=print href=/a.css>\
+         <link rel=stylesheet href=/b.css>\
+         <link rel=stylesheet media=screen href=/a.css>",
+        "",
+    );
+    assert_eq!(width(&mut engine, view), "77");
+}
