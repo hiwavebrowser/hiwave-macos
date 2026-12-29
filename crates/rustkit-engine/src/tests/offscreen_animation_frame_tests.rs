@@ -13,30 +13,7 @@
 //! the same clock.
 
 use super::*;
-use crate::script_net_tests::serve_routes;
-
-fn rt() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
-
-fn load(page: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
-    let server = serve_routes(vec![("/", "text/html", page.to_string())]);
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let view = engine
-        .create_headless_view(Bounds {
-            x: 0,
-            y: 0,
-            width: 800,
-            height: 600,
-        })
-        .expect("view");
-    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
-    rt().block_on(engine.load_url(view, url)).expect("load_url");
-    (engine, view, server)
-}
+use crate::animation_test_support::{load, rt};
 
 fn frame(engine: &mut Engine, view: EngineViewId) {
     rt().block_on(engine.pump_live(view, 16));
