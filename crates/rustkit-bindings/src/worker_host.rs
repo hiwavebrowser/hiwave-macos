@@ -68,12 +68,23 @@ struct Registry {
     workers: RefCell<HashMap<u64, Handle>>,
     /// Terminated workers whose threads have not ended yet.
     ending: RefCell<Vec<JoinHandle<()>>>,
+    /// Whether the page opted into `WebAssembly` (WASM W1/W5); propagated to dedicated workers.
+    webassembly: Cell<bool>,
 }
 
 impl Registry {
     fn running(&self) -> usize {
         self.ending.borrow_mut().retain(|t| !t.is_finished());
         self.ending.borrow().len() + self.workers.borrow().values().filter(|h| !h.thread.is_finished()).count()
+    }
+
+    /// No room for another worker: [`MAX_WORKERS`] handles are held, live or self-closed, and terminated ones that
+    /// are still stuck in native code included (a terminate-and-respawn loop must not grow the thread count without bound).
+    fn full(&self) -> bool {
+        // Handles, not threads: a worker that closed itself keeps its handle (and queued messages) until the page's poll
+        // delivers its messages or the page terminates it; only terminated ones that have ended are let go.
+        self.ending.borrow_mut().retain(|t| !t.is_finished());
+        self.workers.borrow().len() + self.ending.borrow().len() >= MAX_WORKERS
     }
 }
 
@@ -104,6 +115,11 @@ impl Guard {
     /// included.
     pub(crate) fn running(&self) -> usize {
         self.0.running()
+    }
+
+    /// Propagate the page's opt-in `WebAssembly` flag to dedicated workers started after this call.
+    pub(crate) fn set_webassembly(&self, enabled: bool) {
+        self.0.webassembly.set(enabled);
     }
 }
 
@@ -145,7 +161,7 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
         "__rustkit_worker_spawn",
         3,
         Box::new(move |args| {
-            if r.workers.borrow().len() >= MAX_WORKERS {
+            if r.full() {
                 return JsValue::Number(0.0);
             }
             let (source, name, loc) = (arg_str(args, 0), arg_str(args, 1), arg_str(args, 2));
@@ -157,10 +173,13 @@ pub fn install(runtime: &mut JsRuntime) -> Result<Guard, rustkit_js::JsError> {
             let inject = tx.clone();
             let control = Watchdog::shared().view_control();
             let c = control.clone();
-            let thread = std::thread::Builder::new().name(format!("worker-{id}")).spawn(move || {
+            let wasm = r.webassembly.get();
+            // A page thread's stack and native-recursion budget (rustkit_js::spawn_script_thread): on Rust's 2 MiB
+            // default and no budget, recursion a page survives aborted the whole process from a worker.
+            let thread = rustkit_js::spawn_script_thread(&format!("worker-{id}"), move || {
                 #[cfg(test)]
                 let label = name.clone();
-                worker_main(source, name, loc, rx, reply_rx, tx, c);
+                worker_main(source, name, loc, rx, reply_rx, tx, c, wasm);
                 #[cfg(test)]
                 ENDED.lock().unwrap_or_else(|e| e.into_inner()).push(label);
             });
@@ -304,11 +323,15 @@ fn worker_main(
     reply_rx: Receiver<String>,
     out: Sender<FromWorker>,
     control: Arc<ViewControl>,
+    webassembly: bool,
 ) {
     let Ok(mut rt) = JsRuntime::new() else {
         let _ = out.send(FromWorker::Error("the worker's runtime failed to start".into()));
         return;
     };
+    if webassembly {
+        let _ = rt.enable_webassembly();
+    }
     rt.set_view_control(Some(control.clone()));
     let stamp = Watchdog::shared().thread_stamp();
     let closed = Rc::new(Cell::new(false));
@@ -362,6 +385,12 @@ fn worker_main(
                 JsValue::Undefined
             }),
         );
+        let start = std::time::Instant::now();
+        let _ = rt.register_host_function(
+            "__rk_worker_now",
+            0,
+            Box::new(move |_| JsValue::Number(start.elapsed().as_secs_f64() * 1000.0)),
+        );
     }
     let report = |e: String, control: &ViewControl| {
         if !control.stops_all() {
@@ -372,7 +401,16 @@ fn worker_main(
     rt.begin_turn(&stamp, TURN_BUDGET);
     // The prelude's entry points, held by the host from here on and removed from the worker's global, so
     // the worker's own script cannot replace what each turn calls.
-    let entry = if rt.install_script(STRUCTURED_CLONE).is_ok() && rt.install_script(PRELUDE).is_ok() {
+    // The page's Intl, shim and engine as web_intl.js publishes them: a worker formats as the page does (R2 on #1986). A failed
+    // install leaves the engine's Intl and does not stop the worker.
+    if crate::web_intl_likely::install(&mut rt).is_ok() {
+        let _ = rt.install_with_host(include_str!("web_intl.js"));
+    }
+    let _ = rt.install_with_host(include_str!("web_encoding.js"));
+    let _ = rt.install_with_host(include_str!("web_blob.js"));
+    let _ = crate::web_url::install(&mut rt);
+    let _ = rt.install_script("delete globalThis.__rkBlobInternals; delete globalThis.__rkBlobBytes;");
+    let entry = if rt.install_with_host(STRUCTURED_CLONE).is_ok() && rt.install_script(PRELUDE).is_ok() {
         Entry::take(&mut rt)
     } else {
         None
@@ -426,5 +464,63 @@ fn worker_main(
             let _ = rt.run_jobs();
         }
         rt.end_turn(&stamp);
+    }
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::*;
+    use std::sync::mpsc::channel as mpsc_channel;
+
+    /// A terminated worker whose thread is still stuck in native code counts toward the cap until it ends:
+    /// 64 terminated-but-running threads refuse the 65th spawn, and room returns when they exit. Run by
+    /// `cargo test -p rustkit-bindings --lib worker_host::cap_tests` (the rustkit-bindings suite).
+    #[test]
+    fn terminated_but_still_running_workers_count_toward_the_cap() {
+        let reg = Registry::default();
+        let mut release = Vec::new();
+        for _ in 0..MAX_WORKERS {
+            let (tx, rx) = mpsc_channel::<()>();
+            release.push(tx);
+            reg.ending.borrow_mut().push(std::thread::spawn(move || {
+                let _ = rx.recv();
+            }));
+        }
+        assert_eq!(reg.running(), MAX_WORKERS);
+        assert!(reg.full(), "64 running (terminated) threads must refuse the next worker");
+        drop(release);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while reg.running() > 0 && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(reg.running(), 0, "the threads end once released");
+        assert!(!reg.full(), "room returns once the threads have ended");
+    }
+
+    /// 64 workers that closed themselves (a synchronous loop of `new Worker`, each posting and closing) still hold
+    /// their handles, so the 65th is refused with no poll in between.
+    #[test]
+    fn self_closed_workers_hold_their_places_until_polled_or_terminated() {
+        let reg = Registry::default();
+        for id in 0..MAX_WORKERS as u64 {
+            let (to, _rx) = mpsc_channel();
+            let (reply, _reply_rx) = mpsc_channel();
+            let (inject, from) = mpsc_channel();
+            let handle = Handle {
+                to,
+                reply,
+                from,
+                control: Watchdog::shared().view_control(),
+                thread: std::thread::spawn(|| {}),
+                inject,
+            };
+            reg.workers.borrow_mut().insert(id, handle);
+        }
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while reg.workers.borrow().values().any(|h| !h.thread.is_finished()) && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(reg.running(), 0, "every worker has closed itself");
+        assert!(reg.full(), "64 self-closed workers still hold 64 places");
     }
 }

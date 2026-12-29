@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- What reportValidity() and a submission do with invalid controls: events, focus, scrolling and the return value.
+     Chrome's log: form_report_cft148.json (form_report_probe.mjs). -->
+<style>input, select, textarea { display: block; } .gap { height: 2000px; }</style>
+<form id="f" action="about:blank#sent">
+<input id="hiddenone" name="hiddenone" required style="display: none">
+<input id="a" name="a" required>
+<input id="b" name="b" type="email" value="nope">
+<div class="gap"></div>
+<input id="c" name="c" required>
+<button id="go">Go</button>
+</form>
+<input id="outside">
+<script>
+var log = [];
+function $(id) { return document.getElementById(id); }
+['invalid', 'submit', 'focus', 'blur'].forEach(function (type) {
+    document.addEventListener(type, function (e) {
+        log.push(type + ' ' + (e.target.id || 'document') + (type === 'invalid' ? ' ' + [e.isTrusted, e.bubbles, e.cancelable].join() : ''));
+        if (type === 'submit') e.preventDefault();
+        if (type === 'invalid' && cancel.indexOf(e.target.id) >= 0) e.preventDefault();
+    }, true);
+});
+var cancel = [];
+function step(name, f, cancelled) {
+    log = []; cancel = cancelled || [];
+    document.activeElement.blur(); scrollTo(0, 0); log = [];
+    var r = f();
+    return name + ': ' + log.join(' > ') + ' | returned ' + r + ' | active ' + (document.activeElement.id || document.activeElement.localName) + ' | ' + (scrollY > 500 ? 'scrolled' : 'top');
+}
+function run() {
+    var out = [];
+    out.push(step('form.checkValidity', function () { return $('f').checkValidity(); }));
+    out.push(step('form.reportValidity', function () { return $('f').reportValidity(); }));
+    out.push(step('requestSubmit', function () { return $('f').requestSubmit(); }));
+    out.push(step('click', function () { return $('go').click(); }));
+    out.push(step('first cancelled', function () { return $('f').reportValidity(); }, ['a']));
+    out.push(step('all cancelled', function () { return $('f').reportValidity(); }, ['hiddenone', 'a', 'b', 'c']));
+    out.push(step('control.checkValidity', function () { return $('c').checkValidity(); }));
+    out.push(step('control.reportValidity', function () { return $('c').reportValidity(); }));
+    out.push(step('control cancelled', function () { return $('c').reportValidity(); }, ['c']));
+    out.push(step('valid control', function () { return $('outside').reportValidity(); }));
+    $('outside').setCustomValidity('Taken');
+    out.push(step('custom outside a form', function () { return $('outside').reportValidity(); }));
+    $('go').formNoValidate = true;
+    out.push(step('formnovalidate', function () { return $('go').click(); }));
+    $('go').formNoValidate = false; $('f').noValidate = true;
+    out.push(step('novalidate', function () { return $('go').click(); }));
+    out.push(step('novalidate reportValidity', function () { return $('f').reportValidity(); }));
+    out.push(step('already focused', function () { $('a').focus(); log = []; return $('a').reportValidity(); }));
+    return out;
+}
+</script>

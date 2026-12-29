@@ -36,10 +36,12 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         IpcMessage::GoBack => handle_go_back(state),
         IpcMessage::GoForward => handle_go_forward(state),
         IpcMessage::Reload => handle_reload(state),
+        IpcMessage::FocusPage { .. } => IpcResponse::success(serde_json::json!({ "action": "focus_page" })),
         IpcMessage::Stop => handle_stop(state),
 
         // Tab commands
         IpcMessage::CreateTab { url } => handle_create_tab(state, url.as_deref()),
+        IpcMessage::DuplicateTab { id } => handle_duplicate_tab(state, &id),
         IpcMessage::CloseTab { id } => handle_close_tab(state, &id),
         IpcMessage::ActivateTab { id } => handle_activate_tab(state, &id),
         IpcMessage::GetTabs => handle_get_tabs(state),
@@ -79,9 +81,19 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         IpcMessage::OpenCommandPalette => handle_open_command_palette(state),
         IpcMessage::CloseCommandPalette => handle_close_command_palette(state),
 
+        IpcMessage::DeleteCrashReports => {
+            let Ok(s) = state.lock() else { return IpcResponse::error("Failed to lock state") };
+            match hiwave_crash::Reports::open(&crate::crash_reports::dir(&s.config.data_dir)).delete_all() {
+                Ok(()) => IpcResponse::success(serde_json::json!({ "deleted": true })),
+                Err(e) => IpcResponse::error(format!("Failed to delete crash reports: {e}")),
+            }
+        }
+
         // Shield commands
         IpcMessage::GetShieldStats => handle_get_shield_stats(state),
         IpcMessage::ToggleShield { enabled } => handle_toggle_shield(state, enabled),
+        IpcMessage::SetShieldSiteException { site, allowed } => handle_set_shield_site_exception(state, &site, allowed),
+        IpcMessage::GetShieldExceptions => handle_get_shield_exceptions(state),
         IpcMessage::BlockAndClose { id } => handle_block_and_close(state, &id),
         IpcMessage::GetBlocklist => handle_get_blocklist(state),
         IpcMessage::UnblockDomain { domain } => handle_unblock_domain(state, &domain),
@@ -132,8 +144,9 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         IpcMessage::OpenExternal { url } => handle_open_external(&url),
         IpcMessage::GetDownloads => handle_get_downloads(state),
         IpcMessage::ClearDownloads => handle_clear_downloads(state),
-        IpcMessage::OpenDownload { path } => handle_open_download(state, &path),
-        IpcMessage::ShowDownloadInFolder { path } => handle_show_download_in_folder(state, &path),
+        IpcMessage::OpenDownload { id } => handle_open_download(state, id),
+        IpcMessage::ShowDownloadInFolder { id } => handle_show_download_in_folder(state, id),
+        IpcMessage::CancelDownload { id } => handle_cancel_download(state, id),
         IpcMessage::GetVisitHistory => handle_get_visit_history(state),
         IpcMessage::ClearVisitHistory => handle_clear_visit_history(state),
         IpcMessage::FindInPage { .. } => {
@@ -184,10 +197,13 @@ pub fn handle_message(state: &Arc<Mutex<AppState>>, message: IpcMessage) -> IpcR
         IpcMessage::ImportData { data, replace } => handle_import_data(state, &data, replace),
 
         // Data cleanup
+        // Cookies live in the content engine: the settings window's own
+        // path (`UserEvent::ClearBrowsingData`) clears them.
         IpcMessage::ClearBrowsingData {
             history,
             downloads,
             shelf,
+            ..
         } => handle_clear_browsing_data(state, history, downloads, shelf),
 
         // Cellar commands
@@ -300,6 +316,25 @@ fn handle_stop(_state: &Arc<Mutex<AppState>>) -> IpcResponse {
 
 // Tab handlers
 
+fn handle_duplicate_tab(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse {
+    let url = id.parse::<u64>().ok().and_then(|id| {
+        state.lock().ok().and_then(|s| s.shell.get_tab(TabId(id)).map(|tab| tab.url.to_string()))
+    });
+    let Some(url) = url else {
+        return IpcResponse::error("No such tab");
+    };
+    let made = handle_create_tab(state, Some(&url));
+    // The copy's page was asked for by whoever asked for the original's (SameSite cookies).
+    #[cfg(target_os = "macos")]
+    if let IpcResponse::Success { data } = &made {
+        let copy = data["tab_id"].as_str().and_then(|copy| copy.parse().ok());
+        if let (Ok(original), Some(copy)) = (id.parse(), copy) {
+            rustkit_engine::copy_load_sources(original, copy);
+        }
+    }
+    made
+}
+
 fn handle_create_tab(state: &Arc<Mutex<AppState>>, url: Option<&str>) -> IpcResponse {
     let mut state = state.lock().unwrap();
 
@@ -409,7 +444,8 @@ fn handle_activate_tab(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse {
     match state.shell.set_active_tab(tab_id) {
         Ok(Some(tab)) => {
             let url = tab.url.to_string();
-            info!("Activated tab: {:?}, navigating to {}", tab_id, crate::page_url_for_log(&url));
+            // Whether it loads is the event loop's call (`show_selected_tab_view` logs it).
+            info!("Tab selected: {:?}", tab_id);
             crate::tab_shortcuts::activation_landed(&mut state, tab_id);
             if changed {
                 state.tab_to_show = Some(tab_id);
@@ -577,7 +613,7 @@ fn handle_rename_workspace(state: &Arc<Mutex<AppState>>, id: &str, new_name: &st
         .rename_workspace(workspace_id, new_name.to_string())
     {
         Ok(_) => {
-            info!("Renamed workspace {:?} to '{}'", workspace_id, new_name);
+            info!("Renamed workspace {:?}", workspace_id);
 
             // Migrate shelf items to new workspace name
             if let Some(old) = old_name {
@@ -975,12 +1011,30 @@ fn handle_open_settings(_state: &Arc<Mutex<AppState>>) -> IpcResponse {
 
 fn handle_get_shield_stats(state: &Arc<Mutex<AppState>>) -> IpcResponse {
     let state = state.lock().unwrap();
-    let stats = state.shield.get_stats();
     IpcResponse::success(ShieldStats {
         enabled: state.shield.is_enabled(),
-        requests_blocked: stats.requests_blocked,
-        trackers_blocked: stats.trackers_blocked,
+        requests_blocked: state.page_blocked(),
     })
+}
+
+/// Answer: the normalized `site`, its state, whether the list `changed` (the caller reloads the
+/// tab then), and the whole list.
+fn handle_set_shield_site_exception(state: &Arc<Mutex<AppState>>, site: &str, allowed: bool) -> IpcResponse {
+    let mut state = state.lock().unwrap();
+    match state.set_shield_site_allowed(site, allowed) {
+        Ok((site, changed)) => IpcResponse::success(serde_json::json!({
+            "site": site,
+            "allowed": allowed,
+            "changed": changed,
+            "exceptions": state.user_settings.shield_site_exceptions,
+        })),
+        Err(e) => IpcResponse::error(format!("Shield exception not changed: {}", e)),
+    }
+}
+
+fn handle_get_shield_exceptions(state: &Arc<Mutex<AppState>>) -> IpcResponse {
+    let state = state.lock().unwrap();
+    IpcResponse::success(serde_json::json!({ "exceptions": state.user_settings.shield_site_exceptions }))
 }
 
 fn handle_toggle_shield(state: &Arc<Mutex<AppState>>, enabled: bool) -> IpcResponse {
@@ -1021,7 +1075,7 @@ fn handle_block_and_close(state: &Arc<Mutex<AppState>>, id: &str) -> IpcResponse
     // Close the tab
     match state.close_tab(tab_id) {
         Ok(_) => {
-            info!("Blocked domain {} and closed tab {:?}", domain, tab_id);
+            info!("Blocked a domain and closed tab {:?}", tab_id);
             if let Err(e) = state.save_workspace_state() {
                 warn!("Failed to persist workspace state: {}", e);
             }
@@ -1049,7 +1103,7 @@ fn handle_unblock_domain(state: &Arc<Mutex<AppState>>, domain: &str) -> IpcRespo
     match state.unblock_domain(domain) {
         Ok(removed) => {
             if removed {
-                info!("Unblocked domain: {}", domain);
+                info!("Unblocked a domain");
                 IpcResponse::success(serde_json::json!({ "unblocked": true, "domain": domain }))
             } else {
                 IpcResponse::success(
@@ -1331,10 +1385,19 @@ fn handle_log(level: &str, message: &str) -> IpcResponse {
     IpcResponse::success(serde_json::json!({ "logged": true }))
 }
 
+/// A web or mail address, as the URL parser writes it. Nothing else goes to the system's opener,
+/// which would launch files and other apps' links too.
+fn external_address(url: &str) -> Option<String> {
+    Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https" | "mailto")).map(String::from)
+}
+
 fn handle_open_external(url: &str) -> IpcResponse {
     info!("Opening in external browser: {}", crate::page_url_for_log(&url));
+    let Some(address) = external_address(url) else {
+        return IpcResponse::error("Only web and mail addresses open in another app");
+    };
 
-    match platform().open_external(url) {
+    match platform().open_external(&address) {
         Ok(()) => IpcResponse::success(serde_json::json!({ "opened": true, "url": url })),
         Err(e) => IpcResponse::error(format!("Failed to open external browser: {}", e)),
     }
@@ -1358,17 +1421,32 @@ fn handle_clear_downloads(state: &Arc<Mutex<AppState>>) -> IpcResponse {
     IpcResponse::success(serde_json::json!({ "cleared": true }))
 }
 
-fn handle_open_download(_state: &Arc<Mutex<AppState>>, path: &str) -> IpcResponse {
-    match open_path(Path::new(path)) {
-        Ok(_) => IpcResponse::success(serde_json::json!({ "opened": true })),
+fn handle_open_download(state: &Arc<Mutex<AppState>>, id: u64) -> IpcResponse {
+    with_saved_download(state, id, open_path)
+}
+
+fn handle_show_download_in_folder(state: &Arc<Mutex<AppState>>, id: u64) -> IpcResponse {
+    with_saved_download(state, id, show_path_in_folder)
+}
+
+fn with_saved_download(state: &Arc<Mutex<AppState>>, id: u64, act: fn(&Path) -> Result<(), String>) -> IpcResponse {
+    let path = state.lock().unwrap().saved_download(id);
+    match path.ok_or_else(|| "That file was not saved".to_string()).and_then(|path| act(&path)) {
+        Ok(()) => IpcResponse::success(serde_json::json!({ "opened": true })),
         Err(e) => IpcResponse::error(e),
     }
 }
 
-fn handle_show_download_in_folder(_state: &Arc<Mutex<AppState>>, path: &str) -> IpcResponse {
-    match show_path_in_folder(Path::new(path)) {
-        Ok(_) => IpcResponse::success(serde_json::json!({ "opened": true })),
-        Err(e) => IpcResponse::error(e),
+fn handle_cancel_download(state: &Arc<Mutex<AppState>>, id: u64) -> IpcResponse {
+    let run = state.lock().unwrap().running_download(id);
+    #[cfg(target_os = "macos")]
+    let stopped = run.is_some_and(rustkit_engine::download::cancel);
+    #[cfg(not(target_os = "macos"))]
+    let stopped = { let _ = run; false };
+    if stopped {
+        IpcResponse::success(serde_json::json!({ "cancelled": true }))
+    } else {
+        IpcResponse::error("That download is not running")
     }
 }
 
@@ -1452,7 +1530,7 @@ fn handle_get_sidebar_width(state: &Arc<Mutex<AppState>>) -> IpcResponse {
         // The frontend hardcoded `sidebarOpen = false` and never consulted
         // this setting — it restored the WIDTH VALUE while keeping the panel
         // collapsed, then dutifully reported width 0 back. "Sidebar does not
-        // load at all" (Pete, live run 2026-08-05) was a sidebar that never
+        // load at all" (owner, live run 2026-08-05) was a sidebar that never
         // opened by default; settings.json said default_open=true the whole
         // time, and no message carried it across.
         "default_open": sidebar_open_at_startup(
@@ -1465,7 +1543,7 @@ fn handle_get_sidebar_width(state: &Arc<Mutex<AppState>>) -> IpcResponse {
 /// The test harnesses' sidebar switch: `closed` starts the sidebar closed,
 /// `open` starts it open, whatever settings.json says. Unset (or any other
 /// value), the saved `sidebar_default_open` decides, as it does for users.
-/// Measurements (tools/stress/run.py, tools/latency, scripts/pete-session.sh)
+/// Measurements (tools/stress/run.py, tools/latency, scripts/hand-session.sh)
 /// set `closed` so the sidebar's width and its UI work stay out of them.
 pub(crate) const TEST_SIDEBAR_ENV: &str = "HIWAVE_TEST_SIDEBAR";
 
@@ -2145,5 +2223,125 @@ mod shield_toggle_tests {
         assert_eq!(shield(&state, &config), (true, true, true, true), "palette on");
         let _ = handle_execute_command(&state, "toggle_shield");
         assert_eq!(shield(&state, &config), (false, false, false, false), "palette off");
+    }
+}
+
+#[cfg(test)]
+mod open_external_tests {
+    use super::*;
+
+    #[test]
+    fn only_web_and_mail_addresses_go_to_the_systems_opener() {
+        assert_eq!(external_address("https://example.com/a b").as_deref(), Some("https://example.com/a%20b"));
+        assert_eq!(external_address("mailto:a@example.com").as_deref(), Some("mailto:a@example.com"));
+        for refused in ["file:///Applications/Calculator.app", "/etc/hosts", "-a", "ssh://host", "javascript:1", "hiwave://about", ""] {
+            assert_eq!(external_address(refused), None, "{refused}");
+        }
+        let refused = handle_open_external("file:///tmp");
+        assert!(matches!(refused, IpcResponse::Error { .. }), "and the opener is not called");
+    }
+}
+
+/// Per-site shield exceptions over IPC, as the chrome's shield panel and Settings send them.
+#[cfg(test)]
+mod shield_site_exception_tests {
+    use super::*;
+
+    fn state() -> (tempfile::TempDir, Arc<Mutex<AppState>>) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::state::AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            download_dir: dir.path().join("downloads"),
+            ..Default::default()
+        };
+        (dir, Arc::new(Mutex::new(AppState::new(config).unwrap())))
+    }
+
+    fn send(state: &Arc<Mutex<AppState>>, body: &str) -> IpcResponse {
+        handle_message(state, serde_json::from_str::<IpcMessage>(body).expect("the page's message parses"))
+    }
+
+    fn data(response: IpcResponse) -> serde_json::Value {
+        match response {
+            IpcResponse::Success { data } => data,
+            other => panic!("an error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn allow_then_block_a_site_over_ipc() {
+        let (_dir, state) = state();
+        let allowed = data(send(&state, r#"{"cmd":"set_shield_site_exception","site":"https://www.yahoo.com/news","allowed":true}"#));
+        assert_eq!(allowed["site"], "yahoo.com");
+        assert_eq!(allowed["changed"], true);
+        assert_eq!(allowed["exceptions"], serde_json::json!(["yahoo.com"]));
+        let again = data(send(&state, r#"{"cmd":"set_shield_site_exception","site":"yahoo.com","allowed":true}"#));
+        assert_eq!(again["changed"], false, "no reload for a no-op");
+        let listed = data(send(&state, r#"{"cmd":"get_shield_exceptions"}"#));
+        assert_eq!(listed["exceptions"], serde_json::json!(["yahoo.com"]));
+        assert!(state.lock().unwrap().shield_exceptions().contains_site("yahoo.com"));
+
+        let blocked = data(send(&state, r#"{"cmd":"set_shield_site_exception","site":"finance.yahoo.com","allowed":false}"#));
+        assert_eq!(blocked["changed"], true);
+        assert_eq!(blocked["exceptions"], serde_json::json!([]));
+        assert!(!state.lock().unwrap().shield_exceptions().contains_site("yahoo.com"));
+    }
+
+    #[test]
+    fn a_page_that_is_not_a_web_site_is_refused() {
+        let (_dir, state) = state();
+        for site in ["", "hiwave://newtab", "about:blank", "two words"] {
+            let body = serde_json::json!({ "cmd": "set_shield_site_exception", "site": site, "allowed": true }).to_string();
+            assert!(matches!(send(&state, &body), IpcResponse::Error { .. }), "{site:?} accepted");
+        }
+        assert!(state.lock().unwrap().user_settings.shield_site_exceptions.is_empty());
+    }
+}
+
+/// What a person typed stays out of the log lines of the commands that carry it.
+#[cfg(test)]
+mod typed_text_is_not_logged_tests {
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_workspace_name_and_a_blocked_host_are_not_logged() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::state::AppConfig {
+            data_dir: dir.path().to_path_buf(),
+            download_dir: dir.path().join("downloads"),
+            ..Default::default()
+        };
+        let state = Arc::new(Mutex::new(AppState::new(config).unwrap()));
+        let id = state.lock().unwrap().shell.create_workspace("Quokka".to_string()).0;
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt().with_writer(move || writer.clone()).finish();
+        tracing::subscriber::with_default(subscriber, || {
+            state.lock().unwrap().block_domain("numbat".to_string()).unwrap();
+            for body in [
+                serde_json::json!({ "cmd": "rename_workspace", "id": id.to_string(), "name": "Wombat plan" }),
+                serde_json::json!({ "cmd": "unblock_domain", "domain": "numbat" }),
+            ] {
+                let response = handle_message(&state, serde_json::from_value(body).unwrap());
+                assert!(matches!(response, IpcResponse::Success { .. }), "{response:?}");
+            }
+        });
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("Renamed workspace") && log.contains("Unblocked"), "{log}");
+        let named: Vec<&str> = log.lines().filter(|l| ["Quokka", "Wombat", "numbat"].iter().any(|w| l.contains(w))).collect();
+        assert!(named.is_empty(), "{named:#?}");
     }
 }

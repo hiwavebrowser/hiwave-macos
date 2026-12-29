@@ -255,7 +255,7 @@ impl Engine {
     /// that moved.
     pub(crate) fn repaint_selection(&mut self, id: EngineViewId) {
         if self.views.get(&id).is_some_and(|v| v.layout.is_some()) {
-            self.relist_after_element_scroll(id);
+            self.relist_after_element_scroll(id, crate::wgate::ListBuild::Selection);
             if let Err(e) = self.render(id) {
                 debug!(?id, error = %e, "render after a selection change failed");
             }
@@ -642,8 +642,13 @@ impl Engine {
                 false
             }
         };
-        if let Err(e) = self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
-            debug!(?id, error = %e, "relayout after an editing key failed");
+        let mut relaid_out = false;
+        match self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
+            Ok(ran) => relaid_out = ran,
+            Err(e) => debug!(?id, error = %e, "relayout after an editing key failed"),
+        }
+        if changed && !relaid_out {
+            let _ = self.relayout_for(id, RelayoutCause::Input);
         }
         changed
     }

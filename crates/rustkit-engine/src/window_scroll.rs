@@ -21,6 +21,14 @@ struct Regions {
 }
 
 impl Regions {
+    /// In the window's px, where the wheel is.
+    fn zoomed(mut self, zoom: f32) -> Self {
+        for r in &mut self.boxes {
+            *r = Rect::new(r.x * zoom, r.y * zoom, r.width * zoom, r.height * zoom);
+        }
+        self
+    }
+
     fn collect(&mut self, b: &LayoutBox, displaced: bool) {
         if self.uncertain {
             return;
@@ -80,18 +88,23 @@ impl WheelFrame {
     ) -> Self {
         let previous = previous.filter(|p| p.nav_generation == view.nav_id);
         let mut next = previous.map(|p| p.wheel.clone()).unwrap_or_default();
-        if previous.is_none_or(|p| p.generation != view.frame_generation) {
+        let same_regions = previous.is_some_and(|p| p.generation == view.frame_generation
+            || matches!((&p.list, &view.display_list),
+                (Some(old), Some(new)) if new.commands.keeps_wheel_regions(old))
+            || matches!((&p.list, &view.display_list, &*view.lay.spare_paint.borrow()),
+                (Some(old), Some(new), Some(patch)) if patch.connects(old, new)));
+        if !same_regions {
             next.regions = view.layout.as_deref().map(|layout| {
                 let mut regions = Regions::default();
                 regions.collect(layout, false);
-                Arc::new(regions)
+                Arc::new(regions.zoomed(view.zoom))
             });
         }
         next.blocking = view.bindings.as_ref().map(|b| b.wheel_blocking_flag());
         if let Some(step) = step {
             next.acknowledged = step.id;
             next.held = step.gesture;
-        } else if previous.is_some_and(|p| p.scroll_offset != view.scroll_offset) {
+        } else if previous.is_some_and(|p| p.scroll_offset != crate::page_zoom::scale_point(view.scroll_offset, view.zoom)) {
             // A script, keyboard scroll, or range clamp wins over any
             // absolute positions already queued against the old offset.
             next.epoch += 1;
@@ -114,6 +127,11 @@ pub struct WheelStep {
 }
 
 impl WheelStep {
+    /// The step with its position in the page's CSS px.
+    pub(crate) fn unzoomed(self, zoom: f32) -> Self {
+        Self { position: self.position.map(|p| crate::page_zoom::scale_point(p, zoom.recip())), ..self }
+    }
+
     pub fn moved(&self) -> bool {
         self.position.is_some()
     }
@@ -135,16 +153,12 @@ pub struct WindowScroll {
     serial: u64,
     last: Option<WheelStep>,
     pending: Option<WheelStep>,
+    /// The steps of the gesture in progress the page was left to scroll and has not answered, with how
+    /// far each will move it: nothing for one made at the end of the page, which gets no answer.
+    routed: Vec<(u64, Point)>,
 }
 
 impl WindowScroll {
-    /// The same binary can be compared on a real window with the page-only
-    /// route by launching it with HIWAVE_WINDOW_SCROLL=0.
-    pub fn enabled() -> bool {
-        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ENABLED.get_or_init(|| !std::env::var("HIWAVE_WINDOW_SCROLL").is_ok_and(|v| v == "0"))
-    }
-
     /// Apply a newer page list at the window's most recent position until
     /// the page catches up. Never carry a position across navigations.
     pub fn reconcile(&mut self, frame: &mut FrameCommit) {
@@ -190,9 +204,16 @@ impl WindowScroll {
             position: None,
             at,
         };
+        if previous.is_none() {
+            self.routed.clear();
+        }
         let route = &frame.wheel;
+        self.routed.retain(|(id, _)| *id > route.acknowledged);
         let allowed = match previous {
-            Some(s) => s.moved() || (route.acknowledged == s.id && route.held == s.gesture),
+            // The page has let a step of this gesture scroll the window; only the first can be
+            // cancelled (WHL3). It need not have answered the latest: one that is slower than the
+            // steps come never would, and each step then waited behind all before it.
+            Some(s) => s.moved() || route.held == s.gesture,
             None => {
                 began
                     && !route
@@ -207,10 +228,15 @@ impl WindowScroll {
         };
         let old = frame.scroll_offset;
         let max = frame.max_scroll_offset;
-        let next = (
-            (old.0 + delta.0).max(0.0).min(max.0),
-            (old.1 - delta.1).max(0.0).min(max.1),
-        );
+        let moved_by = |at: Point, by: Point| ((at.0 + by.0).max(0.0).min(max.0), (at.1 + by.1).max(0.0).min(max.1));
+        // Where the page will be once it has scrolled what it was left to.
+        let base = match previous {
+            Some(s) if !s.moved() => {
+                self.routed.iter().fold(old, |at, (_, by)| moved_by(at, *by))
+            }
+            _ => old,
+        };
+        let next = moved_by(base, (delta.0, -delta.1));
         if allowed
             && frame.list.is_some()
             && !frame.visit.chrome
@@ -222,6 +248,7 @@ impl WindowScroll {
         {
             frame.scroll_offset = next;
             step.position = Some(next);
+            self.routed.clear();
             self.pending = Some(step);
             if let Some(input) = mark {
                 if frame.inputs.len() < crate::MAX_PENDING_INPUTS {
@@ -232,11 +259,15 @@ impl WindowScroll {
             }
             crate::frame_log::window_scroll(frame, delta, began, at);
         }
+        if !step.moved() {
+            self.routed.push((step.id, (next.0 - base.0, next.1 - base.1)));
+        }
         self.last = Some(step);
         step
     }
 
     pub fn end(&mut self) {
+        self.routed.clear();
         self.last = None;
     }
 }

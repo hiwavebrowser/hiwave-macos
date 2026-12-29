@@ -96,7 +96,7 @@ No other product residual on the promote tip past the last banked FontLoader res
 | Prior CLEAR @ `a4c0053` / FontLoader body / #131 / #132 | **STAND** for those SHAs |
 | Call-site flip on develop | **ABSENT** (correct) |
 | 59% / text residual moved by #131+#132 alone | **HARD NO claim** (flip measure says attribution text_metrics byte-identical even with flip) |
-| Merge of #110 | **Atlas + Pete** — not Prometheus |
+| Merge of #110 | **Atlas + the owner** — not Prometheus |
 
 ---
 
@@ -154,7 +154,7 @@ Author-attached receipt (commit body; not re-run this seat — design seat, no p
 | Open a PR to land this tip | **HARD NO** |
 | #131 + #132 on develop | **STAND** — key inert at 0; CG quantize fix remains valuable (micro 5.2→5.1 on #132 alone) |
 | Horizontal subpixel as major residual driver | **FALSIFIED** (this metric class) |
-| Pete wavy-text symptom | **NOT FALSIFIED** — may be vertical / shape / gamma / stem-darkening; different measurement |
+| The owner's wavy-text symptom | **NOT FALSIFIED** — may be vertical / shape / gamma / stem-darkening; different measurement |
 | 59% language on any flip PR body | **HARD NO** (number did not move) |
 
 ### 3.5 Soft nits (non-blocking; only if tip ever reopens)
@@ -176,7 +176,7 @@ Horizontal grayscale phase is **closed as a campaign**. Do **not** thrash more p
 | **Stem darkening / font smoothing** | Platform defaults differ; can look "wavy" or heavy without phase error | Research pin first; no code until measured |
 | **Vertical phase / baseline snap** | Constant within a run, varies between lines; untested; closer to "wavy" report | Design pin before code; one-line vertical offset harness |
 | **#130 P0a gates** | Instrument only; unblocks forensic attribution of *next* residual | Atlas land when CI green; not a product pixel claim |
-| **#110 promote land** | Residual CLEAR; content-input campaign complete enough for Pete go | Atlas + Pete |
+| **#110 promote land** | Residual CLEAR; content-input campaign complete enough for the owner go | Atlas + the owner |
 
 **Prometheus will not** open a "subpixel phase 2" unit without a new measurement that re-opens the claim.
 

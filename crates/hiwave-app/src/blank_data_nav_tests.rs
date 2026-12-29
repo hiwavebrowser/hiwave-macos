@@ -24,19 +24,19 @@ use crate::{navigate_content, AppState, ChromeUi, NavInitiator};
 struct Loads(RefCell<Vec<String>>);
 
 impl ContentWebViewOps for Loads {
-    fn load_url(&self, url: &str) -> Result<(), String> {
+    fn load_url(&self, url: &str, _by: NavInitiator) -> Result<(), String> {
         self.0.borrow_mut().push(format!("url {url}"));
         Ok(())
     }
     fn load_html(&self, html: &str) -> Result<(), String> {
-        let what = if html == crate::ABOUT_HTML { "new tab page" } else { "html" };
+        let what = if html == crate::about_html() { "new tab page" } else { "html" };
         self.0.borrow_mut().push(what.to_string());
         Ok(())
     }
     fn evaluate_script(&self, _script: &str) -> Result<(), String> {
         Ok(())
     }
-    fn set_bounds(&self, _rect: wry::Rect) -> Result<(), String> {
+    fn set_bounds(&self, _rect: crate::Rect) -> Result<(), String> {
         Ok(())
     }
 }
@@ -50,7 +50,7 @@ impl ChromeUi for Bar {
         self.0.borrow_mut().push(js.to_string());
         Ok(())
     }
-    fn place(&self, _rect: wry::Rect) {}
+    fn place(&self, _rect: crate::Rect) {}
 }
 
 impl Bar {

@@ -20,7 +20,7 @@ fn gpu() -> Option<(Arc<wgpu::Device>, Arc<wgpu::Queue>)> {
 
 /// The frame's pixels and how many submits it took. `each`: a submit per
 /// pass, the reference.
-fn draw(gpu: &(Arc<wgpu::Device>, Arc<wgpu::Queue>), list: &[DisplayCommand], each: bool) -> (Vec<u8>, u64) {
+fn measured(gpu: &(Arc<wgpu::Device>, Arc<wgpu::Queue>), list: &[DisplayCommand], each: bool) -> (Vec<u8>, u64, u64) {
     let (device, queue) = gpu;
     let mut r = Renderer::new(device.clone(), queue.clone(), FORMAT).expect("renderer");
     r.set_viewport_size(W, H);
@@ -30,11 +30,18 @@ fn draw(gpu: &(Arc<wgpu::Device>, Arc<wgpu::Queue>), list: &[DisplayCommand], ea
     let (texture, view) = screenshot::create_offscreen_target(device, W, H, FORMAT);
     r.execute(list, &view).expect("execute");
     let submits = r.last_frame_stats().submits;
+    let passes = r.passes.take();
+    eprintln!("{} commands: {passes} passes, {submits} submits (reference={each})", list.len());
     let readback = screenshot::GpuReadbackBuffer::new(device, W, H);
     let mut encoder = device.create_command_encoder(&Default::default());
     readback.copy_from_texture(&mut encoder, &texture);
     queue.submit(std::iter::once(encoder.finish()));
-    (readback.read_data_sync(device).expect("readback"), submits)
+    (readback.read_data_sync(device).expect("readback"), submits, passes)
+}
+
+fn draw(gpu: &(Arc<wgpu::Device>, Arc<wgpu::Queue>), list: &[DisplayCommand], each: bool) -> (Vec<u8>, u64) {
+    let (pixels, submits, _) = measured(gpu, list, each);
+    (pixels, submits)
 }
 
 fn c(k: usize, a: f32) -> Color {
@@ -174,4 +181,18 @@ fn nested_groups_are_submitted_in_parts() {
     assert_eq!(parts, 2, "a pass for each of {n} layers, and one for the frame");
     let differ = want.iter().zip(&got).filter(|(a, b)| a != b).count();
     assert_eq!(differ, 0, "bytes that differ from a submit per pass");
+}
+
+#[test]
+fn flat_batches_share_bounded_passes_in_paint_order() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIPPED: no wgpu adapter");
+        return;
+    };
+    let list = page(201, |k| vec![image(at(k)), SolidColor(c(k, 0.5), at(k))]);
+    let (want, _, reference) = measured(&gpu, &list, true);
+    let (got, _, passes) = measured(&gpu, &list, false);
+    assert!(want == got, "every byte must match the pass-per-flush path");
+    assert!(reference >= 200);
+    assert!((2..=8).contains(&passes), "ordered batches should share bounded passes: {passes}");
 }

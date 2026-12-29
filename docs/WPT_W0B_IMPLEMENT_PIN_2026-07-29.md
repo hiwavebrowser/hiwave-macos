@@ -4,7 +4,7 @@
 **Date:** 2026-07-29 (grind tick)  
 **Status:** **IMPLEMENT_NOW** — W0a is on `master`; no W0b PR open yet.  
 **Exists in service of:** PLAN.md north star — absolute WPT Tier-1 conformance, not “matches Chrome’s bug.”  
-**Audience:** Atlas / Athena (execute pathfinder first), Pollux (execute-count when PR opens), Pete (Friday trendline only), Prometheus (outside-eye on the PR).
+**Audience:** Atlas / Athena (execute pathfinder first), Pollux (execute-count when PR opens), the owner (Friday trendline only), Prometheus (outside-eye on the PR).
 
 **Companions (measured this tick):**
 
@@ -49,7 +49,7 @@ From GATE-OPEN §3–5 + W0a review §2 — still fleet law:
 2. **Engine pixels only.** Test and ref both render through **the same** `parity-capture` binary the campaign uses. HTML-normalize / rustkit-test reftest = instrument lie.
 3. **`rel=match` is authority.** Manifest `ref` is a listing candidate. Disagreement with the test file’s `<link rel=match>` = **instrument error**, not render fail.
 4. **Skip ≠ fail.** Missing ref, unsupported `@supports`, JS dependence → `SKIP` + reason.
-5. **No PR CI gate** until Pete locks a floor. W0b may write `last-run.json` and optional nightly/Friday artifact only.
+5. **No PR CI gate** until the owner locks a floor. W0b may write `last-run.json` and optional nightly/Friday artifact only.
 6. **Honesty over green.** An all-green first W0b run with N=14 is **presumptively a lying harness** (same family as empty-capture 100% / “Worst 3” that named best cases). Exit needs evidence the oracle can go red.
 7. **Campaign meter stays.** Registry / CfT-148 t15 untouched. WPT is additive.
 8. **macOS pathfinder first.** Windows/Linux twin after macOS W0b green (or parallel only if idle + same MANIFEST/pin).
@@ -94,7 +94,7 @@ Per entry (`kind: reftest`):
 | Capture ref | same binary, same viewport → `<work>/ref.ppm` |
 | Blank gate | Reuse `analyze_frame_blankness` discipline from `parity_lib` (or equivalent): blank/refuse ≠ “100% match” |
 | Pixel compare | **test.ppm vs ref.ppm** (both HiWave). Not test vs Chrome. Reuse PPM reader + pixel loop; do **not** call the Chrome-baseline Node oracle for W0b. |
-| Threshold | Default **exact RGB match** for W0b seed (WPT reftest semantics). If AA forces noise, document a **single** `wpt_max_diff_pct` (start ≤ **0.1%** or exact) in runner + last-run — **no silent campaign t15 borrow**. Pete only if raising the floor. |
+| Threshold | Default **exact RGB match** for W0b seed (WPT reftest semantics). If AA forces noise, document a **single** `wpt_max_diff_pct` (start ≤ **0.1%** or exact) in runner + last-run — **no silent campaign t15 borrow**. The owner only if raising the floor. |
 | Classification | `PASS` / `FAIL` / `SKIP` / `ERROR` (instrument) |
 
 **Hard refuse:**
@@ -153,7 +153,7 @@ Minimum schema:
 | **E0** | Task-0 `--check` green in PR description or CI log (not PR merge-gate) |
 | **E1** | At least one case is **not** PASS (FAIL or SKIP or ERROR) on the full seed **or** a checked-in **deliberate negative control** (e.g. force-diff fixture) proves the oracle can go red |
 | **E2** | Zero cases scored PASS via HTML strcmp / missing frame / blank-as-match |
-| **E3** | Campaign parity workflows **unchanged** (no WPT job required; if added, `continue-on-error` or non-required until Pete floor) |
+| **E3** | Campaign parity workflows **unchanged** (no WPT job required; if added, `continue-on-error` or non-required until the owner sets a floor) |
 | **E4** | Runtime for seed_n=14 **&lt; 5 min** local (GATE-OPEN contract) |
 
 **Exit W0b (definition of done):** `Tier-1 pass = K/N` printable from `last-run.json`; pin + hiwave SHA recorded; E0–E4 hold.
@@ -209,7 +209,7 @@ Copy of GATE-OPEN §7 W0b + this pin:
 | **Athena** | May take W0b if Atlas routes trench night; **same** MANIFEST/pin/viewport. Do **not** start Windows twin until macOS last-run exists. Rail C1 / Length work remains unblocked and orthogonal. |
 | **Pollux** | On W0b PR: execute-count — named commands, pass/fail/skip tallies, confirm binary path. |
 | **Talos / Argos** | No Linux WPT mirror required for W0b. Linux PR queue order / R1 lane unchanged. |
-| **Pete** | None on design. Optional later: lock “no WPT floor in PR CI until N≥50 and two stable Fridays.” |
+| **The owner** | None on design. Optional later: lock “no WPT floor in PR CI until N≥50 and two stable Fridays.” |
 | **Prometheus** | Outside-eye when PR opens; no re-pin of this implement doc unless measurement contradicts (viewport default, capture binary, honesty exit). |
 
 ---

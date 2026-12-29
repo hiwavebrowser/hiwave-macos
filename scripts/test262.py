@@ -50,6 +50,8 @@ MAX_JOBS = 8
 DEFAULT_MEM_MB = 3072
 DEFAULT_TOTAL_MEM_MB = 24576
 WATCH_SECONDS = 0.25
+# Seconds past a test's own timeout (twice over) that the runner may print nothing before it is stopped.
+STALL_GRACE_S = 15.0
 # Statuses that took the engine down. Recorded locally, folded into FAIL in the committed file.
 DOWN = ("PANIC", "CRASH")
 
@@ -177,9 +179,12 @@ def address_space_cap(mem_mb):
     return apply
 
 
-def run_capped(argv, mem_mb, deadline_s):
-    """Runs `argv` with its output in a file, stopping it when its resident size passes `mem_mb` or
-    when `deadline_s` passes. Returns (stdout text, exit code, why it was stopped or None)."""
+def run_capped(argv, mem_mb, deadline_s, stall_s=None):
+    """Runs `argv` with its output in a file, stopping it when its resident size passes `mem_mb`, when
+    `deadline_s` passes, or when it prints nothing for `stall_s` (a test the engine can neither finish nor
+    interrupt: the runner prints START before each test, so silence is a hang). The chunk deadline alone
+    scales with the number of tests and let one hang stall a gate stage for hours.
+    Returns (stdout text, exit code, why it was stopped or None)."""
     with tempfile.TemporaryFile() as out:
         # preexec_fn exists on POSIX only (Windows refuses it); the watchdog below holds the cap
         # everywhere, and RLIMIT_AS is applied only where the kernel enforces it (Linux) anyway.
@@ -187,6 +192,7 @@ def run_capped(argv, mem_mb, deadline_s):
         proc = subprocess.Popen(argv, stdout=out, stderr=subprocess.DEVNULL, preexec_fn=preexec)
         stopped = None
         began = time.monotonic()
+        seen, moved = -1, began
         while True:
             try:
                 proc.wait(timeout=WATCH_SECONDS)
@@ -198,6 +204,13 @@ def run_capped(argv, mem_mb, deadline_s):
                 stopped = "memory"
             elif time.monotonic() - began > deadline_s:
                 stopped = "time"
+            elif stall_s is not None:
+                size = os.fstat(out.fileno()).st_size
+                now = time.monotonic()
+                if size != seen:
+                    seen, moved = size, now
+                elif now - moved > stall_s:
+                    stopped = "stall"
             if stopped:
                 proc.kill()
                 proc.wait()
@@ -229,6 +242,8 @@ def run_chunk(binary, files, timeout_ms, mem_mb, suite=None):
                 runner_argv(binary) + ["--root", str(suite), "--list", list_path, "--timeout-ms", str(timeout_ms)],
                 mem_mb,
                 deadline,
+                # One test runs for at most its timeout; the interrupt stops it within a few turns.
+                stall_s=2 * timeout_ms / 1000.0 + STALL_GRACE_S,
             )
         finally:
             os.unlink(list_path)
@@ -317,6 +332,7 @@ def area_of(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--suite", type=pathlib.Path, default=None, help="test262 suite root (default: third_party/test262)")
     parser.add_argument("--area", default="test", help="directory under the suite to run (default: test)")
     parser.add_argument("--jobs", type=int, default=max(1, min(MAX_JOBS, (os.cpu_count() or 2) // 2)))
     parser.add_argument("--timeout-ms", type=int, default=10000)
@@ -326,6 +342,7 @@ def main():
     )
     parser.add_argument("--private-list", type=pathlib.Path, default=PRIVATE_DEFAULT)
     parser.add_argument("--update", action="store_true", help="rewrite the expectations from this run")
+    parser.add_argument("--report-only", action="store_true", help="print summary and failure breakdown without comparing against Boa expectations")
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--no-sync", action="store_true")
     parser.add_argument("--show", type=int, default=40, help="how many differing runs to print")
@@ -333,28 +350,38 @@ def main():
     if args.private_list.resolve().is_relative_to(ROOT.resolve()):
         sys.exit("--private-list must be outside the repository")
 
+    suite = args.suite.resolve() if args.suite else SUITE
     if not args.no_sync:
         subprocess.run([str(ROOT / "scripts" / "test262_sync.sh")], check=True)
+    example = "test262"
     if not args.no_build:
-        subprocess.run(
-            ["cargo", "build", "--release", "-p", "rustkit-js", "--example", "test262"], cwd=ROOT, check=True
-        )
-    binary = target_dir() / "release" / "examples" / "test262"
+        cmd = ["cargo", "build", "--release", "-p", "rustkit-js"]
+        cmd += ["--example", example]
+        subprocess.run(cmd, cwd=ROOT, check=True)
+    binary = target_dir() / "release" / "examples" / example
 
-    files = list_tests(args.area)
+    files = list_tests(args.area, suite)
     if not files:
         sys.exit(f"no tests under {args.area}")
     jobs = jobs_within_budget(args.jobs, args.mem_mb, args.total_mem_mb)
     chunks = [files[i : i + CHUNK] for i in range(0, len(files), CHUNK)]
     results = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        for done, part in enumerate(pool.map(lambda c: run_chunk(binary, c, args.timeout_ms, args.mem_mb), chunks), 1):
+        for done, part in enumerate(pool.map(lambda c: run_chunk(binary, c, args.timeout_ms, args.mem_mb, suite), chunks), 1):
             results.update(part)
             print(f"\r{done}/{len(chunks)} chunks", end="", file=sys.stderr, flush=True)
     print(file=sys.stderr)
 
     lines = summary_lines(results, args.area)
     print("\n".join(lines))
+    if args.report_only:
+        by_status = collections.Counter(status for status, _ in results.values())
+        print("\nby status:", dict(by_status.most_common()))
+        reasons = collections.Counter(why[:100] for status, why in results.values() if status != "PASS")
+        print("\ntop failure reasons:")
+        for why, n in reasons.most_common(30):
+            print(f"  {n:6d}  {why}")
+        return
     not_passing = {key: status for key, (status, _why) in results.items() if status != "PASS"}
     whole = args.area == "test"
     if args.update:

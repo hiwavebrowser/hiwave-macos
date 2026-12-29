@@ -1,0 +1,9 @@
+Live state of the CI runner hooks on aftermath, copied 2026-12-17 ~17:00 UTC before any change.
+
+Deployed at /Users/Shared/hiwave-ci/{job-started.sh,job-completed.sh,MARKERS.txt}.
+All four self-hosted runners (actions-runner, -2, -3, -4) set in their .env:
+  ACTIONS_RUNNER_HOOK_JOB_STARTED=/Users/Shared/hiwave-ci/job-started.sh
+  ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/Users/Shared/hiwave-ci/job-completed.sh
+
+Known gap (12-17 11:57): job-started.sh never waits on gate.handed, so a timed run that is
+waiting for quiet can be starved by back-to-back CI jobs. The fix lands as scripts/gate/ci_job_started.sh.

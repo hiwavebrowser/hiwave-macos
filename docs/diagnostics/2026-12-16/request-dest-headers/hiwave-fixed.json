@@ -1,0 +1,104 @@
+{
+ "/nav": {
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+  "upgrade-insecure-requests": "1",
+  "sec-fetch-dest": "document",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-site": "none",
+  "sec-fetch-user": "?1"
+ },
+ "/page": {
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+  "upgrade-insecure-requests": "1",
+  "sec-fetch-dest": "document",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-site": "none",
+  "sec-fetch-user": "?1"
+ },
+ "/r/classic.js": {
+  "accept": "*/*",
+  "sec-fetch-dest": "script",
+  "sec-fetch-mode": "no-cors",
+  "sec-fetch-site": "same-origin"
+ },
+ "/r/cors.js": {
+  "accept": "*/*",
+  "sec-fetch-dest": "script",
+  "sec-fetch-mode": "no-cors",
+  "sec-fetch-site": "same-origin"
+ },
+ "/r/fetch-accept": {
+  "accept": "application/json",
+  "sec-fetch-dest": "empty",
+  "sec-fetch-mode": "cors",
+  "sec-fetch-site": "same-origin"
+ },
+ "/r/fetch-default": {
+  "accept": "*/*",
+  "sec-fetch-dest": "empty",
+  "sec-fetch-mode": "cors",
+  "sec-fetch-site": "same-origin"
+ },
+ "/r/fetch-no-cors": {
+  "accept": "*/*",
+  "sec-fetch-dest": "empty",
+  "sec-fetch-mode": "no-cors",
+  "sec-fetch-site": "same-origin"
+ },
+ "/r/fetch-same-origin": {
+  "accept": "*/*",
+  "sec-fetch-dest": "empty",
+  "sec-fetch-mode": "same-origin",
+  "sec-fetch-site": "same-origin"
+ },
+ "/r/font.woff2": {
+  "accept": "*/*",
+  "sec-fetch-dest": "font",
+  "sec-fetch-mode": "cors",
+  "sec-fetch-site": "same-origin"
+ },
+ "/r/img.png": {
+  "accept": "image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+  "sec-fetch-dest": "image",
+  "sec-fetch-mode": "no-cors",
+  "sec-fetch-site": "same-origin"
+ },
+ "/r/module.js": {
+  "accept": "*/*",
+  "sec-fetch-dest": "script",
+  "sec-fetch-mode": "cors",
+  "sec-fetch-site": "same-origin"
+ },
+ "/r/script-nav.html": {
+  "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+  "upgrade-insecure-requests": "1",
+  "sec-fetch-dest": "document",
+  "sec-fetch-mode": "navigate",
+  "sec-fetch-site": "none",
+  "sec-fetch-user": "?1"
+ },
+ "/r/style.css": {
+  "accept": "text/css,*/*;q=0.1",
+  "sec-fetch-dest": "style",
+  "sec-fetch-mode": "no-cors",
+  "sec-fetch-site": "same-origin"
+ },
+ "/r/xhr-accept": {
+  "accept": "application/json",
+  "sec-fetch-dest": "empty",
+  "sec-fetch-mode": "cors",
+  "sec-fetch-site": "same-origin"
+ },
+ "/r/xhr-async": {
+  "accept": "*/*",
+  "sec-fetch-dest": "empty",
+  "sec-fetch-mode": "cors",
+  "sec-fetch-site": "same-origin"
+ },
+ "/r/xhr-sync": {
+  "accept": "*/*",
+  "sec-fetch-dest": "empty",
+  "sec-fetch-mode": "cors",
+  "sec-fetch-site": "same-origin"
+ }
+}

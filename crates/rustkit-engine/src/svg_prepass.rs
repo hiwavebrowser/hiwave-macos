@@ -9,7 +9,8 @@
 //! sprite-icon page paid icons x nodes on every relayout, a hover
 //! restyle's included.
 //!
-//! Kept here, per layout context:
+//! Kept here, per layout context (the svg custom-property fold cache is per thread, keyed by node,
+//! swept of dead nodes once per doubling and emptied by `clear_custom` when a document is replaced):
 //! - an id index per tree root, built once per DOM mutation generation
 //!   (`rustkit_dom::mutation_generation`), so a `<use>` resolves with one
 //!   lookup;
@@ -38,6 +39,209 @@ use rustkit_css::Stylesheet;
 use rustkit_dom::Node;
 
 use crate::{SvgPaintRules, SvgPaintStyle};
+use rustkit_css::CustomProperties;
+use rustkit_dom::AttrMap;
+use std::cell::RefCell;
+use std::sync::Arc;
+
+/// SVG-CUSTOM-PROPS-MEMO: what an svg `var()` read folded for one element, kept across passes.
+/// The DOM generation moves with every script write anywhere, so a memo keyed on it was dropped
+/// each turn; this one is checked per element instead: the node is the same, its attributes are
+/// the same, it was folded under the same custom-property rules, and its parent's fold is the
+/// one it was folded from. `stamp` names one fold (a refolded ancestor gets a new one, though
+/// the folded value may be the same `Arc`), so a change anywhere above reaches every element
+/// under it. Only for rules that read nothing but an element and its ancestors
+/// (`SvgPaintRules::vars_local`).
+/// A rule that reads more than siblings (by order) that matched an element, and the specificity of the
+/// selector-list member that matched it: which member does can change the winner.
+pub(crate) type Reading = (usize, (usize, usize, usize));
+
+struct CustomEntry {
+    node: Weak<Node>,
+    attrs: AttrMap,
+    rules: u64,
+    /// The rules that read more than siblings (`SvgPaintRules::opaque_vars`, by order) that matched it.
+    reading: Vec<Reading>,
+    /// The attributes of its siblings and of its own children (`neighbourhood`).
+    sig: u64,
+    parent: u64,
+    stamp: u64,
+    result: Arc<CustomProperties>,
+}
+
+#[derive(Default)]
+struct CustomMemo {
+    entries: HashMap<usize, CustomEntry>,
+    next: u64,
+    /// The size at which dead nodes' entries are next swept: twice what survived the last sweep.
+    sweep_at: usize,
+}
+
+/// The fewest entries before the first sweep for dead nodes.
+const SWEEP_FLOOR: usize = 8192;
+
+#[cfg(test)]
+thread_local! {
+    static PRUNES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many nodes the fold cache holds (tests).
+#[cfg(test)]
+pub(crate) fn custom_entries() -> usize {
+    CUSTOM.with(|m| m.borrow().entries.len())
+}
+
+/// How many full scans of the fold cache this thread has made (tests).
+#[cfg(test)]
+pub(crate) fn custom_prunes() -> usize {
+    PRUNES.with(std::cell::Cell::get)
+}
+
+thread_local! {
+    static CUSTOM: RefCell<CustomMemo> = RefCell::new(CustomMemo::default());
+    static RULES_IDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+thread_local! {
+    /// The element state the last paint pass matched against, and a number that moves when it does.
+    static STATE: RefCell<(Option<crate::SvgElementState>, u64)> = const { RefCell::new((None, 0)) };
+}
+
+/// The paint pass is about to match against `state`.
+pub(crate) fn note_state(state: &crate::SvgElementState) {
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.0.as_ref() != Some(state) {
+            *s = (Some(state.clone()), s.1 + 1);
+        }
+    });
+}
+
+/// A number that moves whenever the element state a paint pass matched against does.
+pub(crate) fn state_epoch() -> u64 {
+    STATE.with(|s| s.borrow().1)
+}
+
+thread_local! {
+    /// Per DOM generation: a hash of each element's children (by node), as `neighbourhood` asks.
+    static CHILD_SIGS: RefCell<(u64, HashMap<usize, u64>)> = RefCell::new((0, HashMap::new()));
+}
+
+fn children_sig(node: &Rc<Node>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let gen = rustkit_dom::mutation_generation();
+    let at = Rc::as_ptr(node) as usize;
+    if let Some(known) = CHILD_SIGS.with(|c| {
+        let c = c.borrow();
+        (c.0 == gen).then(|| c.1.get(&at).copied()).flatten()
+    }) {
+        return known;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for child in node.children() {
+        (Rc::as_ptr(&child) as usize).hash(&mut h);
+        if let rustkit_dom::NodeType::Element { tag_name, attributes, .. } = &child.node_type {
+            tag_name.hash(&mut h);
+            for (name, value) in attributes.iter() {
+                name.hash(&mut h);
+                value.hash(&mut h);
+            }
+        }
+    }
+    let sig = h.finish();
+    CHILD_SIGS.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.0 != gen {
+            *c = (gen, HashMap::new());
+        }
+        c.1.insert(at, sig);
+    });
+    sig
+}
+
+/// What a rule that reads siblings, or the children of an element, can see of `node`: its
+/// siblings and its own children, with their attributes.
+pub(crate) fn neighbourhood(node: &Rc<Node>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    node.parent().map(|p| children_sig(&p)).hash(&mut h);
+    children_sig(node).hash(&mut h);
+    h.finish()
+}
+
+/// A new document: the fold cache's entries (and the sibling signatures) belong to the old one.
+pub(crate) fn clear_custom() {
+    CUSTOM.with(|m| *m.borrow_mut() = CustomMemo::default());
+    CHILD_SIGS.with(|c| *c.borrow_mut() = (0, HashMap::new()));
+    STATE.with(|s| *s.borrow_mut() = (None, 0));
+}
+
+/// A number no other set of paint rules on this thread has.
+pub(crate) fn next_rules_id() -> u64 {
+    RULES_IDS.with(|c| {
+        c.set(c.get() + 1);
+        c.get()
+    })
+}
+
+/// The stamp of `node`'s kept fold, if it has one.
+pub(crate) fn custom_stamp(node: &Rc<Node>) -> Option<u64> {
+    CUSTOM.with(|m| {
+        let m = m.borrow();
+        let e = m.entries.get(&(Rc::as_ptr(node) as usize))?;
+        std::ptr::eq(e.node.as_ptr(), Rc::as_ptr(node)).then_some(e.stamp)
+    })
+}
+
+/// The kept fold of `node` if it is still the one `attrs`, `rules` and `parent` would give.
+pub(crate) fn custom_kept(
+    node: &Rc<Node>,
+    attrs: &AttrMap,
+    rules: u64,
+    reading: &[Reading],
+    sig: u64,
+    parent: u64,
+) -> Option<(u64, Arc<CustomProperties>)> {
+    CUSTOM.with(|m| {
+        let m = m.borrow();
+        let e = m.entries.get(&(Rc::as_ptr(node) as usize))?;
+        let same = std::ptr::eq(e.node.as_ptr(), Rc::as_ptr(node))
+            && e.rules == rules
+            && e.parent == parent
+            && e.reading == reading
+            && e.sig == sig
+            && e.attrs == *attrs;
+        same.then(|| (e.stamp, e.result.clone()))
+    })
+}
+
+/// Keep `result` as `node`'s fold; the new stamp.
+pub(crate) fn custom_keep(
+    node: &Rc<Node>,
+    attrs: &AttrMap,
+    rules: u64,
+    reading: Vec<Reading>,
+    sig: u64,
+    parent: u64,
+    result: Arc<CustomProperties>,
+) -> u64 {
+    CUSTOM.with(|m| {
+        let mut m = m.borrow_mut();
+        m.next += 1;
+        let stamp = m.next;
+        if m.entries.len() >= m.sweep_at.max(SWEEP_FLOOR) {
+            m.entries.retain(|_, e| e.node.strong_count() > 0);
+            m.sweep_at = m.entries.len() * 2;
+            #[cfg(test)]
+            PRUNES.with(|p| p.set(p.get() + 1));
+        }
+        m.entries.insert(
+            Rc::as_ptr(node) as usize,
+            CustomEntry { node: Rc::downgrade(node), attrs: attrs.clone(), rules, reading, sig, parent, stamp, result },
+        );
+        stamp
+    })
+}
 
 pub(crate) type PaintMap = HashMap<usize, SvgPaintStyle>;
 
@@ -158,7 +362,8 @@ impl Entry {
 pub(crate) struct PaintKey {
     pub(crate) gen: u64,
     pub(crate) external: Weak<Vec<Stylesheet>>,
-    pub(crate) viewport: Option<(u32, u32)>,
+    /// Width, height and page zoom, as bits.
+    pub(crate) viewport: Option<(u32, u32, u32)>,
     pub(crate) javascript_enabled: bool,
     /// CH2.E19: the element state the paint rules read (hover, active,
     /// focus, checkedness), when they read any (`SvgPaintRules::reads_state`).
@@ -166,24 +371,21 @@ pub(crate) struct PaintKey {
 }
 
 impl PaintKey {
-    fn clone_but_state(&self) -> PaintKey {
-        PaintKey {
-            gen: self.gen,
-            external: self.external.clone(),
-            viewport: self.viewport,
-            javascript_enabled: self.javascript_enabled,
-            state: None,
-        }
+    fn same(&self, other: &PaintKey) -> bool {
+        self.same_but_state(other) && self.state == other.state
     }
 
-    fn same(&self, other: &PaintKey) -> bool {
+    fn same_but_state(&self, other: &PaintKey) -> bool {
         self.gen == other.gen
             && std::ptr::eq(self.external.as_ptr(), other.external.as_ptr())
             && self.viewport == other.viewport
             && self.javascript_enabled == other.javascript_enabled
-            && self.state == other.state
     }
 }
+
+/// SVG-PAINT-TWO-STATES: how many paint maps a document keeps. A pointer restyle reads the state
+/// it goes to, the one it comes from and the one it goes to again (`repaint_restyled`).
+const PAINT_KEPT: usize = 2;
 
 #[derive(Default)]
 pub(crate) struct SvgPrepass {
@@ -193,8 +395,9 @@ pub(crate) struct SvgPrepass {
     indexes: HashMap<usize, (Weak<Node>, HashMap<String, Weak<Node>>)>,
     /// Per inline `<svg>` element (by pointer).
     entries: HashMap<usize, (Weak<Node>, Entry)>,
-    /// Per document root (by pointer): the paint map and what it was for.
-    paint: HashMap<usize, (Weak<Node>, PaintKey, Rc<PaintMap>)>,
+    /// Per document root (by pointer): its last paint maps, `PAINT_KEPT` at most and the last used
+    /// at the end, each with what it was for.
+    paint: HashMap<usize, (Weak<Node>, Vec<(PaintKey, Rc<PaintMap>)>)>,
     /// The last whole pre-pass: document root, generation, paint map.
     last_pass: Option<(Weak<Node>, u64, Weak<PaintMap>)>,
     /// Keys whose markup failed to parse: not parsed again.
@@ -329,27 +532,39 @@ impl SvgPrepass {
     /// The paint map kept for `document_root` under `key`, if any.
     pub(crate) fn paint_for(&mut self, document_root: &Rc<Node>, key: &PaintKey) -> Option<Rc<PaintMap>> {
         self.at_generation(key.gen);
-        let (_, kept, map) = self.paint.get(&(Rc::as_ptr(document_root) as usize))?;
-        kept.same(key).then(|| map.clone())
+        let (_, kept) = self.paint.get_mut(&(Rc::as_ptr(document_root) as usize))?;
+        let at = kept.iter().position(|(was, _)| was.same(key))?;
+        let used = kept.remove(at);
+        let map = used.1.clone();
+        kept.push(used);
+        Some(map)
     }
 
-    /// HOVER-FULL-REBUILD: the map kept for `document_root` under a key
-    /// that is `key` but for the element state, with that state.
+    /// HOVER-FULL-REBUILD: the map last used for `document_root` under a
+    /// key that is `key` but for the element state, with that state.
     pub(crate) fn paint_under_other_state(
         &self,
         document_root: &Rc<Node>,
         key: &PaintKey,
     ) -> Option<(crate::SvgElementState, Rc<PaintMap>)> {
-        let (root, kept, map) = self.paint.get(&(Rc::as_ptr(document_root) as usize))?;
-        let same_but_state = std::ptr::eq(root.as_ptr(), Rc::as_ptr(document_root))
-            && key.state.is_some()
-            && PaintKey { state: key.state.clone(), ..kept.clone_but_state() }.same(key);
-        Some((kept.state.clone()?, map.clone())).filter(|_| same_but_state)
+        key.state.as_ref()?;
+        let (_, kept) = self.paint.get(&(Rc::as_ptr(document_root) as usize))?;
+        let (was, map) = kept.iter().rev().find(|(was, _)| was.same_but_state(key))?;
+        Some((was.state.clone()?, map.clone()))
     }
 
+    /// Keep `map` under `key`. Maps of another DOM generation, sheets or
+    /// viewport go: no key can ask for them again, or only a resize back.
     pub(crate) fn keep_paint(&mut self, document_root: &Rc<Node>, key: PaintKey, map: Rc<PaintMap>) {
-        self.paint
-            .insert(Rc::as_ptr(document_root) as usize, (Rc::downgrade(document_root), key, map));
+        let (_, kept) = self
+            .paint
+            .entry(Rc::as_ptr(document_root) as usize)
+            .or_insert_with(|| (Rc::downgrade(document_root), Vec::with_capacity(PAINT_KEPT)));
+        kept.retain(|(was, _)| was.same_but_state(&key) && !was.same(&key));
+        if kept.len() >= PAINT_KEPT {
+            kept.remove(0);
+        }
+        kept.push((key, map));
     }
 
     /// Whether the whole pre-pass already ran for this document, DOM
@@ -369,6 +584,143 @@ impl SvgPrepass {
             Rc::downgrade(paint),
         ));
     }
+}
+
+/// Subject-key bucket index for `SvgPaintRules::{paint, vars, opaque_vars}` so per-node matching
+/// checks only rules whose subject key matches the element's id/class/tag/attr instead of linearly
+/// scanning hundreds of rules on every relayout.
+#[derive(Default)]
+pub(crate) struct SvgRuleIndex {
+    by_id: HashMap<String, Vec<usize>>,
+    by_class: HashMap<String, Vec<usize>>,
+    by_tag: HashMap<String, Vec<usize>>,
+    by_attr: HashMap<String, Vec<usize>>,
+    universal: Vec<usize>,
+}
+
+impl SvgRuleIndex {
+    pub(crate) fn build<'a>(iter: impl Iterator<Item = &'a [crate::SubjectKey]>) -> Self {
+        let mut idx = Self::default();
+        for (rule_i, keys) in iter.enumerate() {
+            for k in keys {
+                if let Some(id) = &k.id {
+                    idx.by_id.entry(id.clone()).or_default().push(rule_i);
+                } else if let Some(class) = &k.class {
+                    idx.by_class.entry(class.clone()).or_default().push(rule_i);
+                } else if let Some(tag) = &k.tag {
+                    idx.by_tag.entry(tag.to_ascii_lowercase()).or_default().push(rule_i);
+                } else if let Some(attr) = &k.attr {
+                    idx.by_attr.entry(attr.clone()).or_default().push(rule_i);
+                } else {
+                    idx.universal.push(rule_i);
+                }
+            }
+        }
+        idx
+    }
+
+    pub(crate) fn candidates(&self, keyed: &crate::KeyedElement, out: &mut Vec<usize>) {
+        out.clear();
+        if let Some(id) = keyed.id {
+            if let Some(list) = self.by_id.get(id) {
+                out.extend_from_slice(list);
+            }
+        }
+        if let Some(classes) = keyed.class {
+            if !self.by_class.is_empty() {
+                for c in classes.split_whitespace() {
+                    if let Some(list) = self.by_class.get(c) {
+                        out.extend_from_slice(list);
+                    }
+                }
+            }
+        }
+        if !self.by_tag.is_empty() {
+            if let Some(list) = self.by_tag.get(keyed.tag_name) {
+                out.extend_from_slice(list);
+            } else if keyed.tag_name.bytes().any(|b| b.is_ascii_uppercase()) {
+                if let Some(list) = self.by_tag.get(&keyed.tag_name.to_ascii_lowercase()) {
+                    out.extend_from_slice(list);
+                }
+            }
+        }
+        if !self.by_attr.is_empty() {
+            for attr in keyed.attributes.keys() {
+                if let Some(list) = self.by_attr.get(attr.as_str()) {
+                    out.extend_from_slice(list);
+                }
+            }
+        }
+        out.extend_from_slice(&self.universal);
+        if out.len() > 1 {
+            out.sort_unstable();
+            out.dedup();
+        }
+    }
+}
+
+/// One member of a paint rule's selector list, pre-validated and pre-prepared with its specificity
+/// (SVG-PAINT-SELECTOR-CACHE), so per-element matching never re-validates or re-parses selector text.
+pub(crate) struct SelectorMember {
+    pub(crate) valid: bool,
+    pub(crate) prepared: Rc<crate::PreparedSelector>,
+    pub(crate) form_state: bool,
+    pub(crate) carry: bool,
+    pub(crate) reads_siblings: bool,
+    pub(crate) specificity: (usize, usize, usize),
+}
+
+impl SelectorMember {
+    #[inline]
+    pub(crate) fn matches(&self, node: &Rc<Node>, checked: &HashMap<usize, bool>) -> bool {
+        self.valid
+            && crate::SelectorMatcher.node_matches_prepared(
+                node,
+                &self.prepared,
+                self.form_state,
+                self.carry,
+                self.reads_siblings,
+                checked,
+            ) == Some(true)
+    }
+}
+
+/// `selector`'s top-level members, each pre-prepared with its specificity: what an svg paint style's
+/// computation used to work out from the text for every element and every candidate rule.
+/// Read once per kept rule set (`svg_paint_rules`).
+pub(crate) fn selector_members(selector: &str) -> Rc<Vec<SelectorMember>> {
+    #[cfg(test)]
+    crate::SVG_PAINT_SELECTOR_PARSES.with(|c| c.set(c.get() + 1));
+    Rc::new(
+        crate::SelectorMatcher::split_top_level_commas(selector)
+            .into_iter()
+            .map(|member| {
+                #[cfg(test)]
+                crate::SVG_PAINT_SELECTOR_PARSES.with(|c| c.set(c.get() + 1));
+                let trimmed = member.trim();
+                let valid = !trimmed.is_empty() && crate::SelectorMatcher::selector_list_is_valid(trimmed);
+                let prepared = if valid {
+                    crate::SelectorMatcher.prepared_selector(trimmed)
+                } else {
+                    Rc::new(crate::PreparedSelector::Never)
+                };
+                let form_state = crate::mentions_form_state(trimmed);
+                let carry = trimmed.contains(['[', ':']);
+                let reads_siblings = trimmed.contains(['+', '~', '\\'])
+                    || trimmed.contains("child")
+                    || trimmed.contains("of-type")
+                    || trimmed.contains(":has");
+                SelectorMember {
+                    valid,
+                    prepared,
+                    form_state,
+                    carry,
+                    reads_siblings,
+                    specificity: crate::SelectorMatcher.selector_specificity(member),
+                }
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]

@@ -181,6 +181,8 @@ NUM_RE = re.compile(r"-?\d+(?:\.\d+)?(?:e-?\d+)?")
 
 def _num(s: str) -> str:
     v = float(s)
+    if not math.isfinite(v):
+        return s
     r = round(v, 2) + 0.0
     return str(int(r)) if r == int(r) else f"{r:g}"
 
@@ -323,7 +325,9 @@ def style_diffs(ours: Dict[str, Any], chrome: Dict[str, Any], chrome_parent: Opt
 
 
 def _rect(r: Optional[Dict[str, float]]) -> Optional[Dict[str, float]]:
-    return None if r is None else {k: float(r[k]) for k in ("x", "y", "w", "h")}
+    if r is None or any(r.get(k) is None for k in ("x", "y", "w", "h")):
+        return None
+    return {k: float(r[k]) for k in ("x", "y", "w", "h")}
 
 
 def geometry_diffs(ours: Dict[str, Any], chrome: Dict[str, Any], threshold: float) -> List[Dict[str, Any]]:

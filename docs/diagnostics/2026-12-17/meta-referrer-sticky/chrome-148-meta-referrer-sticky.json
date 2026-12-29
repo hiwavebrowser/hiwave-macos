@@ -1,0 +1,121 @@
+{
+ "chrome": "148.0.7778.216",
+ "page": "http://127.0.0.1:65475/page",
+ "request": "http://localhost:65475/r and http://localhost:65475/img",
+ "cases": {
+  "parsed-none": {
+   "parsed": "-",
+   "script": "-",
+   "fetch": "origin",
+   "img": "origin"
+  },
+  "parsed-unsafe": {
+   "parsed": "unsafe-url",
+   "script": "-",
+   "fetch": "full",
+   "img": "full"
+  },
+  "parsed-unsafe-removed": {
+   "parsed": "unsafe-url",
+   "script": "document.getElementById(\"m0\").remove()",
+   "fetch": "full",
+   "img": "full"
+  },
+  "inserted-unsafe": {
+   "parsed": "-",
+   "script": "add(\"unsafe-url\")",
+   "fetch": "full",
+   "img": "full"
+  },
+  "inserted-unsafe-then-removed": {
+   "parsed": "-",
+   "script": "add(\"unsafe-url\").remove()",
+   "fetch": "full",
+   "img": "full"
+  },
+  "inserted-no-referrer-then-removed": {
+   "parsed": "unsafe-url",
+   "script": "add(\"no-referrer\").remove()",
+   "fetch": "-",
+   "img": "-"
+  },
+  "two-parsed-later-removed": {
+   "parsed": "unsafe-url,no-referrer",
+   "script": "document.getElementById(\"m1\").remove()",
+   "fetch": "-",
+   "img": "-"
+  },
+  "two-parsed-earlier-removed": {
+   "parsed": "unsafe-url,no-referrer",
+   "script": "document.getElementById(\"m0\").remove()",
+   "fetch": "-",
+   "img": "-"
+  },
+  "inserted-before-parsed": {
+   "parsed": "no-referrer",
+   "script": "document.head.insertBefore(make(\"unsafe-url\"), document.head.firstChild)",
+   "fetch": "full",
+   "img": "full"
+  },
+  "content-changed": {
+   "parsed": "no-referrer",
+   "script": "document.getElementById(\"m0\").content = \"unsafe-url\"",
+   "fetch": "full",
+   "img": "full"
+  },
+  "content-changed-invalid": {
+   "parsed": "unsafe-url",
+   "script": "document.getElementById(\"m0\").content = \"bogus\"",
+   "fetch": "full",
+   "img": "full"
+  },
+  "inserted-invalid": {
+   "parsed": "unsafe-url",
+   "script": "add(\"bogus\")",
+   "fetch": "full",
+   "img": "full"
+  },
+  "inserted-empty": {
+   "parsed": "unsafe-url",
+   "script": "add(\"\")",
+   "fetch": "full",
+   "img": "full"
+  },
+  "name-set-later": {
+   "parsed": "no-referrer",
+   "script": "const m = document.createElement(\"meta\"); m.content = \"unsafe-url\"; document.head.appendChild(m); m.name = \"referrer\"",
+   "fetch": "full",
+   "img": "full"
+  },
+  "detached-never-inserted": {
+   "parsed": "no-referrer",
+   "script": "make(\"unsafe-url\")",
+   "fetch": "-",
+   "img": "-"
+  },
+  "inner-html": {
+   "parsed": "no-referrer",
+   "script": "document.body.innerHTML = \"<meta name=referrer content=unsafe-url>\"",
+   "fetch": "full",
+   "img": "full"
+  },
+  "inner-html-then-cleared": {
+   "parsed": "no-referrer",
+   "script": "document.body.innerHTML = \"<meta name=referrer content=unsafe-url>\"; document.body.innerHTML = \"\"",
+   "fetch": "full",
+   "img": "full"
+  },
+  "in-body": {
+   "parsed": "no-referrer",
+   "script": "document.body.appendChild(make(\"unsafe-url\"))",
+   "fetch": "full",
+   "img": "full"
+  },
+  "in-fragment-then-inserted": {
+   "parsed": "no-referrer",
+   "script": "const f = document.createDocumentFragment(); f.appendChild(make(\"unsafe-url\")); document.body.appendChild(f)",
+   "fetch": "full",
+   "img": "full"
+  }
+ }
+}

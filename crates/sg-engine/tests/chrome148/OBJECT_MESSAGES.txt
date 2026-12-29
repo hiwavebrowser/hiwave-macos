@@ -1,0 +1,212 @@
+==== sg-case 058745866e346d17
+TypeError: Object prototype may only be an Object or null: undefined
+TypeError: Object prototype may only be an Object or null: 5
+TypeError: Object prototype may only be an Object or null: s
+TypeError: Object prototype may only be an Object or null: true
+TypeError: Object prototype may only be an Object or null: Symbol(d)
+TypeError: Object prototype may only be an Object or null: 0
+TypeError: Cannot convert undefined or null to object
+TypeError: Property description must be an object: 1
+TypeError: Property description must be an object: undefined
+TypeError: Property description must be an object: s
+{}
+TypeError: Property description must be an object: a
+TypeError: Property description must be an object: null
+# ok
+==== sg-case 934349f6575ad296
+TypeError: Object.defineProperty called on non-object
+TypeError: Object.defineProperty called on non-object
+TypeError: Object.defineProperty called on non-object
+TypeError: Property description must be an object: undefined
+TypeError: Property description must be an object: undefined
+TypeError: Property description must be an object: 1
+TypeError: Property description must be an object: text
+TypeError: Property description must be an object: null
+TypeError: Property description must be an object: Symbol(s)
+TypeError: Object.defineProperties called on non-object
+TypeError: Object.defineProperties called on non-object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Property description must be an object: true
+# ok
+==== sg-case 23ae5680347108ab
+TypeError: Getter must be a function: 1
+TypeError: Getter must be a function: null
+TypeError: Getter must be a function: g
+TypeError: Getter must be a function: #<Object>
+TypeError: Getter must be a function: [object Array]
+TypeError: Getter must be a function: [object Array]
+TypeError: Setter must be a function: 2
+TypeError: Setter must be a function: Symbol(q)
+TypeError: Setter must be a function: #<Object>
+{a: accessor}
+'get undefined set undefined ---'
+# ok
+==== sg-case ce30a5d79b34a9cc
+TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, [object Object]
+TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, [object Array]
+TypeError: Getter must be a function: 1
+# ok
+==== sg-case e4909caddc3f8693
+TypeError: Cannot redefine property: x
+TypeError: Cannot redefine property: x
+TypeError: Cannot redefine property: x
+true
+TypeError: Cannot redefine property: Symbol(sym)
+TypeError: Cannot redefine property: 7
+TypeError: Cannot define property y, object is not extensible
+TypeError: Cannot define property 5, object is not extensible
+TypeError: Cannot define property Symbol(n), object is not extensible
+TypeError: Cannot define property Symbol(), object is not extensible
+TypeError: Cannot define property z, object is not extensible
+TypeError: Cannot define property , object is not extensible
+# ok
+==== sg-case ceb3555ccd9229ca
+TypeError: Cannot redefine property: 0
+TypeError: Cannot define property 1, object is not extensible
+TypeError: Cannot redefine property: length
+TypeError: Cannot define property x, object is not extensible
+TypeError: Cannot redefine property: length
+RangeError: Invalid array length
+RangeError: Invalid array length
+RangeError: Invalid array length
+TypeError: Cannot redefine property: length
+TypeError: Cannot define property 3, object is not extensible
+TypeError: Cannot redefine property: length
+TypeError: Cannot delete property '1' of [object Array]
+[1, 2]
+# ok
+==== sg-case b5f4a4793a65ca7a
+TypeError: Cannot redefine property: 0
+TypeError: Cannot redefine property: length
+true
+'c'
+TypeError: Cannot redefine property: prototype
+TypeError: Cannot redefine property: prototype
+'1 w--'
+# ok
+==== sg-case 8c6524cb542c5191
+TypeError: Object.setPrototypeOf called on null or undefined
+TypeError: Object.setPrototypeOf called on null or undefined
+TypeError: Object.setPrototypeOf called on null or undefined
+TypeError: Object prototype may only be an Object or null: undefined
+TypeError: Object prototype may only be an Object or null: 5
+TypeError: Object prototype may only be an Object or null: p
+TypeError: Object prototype may only be an Object or null: p
+5
+TypeError: Object prototype may only be an Object or null: Symbol(w)
+TypeError: Object.setPrototypeOf called on null or undefined
+# ok
+==== sg-case 72329f9c457d342c
+TypeError: #<Object> is not extensible
+true
+TypeError: [object Array] is not extensible
+TypeError: Cyclic __proto__ value
+TypeError: Cyclic __proto__ value
+TypeError: Cyclic __proto__ value
+TypeError: #<Object> is not extensible
+TypeError: Immutable prototype object 'Object.prototype' cannot have their prototype set
+TypeError: Immutable prototype object 'Object.prototype' cannot have their prototype set
+TypeError: [object Object] is not extensible
+# ok
+==== sg-case d06695e2c462ae8b
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+null{constructor: fn Object, __defineGetter__: fn __defineGetter__, __defineSetter__: fn __defineSetter__, hasOwnProperty: fn hasOwnProperty, __lookupGetter__: fn __lookupGetter__, __lookupSetter__: fn __lookupSetter__, isPrototypeOf: fn isPrototypeOf, propertyIsEnumerable: fn propertyIsEnumerable, toString: fn toString, valueOf: fn valueOf, __proto__: accessor, toLocaleString: fn toLocaleString}
+TypeError: set Object.prototype.__proto__ called on null or undefined
+TypeError: set Object.prototype.__proto__ called on null or undefined
+undefined
+undefined
+undefined
+true
+get __proto__ 0 set __proto__ 1
+# ok
+==== sg-case 197859f05d0f1ef2
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+null
+undefined
+null
+undefined
+true
+true
+true
+true
+false
+false
+null
+undefined
+false
+true
+# ok
+==== sg-case 51debbbd04506b57
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+false
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+'[object Null]'
+'[object Undefined]'
+TypeError: Object.prototype.toLocaleString called on null or undefined
+TypeError: Object.prototype.toLocaleString called on null or undefined
+TypeError: Cannot convert undefined or null to object
+TypeError: Cannot convert undefined or null to object
+false
+thrown 'key'
+TypeError: number 5 is not a function
+TypeError: undefined is not a function
+TypeError: undefined is not a function
+# ok
+==== sg-case 727b6348c9144312
+length,name,prototype,assign,getOwnPropertyDescriptor,getOwnPropertyDescriptors,getOwnPropertyNames,getOwnPropertySymbols,hasOwn,is,preventExtensions,seal,create,defineProperties,defineProperty,freeze,getPrototypeOf,setPrototypeOf,isExtensible,isFrozen,isSealed,keys,entries,fromEntries,values,groupBy
+constructor,__defineGetter__,__defineSetter__,hasOwnProperty,__lookupGetter__,__lookupSetter__,isPrototypeOf,propertyIsEnumerable,toString,valueOf,__proto__,toLocaleString
+0 0
+assign assign 2 'assign' --c 2 --c length,name false
+getOwnPropertyDescriptor getOwnPropertyDescriptor 2 'getOwnPropertyDescriptor' --c 2 --c length,name false
+getOwnPropertyDescriptors getOwnPropertyDescriptors 1 'getOwnPropertyDescriptors' --c 1 --c length,name false
+getOwnPropertyNames getOwnPropertyNames 1 'getOwnPropertyNames' --c 1 --c length,name false
+getOwnPropertySymbols getOwnPropertySymbols 1 'getOwnPropertySymbols' --c 1 --c length,name false
+hasOwn hasOwn 2 'hasOwn' --c 2 --c length,name false
+is is 2 'is' --c 2 --c length,name false
+preventExtensions preventExtensions 1 'preventExtensions' --c 1 --c length,name false
+seal seal 1 'seal' --c 1 --c length,name false
+create create 2 'create' --c 2 --c length,name false
+defineProperties defineProperties 2 'defineProperties' --c 2 --c length,name false
+defineProperty defineProperty 3 'defineProperty' --c 3 --c length,name false
+freeze freeze 1 'freeze' --c 1 --c length,name false
+getPrototypeOf getPrototypeOf 1 'getPrototypeOf' --c 1 --c length,name false
+setPrototypeOf setPrototypeOf 2 'setPrototypeOf' --c 2 --c length,name false
+isExtensible isExtensible 1 'isExtensible' --c 1 --c length,name false
+isFrozen isFrozen 1 'isFrozen' --c 1 --c length,name false
+isSealed isSealed 1 'isSealed' --c 1 --c length,name false
+keys keys 1 'keys' --c 1 --c length,name false
+entries entries 1 'entries' --c 1 --c length,name false
+values values 1 'values' --c 1 --c length,name false
+assign true false true
+entries true false true
+entries TypeError
+keys TypeError
+---
+# ok

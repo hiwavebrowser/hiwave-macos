@@ -1,6 +1,6 @@
 # Media on AVFoundation (MEDIA-AVF): design, plan first
 
-Status: **approved by Pete on 2026-11-18** (#1331). Written 2026-11-18 against develop
+Status: **approved by the owner on 2026-11-18** (#1331). Written 2026-11-18 against develop
 `ecf18ff4`.
 
 **Amended 2026-11-19 (§3.1, §3.2, §3.3): `AVPlayer` and `AVPlayerItem` are main-thread
@@ -8,7 +8,7 @@ only, so the players live on the main thread.** The amended §3.2 supersedes the
 design, where the engine's content thread owned the players. The decision is the
 coordinator's (engine design is Atlas's lane).
 
-Pete's media plan (2026-11-14) sets the frame:
+The owner's media plan (2026-11-14) sets the frame:
 
 - decode with the OS's decoders;
 - write our own `<video>` element and controls;
@@ -20,7 +20,7 @@ for Testing 148.0.7778.216 pins, and each lands as reviewed PRs through the batc
 gate.
 
 The order of work: §1 current state, §2 the dependency, §3 Milestone 1, §4 Milestone 2,
-§5 tests and pins, §6 what Pete decides.
+§5 tests and pins, §6 what the owner decides.
 
 ## 1. Current state (read from the code at `ecf18ff4`)
 
@@ -147,7 +147,7 @@ The dependency PR (the first PR of Milestone 1) does three things:
    of `rustkit-engine`, behind the `media-avf` feature (§3.8).
 2. Runs `python3 scripts/third_party_notices.py`, which regenerates
    `THIRD_PARTY_NOTICES.md` from `cargo metadata`, and commits the result. Afterwards
-   `python3 scripts/third_party_notices.py --check` must pass. Pete approved this rule
+   `python3 scripts/third_party_notices.py --check` must pass. The owner approved this rule
    on 11-14: new dependencies add an entry.
 3. Reads the new crates' published files before adding them, for anything the script
    classifies (`LICENSE*`, `NOTICE*`, `THIRD_PARTY*`). The security-framework precedent
@@ -384,13 +384,15 @@ These are not in Milestone 1 and are not dropped either:
 - `captureStream`;
 - Media Session.
 
-These are out of scope and stay out: DRM / EME (Pete, 11-14), and live HLS.
+These are out of scope and stay out: DRM / EME (owner, 11-14), and live HLS.
 
 AVPlayer would play `.m3u8` natively; whether to allow it is a later decision.
 
 ### 3.8 PR order (Milestone 1)
 
-Each step is its own PR, red first, behind the `media-avf` feature until step 6:
+Each step is its own PR, red first, behind the `media-avf` feature until step 6
+*(status: step 6 landed — `media-avf` has been retired and AVFoundation playback is
+always compiled and enabled in `hiwave-app` on macOS)*:
 
 1. **Dependency and notices** (§2), plus the `<video>` replaced box: the 300x150
    default, the attribute sizes and the UA style pins. No playback yet.
@@ -538,7 +540,7 @@ speed.
 | M-switch | new init segment (other resolution) mid-stream | `videoWidth` / `videoHeight` change, `resize` event |
 | M-error | a corrupt segment | `error` on the SourceBuffer, `decode` error on the element |
 
-## 6. What Pete decides
+## 6. What the owner decides
 
 1. **This plan as a whole:** two milestones, AVPlayer for `src`, VideoToolbox for MSE.
 2. **The dependency:** `objc2-av-foundation`, `objc2-core-video` and `objc2-core-media`

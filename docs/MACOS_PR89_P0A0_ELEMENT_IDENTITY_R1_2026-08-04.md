@@ -132,8 +132,8 @@ sel += '.' + classes.slice(0, 2).join('.');
 | `Option` identity for anon/text/pseudo | **CLEAR** (load-bearing exclude) |
 | No layout behavior change | **CLEAR** (provable via prior zero callers) |
 | Metric honesty (still UNMEASURABLE) | **CLEAR** |
-| Capture script drift | **DESIGN RECOMMEND:** pin script back to committed form + regression test — **prefer over** regenerating 572 keys. Pete still owns if he wants full regen later. |
-| Dead `intrinsic_cache` | **LEAVE** this PR; do not delete or "fix" in P0a-0. Separate residual if Pete wants cleanup. |
+| Capture script drift | **DESIGN RECOMMEND:** pin script back to committed form + regression test — **prefer over** regenerating 572 keys. The owner still owns if he wants full regen later. |
+| Dead `intrinsic_cache` | **LEAVE** this PR; do not delete or "fix" in P0a-0. Separate residual if the owner wants cleanup. |
 | Form-control export assert | **SOFT nit** — optional follow-up assert |
 | #88 campaign docs | **independent** — not a merge prereq for #89 |
 | #86 gradient clip | prior CLEAR **stands** — separate Atlas land |
@@ -146,7 +146,7 @@ sel += '.' + classes.slice(0, 2).join('.');
 | Seat | Action |
 |------|--------|
 | **Atlas** | Land #89 when green (optional rebase onto master). Optional: form_control export assert; capture-script pin follow-up. |
-| **Pete** | (1) capture script pin vs baseline regen — design leans **pin**. (2) keep or delete dead intrinsic_cache — leave for later. |
+| **The owner** | (1) capture script pin vs baseline regen — design leans **pin**. (2) keep or delete dead intrinsic_cache — leave for later. |
 | **Prometheus** | No re-pin #89 unless tip moves or scope expands past identity. Next = first *new* tip after land / move. |
 
 ---

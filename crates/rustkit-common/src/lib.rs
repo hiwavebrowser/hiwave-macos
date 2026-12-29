@@ -13,6 +13,8 @@ use std::time::Duration;
 use thiserror::Error;
 
 pub mod identity;
+pub mod integrity;
+pub mod locale;
 pub mod logging;
 
 pub mod retry;

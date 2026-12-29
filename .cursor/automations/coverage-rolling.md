@@ -4,7 +4,7 @@ Set the Cursor coverage automation's prompt to:
 
 > Read and obey `.cursor/automations/coverage-rolling.md` in the checkout. Follow the Prompt section exactly, then do the day's coverage task as before.
 
-Why (Pete, 2026-11-23): one `coverage/auto-develop-*` PR a day was never batched (nine of the 29 PRs closed in the 11-23 cleanup). Coverage pins now go to one rolling PR that the project lead batches like any other.
+Why (owner, 2026-11-23): one `coverage/auto-develop-*` PR a day was never batched (nine of the 29 PRs closed in the 11-23 cleanup). Coverage pins now go to one rolling PR that the project lead batches like any other.
 
 ---
 

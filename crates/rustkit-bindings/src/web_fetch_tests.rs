@@ -24,19 +24,6 @@ fn ev(b: &DomBindings, script: &str) -> String {
     }
 }
 
-fn b64(bytes: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let n = (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
-        out.push(T[(n >> 18) as usize & 63] as char);
-        out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
-    }
-    out
-}
-
 fn respond(b: &DomBindings, id: u64, status: u16, kind: &str, headers: &[(&str, &str)], body: &[u8]) {
     b.deliver_net_response(
         id,
@@ -45,7 +32,7 @@ fn respond(b: &DomBindings, id: u64, status: u16, kind: &str, headers: &[(&str, 
             status,
             status_text: "OK".into(),
             headers: headers.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
-            body_b64: b64(body),
+            body: body.to_vec(),
             kind: kind.into(),
             redirected: false,
         },
@@ -67,6 +54,17 @@ fn thrown(b: &DomBindings, script: &str) -> String {
 fn without_the_bridge_there_is_no_fetch() {
     let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
     assert_eq!(ev(&b, "[typeof fetch, typeof Headers, typeof Request, typeof Response].join()"), "undefined,undefined,undefined,undefined");
+}
+
+#[test]
+fn a_fetchs_integrity_goes_with_its_request() {
+    let b = bindings();
+    ev(&b, "fetch('/a', { integrity: 'sha256-a' }); 'ok'");
+    assert_eq!(one_request(&b).integrity, "sha256-a");
+    ev(&b, "fetch(new Request('/a', { integrity: 'sha256-b' })); 'ok'");
+    assert_eq!(one_request(&b).integrity, "sha256-b");
+    ev(&b, "fetch('/a'); 'ok'");
+    assert_eq!(one_request(&b).integrity, "");
 }
 
 #[test]
@@ -120,6 +118,36 @@ fn a_request_has_the_defaults_and_resolves_its_url() {
         "POST,1,true"
     );
     assert_eq!(thrown(&b, "var q = new Request('/z', { method: 'POST', body: 'x' }); q.text(); new Request(q);"), "TypeError:TypeError");
+}
+
+/// FETCH-REFERRER-POLICY: the Request constructor resolves `referrer` as Chrome 148 does (a
+/// same-origin URL as given, another origin's as `about:client`, `""` as none), refuses an unknown
+/// `referrerPolicy`, and fetch() and sendBeacon hand both to the engine, which applies them.
+/// Run by `cargo test -p rustkit-bindings --lib web_fetch_tests`.
+#[test]
+fn a_fetch_hands_its_referrer_and_referrer_policy_to_the_engine() {
+    let b = bindings();
+    assert_eq!(
+        ev(&b, "[new Request('/x').referrer, new Request('/x', { referrer: '' }).referrer, \
+                 new Request('/x', { referrer: 'other?y=1' }).referrer, new Request('/x', { referrer: 'http://evil.test/' }).referrer, \
+                 new Request('/x', { referrer: 'about:client' }).referrer, new Request('/x', { referrerPolicy: 'origin' }).referrerPolicy].join(' ')"),
+        "about:client  http://site.test/dir/other?y=1 about:client about:client origin"
+    );
+    assert_eq!(thrown(&b, "new Request('/x', { referrerPolicy: 'bogus' });"), "TypeError:TypeError");
+    let sent = |script: &str| {
+        ev(&b, script);
+        let r = one_request(&b);
+        (r.referrer, r.referrer_policy)
+    };
+    assert_eq!(sent("fetch('/x'); 1"), (Some("about:client".into()), String::new()));
+    assert_eq!(sent("fetch('/x', { referrer: '', referrerPolicy: 'no-referrer' }); 1"), (Some(String::new()), "no-referrer".into()));
+    assert_eq!(
+        sent("fetch('/x', { referrer: 'other?y=1', referrerPolicy: 'unsafe-url' }); 1"),
+        (Some("http://site.test/dir/other?y=1".into()), "unsafe-url".into())
+    );
+    assert_eq!(sent("fetch('/x', { referrer: 'http://evil.test/' }); 1"), (Some("about:client".into()), String::new()));
+    assert_eq!(sent("fetch(new Request('/x', { referrerPolicy: 'same-origin' })); 1"), (Some("about:client".into()), "same-origin".into()));
+    assert_eq!(sent("navigator.sendBeacon('/b'); 1"), (Some("about:client".into()), String::new()));
 }
 
 #[test]

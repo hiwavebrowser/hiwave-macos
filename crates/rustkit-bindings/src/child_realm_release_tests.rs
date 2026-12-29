@@ -18,8 +18,8 @@ const PARENT: &str = "<html><body><p id=p>parent</p></body></html>";
 const CHILD: &str = "<html><body><div id=c>child</div><script></script></body></html>";
 
 fn collect() {
-    boa_gc::force_collect();
-    boa_gc::force_collect();
+    rustkit_js::collect();
+    rustkit_js::collect();
 }
 
 fn parent() -> DomBindings {

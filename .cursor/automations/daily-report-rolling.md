@@ -4,7 +4,7 @@ Set the Cursor report automation's prompt to:
 
 > Read and obey `.cursor/automations/daily-report-rolling.md` in the checkout. Follow the Prompt section exactly.
 
-Why (Pete, 2026-11-23): one new report PR a day was never merged and piled up (six of the 29 PRs closed in the 11-23 cleanup). Reports now go to one standing PR that is updated in place.
+Why (owner, 2026-11-23): one new report PR a day was never merged and piled up (six of the 29 PRs closed in the 11-23 cleanup). Reports now go to one standing PR that is updated in place.
 
 ---
 

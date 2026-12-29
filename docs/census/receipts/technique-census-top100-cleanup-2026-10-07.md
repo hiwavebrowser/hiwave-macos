@@ -1,6 +1,6 @@
 # Receipt — technique census top100 cleanup (after #597) 2026-10-07
 
-- Private board: petec4244/hiwave-ops#3
+- Private board: reviewer-account/hiwave-ops#3
 - Follows: hiwave-macos #597 (merge `8a12d560`)
 - Universe: `websuite/realsite-top100.json` (**PROPOSED PIN** — unchanged; no pin swaps)
 
@@ -49,5 +49,5 @@ NOT RUN  washingtonpost 229ms http=- attempt=1 page.goto: net::ERR_HTTP2_PROTOCO
 RETRY    washingtonpost after fail: page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://www.washingtonpost.com/
 NOT RUN  washingtonpost 211ms http=- attempt=2 page.goto: net::ERR_HTTP2_PROTOCOL_ERROR at https://www.washingtonpost.com/
 BOTWALL  wayfair 10319ms http=429 bw=perimeterx+cloudflare js=10/0.88MB/>1MB=0 attempt=1 
-wrote /Users/petecopeland/Repos/.worktrees/census/docs/census/technique_census_cleanup_reprobe4_2026-10-07.json
+wrote ~/Repos/.worktrees/census/docs/census/technique_census_cleanup_reprobe4_2026-10-07.json
 ```

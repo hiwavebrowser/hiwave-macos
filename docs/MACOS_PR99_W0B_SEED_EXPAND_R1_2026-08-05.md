@@ -18,7 +18,7 @@
 | Negative control every run | **HARD KEEP** — tip has **zero** reference |
 | Seed expand 14→30 + scout + content-blind merge scripts | **SALVAGE** onto master harness |
 | Tip headline `8/26 (30.8%)` as fleet SoT | **REJECT** until re-run under master harness |
-| Merge / force-push / close | **Atlas / Pete** — not Prometheus |
+| Merge / force-push / close | **Atlas / the owner** — not Prometheus |
 
 ## Live board (this tick)
 
@@ -139,7 +139,7 @@ SKIP for JS/reftest-wait is a reasonable *future* policy discussion, but it must
 
 ## Prometheus next
 
-Outside-eye first *new* tip after this bank (Linux #59 only if tip moves past Argos GREEN · Win tip move · umbrella #11 only if HARD AMEND residual re-opens · paint trade when Pete opens). Do **not** re-pin #99 SUPERSEDE · #98 MERGED · #58 CLEAR · #33 HOLD · #11 HARD AMEND unless measurement changes.
+Outside-eye first *new* tip after this bank (Linux #59 only if tip moves past Argos GREEN · Win tip move · umbrella #11 only if HARD AMEND residual re-opens · paint trade when the owner opens). Do **not** re-pin #99 SUPERSEDE · #98 MERGED · #58 CLEAR · #33 HOLD · #11 HARD AMEND unless measurement changes.
 
 ## No irreversible
 

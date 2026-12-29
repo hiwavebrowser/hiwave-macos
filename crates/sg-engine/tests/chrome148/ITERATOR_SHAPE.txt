@@ -1,0 +1,142 @@
+==== sg-case 59d4c029044fa6c5
+Iterator length c 0
+Iterator name c Iterator
+Iterator prototype  object
+Iterator from wc from/1
+Iterator concat wc concat/0
+prototype constructor c get get constructor/0 set set constructor/1
+prototype reduce wc reduce/1
+prototype toArray wc toArray/0
+prototype forEach wc forEach/1
+prototype some wc some/1
+prototype every wc every/1
+prototype find wc find/1
+prototype map wc map/1
+prototype filter wc filter/1
+prototype take wc take/1
+prototype drop wc drop/1
+prototype flatMap wc flatMap/1
+prototype Symbol(Symbol.iterator) wc [Symbol.iterator]/0
+prototype Symbol(Symbol.toStringTag) c get get [Symbol.toStringTag]/0 set set [Symbol.toStringTag]/1
+prototype Symbol(Symbol.dispose) wc [Symbol.dispose]/0
+global Iterator wec Iterator/0 new
+helper next wc next/0
+helper return wc return/0
+helper Symbol(Symbol.toStringTag) c Iterator Helper
+wrapped next wc next/0
+wrapped return wc return/0
+true true true true true
+0 0 true true true
+[object Iterator][object Iterator],[object Iterator Helper][object Iterator Helper],[object Iterator][object Iterator],[object Array Iterator][object Array Iterator],[object Iterator][object Iterator]
+undefined undefined undefined false false false function
+# ok
+==== sg-case f55340088eac6ac5
+TypeError: Constructor Iterator requires 'new' | 
+TypeError: Abstract class Iterator not directly constructable | 
+TypeError: Abstract class Iterator not directly constructable | 
+[true,true,true,0,false,[object Iterator],0] | 
+[1,true] | 
+false | 
+true | 
+true | prototype
+TypeError
+TypeError
+TypeError
+TypeError
+[true,true,true] | 
+[5,5] | 
+function | 
+[false,false,false] | 
+# ok
+==== sg-case c26df3556ace4a2a
+[true,Iterator,true] | 
+[object Iterator Helper][object Object] | 
+[7,7] | 
+7 | 
+undefined | 
+5 | 
+[5,true,undefined] | 
+# ok
+==== sg-case b20b67e2e7f6f0a3
+5 number undefined s object
+undefined | a.return a.return()
+undefined | a.return a.return()
+undefined | 
+undefined | a.return a.return()
+TypeError: '5' returned for property 'return' of object '[object Object]' is not a function | a.return
+undefined | a.return
+threw rt | a.return a.return()
+undefined | 
+undefined | 
+TypeError: Cannot read properties of undefined (reading 'return') | 
+TypeError: Cannot read properties of null (reading 'return') | 
+undefined | number
+value,done=undefined,true | a.next a() done value cb(1,0)true a.return a.return()
+undefined | 
+done,value=1,false | a.next a.return a.return() a() value done
+# ok
+==== sg-case 7d4b037f84103391
+TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object Array Iterator] | 
+value,done=undefined,true | 
+TypeError: this is not a Date object. | 
+RangeError: [object Array Iterator] must be positive | 
+undefined | 
+TypeError: Cannot define property x, object is not extensible | 
+TypeError | 
+value,done=undefined,true | 
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Iterator Helper] | 
+TypeError: this is not a Date object. | 
+RangeError: [object Iterator Helper] must be positive | 
+undefined | 
+TypeError: Cannot define property x, object is not extensible | 
+TypeError | 
+TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object Object] | 
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Object] | 
+TypeError: this is not a Date object. | 
+RangeError: [object Object] must be positive | 
+undefined | 
+TypeError: Cannot define property x, object is not extensible | 
+TypeError | 
+TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object Object] | 
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Object] | 
+TypeError: this is not a Date object. | 
+RangeError: [object Object] must be positive | 
+undefined | 
+TypeError: Cannot define property x, object is not extensible | 
+TypeError | 
+TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object Object] | 
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Object] | 
+TypeError: this is not a Date object. | 
+RangeError: [object Object] must be positive | 
+undefined | 
+TypeError: Cannot define property x, object is not extensible | 
+TypeError | 
+TypeError: Method Iterator Helper.prototype.next called on incompatible receiver #<Mine> | 
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver #<Mine> | 
+TypeError: this is not a Date object. | 
+RangeError: #<Mine> must be positive | 
+undefined | 
+TypeError: Cannot define property x, object is not extensible | 
+TypeError | 
+TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object Iterator Helper] | 
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Iterator Helper] | 
+TypeError: this is not a Date object. | 
+RangeError: [object Iterator Helper] must be positive | 
+undefined | 
+TypeError: Cannot define property x, object is not extensible | 
+TypeError | 
+TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object Object] | 
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object Object] | 
+TypeError: this is not a Date object. | 
+RangeError: [object Object] must be positive | 
+undefined | 
+TypeError: Cannot define property x, object is not extensible | 
+TypeError | 
+TypeError: Method Iterator Helper.prototype.next called on incompatible receiver [object String Iterator] | 
+TypeError: Method Array Iterator.prototype.next called on incompatible receiver [object String Iterator] | 
+TypeError: this is not a Date object. | 
+RangeError: [object String Iterator] must be positive | 
+undefined | 
+TypeError: Cannot define property x, object is not extensible | 
+TypeError | 
+# ok

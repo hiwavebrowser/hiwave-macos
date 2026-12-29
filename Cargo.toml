@@ -1,14 +1,15 @@
 [workspace]
 resolver = "2"
-# Vendored with a patch, not workspace members (see third_party/boa_engine/PATCHES.md,
-# third_party/regress/PATCHES.md and third_party/boa_gc/PATCHES.md).
-exclude = ["third_party/boa_engine", "third_party/regress", "third_party/boa_gc"]
+# Vendored with a patch, not workspace members (see third_party/boa_interner/PATCHES.md
+# and third_party/regress/PATCHES.md).
+exclude = ["third_party/regress", "third_party/boa_interner"]
 members = [
     "crates/hiwave-core",
     "crates/hiwave-shield",
     "crates/hiwave-shield-intercept",
     "crates/hiwave-vault",
     "crates/hiwave-profile",
+    "crates/hiwave-crash",
     "crates/hiwave-shell",
     "crates/hiwave-analytics",
     "crates/hiwave-app",
@@ -25,6 +26,19 @@ members = [
     "crates/rustkit-cssparser",
     "crates/rustkit-layout",
     "crates/rustkit-js",
+    "crates/sg-engine",
+    "crates/sg-engine-api",
+    "crates/sg-bigint",
+    "crates/sg-value",
+    "crates/sg-heap",
+    "crates/sg-object",
+    "crates/sg-store",
+    "crates/sg-bytecode",
+    "crates/sg-vm",
+    "crates/sg-builtins",
+    "crates/sg-intl",
+    "crates/sg-regexp",
+    "crates/sg-bench",
     "crates/rustkit-bindings",
     "crates/rustkit-net",
     "crates/rustkit-image",
@@ -40,6 +54,7 @@ members = [
     "crates/rustkit-webgl",
     "crates/rustkit-wasm",
     "crates/rustkit-idb",
+    "crates/rustkit-storage",
     "crates/rustkit-sw",
     "crates/rustkit-worker",
     "crates/rustkit-media",
@@ -50,7 +65,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.8.0"
 edition = "2021"
 authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
@@ -70,13 +85,14 @@ tracing-log = "0.2"
 wry = "0.49"
 tao = "0.31"
 muda = "0.15"
-adblock = "0.12"
+adblock = { version = "0.12", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 aes-gcm = "0.10"
 argon2 = "0.5"
 rand = "0.8"
 fuzzy-matcher = "0.3"
-url = "2.5"
+# hiwave-core stores URLs in the workspace state; url 2.5.9 no longer turns serde on by itself.
+url = { version = "2.5", features = ["serde"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
 dirs = "5.0"
 rfd = "0.15"
@@ -88,6 +104,7 @@ hiwave-shield = { path = "crates/hiwave-shield" }
 hiwave-shield-intercept = { path = "crates/hiwave-shield-intercept" }
 hiwave-vault = { path = "crates/hiwave-vault" }
 hiwave-profile = { path = "crates/hiwave-profile" }
+hiwave-crash = { path = "crates/hiwave-crash" }
 hiwave-shell = { path = "crates/hiwave-shell" }
 hiwave-analytics = { path = "crates/hiwave-analytics" }
 hiwave-app = { path = "crates/hiwave-app" }
@@ -155,6 +172,31 @@ opt-level = 2
 [profile.dev.package.rustkit-bindings]
 opt-level = 2
 
+# Striped Gorilla replaced third-party boa_engine (which inherited opt-level = 2 from
+# `[profile.dev.package."*"]`). Keep the SG workspace crates at opt-level = 2 in dev/test builds
+# so generic boa_parser monomorphizations in sg-bytecode stay within the 1 MiB native stack budget
+# on 2 MiB test threads and test suites run at the same speed as before.
+[profile.dev.package.sg-value]
+opt-level = 2
+[profile.dev.package.sg-bigint]
+opt-level = 2
+[profile.dev.package.sg-heap]
+opt-level = 2
+[profile.dev.package.sg-object]
+opt-level = 2
+[profile.dev.package.sg-regexp]
+opt-level = 2
+[profile.dev.package.sg-bytecode]
+opt-level = 2
+[profile.dev.package.sg-vm]
+opt-level = 2
+[profile.dev.package.sg-store]
+opt-level = 2
+[profile.dev.package.sg-intl]
+opt-level = 2
+[profile.dev.package.sg-builtins]
+opt-level = 2
+
 # tiny-skia's 16-lane integer maths wraps on aarch64 (NEON `vsubq_u16`) and in release builds, but on
 # x86-64 it is the plain operator, so a debug build's overflow check panics in it (wide/u16x16_t.rs,
 # `attempt to subtract with overflow`: rustkit-canvas recording_tests, every composite operation),
@@ -167,7 +209,9 @@ overflow-checks = false
 opt-level = 3
 lto = "thin"
 codegen-units = 1
-strip = true
+# Function names stay, so a crash report from a person's computer says where it crashed. They are
+# names only: no paths, no line tables.
+strip = "debuginfo"
 
 # Pixel-measurement builds (parity-capture for boards, campaigns, A/B frames).
 # Pixels do not depend on optimisation level; build time does. codegen-units=1
@@ -181,11 +225,10 @@ lto = false
 codegen-units = 16
 strip = false
 
-# boa_engine 0.22.0 with a cross-thread interrupt word. See third_party/boa_engine/PATCHES.md.
+# Patched parser/AST/interner/regexp dependencies.
 [patch.crates-io]
-boa_engine = { path = "third_party/boa_engine" }
 boa_parser = { path = "third_party/boa_parser" }
 boa_ast = { path = "third_party/boa_ast" }
+# boa_interner 0.22.0 without unused boa_gc traits. See third_party/boa_interner/PATCHES.md.
+boa_interner = { path = "third_party/boa_interner" }
 regress = { path = "third_party/regress" }
-# boa_gc 0.22.0 with a process-wide collection epoch (IC-MONO-V2). See third_party/boa_gc/PATCHES.md.
-boa_gc = { path = "third_party/boa_gc" }

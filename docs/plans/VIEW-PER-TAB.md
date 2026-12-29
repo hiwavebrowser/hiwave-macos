@@ -258,8 +258,9 @@ Switching from tab A to tab B:
 `ShowSelectedTab(id)` becomes `ActivateView(id)`, which runs the steps above.
 `take_selected_tab_url`'s guard against stale selections stays: an
 intervening shortcut or close still wins. `CloseTab` and `ActivateWorkspace`
-use the same path. The log line becomes
-`Activated tab: TabId(n) (live|discarded -> loading <url>)`.
+use the same path. The log line becomes `Activated tab: TabId(n) (live)`
+or `Activated tab: TabId(n) (loading <url>)` (a new or discarded tab), logged
+where the event loop decides; `handle_activate_tab` logs `Tab selected`.
 
 ## 4. Routing
 
@@ -358,7 +359,7 @@ which now goes through `TabViews`.
 | `document.visibilityState` / `hidden` | `'hidden'` / `true` | same |
 | `visibilitychange` | fired on each change, before the first hidden turn and before the first shown frame | same |
 | `setTimeout` / `setInterval` | still run; each due timer is clamped so that the page's timers fire at most once per 1000 ms per page (aligned wake); missed `setInterval` periods are not caught up: one callback per period that passed while clamped, at most one per wake | Chrome: aligned to 1 s for hidden pages; intensive throttling to 1/min after 5 min is out of scope here |
-| Timers in an audible tab | not clamped while the tab plays audio (`tab_audio_playing`) or did within the last few seconds; the oracle fixture measures the window | Chrome exempts audible pages |
+| Timers in an audible tab | not clamped while a media element plays with its sound on (`__rk.pageAudible`, from `MediaElements::audible`); clamped again once it stops. Whether Chrome keeps a short window after the sound stops is not measured yet | Chrome 148 on a real window (`docs/diagnostics/2026-12-21/hidden_tab_cft148.json`): a tab playing a WebAudio tone ran its 10 ms interval 100 times a second while hidden; silent, 1-3 times |
 | `requestAnimationFrame` | not run while hidden; callbacks queue and run on the first frame after it is shown | same |
 | Paint, layout for paint | none: `render()` is not called, no commit is presented | same |
 | Network, fetch, WebSocket | unthrottled on the content thread (the app default). Inline mode: see below | same |
@@ -852,7 +853,6 @@ Each PR leaves develop shippable. VT1 to VT6 sit behind
    - the flag is on by default;
    - the old `ShowSelectedTab` → `navigate_content` path is removed;
    - RW-VT-1 to RW-VT-6 run with the default;
-   - the `Activated tab` log line is updated.
 
    This needs the owner's hand test before it lands.
 

@@ -24,8 +24,8 @@ import { getDeterministicLaunchOptions, getPinnedExecutablePath } from './determ
 const PIN = '148.0.7778.216';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const RECEIPT = join(ROOT, 'docs/diagnostics/2026-12-07/media_mse_cft148.json');
-// MSE_ONLY=<case> reruns one case and merges it into the existing receipt.
-const ONLY = process.env.MSE_ONLY;
+// MSE_ONLY=<case>[,<case>] reruns those cases and merges them into the existing receipt.
+const ONLY = process.env.MSE_ONLY?.split(',');
 const FIXTURES = join(ROOT, 'fixtures/media/mse');
 // The recorder every case runs on (shared with the engine's tests).
 const RIG = readFileSync(join(ROOT, 'tools/parity_oracle/media_mse_rig.js'), 'utf8');
@@ -657,6 +657,91 @@ const CASES = {
     await sleep(100);
     return { log: r.log, seeked, ended, t: +r.v.currentTime.toFixed(4) };
   },
+  // Two SourceBuffers: the metadata waits for both initialization segments, whichever comes first.
+  init_audio_first: async (V, A) => {
+    const r = new Rig();
+    await r.open();
+    r.add(V);
+    r.add(A);
+    const steps = {};
+    await r.append(1, '/a/init.mp4');
+    await r.append(1, '/a/seg1.m4s');
+    await sleep(200);
+    steps.a_only = r.state();
+    await r.append(0, '/v64/init.mp4');
+    await sleep(100);
+    steps.both = r.state();
+    await r.append(0, '/v64/seg1.m4s');
+    await sleep(200);
+    steps.end = r.state();
+    return { log: r.log, steps };
+  },
+  init_video_first: async (V, A) => {
+    const r = new Rig();
+    await r.open();
+    r.add(V);
+    r.add(A);
+    const steps = {};
+    await r.append(0, '/v64/init.mp4');
+    await r.append(0, '/v64/seg1.m4s');
+    await sleep(200);
+    steps.v_only = r.state();
+    await r.append(1, '/a/init.mp4');
+    await sleep(100);
+    steps.both = r.state();
+    await r.append(1, '/a/seg1.m4s');
+    await sleep(200);
+    steps.end = r.state();
+    return { log: r.log, steps };
+  },
+  init_audio_only: async (V, A) => {
+    const r = new Rig();
+    await r.open();
+    r.add(A);
+    await r.append(0, '/a/init.mp4');
+    await r.append(0, '/a/seg1.m4s');
+    await sleep(200);
+    return { log: r.log, steps: { end: r.state() } };
+  },
+  // A SourceBuffer added once the metadata is in.
+  init_added_later: async (V, A) => {
+    const r = new Rig();
+    await r.open();
+    r.add(V);
+    await r.append(0, '/v64/init.mp4');
+    await r.append(0, '/v64/seg1.m4s');
+    await sleep(200);
+    const steps = { v: r.state() };
+    let threw = null;
+    try { r.add(A); } catch (e) { threw = e.name; }
+    await sleep(100);
+    steps.added = r.state();
+    if (!threw) {
+      await r.append(1, '/a/init.mp4');
+      await r.append(1, '/a/seg1.m4s');
+      await sleep(200);
+    }
+    steps.end = r.state();
+    return { log: r.log, threw, steps };
+  },
+  // The SourceBuffer that never got its segment is removed.
+  init_other_removed: async (V, A) => {
+    const r = new Rig();
+    await r.open();
+    r.add(V);
+    r.add(A);
+    await r.append(0, '/v64/init.mp4');
+    await r.append(0, '/v64/seg1.m4s');
+    await sleep(200);
+    const steps = { before: r.state() };
+    r.ms.removeSourceBuffer(r.sbs.pop());
+    await sleep(200);
+    steps.removed = r.state();
+    await r.append(0, '/v64/seg2.m4s');
+    await sleep(200);
+    steps.end = r.state();
+    return { log: r.log, steps };
+  },
   // Detaching: src removed, the MediaSource closes.
   close: async (AV) => {
     const r = new Rig();
@@ -671,9 +756,9 @@ const CASES = {
   },
 };
 
-const ARGS = { duration_below: [AV], decode_error: [V], play_through: [AV], play_starve: [AV], play_pause_frame: [AV], play_seek: [AV], sequence: [AV], change_type: [V], quota: [AV], abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
+const ARGS = { init_audio_first: [V, A], init_video_first: [V, A], init_audio_only: [V, A], init_added_later: [V, A], init_other_removed: [V, A], duration_below: [AV], decode_error: [V], play_through: [AV], play_starve: [AV], play_pause_frame: [AV], play_seek: [AV], sequence: [AV], change_type: [V], quota: [AV], abort: [AV], type: [TYPES], append: [AV], split: [V, A], gap: [AV], offset: [AV], remove: [AV], end: [AV], seek: [AV], switch: [V], error: [AV], close: [AV] };
 const out = {};
-for (const [name, fn] of Object.entries(CASES).filter(([n]) => !ONLY || n === ONLY)) {
+for (const [name, fn] of Object.entries(CASES).filter(([n]) => !ONLY || ONLY.includes(n))) {
   const page = await servedPage();
   const args = (ARGS[name] || []).map((a) => JSON.stringify(a)).join(', ');
   out[name] = await page.evaluate(`(${fn.toString()})(${args})`);

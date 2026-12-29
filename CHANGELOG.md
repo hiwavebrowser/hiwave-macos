@@ -10,8 +10,96 @@ This file only summarizes them.
 
 ## [Unreleased]
 
-Everything merged into `develop` since V1.4.0. See the merged pull requests
+Everything merged into `develop` since V1.8.0. See the merged pull requests
 linked above.
+
+## [V1.8.0] - 2026-12-29
+
+Major engine milestone: switches JavaScript execution to HiWave's own Striped
+Gorilla engine, enables same-origin iframes and WebAssembly by default in the
+macOS app, and lands a six-phase networking, loading, GPU/buffer reuse, frame
+pacing, and media performance overhaul.
+
+- **Striped Gorilla JS engine**: replaced the vendored Boa runtime (`boa_engine`
+  / `boa_gc` / `boa_string` removed) with HiWave's own Striped Gorilla JS VM
+  (`sg-*` crates), bringing test262 expectations to 100,022 / 103,352 passing
+  runs (96.78%; 99,988 / 103,352 = 96.75% in the recorded summary, including
+  Temporal 99.94% and Intl support) (#2583–#2586, #2589, #2592, #2593, #2607,
+  #2609).
+- **Networking, HTTP cache, and Shield parallelism**: persistent HTTP/2
+  multiplexed + HTTP/1.1 keep-alive connection pool, singleflight TTL DNS cache,
+  RFC 9111 `Vary`-aware + origin-partitioned + 304 revalidating shared HTTP
+  cache, site-partitioned 180-per-site cookie jar, lock-free parallel
+  `OnceLock<Arc<AdBlocker>>`, shared `document-net` runtime, and zero-base64
+  script fetch delivery (#2604, #2618).
+- **Critical-path loading order**: non-blocking non-matching `media` CSS,
+  demand-filtered async `@font-face`, `<img loading="lazy">` with viewport
+  margin, `<link rel="preconnect">`, non-blocking live subresource settling,
+  frame-coalesced image relayouts, parallel same-origin iframe fetches, and
+  off-thread parsing for large stylesheets (#2619, #2622).
+- **GPU, memory, and frame pacing**: shared process-wide Metal GPU device,
+  pooled per-frame `DrawArena` vertex/index buffers, 256 MiB VRAM LRU texture
+  cache, true LRU decoded image cache with same-site VRAM sweep, reusable
+  CoreGraphics glyph scratch contexts and partial-LRU font table, process-wide
+  shared 2–6 thread CPU image decode pool, end-of-turn deferred paint
+  coalescing, 2 s idle content-thread parking, coalesced live window resizes,
+  removed 60 Hz chrome loading blur-shadow repaints, LRU live-tab cap, and
+  dropped the unread `nav_event_rx` queue leak (#2601, #2605, #2606, #2616,
+  #2617, #2620, #2621, #2622).
+- **Media & Web platform**: AVFoundation + VideoToolbox HEVC/H.264 MSE pipeline
+  with monotonic B-frame GOP decode, zero-copy `mseAppend`, zero-swizzle native
+  BGRA video texture upload, shadow-DOM media discovery, AVIF image decoding,
+  same-origin iframes and WebAssembly enabled by default in `hiwave-app`,
+  IndexedDB 3.0, `subtle.digest`, `EventSource`, `serviceWorker.register`, dead
+  key IME handling, and Chrome 148 style parity (#2598, #2602, #2610–#2615).
+- **Measured speedups vs pre-perf `develop` (`d3543f333`)**: synthetic
+  `heavy_subresources` 912.8 ms → 434.6 ms (-52.4%, 2.10× faster; 90 → 13 TCP
+  connections) and `shield_burst` 1,040.5 ms → 361.7–551.1 ms (-47% to -65%);
+  live Top-20 real-site A/B speedups of -12% to -28% across Google, Facebook,
+  Instagram, Shopify, Apple, Weather, X, and Wikipedia at 0.00%–0.21% pixel
+  diff.
+- **Known issues still in progress**: video playback (AVFoundation/MSE stability
+  and playback speed across live sites) and a few remaining page-loading edge
+  cases are actively being worked on.
+
+## [V1.7.1] - 2026-12-24
+
+V1.7.0 with one fix and the new version number.
+
+- Drawing: a frame with very many render passes is sent to the graphics card in
+  parts (#2335).
+- HiWave reports itself to sites as 1.7.1; V1.7.0 still reported 1.6.0.
+
+## [V1.7.0] - 2026-12-12
+
+- Faster pages: a forced layout read reuses the laid-out tree when a write did
+  not change layout, and large subtrees are reused for text edits, removals
+  and appends. census2x rose from about 12.7 to about 17.7.
+- Smoother scrolling: off-screen gradients, shadows and shapes are culled, and
+  a gradient is baked once and drawn as one quad. Scrolling yahoo misses about
+  8 frames per 100 (was about 30).
+- Gate and tools: captures stop runaway scripts where the app does and end at
+  a memory cap; a capture whose settle was cut short is reported as not
+  comparable, never as a mover.
+- Engine, JavaScript, CSS, media groundwork, privacy and shell fixes from
+  batches 118 to 219.
+
+## [V1.6.0] - 2026-11-21
+
+- Improved script parsing and memory use, including on large bundles.
+- Expanded CSS transitions and SVG paint support, and improved form controls
+  next to floats.
+- Added initial video layout and ranged media loading.
+- Updated the built-in UI parity board to Chrome for Testing 148.
+- Relicensed the project under AGPL-3.0.
+
+## [V1.5.0] - 2026-11-14
+
+- Added dedicated workers and structured-clone messaging.
+- Added Canvas 2D rasterization, including SVG drawn into a canvas.
+- Sped up layout on deeply nested pages and improved hit testing for positioned
+  elements.
+- Improved compatibility on Reddit, DuckDuckGo, Walmart, and Bing.
 
 ## [V1.4.0] - 2026-10-24
 
@@ -66,7 +154,13 @@ Updated about page.
 
 First public release.
 
-[Unreleased]: https://github.com/hiwavebrowser/hiwave-macos/compare/V1.3.0...develop
+[Unreleased]: https://github.com/hiwavebrowser/hiwave-macos/compare/V1.8.0...develop
+[V1.8.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.8.0
+[V1.7.1]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.7.1
+[V1.7.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.7.0
+[V1.6.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.6.0
+[V1.5.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.5.0
+[V1.4.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.4.0
 [V1.3.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.3.0
 [V1.2.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.2.0
 [V1.1.0]: https://github.com/hiwavebrowser/hiwave-macos/releases/tag/V1.1.0

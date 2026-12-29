@@ -1,0 +1,185 @@
+{
+ "cases": [
+  {
+   "name": "for_of_let_after",
+   "js": "String((function () { { function t() { return 'fn'; } } for (let t of [1]); return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "for_let_after",
+   "js": "String((function () { { function t() { return 'fn'; } } for (let t = 0; t < 1; t++); return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "for_const_in_after",
+   "js": "String((function () { { function t() { return 'fn'; } } for (const t in { a: 1 }); return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "block_let_after",
+   "js": "String((function () { { function t() { return 'fn'; } } if (1) { const t = 2; } return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "block_let_before",
+   "js": "String((function () { if (1) { let t = 2; } { function t() { return 'fn'; } } return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "switch_then_loop",
+   "js": "String((function () { switch (1) { case 1: function t() { return 'fn'; } } for (let t = 0; t < 1; t++); return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "switch_let_after",
+   "js": "String((function () { { function t() { return 'fn'; } } switch (1) { case 1: let t = 3; } return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "catch_pattern_after",
+   "js": "String((function () { { function t() { return 'fn'; } } try { throw {}; } catch ({ t }) { { 1; } } return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "try_then_catch_pattern",
+   "js": "String((function () { try { function t() { return 'fn'; } throw {}; } catch ({ t }) { { 1; } } return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "two_blocks",
+   "js": "String((function () { { function t() { return 'first'; } } { function t() { return 'fn'; } } return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "class_after",
+   "js": "String((function () { { function t() { return 'fn'; } } { class t {} } return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "label_after",
+   "js": "String((function () { x: { function t() { return 'fn'; } } { let t = 1; } return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "enclosing_let_stops_it",
+   "js": "String((function () { { let t = 2; { function t() { return 'fn'; } } } return typeof t; })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "enclosing_for_stops_it",
+   "js": "String((function () { for (let t = 0; t < 1; t++) { { function t() { return 'fn'; } } } return typeof t; })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "enclosing_switch_stops_it",
+   "js": "String((function () { switch (1) { case 1: let t = 1; { function t() { return 'fn'; } } } return typeof t; })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "enclosing_catch_pattern_stops_it",
+   "js": "String((function () { try { throw {}; } catch ({ t }) { { function t() { return 'fn'; } } } return typeof t; })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "enclosing_catch_name_does_not",
+   "js": "String((function () { try { throw 1; } catch (t) { { function t() { return 'fn'; } } } return typeof t; })())",
+   "chrome": "function"
+  },
+  {
+   "name": "body_let_stops_it",
+   "js": "String((function () { let t = 2; { function t() { return 'fn'; } } return typeof t; })())",
+   "chrome": "number"
+  },
+  {
+   "name": "before_the_block_runs",
+   "js": "String((function () { var before = typeof t; { function t() { return 'fn'; } } return before + typeof t; })())",
+   "chrome": "undefinedfunction"
+  },
+  {
+   "name": "strict",
+   "js": "String((function () { 'use strict'; { function t() { return 'fn'; } } return typeof t; })())",
+   "chrome": "undefined"
+  },
+  {
+   "name": "default",
+   "js": "String((function (a = {}) { if (a) { function t() { return 'fn'; } } return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "default_and_closure",
+   "js": "String((function (a = {}) { if (a) { function t() { return 'fn'; } } return (() => t())(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "default_not_leaked",
+   "js": "String((function (a = {}) { if (a) { function t() { return 'fn'; } } return t() + typeof globalThis.t; })())",
+   "chrome": "fnundefined"
+  },
+  {
+   "name": "default_var_too",
+   "js": "String((function (a = 1) { var t = 5; if (a) { function t() { return 'fn'; } } return typeof t; })())",
+   "chrome": "function"
+  },
+  {
+   "name": "default_before_it_runs",
+   "js": "String((function (a = 0) { { function t() { return 'fn'; } } return typeof t; })())",
+   "chrome": "function"
+  },
+  {
+   "name": "default_named_as_a_parameter",
+   "js": "String((function (a = 1, t = 7) { if (a) { function t() { return 'fn'; } } return typeof t; })())",
+   "chrome": "number"
+  },
+  {
+   "name": "default_named_as_a_plain_parameter",
+   "js": "String((function (t, a = 1) { if (a) { function t() { return 'fn'; } } return typeof t; })(3))",
+   "chrome": "number"
+  },
+  {
+   "name": "default_parameter_closure_does_not_see_it",
+   "js": "String((function (a = 1, g = () => typeof t) { if (a) { function t() { return 'fn'; } } return g() + t(); })())",
+   "chrome": "undefinedfn"
+  },
+  {
+   "name": "default_assigned_first",
+   "js": "String((function (a = 1) { t = 5; if (a) { function t() { return 'fn'; } } return typeof t + typeof globalThis.t; })())",
+   "chrome": "functionundefined"
+  },
+  {
+   "name": "default_in_a_loop",
+   "js": "String((function (n = 3) { var r = ''; for (var i = 0; i < n; i++) { function u() { return i; } r += u(); } return r + u(); })())",
+   "chrome": "0123"
+  },
+  {
+   "name": "default_two_levels",
+   "js": "String((function (a = 1) { { { function t() { return 'fn'; } } } return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "no_default",
+   "js": "String((function (a) { if (a) { function t() { return 'fn'; } } return t(); })(1))",
+   "chrome": "fn"
+  },
+  {
+   "name": "arrow_with_default",
+   "js": "String(((a = 1) => { if (a) { function t() { return 'fn'; } } return t(); })())",
+   "chrome": "fn"
+  },
+  {
+   "name": "method_with_default",
+   "js": "String(({ m(a = 1) { if (a) { function t() { return 'fn'; } } return t(); } }).m())",
+   "chrome": "fn"
+  },
+  {
+   "name": "generator_with_default",
+   "js": "String((function* (a = 1) { if (a) { function t() { return 'fn'; } } yield t(); })().next().value)",
+   "chrome": "fn"
+  },
+  {
+   "name": "var_statement_keeps_a_value",
+   "js": "String((function (a = 1) { var v = 2; var v; { var v; } return v + typeof w; var w; })())",
+   "chrome": "2undefined"
+  }
+ ],
+ "chrome_version": "148.0.7778.216"
+}

@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>W1 websocket</title></head>
+<body style="margin:0;background:#ff0000">
+<p>A WebSocket to this page's own server: an echo each way, a message out of an idle second, then the page leaves.</p>
+<script>
+function say(what) { fetch('/beacon?w1-' + what); }
+var got = [], ws = new WebSocket('/ws', 'w1');
+ws.binaryType = 'arraybuffer';
+ws.onopen = function () { say('open-' + ws.protocol); ws.send('hé€'); ws.send(new Uint8Array([0, 128, 255])); };
+ws.onmessage = function (e) {
+  got.push(typeof e.data === 'string' ? e.data : Array.from(new Uint8Array(e.data)).join('.'));
+  if (got.length === 2) say('echo-' + (got.join() === 'hé€,0.128.255' ? 'ok' : 'wrong'));
+  // The server sends this one when nothing else has happened for a second.
+  if (e.data === 'push') { document.body.style.background = '#00ff00'; say('push'); setTimeout(function () { location.href = 'e9_final.html'; }, 1500); }
+};
+ws.onerror = function () { say('error'); };
+ws.onclose = function (e) { say('close-' + e.code); };
+</script>
+</body>
+</html>

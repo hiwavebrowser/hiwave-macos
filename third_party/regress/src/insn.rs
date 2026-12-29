@@ -22,8 +22,8 @@ pub const MAX_CHAR_SET_LENGTH: usize = 4;
 #[derive(Debug, Clone)]
 pub struct LoopFields {
     pub loop_id: LoopID,
-    pub min_iters: usize,
-    pub max_iters: usize,
+    pub min_iters: u32,
+    pub max_iters: u32,
     pub greedy: bool,
     pub exit: JumpTarget,
 }
@@ -93,6 +93,12 @@ pub enum Insn {
     /// Perform a backreference match.
     BackRef {
         group: u32,
+        icase: bool,
+    },
+
+    /// HIWAVE PATCH (regex-duplicate-names): perform it with the one of these groups that took part.
+    BackRefAny {
+        groups: Box<[u32]>,
         icase: bool,
     },
 
@@ -197,8 +203,8 @@ pub struct CompiledRegex {
     // Predicate to rapidly find the first potential match.
     pub start_pred: StartPredicate,
 
-    // Number of loops, used to populate loop data.
-    pub loops: u32,
+    // HIWAVE PATCH (regex-memory): for each loop the index of its `EnterLoop`; upstream has only their number.
+    pub loops: Vec<u32>,
 
     // Number of capture groups, used to populate capture group data.
     pub groups: u32,

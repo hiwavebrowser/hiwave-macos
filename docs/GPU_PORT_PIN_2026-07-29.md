@@ -96,8 +96,8 @@ blast radius and its own review, and writing it into a document that porting
 seats read as settled would be the same mistake as an unwired config field —
 a decision that looks made and is not.
 
-**Open for Pete only if §1 or §3 changes observable behaviour on macOS.** My
+**Open for the owner only if §1 or §3 changes observable behaviour on macOS.** My
 read is that querying the surface format and adding a clear compute-capability
 error are both invisible when the answer is what we already assume, so they are
 mine to land — but §2's sRGB boundary could move pixels, and if it does, that
-is a parity-number change and goes to Pete.
+is a parity-number change and goes to the owner.

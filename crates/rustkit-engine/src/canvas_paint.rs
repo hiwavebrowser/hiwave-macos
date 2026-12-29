@@ -62,26 +62,65 @@ pub(crate) fn text_measurer() -> CanvasTextMeasurer {
     })
 }
 
-/// The SVG images a canvas can draw, by URL (`LayoutCtx::canvas_svgs`).
+/// The SVG images a canvas can draw, by URL (`LayoutCtx::canvas_svgs`, `PageImages::canvas_svgs`).
 pub(crate) type CanvasSvgs =
     std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<rustkit_svg::SvgDocument>>>>;
 
 /// The image cache as canvas `drawImage`/`createPattern` reads it: an
 /// `<img>`'s decoded pixels by URL (its first frame), `None` when the
 /// image is not decoded. An SVG image is rasterized at `size` (its natural
-/// size for `(0, 0)`), as Chrome rasterizes it at the size it is drawn.
-pub(crate) fn image_loader(images: std::sync::Arc<rustkit_image::ImageManager>, svgs: CanvasSvgs) -> rustkit_bindings::CanvasImageLoader {
+/// size for `(0, 0)`), as Chrome rasterizes it at the size it is drawn. A
+/// `blob:` image is there only if the store of `lay`'s document had it.
+/// `page` is the store of the page whose script asks; `data_svgs` holds the
+/// `data:` ones.
+pub(crate) fn image_loader(
+    page: &crate::page_images::PageImages,
+    data_svgs: CanvasSvgs,
+    lay: Option<std::rc::Rc<crate::layout_ctx::ViewLayout>>,
+) -> rustkit_bindings::CanvasImageLoader {
+    let (images, svgs) = (page.manager.clone(), page.canvas_svgs.clone());
     Box::new(move |url: &str, size: (u32, u32)| {
-        let doc = svgs.lock().ok().and_then(|m| m.get(url).cloned());
-        let url = url::Url::parse(url).ok()?;
-        let hops = images.response_urls(&url);
-        if let Some(doc) = doc {
-            return svg_bitmap(&doc, size).map(|b| (b, hops));
+        if crate::blob_images::is_blob_url(url) && !lay.as_ref().is_some_and(|lay| lay.blob_images.borrow().had.contains(url)) {
+            return None;
         }
-        let image = images.get_cached(&url)?;
+        let doc = [&svgs, &data_svgs].into_iter().find_map(|svgs| svgs.lock().ok()?.get(url).cloned());
+        let parsed = url::Url::parse(url).ok()?;
+        let hops = images.response_urls(&parsed);
+        if let Some(doc) = doc {
+            return svg_bitmap_cached(url, &doc, size).map(|b| (b, hops));
+        }
+        let image = images.get_cached(&parsed)?;
         let frame = image.current_frame(std::time::Duration::ZERO);
         rustkit_bindings::canvas::CanvasBitmap::from_rgba(frame.width(), frame.height(), frame.data()).map(|b| (b, hops))
     })
+}
+
+/// Bounded cache of rasterized SVG bitmaps keyed by `(url, w, h)` so `drawImage(svg, ...)` in
+/// animation/render loops does not re-rasterize the same vector paths every frame.
+fn svg_bitmap_cached(
+    url: &str,
+    doc: &rustkit_svg::SvgDocument,
+    size: (u32, u32),
+) -> Option<rustkit_bindings::canvas::CanvasBitmap> {
+    use std::collections::VecDeque;
+    const MAX_ENTRIES: usize = 64;
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<VecDeque<((String, u32, u32), rustkit_bindings::canvas::CanvasBitmap)>>,
+    > = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Ok(guard) = cache.lock() {
+        if let Some((_, bmp)) = guard.iter().find(|((u, w, h), _)| u == url && (*w, *h) == size) {
+            return Some(bmp.clone());
+        }
+    }
+    let bmp = svg_bitmap(doc, size)?;
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= MAX_ENTRIES {
+            guard.pop_front();
+        }
+        guard.push_back(((url.to_string(), size.0, size.1), bmp.clone()));
+    }
+    Some(bmp)
 }
 
 /// `doc` rasterized at `size` (its natural size for `(0, 0)`, 300x150
@@ -95,6 +134,9 @@ fn svg_bitmap(doc: &rustkit_svg::SvgDocument, size: (u32, u32)) -> Option<rustki
         let (w, h) = doc.get_size(300.0, 150.0);
         (w.round().max(1.0) as u32, h.round().max(1.0) as u32)
     };
+    if !rustkit_bindings::canvas::bitmap_fits(w, h) {
+        return None;
+    }
     let mut ctx = CanvasRenderingContext2D::new(w, h);
     let color = CanvasStyle::Color;
     for item in doc.path_list(0.0, 0.0, w as f32, h as f32, Color::BLACK) {
@@ -132,7 +174,7 @@ fn svg_bitmap(doc: &rustkit_svg::SvgDocument, size: (u32, u32)) -> Option<rustki
             ctx.stroke();
         }
     }
-    ctx.bitmap().or_else(|| rustkit_bindings::canvas::CanvasBitmap::from_rgba(w, h, &vec![0; w as usize * h as usize * 4]))
+    ctx.bitmap().or_else(|| rustkit_bindings::canvas::CanvasBitmap::transparent(w, h))
 }
 
 fn measure(font: &CanvasFont, text: &str) -> rustkit_layout::TextMetrics {
@@ -1007,5 +1049,22 @@ mod unit_tests {
             bitmap_size(s("x").as_ref(), s("-5").as_ref()),
             (300.0, 150.0)
         );
+    }
+}
+
+#[cfg(test)]
+mod svg_bitmap_tests {
+    use super::svg_bitmap;
+
+    fn bitmap(size: &str) -> Option<(u32, u32)> {
+        let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' {size}></svg>");
+        let doc = rustkit_svg::SvgDocument::parse(&svg).expect("svg");
+        svg_bitmap(&doc, (0, 0)).map(|b| (b.width(), b.height()))
+    }
+
+    #[test]
+    fn an_svg_image_has_a_bitmap_within_the_canvas_limit_only() {
+        assert_eq!(bitmap("width='40' height='20'"), Some((40, 20)));
+        assert_eq!(bitmap("width='4000000000' height='4000000000'"), None);
     }
 }

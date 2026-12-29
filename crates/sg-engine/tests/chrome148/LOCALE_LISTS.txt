@@ -1,0 +1,52 @@
+==== sg-case 3c5299c554f05241
+'en'
+'en'
+'en'
+'en-US'
+'en-US'
+'en-US'
+'en'
+'en-US'
+'en'
+'en'
+'en'
+'en'
+'en'
+'en'
+'en'
+'en'
+# ok
+==== sg-case 88e042a656999d2d
+TypeError: Cannot convert undefined or null to object
+RangeError: Invalid language tag: 
+RangeError: Invalid language tag: e
+RangeError: Invalid language tag: E
+RangeError: Invalid language tag: en_US
+RangeError: Invalid language tag: de_DE
+RangeError: Invalid language tag: en US
+RangeError: Invalid language tag: root
+RangeError: Invalid language tag: abcd
+RangeError: Invalid language tag: abcdefghi
+RangeError: Invalid language tag: a1
+RangeError: Invalid language tag: 1a
+RangeError: Invalid language tag: -en
+RangeError: Invalid language tag: a-b
+RangeError: Invalid language tag: i-klingon
+RangeError: Invalid language tag: x-foo
+RangeError: Invalid language tag: X-Foo
+RangeError: Invalid language tag: enı
+RangeError: Invalid language tag: én
+RangeError: Invalid language tag: e
+TypeError: Language ID should be string or object.
+TypeError: Language ID should be string or object.
+TypeError: Language ID should be string or object.
+TypeError: Language ID should be string or object.
+TypeError: Language ID should be string or object.
+RangeError: Invalid language tag: en,x
+TypeError: Language ID should be string or object.
+RangeError: Invalid language tag: x_y
+RangeError: Invalid language tag: 
+RangeError: Invalid language tag: a
+RangeError: Invalid language tag: e
+TypeError: Cannot convert undefined or null to object
+# ok

@@ -1,0 +1,168 @@
+==== sg-case feef8cf1c596e53e
+1 undefined 5 0 0 false false undefined
+# ok
+==== sg-case 6117c418a6296904
+self3 true function TypeError
+# ok
+==== sg-case ff717b4a9b744913
+1,10,ro,TypeError,TypeError,9
+# ok
+==== sg-case a2e2a8cc46d760c1
+1,2,4,10,10 length,name,prototype,run
+# ok
+==== sg-case b8e0e4b44fef5c06
+true false false 1 TypeError TypeError TypeError
+TypeError
+# ok
+==== sg-case 0da7d466c44f9048
+true false 1
+TypeError
+3 false false true
+# ok
+==== sg-case 2c66baad369b8405
+24 24,25,24 2 true
+# ok
+==== sg-case 1a8702bb4ad5480e
+set,or,and
+# ok
+==== sg-case 06d88b229f2173d6
+5 true 0
+TypeError
+5 2 0,1
+5
+# ok
+==== sg-case 3fd15fef91643c19
+m
+TypeError
+# ok
+==== sg-case dd3eb53fa33e3a0e
+outer inner false
+TypeError
+TypeError
+# ok
+==== sg-case b06734490c8882ef
+outer inner y TypeError
+# ok
+==== sg-case cf18969a53c937db
+1 1 2 3
+# ok
+==== sg-case 5fa135a76a5a05cc
+1,2,3 s,made,a,b,c
+# ok
+==== sg-case 80a3f05b8bb79df1
+TypeError true
+# ok
+==== sg-case 08acd4f3ca4be9c7
+TypeError ready
+# ok
+==== sg-case 4b703eff04828b33
+cp true true false true
+# ok
+==== sg-case 63ca3580ec82eaf1
+hello m, hello g static hello s
+# ok
+==== sg-case f411eaa14b08ef94
+#m,#s,#f,#a,#k #s
+# ok
+==== sg-case f264a0b4e7547e21
+static m static f
+TypeError
+TypeError
+# ok
+==== sg-case 8f03c2c7e054b7fc
+value,TypeError,TypeError,object,TypeError
+# ok
+==== sg-case c6cb3a0746a64266
+7 undefined undefined 7 undefined called undefined
+TypeError
+# ok
+==== sg-case 7ba716b4da21f3c4
+true function s undefined
+# ok
+==== sg-case ed8212af5aab3362
+q p 1
+# ok
+==== sg-case 369087a8a440469a
+true false false
+# ok
+==== sg-case a9b7a57f7f63c7d6
+2
+TypeError
+# ok
+==== sg-case da79c21ea0ce7898
+300
+# ok
+==== sg-case 0e8c2eb213d8a687
+TypeError
+3 constructor,value
+# ok
+==== sg-case 103cc3fbf4f5ab86
+got got 1! TypeError only
+# ok
+==== sg-case b35cfa8fc0b7d7e6
+variable,private,variable variable
+# ok
+==== sg-case f44e9b5382d2b077
+only static length,name,prototype,open true
+# ok
+==== sg-case a8e371d526d57253
+parent,method ready default
+# ok
+==== sg-case a9d485cc949e0946
+6 2 3 undefined
+# ok
+==== sg-case 5c5d73080c62629b
+true,true,1,,true
+# ok
+==== sg-case b301bf9e9115c11b
+1,false,yes false,true,no
+# ok
+==== sg-case 002496dd084df695
+0,TypeError,TypeError,kept,TypeError
+# ok
+==== sg-case e2ff473620ab2cd8
+visible visible entries
+# ok
+==== sg-case a7cc0d8cfeaf6b4c
+3 3 1 2 0 false true
+# ok
+==== sg-case 5bdcd201722188d4
+87654321 17654328
+# ok
+==== sg-case cc91234f995f445e
+TypeError 2
+# ok
+==== sg-case ce00d4fa9500c2d2
+3 true,false false,true
+# ok
+==== sg-case a816ac862bbe02c4
+1 true
+# ok
+==== sg-case e35c2c396356300f
+10,2,3
+# ok
+==== sg-case 66fe151ce1a21441
+TypeError,late
+# ok
+==== sg-case 2fb4670c7e1e51d1
+number TypeError -1 TypeError 2
+# ok
+==== sg-case dca55e1e9f7c13f4
+10,2,3,4 4 false 2 3
+# ok
+==== sg-case 914e14110ea8a9e2
+0 1 a,b
+# ok
+==== sg-case c80c8f89cccb03be
+1 2 true 2
+# ok
+==== sg-case 0eac10b1f382ff9f
+true true false 2
+TypeError
+# ok
+==== sg-case 0b2d35f834357b61
+static obj x1x
+# ok
+==== sg-case 35b80aaf0928a3c5
+1 1 2
+# ok

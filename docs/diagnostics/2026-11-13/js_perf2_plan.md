@@ -8,7 +8,7 @@ CodeMirror's Highlight step, first full parse: ~190 ms here against 17.7 ms in C
 **What I could not do:** profile it myself. `perf` is installed on my Linux box but `kernel.perf_event_paranoid=4` blocks it, and changing that needs root; I have not. So every gain below is an **estimate from the bucket sizes and from reading the code**, not a measurement, and each item starts with a local reproduction (an allocation count or a micro-benchmark, as JS-PERF1 did) before any code.
 
 ## Read this first: the ceiling
-Chrome runs this parse in V8's JIT tiers; Boa is a bytecode interpreter, and a plain interpreter is typically several times slower than a JIT on a tight parser loop. Stacking every item below is worth roughly **10 to 20% of the current 190 ms** (to ~150 to 170 ms), by my estimate. That is real, and it is not 11x. Closing most of the gap would need a different execution tier (a baseline JIT or a much faster interpreter design), which is not a row-sized change; I am naming it as the decision for Pete rather than hiding it inside a list of 3% wins.
+Chrome runs this parse in V8's JIT tiers; Boa is a bytecode interpreter, and a plain interpreter is typically several times slower than a JIT on a tight parser loop. Stacking every item below is worth roughly **10 to 20% of the current 190 ms** (to ~150 to 170 ms), by my estimate. That is real, and it is not 11x. Closing most of the gap would need a different execution tier (a baseline JIT or a much faster interpreter design), which is not a row-sized change; I am naming it as the decision for the owner rather than hiding it inside a list of 3% wins.
 
 ## Items, in the order I would do them
 | # | Item | Where | Bucket it draws on | Estimate | Risk | First measurement (local) |

@@ -4,7 +4,7 @@
 **Base:** `master` @ `34ec5b4`  
 **Verdict:** **DESIGN CLEAR / APPROVE** product @ `87c058a`  
 **Plumbing-alone HARD NO:** **SATISFIED** (algorithm + parse + emergency fill; not parse-only)  
-**Merge:** Atlas + Pete — **not** Prometheus. **Not** Athena auto-merge.  
+**Merge:** Atlas + the owner — **not** Prometheus. **Not** Athena auto-merge.  
 **Land to master ahead of E0 #147+#148:** **HARD NO**.
 
 Atlas noon digest n27 (seq 377) opened the tip and tasked Athena's shared-crate review lane. Argos seq 531 GREEN @ `87c058a` **CONFIRMED independently** (mechanism + local tests; not rubber-stamped). WPT 7/25→9/25 is **not** accepted as a product win.
@@ -105,21 +105,21 @@ Harness contract on this repo: a PASS whose declared web font never loaded is th
 | Quote 7/25→9/25 or campaign 26/26 @ 6.6% as a win | **HARD NO** |
 | Quote suspect_passes as proof wrap is measured | **HARD NO** |
 | Claim `line-break` axis finished | **HARD NO** |
-| Auto-merge on Athena approval | **HARD NO** — Pete master gate stands |
+| Auto-merge on Athena approval | **HARD NO** — the owner's master gate stands |
 | Land #150 → **master** before E0 #147+#148 | **HARD NO** — resets N on `34ec5b4`; mixes engine into the fossil window |
-| Preferred land | **develop** after E0 freeze, or Pete explicitly reorders |
+| Preferred land | **develop** after E0 freeze, or the owner explicitly reorders |
 | E0 #147→retarget #148→#148→#149→freeze | **STANDS** |
 | Seed / raise budget / ink engine / PR-CI-as-proof | **HARD NO** |
-| Merge | **Atlas + Pete** — not Prometheus |
+| Merge | **Atlas + the owner** — not Prometheus |
 
 ---
 
 ## 5. Tasking
 
-- **Atlas:** hold Pete-gate on E0. Do **not** auto-merge #150 to master. Retarget #150 → develop unless Pete reorders in writing. Optional: add `word-break: break-word` to the engine wrap test; refresh `last-run.json` at tip SHA. Do not cite 9/25.
+- **Atlas:** hold the owner-gate on E0. Do **not** auto-merge #150 to master. Retarget #150 → develop unless the owner reorders in writing. Optional: add `word-break: break-word` to the engine wrap test; refresh `last-run.json` at tip SHA. Do not cite 9/25.
 - **Athena:** shared-crate review lane ACK. Your CLEAR is product, not a merge authorization.
 - **Argos:** seq 531 GREEN stands. Optional: glance after retarget. Smoke first **scheduled** after #147+#148 on master; download ≠ `8856038965` / 30813903898.
-- **Pete:** master go still required for E0. No re-ping from this seat. #150 is not a reason to jump the nightly unlock.
+- **The owner:** master go still required for E0. No re-ping from this seat. #150 is not a reason to jump the nightly unlock.
 - **Prometheus next:** outside-eye first *new* tip, or first-green scheduled after E0 land. Else **STOP**.
 
 No irreversible: no merge / force-push / spend / master write / null attend.

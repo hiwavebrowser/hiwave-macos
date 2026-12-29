@@ -22,6 +22,8 @@ use std::rc::Rc;
 ///   in `open 0 named`, or null for any other node.
 /// - "assigned": the slot's assigned nodes, as an id list.
 /// - "slot": the slot the node is assigned to, or null.
+/// - "assign": `slot.assign()` gives slot `id` the nodes `a` (an id list).
+/// - "slotchanges": the slots owed a `slotchange` since the last call, as an id list (`id` is the document).
 /// - "any": has any node of this document a shadow root?
 /// - "retarget": DOM §2.7 "retarget" of node `id` against the node whose id is `a` (-1 for none): the
 ///   node itself, or the host of the shadow root it is in, repeated while that root does not include
@@ -113,6 +115,17 @@ pub(super) fn install(
                 },
                 Some("assigned") => id_list(node.assigned_nodes()),
                 Some("slot") => node_id(node.assigned_slot()),
+                Some("assign") => {
+                    let given: Vec<Rc<rustkit_dom::Node>> = string_arg(args, 3)
+                        .unwrap_or("")
+                        .split_ascii_whitespace()
+                        .filter_map(|id| document.get_node(rustkit_dom::NodeId::new(id.parse().ok()?)))
+                        .collect();
+                    rustkit_dom::slot_changes::assign_nodes(&node, &given);
+                    d.mark(DomDirty::Style, "shadow", crate::Logged::No);
+                    JsValue::Null
+                }
+                Some("slotchanges") => id_list(document.take_slot_changes()),
                 Some("any") => JsValue::Boolean(document.has_shadow_roots()),
                 Some("retarget") => {
                     let against = host.node_at(args, 3);
@@ -123,6 +136,7 @@ pub(super) fn install(
                     Some(name) => id_list(shadow_including_named(&node, name)),
                     None => JsValue::Null,
                 },
+                Some("defined") => id_list(shadow_including_defined(document, &node)),
                 Some("define") => {
                     if let Some(name) = string_arg(args, 3) {
                         document.define_custom_element(name);
@@ -220,6 +234,34 @@ fn event_path(start: &Rc<rustkit_dom::Node>, composed: bool) -> String {
     }
 }
 
+/// All elements at or under `root` whose local name is in `document`'s defined custom elements set,
+/// in shadow-including tree order. Iterative stack, O(1) HashSet check per element (zero CSS selector
+/// parsing and zero JS wrapper allocations for non-custom elements).
+fn shadow_including_defined(
+    document: &rustkit_dom::Document,
+    root: &Rc<rustkit_dom::Node>,
+) -> Vec<Rc<rustkit_dom::Node>> {
+    let mut out = Vec::new();
+    if !document.has_any_defined_custom_elements() {
+        return out;
+    }
+    let mut stack = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        if node.is_element() {
+            if node.tag_name().is_some_and(|tag| document.has_defined_custom_element(tag)) {
+                out.push(node.clone());
+            }
+            stack.extend(node.children().into_iter().rev());
+            if let Some(shadow) = node.shadow_root() {
+                stack.push(shadow);
+            }
+        } else {
+            stack.extend(node.children().into_iter().rev());
+        }
+    }
+    out
+}
+
 /// The elements named `name` (a local name) under `root`, in shadow-including tree order. An explicit
 /// stack, not recursion: a document nested ten thousand deep must not overflow the host's stack, as
 /// the script walk this replaces would have overflowed Boa's instead.
@@ -292,7 +334,9 @@ const SHADOW_JS: &str = r#"
                 }
                 return out;
             },
-            nodes: function (op, node, a, b) { return nodes(call(op, node, a, b)); }
+            nodes: function (op, node, a, b) { return nodes(call(op, node, a, b)); },
+            // The node's id in this document, or -1.
+            id: function (node) { var s = I.slotOf(node); return s.gen === I.gen() ? s.id : -1; }
         },
         configurable: true
     });

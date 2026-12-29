@@ -127,8 +127,21 @@
     function normalize(v) {
         var s = hexToRgba(String(v).trim());
         // rgb(a, b, c) -> rgba(a, b, c, 1) so both sides line up.
-        return s.replace(/rgb\(\s*([^,()]+),\s*([^,()]+),\s*([^,()]+)\)/gi, 'rgba($1, $2, $3, 1)');
+        var head = /rgb\(/gi, end = /[()]/g, out = [], from = 0, m;
+        while ((m = head.exec(s))) {
+            end.lastIndex = head.lastIndex;
+            var stop = end.exec(s);
+            if (!stop) break;
+            var parts = stop[0] === ')' ? s.slice(head.lastIndex, stop.index).split(',') : [];
+            if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) continue;
+            out.push(s.slice(from, m.index), 'rgba(' + parts.map(withoutLead).join(', ') + ', 1)');
+            from = head.lastIndex = stop.index + 1;
+        }
+        out.push(s.slice(from));
+        return out.join('');
     }
+    // A part without the white space before it; one of white space only keeps its last character.
+    function withoutLead(part) { return part.trimStart() || part.slice(-1); }
     function tokens(s) {
         var nums = [], units = [];
         var skeleton = s.replace(NUM, function (all, n, u) {
@@ -139,13 +152,20 @@
     }
     // `none` against a transform list: the identity of that list.
     function identityOf(list) {
-        return list.replace(/([a-z0-9]+)\(([^)]*)\)/gi, function (all, name, args) {
-            var one = /^scale/i.test(name);
-            return name + '(' + args.split(',').map(function (a) {
-                var m = /^\s*-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?([a-z%]*)\s*$/i.exec(a);
-                return one ? '1' : '0' + (m ? m[1] : '');
-            }).join(', ') + ')';
-        });
+        // Where a name starts, up to its `(`; its arguments end at the next `)`.
+        var head = /(?<![a-z0-9])([a-z0-9]+)\(/gi, out = [], from = 0, m;
+        while ((m = head.exec(list))) {
+            var close = list.indexOf(')', head.lastIndex);
+            if (close < 0) break;
+            var one = /^scale/i.test(m[1]);
+            out.push(list.slice(from, head.lastIndex), list.slice(head.lastIndex, close).split(',').map(function (a) {
+                var n = /^\s*-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?([a-z%]*)\s*$/i.exec(a);
+                return one ? '1' : '0' + (n ? n[1] : '');
+            }).join(', '), ')');
+            from = head.lastIndex = close + 1;
+        }
+        out.push(list.slice(from));
+        return out.join('');
     }
     function fmt(n) { return String(Math.round(n * 10000) / 10000); }
     function interpolate(prop, from, to, p) {
@@ -167,15 +187,28 @@
             else return p < 0.5 ? from : to;
         }
         var k = 0;
-        return ta.skeleton.replace(/\u0000/g, function () {
+        return wholeChannels(ta.skeleton.replace(/\u0000/g, function () {
             var v = ta.nums[k] + (tb.nums[k] - ta.nums[k]) * p;
             var out = fmt(v) + units[k];
             k++;
             return out;
-        }).replace(/rgba\(([^,]+),\s*([^,]+),\s*([^,]+),/gi, function (all, r, gr, bl) {
-            function c(x) { return String(Math.max(0, Math.min(255, Math.round(parseFloat(x))))); }
-            return 'rgba(' + c(r) + ', ' + c(gr) + ', ' + c(bl) + ',';
-        });
+        }));
+    }
+    // The first three parts of each `rgba(` as whole numbers from 0 to 255.
+    function wholeChannels(s) {
+        function c(x) { return String(Math.max(0, Math.min(255, Math.round(parseFloat(x))))); }
+        var head = /rgba\(/gi, out = [], from = 0, m;
+        while ((m = head.exec(s))) {
+            var start = head.lastIndex, one = s.indexOf(',', start);
+            var two = one < 0 ? -1 : s.indexOf(',', one + 1), three = two < 0 ? -1 : s.indexOf(',', two + 1);
+            if (three < 0) break;
+            // An empty part: no `rgba(` before the first comma has three.
+            if (one === start || two === one + 1 || three === two + 1) { head.lastIndex = one; continue; }
+            out.push(s.slice(from, m.index), 'rgba(' + c(s.slice(start, one)) + ', ' + c(s.slice(one + 1, two)) + ', ' + c(s.slice(two + 1, three)) + ',');
+            from = head.lastIndex = three + 1;
+        }
+        out.push(s.slice(from));
+        return out.join('');
     }
     function finalValue(prop, v) {
         if (prop === 'opacity') {

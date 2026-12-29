@@ -1,6 +1,6 @@
 // HTML IDL attribute reflection (HTML §2.6.1 and the per-element sections):
 // the properties pages read and write on <link>, <base>, <meta>, <script>,
-// <img>, <a>/<area>, <iframe>, <form>, <style> and on every HTMLElement
+// <img>, <source>, <a>/<area>, <iframe>, <form>, <style> and on every HTMLElement
 // (title, lang, dir, hidden, tabIndex, ...), each backed by a content
 // attribute, plus `Node.baseURI` and `document.baseURI`.
 //
@@ -60,6 +60,13 @@
     function long(proto, prop, attr, dflt) {
         def(proto, prop, function () { var n = parseInt(this.getAttribute(attr), 10); return isNaN(n) ? dflt : n; },
             function (v) { this.setAttribute(attr, String(Math.trunc(+v) || 0)); });
+    }
+    // An unsigned long: 0 for what is no number, is negative or is above 2147483647.
+    function ulong(proto, prop, attr) {
+        def(proto, prop, function () {
+            var m = /^[\t\n\f\r ]*\+?(\d+)/.exec(this.getAttribute(attr) || ''), n = m ? +m[1] : 0;
+            return n > 2147483647 ? 0 : n;
+        }, function (v) { v = v >>> 0; this.setAttribute(attr, String(v > 2147483647 ? 0 : v)); });
     }
     // An enumerated attribute: the keyword when valid, else the default.
     function enm(proto, prop, attr, keywords, dflt, missing) {
@@ -223,6 +230,12 @@
         enm(SC, 'fetchPriority', 'fetchpriority', ['high', 'low', 'auto'], 'auto');
         def(SC, 'text', function () { return this.textContent; }, function (v) { this.textContent = String(v); });
     }
+    // ---- <source>
+    var SO = P('HTMLSourceElement');
+    if (SO) {
+        url(SO, 'src', 'src'); str(SO, 'type', 'type'); str(SO, 'srcset', 'srcset'); str(SO, 'sizes', 'sizes'); str(SO, 'media', 'media');
+        ulong(SO, 'width', 'width'); ulong(SO, 'height', 'height');
+    }
     // ---- <img>
     var I = P('HTMLImageElement');
     if (I) {
@@ -236,13 +249,13 @@
         // (`__rk.imageLoaded` / `__rk.imageFailed`, dom.rs): the
         // loaded mark `[src, srcset, width, height, url]`, or whether the
         // load failed. Neither while the image is in flight.
-        function loaded(img) { return __rk.imageLoadedFor ? __rk.imageLoadedFor(img) : null; }
-        function failed(img) {
+        var loaded = function loaded(img) { return __rk.imageLoadedFor ? __rk.imageLoadedFor(img) : null; };
+        var failed = function failed(img) {
             var mark = __rk.imageFailedFor ? __rk.imageFailedFor(img) : null;
             return !!mark && mark[0] === img.getAttribute('src') && mark[1] === img.getAttribute('srcset');
-        }
+        };
         // No image is named: nothing to wait for (HTML §4.8.4.3).
-        function sourceless(img) { return !img.getAttribute('src') && !img.getAttribute('srcset'); }
+        var sourceless = function sourceless(img) { return !img.getAttribute('src') && !img.getAttribute('srcset'); };
         // The URL that loaded (with `srcset`, the candidate the engine
         // chose) or failed; empty while the image is in flight, as in Chrome.
         def(I, 'currentSrc', function () {
@@ -311,13 +324,59 @@
     }
     // ---- <form>: the submission attributes (the controls are web_forms.js's)
     var FO = P('HTMLFormElement');
+    var ENCTYPES = ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'];
+    function action(proto, prop, attr) {
+        def(proto, prop, function () { var v = this.getAttribute(attr); return v === null || v === '' ? String(document.URL || g.location.href) : resolve(v); },
+            function (v) { this.setAttribute(attr, String(v)); });
+    }
     if (FO) {
-        def(FO, 'action', function () { var v = this.getAttribute('action'); return v === null || v === '' ? String(document.URL || g.location.href) : resolve(v); },
-            function (v) { this.setAttribute('action', String(v)); });
+        action(FO, 'action', 'action');
         enm(FO, 'method', 'method', ['get', 'post', 'dialog'], 'get');
-        enm(FO, 'enctype', 'enctype', ['application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'], 'application/x-www-form-urlencoded');
+        enm(FO, 'enctype', 'enctype', ENCTYPES, ENCTYPES[0]);
         def(FO, 'encoding', function () { return this.enctype; }, function (v) { this.enctype = v; });
-        str(FO, 'target', 'target'); str(FO, 'acceptCharset', 'accept-charset'); str(FO, 'autocomplete', 'autocomplete', 'on');
+        str(FO, 'target', 'target'); str(FO, 'acceptCharset', 'accept-charset');
+        enm(FO, 'autocomplete', 'autocomplete', ['on', 'off'], 'on'); str(FO, 'rel', 'rel');
         bool(FO, 'noValidate', 'novalidate'); str(FO, 'name', 'name');
+    }
+    // A submitter's own, which win over its form's.
+    ['HTMLButtonElement', 'HTMLInputElement'].forEach(function (name) {
+        var S = P(name);
+        if (!S) return;
+        action(S, 'formAction', 'formaction');
+        enm(S, 'formMethod', 'formmethod', ['get', 'post', 'dialog'], 'get', '');
+        enm(S, 'formEnctype', 'formenctype', ENCTYPES, ENCTYPES[0], '');
+        str(S, 'formTarget', 'formtarget');
+        bool(S, 'formNoValidate', 'formnovalidate');
+    });
+    // ---- <dialog> (HTML §4.11.4 HTMLDialogElement)
+    var DLG = P('HTMLDialogElement');
+    if (DLG) {
+        var dlgRet = new WeakMap();
+        bool(DLG, 'open', 'open');
+        def(DLG, 'returnValue',
+            function () { return dlgRet.has(this) ? dlgRet.get(this) : ''; },
+            function (v) { dlgRet.set(this, String(v)); });
+        DLG.show = function show() {
+            if (!this.hasAttribute('open')) this.setAttribute('open', '');
+        };
+        DLG.showModal = function showModal() {
+            if (!this.isConnected) {
+                throw new g.DOMException("Failed to execute 'showModal' on 'HTMLDialogElement': The element is not in a Document.", 'InvalidStateError');
+            }
+            if (this.hasAttribute('open')) {
+                throw new g.DOMException("Failed to execute 'showModal' on 'HTMLDialogElement': The element already has an 'open' attribute, and therefore cannot be opened modally.", 'InvalidStateError');
+            }
+            this.setAttribute('open', '');
+        };
+        DLG.close = function close(returnValue) {
+            if (!this.hasAttribute('open')) return;
+            this.removeAttribute('open');
+            if (returnValue !== undefined) dlgRet.set(this, String(returnValue));
+            var self = this;
+            var q = typeof __rk === 'object' && __rk && typeof __rk.queueTask === 'function' ? __rk.queueTask : g.setTimeout;
+            if (typeof q === 'function' && typeof g.Event === 'function') {
+                q(function () { try { self.dispatchEvent(new g.Event('close')); } catch (_) {} }, 0);
+            }
+        };
     }
 })(typeof globalThis === 'object' ? globalThis : this);

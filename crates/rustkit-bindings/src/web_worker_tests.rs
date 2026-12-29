@@ -25,23 +25,7 @@ addEventListener('message', function (e) { if (e.data === 'both') postMessage('l
 postMessage('ready');
 ";
 
-fn b64(bytes: &[u8]) -> String {
-    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for c in bytes.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            if i <= c.len() {
-                out.push(T[(n >> (18 - 6 * i) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
-fn bound() -> DomBindings {
+pub(super) fn bound() -> DomBindings {
     let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
     b.set_document(Rc::new(
         Document::parse_html("<html><head></head><body></body></html>").unwrap(),
@@ -54,7 +38,7 @@ fn bound() -> DomBindings {
     b
 }
 
-fn ev(b: &DomBindings, script: &str) -> String {
+pub(super) fn ev(b: &DomBindings, script: &str) -> String {
     match b.evaluate(script).unwrap() {
         JsValue::String(s) => s,
         other => format!("{other:?}"),
@@ -62,7 +46,7 @@ fn ev(b: &DomBindings, script: &str) -> String {
 }
 
 /// Answer every queued worker-script request with `source`.
-fn serve(b: &DomBindings, source: &str) {
+pub(super) fn serve(b: &DomBindings, source: &str) {
     for r in b.take_net_requests() {
         assert_eq!(r.destination, "worker");
         b.deliver_net_response(
@@ -72,7 +56,7 @@ fn serve(b: &DomBindings, source: &str) {
                 status: 200,
                 status_text: "OK".into(),
                 headers: vec![("content-type".into(), "text/javascript".into())],
-                body_b64: b64(source.as_bytes()),
+                body: source.as_bytes().to_vec(),
                 kind: "basic".into(),
                 redirected: false,
             },
@@ -120,7 +104,7 @@ fn pump_while_progressing(b: &DomBindings, done: &str, progress: &str) -> bool {
     }
 }
 
-fn pump_until(b: &DomBindings, done: &str) -> bool {
+pub(super) fn pump_until(b: &DomBindings, done: &str) -> bool {
     let end = Instant::now() + Duration::from_secs(3);
     while Instant::now() < end {
         b.run_timers(0, 100).unwrap();
@@ -264,6 +248,16 @@ fn w2_file(path: &str) -> Option<&'static str> {
         "/throws.js" => "onmessage = function () { throw new Error('boom'); }; postMessage('up');",
         "/throwsnow.js" => "postMessage('before'); throw new TypeError('top-level');",
         "/syntax.js" => "var = ;",
+        "/recurse_caught.js" => {
+            "function f() { return f() + 1; }
+             try { f(); } catch (e) { postMessage(e.name + '|' + (e instanceof RangeError) + '|' + e.message); }"
+        }
+        "/recurse_uncaught.js" => "function f() { return f() + 1; } f();",
+        "/recurse_native.js" => {
+            "var d = 0;
+             function g() { d++; return d < 1000 ? [0].map(g)[0] : d; }
+             try { g(); postMessage(String(d)); } catch (e) { postMessage(String(d)); }"
+        }
         "/err.js" => "self.onerror = function () { postMessage('self.onerror'); }; postMessage('ok');",
         _ => return None,
     })
@@ -296,7 +290,7 @@ fn observe(key: &str, file: &str, post: Option<&str>) -> serde_json::Value {
                     status,
                     status_text: "".into(),
                     headers: vec![("content-type".into(), content_type.into())],
-                    body_b64: b64(body.as_bytes()),
+                    body: body.as_bytes().to_vec(),
                     kind: "basic".into(),
                     redirected: false,
                 },
@@ -791,4 +785,173 @@ fn a_malformed_script_request_does_not_drop_the_rest_of_the_poll() {
     std::thread::sleep(Duration::from_millis(300));
     assert!(pump_until(&b, "got.length >= 2"), "lost: {}", ev(&b, "JSON.stringify(got)"));
     assert_eq!(ev(&b, "JSON.stringify(got.slice().sort())"), "[\"a:1\",\"c:2\"]");
+}
+
+/// The only limit a worker can hit is the interrupt (it has a 24 h turn budget and no loop limit). A worker
+/// stuck in a promise job is stopped by `terminate()`; that stop now comes back as an `Err` from the call that
+/// drained the job (`call_kept`, R2 on #1928), and the worker thread must still end.
+#[test]
+fn terminate_stops_a_worker_that_never_returns_from_a_job() {
+    let b = bound();
+    b.evaluate(
+        "var got = [], w = new Worker('http://a.test/spinjob.js'); \
+         w.onmessage = function (e) { got.push(e.data); }; w.postMessage('go');",
+    )
+    .unwrap();
+    serve(
+        &b,
+        "self.onmessage = function () { postMessage('started'); \
+           Promise.resolve().then(function () { while (true) {} }); };",
+    );
+    assert!(pump_until(&b, "got.length >= 1"));
+    assert_eq!(b.worker_threads_running(), 1);
+    b.evaluate("w.terminate()").unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while b.worker_threads_running() != 0 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(b.worker_threads_running(), 0);
+}
+
+/// A Web Worker that recurses without end gets a RangeError, as a page does. Chrome for Testing 148.0.7778.216
+/// (same page, a local server, `docs/diagnostics/2026-12-16/worker-stack-cft148.json`): the script's own `catch`
+/// sees `RangeError|true|Maximum call stack size exceeded`, and an uncaught one is an `error` event with the
+/// message `Uncaught RangeError: Maximum call stack size exceeded`, not default-prevented, `lineno` a number; and
+/// nested `[0].map(g)` calls (a native re-entry per level) go as deep in a worker as on a page thread (Chrome:
+/// both about 1672).
+/// Twitch's page killed the whole process instead ("thread 'worker-1' has overflowed its stack"): worker
+/// threads had Rust's 2 MiB default stack and no native stack budget. The scenario runs in a child test process
+/// so a regression is a failed test, not an aborted suite. Run by `cargo test -p rustkit-bindings --lib
+/// web_worker_tests::deep_recursion` (the rustkit-bindings suite, crate-suites stage).
+#[test]
+fn deep_recursion_in_a_worker_is_a_range_error_not_a_process_abort() {
+    const CHILD: &str = "HIWAVE_WORKER_STACK_CHILD";
+    const NAME: &str = "web_worker_tests::deep_recursion_in_a_worker_is_a_range_error_not_a_process_abort";
+    if std::env::var(CHILD).is_ok() {
+        let caught = observe("recurse", "/recurse_caught.js", None);
+        assert_eq!(caught, serde_json::json!([["m", "RangeError|true|Maximum call stack size exceeded"]]));
+        // Native re-entry depth: the worker's must be what a page thread's is (Chrome: both reach ~1672 and
+        // 1500 nested calls finish; a debug build's frames are bigger, so compare the two here, not to 1500).
+        let rows = observe("recurse", "/recurse_native.js", None);
+        let in_worker: f64 = rows[0][1].as_str().and_then(|t| t.parse().ok()).unwrap_or_else(|| panic!("{rows}"));
+        let in_page: f64 = rustkit_js::spawn_script_thread("page-depth", || {
+            let b = bound();
+            ev(&b, "var d = 0; function g() { d++; return d < 1000 ? [0].map(g)[0] : d; } \
+                    try { g(); } catch (e) {} String(d)")
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .parse()
+        .unwrap();
+        assert!(in_worker >= in_page * 0.9, "native re-entry depth: worker {in_worker}, page thread {in_page}");
+        let uncaught = observe("recurse", "/recurse_uncaught.js", None);
+        let row = &uncaught[0];
+        assert_eq!(uncaught.as_array().unwrap().len(), 1, "{uncaught}");
+        assert_eq!(row[1], "Uncaught RangeError: Maximum call stack size exceeded", "{row}");
+        assert_eq!(row[3], "number", "{row}");
+        assert_eq!(row[5], false, "{row}");
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([NAME, "--exact", "--test-threads=1", "--nocapture"])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let tail = &text[text.len().saturating_sub(600)..];
+    assert!(out.status.success(), "the child test process died ({:?}): {tail}", out.status);
+    assert!(text.contains("1 passed"), "the child did not run the scenario: {tail}");
+}
+
+#[test]
+fn worker_inherits_webassembly_flag_and_stays_disabled_by_default() {
+    // Default (flag off): WebAssembly is absent in dedicated workers.
+    let b_off = bound();
+    b_off
+        .evaluate("var got = null, w = new Worker('http://a.test/wasm_off.js'); w.onmessage = function (e) { got = e.data; };")
+        .unwrap();
+    serve(&b_off, "postMessage(typeof WebAssembly); self.close();");
+    assert!(pump_until(&b_off, "got !== null"), "no answer from default worker");
+    assert_eq!(ev(&b_off, "String(got)"), "undefined");
+
+    // Enabled on the page: dedicated workers receive WebAssembly and can instantiate a module returning 42.
+    let b_on = bound();
+    if b_on.enable_webassembly().is_ok() {
+        b_on.evaluate(
+            "var got = null, w = new Worker('http://a.test/wasm_on.js'); w.onmessage = function (e) { got = e.data; };",
+        )
+        .unwrap();
+        serve(
+            &b_on,
+            "var bytes = new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,127,3,2,1,0,7,5,1,1,102,0,0,10,6,1,4,0,65,42,11]); \
+             var mod = new WebAssembly.Module(bytes); \
+             var inst = new WebAssembly.Instance(mod); \
+             postMessage(typeof WebAssembly + ':' + inst.exports.f()); \
+             self.close();",
+        );
+        assert!(pump_until(&b_on, "got !== null"), "no answer from wasm-enabled worker");
+        assert_eq!(ev(&b_on, "String(got)"), "object:42");
+    }
+}
+
+#[test]
+fn worker_exposes_media_player_globals_and_transfers_binary_buffers() {
+    let b = bound();
+    b.evaluate(
+        "var got = null, w = new Worker('http://a.test/media_worker.js'); \
+         w.onmessage = function (e) { got = e.data; };",
+    )
+    .unwrap();
+    serve(
+        &b,
+        "self.onmessage = function (e) { \
+           var u = new Uint8Array(e.data.buf); \
+           var ok = u.length === 262144; \
+           for (var i = 0; i < u.length && ok; i += 257) { if (u[i] !== (i & 255)) ok = false; } \
+           var t0 = performance.now(); \
+           var enc = new TextEncoder().encode('hi'); \
+           var dec = new TextDecoder().decode(enc); \
+           var b64 = atob(btoa('abc')); \
+           var parsed = new URL('https://example.test/seg.m4s?a=1'); \
+           var blob = new Blob([enc], { type: 'video/mp4' }); \
+           var t1 = performance.now(); \
+           var leaked = Object.getOwnPropertyNames(self).filter(function (n) { return n.indexOf('__') === 0; }).join(','); \
+           var out = new Uint8Array(4096); \
+           for (var j = 0; j < out.length; j++) out[j] = (j * 7) & 255; \
+           postMessage({ \
+             ok: ok, \
+             perf: typeof performance.now === 'function' && typeof performance.timeOrigin === 'number' && t0 >= 0 && t1 >= t0, \
+             console: typeof console === 'object' && typeof console.log === 'function', \
+             text: dec === 'hi' && b64 === 'abc', \
+             url: parsed.pathname + parsed.searchParams.get('a'), \
+             blob: blob.size === 2 && blob.type === 'video/mp4', \
+             leaked: leaked, \
+             reply: out \
+           }, [out.buffer]); \
+           self.close(); \
+         }; \
+         postMessage('ready');",
+    );
+    assert!(pump_until(&b, "got === 'ready'"), "worker did not start");
+    b.evaluate(
+        "got = null; \
+         var payload = new Uint8Array(262144); \
+         for (var i = 0; i < payload.length; i++) payload[i] = i & 255; \
+         w.postMessage({ buf: payload.buffer }, [payload.buffer]);",
+    )
+    .unwrap();
+    assert!(pump_until(&b, "got !== null"), "no binary reply from worker");
+    assert_eq!(
+        ev(
+            &b,
+            "JSON.stringify([got.ok, got.perf, got.console, got.text, got.url, got.blob, got.leaked, \
+             got.reply instanceof Uint8Array && got.reply.length === 4096 && got.reply[13] === ((13 * 7) & 255)])"
+        ),
+        "[true,true,true,true,\"/seg.m4s1\",true,\"\",true]"
+    );
 }

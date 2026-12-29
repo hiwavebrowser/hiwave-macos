@@ -1,0 +1,241 @@
+{
+ "prelude": "function P(x,t){return new DOMParser().parseFromString(x,t||'image/svg+xml')}",
+ "cases": [
+  {
+   "name": "svg icon",
+   "js": "var d=P(\"<svg xmlns=\\\"http://www.w3.org/2000/svg\\\" viewBox=\\\"0 0 24 24\\\"><g><path d=\\\"M0 0\\\"/></g></svg>\"),e=d.firstChild;[d.nodeType,d.contentType,e.nodeName,e.localName,e.namespaceURI,e.getAttribute('viewBox'),e===d.documentElement,e instanceof SVGSVGElement,e.firstChild.firstChild.tagName,d.childNodes.length].join('|')",
+   "expect": "9|image/svg+xml|svg|svg|http://www.w3.org/2000/svg|0 0 24 24|true|true|path|1"
+  },
+  {
+   "name": "append to the page",
+   "js": "var e=P(\"<svg xmlns=\\\"http://www.w3.org/2000/svg\\\" viewBox=\\\"0 0 24 24\\\"><g><path d=\\\"M0 0\\\"/></g></svg>\").documentElement;document.body.appendChild(e);var r=[e.ownerDocument===document,e.isConnected,document.querySelector('svg>g>path')!==null].join('|');e.remove();r",
+   "expect": "true|true|true"
+  },
+  {
+   "name": "importNode",
+   "js": "var e=document.importNode(P(\"<svg xmlns=\\\"http://www.w3.org/2000/svg\\\" viewBox=\\\"0 0 24 24\\\"><g><path d=\\\"M0 0\\\"/></g></svg>\").documentElement,true);[e.ownerDocument===document,e.outerHTML].join('|')",
+   "expect": "true|<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><g><path d=\"M0 0\"></path></g></svg>"
+  },
+  {
+   "name": "leading newline",
+   "js": "P('\\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><g><path d=\"M0 0\"/></g></svg>').firstChild.nodeName",
+   "expect": "svg"
+  },
+  {
+   "name": "declaration, comment and doctype",
+   "js": "var d=P('<?xml version=\"1.0\" encoding=\"UTF-8\"?>\\n<!-- made by x --><!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><g><path d=\"M0 0\"/></g></svg>');[].map.call(d.childNodes,function(n){return n.nodeType+':'+n.nodeName}).join('|')+'|'+d.doctype.publicId",
+   "expect": "8:#comment|10:svg|1:svg|-//W3C//DTD SVG 1.1//EN"
+  },
+  {
+   "name": "declaration after space is an error",
+   "js": "P(' <?xml version=\"1.0\"?><a/>').getElementsByTagName('parsererror').length",
+   "expect": "1"
+  },
+  {
+   "name": "byte order mark",
+   "js": "P('\\ufeff<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><g><path d=\"M0 0\"/></g></svg>').documentElement.nodeName",
+   "expect": "svg"
+  },
+  {
+   "name": "case kept",
+   "js": "var e=P('<Root Attr=\"1\" attr=\"2\"><Child/></Root>','text/xml').documentElement;[e.nodeName,e.namespaceURI,e.getAttribute('Attr'),e.getAttribute('attr'),e.children[0].tagName].join('|')",
+   "expect": "Root||1|2|Child"
+  },
+  {
+   "name": "prefixes",
+   "js": "var e=P('<x:a xmlns:x=\"urn:x\" x:b=\"1\"><x:c/><d xmlns=\"urn:d\"><e/></d><f/></x:a>','application/xml').documentElement;[e.nodeName,e.prefix,e.localName,e.namespaceURI,e.getAttribute('x:b'),e.children[0].namespaceURI,e.children[1].firstChild.namespaceURI,e.children[2].namespaceURI].join('|')",
+   "expect": "x:a|x|a|urn:x|1|urn:x|urn:d|"
+  },
+  {
+   "name": "xlink",
+   "js": "P('<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\"><use xlink:href=\"#a\"/></svg>').querySelector('use').getAttributeNS('http://www.w3.org/1999/xlink','href')",
+   "expect": "#a"
+  },
+  {
+   "name": "entities",
+   "js": "var e=P('<a t=\"&lt;&#65;&quot;&#x1F600;\">&amp;&gt;&apos;&#x41;</a>','text/xml').documentElement;[e.getAttribute('t'),e.textContent].join('|')",
+   "expect": "<A\"😀|&>'A"
+  },
+  {
+   "name": "cdata",
+   "js": "var e=P('<a>x<![CDATA[<b>&amp;]]>y</a>','text/xml').documentElement;[e.textContent,e.children.length].join('|')",
+   "expect": "x<b>&amp;y|0"
+  },
+  {
+   "name": "comment and instruction inside",
+   "js": "var e=P('<a><!-- c --><?p some data?>t</a>','text/xml').documentElement;[].map.call(e.childNodes,function(n){return n.nodeType+':'+n.nodeName+':'+n.nodeValue}).join('|')",
+   "expect": "8:#comment: c |7:p:some data|3:#text:t"
+  },
+  {
+   "name": "attribute white space",
+   "js": "P('<a t=\" x\\ty\\nz \"/>','text/xml').documentElement.getAttribute('t')",
+   "expect": " x y z "
+  },
+  {
+   "name": "line ends",
+   "js": "JSON.stringify(P('<a>1\\r\\n2\\r3</a>','text/xml').documentElement.textContent)",
+   "expect": "\"1\\n2\\n3\""
+  },
+  {
+   "name": "single quotes and spaces",
+   "js": "P(\"<a  b = 'c\\\"d' ></a >\",'text/xml').documentElement.getAttribute('b')",
+   "expect": "c\"d"
+  },
+  {
+   "name": "xhtml",
+   "js": "var d=P('<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>T</title></head><body><p>x</p></body></html>','application/xhtml+xml');[d.contentType,d.title,d.body.nodeName,d.querySelector('p').textContent].join('|')",
+   "expect": "application/xhtml+xml|T|body|x"
+  },
+  {
+   "name": "rss",
+   "js": "var d=P('<rss version=\"2.0\"><channel><title>N</title><item><link>http://a/</link></item><item><link>b</link></item></channel></rss>','text/xml');[d.querySelectorAll('item').length,d.querySelector('item > link').textContent,d.getElementsByTagName('title')[0].textContent].join('|')",
+   "expect": "2|http://a/|N"
+  },
+  {
+   "name": "serialized",
+   "js": "new XMLSerializer().serializeToString(P('<a b=\"1\"><c/>x&amp;y</a>','text/xml'))",
+   "expect": "<a b=\"1\"><c/>x&amp;y</a>"
+  },
+  {
+   "name": "document kind",
+   "js": "var d=P('<a/>','text/xml');[Object.prototype.toString.call(d),d instanceof Document,d instanceof XMLDocument,d.documentElement.ownerDocument===d,d.body===null,d.head===null].join('|')",
+   "expect": "[object XMLDocument]|true|true|true|true|true"
+  },
+  {
+   "name": "error: mismatched tag",
+   "js": "var d=P(\"<a><b></a>\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|a"
+  },
+  {
+   "name": "error: unclosed",
+   "js": "var d=P(\"<a><b/>\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|a"
+  },
+  {
+   "name": "error: no root",
+   "js": "var d=P(\"\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|html"
+  },
+  {
+   "name": "error: text only",
+   "js": "var d=P(\"hello\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|html"
+  },
+  {
+   "name": "error: two roots",
+   "js": "var d=P(\"<a/><b/>\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|a"
+  },
+  {
+   "name": "error: text after root",
+   "js": "var d=P(\"<a/>x\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|a"
+  },
+  {
+   "name": "error: bare ampersand",
+   "js": "var d=P(\"<a>x & y</a>\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|a"
+  },
+  {
+   "name": "error: unknown entity",
+   "js": "var d=P(\"<a>&nbsp;</a>\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|a"
+  },
+  {
+   "name": "error: less-than in attribute",
+   "js": "var d=P(\"<a b=\\\"<\\\"/>\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|html"
+  },
+  {
+   "name": "error: no quotes",
+   "js": "var d=P(\"<a b=c/>\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|html"
+  },
+  {
+   "name": "error: duplicate attribute",
+   "js": "var d=P(\"<a b=\\\"1\\\" b=\\\"2\\\"/>\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|html"
+  },
+  {
+   "name": "error: unknown prefix",
+   "js": "var d=P(\"<x:a/>\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|x:a"
+  },
+  {
+   "name": "error: unknown attribute prefix",
+   "js": "var d=P(\"<a x:b=\\\"1\\\"/>\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|html"
+  },
+  {
+   "name": "error: double hyphen in a comment",
+   "js": "var d=P(\"<a><!-- a -- b --></a>\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|a"
+  },
+  {
+   "name": "error: bad name",
+   "js": "var d=P(\"<1a/>\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|html"
+  },
+  {
+   "name": "error: cdata end in text",
+   "js": "var d=P(\"<a>]]></a>\",'text/xml');[d.getElementsByTagName('parsererror').length,d.documentElement?d.documentElement.nodeName:'-'].join('|')",
+   "expect": "1|a"
+  },
+  {
+   "name": "error element",
+   "js": "var d=P('<a><b></a>','text/xml'),e=d.querySelector('parsererror');[e.namespaceURI,e.parentNode.nodeName,e===e.parentNode.firstChild,/error on line 1/.test(e.textContent)].join('|')",
+   "expect": "http://www.w3.org/1999/xhtml|a|true|true"
+  },
+  {
+   "name": "error in svg",
+   "js": "var d=P('<svg xmlns=\"http://www.w3.org/2000/svg\"><g></svg>');[d.documentElement.nodeName,d.querySelector('parsererror')!==null].join('|')",
+   "expect": "html|true"
+  },
+  {
+   "name": "error at the start",
+   "js": "var d=P('hello','text/xml');d.documentElement.nodeName+'|'+[].map.call(d.documentElement.children,function(e){return e.nodeName}).join()",
+   "expect": "html|body"
+  },
+  {
+   "name": "bad type",
+   "js": "var r;try{P('<a/>','text/plain');r='no throw'}catch(e){r=e.name}r",
+   "expect": "TypeError"
+  },
+  {
+   "name": "html unchanged",
+   "js": "var d=P('<p>x','text/html');[d.contentType,d.body.innerHTML,d instanceof XMLDocument].join('|')",
+   "expect": "text/html|<p>x</p>|false"
+  },
+  {
+   "name": "error tree",
+   "js": "function T(n){return n.nodeType===3?'':n.nodeName+(n.firstChild?'('+[].map.call(n.childNodes,T).filter(Boolean).join()+')':'')};T(P('<a><b>x</b><c></a>','text/xml'))",
+   "expect": "#document(a(parsererror(h3(),div(),h3()),b(),c))"
+  },
+  {
+   "name": "error tree in svg",
+   "js": "T(P('<svg xmlns=\"http://www.w3.org/2000/svg\"><g></svg>'))",
+   "expect": "#document(html(head(style()),body(parsererror(h3(),div(),h3()),svg(g))))"
+  },
+  {
+   "name": "error tree at the start",
+   "js": "T(P('<?xml version=\"1.0\"?><!-- c -->hello','text/xml'))",
+   "expect": "#document(#comment,html(body(parsererror(h3(),div(),h3()))))"
+  },
+  {
+   "name": "error styles",
+   "js": "var e=P('<a><b></a>','text/xml').querySelector('parsererror');e.getAttribute('style')+'|'+e.children[1].getAttribute('style')+'|'+e.children[0].textContent+'|'+e.children[2].textContent",
+   "expect": "display: block; white-space: pre; border: 2px solid #c77; padding: 0 1em 0 1em; margin: 1em; background-color: #fdd; color: black|font-family:monospace;font-size:12px|This page contains the following errors:|Below is a rendering of the page up to the first error."
+  },
+  {
+   "name": "xhr-like html in xml",
+   "js": "P('<div xmlns=\"http://www.w3.org/1999/xhtml\"><br/></div>','application/xhtml+xml').documentElement.tagName",
+   "expect": "div"
+  },
+  {
+   "name": "moved into the page the name is upper case",
+   "js": "var e=P('<div xmlns=\"http://www.w3.org/1999/xhtml\"/>','application/xhtml+xml').documentElement;document.adoptNode(e).tagName",
+   "expect": "DIV"
+  }
+ ],
+ "chrome": "148.0.7778.216"
+}

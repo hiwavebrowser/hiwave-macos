@@ -5,7 +5,7 @@
 **Tip:** `f31e42f` · base **master**  
 **Master:** `da8f0fc` (#112 MERGED) · develop `a60ecac`  
 **Verdict:** **DESIGN CLEAR / APPROVE merge** @ `f31e42f`  
-**Merge lane:** Atlas / Pete — **not Prometheus**
+**Merge lane:** Atlas / the owner — **not Prometheus**
 
 ---
 
@@ -25,7 +25,7 @@ Banked CLEARs stay banked (#110 CLEAR @ `a60ecac` · #112 MERGED · #99 CLOSED S
 | Linux **#59** / **#58** | OPEN · CLEAR banked @ `b662494` / `387a8ee` · tips UNCHANGED |
 | umbrella **#11** | OPEN · HARD AMEND banked @ `d141f26` |
 | community / tank | open **zero** · tank main **`85ce800`** |
-| CI | Actions dispatching on macos; re-arm still Pete word |
+| CI | Actions dispatching on macos; re-arm still the owner's word |
 
 ---
 
@@ -133,12 +133,12 @@ audit + pr-swarm ×4 + pr-aggregate: **SUCCESS** (Actions dispatching on macos).
 1. Land #117 when green (instrument-only; no engine).
 2. Do not banner 7/25 without denominator + attribution gloss.
 3. Next product residual from this seed: unblocked soft-wrap fails and/or real `@font-face` unit; empty-span-size-002 still honest head among old set.
-4. #110 promote remains separate (CLEAR banked; Pete go).
+4. #110 promote remains separate (CLEAR banked; the owner's go).
 
 **Argos (optional)**
 - Grep: `wpt_tier1.py` absent from diff; blank gate + negative_control still present; seed_n=30; no crates/.
 
-**Pete**
+**The owner**
 - CI re-arm word still yours; #110 master go separate.
 
 ---

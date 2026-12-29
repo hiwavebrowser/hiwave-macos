@@ -15,6 +15,14 @@ one-off certificate (--ignore-certificate-errors on the Chrome side).
 A miss is logged as `MISS METHOD url` and answered 404. Cookie and
 Authorization values are never written to that log.
 
+--request-log writes one JSON line per request, hit or miss: the method, the
+normalised URL (matched on) and the raw one, the compared headers the client
+sent (COMPARED_HEADERS and COMPARED_PREFIXES, by value), the names of its
+other headers (never their values), and for POST/PUT/PATCH a sha256 of the
+body with any multipart boundary normalised (never the body). The replay gate
+compares them between builds. Cookies, credentials and the proxy's own
+headers are never written, by value or by name.
+
 redditstatic ``js/concat`` URLs are built at runtime, so the chunk list
 often matches no recorded entry. Those requests are answered by splitting
 recorded concat bodies into ``SML.dm`` chunk registrations (see concat.py)
@@ -30,7 +38,9 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
+import re
 import os
 import ssl
 import subprocess
@@ -183,6 +193,32 @@ class HarArchive:
         return {"time": time_ms, "response": response}, notes
 
 
+# What the client asks for, as a gate compares two builds: an allow-list, so a volatile or secret value never enters.
+COMPARED_HEADERS = (
+    "accept", "accept-encoding", "accept-language", "cache-control", "content-type", "dnt", "next-url", "origin",
+    "pragma", "priority", "range", "referer", "rsc", "sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site",
+    "sec-fetch-user", "sec-gpc", "upgrade-insecure-requests", "user-agent", "x-requested-with",
+)
+COMPARED_PREFIXES = ("sec-ch-", "next-router-")
+# Never logged, not even by name: secrets, and what the proxy hop itself adds or changes.
+UNLOGGED_HEADERS = frozenset((
+    "authorization", "connection", "content-length", "cookie", "host", "keep-alive", "proxy-authorization",
+    "proxy-connection", "te", "transfer-encoding", "x-original-url",
+))
+BODY_METHODS = frozenset(("POST", "PUT", "PATCH"))
+_BOUNDARY = re.compile(r"boundary=(\"?)([^\";,\s]+)\1", re.I)
+
+
+def body_digest(body: bytes, content_type: str) -> Tuple[str, str]:
+    """(sha256 of the body, Content-Type), a multipart boundary (random per request) replaced by a fixed token."""
+    found = _BOUNDARY.search(content_type or "")
+    if found:
+        boundary = found.group(2)
+        body = body.replace(boundary.encode("latin-1", errors="replace"), b"BOUNDARY")
+        content_type = content_type[:found.start(2)] + "BOUNDARY" + content_type[found.end(2):]
+    return hashlib.sha256(body).hexdigest(), content_type
+
+
 class ReplayServer(ThreadingHTTPServer):
     # socketserver's default listen backlog is 5: a page that opens a dozen connections at once got the rest reset
     # ("Connection reset by peer", "could not connect") and replayed differently from its recording.
@@ -190,13 +226,39 @@ class ReplayServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, address: Tuple[str, int], archive: HarArchive, time_scale: float, miss_log: Optional[Path], tls: Optional[ssl.SSLContext]):
+    def __init__(self, address: Tuple[str, int], archive: HarArchive, time_scale: float, miss_log: Optional[Path], tls: Optional[ssl.SSLContext], request_log: Optional[Path] = None):
         self.archive = archive
         self.time_scale = time_scale
         self.miss_log = miss_log
+        self.request_log = request_log
         self.tls = tls
         self._miss_lock = threading.Lock()
         super().__init__(address, ReplayHandler)
+
+    def log_request(self, method: str, url: str, headers, body: Optional[bytes] = None) -> None:
+        if self.request_log is None:
+            return
+        kept, others = {}, set()
+        for name, value in headers.items():
+            name = name.lower()
+            if name in UNLOGGED_HEADERS:
+                continue
+            if name in COMPARED_HEADERS or name.startswith(COMPARED_PREFIXES):
+                # A referrer is a URL: normalised as the request URL is, so a reordered query is not a change.
+                kept[name] = normalize_url(value) if name == "referer" else value
+            else:
+                others.add(name)
+        record = {"method": method.upper(), "url": normalize_url(url), "raw_url": url, "headers": kept,
+                  "other_headers": sorted(others)}
+        if method.upper() in BODY_METHODS:
+            record["body_sha256"], content_type = body_digest(body or b"", kept.get("content-type", ""))
+            if "content-type" in kept:
+                kept["content-type"] = content_type
+        line = json.dumps(record, sort_keys=True)
+        with self._miss_lock:
+            self.request_log.parent.mkdir(parents=True, exist_ok=True)
+            with self.request_log.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
 
     def log_miss(self, line: str) -> None:
         with self._miss_lock:
@@ -265,6 +327,31 @@ class ReplayHandler(BaseHTTPRequestHandler):
         self.close_connection = True
         self.handle_one_request()
 
+    def _read_chunked(self, keep: bool) -> bytearray:
+        """Drain a chunked request body (and its trailers), keeping the joined chunks when `keep`."""
+        body = bytearray()
+        while True:
+            line = self.rfile.readline(65537)
+            if not line:
+                return body
+            try:
+                size = int(line.split(b";", 1)[0].strip() or b"0", 16)
+            except ValueError:
+                return body
+            if size == 0:
+                while self.rfile.readline(65537) not in (b"\r\n", b"\n", b""):
+                    pass
+                return body
+            remaining = size
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 65536))
+                if not chunk:
+                    return body
+                remaining -= len(chunk)
+                if keep:
+                    body.extend(chunk)
+            self.rfile.readline(65537)   # the CRLF after the chunk
+
     def _target_url(self) -> str:
         original = self.headers.get("X-Original-Url") or self.headers.get("x-original-url")
         if original:
@@ -282,14 +369,21 @@ class ReplayHandler(BaseHTTPRequestHandler):
         # Drain a body so a keep-alive client is not left mid-request. The
         # match key is method + URL; the body is not part of it.
         length = int(self.headers.get("Content-Length") or "0")
-        if length > 0:
+        keep = self.server.request_log is not None and self.command.upper() in BODY_METHODS
+        body = bytearray()
+        if "chunked" in (self.headers.get("Transfer-Encoding") or "").lower():
+            body = self._read_chunked(keep)
+        elif length > 0:
             remaining = length
             while remaining > 0:
                 chunk = self.rfile.read(min(remaining, 65536))
                 if not chunk:
                     break
                 remaining -= len(chunk)
+                if keep:
+                    body.extend(chunk)
         target = self._target_url()
+        self.server.log_request(self.command, target, self.headers, bytes(body))
         if urlparse(target).path.endswith("/generate_204"):
             # A connectivity probe: its random query never matches the HAR.
             self.server.log_miss(f"SHIM204 {self.command.upper()} {normalize_url(target)}")
@@ -391,10 +485,10 @@ def make_tls_context() -> Optional[ssl.SSLContext]:
         return None
 
 
-def serve(har: str | Path, host: str = "127.0.0.1", port: int = 0, time_scale: float = 1.0, miss_log: Optional[Path] = None, tls: bool = True) -> ReplayServer:
+def serve(har: str | Path, host: str = "127.0.0.1", port: int = 0, time_scale: float = 1.0, miss_log: Optional[Path] = None, tls: bool = True, request_log: Optional[Path] = None) -> ReplayServer:
     archive = HarArchive.from_file(har)
     context = make_tls_context() if tls else None
-    return ReplayServer((host, port), archive, time_scale, miss_log, context)
+    return ReplayServer((host, port), archive, time_scale, miss_log, context, request_log)
 
 
 def main() -> None:
@@ -404,13 +498,15 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--time-scale", type=float, default=1.0, help="Multiply recorded entry time. 0 sends at once.")
     parser.add_argument("--miss-log", default="", help="Append MISS lines here as well as stderr.")
+    parser.add_argument("--request-log", default="", help="Append one JSON line per request (method, URL, COMPARED_HEADERS).")
     parser.add_argument("--no-tls", action="store_true", help="Do not answer CONNECT. HiWave's HTTP replay proxy does not need it.")
     args = parser.parse_args()
     if not os.path.exists(args.har):
         sys.stderr.write(f"HAR file not found: {args.har}\n")
         sys.exit(1)
     miss = Path(args.miss_log) if args.miss_log else None
-    server = serve(args.har, args.host, args.port, args.time_scale, miss, tls=not args.no_tls)
+    server = serve(args.har, args.host, args.port, args.time_scale, miss, tls=not args.no_tls,
+                   request_log=Path(args.request_log) if args.request_log else None)
     host, port = server.server_address[:2]
     print(f"REPLAY_SERVER_READY http://{host}:{port}", flush=True)
     try:

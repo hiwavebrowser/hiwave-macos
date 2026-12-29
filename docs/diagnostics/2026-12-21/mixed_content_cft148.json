@@ -1,0 +1,489 @@
+{
+ "chrome": "148.0.7778.216",
+ "kinds": {
+  "script": [],
+  "module script": [],
+  "stylesheet": [],
+  "img": [
+   "https://a.test/k.svg"
+  ],
+  "img srcset": [],
+  "picture source": [],
+  "input image": [
+   "https://a.test/k.svg"
+  ],
+  "svg image": [
+   "https://a.test/k.svg"
+  ],
+  "svg use": [],
+  "video poster": [
+   "https://a.test/k.svg"
+  ],
+  "background": [
+   "https://a.test/k.svg"
+  ],
+  "mask": [
+   "https://a.test/k.svg"
+  ],
+  "list-style-image": [
+   "https://a.test/k.svg"
+  ],
+  "border-image": [
+   "https://a.test/k.svg"
+  ],
+  "content image": [
+   "https://a.test/k.svg"
+  ],
+  "video": [
+   "https://a.test/k.mp4"
+  ],
+  "audio": [
+   "https://a.test/k.mp4"
+  ],
+  "source": [
+   "https://a.test/k.mp4"
+  ],
+  "track": [],
+  "font": [],
+  "iframe": [],
+  "object": [],
+  "object image": [],
+  "embed": [],
+  "import": [],
+  "preload image": [
+   "https://a.test/k.svg"
+  ],
+  "preload script": [],
+  "preload style": [],
+  "prefetch": [],
+  "fetch no-cors": [],
+  "fetch": [],
+  "xhr": [],
+  "beacon": [],
+  "eventsource": [],
+  "made script": [],
+  "made link": [],
+  "made image": [
+   "https://a.test/k.svg"
+  ],
+  "dynamic import": [],
+  "importScripts": [],
+  "fetch in a worker": []
+ },
+ "hosts": {
+  "http://localhost:81": {
+   "script": [
+    "http://localhost:81/k.js"
+   ],
+   "img": [
+    "http://localhost:81/k.svg"
+   ],
+   "srcset": [
+    "http://localhost:81/k.svg"
+   ],
+   "video": [
+    "http://localhost:81/k.mp4"
+   ]
+  },
+  "http://LOCALHOST:81": {
+   "script": [
+    "http://localhost:81/k.js"
+   ],
+   "img": [
+    "http://localhost:81/k.svg"
+   ],
+   "srcset": [
+    "http://localhost:81/k.svg"
+   ],
+   "video": [
+    "http://localhost:81/k.mp4"
+   ]
+  },
+  "http://sub.localhost:81": {
+   "script": [
+    "http://sub.localhost:81/k.js"
+   ],
+   "img": [
+    "http://sub.localhost:81/k.svg"
+   ],
+   "srcset": [
+    "http://sub.localhost:81/k.svg"
+   ],
+   "video": [
+    "http://sub.localhost:81/k.mp4"
+   ]
+  },
+  "http://localhost.:81": {
+   "script": [
+    "http://localhost.:81/k.js"
+   ],
+   "img": [
+    "http://localhost.:81/k.svg"
+   ],
+   "srcset": [
+    "http://localhost.:81/k.svg"
+   ],
+   "video": [
+    "http://localhost.:81/k.mp4"
+   ]
+  },
+  "http://127.0.0.1:81": {
+   "script": [
+    "http://127.0.0.1:81/k.js"
+   ],
+   "img": [
+    "http://127.0.0.1:81/k.svg"
+   ],
+   "srcset": [
+    "http://127.0.0.1:81/k.svg"
+   ],
+   "video": [
+    "http://127.0.0.1:81/k.mp4"
+   ]
+  },
+  "http://127.9.9.9:81": {
+   "script": [
+    "http://127.9.9.9:81/k.js"
+   ],
+   "img": [
+    "http://127.9.9.9:81/k.svg"
+   ],
+   "srcset": [
+    "http://127.9.9.9:81/k.svg"
+   ],
+   "video": [
+    "http://127.9.9.9:81/k.mp4"
+   ]
+  },
+  "http://[::1]:81": {
+   "script": [
+    "http://[::1]:81/k.js"
+   ],
+   "img": [
+    "http://[::1]:81/k.svg"
+   ],
+   "srcset": [
+    "http://[::1]:81/k.svg"
+   ],
+   "video": [
+    "http://[::1]:81/k.mp4"
+   ]
+  },
+  "http://10.0.0.1": {
+   "script": [
+    "http://10.0.0.1/k.js"
+   ],
+   "img": [
+    "http://10.0.0.1/k.svg"
+   ],
+   "srcset": [
+    "http://10.0.0.1/k.svg"
+   ],
+   "video": [
+    "http://10.0.0.1/k.mp4"
+   ]
+  },
+  "http://8.8.8.8": {
+   "script": [],
+   "img": [],
+   "srcset": [],
+   "video": []
+  },
+  "http://[2001:db8::1]": {
+   "script": [
+    "http://[2001:db8::1]/k.js"
+   ],
+   "img": [
+    "http://[2001:db8::1]/k.svg"
+   ],
+   "srcset": [
+    "http://[2001:db8::1]/k.svg"
+   ],
+   "video": [
+    "http://[2001:db8::1]/k.mp4"
+   ]
+  },
+  "http://a.test:80": {
+   "script": [],
+   "img": [
+    "https://a.test/k.svg"
+   ],
+   "srcset": [],
+   "video": [
+    "https://a.test/k.mp4"
+   ]
+  },
+  "http://a.test:81": {
+   "script": [],
+   "img": [
+    "https://a.test:81/k.svg"
+   ],
+   "srcset": [],
+   "video": [
+    "https://a.test:81/k.mp4"
+   ]
+  },
+  "http://a.test:8080": {
+   "script": [],
+   "img": [
+    "https://a.test:8080/k.svg"
+   ],
+   "srcset": [],
+   "video": [
+    "https://a.test:8080/k.mp4"
+   ]
+  },
+  "ftp://a.test": {
+   "script": [
+    "ftp://a.test/k.js"
+   ],
+   "img": [
+    "ftp://a.test/k.svg"
+   ],
+   "srcset": [
+    "ftp://a.test/k.svg"
+   ],
+   "video": [
+    "ftp://a.test/k.mp4"
+   ]
+  }
+ },
+ "redirects": {
+  "http://a.test": {
+   "script": [
+    "https://a.test/r.js?to=http%3A%2F%2Fa.test%2Fk.js"
+   ],
+   "stylesheet": [
+    "https://a.test/r.css?to=http%3A%2F%2Fa.test%2Fk.css"
+   ],
+   "img": [
+    "https://a.test/r.svg?to=http%3A%2F%2Fa.test%2Fk.svg",
+    "http://a.test/k.svg"
+   ],
+   "video": [
+    "https://a.test/r.mp4?to=http%3A%2F%2Fa.test%2Fk.mp4",
+    "http://a.test/k.mp4"
+   ],
+   "iframe": [
+    "https://a.test/r.html?to=http%3A%2F%2Fa.test%2Fk.html"
+   ],
+   "fetch": [
+    "https://a.test/r.txt?to=http%3A%2F%2Fa.test%2Fk"
+   ]
+  },
+  "http://b.test": {
+   "script": [
+    "https://a.test/r.js?to=http%3A%2F%2Fb.test%2Fk.js"
+   ],
+   "stylesheet": [
+    "https://a.test/r.css?to=http%3A%2F%2Fb.test%2Fk.css"
+   ],
+   "img": [
+    "https://a.test/r.svg?to=http%3A%2F%2Fb.test%2Fk.svg",
+    "http://b.test/k.svg"
+   ],
+   "video": [
+    "https://a.test/r.mp4?to=http%3A%2F%2Fb.test%2Fk.mp4",
+    "http://b.test/k.mp4"
+   ],
+   "iframe": [
+    "https://a.test/r.html?to=http%3A%2F%2Fb.test%2Fk.html"
+   ],
+   "fetch": [
+    "https://a.test/r.txt?to=http%3A%2F%2Fb.test%2Fk"
+   ]
+  },
+  "http://b.test:81": {
+   "script": [
+    "https://a.test/r.js?to=http%3A%2F%2Fb.test%3A81%2Fk.js"
+   ],
+   "stylesheet": [
+    "https://a.test/r.css?to=http%3A%2F%2Fb.test%3A81%2Fk.css"
+   ],
+   "img": [
+    "https://a.test/r.svg?to=http%3A%2F%2Fb.test%3A81%2Fk.svg",
+    "http://b.test:81/k.svg"
+   ],
+   "video": [
+    "https://a.test/r.mp4?to=http%3A%2F%2Fb.test%3A81%2Fk.mp4",
+    "http://b.test:81/k.mp4"
+   ],
+   "iframe": [
+    "https://a.test/r.html?to=http%3A%2F%2Fb.test%3A81%2Fk.html"
+   ],
+   "fetch": [
+    "https://a.test/r.txt?to=http%3A%2F%2Fb.test%3A81%2Fk"
+   ]
+  },
+  "http://127.0.0.1:81": {
+   "script": [
+    "https://a.test/r.js?to=http%3A%2F%2F127.0.0.1%3A81%2Fk.js",
+    "http://127.0.0.1:81/k.js"
+   ],
+   "stylesheet": [
+    "https://a.test/r.css?to=http%3A%2F%2F127.0.0.1%3A81%2Fk.css",
+    "http://127.0.0.1:81/k.css"
+   ],
+   "img": [
+    "https://a.test/r.svg?to=http%3A%2F%2F127.0.0.1%3A81%2Fk.svg",
+    "http://127.0.0.1:81/k.svg"
+   ],
+   "video": [
+    "https://a.test/r.mp4?to=http%3A%2F%2F127.0.0.1%3A81%2Fk.mp4",
+    "http://127.0.0.1:81/k.mp4"
+   ],
+   "iframe": [
+    "https://a.test/r.html?to=http%3A%2F%2F127.0.0.1%3A81%2Fk.html",
+    "http://127.0.0.1:81/k.html"
+   ],
+   "fetch": [
+    "https://a.test/r.txt?to=http%3A%2F%2F127.0.0.1%3A81%2Fk",
+    "http://127.0.0.1:81/k"
+   ]
+  },
+  "http://10.0.0.1": {
+   "script": [
+    "https://a.test/r.js?to=http%3A%2F%2F10.0.0.1%2Fk.js",
+    "http://10.0.0.1/k.js"
+   ],
+   "stylesheet": [
+    "https://a.test/r.css?to=http%3A%2F%2F10.0.0.1%2Fk.css",
+    "http://10.0.0.1/k.css"
+   ],
+   "img": [
+    "https://a.test/r.svg?to=http%3A%2F%2F10.0.0.1%2Fk.svg",
+    "http://10.0.0.1/k.svg"
+   ],
+   "video": [
+    "https://a.test/r.mp4?to=http%3A%2F%2F10.0.0.1%2Fk.mp4",
+    "http://10.0.0.1/k.mp4"
+   ],
+   "iframe": [
+    "https://a.test/r.html?to=http%3A%2F%2F10.0.0.1%2Fk.html",
+    "http://10.0.0.1/k.html"
+   ],
+   "fetch": [
+    "https://a.test/r.txt?to=http%3A%2F%2F10.0.0.1%2Fk",
+    "http://10.0.0.1/k"
+   ]
+  },
+  "https://b.test": {
+   "script": [
+    "https://a.test/r.js?to=https%3A%2F%2Fb.test%2Fk.js",
+    "https://b.test/k.js"
+   ],
+   "stylesheet": [
+    "https://a.test/r.css?to=https%3A%2F%2Fb.test%2Fk.css",
+    "https://b.test/k.css"
+   ],
+   "img": [
+    "https://a.test/r.svg?to=https%3A%2F%2Fb.test%2Fk.svg",
+    "https://b.test/k.svg"
+   ],
+   "video": [
+    "https://a.test/r.mp4?to=https%3A%2F%2Fb.test%2Fk.mp4",
+    "https://b.test/k.mp4"
+   ],
+   "iframe": [
+    "https://a.test/r.html?to=https%3A%2F%2Fb.test%2Fk.html",
+    "https://b.test/k.html"
+   ],
+   "fetch": [
+    "https://a.test/r.txt?to=https%3A%2F%2Fb.test%2Fk",
+    "https://b.test/k"
+   ]
+  },
+  "localhost, then http": {
+   "script": [
+    "http://127.0.0.1:81/r.js?to=http%3A%2F%2Fb.test%2Fk.js"
+   ],
+   "img": [
+    "http://127.0.0.1:81/r.svg?to=http%3A%2F%2Fb.test%2Fk.svg",
+    "http://b.test/k.svg"
+   ]
+  }
+ },
+ "pages": {
+  "http://page.test/": [
+   "http://a.test/k.js",
+   "http://a.test/k.svg"
+  ],
+  "http://localhost:82/": [
+   "http://a.test/k.js",
+   "http://a.test/k.svg"
+  ],
+  "http://127.0.0.1:82/": [
+   "http://a.test/k.js",
+   "http://a.test/k.svg"
+  ],
+  "https://page.test/": [
+   "https://a.test/k.svg"
+  ],
+  "https://localhost:82/": [
+   "https://a.test/k.svg"
+  ],
+  "about:blank in an https page": [
+   "https://a.test/k.svg"
+  ],
+  "data: in an https page": [
+   "https://a.test/k.svg"
+  ],
+  "srcdoc in an https page": [
+   "https://a.test/k.svg"
+  ],
+  "script in a data: frame": [],
+  "script in a srcdoc frame": [],
+  "script in a blob: frame": [],
+  "script in a data: frame of an http page": [
+   "http://a.test/f",
+   "http://a.test/x",
+   "http://a.test/m.js"
+  ]
+ },
+ "events": {
+  "script": [
+   "error"
+  ],
+  "stylesheet": [
+   "error"
+  ],
+  "img": [
+   "load http://a.test/k.svg https://a.test/k.svg"
+  ],
+  "fetch": [
+   "TypeError: Failed to fetch"
+  ],
+  "beacon": [
+   "false"
+  ],
+  "xhr": [
+   "error 0"
+  ],
+  "sync xhr": [
+   "NetworkError"
+  ],
+  "eventsource": [
+   "error 2"
+  ],
+  "websocket": [
+   "SecurityError"
+  ],
+  "form post": {
+   "asked": [],
+   "url": "chrome-error://chromewebdata/",
+   "text": "The information you’re about to submit is not secure\n\nBecause this form is being submitted using a connection that’s not secure, your information will be visible to others.\n\nGo back\nSend anyway"
+  },
+  "form get": {
+   "asked": [],
+   "url": "chrome-error://chromewebdata/",
+   "text": "The information you’re about to submit is not secure\n\nBecause this form is being submitted using a connection that’s not secure, your information will be visible to others.\n\nGo back\nSend anyway"
+  },
+  "form link": {
+   "asked": [
+    "http://a.test/form"
+   ],
+   "url": "http://a.test/form",
+   "text": ""
+  }
+ }
+}

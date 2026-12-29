@@ -14,7 +14,7 @@ const VIEW_W: u32 = 1024;
 const VIEW_H: u32 = 768;
 const ROW_H: f32 = 20.0;
 
-struct Gpu {
+pub(super) struct Gpu {
     device: Arc<wgpu::Device>,
     queue: Arc<wgpu::Queue>,
     adapter: String,
@@ -22,7 +22,7 @@ struct Gpu {
 }
 
 /// One device per test (the renderer's tests share no GPU state).
-fn gpu() -> Option<Gpu> {
+pub(super) fn gpu() -> Option<Gpu> {
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
         backends: wgpu::Backends::all(),
         ..Default::default()
@@ -54,13 +54,13 @@ fn gpu() -> Option<Gpu> {
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
-fn renderer(gpu: &Gpu) -> Renderer {
+pub(super) fn renderer(gpu: &Gpu) -> Renderer {
     let mut r = Renderer::new(gpu.device.clone(), gpu.queue.clone(), FORMAT).expect("renderer");
     r.set_viewport_size(VIEW_W, VIEW_H);
     r
 }
 
-fn text(s: &str, x: f32, y: f32, color: Color) -> DisplayCommand {
+pub(super) fn text(s: &str, x: f32, y: f32, color: Color) -> DisplayCommand {
     DisplayCommand::Text {
         text: s.to_string(),
         x,
@@ -224,16 +224,172 @@ fn upload_images(r: &mut Renderer) {
 }
 
 /// The frame's pixels (BGRA).
-fn draw(gpu: &Gpu, r: &mut Renderer, list: &[DisplayCommand], scroll: (f32, f32)) -> Vec<u8> {
+pub(super) fn draw(gpu: &Gpu, r: &mut Renderer, list: &[DisplayCommand], scroll: (f32, f32)) -> Vec<u8> {
     let (texture, view) = screenshot::create_offscreen_target(&gpu.device, VIEW_W, VIEW_H, FORMAT);
     r.set_scroll_offset(scroll);
     r.execute(list, &view).expect("execute");
     r.set_scroll_offset((0.0, 0.0));
+    read_frame(gpu, &texture)
+}
+
+fn read_frame(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<u8> {
     let readback = screenshot::GpuReadbackBuffer::new(&gpu.device, VIEW_W, VIEW_H);
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    readback.copy_from_texture(&mut encoder, &texture);
+    readback.copy_from_texture(&mut encoder, texture);
     gpu.queue.submit(std::iter::once(encoder.finish()));
     readback.read_data_sync(&gpu.device).expect("readback")
+}
+
+#[test]
+fn retained_panel_replaces_culled_content_and_preserves_both_neighbors() {
+    use DisplayCommand as Cmd;
+    let paint = |y| fill(0.0, y, 15.0, 15.0, Color::new(255, 0, 0, 1.0));
+    let mut base = rustkit_layout::DisplayList::new();
+    let mut index = ScrollIndex::default();
+    let clip = Cmd::PushClip(rustkit_layout::Rect::new(0.0, 0.0, 200.0, 100.0));
+    base.commands.extend((0..256).map(|_| paint(2000.0)));
+    base.commands.extend([paint(15.0), clip, paint(2000.0), Cmd::PopClip, paint(42.0)]);
+    base.commands.extend((0..256).map(|_| paint(2000.0)));
+    let base = Arc::new(base);
+    let moved = [paint(40.0), Cmd::PopClip];
+    for y in [0., 5., 0.] {
+        let parts = index.panel_parts(&base, 258..260, &moved, y, 100.0);
+        let actual = parts.concat();
+        assert!(actual.len() < 100);
+        let visible: Vec<_> = actual.into_iter().filter(|c| c != &paint(2000.0)).collect();
+        assert_eq!(visible, [paint(15.0), base.commands[257].clone(), paint(40.0), Cmd::PopClip, paint(42.0)]);
+        assert_eq!(base.commands[258], paint(2000.0));
+    }
+}
+
+#[test]
+fn retained_scroll_matches_the_full_list_across_offsets_and_replacement() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut r = renderer(&gpu);
+    let mut baseline = renderer(&gpu);
+    upload_images(&mut r);
+    upload_images(&mut baseline);
+    for mix in [Mix::Text, Mix::Backgrounds, Mix::Images] {
+        let mut list = rustkit_layout::DisplayList::new();
+        list.commands = page(mix, 2000).into();
+        list.commands.extend(cull_hazards());
+        list.commands.extend([
+            DisplayCommand::PushViewportFixed,
+            fill(0.0, 0.0, 15.0, 15.0, Color::new(255, 0, 0, 1.0)),
+            DisplayCommand::PopViewportFixed,
+            DisplayCommand::PushTransform {
+                matrix: [1.0, 0.0, 0.0, 1.0, 0.0, -10000.0],
+                origin: (0.0, 0.0),
+            },
+            fill(0.0, 10050.0, 35.0, 35.0, Color::new(0, 255, 0, 1.0)),
+            DisplayCommand::PopTransform,
+        ]);
+        let list = Arc::new(list);
+        for (step, y) in [0.0, 1.0, 8351.5, 2100.0, 1.0, 0.0].into_iter().enumerate() {
+            let expected = draw(&gpu, &mut baseline, &list.commands, (0.0, y));
+            let (texture, view) = screenshot::create_offscreen_target(&gpu.device, VIEW_W, VIEW_H, FORMAT);
+            r.set_scroll_offset((0.0, y));
+            r.execute_retained(&list, &[], &view).unwrap();
+            let actual = read_frame(&gpu, &texture);
+            assert!(actual == expected, "indexed {mix:?} at {y} differs");
+            let stats = r.last_frame_stats();
+            assert_eq!(stats.commands, list.commands.len() as u64);
+            assert_eq!(stats.index_rebuilt, step == 1);
+            assert!(stats.indexed_skipped <= stats.culled);
+            if step == 0 {
+                assert_eq!(stats.indexed_skipped, 0);
+                continue;
+            }
+            let kept: usize = r.scroll_index.visible(&list, y, VIEW_H as f32).iter().map(|s| s.len()).sum();
+            assert_eq!(stats.indexed_skipped, (list.commands.len() - kept) as u64);
+            assert!(kept < list.commands.len() / 2, "only skipped {} commands", list.commands.len() - kept);
+        }
+    }
+}
+
+/// A Retina display (#2182): a scrolled frame copies to device px only what it brings into view, and
+/// is the frame a renderer that keeps nothing draws.
+#[test]
+fn a_scaled_scroll_scales_only_what_comes_into_view() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut list = rustkit_layout::DisplayList::new();
+    for i in 0..2_000 {
+        list.commands.push(fill(0.0, i as f32 * 20.0, 200.0, 12.0, Color::new((i % 200) as u8, 90, 10, 1.0)));
+        list.commands.push(text("row", 5.0, i as f32 * 20.0, Color::BLACK));
+    }
+    let list = Arc::new(list);
+    let (mut kept, mut fresh) = (renderer(&gpu), renderer(&gpu));
+    kept.set_scale(2.0);
+    fresh.set_scale(2.0);
+    let mut scaled = Vec::new();
+    for y in [0.0, 0.0, 40.0, 40.0, 20_000.0, 40.0] {
+        let (texture, view) = screenshot::create_offscreen_target(&gpu.device, VIEW_W, VIEW_H, FORMAT);
+        kept.set_scroll_offset((0.0, y));
+        kept.execute_retained(&list, &[], &view).unwrap();
+        scaled.push(kept.last_frame_stats().scaled);
+        assert!(read_frame(&gpu, &texture) == draw(&gpu, &mut fresh, &list.commands, (0.0, y)), "at {y}");
+    }
+    assert!(scaled[0] > 0 && scaled[0] < 2_000, "the first frame scales what it shows: {scaled:?}");
+    assert_eq!((scaled[1], scaled[3], scaled[5]), (0, 0, 0), "nothing new to show: {scaled:?}");
+    assert!(scaled[2] <= scaled[0], "{scaled:?}");
+}
+
+/// A scrolled page is drawn at a whole pixel of the screen: half a point is one on a Retina display.
+#[test]
+fn a_scroll_lands_on_a_whole_device_pixel() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let list = [fill(0.0, 20.0, 50.0, 10.0, Color::BLACK), icon(100.0, 20.0, 0.0, Color::BLACK)];
+    let first_dark_row = |r: &mut Renderer, scroll: f32| {
+        let px = draw(&gpu, r, &list, (0.0, scroll));
+        (0..VIEW_H as usize).find(|y| px[(y * VIEW_W as usize + 10) * 4] == 0)
+    };
+    let mut r = renderer(&gpu);
+    assert_eq!((first_dark_row(&mut r, 0.4), first_dark_row(&mut r, 0.6)), (Some(20), Some(19)));
+    r.set_scale(2.0);
+    assert_eq!((first_dark_row(&mut r, 0.5), first_dark_row(&mut r, 0.7)), (Some(39), Some(39)));
+    assert_eq!(first_dark_row(&mut r, 1.0), Some(38));
+}
+
+#[test]
+fn clipped_quad_runs_keep_the_triangles_and_paint_order_of_individual_polygons() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    use DisplayCommand as Cmd;
+    let mut r = renderer(&gpu);
+    let color = Color::new(20, 80, 190, 0.75);
+    let quads: Vec<_> = (0..80)
+        .map(|i| {
+            let y = i as f32 * 10.25;
+            [(5.5, y), (205.0, y), (193.5, y + 15.0), (6.25, y + 15.0)]
+        })
+        .collect();
+    let mut original = vec![
+        text("before", 64.0, 90.0, color),
+        Cmd::PushClip(Rect::new(12.0, 10.0, 200.0, 320.0)),
+        Cmd::PushTransform { matrix: [1.0, 0.0, 0.1, 1.0, 0.0, 0.0], origin: (0.0, 0.0) },
+    ];
+    let mut packed = original.clone();
+    original.extend(quads.iter().map(|q| Cmd::FillPolygon { points: q.to_vec(), color }));
+    packed.push(Cmd::FillQuads { quads: quads.into(), color });
+    for list in [&mut original, &mut packed] {
+        list.extend([Cmd::PopTransform, Cmd::PopClip, text("after", 64.0, 110.0, color)]);
+    }
+    for offset in [(0.0, 0.0), (5.25, 30.5), (0.0, 298.0)] {
+        let want = draw(&gpu, &mut r, &original, offset);
+        let got = draw(&gpu, &mut r, &packed, offset);
+        assert!(got == want, "quad run changed the frame at {offset:?}");
+    }
 }
 
 /// Milliseconds for one frame, CPU work plus waiting for the GPU; `NaN`
@@ -1894,4 +2050,89 @@ fn off_screen_gradients_shadows_and_shapes_cost_no_quads() {
             list.len() - near.len()
         );
     }
+}
+
+/// A 20 px icon with its corner at `(x, y)`, one side moved by `bend`.
+fn icon(x: f32, y: f32, bend: f32, color: Color) -> DisplayCommand {
+    use rustkit_layout::path_data::Segment;
+    let outline = vec![
+        Segment::Line((x, y)),
+        Segment::Line((x + 20.0, y + bend)),
+        Segment::Cubic((x + 18.0, y + 9.0), (x + 15.0, y + 14.0), (x + 10.0, y + 20.0)),
+    ];
+    let shape = rustkit_layout::PathShape::new(vec![outline], false, false).expect("a shape");
+    DisplayCommand::FillPath { shape: Arc::new(shape), paint: rustkit_layout::PathPaint::Color(color) }
+}
+
+#[test]
+fn a_page_of_icons_is_one_draw_and_their_masks_are_kept() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let mut r = renderer(&gpu);
+    let icons = |bend: f32| -> Vec<DisplayCommand> {
+        (0..1000)
+            .map(|i| icon((i % 40) as f32 * 25.0, (i / 40) as f32 * 25.0, bend, Color::new((i % 256) as u8, 0, 0, 1.0)))
+            .collect()
+    };
+    let list = icons(4.0);
+    draw(&gpu, &mut r, &list, (0.0, 0.0));
+    let first = r.last_frame_stats();
+    assert_eq!((first.path_masks_rasterized, first.quads, first.draws), (1, 1000, 1));
+    // Four vertices and six indices an icon.
+    assert_eq!(first.bytes_uploaded, 1000 * (4 * 32 + 6 * 4));
+    // A scroll by parts of a pixel lands on whole ones.
+    for step in 0..60 {
+        draw(&gpu, &mut r, &list, (0.0, step as f32 * 1.3));
+        assert_eq!(r.last_frame_stats().path_masks_rasterized, 0, "at step {step}");
+    }
+    // One that moves every frame costs its own mask and no other.
+    for frame in 0..60 {
+        let mut list = list.clone();
+        list.push(icon(500.0, 700.0, 5.0 + frame as f32 / 8.0, Color::BLACK));
+        draw(&gpu, &mut r, &list, (0.0, 0.0));
+        let stats = r.last_frame_stats();
+        assert_eq!((stats.path_masks_rasterized, stats.draws), (1, 1), "frame {frame}");
+        assert!(stats.path_mask_texels <= 34 * 34);
+    }
+}
+
+#[test]
+fn outlines_keep_their_place_among_the_other_shapes() {
+    let Some(gpu) = gpu() else {
+        eprintln!("SKIP: no GPU adapter");
+        return;
+    };
+    let grey = |v: u8| Color::new(v, v, v, 1.0);
+    let mut r = renderer(&gpu);
+    let stroke = DisplayCommand::Line { x1: 100.0, y1: 105.0, x2: 130.0, y2: 105.0, color: grey(200), width: 4.0 };
+    let list = vec![
+        fill(90.0, 90.0, 50.0, 50.0, grey(100)),
+        icon(100.0, 100.0, 0.0, grey(0)),
+        stroke,
+        icon(103.0, 100.0, 0.0, grey(50)),
+        fill(108.0, 101.0, 4.0, 2.0, grey(150)),
+        // Cut by a clip, and faded.
+        DisplayCommand::PushClip(Rect::new(300.0, 100.0, 10.0, 30.0)),
+        icon(300.0, 100.0, 0.0, grey(0)),
+        DisplayCommand::PopClip,
+        DisplayCommand::PushOpacity(0.5),
+        icon(400.0, 100.0, 0.0, grey(0)),
+        DisplayCommand::PopOpacity,
+    ];
+    let px = draw(&gpu, &mut r, &list, (0.0, 0.0));
+    let at = |x: usize, y: usize| px[(y * VIEW_W as usize + x) * 4];
+    assert_eq!(at(95, 95), 100, "the box");
+    assert_eq!(at(102, 101), 0, "the first icon over it");
+    assert_eq!(at(127, 105), 200, "the line past both icons");
+    assert_eq!(at(104, 104), 200, "the line over the first icon");
+    assert_eq!(at(112, 105), 50, "the second icon over the line");
+    assert_eq!(at(109, 101), 150, "the second box over the second icon");
+    assert_eq!((at(305, 102), at(312, 102)), (0, 255), "cut at the clip's edge");
+    assert!((127..=128).contains(&at(410, 102)), "half faded: {}", at(410, 102));
+    // The line joins the icons' batch; only the box over an icon needs a flush.
+    let without: Vec<DisplayCommand> = list[..4].to_vec();
+    draw(&gpu, &mut r, &without, (0.0, 0.0));
+    assert_eq!(r.last_frame_stats().batch_flushes, 1);
 }

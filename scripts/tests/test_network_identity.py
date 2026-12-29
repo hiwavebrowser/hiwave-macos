@@ -33,6 +33,15 @@ def tracked_sources():
             yield rel
 
 
+def hiwave_version():
+    """HIWAVE_VERSION is env!("CARGO_PKG_VERSION"): the workspace's Cargo version."""
+    if 'pub const HIWAVE_VERSION: &str = env!("CARGO_PKG_VERSION");' not in IDENTITY_RS.read_text():
+        raise AssertionError("HIWAVE_VERSION no longer reads the Cargo version")
+    m = re.search(r'^\[workspace\.package\]\s*\n(?:[^\[].*\n)*?version\s*=\s*"([^"]+)"',
+                  (REPO / "Cargo.toml").read_text(), re.M)
+    return m.group(1)
+
+
 def rust_const(name):
     m = re.search(r"pub const %s: [^=]+= ([^;]+);" % name, IDENTITY_RS.read_text())
     if not m:
@@ -56,7 +65,7 @@ class NetworkIdentity(unittest.TestCase):
     def test_the_board_probe_sends_the_profile(self):
         sys.path.insert(0, str(REPO / "scripts"))
         import realsite_board  # noqa: E402
-        major, version = rust_const("CHROME_COMPAT_MAJOR"), rust_const("HIWAVE_VERSION")
+        major, version = rust_const("CHROME_COMPAT_MAJOR"), hiwave_version()
         ua = realsite_board.PRODUCT_UA
         self.assertIn(" AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%s.0.0.0 Safari/537.36 " % major, ua)
         self.assertTrue(ua.endswith(" HiWave/%s" % version), ua)
@@ -64,7 +73,7 @@ class NetworkIdentity(unittest.TestCase):
     def test_the_doc_freezes_the_values_the_code_uses(self):
         doc = DOC.read_text()
         self.assertIn("Chrome/%s.0.0.0" % rust_const("CHROME_COMPAT_MAJOR"), doc)
-        self.assertIn("HiWave/%s" % rust_const("HIWAVE_VERSION"), doc)
+        self.assertIn("HiWave/%s" % hiwave_version(), doc)
 
 
 if __name__ == "__main__":

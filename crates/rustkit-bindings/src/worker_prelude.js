@@ -6,8 +6,9 @@
 (function (g) {
     'use strict';
     var out = g.__rk_worker_out, closeHost = g.__rk_worker_close, errorHost = g.__rk_worker_error, fetchHost = g.__rk_worker_fetch;
+    var nowHost = g.__rk_worker_now;
     // Held here; the worker's own script does not get them.
-    delete g.__rk_worker_out; delete g.__rk_worker_close; delete g.__rk_worker_error; delete g.__rk_worker_fetch;
+    delete g.__rk_worker_out; delete g.__rk_worker_close; delete g.__rk_worker_error; delete g.__rk_worker_fetch; delete g.__rk_worker_now;
     // The structured clone helper (structured_clone.js, evaluated just before this): held here, not left on
     // the worker's global scope.
     var sc = g.__rk_sc;
@@ -187,6 +188,11 @@
 
     hide('self', g);
     hide('name', '');
+    var timeOrigin = Date.now();
+    hide('performance', {
+        timeOrigin: timeOrigin,
+        now: function now() { return typeof nowHost === 'function' ? nowHost() : Date.now() - timeOrigin; }
+    });
     hide('postMessage', function postMessage(message, transfer) {
         if (arguments.length < 1) throw new TypeError("Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': 1 argument required, but only 0 present.");
         if (closing) return;
@@ -211,10 +217,12 @@
         g.name = String(name);
         var loc = JSON.parse(locJson), ua = loc.ua || '';
         // `ua` carries the page's user agent for `navigator`; WorkerLocation has no such member.
+        var langs = Object.freeze(Array.isArray(loc.langs) && loc.langs.length ? loc.langs : ['en-US']);
         delete loc.ua;
+        delete loc.langs;
         loc.toString = function () { return loc.href; };
         hide('location', loc);
-        hide('navigator', { userAgent: ua, appVersion: ua.replace(/^Mozilla\//, ''), hardwareConcurrency: 1, onLine: true, language: 'en-US', languages: ['en-US'] });
+        hide('navigator', { userAgent: ua, appVersion: ua.replace(/^Mozilla\//, ''), hardwareConcurrency: 1, onLine: true, language: langs[0], languages: langs });
     });
     hide('__rk_worker_dispatch', function (json) {
         if (closing) return;

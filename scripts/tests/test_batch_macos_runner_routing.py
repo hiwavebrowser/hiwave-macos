@@ -140,7 +140,9 @@ def test_exactly_the_routed_jobs_are_routed_and_the_copies_are_identical():
             f"{file_name}: jobs with an expression in runs-on: {sorted(with_expression)}; "
             f"want exactly {sorted(names)}"
         )
-    copies = {name: job["runs-on"] for name, job in _routed().items()}
+    # Identical but for the job's own switch variable.
+    copies = {name: job["runs-on"].replace(f"vars.{routing.switch_of(name)} ", f"vars.{routing.SWITCH} ")
+              for name, job in _routed().items()}
     distinct = set(copies.values())
     assert len(distinct) == 1, f"the routing expression differs between jobs: {copies}"
 
@@ -170,8 +172,8 @@ def test_no_other_workflow_file_has_an_expression_in_runs_on():
 def test_the_self_hosted_runner_needs_both_conditions_and_falls_back_to_macos15():
     for name, job in _routed().items():
         parts = routing.assert_guarded_routing(job["runs-on"], name)
-        assert sorted(parts["conditions"]) == sorted(routing.CONDITIONS), (name, parts["conditions"])
-        for condition in routing.CONDITIONS:
+        assert sorted(parts["conditions"]) == sorted(routing.conditions_of(name)), (name, parts["conditions"])
+        for condition in routing.conditions_of(name):
             assert condition in job["runs-on"], f"{name}: runs-on lacks `{condition}`"
         assert job["runs-on"].rstrip().endswith("|| 'macos-15' }}"), (
             f"{name}: runs-on does not end in the macos-15 fallback: {job['runs-on']!r}"
@@ -199,12 +201,21 @@ def test_the_conditions_send_every_non_fork_run_and_no_fork_run_to_the_self_host
     ]
     for name, job in _routed().items():
         for switch, event, head, want in runs:
-            got = routing.routes_to_self_hosted(job["runs-on"], switch=switch, event=event,
+            got = routing.routes_to_self_hosted(name, job["runs-on"], switch=switch, event=event,
                                                 head_repo=head, repository=repo)
             assert got is want, (
                 f"{name}: switch={switch!r} event={event} head={head!r}: "
                 f"{'self-hosted' if got else 'GitHub-hosted'}, want {'self-hosted' if want else 'GitHub-hosted'}"
             )
+
+
+def test_the_compile_job_and_the_heavy_suites_are_switched_apart():
+    for name, job in _routed().items():
+        for switch, other in ((None, "on"), ("on", None)):
+            got = routing.routes_to_self_hosted(name, job["runs-on"], switch=switch, other_switch=other,
+                                                event="push", head_repo=None)
+            assert got is (switch == "on"), f"{name} follows the other jobs' switch"
+    assert {n for n in _routed() if routing.switch_of(n) == "AFTERMATH_COMPILE"} == {"f1-test-compile"}
 
 
 def test_no_secret_reaches_a_routed_job():
@@ -301,7 +312,9 @@ def test_the_target_dir_script_pins_its_path_its_limits_and_its_one_rm():
     assert lines.count(f"max_used_gb={routing.MAX_USED_GB}") == 1, f"the size cap is not {routing.MAX_USED_GB} GB"
     assert lines.count(f"min_free_gb={routing.MIN_FREE_GB}") == 1, f"the free-space floor is not {routing.MIN_FREE_GB} GB"
     assert lines.count(f"max_total_gb={routing.MAX_TOTAL_GB}") == 1, f"the total cap is not {routing.MAX_TOTAL_GB} GB"
-    for variable in ("max_used_gb=", "max_total_gb=", "min_free_gb=", "runner=", "target="):
+    assert lines.count(f"cargo_jobs={routing.CARGO_JOBS}") == 1, f"the job limit is not {routing.CARGO_JOBS}"
+    assert lines.count(routing.CARGO_JOBS_ENV_LINE) == 1, "the script does not pass the job limit on"
+    for variable in ("max_used_gb=", "max_total_gb=", "min_free_gb=", "cargo_jobs=", "runner=", "target="):
         assigned = [line for line in lines if line.startswith(variable)]
         assert len(assigned) == 1, f"`{variable}` is assigned {len(assigned)} times: {assigned}"
     assert routing.TARGET_DIR_ASSIGNMENT in lines, f"the target dir is not `{routing.TARGET_DIR_ASSIGNMENT}`"
@@ -433,7 +446,7 @@ def _run_target_dir_script(home="real", used_kb=13 * GB_KB, free_kb=400 * GB_KB,
 
 def _assert_chose_the_target_dir_and_printed_no_path(label, result):
     assert result["rc"] == 0, f"{label}: the script failed (rc={result['rc']})\n{result['out']}"
-    assert result["env"] == [f"CARGO_TARGET_DIR={result['target']}"], f"{label}: $GITHUB_ENV got {result['env']}"
+    assert result["env"] == [f"CARGO_BUILD_JOBS={routing.CARGO_JOBS}", f"CARGO_TARGET_DIR={result['target']}"], f"{label}: $GITHUB_ENV got {result['env']}"
     assert result["target"].startswith(result["home"] + "/ci-target-"), result["target"]
     assert result["sibling_exists"], f"{label}: something beside this runner's target dir was deleted"
     assert result["home"] not in result["out"] and "ci-target" not in result["out"], (
@@ -526,8 +539,8 @@ def test_each_runner_gets_its_own_target_dir():
         second = _run_target_dir_script(runner="aftermath-2.b_c")
         for label, result in (("first runner", first), ("second runner", second)):
             _assert_chose_the_target_dir_and_printed_no_path(label, result)
-        assert first["env"][0].endswith(f"/ci-target-{RUNNER}"), first["env"]
-        assert second["env"][0].endswith("/ci-target-aftermath-2.b_c"), second["env"]
+        assert first["env"][-1].endswith(f"/ci-target-{RUNNER}"), first["env"]
+        assert second["env"][-1].endswith("/ci-target-aftermath-2.b_c"), second["env"]
     except NoBash as exc:
         _skip_or_raise(exc)
 

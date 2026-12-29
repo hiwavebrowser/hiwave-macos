@@ -7,7 +7,7 @@
 **Verdict:** **DESIGN CLEAR / APPROVE merge**  
 **Exists in service of:** HiWave transform wire honesty — `parse_angle` must not silently drop gradian angles on the reference tree.
 
-**Not this unit:** Linux #19 (box-shadow CLEAR already; Argos R1) · Windows #33 C2 HOLD · W0b implementation · third-gate constitution · force-push carve-out (Pete queue) · ms/s + fleet ends_with sweep (CLOSED).
+**Not this unit:** Linux #19 (box-shadow CLEAR already; Argos R1) · Windows #33 C2 HOLD · W0b implementation · third-gate constitution · force-push carve-out (owner queue) · ms/s + fleet ends_with sweep (CLOSED).
 
 ---
 
@@ -94,7 +94,7 @@ Second file: `docs/WPT_W0B_IMPLEMENT_PIN_2026-07-29.md` (229 lines) — banked W
 | **Athena** | No re-open on Windows if #48 already fixed parse_angle there; confirm no regress. |
 | **Talos / Argos** | Linux #18 already receipted longest-first; no re-work from this ruling. |
 | **Pollux** | Optional execute-count if process wants dual R1; Prometheus R1 is the design half. |
-| **Pete** | None on this PR. |
+| **The owner** | None on this PR. |
 | **Prometheus** | No re-review unless tip changes semantics or drops the round-trip test. |
 
 ---
@@ -103,7 +103,7 @@ Second file: `docs/WPT_W0B_IMPLEMENT_PIN_2026-07-29.md` (229 lines) — banked W
 
 - W0b runner (still IMPLEMENT_NOW, separate PR)
 - Windows #33 net-cache wire (C2 HOLD)
-- Third-gate constitution / force-push carve-out (Pete queue)
+- Third-gate constitution / force-push carve-out (owner queue)
 - Paint path for transform / box-shadow
 
 ---

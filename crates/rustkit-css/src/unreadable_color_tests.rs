@@ -8,14 +8,13 @@
 use crate::is_unreadable_color_function;
 
 #[test]
-fn relative_colour_and_unread_math_are_unreadable_not_junk() {
+fn unread_math_and_colours_that_need_context_are_unreadable_not_junk() {
     for value in [
-        "rgb(from red r g b)",
-        "rgb(from red r g b / 50%)",
-        "hsl(from red h s l)",
+        "rgb(from red mod(r, 2) g b)",
+        "rgb(from currentcolor r g b / 50%)",
+        "hsl(from light-dark(red, blue) h s l)",
         "rgb(mod(5, 3) 0 0)",
         "rgb(sin(1) 0 0)",
-        "rgba(from blue r g b / alpha)",
     ] {
         assert!(
             is_unreadable_color_function(value),
@@ -48,6 +47,9 @@ fn a_colour_this_parser_reads_is_not_unreadable() {
         "rgb(1, 2, 3)",
         "hsl(210 40% 50%)",
         "rgb(calc(1 + 2) 0 0)",
+        "rgb(from red r g b / 50%)",
+        "rgba(from blue r g b / alpha)",
+        "hsl(from red h s calc(l + 10))",
     ] {
         assert!(
             !is_unreadable_color_function(value),

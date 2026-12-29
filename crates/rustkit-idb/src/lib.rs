@@ -26,10 +26,16 @@
 //!                     └── IDBRequest
 //! ```
 
+// IndexedDB slice 1 (docs/design/SITE_STORAGE.md): the on-disk layer the new bindings use. The
+// in-memory API below is the old one; it goes once the bindings move over.
+pub mod backend;
+pub mod key;
+pub mod schedule;
+pub mod service;
+
 use hashbrown::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
 use tokio::sync::{mpsc, RwLock};
@@ -72,13 +78,6 @@ pub enum IDBError {
 /// Unique request ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RequestId(u64);
-
-impl RequestId {
-    fn new() -> Self {
-        static COUNTER: AtomicU64 = AtomicU64::new(1);
-        Self(COUNTER.fetch_add(1, Ordering::Relaxed))
-    }
-}
 
 /// Key path for object stores.
 #[derive(Debug, Clone, Serialize, Deserialize)]

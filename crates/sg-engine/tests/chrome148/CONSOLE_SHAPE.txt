@@ -1,0 +1,43 @@
+==== sg-case 73fb23de8217e771
+debug debug/0 false true true true
+error error/0 false true true true
+info info/0 false true true true
+log log/0 false true true true
+warn warn/0 false true true true
+dir dir/0 false true true true
+dirxml dirxml/0 false true true true
+table table/0 false true true true
+trace trace/0 false true true true
+group group/0 false true true true
+groupCollapsed groupCollapsed/0 false true true true
+groupEnd groupEnd/0 false true true true
+clear clear/0 false true true true
+count count/0 false true true true
+countReset countReset/0 false true true true
+assert assert/0 false true true true
+profile profile/0 false true true true
+profileEnd profileEnd/0 false true true true
+time time/0 false true true true
+timeLog timeLog/0 false true true true
+timeEnd timeEnd/0 false true true true
+timeStamp timeStamp/0 false true true true
+context
+createTask createTask/0 false true true true
+memory true
+Symbol(Symbol.toStringTag) console false false true
+debug,error,info,log,warn,dir,dirxml,table,trace,group,groupCollapsed,groupEnd,clear,count,countReset,assert,profile,profileEnd,time,timeLog,timeEnd,timeStamp,context,createTask,memory
+25
+# ok
+==== sg-case 17e0dcbdaf3c5ec4
+false true 0 [object console] true object
+true false true true
+TypeError
+Method Map.prototype.get called on incompatible receiver #<Object>
+# ok
+==== sg-case 00cf646d784609b1
+undefined undefined undefined
+warn undefined | mine a.tag
+5 true false
+memory,extra
+3
+# ok

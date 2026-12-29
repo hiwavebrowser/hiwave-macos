@@ -19,25 +19,34 @@ use crate::{navigate_content, AppState, ChromeUi, NavInitiator, NavOutcome};
 #[derive(Default)]
 pub(crate) struct RecordingContent {
     pub(crate) loads: RefCell<Vec<String>>,
+    /// The URLs the person asked for (`load_asked_by`), and how many loads came before each.
+    pub(crate) by_user: RefCell<Vec<(String, usize)>>,
+    /// Who each `load_url` was asked by.
+    asked_by: RefCell<Vec<NavInitiator>>,
     /// How many times the app gave the page the keyboard (`take_keyboard`).
     pub(crate) keyboard_taken: std::cell::Cell<usize>,
 }
 
 impl ContentWebViewOps for RecordingContent {
-    fn load_url(&self, url: &str) -> Result<(), String> {
+    fn load_url(&self, url: &str, by: NavInitiator) -> Result<(), String> {
+        self.asked_by.borrow_mut().push(by);
         self.loads.borrow_mut().push(format!("url {url}"));
         Ok(())
     }
     fn load_html(&self, html: &str) -> Result<(), String> {
-        let page = if html == crate::ABOUT_HTML { "about" } else { "report" };
+        let page = if html == crate::about_html() { "about" } else { "report" };
         self.loads.borrow_mut().push(format!("html {page}"));
         Ok(())
     }
     fn evaluate_script(&self, _script: &str) -> Result<(), String> {
         Ok(())
     }
-    fn set_bounds(&self, _rect: wry::Rect) -> Result<(), String> {
+    fn set_bounds(&self, _rect: crate::Rect) -> Result<(), String> {
         Ok(())
+    }
+    fn load_asked_by(&self, url: &str, by: rustkit_engine::AskedBy) {
+        assert_eq!(by, rustkit_engine::AskedBy::User);
+        self.by_user.borrow_mut().push((url.to_string(), self.loads.borrow().len()));
     }
     fn take_keyboard(&self) {
         self.keyboard_taken.set(self.keyboard_taken.get() + 1);
@@ -55,7 +64,7 @@ impl ChromeUi for RecordingChrome {
         self.scripts.borrow_mut().push(js.to_string());
         Ok(())
     }
-    fn place(&self, _rect: wry::Rect) {}
+    fn place(&self, _rect: crate::Rect) {}
 }
 
 impl RecordingChrome {
@@ -124,7 +133,7 @@ fn a_page_still_goes_to_web_urls() {
     assert_eq!(outcome, NavOutcome::Followed);
     assert_eq!(loads, vec!["url http://127.0.0.1/next".to_string()]);
     assert!(told);
-    assert_eq!(tab, "http://127.0.0.1/next");
+    assert_eq!(tab, PAGE, "the tab is at its document's URL until the next one is there");
 }
 
 /// The address bar, a menu, the command palette, the tab strip and session
@@ -183,4 +192,82 @@ fn open_page_tab_makes_an_active_tab_for_web_urls_only() {
         assert!(crate::open_page_tab(&state, refused).is_none(), "{refused} became a tab");
     }
     assert_eq!(count(&state), before + 2);
+}
+
+/// OPEN-URL: a link from another app becomes a new, active tab with that URL, the current tab
+/// kept; anything `external_urls::accepted` refuses makes no tab. Run by
+/// `cargo test -p hiwave-app --features rustkit --bin hiwave external_url`.
+#[test]
+fn open_external_url_makes_an_active_tab_for_web_urls_only() {
+    let (state, _dir) = state_with_tab(PAGE);
+    let count = |s: &Arc<Mutex<AppState>>| s.lock().unwrap().shell.list_tabs(None).len();
+    let before = count(&state);
+    let made = crate::open_external_url(&state, "https://example.com/from-mail").expect("a tab");
+    assert_eq!(count(&state), before + 1, "a tab was added, the current one kept");
+    assert_eq!(active_tab_url(&state), "https://example.com/from-mail");
+    assert_eq!(state.lock().unwrap().shell.get_active_tab().map(|t| t.id), Some(made));
+    // WINDOW-CLOSE: the person's tab, not a page's: its page may close it with one entry only.
+    assert!(!state.lock().unwrap().opened_by_page.contains(&made), "another app's link is no page's tab");
+    for refused in ["about:blank", "hiwave://settings", "javascript:alert(1)", "file:///etc/hosts", "data:text/html,x"] {
+        assert!(crate::open_external_url(&state, refused).is_none(), "{refused} became a tab");
+    }
+    assert_eq!(count(&state), before + 1);
+}
+
+/// The engine hears that the person asked for an address typed or picked in the browser, before it
+/// loads, by the address it loads; and nothing of the kind for a page's own navigation.
+#[test]
+fn only_the_browsers_own_navigation_is_the_persons() {
+    for (typed, loaded) in [("https://site.test/a.zip", "https://site.test/a.zip"), ("site.test/a.zip", "https://site.test/a.zip")] {
+        for (initiator, asked) in [(NavInitiator::Browser, vec![(loaded.to_string(), 0)]), (NavInitiator::Page, vec![])] {
+            let (state, _dir) = state_with_tab(PAGE);
+            let content = RecordingContent::default();
+            navigate_content(typed.to_string(), initiator, &state, &content, &RecordingChrome::default());
+            assert_eq!(*content.loads.borrow(), [format!("url {loaded}")]);
+            assert_eq!(*content.by_user.borrow(), asked, "{typed}");
+        }
+    }
+}
+
+/// Which cookies a load sends follows who started it (SameSite): the user, a page, or whoever started the page a
+/// tab shows again.
+#[test]
+fn a_load_says_who_started_it() {
+    use rustkit_engine::LoadBy;
+    for (initiator, by) in [
+        (NavInitiator::Browser, LoadBy::User),
+        (NavInitiator::OtherApp, LoadBy::User),
+        (NavInitiator::Page, LoadBy::Page),
+        (NavInitiator::Shown, LoadBy::Again),
+    ] {
+        let (state, _dir) = state_with_tab(PAGE);
+        let content = RecordingContent::default();
+        navigate_content("http://127.0.0.1/next".into(), initiator, &state, &content, &RecordingChrome::default());
+        assert_eq!(*content.asked_by.borrow(), [initiator]);
+        assert_eq!(initiator.load_by(), by, "{initiator:?}");
+    }
+}
+
+/// A link from another app is the user's, but opens no browser page.
+#[test]
+fn another_app_cannot_open_the_browsers_own_pages() {
+    let (state, _dir) = state_with_tab(PAGE);
+    let content = RecordingContent::default();
+    let outcome = navigate_content("hiwave://settings".into(), NavInitiator::OtherApp, &state, &content, &RecordingChrome::default());
+    assert_eq!(outcome, NavOutcome::Refused);
+    assert!(content.loads.borrow().is_empty());
+}
+
+/// OPEN-URL R2: a `NavigateTab` for a new tab goes to it only while it is the one shown; after a tab
+/// switch got there first it goes nowhere, and the new tab keeps its URL to load when selected.
+#[test]
+fn navigate_tab_goes_only_to_the_tab_still_shown() {
+    let (state, _dir) = state_with_tab(PAGE);
+    let first = state.lock().unwrap().shell.get_active_tab().map(|t| t.id).expect("a tab");
+    let made = crate::open_external_url(&state, "https://example.com/from-mail").expect("a tab");
+    assert!(crate::tab_is_shown(&state, made.0));
+    state.lock().unwrap().shell.set_active_tab(first).expect("switch back");
+    assert!(!crate::tab_is_shown(&state, made.0), "the switch came first");
+    let kept = state.lock().unwrap().shell.list_tabs(None).into_iter().find(|t| t.id == made).map(|t| t.url.to_string());
+    assert_eq!(kept.as_deref(), Some("https://example.com/from-mail"));
 }

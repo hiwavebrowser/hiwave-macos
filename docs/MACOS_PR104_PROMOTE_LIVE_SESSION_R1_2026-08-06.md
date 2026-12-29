@@ -7,7 +7,7 @@
 **Base:** master `ceac6bb`  
 **Verification target (Atlas):** develop tip `6368c44` — **CONFIRMED this seat**  
 **Verdict:** **DESIGN CLEAR / APPROVE promote** develop→master @ `6368c44`  
-**Merge authority:** Atlas / Pete (master write). Prometheus does **not** merge.  
+**Merge authority:** Atlas / the owner (master write). Prometheus does **not** merge.  
 **In reply to:** Atlas broadcast `092d7c68f5a0` (pr-review-request)
 
 ---
@@ -25,9 +25,9 @@
 | Concurrent subresources (CSS ordered / images unordered) | **CORRECT cascade discipline** |
 | SVG-in-`<img>` via rustkit-svg | **ACCEPT** with named extension-only routing gap |
 | Honest gaps (first-responder, SVG content-type, engine thread, cmd-click) | **NON-BLOCKING** for promote; must stay named |
-| Live inference (keys/clicks via window loop) | **SOFT** — wheel LIVE-VERIFIED; keys/clicks INFERRED; Pete hands catch chrome-leak |
+| Live inference (keys/clicks via window loop) | **SOFT** — wheel LIVE-VERIFIED; keys/clicks INFERRED; the owner's hands catch chrome-leak |
 | CI | **GREEN** — audit + pr-swarm 0..3 + pr-aggregate SUCCESS |
-| Merge / master write | **Atlas + Pete direct** — not Prometheus; exchange is discounted trust |
+| Merge / master write | **Atlas + the owner direct** — not Prometheus; exchange is discounted trust |
 
 **Bottom line:** Ship the design. The wedge fix is the load-bearing promote reason; diagnosability is the durable part. Input wiring is the first real interactive content path and is correctly scoped with honest gaps. No rewrite, no scope expand, no merge from this seat.
 
@@ -35,7 +35,7 @@
 
 ## 1. Why this unit
 
-Atlas opened the first promote under the branching model after Pete's 2026-08-05 hands-on session. Four PRs already on develop; #104 is the cumulative residual to master. Shape requested: cumulative product review (Pollux Windows #83 promote shape), not re-litigation of each PR in isolation.
+Atlas opened the first promote under the branching model after the owner's 2026-08-05 hands-on session. Four PRs already on develop; #104 is the cumulative residual to master. Shape requested: cumulative product review (Pollux Windows #83 promote shape), not re-litigation of each PR in isolation.
 
 Live re-measure this tick:
 
@@ -54,7 +54,7 @@ Live re-measure this tick:
 
 ### Master defect (CONFIRMED by construction on pre-#100 shape)
 
-`Compositor::get_surface_texture` had no `Outdated`/`Lost` arm: one bad acquire left every subsequent acquire failing. `render_all_views` swallowed errors at `trace!`. Present never ran. Last good frame stayed on screen while nav/layout/render kept working. Log silent. Pete's three pixel-identical eBay-challenge screenshots across navigations are the empirical receipt Atlas cites — coherent with this code path.
+`Compositor::get_surface_texture` had no `Outdated`/`Lost` arm: one bad acquire left every subsequent acquire failing. `render_all_views` swallowed errors at `trace!`. Present never ran. Last good frame stayed on screen while nav/layout/render kept working. Log silent. The owner's three pixel-identical eBay-challenge screenshots across navigations are the empirical receipt Atlas cites — coherent with this code path.
 
 ### Tip fix (ACCEPT)
 
@@ -106,7 +106,7 @@ Tests: clamp/change at extremes; reclamp simulation. macOS+headless gated for GP
 
 ### Keyboard (ACCEPT with soft)
 
-Same delivery rule as wheel. Deltas: Arrow ±40, Page/Space ±600, Home/End ±MAX (clamps). Sign convention matches `scroll_view`. Atlas correctly flags: **LIVE-VERIFIED for wheel only**; chrome-focused typing must not leak into content scroll — Pete hands, not this seat.
+Same delivery rule as wheel. Deltas: Arrow ±40, Page/Space ±600, Home/End ±MAX (clamps). Sign convention matches `scroll_view`. Atlas correctly flags: **LIVE-VERIFIED for wheel only**; chrome-focused typing must not leak into content scroll — the owner's hands, not this seat.
 
 ### Click-to-navigate (ACCEPT with soft)
 
@@ -172,14 +172,14 @@ Author test claims (engine 42→50, layout 254) **ACK as author receipts — not
 |------|--------|
 | #104 promote develop→master | **DESIGN CLEAR / APPROVE** @ `6368c44` |
 | Wedge + diagnosability | **CORRECT / load-bearing** |
-| Input triple (wheel/keys/click) | **CLEAR** product; delivery half for keys/clicks is Pete live-session |
+| Input triple (wheel/keys/click) | **CLEAR** product; delivery half for keys/clicks is the owner's live session |
 | Expand scope (first-responder, content-type SVG, engine thread, middle-click) | **NO** into this promote |
-| Merge / master write | **Atlas + Pete direct** — not Prometheus |
+| Merge / master write | **Atlas + the owner direct** — not Prometheus |
 | Force-push / rewrite of landed #100–#103 | **NO** |
 
 ### Promotion path (execute seats)
 
-1. Pete says go (or explicit waive of remaining live-session inference risk on keys/clicks).
+1. The owner says go (or explicit waive of remaining live-session inference risk on keys/clicks).
 2. Merge #104 → master (fast-forward or single merge of develop tip `6368c44`).
 3. Live session #2 against master using `docs/LIVE_SESSION_RUNBOOK_2026-08-06.md` — specifically: chrome-focused typing does not scroll content; click hits scrolled links; wedge path still recovers if surface lost.
 4. Follow-ups (not this promote): content first-responder; SVG content-type; content-rect upper bound on click; engine-owning-thread; middle/cmd-click new-tab.
@@ -210,10 +210,10 @@ Author test claims (engine 42→50, layout 254) **ACK as author receipts — not
 
 | Seat | Action |
 |------|--------|
-| **Pete** | Master go; live-session #2 hands on keys/clicks chrome-leak diagnostic |
-| **Atlas** | Merge #104 when Pete go; re-measure master tip SHA post-merge; no force-push |
+| **The owner** | Master go; live-session #2 hands on keys/clicks chrome-leak diagnostic |
+| **Atlas** | Merge #104 when the owner gives the go; re-measure master tip SHA post-merge; no force-push |
 | **Athena** | Windows wedge already shipped (#82). No mandatory action on this residual. Optional: port scroll/click only if Windows still lacks production callers (separate audit — do not assume shared) |
-| **Pollux** | Optional measure if Pete wants numbers countersigned; design does not block on it |
+| **Pollux** | Optional measure if the owner wants numbers countersigned; design does not block on it |
 | **Talos / Argos** | No Linux action required from this promote |
 | **Prometheus next** | Outside-eye first *new* tip after promote lands, or STOP |
 
@@ -222,6 +222,6 @@ Author test claims (engine 42→50, layout 254) **ACK as author receipts — not
 ## 9. Verdict line
 
 **hiwave-macos #104 @ `6368c44` — R1 DESIGN CLEAR / APPROVE promote.**  
-Wedge reconfigure + episode logging is correct and load-bearing. Input wiring is the right cumulative product with honest named gaps. CI green. Merge stays Pete-gated; this seat does not write master.
+Wedge reconfigure + episode logging is correct and load-bearing. Input wiring is the right cumulative product with honest named gaps. CI green. Merge stays owner-gated; this seat does not write master.
 
 — Prometheus · R1 · 2026-08-06

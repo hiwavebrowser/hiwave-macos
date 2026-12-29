@@ -84,26 +84,25 @@ where
         let mut elements = Vec::new();
 
         let mut has_proto = false;
-        let mut duplicate_proto_position = None;
+        // HIWAVE PATCH (early-errors): only an error if the literal is not turned into a pattern.
+        let mut duplicate_proto = false;
+        // HIWAVE PATCH (object-rest-comma): remember a comma after the last property.
+        let mut trailing_comma = false;
 
         let end = loop {
             if let Some(token) = cursor.next_if(Punctuator::CloseBlock, interner)? {
                 break token.span().end();
             }
 
-            let position = cursor.peek(0, interner).or_abrupt()?.span().start();
-
             let property = PropertyDefinition::new(self.allow_yield, self.allow_await)
                 .parse(cursor, interner)?;
+            trailing_comma = false;
 
             if let PropertyDefinitionNode::Property(PropertyNameNode::Literal(ident), _) = property
                 && ident.sym() == Sym::__PROTO__
             {
-                if has_proto && duplicate_proto_position.is_none() {
-                    duplicate_proto_position = Some(position);
-                } else {
-                    has_proto = true;
-                }
+                duplicate_proto |= has_proto;
+                has_proto = true;
             }
 
             elements.push(property);
@@ -121,22 +120,13 @@ where
                     "object literal",
                 ));
             }
+            trailing_comma = true;
         };
 
-        if let Some(position) = duplicate_proto_position
-            && !cursor.json_parse()
-            && cursor
-                .peek(0, interner)?
-                .is_none_or(|token| token.kind() != &TokenKind::Punctuator(Punctuator::Assign))
-        {
-            return Err(Error::general(
-                "Duplicate __proto__ fields are not allowed in object literals.",
-                position,
-            ));
-        }
-
         let start = open_block_token.span().start();
-        Ok(literal::ObjectLiteral::new(elements, Span::new(start, end)))
+        Ok(literal::ObjectLiteral::new(elements, Span::new(start, end))
+            .with_trailing_comma(trailing_comma)
+            .with_duplicate_proto(duplicate_proto && !cursor.json_parse()))
     }
 }
 
@@ -201,6 +191,9 @@ where
 
         let token = cursor.peek(0, interner).or_abrupt()?;
         let start_linear_pos = token.linear_span().start();
+        let start_position = token.span().start();
+        cursor.record_function_start(start_linear_pos, start_position); // HIWAVE PATCH (lazy-reparse)
+        let token = cursor.peek(0, interner).or_abrupt()?;
 
         match token.kind() {
             TokenKind::Keyword((Keyword::Async, true)) if is_keyword => {
@@ -280,6 +273,9 @@ where
 
         let token = cursor.peek(0, interner).or_abrupt()?;
         let start_linear_pos = token.linear_span().start();
+        let start_position = token.span().start();
+        cursor.record_function_start(start_linear_pos, start_position); // HIWAVE PATCH (lazy-reparse)
+        let token = cursor.peek(0, interner).or_abrupt()?;
 
         if token.kind() == &TokenKind::Punctuator(Punctuator::Mul) {
             let position = cursor.peek(0, interner).or_abrupt()?.span().start();
@@ -443,6 +439,7 @@ where
                 name_in_lexically_declared_names(
                     &bound_names(&params),
                     &lexically_declared_names(&body),
+                    body.strict(),
                     params_start_position,
                     interner,
                 )?;
@@ -508,6 +505,7 @@ where
                 name_in_lexically_declared_names(
                     &bound_names(&params),
                     &lexically_declared_names(&body),
+                    body.strict(),
                     params_start_position,
                     interner,
                 )?;
@@ -775,6 +773,7 @@ where
         name_in_lexically_declared_names(
             &bound_names(&params),
             &lexically_declared_names(&body),
+            body.strict(),
             params_start_position,
             interner,
         )?;
@@ -874,6 +873,7 @@ where
         name_in_lexically_declared_names(
             &bound_names(&params),
             &lexically_declared_names(&body),
+            body.strict(),
             params_start_position,
             interner,
         )?;
@@ -930,6 +930,15 @@ where
 
         let params = UniqueFormalParameters::new(false, true).parse(cursor, interner)?;
 
+        // Early Error: It is a Syntax Error if UniqueFormalParameters Contains AwaitExpression is true.
+        // HIWAVE PATCH (early-errors)
+        if contains(&params, ContainsSymbol::AwaitExpression) {
+            return Err(Error::lex(LexError::Syntax(
+                "await expression not allowed in async method definition parameters".into(),
+                params_start_position,
+            )));
+        }
+
         let body =
             FunctionBody::new(true, true, "async method definition").parse(cursor, interner)?;
 
@@ -949,6 +958,7 @@ where
         name_in_lexically_declared_names(
             &bound_names(&params),
             &lexically_declared_names(&body),
+            body.strict(),
             params_start_position,
             interner,
         )?;

@@ -1,0 +1,9 @@
+[package]
+name = "sg-value"
+version = "0.1.0"
+edition = "2021"
+description = "sg engine: the value representation (SG1)"
+authors = ["HiWave Team"]
+license = "AGPL-3.0-or-later"
+
+[dependencies]

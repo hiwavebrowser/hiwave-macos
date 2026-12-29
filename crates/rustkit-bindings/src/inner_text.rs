@@ -168,8 +168,8 @@ enum Space {
 fn space_of(node: &Rc<Node>, style: StyleOf) -> Space {
     if let Some(ws) = node.parent().and_then(|p| style(&p)).and_then(|c| c.white_space) {
         return match ws.as_str() {
-            "pre" | "pre-wrap" | "break-spaces" => Space::Preserve,
-            "pre-line" => Space::PreLine,
+            "pre" | "pre-wrap" | "break-spaces" | "break-spaces nowrap" => Space::Preserve,
+            "pre-line" | "preserve-breaks nowrap" => Space::PreLine,
             _ => Space::Collapse,
         };
     }

@@ -19,9 +19,11 @@ use std::sync::LazyLock;
 pub const CHROME_COMPAT_MAJOR: u32 = 148;
 
 /// HiWave's product version in the `HiWave/` token and the `HiWave` brand's
-/// full version: the last promoted release (V1.7.1). The release promotion
-/// PR bumps it.
-pub const HIWAVE_VERSION: &str = "1.7.1";
+/// full version: the workspace's Cargo version, the one version the app,
+/// Info.plist and the DMG carry. The release promotion PR bumps
+/// `[workspace.package] version` with CHANGELOG.md (a test checks they agree).
+/// The build's commit is not part of it: it is on the About page only.
+pub const HIWAVE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// `navigator.vendor`, as every Chromium-family browser reports it.
 pub const NAVIGATOR_VENDOR: &str = "Google Inc.";
@@ -123,14 +125,30 @@ pub fn client_hint_headers(user_agent: &str) -> Option<[(&'static str, String); 
     })
 }
 
-/// Whether a request to this scheme and host carries client hints:
-/// Chromium sends them to potentially trustworthy origins only (https, and
-/// http to loopback).
+/// Whether a request to this scheme and host carries client hints (and, on
+/// the HTTP/1 path, Fetch Metadata): Chromium sends them to potentially
+/// trustworthy origins only (Secure Contexts §3.1): https, wss, file, and
+/// http/ws to a loopback host.
 pub fn sends_client_hints(scheme: &str, host: &str) -> bool {
-    scheme == "https"
-        || scheme == "wss"
-        || (matches!(scheme, "http" | "ws")
-            && (host == "localhost" || host == "127.0.0.1" || host == "[::1]" || host == "::1"))
+    match scheme {
+        "https" | "wss" | "file" => true,
+        "http" | "ws" => is_loopback_host(host),
+        _ => false,
+    }
+}
+
+/// 127.0.0.0/8, ::1, `localhost` and any `*.localhost` name (the final dot
+/// optional, as Chromium's `IsLocalHostname`).
+fn is_loopback_host(host: &str) -> bool {
+    let name = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    if name == "localhost" || name.ends_with(".localhost") {
+        return true;
+    }
+    if let Ok(v4) = name.parse::<std::net::Ipv4Addr>() {
+        return v4.is_loopback();
+    }
+    let bare = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    bare.parse::<std::net::Ipv6Addr>().is_ok_and(|v6| v6.is_loopback())
 }
 
 fn json_str(s: &str) -> String {
@@ -236,5 +254,21 @@ mod tests {
         assert!(sends_client_hints("http", "localhost"));
         assert!(sends_client_hints("http", "127.0.0.1"));
         assert!(!sends_client_hints("http", "example.com"));
+    }
+
+    /// Secure Contexts §3.1 "potentially trustworthy": all of 127.0.0.0/8,
+    /// `localhost` and every `*.localhost` name (with or without the final
+    /// dot), and `file:`. Run by `cargo test -p rustkit-common`.
+    #[test]
+    fn every_loopback_name_and_file_is_potentially_trustworthy() {
+        for host in ["127.0.0.2", "127.255.255.254", "app.localhost", "a.b.localhost", "localhost.", "app.localhost.", "[::1]"] {
+            assert!(sends_client_hints("http", host), "{host}");
+            assert!(sends_client_hints("ws", host), "{host}");
+        }
+        assert!(sends_client_hints("file", ""));
+        for host in ["128.0.0.1", "126.255.255.255", "localhost.example", "notlocalhost", "xlocalhost", "[::2]", "0.0.0.0"] {
+            assert!(!sends_client_hints("http", host), "{host}");
+        }
+        assert!(!sends_client_hints("ftp", "localhost"));
     }
 }

@@ -77,4 +77,4 @@ With `default-features = false`, `cargo tree -e normal` for wasmi 2.0.0 is: `was
 
 ## Where this leaves the plan
 
-Option A (Boa's buffer backs the wasm memory) on wasmi is confirmed feasible, so no runtime change and no Boa `ArrayBuffer` redesign (option B) is needed. W1 can start: the new `rustkit-wasm` crate, with wasmi as the one new dependency behind a cargo feature that is off by default, and its `THIRD_PARTY_NOTICES` entry in the same PR. The decisions the plan left for Pete (a new third-party dependency, order against other rows) are for the live Atlas session or Pete to confirm before that PR.
+Option A (Boa's buffer backs the wasm memory) on wasmi is confirmed feasible, so no runtime change and no Boa `ArrayBuffer` redesign (option B) is needed. W1 can start: the new `rustkit-wasm` crate, with wasmi as the one new dependency behind a cargo feature that is off by default, and its `THIRD_PARTY_NOTICES` entry in the same PR. The decisions the plan left for the owner (a new third-party dependency, order against other rows) are for the live Atlas session or the owner to confirm before that PR.

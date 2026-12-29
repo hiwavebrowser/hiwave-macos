@@ -1,18 +1,18 @@
-# Live testing session — runbook (Pete drives, Atlas observes)
+# Live testing session — runbook (owner drives, Atlas observes)
 
-> Target: tomorrow evening, Pete's window. One command to start; everything
-> else is Pete using the browser like a human while Atlas reads the log live.
+> Target: tomorrow evening, the owner's window. One command to start; everything
+> else is the owner using the browser like a human while Atlas reads the log live.
 
-## Start (Pete, one command)
+## Start (owner, one command)
 
 ```bash
-cd ~/Repos/hiwave-macos && git pull && ./scripts/pete-session.sh --release
+cd ~/Repos/hiwave-macos && git pull && ./scripts/hand-session.sh --release
 ```
 
 Atlas tails `hiwave-sessions/<ts>/run.log` live from the session. On quit,
 `triage.md` lands automatically.
 
-## What changed since Pete's last run
+## What changed since the owner's last run
 
 | Symptom from last run | State now |
 |---|---|
@@ -37,7 +37,7 @@ Atlas tails `hiwave-sessions/<ts>/run.log` live from the session. On quit,
    - Expected buckets from the smoke: eBay-class tabs **403 at the network layer**
      (bot walls — engine-side UA/headers work, not rendering); x.com-class load.
 6. **Open `about`** — the known-good page; confirms the baseline still holds.
-7. **Anything Pete wants** — free play is the point; the triage catches what
+7. **Anything the owner wants** — free play is the point; the triage catches what
    narration misses.
 
 ## What Atlas watches for live
@@ -62,4 +62,4 @@ Atlas tails `hiwave-sessions/<ts>/run.log` live from the session. On quit,
 
 Atlas: triage → one prioritized bug list → next PRs, community-corpus fixtures
 for any page-shaped findings, and the go/no-go read on the community call gate
-(tabs + chrome UI) per Pete's plan.
+(tabs + chrome UI) per the owner's plan.

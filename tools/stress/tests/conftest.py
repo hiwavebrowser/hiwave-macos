@@ -19,3 +19,10 @@ def timed_lock_in_tmp(monkeypatch, tmp_path):
     """Runs made by the tests (run.main() in this process) take a timed-run lock in the test's tmp dir, never the
     machine's ~/.claude/timed-run.lock, which a real timed run may hold."""
     monkeypatch.setattr(run, "TIMED_LOCK", tmp_path / "timed-run.lock")
+
+
+@pytest.fixture(autouse=True)
+def short_deny_canary_wait(monkeypatch):
+    """Runs made by the tests look for the sandbox deny log's canary once, not for 20 s: on a machine that reports no
+    sandbox denials every run.main() would otherwise wait the whole 20 s (and claim nothing, as it should)."""
+    monkeypatch.setattr(run, "DENY_CANARY_WAIT_S", 0.0)

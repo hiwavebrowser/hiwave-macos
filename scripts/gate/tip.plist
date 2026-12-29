@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The full gate on develop's tip (scripts/gate/tip.py): a poll every ten minutes; tip.py's SLOTS says when a run is due and which set.
+     A due run goes before what waits, and the lanes start nothing until it has run. Between the slots one starts when develop has
+     moved and nothing builds or waits to. By hand, in $GATE_STATE_DIR: tip-skip-<yyyymmdd>-<night|day|HHMM> skips,
+     tip-report-only-<yyyymmdd> lets that day's runs set no base. 01:50 queues the stress nightly with the full real window x2
+     ($HOME/periodic.sh). A run is skipped when develop has not moved since the last complete one.
+     Install on the gate machine (launchd does not expand $HOME), from a clone kept on develop:
+       sed "s|__HOME__|$HOME|g; s|__REPO__|<that clone>|g" scripts/gate/tip.plist > ~/Library/LaunchAgents/com.hiwave.tip-gate.plist
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hiwave.tip-gate.plist
+     Remove: launchctl bootout gui/$(id -u)/com.hiwave.tip-gate -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.hiwave.tip-gate</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__HOME__/.venvs/gate/bin/python</string>
+    <string>__REPO__/scripts/gate/tip.py</string>
+    <string>poll</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Minute</key><integer>0</integer></dict>
+    <dict><key>Minute</key><integer>10</integer></dict>
+    <dict><key>Minute</key><integer>20</integer></dict>
+    <dict><key>Minute</key><integer>30</integer></dict>
+    <dict><key>Minute</key><integer>40</integer></dict>
+    <dict><key>Minute</key><integer>50</integer></dict>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>__HOME__/.venvs/gate/bin:/opt/homebrew/bin:/usr/bin:/bin</string>
+    <key>GATE_STATE_DIR</key><string>__HOME__/repos/gate-state</string>
+  </dict>
+  <key>StandardOutPath</key><string>__HOME__/repos/gate-state/tip.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/repos/gate-state/tip.log</string>
+</dict>
+</plist>

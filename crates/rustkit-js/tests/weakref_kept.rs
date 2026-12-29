@@ -7,8 +7,8 @@
 use rustkit_js::{JsRuntime, JsValue};
 
 fn collect() {
-    boa_gc::force_collect();
-    boa_gc::force_collect();
+    rustkit_js::collect();
+    rustkit_js::collect();
 }
 
 fn gone(rt: &mut JsRuntime) -> bool {

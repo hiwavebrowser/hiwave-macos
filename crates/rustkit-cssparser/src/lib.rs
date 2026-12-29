@@ -8,6 +8,9 @@
 
 use thiserror::Error;
 
+mod property_alias;
+pub use property_alias::{alias_value, canonical_property, RENAMED_ALIASES, WEBKIT_ALIASES};
+
 /// Errors that can occur while parsing CSS.
 #[derive(Error, Debug, Clone)]
 pub enum ParseError {
@@ -59,7 +62,7 @@ pub struct StylesheetAst {
     /// Layer order is the order names are FIRST declared (CSS Cascade 5
     /// §6.4.3), and a statement can declare a layer before any rule is in it.
     pub layer_statements: Vec<LayerStatementAst>,
-    /// What each `@keyframes` says about `opacity`, in source order.
+    /// Animation definitions in source order, with their media conditions.
     pub keyframes: Vec<KeyframesAst>,
 }
 
@@ -70,6 +73,9 @@ pub struct StylesheetAst {
 #[derive(Debug, Clone, PartialEq)]
 pub struct KeyframesAst {
     pub name: String,
+    /// Enclosing media query lists, outermost first. All must match for
+    /// this definition to compete with others of the same name.
+    pub media: Vec<String>,
     pub first: Option<f32>,
     pub last: Option<f32>,
     pub frames: Vec<KeyframeAst>,
@@ -164,6 +170,7 @@ fn at_block_kind(prelude: &str) -> AtBlock {
 fn keyframes_opacity(name: String, body: &str) -> Option<KeyframesAst> {
     let mut frames = KeyframesAst {
         name,
+        media: Vec::new(),
         first: None,
         last: None,
         frames: Vec::new(),
@@ -426,7 +433,8 @@ fn supports_declaration(prop: &str, value: &str) -> bool {
     if prop.starts_with("--") {
         return prop.len() > 2;
     }
-    let prop = prop.to_ascii_lowercase();
+    let value = alias_value(prop, &value).into_owned();
+    let prop = canonical_property(prop).into_owned();
     let ident = prop
         .trim_start_matches('-')
         .chars()
@@ -453,6 +461,14 @@ fn supports_declaration(prop: &str, value: &str) -> bool {
         "inherit" | "initial" | "unset" | "revert" | "revert-layer"
     ) {
         return true;
+    }
+    // Known only at computed-value time, so any property takes them (Chrome 148, css_env_cases.json).
+    if value.contains("var(") || value.contains("env(") {
+        return true;
+    }
+    // iOS 11's name for `env()`, which Chrome never took.
+    if value.contains("constant(") {
+        return false;
     }
     match prop.as_str() {
         "display" => supports_display(&value),
@@ -941,9 +957,12 @@ fn merge_block(
     layer: Option<String>,
 ) {
     let base = out.rules.len();
-    // An `@keyframes` is carried whatever `@media` it sits in: only a box that
-    // names it reads it, and a wrong width costs less than a lost rule.
-    out.keyframes.extend(inner.keyframes);
+    for mut keyframes in inner.keyframes {
+        if let Some(m) = &media {
+            keyframes.media.insert(0, m.clone());
+        }
+        out.keyframes.push(keyframes);
+    }
     if let Some(name) = &layer {
         // The block declares its layer where it opens, even when it is empty.
         out.layer_statements.push(LayerStatementAst {
@@ -1106,8 +1125,8 @@ fn flush_decl(
 
     let (value, important) = strip_important(value_raw);
     decls.push(DeclarationAst {
-        property: property.to_string(),
-        value: value.to_string(),
+        property: canonical_property(property).into_owned(),
+        value: alias_value(property, value).into_owned(),
         important,
     });
 
@@ -1299,7 +1318,8 @@ mod tests {
         let ast = parse_stylesheet(&css).expect("parse");
         let decls = &ast.rules[0].declarations;
         let names: Vec<&str> = decls.iter().map(|d| d.property.as_str()).collect();
-        assert_eq!(names, ["-webkit-mask-image", "mask", "background-color"]);
+        // The alias is the real property from here on.
+        assert_eq!(names, ["mask-image", "mask", "background-color"]);
         assert_eq!(decls[0].value, format!("url(\"{svg}\")"));
         assert_eq!(decls[1].value, format!("url(\"{svg}\") no-repeat 50% / contain"));
     }
@@ -1945,6 +1965,22 @@ mod tests {
             frames("@-webkit-keyframes w { to { opacity: .25 } }"),
             vec![("w".to_string(), None, Some(0.25))]
         );
+    }
+
+    #[test]
+    fn keyframes_keep_nested_media_queries_in_source_order() {
+        let sheet = parse_stylesheet(
+            "@media screen {
+                @media (min-width: 500px) { @-webkit-keyframes x { to { opacity: 0 } } }
+                @keyframes x { to { opacity: .5 } }
+            }
+            @keyframes x { to { opacity: 1 } }",
+        )
+        .expect("parse");
+        assert_eq!(sheet.keyframes.len(), 3);
+        assert_eq!(sheet.keyframes[0].media, ["screen", "(min-width: 500px)"]);
+        assert_eq!(sheet.keyframes[1].media, ["screen"]);
+        assert!(sheet.keyframes[2].media.is_empty());
     }
 
     /// S13b: the engine runs `@keyframes`, so every block is kept with its

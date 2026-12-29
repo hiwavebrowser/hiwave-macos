@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>DT1 link</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #00ff00; }
+  a, button { display: block; width: 100%; height: 50vh; margin: 0; border: 0; background: #00ff00; font-size: 24px; }
+</style>
+<!-- The upper half is a link to /dt1/<kind>, in this tab or another; the lower half answers a click. -->
+<a id="a">file</a><button id="b">page</button>
+<script>
+  var ask = new URLSearchParams(location.search), a = document.getElementById('a');
+  a.href = '/dt1/' + ask.get('kind');
+  if (ask.get('target')) a.target = ask.get('target');
+  document.getElementById('b').onclick = function () { fetch('/beacon?dt1-other'); };
+  fetch('/beacon?dt1-ready');
+</script>

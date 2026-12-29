@@ -1,7 +1,7 @@
 //! Media query evaluation (Media Queries 4) against a static viewport.
 //!
 //! The environment is the one the real-site board pins Chrome to: a screen
-//! of the given size, device pixel ratio 1, light colour scheme, a fine
+//! of the given size, device pixel ratio 1 times the page zoom, light colour scheme, a fine
 //! hover-capable pointer, no reduced-motion preference. Anything this
 //! evaluator does not understand does not match, which is what Chrome does
 //! with an unknown media feature.
@@ -871,7 +871,7 @@ fn actual_value(base: &str, width: f32, height: f32) -> Option<f32> {
         "width" => Some(width),
         "height" => Some(height),
         "aspect-ratio" if height > 0.0 => Some(width / height),
-        "resolution" | "-webkit-device-pixel-ratio" | "-moz-device-pixel-ratio" => Some(1.0),
+        "resolution" | "-webkit-device-pixel-ratio" | "-moz-device-pixel-ratio" => Some(crate::device_scale::get()),
         _ => None,
     }
 }

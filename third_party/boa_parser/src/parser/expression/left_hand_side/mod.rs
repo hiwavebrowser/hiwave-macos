@@ -149,6 +149,7 @@ where
             Ok(None)
         }
 
+        let before = cursor.begin_chain(); // HIWAVE PATCH (expression-depth)
         cursor.set_goal(InputElement::TemplateTail);
 
         let mut lhs: FormalParameterListOrExpression =
@@ -296,6 +297,7 @@ where
             .into();
         }
 
+        cursor.end_chain(before);
         Ok(lhs)
     }
 }

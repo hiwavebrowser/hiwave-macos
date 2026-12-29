@@ -359,11 +359,13 @@ struct EventListener {
     options: AddEventListenerOptions,
 }
 
+type ListenerMap = HashMap<String, Vec<EventListener>>;
+
 /// Event target mixin - manages event listeners for a node.
 #[derive(Default)]
 pub struct EventTarget {
-    /// Listeners keyed by event type.
-    listeners: RefCell<HashMap<String, Vec<EventListener>>>,
+    /// Only nodes with listeners need the table header.
+    listeners: RefCell<Option<Box<ListenerMap>>>,
 }
 
 impl EventTarget {
@@ -385,7 +387,7 @@ impl EventTarget {
         options: AddEventListenerOptions,
     ) {
         let mut listeners = self.listeners.borrow_mut();
-        let list = listeners.entry(event_type.to_string()).or_default();
+        let list = listeners.get_or_insert_with(Default::default).entry(event_type.to_string()).or_default();
         list.push(EventListener { callback, options });
     }
 
@@ -393,14 +395,20 @@ impl EventTarget {
     /// Note: This is simplified - in a full implementation, we'd need to identify listeners somehow.
     pub fn remove_all_listeners(&self, event_type: &str) {
         let mut listeners = self.listeners.borrow_mut();
-        listeners.remove(event_type);
+        if let Some(map) = listeners.as_deref_mut() {
+            map.remove(event_type);
+            if map.is_empty() {
+                *listeners = None;
+            }
+        }
     }
 
     /// Check if there are any listeners for an event type.
     pub fn has_listeners(&self, event_type: &str) -> bool {
         let listeners = self.listeners.borrow();
         listeners
-            .get(event_type)
+            .as_deref()
+            .and_then(|map| map.get(event_type))
             .map(|l| !l.is_empty())
             .unwrap_or(false)
     }
@@ -413,7 +421,7 @@ impl EventTarget {
 
         let mut to_remove = Vec::new();
 
-        if let Some(list) = listeners.get(event_type) {
+        if let Some(list) = listeners.as_deref().and_then(|map| map.get(event_type)) {
             for (i, listener) in list.iter().enumerate() {
                 // Check if listener should fire in this phase
                 let should_fire = match phase {
@@ -447,11 +455,18 @@ impl EventTarget {
         }
 
         let mut listeners = self.listeners.borrow_mut();
-        if let Some(list) = listeners.get_mut(event_type) {
+        let Some(map) = listeners.as_deref_mut() else { return };
+        if let Some(list) = map.get_mut(event_type) {
             // Remove in reverse order to preserve indices
             for i in indices.into_iter().rev() {
                 if i < list.len() {
                     list.remove(i);
+                }
+            }
+            if list.is_empty() {
+                map.remove(event_type);
+                if map.is_empty() {
+                    *listeners = None;
                 }
             }
         }
@@ -461,7 +476,7 @@ impl EventTarget {
 impl std::fmt::Debug for EventTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EventTarget")
-            .field("listener_count", &self.listeners.borrow().len())
+            .field("listener_count", &self.listeners.borrow().as_deref().map_or(0, HashMap::len))
             .finish()
     }
 }
@@ -579,6 +594,36 @@ mod tests {
         let not_cancelable = Event::new("load", false, false);
         not_cancelable.prevent_default();
         assert!(!not_cancelable.default_prevented());
+    }
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn node_table_footprint() {
+        let bytes = std::mem::size_of::<crate::Node>() + 2 * std::mem::size_of::<usize>();
+        eprintln!("node with reference counts: {bytes} bytes");
+        assert!(bytes <= 320, "ordinary node with reference counts: {bytes}");
+    }
+
+    #[test]
+    fn listeners_move_and_release_after_the_last_callback() {
+        let original = EventTarget::new();
+        let replacement = EventTarget::new();
+        let options = AddEventListenerOptions { once: true, ..Default::default() };
+        original.add_event_listener("click", Box::new(|_| {}), options);
+        original.add_event_listener("other", Box::new(|_| {}), Default::default());
+        replacement.adopt_listeners(&original);
+        assert!(!original.has_listeners("click"));
+        let click = DomEvent::mouse("click", true, MouseEventData::default());
+        let indices = replacement.invoke_listeners(&click, EventPhase::AtTarget);
+        assert_eq!(indices, vec![0]);
+        replacement.remove_listeners("click", indices);
+        assert!(!replacement.has_listeners("click"));
+        assert!(replacement.has_listeners("other"));
+        replacement.remove_all_listeners("other");
+        assert!(!replacement.has_listeners("other"));
+        assert!(replacement.listeners.borrow().is_none());
+        replacement.add_event_listener("again", Box::new(|_| {}), Default::default());
+        assert!(replacement.has_listeners("again"));
     }
 
     #[test]

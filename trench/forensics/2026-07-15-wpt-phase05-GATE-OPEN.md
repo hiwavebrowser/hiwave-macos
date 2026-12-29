@@ -1,7 +1,7 @@
 # WPT Phase 0.5 — GATE OPEN (IMPLEMENT pin)
 
 > **Status:** GATE OPEN 2026-07-15 grind tick. Design complete; ready for Atlas **after** #53 merge + atomic text-metrics (or parallel W0a-only docs/manifest anytime).  
-> **Audience:** Atlas (execute), Athena (port runner later), Pete (Friday trendline consumer), Prometheus (outside-eye when PR opens).  
+> **Audience:** Atlas (execute), Athena (port runner later), the owner (Friday trendline consumer), Prometheus (outside-eye when PR opens).  
 > **Exists in service of:** the PLAN.md north star — WPT Tier-1 pass-rate on Fridays, absolute conformance, not “matches Chrome’s bug.”  
 > **Companions:** `trench/LINE_BOX_WPT_ROADMAP.md` · `trench/WPT_TIER1_SUBSET.md` · `trench/PLAN.md` Phase 0.5 · atomic kickoff `2026-07-15-text-metrics-ATOMIC-KICKOFF.md`.  
 > **Not this unit:** DIG-3 form paint · Tank estimator · website Tank · Aleph hero · public re-cuts.
@@ -99,7 +99,7 @@ No engine change. Cannot red-lock CI.
 ### W0c — Friday trendline field (≤0.5 night)
 
 1. Append to `trench/digest-macos.md` template: `WPT Tier-1: K/N (rate%) @ pin <sha7>`.  
-2. Optional CI: nightly or Friday-only job; **must not** gate PR merges until Pete locks a floor.  
+2. Optional CI: nightly or Friday-only job; **must not** gate PR merges until the owner locks a floor.  
 3. PLAN.md Phase 0.5 exit: mark **MET** only after first digest row exists.
 
 ---
@@ -178,7 +178,7 @@ No engine change. Cannot red-lock CI.
 ### Athena
 - No engine port required for W0a. After W0b, twin MANIFEST runner on Windows capture path; label digests if soft-crop still differs.
 
-### Pete
+### The owner
 - Friday: expect first `WPT Tier-1 K/N` row after W0b — interpret as north-star seed, not ship gate.  
 - Optional: lock “no WPT floor in PR CI” until N≥50 and rate stable two Fridays.
 
@@ -190,7 +190,7 @@ No engine change. Cannot red-lock CI.
 
 ## 10. Irreversible deferred
 
-- merge any PR · force-push · public re-cut · seeding Tank ceilings · hard WPT CI floor without Pete
+- merge any PR · force-push · public re-cut · seeding Tank ceilings · hard WPT CI floor without the owner
 
 ---
 

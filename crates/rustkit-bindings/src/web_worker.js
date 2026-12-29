@@ -70,13 +70,14 @@
         try { w.dispatchEvent(ev); } catch (e) { try { __rk.reportError(e); } catch (_) {} }
     }
     function failLoad(w, st) {
-        // Chrome fires an `error` event on the Worker, asynchronously.
-        g.setTimeout(function () {
+        // Chrome fires an `error` event on the Worker, asynchronously: a task, which a hidden
+        // page's timer alignment does not hold (VT2).
+        __rk.queueTask(function () {
             if (st.dead) return;
             st.dead = true;
             // A plain Event, not an ErrorEvent, as in Chrome.
             fire(w, new g.Event('error'));
-        }, 0);
+        });
     }
     // The text of a data: URL, or null when it is malformed.
     function dataText(href) {
@@ -220,7 +221,8 @@
                 var loc = {
                     href: u.href, origin: u.origin, protocol: u.protocol, host: u.host, hostname: u.hostname,
                     port: u.port, pathname: u.pathname, search: u.search, hash: u.hash,
-                    ua: g.navigator ? String(g.navigator.userAgent) : ''
+                    ua: g.navigator ? String(g.navigator.userAgent) : '',
+                    langs: g.navigator && g.navigator.languages ? Array.prototype.slice.call(g.navigator.languages).map(String) : []
                 };
                 var id = spawn(source, name, jsonStringify(loc));
                 if (!id) { failLoad(self, st); return; }

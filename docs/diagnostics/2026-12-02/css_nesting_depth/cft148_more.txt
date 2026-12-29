@@ -41,8 +41,8 @@ node:internal/modules/run_main:107
     ^
 
 page.evaluate: Target page, context or browser has been closed
-    at page (/home/petec/repos/.talos-wt/css-depth/tools/parity_oracle/css_nesting_depth_more_log.mjs:15:21)
-    at async file:///home/petec/repos/.talos-wt/css-depth/tools/parity_oracle/css_nesting_depth_more_log.mjs:33:44
+    at page (~/repos/.talos-wt/css-depth/tools/parity_oracle/css_nesting_depth_more_log.mjs:15:21)
+    at async file://~/repos/.talos-wt/css-depth/tools/parity_oracle/css_nesting_depth_more_log.mjs:33:44
 
 Node.js v24.22.2
 track minmax(1px, 2px): true

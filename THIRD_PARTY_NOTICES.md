@@ -17,15 +17,17 @@ checked is in section 7 and in `docs/GATES.md`.
 
 1. Licences with source or file-level obligations (MPL-2.0)
 2. Works that are not Cargo crates (Chart.js, Unicode CLDR data, SQLite, the Rust standard library)
-3. Vendored and modified source (`third_party/`: Boa, with code ported from V8 and atoi_simd; regress)
-4. Rust crates in the dependency closure of the `hiwave` binary (401 crates), by licence, with each licence text once
+3. Vendored and modified source (`third_party/`: Boa, with code ported from V8, atoi_simd and Go; regress), and code adapted from Chromium and Skia in HiWave's own crates
+4. Rust crates in the dependency closure of the `hiwave` binary (374 crates), by licence, with each licence text once
 5. Crates under more than one licence at once, and licence files reproduced in full
 6. What is in the repository but does not ship
 7. How this file was made, and what was not verified
 
-No component of the shipped binary is under a GPL, LGPL, AGPL or SSPL licence,
-and none is without a licence. Licences here that are not simple permissive ones:
-MPL-2.0 (section 1), the Python Software Foundation licence stack on code
+Parts of three HiWave files follow Blink files under the GNU Library General
+Public License, version 2 or later (section 3). No other component of the shipped
+binary is under a GPL, LGPL, AGPL or SSPL licence, and none is without a licence.
+Other licences here that are not simple permissive ones: MPL-2.0 (section 1), the
+Python Software Foundation licence stack on code
 ported from V8 (section 3), and the Apple Public Source License 2.0 on
 documentation comments in one crate (security-framework, section 5).
 
@@ -100,6 +102,10 @@ the Unicode License v3. <https://cldr.unicode.org>,
   `weekData`.
 - The same file's English plural, list and relative-time patterns (the sections
   marked "CLDR en") follow CLDR's `en` locale data.
+- `boa_icu_provider` (section 4), compiled into the binary through Boa's `intl_bundled`
+  feature: ICU4X's compiled data for every locale (about 14 MB: locale, segmenter, date
+  and time, collation and number data, from CLDR and the Unicode Character Database).
+  The ICU4X crates that read it are Unicode-3.0 too (section 4).
 
 Licence text: Unicode License v3, in section 4. Several crates in section 4
 that declare only MIT or Apache-2.0 also embed tables generated from the
@@ -152,18 +158,18 @@ reproduced here.
 
 ## 3. Vendored and modified source
 
-`third_party/boa_engine`, `third_party/boa_parser`, `third_party/boa_ast` and
-`third_party/boa_gc` started as the crates.io 0.22.0 releases of the Boa JavaScript engine (upstream
-`boa-dev/boa` at `337a3668`) and are wired in through `[patch.crates-io]`.
+`third_party/boa_parser`, `third_party/boa_ast`, and `third_party/boa_interner`
+started as the crates.io 0.22.0 releases of Boa's parser, AST, and interner
+crates (upstream `boa-dev/boa` at `337a3668`) and are wired in through
+`[patch.crates-io]`.
 
-**All four are modified by HiWave.** The changes are marked `HIWAVE PATCH (...)`
-in the source and each patch is described in
-`third_party/boa_engine/PATCHES.md` (which also covers the `boa_parser` and
-`boa_ast` changes) and `third_party/boa_gc/PATCHES.md`: a cross-thread interrupt and its follow-ups, recursion
-and native-stack limits, V8's sort order, evaluation-order and
-temporal-dead-zone fixes, interpreter statistics and performance paths, among
-others. They are not the software Boa published; do not report their
-behaviour upstream as Boa's.
+**All three are modified by HiWave.** The changes are marked `HIWAVE PATCH (...)`
+in the source and documented in `third_party/boa_ast/PATCHES.md` and
+`third_party/boa_interner/PATCHES.md` (recursion and native-stack limits, parser
+depth/error parity, removing the unused `boa_gc` traits from `boa_interner`, and
+replacing `boa_string` in `boa_ast` with AST-owned UTF-16 `AstName` slices).
+They are not the software Boa published; do not report their behaviour upstream
+as Boa's.
 
 Upstream licenses Boa `Unlicense OR MIT`; HiWave uses it under MIT. The
 published crates contain no licence file, so the notice is given here:
@@ -176,17 +182,16 @@ crates are listed again with the other MIT crates in section 4.
 ### regress
 
 `third_party/regress` started as the crates.io 0.12.0 release of regress (upstream
-`ridiculousfish/regress`), Boa's regular expression engine, and is wired in through
+`ridiculousfish/regress`), our regular expression engine, and is wired in through
 `[patch.crates-io]`. **It is modified by HiWave**: the changes are marked `HIWAVE PATCH (...)`
 and described in `third_party/regress/PATCHES.md` (a start-anchored shortcut under the `utf16`
 feature, one-position matching for sticky regexes). Upstream licenses it `MIT OR Apache-2.0`;
 the crate's `LICENSE-MIT` and `LICENSE-APACHE` are kept in the directory, and it is listed
 again in section 4.
 
-### Code ported from V8 into the vendored Boa
+### Code ported from V8 into Striped Gorilla
 
-`third_party/boa_engine/src/builtins/array/v8_timsort.rs` (added by HiWave) is
-a Rust port of V8's sorting built-ins:
+`crates/sg-builtins/src/sort.rs` is a Rust port of V8's `Array.prototype.sort`:
 
 - `third_party/v8/builtins/array-sort.tq` (`Array.prototype.sort`). V8 keeps
   that file under the Python licence stack, because it is derived from
@@ -197,32 +202,129 @@ a Rust port of V8's sorting built-ins:
   2026-11-14). Licence: `third_party/v8/builtins/LICENSE` in V8, the Python
   Software Foundation License Version 2 with the BeOpen, CNRI and CWI
   agreements, reproduced in full in section 5.
-- `src/builtins/typed-array-sort.tq` (typed-array sort). "Copyright 2019 the
-  V8 project authors. All rights reserved." BSD-3-Clause; V8's `LICENSE.v8`
-  is reproduced in full in section 5.
 
-Summary of changes, as the Python licence asks of a derivative work: the
-algorithm was rewritten in Rust from V8's Torque version (itself a port of
-CPython's list sort) to work on Boa's value vectors with a fallible
-comparator, and arrays shorter than 8 elements go straight to binary
-insertion to match Chrome's measured behaviour. <https://github.com/v8/v8>
+`crates/sg-builtins/src/number/radix.rs` (`from_digits` and `to_text`) follows
+V8's `src/numbers/conversions.cc` (V8 14.8, Chromium 148.0.7778.216):
+"Copyright 2011 the V8 project authors. All rights reserved." BSD-3-Clause,
+V8's `LICENSE.v8`, section 5.
 
-The "join stack" change described in `PATCHES.md` matches V8's observable
-behaviour and ports no V8 code.
+### Code adapted from Chromium and Skia in HiWave's own crates
 
-### Code Boa itself copied
+These parts of HiWave's files follow a file of Chromium 148.0.7778.216 or of the
+Skia revision it is built from (`03c3234e64f9fbbbcf6a7b9c79e94059df49dbfe`),
+rewritten in Rust (the alias names also in JavaScript). Blink paths are below
+`third_party/blink/renderer/`. `docs/CHROME-DERIVED-CODE.md` says what each part
+does and why it was adapted. <https://chromium.googlesource.com/chromium/src>,
+<https://skia.googlesource.com/skia>
 
-`third_party/boa_engine/src/builtins/date/utils.rs` (`mod fast_atoi`, present
-in upstream Boa) says it is copied from `atoi_simd`'s `src/fallback.rs`.
-atoi_simd is `MIT OR Apache-2.0`: Copyright (c) 2022 Dmitry Rodionov (upstream
-`LICENSE-MIT`). <https://github.com/RoDmitry/atoi_simd>. Used under MIT, text
-in section 4.
+Skia, BSD-3-Clause (Skia's `LICENSE`, section 5):
+
+- `crates/rustkit-bindings/src/svg_geometry.rs` (the length of shapes other than
+  `path`): `src/core/SkContourMeasure.cpp`. Copyright 2018 Google LLC.
+- `crates/rustkit-renderer/src/glyph.rs` (the coverage law of text):
+  `src/core/SkMaskGamma.cpp`, Copyright 2012 Google Inc.;
+  `src/core/SkPaintPriv.cpp`, Copyright 2013 Google Inc.;
+  `src/ports/SkTypeface_mac_ct.cpp`, Copyright 2006 The Android Open Source
+  Project.
+- `crates/rustkit-text/src/macos.rs` (the smoothing probe and the glyph mask):
+  `src/utils/mac/SkCTFont.cpp`, Copyright 2020 Google LLC;
+  `src/ports/SkScalerContext_mac_ct.cpp`, Copyright 2006 The Android Open Source
+  Project.
+- `crates/rustkit-canvas/src/raster.rs` (`unpremultiply`):
+  `include/core/SkUnPreMultiply.h`, Copyright 2008 The Android Open Source Project;
+  `src/core/SkUnPreMultiply.cpp`, Copyright 2011 Google Inc.
+
+Chromium, BSD-3-Clause (Chromium's `LICENSE`, section 5):
+
+- `crates/rustkit-layout/src/marker.rs` (list bullets and triangles): Blink
+  `core/layout/list/list_marker.cc`, Copyright 2020 The Chromium Authors;
+  `core/paint/text_fragment_painter.cc`, Copyright 2017 The Chromium Authors.
+- `crates/rustkit-layout/src/scroll.rs` (`thumb_length`):
+  `cc/input/scroll_utils.cc`. Copyright 2020 The Chromium Authors.
+- `crates/rustkit-cssparser/src/property_alias.rs` and
+  `crates/rustkit-bindings/src/dom/js/06_inline_style.js` (the alias names): Blink
+  `core/css/css_properties.json5`. Copyright 2017 The Chromium Authors.
+
+Blink, BSD-3-Clause (text in section 4; "the copyright holder" in clause 3 is
+Google Inc.):
+
+- `crates/rustkit-layout/src/paint/border_outline.rs` (`border_dash_pattern`):
+  `platform/graphics/styled_stroke_data.cc`. Copyright (C) 2013 Google Inc. All
+  rights reserved.
+- `crates/rustkit-text/src/win.rs` (`blink_block_fallback`; Windows builds only):
+  `platform/fonts/win/font_fallback_win.cc`. Copyright (c) 2006, 2007, 2008, 2009,
+  2010, 2012 Google Inc. All rights reserved.
+
+Blink, under Apple's own wording of the BSD licences (both notices in section 5):
+
+- `crates/rustkit-text/src/macos.rs` (`blink_ascent`):
+  `platform/fonts/font_metrics.cc`. Copyright (C) 2005, 2008, 2010 Apple Inc. All
+  rights reserved. Copyright (C) 2006 Alexey Proskuryakov. Three clauses.
+- `crates/rustkit-layout/src/scroll.rs` (`thumb_position`):
+  `core/scroll/scrollbar_theme.cc`. Copyright (C) 2011 Apple Inc. All Rights
+  Reserved. Two clauses.
+- `crates/rustkit-layout/src/replaced_forms.rs` (the widest character of a font, in
+  `text_input_content_width`): `platform/fonts/simple_font_data.cc`. The copyright
+  lines and the notice of `font_metrics.cc`.
+
+### Code adapted from Blink files under the GNU Library General Public License
+
+The files named here say: "This library is free software; you can redistribute it
+and/or modify it under the terms of the GNU Library General Public License as
+published by the Free Software Foundation; either version 2 of the License, or (at
+your option) any later version." They come without any warranty; without even the
+implied warranty of merchantability or fitness for a particular purpose. The text of
+version 2.1, the successor of version 2, is in section 5 and in
+`LICENSES/LGPL-2.1.txt`. Blink paths are below `third_party/blink/renderer/` in
+Chromium 148.0.7778.216. Changes: the parts named were rewritten in Rust, in 2026.
+
+- `crates/rustkit-bindings/src/svg_geometry.rs` (`arc_to`):
+  `core/svg/svg_path_parser.cc`.
+  - Copyright (C) 2002, 2003 The Karbon Developers
+  - Copyright (C) 2006 Alexander Kellett <lypanov@kde.org>
+  - Copyright (C) 2006, 2007 Rob Buis <buis@kde.org>
+  - Copyright (C) 2007, 2009 Apple Inc. All rights reserved.
+  - Copyright (C) Research In Motion Limited 2010. All rights reserved.
+- The same file (`fine`): `platform/graphics/path_traversal_state.cc`.
+  - Copyright (C) 2006, 2007 Eric Seidel <eric@webkit.org>
+- `crates/rustkit-css/src/lib.rs` (`font_size_for_keyword`):
+  `core/css/font_size_functions.cc`.
+  - Copyright (C) 1999 Lars Knoll (knoll@kde.org)
+  - (C) 2004-2005 Allan Sandfeld Jensen (kde@carewolf.com)
+  - Copyright (C) 2006, 2007 Nicholas Shanks (webkit@nickshanks.com)
+  - Copyright (C) 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013 Apple Inc.
+    All rights reserved.
+  - Copyright (C) 2007 Alexey Proskuryakov <ap@webkit.org>
+  - Copyright (C) 2007, 2008 Eric Seidel <eric@webkit.org>
+  - Copyright (C) 2008, 2009 Torch Mobile Inc. All rights reserved.
+    (http://www.torchmobile.com/)
+  - Copyright (c) 2011, Code Aurora Forum. All rights reserved.
+  - Copyright (C) Research In Motion Limited 2011. All rights reserved.
+  - Copyright (C) 2012 Google Inc. All rights reserved.
+- The same file (`apply_fixed_font_default`): `core/css/resolver/font_builder.cc`.
+  - Copyright (C) 1999 Lars Knoll (knoll@kde.org)
+  - Copyright (C) 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011 Apple Inc.
+    All rights reserved.
+  - Copyright (C) 2013 Google Inc. All rights reserved.
+  - Copyright (C) 2015 Collabora Ltd. All rights reserved.
+- `crates/rustkit-layout/src/replaced_forms.rs` (`NO_AVERAGE_WIDTH`,
+  `text_input_content_width`): `core/layout/forms/layout_text_control.cc`.
+  - Copyright (C) 2006, 2007 Apple Inc. All rights reserved.
+  - (C) 2008 Torch Mobile Inc. All rights reserved.
+- The same function: `core/layout/layout_box.cc`.
+  - Copyright (C) 1999 Lars Knoll (knoll@kde.org)
+  - (C) 1999 Antti Koivisto (koivisto@kde.org)
+  - (C) 2005 Allan Sandfeld Jensen (kde@carewolf.com)
+  - (C) 2005, 2006 Samuel Weinig (sam.weinig@gmail.com)
+  - Copyright (C) 2005, 2006, 2007, 2008, 2009, 2010 Apple Inc. All rights
+    reserved.
+  - Copyright (C) 2013 Adobe Systems Incorporated. All rights reserved.
 
 ## 4. Rust crates in the dependency closure of the `hiwave` binary
 
 Every crate `cargo tree -p hiwave-app -e normal` reports for
 `aarch64-apple-darwin` and `x86_64-apple-darwin`, HiWave's own crates left out.
-375 of them are compiled and linked into the binary. The other 26 are
+352 of them are compiled and linked into the binary. The other 22 are
 procedural macros (marked in their entries): they run at build time and are
 not linked, but the code they generate is, so they are listed too.
 
@@ -233,7 +335,7 @@ copied from the licence files inside each published crate; where a crate ships
 none, the entry says so and gives the `authors` field of its `Cargo.toml`
 instead.
 
-### MIT License (`MIT`): 349 crates
+### MIT License (`MIT`): 307 crates
 
 - **addr 0.15.6** (declared `MIT/Apache-2.0`). Copyright (c) 2016 Rushmore Mushambi. <https://github.com/addr-rs/addr>
 - **addr2line 0.25.1** (declared `Apache-2.0 OR MIT`). Copyright (c) 2016-2018 The gimli Developers. <https://github.com/gimli-rs/addr2line>
@@ -243,12 +345,10 @@ instead.
 - **aes-gcm 0.10.3** (declared `Apache-2.0 OR MIT`). Copyright (c) 2019 The RustCrypto Project Developers. <https://github.com/RustCrypto/AEADs>
 - **ahash 0.8.12** (declared `MIT OR Apache-2.0`). Copyright (c) 2018 Tom Kaitchuck. <https://github.com/tkaitchuck/ahash>
 - **aho-corasick 1.1.4** (declared `Unlicense OR MIT`). Copyright (c) 2015 Andrew Gallant. <https://github.com/BurntSushi/aho-corasick>
-- **aligned-vec 0.6.4** (declared `MIT`). Copyright (c) 2022 sarah. <https://github.com/sarah-ek/aligned-vec/>
 - **allocator-api2 0.2.21** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Zakarum. <https://github.com/zakarumych/allocator-api2>
 - **anyhow 1.0.100** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/anyhow>
 - **argon2 0.5.3** (declared `MIT OR Apache-2.0`). Copyright (c) 2021-2024 The RustCrypto Project Developers. <https://github.com/RustCrypto/password-hashes/tree/master/argon2>
 - **arrayvec 0.7.8** (declared `MIT OR Apache-2.0`). Copyright (c) Ulrik Sverdrup "bluss" 2015-2023. <https://github.com/bluss/arrayvec>
-- **async-channel 2.5.0** (declared `Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: Stjepan Glavina. <https://github.com/smol-rs/async-channel>
 - **atomic-waker 1.1.2** (declared `Apache-2.0 OR MIT`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/smol-rs/atomic-waker>
 - **backtrace 0.3.76** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 Alex Crichton. <https://github.com/rust-lang/backtrace-rs>
 - **base64 0.22.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2015 Alice Maz. <https://github.com/marshallpierce/rust-base64>
@@ -262,29 +362,25 @@ instead.
 - **block-buffer 0.10.4** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2019 The RustCrypto Project Developers. <https://github.com/RustCrypto/utils>
 - **block2 0.6.2** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: Mads Marquart. <https://github.com/madsmtm/objc2>
 - **boa_ast 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_ast` and modified by HiWave, see section 3]
-- **boa_engine 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_engine` and modified by HiWave, see section 3]
-- **boa_gc 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_gc` and modified by HiWave, see section 3]
-- **boa_interner 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa>
+- **boa_icu_provider 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa>
+- **boa_interner 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_interner` and modified by HiWave, see section 3]
 - **boa_macros 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **boa_parser 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa> [vendored in `third_party/boa_parser` and modified by HiWave, see section 3]
-- **boa_string 0.22.0** (declared `Unlicense OR MIT`). Copyright (c) 2019 Jason Williams (from `LICENSE-MIT` in boa-dev/boa at 337a3668; the published crate carries no licence file). <https://github.com/boa-dev/boa>
 - **brotli-decompressor 6.1.0** (declared `BSD-3-Clause/MIT`). Copyright (c) 2016 Dropbox, Inc. <https://github.com/dropbox/rust-brotli-decompressor>
 - **bytemuck 1.25.2** (declared `Zlib OR Apache-2.0 OR MIT`). Copyright (c) 2019 Daniel "Lokathor" Gee. <https://github.com/Lokathor/bytemuck>
 - **bytemuck_derive 1.10.2** (declared `Zlib OR Apache-2.0 OR MIT`). Copyright (c) 2019 Daniel "Lokathor" Gee. <https://github.com/Lokathor/bytemuck> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **byteorder 1.5.0** (declared `Unlicense OR MIT`). Copyright (c) 2015 Andrew Gallant. <https://github.com/BurntSushi/byteorder>
 - **byteorder-lite 0.1.0** (declared `Unlicense OR MIT`). Copyright (c) 2015 Andrew Gallant. <https://github.com/image-rs/byteorder-lite>
-- **bytes 1.11.0** (declared `MIT`). Copyright (c) 2018 Carl Lerche. <https://github.com/tokio-rs/bytes>
+- **bytes 1.11.1** (declared `MIT`). Copyright (c) 2018 Carl Lerche. <https://github.com/tokio-rs/bytes>
 - **cfg-if 1.0.4** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 Alex Crichton. <https://github.com/rust-lang/cfg-if>
-- **chacha20 0.10.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2019-2026 The RustCrypto Project Developers. <https://github.com/RustCrypto/stream-ciphers>
 - **chrono 0.4.42** (declared `MIT OR Apache-2.0`). Copyright (c) 2014, Kang Seonghoon. <https://github.com/chronotope/chrono>
 - **cipher 0.4.4** (declared `MIT OR Apache-2.0`). Copyright (c) 2016-2020 RustCrypto Developers. <https://github.com/RustCrypto/traits>
+- **cobs 0.3.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2015 The cobs.rs Developers. <https://github.com/jamesmunns/cobs.rs>
 - **cocoa 0.25.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
 - **cocoa 0.26.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
 - **cocoa-foundation 0.1.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
 - **cocoa-foundation 0.2.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
 - **color_quant 1.1.0** (declared `MIT`). Copyright (c) 2016 PistonDevelopers. <https://github.com/image-rs/color_quant.git>
-- **concurrent-queue 2.5.0** (declared `Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: Stjepan Glavina, Taiki Endo, John Nunley. <https://github.com/smol-rs/concurrent-queue>
-- **cookie 0.18.1** (declared `MIT OR Apache-2.0`). Copyright 2017 Sergio Benitez; Copyright 2014 Alex Chricton; Copyright (c) 2017 Sergio Benitez; Copyright (c) 2014 Alex Crichton. <https://github.com/SergioBenitez/cookie-rs>
 - **core-foundation 0.10.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
 - **core-foundation 0.9.4** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
 - **core-foundation-sys 0.8.7** (declared `MIT OR Apache-2.0`). Copyright (c) 2012-2013 Mozilla Foundation. <https://github.com/servo/core-foundation-rs>
@@ -297,16 +393,14 @@ instead.
 - **core_maths 0.1.1** (declared `MIT`). Copyright (c) 2024 Robert Bastian. <https://github.com/robertbastian/core_maths>
 - **cow-utils 0.1.3** (declared `MIT`). Copyright (c) 2020 Ingvar Stepanyan. <https://github.com/RReverser/cow-utils-rs>
 - **cpufeatures 0.2.17** (declared `MIT OR Apache-2.0`). Copyright (c) 2020-2025 The RustCrypto Project Developers. <https://github.com/RustCrypto/utils>
-- **cpufeatures 0.3.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2020-2026 The RustCrypto Project Developers. <https://github.com/RustCrypto/utils> [x86_64 builds only]
 - **crc32fast 1.5.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors. <https://github.com/srijs/rust-crc32fast>
+- **critical-section 1.2.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2022 The critical-section authors. <https://github.com/rust-embedded/critical-section>
 - **crossbeam-channel 0.5.15** (declared `MIT OR Apache-2.0`). Copyright (c) 2019 The Crossbeam Project Developers; Copyright (c) 2009 The Go Authors. All rights reserved. <https://github.com/crossbeam-rs/crossbeam>
 - **crossbeam-deque 0.8.6** (declared `MIT OR Apache-2.0`). Copyright (c) 2019 The Crossbeam Project Developers. <https://github.com/crossbeam-rs/crossbeam>
 - **crossbeam-epoch 0.9.18** (declared `MIT OR Apache-2.0`). Copyright (c) 2019 The Crossbeam Project Developers. <https://github.com/crossbeam-rs/crossbeam>
 - **crossbeam-utils 0.8.21** (declared `MIT OR Apache-2.0`). Copyright (c) 2019 The Crossbeam Project Developers. <https://github.com/crossbeam-rs/crossbeam>
 - **crypto-common 0.1.7** (declared `MIT OR Apache-2.0`). Copyright (c) 2021 RustCrypto Developers. <https://github.com/RustCrypto/traits>
 - **ctr 0.9.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2022 RustCrypto Developers; Copyright (c) 2018 Artyom Pavlov. <https://github.com/RustCrypto/block-modes>
-- **dashmap 6.2.1** (declared `MIT`). Copyright (c) 2019 Acrimon. <https://github.com/xacrimon/dashmap>
-- **deranged 0.5.8** (declared `MIT OR Apache-2.0`). Copyright 2024 Jacob Pratt et al; Copyright (c) 2024 Jacob Pratt et al. <https://github.com/jhpratt/deranged>
 - **digest 0.10.7** (declared `MIT OR Apache-2.0`). Copyright (c) 2017 Artyom Pavlov. <https://github.com/RustCrypto/traits>
 - **dirs 5.0.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2019 dirs-rs contributors. <https://github.com/soc/dirs-rs>
 - **dirs-sys 0.4.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2019 dirs-rs contributors. <https://github.com/dirs-dev/dirs-sys-rs>
@@ -314,34 +408,25 @@ instead.
 - **dispatch2 0.3.0** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: Mads Marquart, Mary. <https://github.com/madsmtm/objc2>
 - **displaydoc 0.2.5** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Jane Lusby. <https://github.com/yaahc/displaydoc> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **document-features 0.2.12** (declared `MIT OR Apache-2.0`). Copyright (c) 2020 Olivier Goffart <ogoffart@sixtyfps.io>. <https://github.com/slint-ui/document-features> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
-- **dynify 0.1.2** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Loi Chyan. <https://github.com/loichyan/dynify>
-- **dynify-macros 0.1.2** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Loi Chyan. <https://github.com/loichyan/dynify> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **either 1.15.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2015. <https://github.com/rayon-rs/either>
-- **equator 0.4.2** (declared `MIT`). Copyright (c) 2023 sarah. <https://github.com/sarah-ek/equator/>
-- **equator-macro 0.4.2** (declared `MIT`). Copyright (c) 2023 sarah. <https://github.com/sarah-ek/equator/> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **equivalent 1.0.2** (declared `Apache-2.0 OR MIT`). Copyright (c) 2016--2023. <https://github.com/indexmap-rs/equivalent>
-- **event-listener 5.4.1** (declared `Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: Stjepan Glavina, John Nunley. <https://github.com/smol-rs/event-listener>
-- **event-listener-strategy 0.5.4** (declared `Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: John Nunley. <https://github.com/smol-rs/event-listener-strategy>
+- **erased-serde 0.4.12** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/erased-serde>
 - **fallible-iterator 0.3.0** (declared `MIT/Apache-2.0`). Copyright (c) 2015 The rust-openssl-verify Developers. <https://github.com/sfackler/rust-fallible-iterator>
 - **fallible-streaming-iterator 0.1.9** (declared `MIT/Apache-2.0`). Copyright (c) 2016 The fallible-streaming-iterator Developers. <https://github.com/sfackler/fallible-streaming-iterator>
 - **fast-float2 0.2.4** (declared `MIT OR Apache-2.0`). Copyright 2021 Ivan Smirnov. <https://github.com/Alexhuszagh/fast-float-rust>
 - **fastrand 2.3.0** (declared `Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: Stjepan Glavina. <https://github.com/smol-rs/fastrand>
 - **fdeflate 0.3.7** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: The image-rs Developers. <https://github.com/image-rs/fdeflate>
-- **fixedbitset 0.5.7** (declared `MIT OR Apache-2.0`). Copyright (c) 2015-2017. <https://github.com/petgraph/fixedbitset>
 - **flate2 1.1.5** (declared `MIT OR Apache-2.0`). Copyright (c) 2014-2025 Alex Crichton. <https://github.com/rust-lang/flate2-rs>
-- **float16 0.1.7** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Kathryn Long, Alex Huszagh. <https://github.com/Alexhuszagh/float16>
 - **fnv 1.0.7** (declared `Apache-2.0 / MIT`). Copyright (c) 2017 Contributors. <https://github.com/servo/rust-fnv>
 - **foreign-types 0.5.0** (declared `MIT/Apache-2.0`). Copyright (c) 2017 The foreign-types Developers. <https://github.com/sfackler/foreign-types>
 - **foreign-types-macros 0.2.3** (declared `MIT/Apache-2.0`). Copyright (c) 2017 The foreign-types Developers. <https://github.com/sfackler/foreign-types> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **foreign-types-shared 0.3.1** (declared `MIT/Apache-2.0`). Copyright (c) 2017 The foreign-types Developers. <https://github.com/sfackler/foreign-types>
-- **form_urlencoded 1.2.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2013-2016 The rust-url developers. <https://github.com/servo/rust-url>
+- **form_urlencoded 1.2.3** (declared `MIT OR Apache-2.0`). Copyright (c) 2013-2016 The rust-url developers. <https://github.com/servo/rust-url>
 - **futures 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
 - **futures-channel 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
-- **futures-concurrency 7.7.1** (declared `MIT OR Apache-2.0`). Copyright 2020 Yoshua Wuyts; Copyright (c) 2020 Yoshua Wuyts. <https://github.com/yoshuawuyts/futures-concurrency>
 - **futures-core 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
 - **futures-executor 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
 - **futures-io 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
-- **futures-lite 2.6.1** (declared `Apache-2.0 OR MIT`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/smol-rs/futures-lite>
 - **futures-macro 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **futures-sink 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
 - **futures-task 0.3.31** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Alex Crichton; Copyright (c) 2017 The Tokio Authors. <https://github.com/rust-lang/futures-rs>
@@ -349,11 +434,10 @@ instead.
 - **fuzzy-matcher 0.3.7** (declared `MIT`). Copyright (c) 2019 Jinzhou Zhang. <https://github.com/lotabout/fuzzy-matcher>
 - **generic-array 0.14.7** (declared `MIT`). Copyright (c) 2015 Bartłomiej Kamiński. <https://github.com/fizyk20/generic-array.git>
 - **getrandom 0.2.16** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2024 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-random/getrandom>
-- **getrandom 0.4.3** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2026 The rust-random Project Developers; Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-random/getrandom>
 - **ghash 0.5.1** (declared `Apache-2.0 OR MIT`). Copyright (c) 2019 RustCrypto Developers. <https://github.com/RustCrypto/universal-hashes>
 - **gif 0.13.3** (declared `MIT OR Apache-2.0`). Copyright (c) 2015 nwin. <https://github.com/image-rs/image-gif>
 - **gimli 0.32.3** (declared `MIT OR Apache-2.0`). Copyright (c) 2015 The Rust Project Developers. <https://github.com/gimli-rs/gimli>
-- **h2 0.4.12** (declared `MIT`). Copyright (c) 2017 h2 authors. <https://github.com/hyperium/h2>
+- **h2 0.4.21** (declared `MIT`). Copyright (c) 2017 h2 authors. <https://github.com/hyperium/h2>
 - **hashbrown 0.14.5** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Amanieu d'Antras. <https://github.com/rust-lang/hashbrown>
 - **hashbrown 0.15.5** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Amanieu d'Antras. <https://github.com/rust-lang/hashbrown>
 - **hashbrown 0.17.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Amanieu d'Antras. <https://github.com/rust-lang/hashbrown>
@@ -373,11 +457,9 @@ instead.
 - **image-webp 0.2.4** (declared `MIT OR Apache-2.0`). No copyright line and no authors field in the published crate. <https://github.com/image-rs/image-webp>
 - **indexmap 2.14.2** (declared `Apache-2.0 OR MIT`). Copyright (c) 2016--2017. <https://github.com/indexmap-rs/indexmap>
 - **inout 0.1.4** (declared `MIT OR Apache-2.0`). Copyright (c) 2022 The RustCrypto Project Developers; Copyright (c) 2022 Artyom Pavlov. <https://github.com/RustCrypto/utils>
-- **intrusive-collections 0.10.3** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 Amanieu d'Antras. <https://github.com/Amanieu/intrusive-rs>
 - **ipnet 2.11.0** (declared `MIT OR Apache-2.0`). Copyright 2017 Juniper Networks, Inc. <https://github.com/krisprice/ipnet>
 - **iri-string 0.7.10** (declared `MIT OR Apache-2.0`). Copyright 2019-2024 YOSHIOKA Takuma. <https://github.com/lo48576/iri-string>
 - **itertools 0.13.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2015. <https://github.com/rust-itertools/itertools>
-- **itertools 0.15.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2015. <https://github.com/rust-itertools/itertools>
 - **itoa 1.0.18** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/itoa>
 - **jpeg-decoder 0.3.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 The jpeg-decoder Developers. <https://github.com/image-rs/jpeg-decoder>
 - **keyboard-types 0.7.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2017 Pyfisch. <https://github.com/pyfisch/keyboard-types>
@@ -405,13 +487,9 @@ instead.
 - **new_debug_unreachable 1.0.6** (declared `MIT`). Copyright (c) 2015 Jonathan Reem. <https://github.com/mbrubeck/rust-debug-unreachable>
 - **nu-ansi-term 0.50.3** (declared `MIT`). Copyright (c) 2014 Benjamin Sago; Copyright (c) 2021-2022 The Nushell Project Developers. <https://github.com/nushell/nu-ansi-term>
 - **num-bigint 0.5.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-num/num-bigint>
-- **num-conv 0.2.2** (declared `MIT OR Apache-2.0`). Copyright (c) Jacob Pratt. <https://github.com/jhpratt/num-conv>
 - **num-integer 0.1.47** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-num/num-integer>
 - **num-traits 0.2.19** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-num/num-traits>
 - **num_cpus 1.17.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2015-2025 Sean McArthur. <https://github.com/seanmonstar/num_cpus>
-- **num_enum 0.7.6** (declared `BSD-3-Clause OR MIT OR Apache-2.0`). Copyright (c) 2018, Daniel Wagner-Hall. <https://github.com/illicitonion/num_enum>
-- **num_enum_derive 0.7.6** (declared `BSD-3-Clause OR MIT OR Apache-2.0`). Copyright (c) 2018, Daniel Wagner-Hall. <https://github.com/illicitonion/num_enum> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
-- **num_threads 0.1.7** (declared `MIT OR Apache-2.0`). Copyright 2021 Jacob Pratt; Copyright (c) 2021 Jacob Pratt. <https://github.com/jhpratt/num_threads>
 - **objc 0.2.7** (declared `MIT`). Copyright (c) Steven Sheldon. <http://github.com/SSheldon/rust-objc>
 - **objc-sys 0.3.5** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: Mads Marquart. <https://github.com/madsmtm/objc2>
 - **objc2 0.5.2** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: Steven Sheldon, Mads Marquart. <https://github.com/madsmtm/objc2>
@@ -425,16 +503,12 @@ instead.
 - **objc2-core-media 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **objc2-core-video 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **objc2-encode 4.1.0** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: Mads Marquart. <https://github.com/madsmtm/objc2>
-- **objc2-exception-helper 0.1.1** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: Mads Marquart. <https://github.com/madsmtm/objc2>
 - **objc2-foundation 0.2.2** (declared `MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **objc2-foundation 0.3.2** (declared `MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **objc2-video-toolbox 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
-- **objc2-web-kit 0.3.2** (declared `Zlib OR Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/madsmtm/objc2>
 - **object 0.37.3** (declared `Apache-2.0 OR MIT`). Copyright (c) 2015 The Gimli Developers. <https://github.com/gimli-rs/object>
 - **once_cell 1.21.4** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Aleksey Kladov. <https://github.com/matklad/once_cell>
-- **oneshot 0.2.1** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Linus Färnstrand. <https://github.com/faern/oneshot>
 - **opaque-debug 0.3.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2018-2024 The RustCrypto Project Developers. <https://github.com/RustCrypto/utils>
-- **parking 2.2.1** (declared `Apache-2.0 OR MIT`). Copyright 2014-2020 The Rust Project Developers. <https://github.com/smol-rs/parking>
 - **parking_lot 0.12.5** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 The Rust Project Developers. <https://github.com/Amanieu/parking_lot>
 - **parking_lot_core 0.9.12** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 The Rust Project Developers. <https://github.com/Amanieu/parking_lot>
 - **password-hash 0.5.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2020-2023 RustCrypto Developers. <https://github.com/RustCrypto/traits/tree/master/password-hash>
@@ -446,28 +520,23 @@ instead.
 - **phf_macros 0.14.0** (declared `MIT`). Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi. <https://github.com/rust-phf/rust-phf> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **phf_shared 0.11.3** (declared `MIT`). Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi. <https://github.com/rust-phf/rust-phf>
 - **phf_shared 0.14.0** (declared `MIT`). Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi. <https://github.com/rust-phf/rust-phf>
-- **pin-project 1.1.13** (declared `Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/taiki-e/pin-project>
-- **pin-project-internal 1.1.13** (declared `Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/taiki-e/pin-project> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **pin-project-lite 0.2.16** (declared `Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/taiki-e/pin-project-lite>
 - **pin-utils 0.1.0** (declared `MIT OR Apache-2.0`). Copyright 2018 The pin-utils authors; Copyright (c) 2018 The pin-utils authors. <https://github.com/rust-lang-nursery/pin-utils>
 - **png 0.17.16** (declared `MIT OR Apache-2.0`). Copyright (c) 2015 nwin. <https://github.com/image-rs/image-png>
 - **pollster 0.4.0** (declared `Apache-2.0/MIT`). Copyright (c) 2020-2021 Joshua Barretto. <https://github.com/zesterer/pollster>
 - **polyval 0.6.2** (declared `Apache-2.0 OR MIT`). Copyright (c) 2019-2023 RustCrypto Developers. <https://github.com/RustCrypto/universal-hashes>
 - **portable-atomic 1.15.0** (declared `Apache-2.0 OR MIT`). No copyright line and no authors field in the published crate. <https://github.com/taiki-e/portable-atomic>
-- **powerfmt 0.2.0** (declared `MIT OR Apache-2.0`). Copyright 2023 Jacob Pratt et al; Copyright (c) 2023 Jacob Pratt et al. <https://github.com/jhpratt/powerfmt>
+- **postcard 1.2.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2019 Anthony James Munns. <https://github.com/jamesmunns/postcard>
 - **ppv-lite86 0.2.21** (declared `MIT OR Apache-2.0`). Copyright 2019 The CryptoCorrosion Contributors; Copyright (c) 2019 The CryptoCorrosion Contributors. <https://github.com/cryptocorrosion/cryptocorrosion>
 - **precomputed-hash 0.1.1** (declared `MIT`). Copyright (c) 2017 Emilio Cobos Álvarez. <https://github.com/emilio/precomputed-hash>
-- **proc-macro-crate 3.4.0** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Bastian Köcher. <https://github.com/bkchr/proc-macro-crate>
 - **proc-macro2 1.0.104** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay, Alex Crichton. <https://github.com/dtolnay/proc-macro2>
 - **profiling 1.0.17** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Philip Degarmo. <https://github.com/aclysma/profiling>
 - **psl 2.1.175** (declared `MIT/Apache-2.0`). Copyright (c) 2016 Rushmore Mushambi. <https://github.com/addr-rs/psl> [the crate's code; the Public Suffix List it compiles in is MPL-2.0 data, see section 1]
 - **psl-types 2.0.11** (declared `MIT/Apache-2.0`). Copyright (c) 2021 Rushmore Mushambi. <https://github.com/addr-rs/psl-types>
 - **quick-error 2.0.1** (declared `MIT/Apache-2.0`). Copyright (c) 2015 The quick-error Developers. <http://github.com/tailhook/quick-error>
 - **quote 1.0.47** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/quote>
-- **rand 0.10.3** (declared `MIT OR Apache-2.0`). Copyrights in the Rand project are retained by their contributors; Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-random/rand>
 - **rand 0.8.5** (declared `MIT OR Apache-2.0`). Copyrights in the Rand project are retained by their contributors; Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-random/rand>
 - **rand_chacha 0.3.1** (declared `MIT OR Apache-2.0`). Copyrights in the Rand project are retained by their contributors; Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-random/rand>
-- **rand_core 0.10.1** (declared `MIT OR Apache-2.0`). Copyrights in the Rand project are retained by their contributors; Copyright (c) 2018-2026 The Rand Project Developers. <https://github.com/rust-random/rand_core>
 - **rand_core 0.6.4** (declared `MIT OR Apache-2.0`). Copyrights in the Rand project are retained by their contributors; Copyright 2018 Developers of the Rand project; Copyright (c) 2014 The Rust Project Developers. <https://github.com/rust-random/rand>
 - **raw-window-handle 0.6.2** (declared `MIT OR Apache-2.0 OR Zlib`). Copyright (c) 2019 Osspial; Copyright (c) 2020 Osspial. <https://github.com/rust-windowing/raw-window-handle>
 - **rayon 1.11.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2010 The Rust Project Developers. <https://github.com/rayon-rs/rayon>
@@ -484,10 +553,11 @@ instead.
 - **rustc-demangle 0.1.26** (declared `MIT/Apache-2.0`). Copyright (c) 2014 Alex Crichton. <https://github.com/rust-lang/rustc-demangle>
 - **rustc-hash 1.1.0** (declared `Apache-2.0/MIT`). No copyright line in the published crate; Cargo.toml authors: The Rust Project Developers. <https://github.com/rust-lang-nursery/rustc-hash>
 - **rustc-hash 2.1.3** (declared `Apache-2.0 OR MIT`). No copyright line in the published crate; Cargo.toml authors: The Rust Project Developers. <https://github.com/rust-lang/rustc-hash>
-- **rustls 0.23.35** (declared `Apache-2.0 OR ISC OR MIT`). Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>; Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>. <https://github.com/rustls/rustls>
+- **rustls 0.23.46** (declared `Apache-2.0 OR ISC OR MIT`). Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>; Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>. <https://github.com/rustls/rustls>
 - **rustls-native-certs 0.8.4** (declared `Apache-2.0 OR ISC OR MIT`). Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>; Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>. <https://github.com/rustls/rustls-native-certs>
 - **rustls-pki-types 1.13.2** (declared `MIT OR Apache-2.0`). Copyright 2023 Dirkjan Ochtman; Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>. <https://github.com/rustls/pki-types>
 - **rustversion 1.0.22** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/rustversion> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
+- **ruzstd 0.9.1** (declared `MIT`). Copyright (c) 2019 Moritz Borcherding. <https://github.com/KillingSpark/zstd-rs>
 - **scopeguard 1.2.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers. <https://github.com/bluss/scopeguard>
 - **seahash 4.1.0** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: ticki, Tom Almeida. <https://gitlab.redox-os.org/redox-os/seahash>
 - **security-framework 3.7.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2015 Steven Fackler. <https://github.com/kornelski/rust-security-framework> [a further licence file inside the crate is reproduced in section 5]
@@ -495,7 +565,7 @@ instead.
 - **serde 1.0.229** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Erick Tryzelaar, David Tolnay. <https://github.com/serde-rs/serde>
 - **serde_core 1.0.229** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Erick Tryzelaar, David Tolnay. <https://github.com/serde-rs/serde>
 - **serde_derive 1.0.229** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Erick Tryzelaar, David Tolnay. <https://github.com/serde-rs/serde> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
-- **serde_json 1.0.151** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Erick Tryzelaar, David Tolnay. <https://github.com/serde-rs/json>
+- **serde_json 1.0.157** (declared `MIT OR Apache-2.0`). No copyright line and no authors field in the published crate. <https://github.com/serde-rs/json>
 - **serde_urlencoded 0.7.1** (declared `MIT/Apache-2.0`). Copyright (c) 2016 Anthony Ramine. <https://github.com/nox/serde_urlencoded>
 - **sha2 0.10.9** (declared `MIT OR Apache-2.0`). Copyright (c) 2006-2009 Graydon Hoare; Copyright (c) 2009-2013 Mozilla Foundation; Copyright (c) 2016 Artyom Pavlov. <https://github.com/RustCrypto/hashes>
 - **sharded-slab 0.1.7** (declared `MIT`). Copyright (c) 2019 Eliza Weisman. <https://github.com/hawkw/sharded-slab>
@@ -503,7 +573,6 @@ instead.
 - **simdutf8 0.1.5** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Hans Kratz. <https://github.com/rusticstuff/simdutf8>
 - **siphasher 1.0.1** (declared `MIT/Apache-2.0`). Copyright 2012-2016 The Rust Project Developers; Copyright 2016-2024 Frank Denis. <https://github.com/jedisct1/rust-siphash>
 - **slab 0.4.11** (declared `MIT`). Copyright (c) 2019 Carl Lerche. <https://github.com/tokio-rs/slab>
-- **small_btree 0.1.0** (declared `Unlicense OR MIT`). No copyright line in the published crate; Cargo.toml authors: boa-dev. <https://github.com/boa-dev/boa>
 - **smallvec 1.15.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2018 The Servo Project Developers. <https://github.com/servo/rust-smallvec>
 - **socket2 0.6.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2014 Alex Crichton. <https://github.com/rust-lang/socket2>
 - **spin 0.9.9** (declared `MIT`). Copyright (c) 2014 Mathijs van de Nes. <https://github.com/mvdnes/spin-rs.git>
@@ -519,27 +588,19 @@ instead.
 - **syn 3.0.6** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/syn>
 - **synstructure 0.13.2** (declared `MIT`). Copyright 2016 Nika Layzell. <https://github.com/mystor/synstructure>
 - **synstructure 0.14.0** (declared `MIT`). Copyright 2016 Nika Layzell. <https://github.com/mystor/synstructure>
-- **tag_ptr 0.1.0** (declared `Unlicense OR MIT`). No copyright line in the published crate; Cargo.toml authors: boa-dev. <https://github.com/boa-dev/boa>
-- **tap 1.0.1** (declared `MIT`). Copyright (c) 2017 Elliot Linder <darfink@gmail.com>. <https://github.com/myrrlyn/tap>
+- **sys-locale 0.3.2** (declared `MIT OR Apache-2.0`). Copyright (c) 2021 1Password. <https://github.com/1Password/sys-locale>
 - **temporal_rs 0.2.6** (declared `MIT OR Apache-2.0`). Copyright 2024 Boa; Copyright (c) 2024 Boa. <https://github.com/boa-dev/temporal>
 - **termcolor 1.4.1** (declared `Unlicense OR MIT`). Copyright (c) 2015 Andrew Gallant. <https://github.com/BurntSushi/termcolor>
-- **thin-vec 0.2.20** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: Aria Beingessner. <https://github.com/mozilla/thin-vec>
 - **thiserror 1.0.69** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/thiserror>
 - **thiserror 2.0.21** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/thiserror>
 - **thiserror-impl 1.0.69** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/thiserror> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **thiserror-impl 2.0.21** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/thiserror> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **thread_local 1.1.9** (declared `MIT OR Apache-2.0`). Copyright (c) 2016 The Rust Project Developers. <https://github.com/Amanieu/thread_local-rs>
-- **time 0.3.55** (declared `MIT OR Apache-2.0`). Copyright (c) Jacob Pratt et al. <https://github.com/time-rs/time>
-- **time-core 0.1.9** (declared `MIT OR Apache-2.0`). Copyright (c) Jacob Pratt et al. <https://github.com/time-rs/time>
-- **time-macros 0.2.32** (declared `MIT OR Apache-2.0`). Copyright (c) Jacob Pratt et al. <https://github.com/time-rs/time> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **timezone_provider 0.2.6** (declared `MIT OR Apache-2.0`). Copyright 2024 Boa; Copyright (c) 2024 Boa. <https://github.com/boa-dev/temporal>
 - **tokio 1.49.0** (declared `MIT`). Copyright (c) Tokio Contributors. <https://github.com/tokio-rs/tokio>
 - **tokio-macros 2.6.0** (declared `MIT`). Copyright (c) 2019 Yoshua Wuyts; Copyright (c) Tokio Contributors. <https://github.com/tokio-rs/tokio> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **tokio-rustls 0.26.4** (declared `MIT OR Apache-2.0`). Copyright 2017 quininer kel; Copyright (c) 2017 quininer kel. <https://github.com/rustls/tokio-rustls>
 - **tokio-util 0.7.17** (declared `MIT`). Copyright (c) Tokio Contributors. <https://github.com/tokio-rs/tokio>
-- **toml_datetime 0.7.5+spec-1.1.0** (declared `MIT OR Apache-2.0`). Copyright (c) Individual contributors. <https://github.com/toml-rs/toml>
-- **toml_edit 0.23.10+spec-1.0.0** (declared `MIT OR Apache-2.0`). Copyright (c) Individual contributors. <https://github.com/toml-rs/toml>
-- **toml_parser 1.0.6+spec-1.1.0** (declared `MIT OR Apache-2.0`). Copyright (c) Individual contributors. <https://github.com/toml-rs/toml>
 - **tower 0.5.2** (declared `MIT`). Copyright (c) 2019 Tower Contributors. <https://github.com/tower-rs/tower>
 - **tower-http 0.6.8** (declared `MIT`). Copyright (c) 2019-2021 Tower Contributors. <https://github.com/tower-rs/tower-http>
 - **tower-layer 0.3.3** (declared `MIT`). Copyright (c) 2019 Tower Contributors. <https://github.com/tower-rs/tower>
@@ -551,6 +612,8 @@ instead.
 - **tracing-serde 0.2.0** (declared `MIT`). Copyright (c) 2019 Tokio Contributors. <https://github.com/tokio-rs/tracing>
 - **tracing-subscriber 0.3.22** (declared `MIT`). Copyright (c) 2019 Tokio Contributors. <https://github.com/tokio-rs/tracing>
 - **try-lock 0.2.5** (declared `MIT`). Copyright (c) 2018-2023 Sean McArthur; Copyright (c) 2016 Alex Crichton. <https://github.com/seanmonstar/try-lock>
+- **twox-hash 2.1.5** (declared `MIT`). Copyright (c) 2015 Jake Goulding. <https://github.com/shepmaster/twox-hash>
+- **typeid 1.0.3** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/typeid>
 - **typenum 1.19.0** (declared `MIT OR Apache-2.0`). Copyright 2014 Paho Lurie-Gregg; Copyright (c) 2014 Paho Lurie-Gregg. <https://github.com/paholg/typenum>
 - **unicase 2.8.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2014-2017 Sean McArthur. <https://github.com/seanmonstar/unicase>
 - **unicode-bidi 0.3.18** (declared `MIT OR Apache-2.0`). This project is copyright 2015, The Servo Project Developers; Copyright (c) 2015 The Rust Project Developers. <https://github.com/servo/unicode-bidi>
@@ -558,7 +621,7 @@ instead.
 - **unicode-width 0.1.14** (declared `MIT OR Apache-2.0`). Copyright (c) 2015 The Rust Project Developers. <https://github.com/unicode-rs/unicode-width>
 - **unicode-xid 0.2.6** (declared `MIT OR Apache-2.0`). Copyright (c) 2015 The Rust Project Developers. <https://github.com/unicode-rs/unicode-xid>
 - **universal-hash 0.5.1** (declared `MIT OR Apache-2.0`). Copyright (c) 2019-2020 RustCrypto Developers. <https://github.com/RustCrypto/traits>
-- **url 2.5.7** (declared `MIT OR Apache-2.0`). Copyright (c) 2013-2025 The rust-url developers. <https://github.com/servo/rust-url>
+- **url 2.5.9** (declared `MIT OR Apache-2.0`). Copyright (c) 2013-2025 The rust-url developers. <https://github.com/servo/rust-url>
 - **urlencoding 2.1.3** (declared `MIT`). © 2016 Bertram Truong; © 2021 Kornel Lesiński. <https://github.com/kornelski/rust_urlencoding>
 - **utf16_iter 1.0.5** (declared `Apache-2.0 OR MIT`). Copyright Mozilla Foundation. <https://github.com/hsivonen/utf16_iter>
 - **utf8_iter 1.0.4** (declared `Apache-2.0 OR MIT`). Copyright Mozilla Foundation. <https://github.com/hsivonen/utf8_iter>
@@ -577,10 +640,7 @@ instead.
 - **wgpu-hal 24.0.4** (declared `MIT OR Apache-2.0`). No copyright line in the published crate; Cargo.toml authors: gfx-rs developers. <https://github.com/gfx-rs/wgpu>
 - **wgpu-types 23.0.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2021 The gfx-rs developers. <https://github.com/gfx-rs/wgpu>
 - **wgpu-types 24.0.0** (declared `MIT OR Apache-2.0`). Copyright (c) 2021 The gfx-rs developers. <https://github.com/gfx-rs/wgpu>
-- **winnow 0.7.14** (declared `MIT`). No copyright line and no authors field in the published crate. <https://github.com/winnow-rs/winnow>
 - **write16 1.0.0** (declared `Apache-2.0 OR MIT`). Copyright Mozilla Foundation. <https://github.com/hsivonen/write16>
-- **wry 0.49.0** (declared `Apache-2.0 OR MIT`). Copyright (c) 2020-2023 Ngo Iok Ui & Tauri Programme within The Commons Conservancy. <https://github.com/tauri-apps/wry>
-- **xsum 0.1.6** (declared `MIT`). Copyright 2015, 2018, 2021, 2024 Radford M. Neal; Copyright 2025 Keita Nonaka. <https://github.com/Gumichocopengin8/xsum.rs>
 - **zerocopy 0.8.31** (declared `BSD-2-Clause OR Apache-2.0 OR MIT`). Copyright 2023 The Fuchsia Authors; Copyright 2019 The Fuchsia Authors. <https://github.com/google/zerocopy>
 - **zeroize 1.8.2** (declared `Apache-2.0 OR MIT`). Copyright (c) 2018-2021 The RustCrypto Project Developers. <https://github.com/RustCrypto/utils>
 - **zmij 1.0.9** (declared `MIT`). No copyright line in the published crate; Cargo.toml authors: David Tolnay. <https://github.com/dtolnay/zmij>
@@ -875,7 +935,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ### ISC License (`ISC`): 3 crates
 
 - **libloading 0.8.9** (declared `ISC`). Copyright © 2015, Simonas Kazlauskas. <https://github.com/nagisa/rust_libloading/>
-- **rustls-webpki 0.103.8** (declared `ISC`). Copyright 2015 Brian Smith. <https://github.com/rustls/webpki>
+- **rustls-webpki 0.103.16** (declared `ISC`). Copyright 2015 Brian Smith. <https://github.com/rustls/webpki>
 - **untrusted 0.9.0** (declared `ISC`). Copyright 2015-2016 Brian Smith. <https://github.com/briansmith/untrusted>
 
 #### Text of the ISC License
@@ -1305,19 +1365,34 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ````
 
-### Unicode License v3 (`Unicode-3.0`): 23 crates
+### Unicode License v3 (`Unicode-3.0`): 38 crates
 
+- **databake 0.2.1** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **databake-derive 0.2.2** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
+- **fixed_decimal 0.7.3** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **icu_calendar 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **icu_calendar_data 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **icu_casemap 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **icu_collator 2.3.1** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **icu_collections 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **icu_datetime 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **icu_decimal 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **icu_list 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **icu_locale 2.3.1** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **icu_locale_core 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **icu_locale_fallback 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **icu_locale_fallback_data 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **icu_normalizer 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **icu_normalizer_data 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **icu_pattern 0.5.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **icu_plurals 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **icu_properties 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **icu_properties_data 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **icu_provider 2.3.1** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **icu_provider_adapters 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **icu_provider_blob 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **icu_segmenter 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **icu_time 2.3.0** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **ixdtf 0.6.6** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **litemap 0.8.1** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **potential_utf 0.1.4** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
@@ -1325,7 +1400,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 - **writeable 0.6.4** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **yoke 0.8.3** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **yoke-derive 0.8.4** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
-- **zerofrom 0.1.6** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
+- **zerofrom 0.1.8** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **zerofrom-derive 0.1.6** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x> [procedural macro: runs at build time; the code it generates is compiled in, the crate itself is not linked]
 - **zerotrie 0.2.5** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
 - **zerovec 0.11.8** (declared `Unicode-3.0`). Copyright © 2020-2024 Unicode, Inc. <https://github.com/unicode-org/icu4x>
@@ -1384,7 +1459,7 @@ SPDX-License-Identifier: Unicode-3.0
 
 ### Community Data License Agreement, Permissive, 2.0 (`CDLA-Permissive-2.0`): 1 crate
 
-- **webpki-roots 1.0.5** (declared `CDLA-Permissive-2.0`). No copyright line and no authors field in the published crate. <https://github.com/rustls/webpki-roots>
+- **webpki-roots 1.0.10** (declared `CDLA-Permissive-2.0`). No copyright line and no authors field in the published crate. <https://github.com/rustls/webpki-roots>
 
 #### Text of the Community Data License Agreement, Permissive, 2.0
 
@@ -1613,6 +1688,10 @@ Also reproduced in full below:
   - `libsqlite3-sys 0.30.1`: `sqlcipher/LICENSE`. SQLCipher is built only with the `sqlcipher` features, which HiWave does not enable.
   - `ring 0.17.14`: `src/polyfill/once_cell/LICENSE-APACHE` is the Apache-2.0 text, which is in section 4; the once_cell code is used under MIT.
 - **V8's licences**, for the code ported into the vendored Boa (section 3).
+- **Chromium's, Skia's and Go's licences and two of Blink's notices**, for the
+  code adapted from them (section 3).
+- **The GNU Lesser General Public License 2.1**, for the code adapted from Blink
+  files under the GNU Library General Public License (section 3).
 
 #### dpi 0.1.2: `LICENSE-LIBM-MIT`
 
@@ -3056,6 +3135,10 @@ SOFTWARE.
 #### V8: `LICENSE.v8`
 
 For the typed-array sort ported from `src/builtins/typed-array-sort.tq` (section 3).
+Also for the code that follows `src/date/dateparser*` and
+`src/numbers/conversions.cc` (sections 3 and 6), and for the mathematics translated
+from `src/base/ieee754.cc` and `src/builtins/math.tq` into
+`crates/sg-builtins/src/fdlibm/` (section 6).
 
 ````text
 Copyright 2006-2011, the V8 project authors. All rights reserved.
@@ -3088,7 +3171,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #### V8: `third_party/v8/builtins/LICENSE` (Python Software Foundation licence stack)
 
-For the array sort ported from `third_party/v8/builtins/array-sort.tq` (section 3).
+For the array sorts ported from `third_party/v8/builtins/array-sort.tq` (sections 3 and 6).
 
 ````text
 A. HISTORY OF THE SOFTWARE
@@ -3347,6 +3430,678 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ````
 
+#### Chromium: `LICENSE`
+
+````text
+Copyright 2015 The Chromium Authors
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+````
+
+#### Skia: `LICENSE`
+
+````text
+Copyright (c) 2011 Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+````
+
+#### Blink: the notice of `platform/fonts/font_metrics.cc`
+
+````text
+Copyright (C) 2005, 2008, 2010 Apple Inc. All rights reserved.
+Copyright (C) 2006 Alexey Proskuryakov
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1.  Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+2.  Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+3.  Neither the name of Apple Computer, Inc. ("Apple") nor the names of
+    its contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY APPLE AND ITS CONTRIBUTORS "AS IS" AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL APPLE OR ITS CONTRIBUTORS BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+````
+
+#### Blink: the notice of `core/scroll/scrollbar_theme.cc`
+
+````text
+Copyright (C) 2011 Apple Inc. All Rights Reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
+EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
+OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+````
+
+#### Go: `LICENSE`
+
+````text
+Copyright 2009 The Go Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+````
+
+#### GNU Lesser General Public License 2.1: `LICENSES/LGPL-2.1.txt`
+
+````text
+                  GNU LESSER GENERAL PUBLIC LICENSE
+                       Version 2.1, February 1999
+
+ Copyright (C) 1991, 1999 Free Software Foundation, Inc.
+ 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+ Everyone is permitted to copy and distribute verbatim copies
+ of this license document, but changing it is not allowed.
+
+[This is the first released version of the Lesser GPL.  It also counts
+ as the successor of the GNU Library Public License, version 2, hence
+ the version number 2.1.]
+
+                            Preamble
+
+  The licenses for most software are designed to take away your
+freedom to share and change it.  By contrast, the GNU General Public
+Licenses are intended to guarantee your freedom to share and change
+free software--to make sure the software is free for all its users.
+
+  This license, the Lesser General Public License, applies to some
+specially designated software packages--typically libraries--of the
+Free Software Foundation and other authors who decide to use it.  You
+can use it too, but we suggest you first think carefully about whether
+this license or the ordinary General Public License is the better
+strategy to use in any particular case, based on the explanations below.
+
+  When we speak of free software, we are referring to freedom of use,
+not price.  Our General Public Licenses are designed to make sure that
+you have the freedom to distribute copies of free software (and charge
+for this service if you wish); that you receive source code or can get
+it if you want it; that you can change the software and use pieces of
+it in new free programs; and that you are informed that you can do
+these things.
+
+  To protect your rights, we need to make restrictions that forbid
+distributors to deny you these rights or to ask you to surrender these
+rights.  These restrictions translate to certain responsibilities for
+you if you distribute copies of the library or if you modify it.
+
+  For example, if you distribute copies of the library, whether gratis
+or for a fee, you must give the recipients all the rights that we gave
+you.  You must make sure that they, too, receive or can get the source
+code.  If you link other code with the library, you must provide
+complete object files to the recipients, so that they can relink them
+with the library after making changes to the library and recompiling
+it.  And you must show them these terms so they know their rights.
+
+  We protect your rights with a two-step method: (1) we copyright the
+library, and (2) we offer you this license, which gives you legal
+permission to copy, distribute and/or modify the library.
+
+  To protect each distributor, we want to make it very clear that
+there is no warranty for the free library.  Also, if the library is
+modified by someone else and passed on, the recipients should know
+that what they have is not the original version, so that the original
+author's reputation will not be affected by problems that might be
+introduced by others.
+
+
+  Finally, software patents pose a constant threat to the existence of
+any free program.  We wish to make sure that a company cannot
+effectively restrict the users of a free program by obtaining a
+restrictive license from a patent holder.  Therefore, we insist that
+any patent license obtained for a version of the library must be
+consistent with the full freedom of use specified in this license.
+
+  Most GNU software, including some libraries, is covered by the
+ordinary GNU General Public License.  This license, the GNU Lesser
+General Public License, applies to certain designated libraries, and
+is quite different from the ordinary General Public License.  We use
+this license for certain libraries in order to permit linking those
+libraries into non-free programs.
+
+  When a program is linked with a library, whether statically or using
+a shared library, the combination of the two is legally speaking a
+combined work, a derivative of the original library.  The ordinary
+General Public License therefore permits such linking only if the
+entire combination fits its criteria of freedom.  The Lesser General
+Public License permits more lax criteria for linking other code with
+the library.
+
+  We call this license the "Lesser" General Public License because it
+does Less to protect the user's freedom than the ordinary General
+Public License.  It also provides other free software developers Less
+of an advantage over competing non-free programs.  These disadvantages
+are the reason we use the ordinary General Public License for many
+libraries.  However, the Lesser license provides advantages in certain
+special circumstances.
+
+  For example, on rare occasions, there may be a special need to
+encourage the widest possible use of a certain library, so that it becomes
+a de-facto standard.  To achieve this, non-free programs must be
+allowed to use the library.  A more frequent case is that a free
+library does the same job as widely used non-free libraries.  In this
+case, there is little to gain by limiting the free library to free
+software only, so we use the Lesser General Public License.
+
+  In other cases, permission to use a particular library in non-free
+programs enables a greater number of people to use a large body of
+free software.  For example, permission to use the GNU C Library in
+non-free programs enables many more people to use the whole GNU
+operating system, as well as its variant, the GNU/Linux operating
+system.
+
+  Although the Lesser General Public License is Less protective of the
+users' freedom, it does ensure that the user of a program that is
+linked with the Library has the freedom and the wherewithal to run
+that program using a modified version of the Library.
+
+  The precise terms and conditions for copying, distribution and
+modification follow.  Pay close attention to the difference between a
+"work based on the library" and a "work that uses the library".  The
+former contains code derived from the library, whereas the latter must
+be combined with the library in order to run.
+
+
+                  GNU LESSER GENERAL PUBLIC LICENSE
+   TERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION
+
+  0. This License Agreement applies to any software library or other
+program which contains a notice placed by the copyright holder or
+other authorized party saying it may be distributed under the terms of
+this Lesser General Public License (also called "this License").
+Each licensee is addressed as "you".
+
+  A "library" means a collection of software functions and/or data
+prepared so as to be conveniently linked with application programs
+(which use some of those functions and data) to form executables.
+
+  The "Library", below, refers to any such software library or work
+which has been distributed under these terms.  A "work based on the
+Library" means either the Library or any derivative work under
+copyright law: that is to say, a work containing the Library or a
+portion of it, either verbatim or with modifications and/or translated
+straightforwardly into another language.  (Hereinafter, translation is
+included without limitation in the term "modification".)
+
+  "Source code" for a work means the preferred form of the work for
+making modifications to it.  For a library, complete source code means
+all the source code for all modules it contains, plus any associated
+interface definition files, plus the scripts used to control compilation
+and installation of the library.
+
+  Activities other than copying, distribution and modification are not
+covered by this License; they are outside its scope.  The act of
+running a program using the Library is not restricted, and output from
+such a program is covered only if its contents constitute a work based
+on the Library (independent of the use of the Library in a tool for
+writing it).  Whether that is true depends on what the Library does
+and what the program that uses the Library does.
+
+  1. You may copy and distribute verbatim copies of the Library's
+complete source code as you receive it, in any medium, provided that
+you conspicuously and appropriately publish on each copy an
+appropriate copyright notice and disclaimer of warranty; keep intact
+all the notices that refer to this License and to the absence of any
+warranty; and distribute a copy of this License along with the
+Library.
+
+  You may charge a fee for the physical act of transferring a copy,
+and you may at your option offer warranty protection in exchange for a
+fee.
+
+
+  2. You may modify your copy or copies of the Library or any portion
+of it, thus forming a work based on the Library, and copy and
+distribute such modifications or work under the terms of Section 1
+above, provided that you also meet all of these conditions:
+
+    a) The modified work must itself be a software library.
+
+    b) You must cause the files modified to carry prominent notices
+    stating that you changed the files and the date of any change.
+
+    c) You must cause the whole of the work to be licensed at no
+    charge to all third parties under the terms of this License.
+
+    d) If a facility in the modified Library refers to a function or a
+    table of data to be supplied by an application program that uses
+    the facility, other than as an argument passed when the facility
+    is invoked, then you must make a good faith effort to ensure that,
+    in the event an application does not supply such function or
+    table, the facility still operates, and performs whatever part of
+    its purpose remains meaningful.
+
+    (For example, a function in a library to compute square roots has
+    a purpose that is entirely well-defined independent of the
+    application.  Therefore, Subsection 2d requires that any
+    application-supplied function or table used by this function must
+    be optional: if the application does not supply it, the square
+    root function must still compute square roots.)
+
+These requirements apply to the modified work as a whole.  If
+identifiable sections of that work are not derived from the Library,
+and can be reasonably considered independent and separate works in
+themselves, then this License, and its terms, do not apply to those
+sections when you distribute them as separate works.  But when you
+distribute the same sections as part of a whole which is a work based
+on the Library, the distribution of the whole must be on the terms of
+this License, whose permissions for other licensees extend to the
+entire whole, and thus to each and every part regardless of who wrote
+it.
+
+Thus, it is not the intent of this section to claim rights or contest
+your rights to work written entirely by you; rather, the intent is to
+exercise the right to control the distribution of derivative or
+collective works based on the Library.
+
+In addition, mere aggregation of another work not based on the Library
+with the Library (or with a work based on the Library) on a volume of
+a storage or distribution medium does not bring the other work under
+the scope of this License.
+
+  3. You may opt to apply the terms of the ordinary GNU General Public
+License instead of this License to a given copy of the Library.  To do
+this, you must alter all the notices that refer to this License, so
+that they refer to the ordinary GNU General Public License, version 2,
+instead of to this License.  (If a newer version than version 2 of the
+ordinary GNU General Public License has appeared, then you can specify
+that version instead if you wish.)  Do not make any other change in
+these notices.
+
+
+  Once this change is made in a given copy, it is irreversible for
+that copy, so the ordinary GNU General Public License applies to all
+subsequent copies and derivative works made from that copy.
+
+  This option is useful when you wish to copy part of the code of
+the Library into a program that is not a library.
+
+  4. You may copy and distribute the Library (or a portion or
+derivative of it, under Section 2) in object code or executable form
+under the terms of Sections 1 and 2 above provided that you accompany
+it with the complete corresponding machine-readable source code, which
+must be distributed under the terms of Sections 1 and 2 above on a
+medium customarily used for software interchange.
+
+  If distribution of object code is made by offering access to copy
+from a designated place, then offering equivalent access to copy the
+source code from the same place satisfies the requirement to
+distribute the source code, even though third parties are not
+compelled to copy the source along with the object code.
+
+  5. A program that contains no derivative of any portion of the
+Library, but is designed to work with the Library by being compiled or
+linked with it, is called a "work that uses the Library".  Such a
+work, in isolation, is not a derivative work of the Library, and
+therefore falls outside the scope of this License.
+
+  However, linking a "work that uses the Library" with the Library
+creates an executable that is a derivative of the Library (because it
+contains portions of the Library), rather than a "work that uses the
+library".  The executable is therefore covered by this License.
+Section 6 states terms for distribution of such executables.
+
+  When a "work that uses the Library" uses material from a header file
+that is part of the Library, the object code for the work may be a
+derivative work of the Library even though the source code is not.
+Whether this is true is especially significant if the work can be
+linked without the Library, or if the work is itself a library.  The
+threshold for this to be true is not precisely defined by law.
+
+  If such an object file uses only numerical parameters, data
+structure layouts and accessors, and small macros and small inline
+functions (ten lines or less in length), then the use of the object
+file is unrestricted, regardless of whether it is legally a derivative
+work.  (Executables containing this object code plus portions of the
+Library will still fall under Section 6.)
+
+  Otherwise, if the work is a derivative of the Library, you may
+distribute the object code for the work under the terms of Section 6.
+Any executables containing that work also fall under Section 6,
+whether or not they are linked directly with the Library itself.
+
+
+  6. As an exception to the Sections above, you may also combine or
+link a "work that uses the Library" with the Library to produce a
+work containing portions of the Library, and distribute that work
+under terms of your choice, provided that the terms permit
+modification of the work for the customer's own use and reverse
+engineering for debugging such modifications.
+
+  You must give prominent notice with each copy of the work that the
+Library is used in it and that the Library and its use are covered by
+this License.  You must supply a copy of this License.  If the work
+during execution displays copyright notices, you must include the
+copyright notice for the Library among them, as well as a reference
+directing the user to the copy of this License.  Also, you must do one
+of these things:
+
+    a) Accompany the work with the complete corresponding
+    machine-readable source code for the Library including whatever
+    changes were used in the work (which must be distributed under
+    Sections 1 and 2 above); and, if the work is an executable linked
+    with the Library, with the complete machine-readable "work that
+    uses the Library", as object code and/or source code, so that the
+    user can modify the Library and then relink to produce a modified
+    executable containing the modified Library.  (It is understood
+    that the user who changes the contents of definitions files in the
+    Library will not necessarily be able to recompile the application
+    to use the modified definitions.)
+
+    b) Use a suitable shared library mechanism for linking with the
+    Library.  A suitable mechanism is one that (1) uses at run time a
+    copy of the library already present on the user's computer system,
+    rather than copying library functions into the executable, and (2)
+    will operate properly with a modified version of the library, if
+    the user installs one, as long as the modified version is
+    interface-compatible with the version that the work was made with.
+
+    c) Accompany the work with a written offer, valid for at
+    least three years, to give the same user the materials
+    specified in Subsection 6a, above, for a charge no more
+    than the cost of performing this distribution.
+
+    d) If distribution of the work is made by offering access to copy
+    from a designated place, offer equivalent access to copy the above
+    specified materials from the same place.
+
+    e) Verify that the user has already received a copy of these
+    materials or that you have already sent this user a copy.
+
+  For an executable, the required form of the "work that uses the
+Library" must include any data and utility programs needed for
+reproducing the executable from it.  However, as a special exception,
+the materials to be distributed need not include anything that is
+normally distributed (in either source or binary form) with the major
+components (compiler, kernel, and so on) of the operating system on
+which the executable runs, unless that component itself accompanies
+the executable.
+
+  It may happen that this requirement contradicts the license
+restrictions of other proprietary libraries that do not normally
+accompany the operating system.  Such a contradiction means you cannot
+use both them and the Library together in an executable that you
+distribute.
+
+
+  7. You may place library facilities that are a work based on the
+Library side-by-side in a single library together with other library
+facilities not covered by this License, and distribute such a combined
+library, provided that the separate distribution of the work based on
+the Library and of the other library facilities is otherwise
+permitted, and provided that you do these two things:
+
+    a) Accompany the combined library with a copy of the same work
+    based on the Library, uncombined with any other library
+    facilities.  This must be distributed under the terms of the
+    Sections above.
+
+    b) Give prominent notice with the combined library of the fact
+    that part of it is a work based on the Library, and explaining
+    where to find the accompanying uncombined form of the same work.
+
+  8. You may not copy, modify, sublicense, link with, or distribute
+the Library except as expressly provided under this License.  Any
+attempt otherwise to copy, modify, sublicense, link with, or
+distribute the Library is void, and will automatically terminate your
+rights under this License.  However, parties who have received copies,
+or rights, from you under this License will not have their licenses
+terminated so long as such parties remain in full compliance.
+
+  9. You are not required to accept this License, since you have not
+signed it.  However, nothing else grants you permission to modify or
+distribute the Library or its derivative works.  These actions are
+prohibited by law if you do not accept this License.  Therefore, by
+modifying or distributing the Library (or any work based on the
+Library), you indicate your acceptance of this License to do so, and
+all its terms and conditions for copying, distributing or modifying
+the Library or works based on it.
+
+  10. Each time you redistribute the Library (or any work based on the
+Library), the recipient automatically receives a license from the
+original licensor to copy, distribute, link with or modify the Library
+subject to these terms and conditions.  You may not impose any further
+restrictions on the recipients' exercise of the rights granted herein.
+You are not responsible for enforcing compliance by third parties with
+this License.
+
+
+  11. If, as a consequence of a court judgment or allegation of patent
+infringement or for any other reason (not limited to patent issues),
+conditions are imposed on you (whether by court order, agreement or
+otherwise) that contradict the conditions of this License, they do not
+excuse you from the conditions of this License.  If you cannot
+distribute so as to satisfy simultaneously your obligations under this
+License and any other pertinent obligations, then as a consequence you
+may not distribute the Library at all.  For example, if a patent
+license would not permit royalty-free redistribution of the Library by
+all those who receive copies directly or indirectly through you, then
+the only way you could satisfy both it and this License would be to
+refrain entirely from distribution of the Library.
+
+If any portion of this section is held invalid or unenforceable under any
+particular circumstance, the balance of the section is intended to apply,
+and the section as a whole is intended to apply in other circumstances.
+
+It is not the purpose of this section to induce you to infringe any
+patents or other property right claims or to contest validity of any
+such claims; this section has the sole purpose of protecting the
+integrity of the free software distribution system which is
+implemented by public license practices.  Many people have made
+generous contributions to the wide range of software distributed
+through that system in reliance on consistent application of that
+system; it is up to the author/donor to decide if he or she is willing
+to distribute software through any other system and a licensee cannot
+impose that choice.
+
+This section is intended to make thoroughly clear what is believed to
+be a consequence of the rest of this License.
+
+  12. If the distribution and/or use of the Library is restricted in
+certain countries either by patents or by copyrighted interfaces, the
+original copyright holder who places the Library under this License may add
+an explicit geographical distribution limitation excluding those countries,
+so that distribution is permitted only in or among countries not thus
+excluded.  In such case, this License incorporates the limitation as if
+written in the body of this License.
+
+  13. The Free Software Foundation may publish revised and/or new
+versions of the Lesser General Public License from time to time.
+Such new versions will be similar in spirit to the present version,
+but may differ in detail to address new problems or concerns.
+
+Each version is given a distinguishing version number.  If the Library
+specifies a version number of this License which applies to it and
+"any later version", you have the option of following the terms and
+conditions either of that version or of any later version published by
+the Free Software Foundation.  If the Library does not specify a
+license version number, you may choose any version ever published by
+the Free Software Foundation.
+
+
+  14. If you wish to incorporate parts of the Library into other free
+programs whose distribution conditions are incompatible with these,
+write to the author to ask for permission.  For software which is
+copyrighted by the Free Software Foundation, write to the Free
+Software Foundation; we sometimes make exceptions for this.  Our
+decision will be guided by the two goals of preserving the free status
+of all derivatives of our free software and of promoting the sharing
+and reuse of software generally.
+
+                            NO WARRANTY
+
+  15. BECAUSE THE LIBRARY IS LICENSED FREE OF CHARGE, THERE IS NO
+WARRANTY FOR THE LIBRARY, TO THE EXTENT PERMITTED BY APPLICABLE LAW.
+EXCEPT WHEN OTHERWISE STATED IN WRITING THE COPYRIGHT HOLDERS AND/OR
+OTHER PARTIES PROVIDE THE LIBRARY "AS IS" WITHOUT WARRANTY OF ANY
+KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE.  THE ENTIRE RISK AS TO THE QUALITY AND PERFORMANCE OF THE
+LIBRARY IS WITH YOU.  SHOULD THE LIBRARY PROVE DEFECTIVE, YOU ASSUME
+THE COST OF ALL NECESSARY SERVICING, REPAIR OR CORRECTION.
+
+  16. IN NO EVENT UNLESS REQUIRED BY APPLICABLE LAW OR AGREED TO IN
+WRITING WILL ANY COPYRIGHT HOLDER, OR ANY OTHER PARTY WHO MAY MODIFY
+AND/OR REDISTRIBUTE THE LIBRARY AS PERMITTED ABOVE, BE LIABLE TO YOU
+FOR DAMAGES, INCLUDING ANY GENERAL, SPECIAL, INCIDENTAL OR
+CONSEQUENTIAL DAMAGES ARISING OUT OF THE USE OR INABILITY TO USE THE
+LIBRARY (INCLUDING BUT NOT LIMITED TO LOSS OF DATA OR DATA BEING
+RENDERED INACCURATE OR LOSSES SUSTAINED BY YOU OR THIRD PARTIES OR A
+FAILURE OF THE LIBRARY TO OPERATE WITH ANY OTHER SOFTWARE), EVEN IF
+SUCH HOLDER OR OTHER PARTY HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGES.
+
+                     END OF TERMS AND CONDITIONS
+
+
+           How to Apply These Terms to Your New Libraries
+
+  If you develop a new library, and you want it to be of the greatest
+possible use to the public, we recommend making it free software that
+everyone can redistribute and change.  You can do so by permitting
+redistribution under these terms (or, alternatively, under the terms of the
+ordinary General Public License).
+
+  To apply these terms, attach the following notices to the library.  It is
+safest to attach them to the start of each source file to most effectively
+convey the exclusion of warranty; and each file should have at least the
+"copyright" line and a pointer to where the full notice is found.
+
+    <one line to give the library's name and a brief idea of what it does.>
+    Copyright (C) <year>  <name of author>
+
+    This library is free software; you can redistribute it and/or
+    modify it under the terms of the GNU Lesser General Public
+    License as published by the Free Software Foundation; either
+    version 2.1 of the License, or (at your option) any later version.
+
+    This library is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+    Lesser General Public License for more details.
+
+    You should have received a copy of the GNU Lesser General Public
+    License along with this library; if not, write to the Free Software
+    Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+
+Also add information on how to contact you by electronic and paper mail.
+
+You should also get your employer (if you work as a programmer) or your
+school, if any, to sign a "copyright disclaimer" for the library, if
+necessary.  Here is a sample; alter the names:
+
+  Yoyodyne, Inc., hereby disclaims all copyright interest in the
+  library `Frob' (a library for tweaking knobs) written by James Random Hacker.
+
+  <signature of Ty Coon>, 1 April 1990
+  Ty Coon, President of Vice
+
+That's all there is to it!
+````
+
 ## 6. In the repository, not in the shipped binary
 
 Listed so the next inventory does not have to rediscover them. None of these
@@ -3354,6 +4109,8 @@ is compiled into `hiwave` or copied into an app bundle.
 
 - **Ahem test font** (`crates/rustkit-text/tests/fixtures/Ahem.{ttf,woff,woff2}`),
   from web-platform-tests; used by tests only.
+- **html5lib parser tests** (`crates/rustkit-html/tests/html5lib/`, MIT, with their
+  `LICENSE`); used by tests only.
 - **Noto Sans** (`baselines/common/fonts/NotoSans-*.ttf`, SIL Open Font License
   1.1); used by the parity baselines only. HiWave bundles no fonts: text is
   drawn with the fonts installed on the system.
@@ -3372,6 +4129,34 @@ is compiled into `hiwave` or copied into an app bundle.
   target-gated dependencies such as wgpu's Vulkan and GLES back ends, the
   quinn family, and other-platform crates. They are in the lock file and not
   in the `cargo tree` output for this package on macOS.
+- **Numbers in bases other than ten, adapted in the `sg-builtins` crate**
+  (`crates/sg-builtins/src/number/radix.rs`): two functions follow V8 14.8's
+  `src/numbers/conversions.cc`, rewritten in Rust. "Copyright 2011 the V8 project
+  authors. All rights reserved." BSD-3-Clause; V8's `LICENSE.v8` is reproduced in
+  full in section 5. The `sg-*` crates are not in the dependency closure of the
+  `hiwave` binary.
+- **Mathematics translated into the `sg-builtins` crate**
+  (`crates/sg-builtins/src/fdlibm/`). The `sg-*`
+  crates are not in the dependency closure of the `hiwave` binary. Each file
+  carries its notice.
+  - `fdlibm/`: Rust translations of the fdlibm routines in V8 14.8's
+    `src/base/ieee754.cc`. "Copyright (C) 1993 by Sun Microsystems, Inc. All
+    rights reserved. Developed at SunSoft, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this software is freely
+    granted, provided that this notice is preserved." Modified by Google Inc.,
+    "Copyright 2016 the V8 project authors. All rights reserved."
+    BSD-3-Clause. `fdlibm/hypot.rs` is not from fdlibm: it follows
+    `Math.hypot` in V8's `src/builtins/math.tq`, "Copyright 2019 the V8
+    project authors. All rights reserved." BSD-3-Clause. V8's `LICENSE.v8`
+    is reproduced in full in section 5.
+- **Array sort translated into the `sg-builtins` crate**
+  (`crates/sg-builtins/src/sort.rs`): V8 14.8's
+  `third_party/v8/builtins/array-sort.tq`, itself from CPython's
+  `Objects/listobject.c`. "Copyright (c) 2001, 2002, 2003, 2004, 2005, 2006, 2007,
+  2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018 Python Software
+  Foundation; All Rights Reserved". Python Software Foundation licence stack,
+  section 5. Changes: rewritten in Rust for the crate's own values, with insertion
+  alone below eight elements.
 - **Filter lists** (EasyList, EasyPrivacy): not bundled. A running HiWave
   downloads them from `easylist.to` into the user's cache
   (`crates/hiwave-shield/src/filter_lists.rs`).
@@ -3414,8 +4199,8 @@ does not repeat that search.
 
 Not verified:
 
-- Copyright lines are what each crate's own licence files say (304 crates).
-  90 crates ship no copyright line; their entries give the `authors` field
+- Copyright lines are what each crate's own licence files say (294 crates).
+  75 crates ship no copyright line; their entries give the `authors` field
   instead, which names authors, not necessarily copyright holders. Their
   upstream repositories were not read, except Boa's.
 - Licence expressions are the crates' own declarations. No crate's source was

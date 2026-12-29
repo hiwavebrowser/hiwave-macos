@@ -163,6 +163,8 @@ compile_error!(
 extern crate alloc;
 
 pub use crate::api::*;
+/// HIWAVE PATCH (regex-questions)
+pub use crate::unicode::{is_name_character, property_kind};
 
 #[macro_use]
 mod util;

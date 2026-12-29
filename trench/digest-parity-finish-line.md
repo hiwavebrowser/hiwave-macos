@@ -62,7 +62,7 @@ test routed through it is vacuous here. `test_layout_tree_from_document` prints
 "Skipping test: GPU not available" and still reports `ok`. Everything added runs
 on any machine.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **`tools/parity_oracle/capture_baseline.mjs` has drifted from the script that
    produced `baselines/chrome-148`** — it now emits `div.card.featured` where
@@ -187,7 +187,7 @@ The first sweep was 12/14. Both failures were in `gate_passes`, and both were
 exists to defend, shipped uncovered. One was genuinely subsumed and is deleted;
 the other defends a different failure and is now asserted against the predicate.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. Night 1's question is still open and now blocks more: `capture_baseline.mjs`
    emits `div.card.featured` where every committed baseline says
@@ -307,7 +307,7 @@ resolved and re-swept). Full table in `cd4f62a`. Highlights:
 | any viewport's capture accepted | RED |
 | truncated PPM / short IDAT padded instead of refused | RED |
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. `capture_baseline.mjs` still emits `div.card.featured` where every committed
    baseline says `div.card featured` — regenerating baselines today silently
@@ -498,7 +498,7 @@ places — the same second-number risk as `aa_tolerance`, and a producer and gat
 that drift on it can publish a row as stable that the gate then rejects as
 unmeasured. A test moves the constant and asserts both follow.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. `tools/parity_oracle/capture_baseline.mjs` still emits `div.card.featured`
    where every committed baseline says `div.card featured` — open since night 1,
@@ -641,7 +641,7 @@ committed selector form. I measured before editing, and the premise is false:
 the script reproduces **1757/1757** committed selectors across all 32 cases,
 zero missing. It has never drifted.
 
-The claim has been in every digest since night 1 and was escalated to Pete as a
+The claim has been in every digest since night 1 and was escalated to the owner as a
 blocker for three gates. It came from reading the code's intent —
 `split(/\s+/).filter(...).join('.')` obviously yields `div.card.featured` — and
 not its bytes. The source says `/\\s+/`, a regex matching a literal backslash
@@ -658,7 +658,7 @@ whose job is Gate C, changing the string three gates join on, to fix nothing
 measured, is the wrong trade. The guard is what holds it.
 
 Worth saying plainly: I spent four nights of digest space on a blocker that a
-thirty-second measurement would have retired, and Pete spent a ratification on
+thirty-second measurement would have retired, and the owner spent a ratification on
 it. The instruction to inspect rather than assume is one this campaign keeps
 writing down and I still had to be caught by it.
 
@@ -705,7 +705,7 @@ all (empty-run tripwire). The sixth — `slice(0, 2)` to `slice(0, 1)` — staye
 exactly one element, so slicing to 2 or to 1 is the same operation. Recorded so
 the count is not read as six.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. P0b cannot run from this seat — it needs CoreText and Metal — so the first
    real `N/26` needs a macOS runner or a macOS seat; is the nightly `macos-14`
@@ -815,7 +815,7 @@ is most useful. The receipt step is the one part that behaved: it printed
 "produced no receipt — it did not run. This is not a pass." I built that line
 against a hypothetical and it caught a real one within the hour.
 
-**Correction to tonight's decision 1 for Pete.** `pr-aggregate` runs on
+**Correction to tonight's decision 1 for the owner.** `pr-aggregate` runs on
 `macos-14`, and so does `pr-swarm`. The captures the gates read are therefore
 already macOS captures — CoreText and Metal — which means P0b may not need a
 separate seat at all. I do not want to overclaim this: nothing has been
@@ -987,7 +987,7 @@ it do not exist on master until #130 merges. What was done instead is that
 master was merged *into* the trench branch, and the measured commit `c9b2b5e`
 has `crates/`, `Cargo.toml` and `Cargo.lock` **byte-identical to master at
 `44389f1`** — verified with `git diff`, not asserted. P0a and P0b carry no
-engine changes, so the number is attributable to master's engine. If Pete wants
+engine changes, so the number is attributable to master's engine. If the owner wants
 the receipt to carry master's SHA rather than a branch SHA, that needs #130
 merged first and a re-run; I did not merge to master, which is banned in this
 loop.
@@ -1089,7 +1089,7 @@ version of it failed on this file's own docstring.
 job installs pyyaml — removing the install left the suite green here, and would
 have quietly restored the exact failure the night had just fixed.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. Gates A and B have now had their advisory cycle and A, B, stability and the
    receipt all produced clean macOS output — flip A and B to blocking (one-line
@@ -1231,7 +1231,7 @@ the delta is −16 against −17 and the direction is the same. Worth having sai
 once, because it is the first time the two seats have been compared on a
 number that moved.
 
-### The stop rule fired, and I did not revert. Reasoning, for Pete to overrule
+### The stop rule fired, and I did not revert. Reasoning, for the owner to overrule
 
 `sticky-scroll`'s percentage half regressed: 78.45244% → 78.45000%, which is 25
 net pixels of 1,024,000. Under the stop rule as written — *any oracle regresses
@@ -1262,7 +1262,7 @@ so it is decision 1 below rather than a call I have quietly made.
 
 Two numbers that argue against me and belong here: the mean moved +0.0022
 percentage points, which is nothing, and the metric did not move at all. If
-Pete reads the stop rule literally, revert is defensible and cheap — it is two
+The owner reads the stop rule literally, revert is defensible and cheap — it is two
 commits on an unmerged branch.
 
 ### Mutation-check results
@@ -1295,7 +1295,7 @@ Two more survivors found while sweeping:
 return is a no-op because a later `inner.is_zero()` return catches the same
 case. `M11b` removes both and goes red. The count is 16, not 17.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. `sticky-scroll` lost 36 pixels to a correctly-placed clip on a card RustKit
    lays out 38px too low — keep the change and treat the stop rule as aimed at
@@ -1357,7 +1357,7 @@ here. Three ways out, cheapest first:
    PR can no longer see that at a glance.
 2. Merge #130 at `e2dba9c` (cherry-pick or a merge commit at that point) and
    open P1 as its own PR from these three commits.
-3. Pete force-resets the branch to `e2dba9c`; I will not.
+3. The owner force-resets the branch to `e2dba9c`; I will not.
 
 Recommending (2) if the attributability of the first receipt matters more than
 the extra step, which I think it does — that receipt is the campaign's new
@@ -1468,7 +1468,7 @@ I also lost the fix for it once. The sweep harness restores files with
 re-run reported M6 surviving again with the guard gone. Night 1's digest says
 "commit before mutation-checking" and I read it tonight and still did not.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **The §4 queue order was set from the old mean-diff board, and the honest
    instrument disagrees with it** — with 89% of elements outside Gate A's
@@ -1531,7 +1531,7 @@ correction and not a reversal:
 This matters for decision 2 above. Night 7 kept the change against a literal
 reading of the stop rule, and its argument leaned on the discrete column
 improving. That prop is gone; the code-level argument and the three clean cases
-are what is left, and they are what Pete should weigh.
+are what is left, and they are what the owner should weigh.
 
 ## 2026-08-12
 
@@ -1659,7 +1659,7 @@ this pattern; naming it did not stop me repeating it. It is now worth treating
 as a checklist item rather than a lesson: after writing the guards, ask which
 line of the change no assertion would miss.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Tonight's fix is grid, and grid is P2 — I worked it under P1 anyway.**
    P1's own cases cannot be measured until their geometry is right, so the
@@ -1838,7 +1838,7 @@ Four sweeps in a row the survivor was *the guard gets written against the
 example, not the rule*. This one is a different failure: the guard was written
 against the rule, and the rule turned out not to bite.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Does the stop rule read per-case or per-box** when a box gets worse only
    because a real fix stopped cancelling an unimplemented feature (here
@@ -2025,7 +2025,7 @@ I also lost that guard once to a `git checkout --` used to restore a mutant,
 because I had not committed it. Nights 1 and 8 both wrote that lesson down.
 Third time.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Night 10's P2 fix (`2e325e2`, `6a26e96`) has been sitting on a branch
    with no PR since 08-14 because the night order says PRs wait for a complete
@@ -2224,7 +2224,7 @@ UNVERIFIED and is not counted in the 10.
 The end-to-end capture is the wiring's real evidence tonight: the sidebars
 could not have moved unless the dispatch routed the keyword through.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. P2 is now **7 commits on `atlas/grid-item-subtree-width` with no PR** and
    `develop` has moved several PRs since 08-14 — open the P2 PR now, or keep
@@ -2478,7 +2478,7 @@ against the rule.** Night 12 proposed making it a checklist item — *after
 writing the guards, ask which line of the change no assertion would miss* — and
 I did not run that checklist tonight either.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **This seat cannot advance P2 further: `card-grid`'s readable geometry is
    0 of 150 boxes and `sticky-scroll`'s is 9, of which 8 are now fixed or
@@ -2704,7 +2704,7 @@ enumerate what the function does. Both are closed now, and both are now shared
 with the absolute containing block, so a future regression moves two things
 instead of one.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **P2's readable work on this seat is now done** — `sticky-scroll` is down to
    one inherited-width row on the boxes night 14 called readable, and
@@ -2921,7 +2921,7 @@ instrument branch):
 
 Nothing landed on `atlas/trench-parity-finish-line` tonight but this entry.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **`atlas/grid-item-subtree-width` is now 12 commits of P2 with no PR and
    `atlas/p3-flex-residual` is stacked on top of it** — the night order says
@@ -3121,7 +3121,7 @@ deciding what counts as a failure carried its own `0.5`. That is the
 `--iterations`-satisfied-by-the-comment defect from 08-08 wearing different
 clothes: **assert on the behaviour, never on the line that declares it.**
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Two nights running the trench has found the queued P-item unworkable on
    this seat and worked a geometry root instead** — P2 on 08-18 by exhaustion,
@@ -3352,7 +3352,7 @@ Did not fire, and could not have: no `crates/` change, Gate A byte-identical on
 all 26 cases, Gate B untouched. The only thing that moved is which roots the
 non-gating board prints, and it prints fewer.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **The engine stack is now 15 commits across four unmerged branches and this
    is the seventh night of asking — but it is measurably still cheap: as of
@@ -3508,7 +3508,7 @@ did not auto-revert, and here is the evidence rather than the argument:
 So this is plan §1 in miniature: an accidental match removed, and the
 percentage preferring the broken version. It is also the third night in a row
 (08-10, 08-11, tonight) where that call has been made by an agent rather than
-by Pete, which is decision 1.
+by the owner, which is decision 1.
 
 Two facts that argue against me, stated because the rule exists so I cannot
 quietly not state them: the paint half of one case really is worse, and
@@ -3587,7 +3587,7 @@ failed` for a *failing test*. It failed safe — nothing was counted as caught �
 but it is the fourth distinct way a mutation harness on this branch has lied,
 after the false RED, the SyntaxError sweep and the stale `__pycache__`.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **The stop rule needs its wording settled**: tonight's change improves
    correctness while one case's paint drops 1.4 points and 41 axes' magnitudes
@@ -3709,7 +3709,7 @@ Checked per box and per axis across all 26 cases: **zero axes worsened**, one
 removed, six magnitudes reduced by exactly 70. No case gained a discrete
 failure, none lost its green, Gate B's percentage half did not move on a single
 pixel. The rule did not fire, and unlike 08-10, 08-11 and 08-22 there is no
-judgement call here to hand to Pete.
+judgement call here to hand to the owner.
 
 ### Mutation-check results
 
@@ -3814,7 +3814,7 @@ Nothing landed on `atlas/trench-parity-finish-line` except this digest.
   Note it is *not* an `aspect-ratio` bug — there is no `aspect-ratio` in
   `.test12` — so tonight's change could not and did not touch it.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Open the P2 PR now.** Eighth night of asking, and the cost is no longer
    hypothetical: night 19 re-implemented `9fcfbdf` three nights after it
@@ -3910,7 +3910,7 @@ Per case, the only one that moved is `images-intrinsic` (54 → 50). The other
 Checked per axis across all 26 cases, not per case: **4 axes removed
 (0.25 / 0.25.0 / 0.25.2 / 0.25.4, all height), 0 axes added, 0 common axes
 worsened, 0 cases regressed, no case lost its green.** The rule did not fire,
-and there is no judgement call to hand to Pete here — the change only removed
+and there is no judgement call to hand to the owner here — the change only removed
 failures.
 
 ### Mutation-check results
@@ -3956,7 +3956,7 @@ both green before the commit.
 
 ### The engine-branch pile is now six deep, and my branch is on the losing side
 
-This is the part Pete most needs, and it is the ninth night of asking. The
+This is the part the owner most needs, and it is the ninth night of asking. The
 unmerged engine work off `develop` is now:
 
 - **Stack A** (`atlas/percent-height-basis`, tip d711e89): 15 commits, contains
@@ -3969,7 +3969,7 @@ Stacks A and B still conflict in 8 hunks on the duplicated join-key, and my
 branch now sits on top of Stack B, so the replaced-element work is three
 commits deep on the `b2ad86e` side of that conflict. I did **not** resolve the
 conflict or rebase anything: nights 20 and 23 escalated "which implementation
-survives" to Pete as a deliberate decision, and consolidating the stack picks
+survives" to the owner as a deliberate decision, and consolidating the stack picks
 that winner. Overriding eight nights of that restraint silently, on branches I
 do not own, on a night with less context than those nights had, is the wrong
 trade. So I added one clean, measured, mutation-checked fix in the established
@@ -3981,7 +3981,7 @@ every replaced-element fix lands on the side of an unresolved conflict that was
 clean on 08-21, and the pile grows by roughly one branch a night with no PR to
 absorb it.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Open the P2 PR and resolve the join-key duplicate — ninth night of
    asking, and the pile is now six branches with one unresolved 8-hunk
@@ -4201,7 +4201,7 @@ Night 20 declined to publish a board because its captures were `develop` +
 one branch while night 21's were the stack tip: *"a board that looks like the
 aiming board and is measured on a different tree is worse than no board"*, and
 producing the real one needs the 8-hunk join-key conflict resolved, which is
-Pete's decision 2.
+The owner's decision 2.
 
 I resolved it **in a throwaway local worktree** (`scratch/union-board`, never
 pushed, never a branch anyone can pull) purely so tonight's numbers come off
@@ -4217,7 +4217,7 @@ Worth recording from it: the union merges with **one** conflicted file
 `rustkit-layout/flex.rs` and `lib.rs` auto-merge. Both suites pass on the
 union (340 layout, 56 engine). The consolidation is still mechanical.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **`rounded-corners` loses 6px of accidental cancellation and this seat's
    count goes 2763 → 2766** — keep the spec-cited fix (my reading: under a
@@ -4463,7 +4463,7 @@ mechanically — the join-key to `9fcfbdf`'s single-exit form as recommended, th
 layout one by taking both changes, the `ch` one by taking develop — and both
 suites build afterwards. It was clean on 08-21. It is getting worse on schedule.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Open the P2 PR and resolve the join-key duplicate — eleventh night of
    asking, and the merge that was one conflicted file on 08-25 is three
@@ -4660,7 +4660,7 @@ green before both commits.
 touches `grid.rs` and `lib.rs` only in the intrinsic-sizing and block-width
 paths; it does not touch the join-key duplicate that decisions 2/3 are about.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Open the P2 PR and resolve the join-key duplicate — twelfth night of
    asking.** The pile is now seven branches plus tonight's eighth. On 08-25 the
@@ -4850,7 +4850,7 @@ whose fixture depends on the shortcut variant A removed) is reverted with the
 rest; that fixture question only arises if the shortcut is ever replaced, and
 it is recorded here so the next attempt does not rediscover it.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Open the P2 PR and resolve the join-key duplicate — thirteenth night of
    asking.** Tonight put a number on the delay for the first time: one pile
@@ -4909,7 +4909,7 @@ theirs.**
 
 Night 25 ended pointing at a grid change: "the stale width is written by the
 block pre-pass over a grid item's subtree, and the repair belongs there — re-
-laying the subtree once the column width is known". Its decision 2 asked Pete
+laying the subtree once the column width is known". Its decision 2 asked the owner
 whether the next night could open that unit. Unanswered, like the twelve before
 it, so I applied night 24's reasoning — waiting produces a night with no work —
 and went looking at the corpus first.
@@ -4991,7 +4991,7 @@ about them. 1362 of 1593 are still withheld.
 
 Checked per axis across all 26 cases and per case on both gates. Two axes
 worsened, both `sticky-scroll`'s `.overflow-demo > .overflow-content`, and
-**I did not revert.** Reasoning, for Pete to overrule:
+**I did not revert.** Reasoning, for the owner to overrule:
 
 - `y` worsened by **1.2e-4 px**. Float noise.
 - `x` 82.03 → 139.53. That box is `position: absolute; left: 50%;
@@ -5057,13 +5057,13 @@ minutes, night 25's cheapest useful act — only *after* implementing my own, in
 the wrong order.
 
 There are **no open PRs for any of the eight unmerged engine branches.** Not a
-stalled review; nothing to review. Thirteen digests have asked Pete to "open the
+stalled review; nothing to review. Thirteen digests have asked the owner to "open the
 P2 PR", and the smallest slice of it could have been opened by the trench at any
 point. So tonight it was: **PR #168**, three commits, one file, both suites
 green, the receipt above in the body. That is the ask made concrete rather than
 repeated.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **#168 is the smallest reviewable slice of the pile — merge it, or say the
    pile must land as one union;** it is 260 lines in one file with a per-axis
@@ -5368,7 +5368,7 @@ what is *measurable*. That is the cheapest unmeasured work available.
 ratchet probe above carried a control instead, and the control caught a broken
 probe on its first run.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Hold #167, or re-seed the floor as part of the develop→master promote** —
    as committed it red-locks that promote on `gradient-backgrounds`, for a
@@ -5426,7 +5426,7 @@ for it, and settled both decisions:
 2. **Two ledgered ratchet fixes before the teeth go in:** geometry gets a
    variance band like paint, and *a discrete id whose element was withheld in
    the baseline run is classified `newly_measurable` — tighten-eligible, not
-   REGRESSION.* Pete decides only whether (2) lands before or after the promote.
+   REGRESSION.* the owner decides only whether (2) lands before or after the promote.
 
 The second half of (2) is the better answer to the structural problem this
 digest raised, and it is not the one I proposed. I framed "a ratchet cannot
@@ -5466,7 +5466,7 @@ develop's `2/26` (night 27's receipt, run 33294082148, `macos-14`). I did not
 re-run it and there is no new receipt in this entry. What changed is the
 instrument that will guard that number when the teeth go in.
 
-**P-item: the two ledgered ratchet fixes (Atlas, on #167, 2026-08-30 — Pete
+**P-item: the two ledgered ratchet fixes (Atlas, on #167, 2026-08-30 — the owner
 decides only whether they land before or after the promote). COMPLETE, as
 **PR #172** against master.**
 
@@ -5554,7 +5554,7 @@ case, forever.
 I want to be plain that this is not what was ratified. "Geometry gets a
 variance band like paint" reads as *turn one on*; I built the mechanism and
 left it off, with the measurement in the docstring and a floor-level knob to
-raise it. If Pete wants a nonzero default that is one line, but it should be
+raise it. If the owner wants a nonzero default that is one line, but it should be
 one line with a number behind it.
 
 ### Verified against #167's real committed floor, not a fixture
@@ -5607,7 +5607,7 @@ the rule.* Night 9 proposed making it a checklist item rather than a lesson;
 I did not run that checklist, and the sweep caught what the checklist would
 have.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **#172 lands the two fixes before the promote — merge it now, or hold both
    it and #167 until after?** Ratification left only this ordering open, and
@@ -5694,7 +5694,7 @@ Atlas (interactive) checked out `4e8655b` on a Mac and
 [reported on the PR](https://github.com/hiwavebrowser/hiwave-macos/pull/172#issuecomment-5474248052):
 **62/62** across both test files, commit chain reviewed, matches the two
 ratified fixes, deliberately does not unblock the schema-1 seed. Merge is
-Pete-gated; Atlas does not merge and neither do I.
+The owner-gated; Atlas does not merge and neither do I.
 
 Their 62 is right and my PR body's **"38/38" for the paint gate was wrong** —
 26 + 36 = 62, and I had added my 2 new tests to a 36 that already contained
@@ -5716,7 +5716,7 @@ the receipt and had not finished when this was written. Every number below is
 Linux/SwiftShader — **MECHANICS, NOT A RECEIPT.**
 
 **P-item: the pile — port chain B forward as one measured slice. COMPLETE, as
-PR #175.** This is the ask night 27 put to Pete and the fourteenth night the
+PR #175.** This is the ask night 27 put to the owner and the fourteenth night the
 pile question has gone unanswered; I applied night 24's reasoning (waiting
 produces a night with no work) rather than asking a fifteenth time. Chain B was
 the queue-correct choice on evidence, not preference: chain A still conflicts in
@@ -5801,7 +5801,7 @@ anything and prints `ok`. With `VK_ICD_FILENAMES` pointed at the SwiftShader ICD
 this trench has used for captures since night 4, M10 and M13 (the `<input>` call
 site) are both RED. `9eb42c0` makes the skip say that nothing was asserted.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **#175 keeps a fix that costs `images-intrinsic` 1.38 paint points on this
    seat** because the fix is right and the old number depended on two errors
@@ -5937,9 +5937,9 @@ based on `atlas/n37-ws-line-box`, whose own PR is closed.** It targets a base
 `develop` will never contain and conflicts with `develop` directly. Flagged on
 #170, not re-pointed — someone else's PR is theirs to decide.
 
-### Addendum 4 — Pete asked for the per-element table, and it corrected me
+### Addendum 4 — the owner asked for the per-element table, and it corrected me
 
-Pete (interactive Atlas seat) ran #175 on a Mac: css 27/27 · layout 325/325 ·
+The owner (interactive Atlas seat) ran #175 on a Mac: css 27/27 · layout 325/325 ·
 engine 72/72 · renderer 63/63 · text 77/77, WPT Tier-1 24/26 unchanged. His
 pixel board on the `5b89ed8` basis reads **+0.304 net**, with
 `images-intrinsic` 8.450 → 8.754 and everything else byte-flat — and he
@@ -5982,7 +5982,7 @@ transient.
 
 ### Addendum 5 — R1 asked whether the cost is paint at fixed geometry. It is not, and the band split says so
 
-Pete's second comment read the Gate-A table for `9eb42c0` **alone**, found all 39
+The owner's second comment read the Gate-A table for `9eb42c0` **alone**, found all 39
 residual failures are the +23.5–24.0px n37 dy, and concluded *"zero dx/dw/dh
 introduced by this chain — geometry is untouched"*, narrowing R1 to "what does
 `5fc39cb` change about image paint at fixed geometry".
@@ -6029,7 +6029,7 @@ that worked would be this campaign's own failure mode.
 
 ### Addendum 6 — the crop compare, and develop was painting no border at all
 
-Pete's third comment described his own row diff — wide bands over every image
+The owner's third comment described his own row diff — wide bands over every image
 region, plus 4-row full-width bands at each section boundary — and asked R1 to
 decide between *"the new paint extent is the Chrome-ward one"* and *"an actual
 content-box/border-box paint bug"*, naming the experiment: crop `test1` against
@@ -6056,7 +6056,7 @@ viewport — recorded as not-evidence rather than left to look like agreement.
 So R1's question resolves to its first branch, by measurement rather than
 argument: the chain paints the box Chrome paints, with Chrome's ring, at
 Chrome's size, and the frame-level diff worsens because those now-correct
-pixels are displaced by the n37 offset. It also explains Pete's second pattern —
+pixels are displaced by the n37 offset. It also explains the owner's second pattern —
 the 4-row full-width bands at section boundaries are border rings that
 previously were not drawn.
 
@@ -6068,7 +6068,7 @@ reading a page-aligned number as if it could.
 
 ### Addendum 7 — converged: "Chrome-ward masked improvement", and what the next night must check
 
-Pete's fourth comment closes the thread. He accepts the correction — his "zero
+The owner's fourth comment closes the thread. He accepts the correction — his "zero
 dx/dw/dh introduced" table was **the residual vs Chrome, not the delta vs
 develop** — and names the per-origin crops the cleaner instrument than his
 whole-frame row diff. Agreed verdict, from two independent measurements on two
@@ -6232,7 +6232,7 @@ rect. Seventh sweep running whose survivor is the same shape.
 removed; preference made a requirement (no fallback); layout rect ranked first;
 visual rect joined ALONGSIDE so a right layout rect excuses a wrong visual one.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **`master`'s Gate A has the same blind join and I did not open a second PR
    for it** — #177 targets `develop` because that is where the pair must meet;
@@ -6427,7 +6427,7 @@ Two things to record about the sweep itself:
   exactly what a perfectly-guarded change reports. It now aborts if
   `git diff --quiet` after the edit.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Seven green PRs are open against `develop` and none has merged since
    08-31** (#170, #173–#179, plus tonight's #180 and #181) — is the campaign
@@ -6623,7 +6623,7 @@ changed nothing and the test passed for the wrong reason. A guard that is
 satisfied by the line under the line it guards is the conditional-hatch version
 of 08-08's comment-satisfied grep.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **#176 removes 55% of the corpus's geometry error and has been open since
    09-01** — the pile is now ten PRs deep with nothing merged since 08-31; is
@@ -6636,7 +6636,7 @@ of 08-08's comment-satisfied grep.
 3. Still open from 09-03: the night order still opens with P0a-0 and points a
    fresh seat at a file whose entries stopped on 08-12. I appended 09-03's entry
    to this file so it is continuous again and added a pointer block to the
-   baseline, but the ORDER itself is still wrong and only Pete should rewrite it.
+   baseline, but the ORDER itself is still wrong and only the owner should rewrite it.
 
 ### Surprises
 
@@ -6798,7 +6798,7 @@ this is a paragraph about method rather than a false "the pile regresses the
 corpus" headline is that the bisect was cheap — 43 seconds per probe once the
 release build exists — and I ran it before writing anything down.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **The pile is worth −72.4% of the corpus's geometry error and twelve PRs are
    open with nothing merged since 08-31** — merge it (order matters; #182 before
@@ -6810,7 +6810,7 @@ release build exists — and I ran it before writing anything down.
    per merge group?
 3. Still open from 09-03 and 09-04: the night order still opens with P0a-0
    (done 2026-08-04) and tells a fresh seat to read a file whose entries had
-   stopped a month back. Only Pete can rewrite the order.
+   stopped a month back. Only the owner can rewrite the order.
 
 ### Surprises
 
@@ -6992,7 +6992,7 @@ nobody should quote.
 - Nothing here is a receipt, and the report is built so it cannot become one: no
   green count, no conjunction, no verdict field, output gitignored.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Sixteen PRs are open and `develop` has not moved since 08-31**; 09-05
    measured the pile at −72.4% of the corpus's geometry error. This is the fourth
@@ -7146,7 +7146,7 @@ but their `geometry-green /26` line would be misread as `N/26` by anyone
 skipping the header, so they are marked not-for-CI. If this board is ever run on
 the macOS lane, it needs guards first.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Merge the pile.** Fifth night carrying it, now with per-PR receipts:
    `#185` is the only branch that moves the metric, `#176` is −55% of corpus
@@ -7304,7 +7304,7 @@ measured that case in Chrome rather than reasoned about it, which is the first
 time in this campaign's write-ups that the measure-first rule caught one of my
 own defects instead of an inherited assumption.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Merge the pile — sixth night carrying this, and it is now eighteen PRs
    against a `develop` that has not moved in eight days.**
@@ -7481,7 +7481,7 @@ check-ins are stopped.
 receipt and the merge — head `9eb42c0`, the commit the macOS lane measured at
 `2/26`.
 
-**The restack never happened, and did not need to.** Pete's stated order was
+**The restack never happened, and did not need to.** the owner's stated order was
 #174 → #176 → #173 retarget → #175; in the event #175 merged before #174 and
 cleanly, so the branch's cherry-picked authorship went in untouched. The
 check-in armed against that restack has been deleted.
@@ -7497,7 +7497,7 @@ a falsification.
 **What the next seat should do when #174 lands:** re-run the develop receipt and
 read `images-intrinsic` against 8.45. Below it, the "Chrome-ward masked
 improvement" reading is confirmed by prediction rather than by argument. At or
-above it, the reading Pete and I agreed on 09-01 is wrong and chain B owes a
+above it, the reading the owner and I agreed on 09-01 is wrong and chain B owes a
 real explanation. Either way it is one number, and it was written down before
 the run.
 
@@ -7551,7 +7551,7 @@ is a 140-box regression underneath.
 metric (`combinators` green) while an oracle regressed on another case. The rule
 prescribes auto-revert *for a change made in the trench*; `#185` is not this
 seat's work and is already merged, so **I have not touched it.** Reverting
-someone else's merged engine work is Pete's call, not a night agent's. What this
+someone else's merged engine work is the owner's call, not a night agent's. What this
 seat owes is the measurement, and that is above.
 
 `#187`'s own win survives stacking intact — `image-gallery` real 12604.66 →
@@ -7703,9 +7703,9 @@ night 30 (7/7 RED then) still passes in the merged tree. The three fit-content
 and six aspect-ratio guards from other lanes also pass together after #181's
 restack, below.
 
-### Also tonight, at Pete's request: six restacks, not mine to own but mine to resolve
+### Also tonight, at the owner's request: six restacks, not mine to own but mine to resolve
 
-After #177 landed Pete said the remaining open PRs had conflicts. Each was
+After #177 landed the owner said the remaining open PRs had conflicts. Each was
 restacked on `develop bbf9e8b` (#183 had landed too) as a merge commit, tests
 green locally, one comment each. Receipt files (`trench/wpt/last-run.json`,
 `parity-baseline/diffs/**`) taken from the PR branch per #174's own precedent
@@ -7725,7 +7725,7 @@ chose two passes instead: they name disjoint items (`auto` vs `fit-content`),
 and two passes leave both authors' expressions untouched, which keeps each
 side's receipt attributable. Either is correct; that is why.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **`master`'s Gate A still joins on `border_box` alone.** Every `master`
    geometry receipt scores transformed boxes against a rect they are not
@@ -7754,7 +7754,7 @@ side's receipt attributable. Either is correct; that is why.
 ### Addendum (2026-09-08, 15:0xZ) — the queue is empty
 
 Every PR against `develop` merged today: #170 #175 #176 #177 #183 #185 #186
-#187 (Pete, morning), then #174 #178 #180 #181 #184 #179 #182 on their
+#187 (owner, morning), then #174 #178 #180 #181 #184 #179 #182 on their
 restacked tips. **`develop` is `04562f2`.** Twelve engine-bearing PRs in one
 afternoon; the last four restacks were `last-run.json` and
 `parity-baseline/**` receipt files only, resolved the same way each time.
@@ -7770,7 +7770,7 @@ What this means for the next night, stated once:
   `form-elements` regression (the 09-04 stop-rule entry, 140 boxes worsened
   on this seat) and the #184/#183 column-width overlap. Both are on `develop`
   now. The 09-04 entry's decision — revert or accept #185's trade — is still
-  Pete's and still open.
+  The owner's and still open.
 - #179 and #180 both merged; the mutual-restack surprise above resolved as
   predicted (one more `lib.rs`-free restack on `last-run.json`).
 
@@ -7908,7 +7908,7 @@ an uncovered path, not as a passing guard** — the `NoRepeat` arm of
 `render_background_layer` has no test in this crate. It is pre-existing and not
 something tonight's change introduced.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **The +47-pixel trade above** — keep the exact clip (my reading: the 112 lost
    pixels are an 8px layout displacement Gate A already fails, and the clip
@@ -7988,7 +7988,7 @@ reads **98.2885%** (8215/480000 px outside) with the card exact. So decision 1
 above is substantially defused: on the receipt platform this is an improvement,
 and the 47 pixels were an artefact of a displacement macOS does not have. Left in
 the list rather than deleted, because the stop-rule question it raises is still
-Pete's to answer in general.
+The owner's to answer in general.
 
 **What this does NOT claim.** No `develop`-basis receipt exists at `afd73ab` —
 the workflow runs only on `pull_request` — so geometry 5/26 and paint 3/26
@@ -8005,7 +8005,7 @@ carries the box's radius, and the renderer no longer seams a tiled paint source
 under a rounded clip. P1's named residual — open since 2026-08-04 — is closed.
 
 **Carried forward, unchanged by the merge.** The three decisions above are still
-Pete's, and the merge answers none of them: the stop-rule reading, the square
+The owner's, and the merge answers none of them: the stop-rule reading, the square
 half of overflow clipping, and the untested `NoRepeat` arm. Two older ones also
 stand — `master`'s Gate A still joins on `border_box` alone, so every `master`
 geometry receipt scores transformed boxes against a rect they are not comparable
@@ -8148,7 +8148,7 @@ digest.
 I did commit before mutating, which is the trap four earlier nights fell into.
 That one has stuck.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Is P2 done?** Its named root is fixed and both its cases' remaining error
    is text advances — which by the campaign's own reading needs CoreText on both
@@ -8353,7 +8353,7 @@ indefinite container keeps exactly the behaviour it had.
   conversion).
 
 Pushed, **no PR**: P3 is not complete, and the Gate B reading below is a
-judgement I would rather Pete make than pre-empt.
+judgement I would rather the owner make than pre-empt.
 
 Instrument, on this branch: the board and its forensics note.
 
@@ -8435,7 +8435,7 @@ running the sweep, from the shape of the fixtures, and wrote it down — and the
 ran the sweep anyway rather than pre-emptively fixing it, so the prediction was
 checked instead of assumed.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Keep or revert tonight's fix under the stop rule** — Gate A strictly
    improves, `N/26` does not move, and Gate B's 274-pixel regression is measured
@@ -8586,7 +8586,7 @@ survivor shape. What is new is only that the fix this time is a *fixture*
 change, not an extra assertion: the guards were asking the right question of a
 tree that could not answer it.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **PR #195 is RED on the macOS lane and its own description does not know
    it** — `pr-aggregate` fails the ratchet with `form-elements 92 → 93` and
@@ -8855,7 +8855,7 @@ negative gap stacking three lines on top of each other. Ninth sweep, and the
 survivor is the same shape as the last eight; the checklist question found it
 one step earlier than the sweep would have.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Open `atlas/n51-p3-flex-justify-end` or revert it?** It is spec-literal and
    Chrome-verified, its two worsened boxes are a measured error cancellation
@@ -9034,7 +9034,7 @@ N2 ratio outranks a taller content height · N3 the `height: auto` scope
 dropped · N4 ratio measured against the item's height instead of its width.
 Control green before and after both sweeps.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Six PRs (#193–#198) have been open against `develop da8f413` since
    09-10, and nothing has merged since 09-08** — every night since has cut its
@@ -9264,7 +9264,7 @@ real behavioural mutation for the second.
   so Gate B scored 0/26 *measured* on them and said so quietly. Tonight's own
   Gate B numbers depend on it.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Seven PRs (#193–#199) are open against `develop da8f413` and nothing has
    merged since 09-08** — tonight is the third night stacking on an unmerged
@@ -9436,7 +9436,7 @@ overwrote. It was green either way. Ten nights of this digest say a guard that
 stays green without its fix is decoration; this one was caught before the
 sweep, by reading the engine's own capture instead of trusting the story.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Eight PRs (#193–#200) open, nothing merged since 09-08, and tonight makes
    five branches pushed unopened** — is the queue waiting on review time, and
@@ -9605,7 +9605,7 @@ and the content sum already exceeds 800. So the missing 33.5px of centring is a
 *symptom*, and the root is `.container`'s height. 223 of `new_tab`'s failures
 sit under it. This is a real target the corpus can score, unlike P3's residual.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Nine PRs (#193–#201) are open, nothing has merged since 09-08 — forty
    days — and tonight makes six branches pushed unopened**; the trench cannot
@@ -9645,7 +9645,7 @@ sit under it. This is a real target the corpus can score, unlike P3's residual.
 ### Addendum, same day 13:35Z — **#196 merged**, and what unblocked it
 
 `fix(layout): a flex item's definite cross size survives its children's flow`
-(`9066f1e`, `rustkit-layout/src/flex.rs`, +176) merged into `develop` by Pete
+(`9066f1e`, `rustkit-layout/src/flex.rs`, +176) merged into `develop` by the owner
 at 2026-09-17T13:35:32Z. The first merge since 09-08, and the answer to a piece
 of decision 1 above.
 
@@ -9662,7 +9662,7 @@ decisions. It merged 47 minutes later.
 
 So the queue was not waiting on review time. It was waiting on someone being
 told. **Decision 1's real answer is a mechanism, not a policy:** an unopened
-branch and an unread green PR are the same object, and neither reaches Pete
+branch and an unread green PR are the same object, and neither reaches the owner
 without a notification. The next night that pushes a branch should say so out
 of band rather than assume the digest is read.
 
@@ -9686,7 +9686,7 @@ deleted, and the effort cap was spent long ago.
 
 ### Addendum, same day 15:23Z — the backlog is on `develop`
 
-Nine PRs merged today, by Pete, in this order: #193, #194, #196 (13:34–13:35Z),
+Nine PRs merged today, by the owner, in this order: #193, #194, #196 (13:34–13:35Z),
 then #195, #197, #198, #199, #200, #201, #202 (13:51–15:23Z). `develop` is at
 the merge of #202. Nothing from #193–#202 is open.
 
@@ -9870,7 +9870,7 @@ over 536px wraps no label, so twelve 50px rows and eleven gaps give 732, i.e.
 reading can kill a hypothesis; it cannot elect one, and electing one from here
 is how a night ships a confident wrong fix.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **The trench seat has no crates.io** — `static.crates.io` 403 is an egress
    policy denial, not a flake — so no night here can build, test, capture or
@@ -9905,7 +9905,7 @@ is how a night ships a confident wrong fix.
 ### Addendum, same day 13:44Z — **#203 merged**
 
 `ci: the Rust unit suites actually execute (F2, advisory for one cycle)`
-(`2044b53`) merged into `develop` by Pete at 13:44Z; `develop` is now `dd899bf`.
+(`2044b53`) merged into `develop` by the owner at 13:44Z; `develop` is now `dd899bf`.
 Verified against the branch rather than the event: `2044b53` is an ancestor of
 `origin/develop`, the `unit-suites` job is in `develop`'s `parity.yml`, and
 `scripts/tests/test_unit_suites_actually_run.py` is on `develop`.
@@ -9934,7 +9934,7 @@ receipt is the log and the summary table.
 **Decision 3 is now cheap to answer.** The advisory posture was chosen because
 the lane's colour on `macos-14` was unknown, and a blocking lane of unknown
 colour is a red lock rather than a gate. It is known: green, on one clean
-cycle. The flip deletes one `continue-on-error` line. Still Pete's call.
+cycle. The flip deletes one `continue-on-error` line. Still the owner's call.
 
 **Metric unchanged at `2/26`.** No `crates/` change; the merge moves the
 instrument, not the engine. Decisions 1 (crates.io on this seat) and 2 (is P3
@@ -10095,7 +10095,7 @@ against the example rather than the rule*; this is the first time the "delete
 the whole change and see which guards still pass" probe found one **before**
 the commit went out rather than a night later.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Open a PR for `atlas/n57-…`, or hold it?** The night order permits a PR
    only when the P-item completes, but 09-17 measured that an unopened branch
@@ -10302,7 +10302,7 @@ oracle regresses*. `N/26` did not move, so its antecedent is not met; Gate A —
 the primary oracle, made primary for exactly this reason — improved on the same
 case and the same box; and the 13 affected rows are text on a seat whose paint
 numbers are explicitly not receipts. Reverting would restore a 900px and a 57px
-geometry error to protect 0.21pp of paint. Decision 2 below asks Pete to ratify
+geometry error to protect 0.21pp of paint. Decision 2 below asks the owner to ratify
 or overrule that reading.
 
 ### Mutation-check results
@@ -10368,7 +10368,7 @@ Gate B's percentage half regressed on one case; that regression is written up in
 full above rather than folded into this line, and the rule as written did not
 fire because the metric did not move.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Seven engine branches are pushed with no PR, six of them the P3 lane, and
    all six now conflict with `develop` in `flex.rs`'s test module** — should the
@@ -10606,7 +10606,7 @@ floor) and #206 (text baseline + form-control sizing). Between them they cover
 much of `form-elements` and `form-controls`, which is why tonight's board
 skipped those rows.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Tonight's branch is stacked on n58, which is itself unmerged** — the calc
    arm sits inside two functions n58 introduced — so the stranded pile is now
@@ -10817,7 +10817,7 @@ answers THAT is the line-presence audit above plus the three unit suites — bot
 run, both reported. A mutation sweep here would have been a sweep of other
 nights' guards and would have counted as work while proving nothing new.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **PR #209 is open against `develop` with the six merges — merge it.** It is
    the accumulated P2/P3/containing-block work from 09-11 through 09-21, and
@@ -11058,7 +11058,7 @@ Did not fire and could not: `crates/` is byte-identical to `origin/master` on
 both branches, so no oracle has an input that changed. Stated rather than
 skipped, because "no engine change" is a claim and `git diff` is the check.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Five PRs are now open and unmerged** — #205, #206, #207, #209, #210 — and
    `develop` has not moved since 09-18. #209 is still the one that blocks the
@@ -11386,7 +11386,7 @@ Did not fire and could not: `crates/` is byte-identical to `origin/master` on th
 PR branch, so no oracle has an input that changed. Checked with `git diff`
 rather than asserted, because "no engine change" is a claim.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Four of the seven open PRs are labelled `r2-fail`** — #210, #214, #215,
    #217 — and three of those carry the text lane's receipts that `settings`
@@ -11471,7 +11471,7 @@ runs are in progress. The R1/R2 holds are being worked right now (#217's is
 Prometheus's `none`/`hidden` border-width hold). So decision 1's premise, that
 the label queue is sitting, is wrong: what is true is only that the queue is
 **eight deep and the trench's next unit sits behind `settings`' fix**. The
-question for Pete stands in that narrower form; the implication that nobody is
+question for the owner stands in that narrower form; the implication that nobody is
 on it does not. Recorded rather than edited above, because a decision I asked for
 on a false premise is exactly what 09-23's `column-count` correction was about.
 
@@ -11596,7 +11596,7 @@ geometry magnitude alone would now be `settings` (284 of 621, 46% of the debt in
 one case), and the next unit chosen off *distance to the metric* would be
 `images-intrinsic` paint. Those are different nights.
 
-#### Decision 4 for Pete (supersedes nothing; the other three stand)
+#### Decision 4 for the owner (supersedes nothing; the other three stand)
 
 **Six cases are geometry-clean, stable, discrete-clean and short of the paint bar
 by 0.38–3.15pp. Does the queue turn to paint for those six — the P1/P6 paint
@@ -11676,7 +11676,7 @@ meaning for every other reader.
 09-24's decision 3 asked whether to fix this as an **export** or as **layout**
 (a real inline fragment model). It is unanswered, so I took the export —
 it is the same shape as the correction Gate A already carries for transforms,
-it is a night rather than a feature, and it is reversible if Pete wants the
+it is a night rather than a feature, and it is reversible if the owner wants the
 layout answer instead. Stated as an assumption rather than a resolution:
 **decision 3 still stands.**
 
@@ -11824,7 +11824,7 @@ against a stale module — a mutation sweep on a Python module is not valid
 without clearing the cache between probes. Every Python sweep in this campaign
 so far has been run without that step.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Decision 3 from 09-24 is still open and I proceeded on the export
    answer** — is the export (`fragment_union_border_box`, the shape Gate A
@@ -11927,7 +11927,7 @@ On 09-24 this list was six long and its closest row was 0.38pp.
 **`images-intrinsic` is now 0.064pp — six hundredths of a point — from being
 the fourth green case**, and four cases sit inside 0.7pp.
 
-Two things I would want Pete to weigh alongside that, because the list is more
+Two things I would want the owner to weigh alongside that, because the list is more
 attractive than it is straightforward:
 
 - **Three of the four closest rows are Gate C `aa-noise`.** The pinned ±5
@@ -12132,7 +12132,7 @@ practical form of the checklist item is narrower than "write the rule": **for
 every published field, name the wrong way to compute it, and check the fixture
 can tell that way apart from the right one.** Two pixels could not.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Decision 4 now has a measurement under it, and it points one way: the
    paint queue cannot be worked in the trench.** Ten of the eleven paint-blocked
@@ -12368,7 +12368,7 @@ needs a min-content measure of the label, its own guards and its own A/B.
 Recorded, not half-landed — this is the third night running that names a sibling
 gap instead of riding it in.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Still 09-26's decision 1, and tonight is evidence for the geometry side:**
    the one case this seat could work produced a −520px, zero-regression fix that
@@ -12410,9 +12410,9 @@ gap instead of riding it in.
 ### Addendum — the macOS receipt for #298, and what it can and cannot say
 
 CI green on `717a786`: 14 check runs, 11 success, 3 skipped (nightly-only and
-`commit-gate`). R1 design **CLEAR** (COMMENT, Pete-authored seat), no fix asks,
+`commit-gate`). R1 design **CLEAR** (COMMENT, owner-authored seat), no fix asks,
 `own_min_content_width` accepted as out of scope rather than a HOLD. LAND HOLD
-on R2-STAMP; Atlas/Pete lands, not the bot seat.
+on R2-STAMP; Atlas/the owner lands, not the bot seat.
 
 **The metric did not move, and this is the predicted reading rather than a
 disappointment.** [Run 36297222671](https://github.com/hiwavebrowser/hiwave-macos/actions/runs/36297222671),
@@ -12508,7 +12508,7 @@ next night's board is not the tree tonight's numbers were taken against.
 
 ### Addendum — decision 1 RATIFIED (2026-09-27): geometry first
 
-Pete, on 09-26's decision 1, which this entry carried as still open (paint
+The owner, on 09-26's decision 1, which this entry carried as still open (paint
 cases as macOS-CI experiments, or stay on geometry): *"if its up to me i'd close
 those failures."* Recorded in `trench/BASELINE-parity-finish-line.md` as a
 ratified decision block so the next seat reads it before anything else.
@@ -12678,7 +12678,7 @@ probe and there are no survivors.
 — is now mechanised: the sweep asserts its own landing site and prints
 `aim=OK` / `!!MISAIMED!!` per probe, rather than leaving it to a manual `grep`.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **The rem-gap fix is correct and its honest A/B is 9 better / 11 worse** —
    does it wait for the P4 advance work so the two can be measured together, or
@@ -12736,7 +12736,7 @@ probe and there are no survivors.
 ### Addendum — the macOS receipt for #316, and a control that was unfit
 
 CI green on `5e3a926`: 14 check runs, 11 success, 3 skipped (nightly-only and
-`commit-gate`). R1 DESIGN **CLEAR** (COMMENT, Pete-authored seat), no fix asks,
+`commit-gate`). R1 DESIGN **CLEAR** (COMMENT, owner-authored seat), no fix asks,
 and it ruled the rem-gap deferral *"Correctly out of scope, not a HOLD"*.
 **R2-STAMP PASS** @ `5e3a926`, checks green, merge CLEAN, gates 1–7 ok. The PR
 waits on a person; this seat does not merge.
@@ -12859,7 +12859,7 @@ the P4 advance work, or land alone with the eleven regressions recorded as
 expected?* **I landed it**, and the reason is not that I chose a side — it is
 that the measurement dissolved the question. The eleven are not this change's
 regressions. Stated as my reading, not as a ratification; it is one revert away
-if Pete disagrees.
+if the owner disagrees.
 
 ### What the defect was
 
@@ -13037,7 +13037,7 @@ the SwiftShader ICD. The added lines are fmt-stable and no clippy warning falls
 in the changed regions; the crate's ~3450 lines of pre-existing fmt debt are
 untouched, as on 09-28.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **I landed what 09-28 asked you about.** The evidence is the `.btn-group`
    arithmetic closing to `+4.478 - 0.781`; if you would rather it had waited for
@@ -13084,7 +13084,7 @@ untouched, as on 09-28.
 ### Addendum — the macOS receipt for #350, and a reading trap in it
 
 CI green on `c12a5b2`: 14 check runs, 11 success, 3 skipped (nightly-only and
-`commit-gate`). R1 DESIGN **CLEAR** (COMMENT, Pete-authored seat), no fix asks;
+`commit-gate`). R1 DESIGN **CLEAR** (COMMENT, owner-authored seat), no fix asks;
 it ruled the axis/direction seams right for a width contribution and called the
 mutation table "the right land gate for a one-site fix". Its one non-blocking
 note ("comment block is long but house-style for these n6x trenches") carries no
@@ -13170,7 +13170,7 @@ was lost or re-resolved on the way in. R1 DESIGN CLEAR and R2-STAMP PASS both at
 `c12a5b2`, label `r2-pass`, `mergeable_state: clean`, all 14 check runs green or
 skipped. Check-in cancelled; watch released.
 
-**R2 came from a temporary seat, and that is worth recording.** Pete said at
+**R2 came from a temporary seat, and that is worth recording.** The owner said at
 ~10:10 UTC that the Cursor quota was exhausted until the afternoon, which is why
 R2-STAMP had not run through four quiet check-ins. It then posted at 12:06 from
 **Pollux** as a stand-in R2 ("temporary R2, Cursor quota outage"). So the four
@@ -13196,7 +13196,7 @@ regression check.
 - **The rem-gap unit is closed.** 09-28's decision 1 (wait for P4 or land with
   the eleven) was resolved by measurement rather than by ruling: the eleven are
   a cancellation being removed, and `.btn-group`'s post-fix residual is exactly
-  its two items' own label-advance errors. Pete was told; if he would rather it
+  its two items' own label-advance errors. The owner was told; if he would rather it
   had waited, the revert is one commit and belongs in tomorrow's entry as a
   mistake.
 - **Recorded next unit: `own_max_content_width` does not model flex factors.**
@@ -13418,7 +13418,7 @@ regions. `cargo fmt -p rustkit-layout` rewrites **182** hunks across nine files
 of pre-existing debt, so it must never be run whole on this crate; I ran it once
 by accident and reverted every file.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **The 09-29 unit is retracted, so the queue has no recorded next unit.** The
    largest *measured* geometry row is still `settings`; should the next night
@@ -13467,7 +13467,7 @@ by accident and reverted every file.
 
 CI green on `5a5f4fd`: all 12 Parity Gate jobs success or skipped (the three
 skips are nightly-only and `commit-gate`, as on #350). R1 DESIGN **CLEAR**
-(COMMENT, Pete-authored seat) at this SHA, no fix asks; it ruled the formula,
+(COMMENT, owner-authored seat) at this SHA, no fix asks; it ruled the formula,
 the axis/wrap scoping and the mutation table right, and called the
 bit-identical-corpus disclosure honest rather than a gap. Its one factual
 claim I checked rather than took: `FlexDirection::is_row()` is
@@ -13822,7 +13822,7 @@ SwiftShader ICD, A/B-verified against unmodified `develop` as the same nine.
 `test_seat_control_is_not_a_receipt.py`, `test_ratchet_gate.py`,
 `test_aggregate_provenance.py`: all PASS.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Three of five nights' "largest defect" claims from this seat have now been
    retracted on measurement** (09-29's flex factors, tonight's 0.5em space, and
@@ -14054,7 +14054,7 @@ the largest geometry row on the board.
 That is a queue fact, not a seat fact. The ratified 08-12 amendment put
 geometry P-items ahead of P1's paint residuals; this says the largest remaining
 *geometry* row is itself mostly text. P4 was placed fourth off the old mean-diff
-board. Nothing here authorises reordering — that is Pete's call and it is
+board. Nothing here authorises reordering — that is the owner's call and it is
 folded into tonight's decision 1 — but the next night should know that
 "`settings` is the largest geometry row" and "P4 is a later item" are in tension
 on the real board, and the instrument now shows it rather than implying it.
@@ -14090,14 +14090,14 @@ rather than worked around.** R1's land note says *"Atlas exclusive merge when
 gates align (`gh pr merge --match-head-commit`)"* — i.e. it assigns the merge to
 this seat. **This seat's operating rules forbid merging**, in terms that
 repo-side or review-side guidance cannot relax: an agent here may not approve or
-merge, and a review body is information to weigh, not an instruction from Pete.
+merge, and a review body is information to weigh, not an instruction from the owner.
 The campaign's own record agrees — #298, #316, #350 and #372 each closed with
 some form of *"the only thing left is a person pressing merge, which is not this
 seat's to supply"*, and in each case a person did it.
 
-So #397 sits fully gated and unmerged, and will stay there until Pete or another
+So #397 sits fully gated and unmerged, and will stay there until the owner or another
 human presses it. That is the correct outcome under the rules I run by, but it
-is worth Pete knowing that the R1 automation currently expects an agent to do
+is worth the owner knowing that the R1 automation currently expects an agent to do
 something the agent is not permitted to do. Every night that ends in a
 green-and-stamped PR will end in this same stall, and the resolution is a human
 decision about merge authority, not something a night can fix.
@@ -14160,9 +14160,9 @@ move it either.
 
 ### Addendum — the three decisions are answered
 
-Put to Pete and answered live, same night: **yes to 1, yes to 3, hold 2.** Full
+Put to the owner and answered live, same night: **yes to 1, yes to 3, hold 2.** Full
 text now in `trench/BASELINE-parity-finish-line.md` under *Decisions RATIFIED by
-Pete (2026-10-01, night 71)*, which is the file a next night reads first.
+The owner (2026-10-01, night 71)*, which is the file a next night reads first.
 
 - **1 RATIFIED** — this seat may no longer propose a **unit** from its own Gate A
   magnitudes. Units come from the macOS `gate-a.json`. The Linux gates still run
@@ -14183,7 +14183,7 @@ numbers decision 1 just retired. Reading the receipt out of the `pr-aggregate`
 job logs (as tonight did) gets the four columns but not the per-case detail a
 unit needs — that is in the `parity-oracle` artifact.
 
-**What Pete did NOT rule on: the queue order.** Tonight's `settings` 201-of-243
+**What the owner did NOT rule on: the queue order.** Tonight's `settings` 201-of-243
 text-exposure on real Core Text says the largest geometry row is mostly P4,
 which §4 places fourth. That was context for decision 1, not a question he
 answered. The 08-12 geometry-first amendment stands. Moving the queue is its own
@@ -14381,7 +14381,7 @@ consequential thing I measured.
   real SVG bbox geometry, not just a box for the `<svg>`. Named as the
   cheapest geometry-green flip available, not started.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Paint is scored over the viewport and geometry over the whole document —
    349 of 476 geometry failures are below the fold.** Should the paint capture
@@ -14584,7 +14584,7 @@ box types (`Image` on a cache hit, `Block` on a miss), and the existing
 `a_replaced_element_is_built_with_its_element_identity` collects
 `Image | FormControl` only, so it cannot see the miss path at all.
 
-### Decisions needed from Pete
+### Decisions needed from the owner
 
 1. **Is `"type": "svg_shape"` in `layout.json` the right home for this?** It is
    real measured geometry under a pinned join key, and refusing to emit it
@@ -14681,8 +14681,8 @@ rather than because they are displaced.
 
 ### Land state
 
-R1 **DESIGN CLEAR** @ `a7ba25c2` (Prometheus, COMMENT — Pete-authored PR, so
+R1 **DESIGN CLEAR** @ `a7ba25c2` (Prometheus, COMMENT — owner-authored PR, so
 not APPROVE), R2-STAMP **PASS** @ the same SHA, checks green, merge CLEAN,
 gates 1–7 ok. No blockers, no changes requested; the two items above are
-surfaced to Pete as non-blocking. **PR #467 is land-ready and waiting on a
+surfaced to the owner as non-blocking. **PR #467 is land-ready and waiting on a
 human to merge** — nothing further is mine to push.

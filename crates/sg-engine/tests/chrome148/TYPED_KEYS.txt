@@ -1,0 +1,292 @@
+==== sg-case ec9ab850ee65c5a0
+1,true,true,true | 0
+false | 
+0,1,2 | 
+true | 
+true | 
+true | 
+{"value":6,"writable":true,"enumerable":true,"configurable":true} | 
+3,true,true,true | 2
+false | 
+0,1,2 | 
+true | 
+true | 
+true | 
+{"value":6,"writable":true,"enumerable":true,"configurable":true} | 
+undefined,false,false,true | 3
+true | 
+0,1,2 | 
+true | 
+false | 
+false | 
+undefined | 
+undefined,false,false,true | 7
+true | 
+0,1,2 | 
+true | 
+false | 
+false | 
+undefined | 
+undefined,false,false,true | -0
+true | 
+0,1,2 | 
+true | 
+false | 
+false | 
+undefined | 
+undefined,false,false,true | -1
+true | 
+0,1,2 | 
+true | 
+false | 
+false | 
+undefined | 
+undefined,false,false,true | 1.5
+true | 
+0,1,2 | 
+true | 
+false | 
+false | 
+undefined | 
+undefined,false,false,true | NaN
+true | 
+0,1,2 | 
+true | 
+false | 
+false | 
+undefined | 
+undefined,false,false,true | Infinity
+true | 
+0,1,2 | 
+true | 
+false | 
+false | 
+undefined | 
+undefined,false,false,true | 1e3
+true | 
+0,1,2,1e3 | 
+true | 
+true | 
+true | 
+{"value":6,"writable":true,"enumerable":true,"configurable":true} | 
+undefined,false,false,true | 1e21
+true | 
+0,1,2,1e3,1e21 | 
+true | 
+true | 
+true | 
+{"value":6,"writable":true,"enumerable":true,"configurable":true} | 
+undefined,false,false,true | 1E3
+true | 
+0,1,2,1e3,1e21,1E3 | 
+true | 
+true | 
+true | 
+{"value":6,"writable":true,"enumerable":true,"configurable":true} | 
+undefined,false,false,true | 00
+true | 
+0,1,2,1e3,1e21,1E3,00 | 
+true | 
+true | 
+true | 
+{"value":6,"writable":true,"enumerable":true,"configurable":true} | 
+undefined,false,false,true | 01
+true | 
+0,1,2,1e3,1e21,1E3,00,01 | 
+true | 
+true | 
+true | 
+{"value":6,"writable":true,"enumerable":true,"configurable":true} | 
+undefined,false,false,true | +1
+true | 
+0,1,2,1e3,1e21,1E3,00,01,+1 | 
+true | 
+true | 
+true | 
+{"value":6,"writable":true,"enumerable":true,"configurable":true} | 
+undefined,false,false,true | 0.0
+true | 
+0,1,2,1e3,1e21,1E3,00,01,+1,0.0 | 
+true | 
+true | 
+true | 
+{"value":6,"writable":true,"enumerable":true,"configurable":true} | 
+foo,true,true,true | foo
+true | 
+0,1,2,1e3,1e21,1E3,00,01,+1,0.0,foo | 
+true | 
+true | 
+true | 
+{"value":6,"writable":true,"enumerable":true,"configurable":true} | 
+undefined,false,false,true | 9007199254740993
+true | 
+0,1,2,1e3,1e21,1E3,00,01,+1,0.0,foo,9007199254740993 | 
+true | 
+true | 
+true | 
+{"value":6,"writable":true,"enumerable":true,"configurable":true} | 
+undefined,false,false,true | 4294967295
+true | 
+0,1,2,1e3,1e21,1E3,00,01,+1,0.0,foo,9007199254740993 | 
+true | 
+false | 
+false | 
+undefined | 
+undefined,false,false,true | 4294967296
+true | 
+0,1,2,1e3,1e21,1E3,00,01,+1,0.0,foo,9007199254740993 | 
+true | 
+false | 
+false | 
+undefined | 
+undefined,false,false,true | -Infinity
+true | 
+0,1,2,1e3,1e21,1E3,00,01,+1,0.0,foo,9007199254740993 | 
+true | 
+false | 
+false | 
+undefined | 
+undefined,false,false,true | 1e-7
+true | 
+0,1,2,1e3,1e21,1E3,00,01,+1,0.0,foo,9007199254740993 | 
+true | 
+false | 
+false | 
+undefined | 
+undefined,false,false,true | 0.0000001
+true | 
+0,1,2,1e3,1e21,1E3,00,01,+1,0.0,foo,9007199254740993,0.0000001 | 
+true | 
+true | 
+true | 
+{"value":6,"writable":true,"enumerable":true,"configurable":true} | 
+Uint8Array[6,2,6]@0/3 | 
+0,1,2,1e3,1e21,1E3,00,01,+1,0.0,foo,9007199254740993,0.0000001 | 
+# ok
+==== sg-case af6732b6c21bebed
+1 | 
+undefined | 
+false | 
+[1,1,9] | 
+[1,undefined,undefined] | 
+true | 
+[true,7,1] | 
+[true,undefined] | 
+[true,7] | v
+[false,undefined] | 
+[true,8] | 
+[false,undefined] | 
+1 | 
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot convert a Symbol value to a number | 
+undefined | v
+undefined | v
+TypeError: Cannot convert a Symbol value to a number | 
+TypeError: Cannot freeze array buffer views with elements | 
+Uint8Array[]@0/0 | 
+TypeError: Cannot seal array buffer views with elements | 
+false | 
+true | 
+true | 
+Uint8Array[0]@0/1 | 
+TypeError: Cannot freeze | 
+TypeError: Cannot seal | 
+TypeError: Cannot prevent extensions | 
+false | 
+TypeError: Cannot prevent extensions | 
+false | 
+TypeError: Cannot redefine property: 0 | 
+TypeError: Cannot redefine property: 0 | 
+TypeError: Cannot redefine property: 0 | 
+TypeError: Cannot redefine property: 0 | 
+TypeError: Invalid typed array index | 
+TypeError: Invalid typed array index | 
+TypeError: Invalid typed array index | 
+Uint8Array[1,2,3]@0/3 | 
+Uint8Array[44,2,3]@0/3 | v
+Uint8Array[44,2,3]@0/3 | 
+false | 
+true | 
+true | 
+{"0":44,"1":2,"2":3} | 
+0,44;1,2;2,3 | 
+2 | 
+[0,1,2] | 
+false | 
+1 | 
+[2,3] | 
+TypeError: Cannot set property length of [object Object] which has only a getter | 
+Uint8Array[4,4,4]@0/3 | 
+Uint8Array[3,2,1]@0/3 | 
+[4,4,4] | 
+4 | 
+4 | 
+[object Uint8Array] | 
+true,falsetrue | 
+# ok
+==== sg-case ef3f16ff092580c3
+TypeError: Cannot freeze array buffer views with elements | freeze
+[false,true,false] | 
+Uint8Array[]@0/0 | 
+[false,true,true] | 
+TypeError: Cannot freeze | 
+[true,false,false] | 
+TypeError: Cannot freeze | 
+[true,false,false] | 
+TypeError: Cannot freeze | 
+[true,false,false] | 
+Uint8Array[]@0/0 | 
+[false,true,false] | 
+TypeError: Cannot freeze | 
+[true,false,false] | 
+TypeError: Cannot freeze array buffer views with elements | 
+[false,true,false] | 
+{"value":1,"writable":false,"enumerable":true,"configurable":false} | 
+Uint8Array[]@0/0 | 
+[false,true,true] | 
+{"value":1,"writable":false,"enumerable":true,"configurable":false} | 
+TypeError: Cannot seal array buffer views with elements | seal
+[false,true,false] | 
+Uint8Array[]@0/0 | 
+[false,true,true] | 
+TypeError: Cannot seal | 
+[true,false,false] | 
+TypeError: Cannot seal | 
+[true,false,false] | 
+TypeError: Cannot seal | 
+[true,false,false] | 
+Uint8Array[]@0/0 | 
+[false,true,false] | 
+TypeError: Cannot seal | 
+[true,false,false] | 
+TypeError: Cannot seal array buffer views with elements | 
+[false,true,false] | 
+{"value":1,"writable":true,"enumerable":true,"configurable":false} | 
+Uint8Array[]@0/0 | 
+[false,true,false] | 
+{"value":1,"writable":true,"enumerable":true,"configurable":false} | 
+Uint8Array[0,0]@0/2 | preventExtensions
+[false,true,false] | 
+Uint8Array[]@0/0 | 
+[false,true,true] | 
+TypeError: Cannot prevent extensions | 
+[true,false,false] | 
+TypeError: Cannot prevent extensions | 
+[true,false,false] | 
+TypeError: Cannot prevent extensions | 
+[true,false,false] | 
+Uint8Array[]@0/0 | 
+[false,true,false] | 
+TypeError: Cannot prevent extensions | 
+[true,false,false] | 
+Uint8Array[0,0]@0/2 | 
+[false,false,false] | 
+{"value":1,"writable":true,"enumerable":true,"configurable":true} | 
+Uint8Array[]@0/0 | 
+[false,false,false] | 
+{"value":1,"writable":true,"enumerable":true,"configurable":true} | 
+false | 
+undefined | 
+7 | 
+false | 
+# ok

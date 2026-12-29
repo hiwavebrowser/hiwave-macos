@@ -17,6 +17,9 @@ use hiwave_shield::AdBlocker;
 use hiwave_vault::Vault;
 use hiwave_analytics::Analytics;
 use crate::import::ImportResult;
+use crate::ipc::json_fault;
+
+pub(crate) use crate::disk_writer::{enable_async_persistence, flush_persistence_on_exit, write_atomic_bg};
 
 /// Write `data` to `path` so that a crash or a full disk leaves the OLD file, never a truncated
 /// one: write `<name>.<pid>.tmp` next to it, sync it, rename it over the real file. The temp file
@@ -59,7 +62,7 @@ fn load_json_keep_aside<T: serde::de::DeserializeOwned>(path: &Path, what: &str)
     };
     let parsed = std::str::from_utf8(&bytes)
         .map_err(|err| err.to_string())
-        .and_then(|text| serde_json::from_str::<T>(text).map_err(|err| err.to_string()));
+        .and_then(|text| serde_json::from_str::<T>(text).map_err(|err| json_fault(&err)));
     match parsed {
         Ok(value) => {
             sweep_stale_temps(path);
@@ -649,6 +652,29 @@ pub struct DownloadItem {
     pub error: Option<String>,
 }
 
+/// A tab whose address was answered with a file ([`AppState::empty_tab`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum EmptiedTab {
+    /// It never showed a page: it closes, as in Chrome.
+    Close { back_to: Option<TabId> },
+    /// It stays, on the new tab page.
+    Blank { shown: bool },
+}
+
+/// How a download ended.
+pub enum DownloadEnd {
+    Completed(PathBuf),
+    Cancelled,
+    Failed(String),
+}
+
+/// The most of a download's URL the list keeps.
+const MAX_LISTED_URL: usize = 2048;
+
+fn file_name_of(path: &Path) -> String {
+    path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 #[allow(dead_code)] // Method used in tests and future IPC updates
 impl DownloadItem {
     /// Get the path as a string for display or IPC
@@ -708,6 +734,16 @@ pub struct AppState {
     /// Monotonic download identifier generator
     pub next_download_id: u64,
 
+    /// This run's unfinished downloads: their number in this process, and their `id` in the list.
+    running_downloads: HashMap<u64, u64>,
+
+    /// For each tab a page or another app opened: the tab shown before it, to go back to if its URL turns
+    /// out to be a file.
+    pub(crate) opened_from: HashMap<TabId, TabId>,
+    /// WINDOW-CLOSE: the tabs a page opened, whose page may close them (`window.close()`).
+    /// Not saved: a restored tab was opened by nobody (Chrome 148).
+    pub(crate) opened_by_page: std::collections::HashSet<TabId>,
+
     /// Monotonic visit identifier generator
     pub next_visit_id: u64,
 
@@ -727,6 +763,10 @@ pub struct AppState {
     /// A selection has changed the model and the window still needs to show its page.
     pub(crate) tab_to_show: Option<TabId>,
 
+    /// The address a tab's bar shows while the page the user asked for is on its way; the tab's
+    /// own URL is its document's. Never saved. See [`AppState::shown_url`].
+    pub(crate) pending_urls: std::collections::HashMap<TabId, String>,
+
     /// Set when the saved session could not be read and could not be moved aside: saving is
     /// refused for the rest of the run, so the unreadable file is never overwritten.
     workspace_state_save_blocked: bool,
@@ -744,6 +784,12 @@ pub struct AppState {
     /// The Settings "shield" switch as the content view's request interceptor reads it, on every
     /// request (SHIELD-SETTING-UNWIRED). `shield_switch()` hands it to a new view.
     shield_switch: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Requests the shield blocked on the shown page, as its view last reported (the shield badge).
+    page_blocked: u64,
+
+    /// The per-site exception list as the content views' interceptors read it (shared, so an edit
+    /// reaches open views). Its only writer is `apply_shield_setting`, from `user_settings`.
+    shield_exceptions: hiwave_shield::SiteExceptions,
 
     /// Audio playing state per tab (tab_id -> is_playing)
     pub tab_audio_playing: HashMap<String, bool>,
@@ -766,7 +812,6 @@ impl AppState {
             std::fs::create_dir_all(parent).ok();
         }
         std::fs::create_dir_all(&config.data_dir).ok();
-        std::fs::create_dir_all(&config.download_dir).ok();
 
         // Initialize components
         let shell = BrowserShell::new();
@@ -823,16 +868,22 @@ impl AppState {
             downloads: Vec::new(),
             visit_history: Vec::new(),
             next_download_id: 1,
+            running_downloads: HashMap::new(),
+            opened_from: HashMap::new(),
+            opened_by_page: std::collections::HashSet::new(),
             next_visit_id: 1,
             user_blocklist,
             recent_popups: Vec::new(),
             tab_select_pending: None,
             workspace_state_save_blocked: false,
             tab_selection_save_pending: std::cell::Cell::new(None),
+            pending_urls: Default::default(),
             tab_to_show: None,
             blocked_state_files,
             tab_zoom_levels: HashMap::new(),
             shield_switch: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            page_blocked: 0,
+            shield_exceptions: hiwave_shield::SiteExceptions::new(),
             tab_audio_playing: HashMap::new(),
             tab_audio_muted: HashMap::new(),
             session_start_time: Instant::now(),
@@ -869,7 +920,7 @@ impl AppState {
         self.refuse_if_blocked("user-blocklist.json")?;
         let added = self.user_blocklist.add_domain(domain.clone());
         if added {
-            tracing::info!("Added domain to user blocklist: {}", domain);
+            tracing::info!("Added a domain to the user blocklist");
             self.user_blocklist.save(&self.blocklist_path())?;
         }
         Ok(added)
@@ -880,7 +931,7 @@ impl AppState {
         self.refuse_if_blocked("user-blocklist.json")?;
         let removed = self.user_blocklist.remove_domain(domain);
         if removed {
-            tracing::info!("Removed domain from user blocklist: {}", domain);
+            tracing::info!("Removed a domain from the user blocklist");
             self.user_blocklist.save(&self.blocklist_path())?;
         }
         Ok(removed)
@@ -902,10 +953,33 @@ impl AppState {
         self.user_settings.save(&self.settings_path())
     }
 
+    /// The page's title on `tab`. A page with none leaves the tab untitled, and the chrome names its host: not the
+    /// last page's title. True when it changed.
+    pub fn set_tab_title(&mut self, tab: hiwave_core::types::TabId, title: &str) -> bool {
+        let title = Some(title.trim()).filter(|t| !t.is_empty()).map(str::to_string);
+        match self.shell.get_tab_mut(tab) {
+            Some(info) if info.title != title => {
+                info.title = title;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The switch a content view's shield interceptor reads: shared, so a saved setting reaches
     /// the views that are already open as well as new ones.
     pub fn shield_switch(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         self.shield_switch.clone()
+    }
+
+    /// The shown view's count of blocked requests on its page. True when it changed.
+    pub fn set_page_blocked(&mut self, count: u64) -> bool {
+        std::mem::replace(&mut self.page_blocked, count) != count
+    }
+
+    /// Requests blocked on the shown page.
+    pub fn page_blocked(&self) -> u64 {
+        self.page_blocked
     }
 
     /// Turn the shield on or off from a toggle (the toolbar button, the command palette): the
@@ -920,8 +994,46 @@ impl AppState {
         }
     }
 
-    /// Update user settings and save to disk
-    pub fn update_settings(&mut self, settings: UserSettings) -> HiWaveResult<()> {
+    /// The per-site exception list a content view's interceptor reads.
+    pub fn shield_exceptions(&self) -> hiwave_shield::SiteExceptions {
+        self.shield_exceptions.clone()
+    }
+
+    /// Whether the shield lets everything through on the site of `url`.
+    #[cfg(test)]
+    pub fn shield_site_allowed(&self, url: &url::Url) -> bool {
+        self.shield_exceptions.allows_page(url)
+    }
+
+    /// Allow (`allowed`) or block again the site `site` names (a URL or a host), and save. The
+    /// normalized site and whether the list changed; an error when `site` names no web site or the
+    /// settings file cannot be written (the list then stays as it was).
+    pub fn set_shield_site_allowed(&mut self, site: &str, allowed: bool) -> HiWaveResult<(String, bool)> {
+        let site = hiwave_shield::site_of_input(site)
+            .ok_or_else(|| hiwave_core::HiWaveError::Config("not a web site".to_string()))?;
+        let list = &self.user_settings.shield_site_exceptions;
+        if list.contains(&site) == allowed {
+            return Ok((site, false));
+        }
+        let mut next: Vec<String> = list.iter().filter(|s| **s != site).cloned().collect();
+        if allowed {
+            next.push(site.clone());
+        }
+        next.sort();
+        let before = std::mem::replace(&mut self.user_settings.shield_site_exceptions, next);
+        if let Err(e) = self.save_settings() {
+            self.user_settings.shield_site_exceptions = before;
+            return Err(e);
+        }
+        self.apply_shield_setting();
+        tracing::info!(allowed, "Shield site exception changed");
+        Ok((site, true))
+    }
+
+    /// Update user settings and save to disk. The exception list is not the Settings form's: it
+    /// keeps what it holds (a save from a page loaded before an edit must not undo the edit).
+    pub fn update_settings(&mut self, mut settings: UserSettings) -> HiWaveResult<()> {
+        settings.shield_site_exceptions = self.user_settings.shield_site_exceptions.clone();
         self.user_settings = settings;
         self.apply_shield_setting();
         self.save_settings()
@@ -935,6 +1047,7 @@ impl AppState {
         let on = self.user_settings.shield_enabled;
         self.shield_switch.store(on, std::sync::atomic::Ordering::Relaxed);
         self.shield.set_enabled(on);
+        self.shield_exceptions.replace(&self.user_settings.shield_site_exceptions);
     }
 
     /// Get the path to the focus mode config file
@@ -1297,7 +1410,6 @@ impl AppState {
                 // Read fine: now a crashed run's leftover temp files are no longer anyone's
                 // best copy.
                 sweep_stale_temps(&path);
-                self.ensure_download_dir();
                 Ok(true)
             }
             Err(err) => {
@@ -1337,10 +1449,11 @@ impl AppState {
                 .max()
                 .map(|max| max + 1)
                 .unwrap_or(1);
+            self.end_interrupted_downloads();
             self.sync_shelf_keys();
         } else {
             let snapshot: ShellSnapshot = serde_json::from_str(contents).map_err(|err| {
-                hiwave_core::HiWaveError::Config(format!("Invalid workspace state: {}", err))
+                hiwave_core::HiWaveError::Config(format!("Invalid workspace state: {}", json_fault(&err)))
             })?;
             self.shell.load_snapshot(snapshot)?;
             self.shelves.clear();
@@ -1356,8 +1469,17 @@ impl AppState {
     /// (#1839 R2): every close of a tab comes through here.
     pub fn close_tab(&mut self, id: TabId) -> HiWaveResult<()> {
         self.shell.close_tab(id)?;
+        self.pending_urls.remove(&id);
+        self.opened_from.remove(&id);
+        self.opened_by_page.remove(&id);
         crate::tab_storage_closed(id.0);
         Ok(())
+    }
+
+    /// The address the bar shows for a tab: the one the user asked for while it is on its way,
+    /// else its document's.
+    pub(crate) fn shown_url(&self, tab: &hiwave_core::types::TabInfo) -> String {
+        self.pending_urls.get(&tab.id).cloned().unwrap_or_else(|| tab.url.to_string())
     }
 
     pub(crate) fn take_selected_tab_url(&mut self, id: u64) -> Option<String> {
@@ -1365,7 +1487,7 @@ impl AppState {
             return None;
         }
         self.tab_to_show = None;
-        self.shell.get_active_tab().filter(|tab| tab.id.0 == id).map(|tab| tab.url.to_string())
+        self.shell.get_active_tab().filter(|tab| tab.id.0 == id).map(|tab| self.shown_url(tab))
     }
 
     pub fn save_workspace_state(&self) -> HiWaveResult<()> {
@@ -1384,7 +1506,7 @@ impl AppState {
         let data = serde_json::to_vec(&snapshot).map_err(|err| {
             hiwave_core::HiWaveError::Config(format!("Failed to save workspace state: {}", err))
         })?;
-        write_atomic(&path, &data)?;
+        write_atomic_bg(&path, data)?;
         self.tab_selection_save_pending.set(None);
         Ok(())
     }
@@ -1393,84 +1515,117 @@ impl AppState {
         self.config.data_dir.join("workspace_state.json")
     }
 
-    fn ensure_download_dir(&self) {
-        if let Err(err) = fs::create_dir_all(&self.config.download_dir) {
-            tracing::warn!("Failed to create download directory: {}", err);
+    /// Download `run` (its number in this process) has its name and is arriving.
+    pub fn download_started(&mut self, run: u64, url: &str, path: &Path) {
+        let id = self.list_download(url, &file_name_of(path), DownloadStatus::InProgress);
+        self.running_downloads.insert(run, id);
+        if let Some(item) = self.downloads.last_mut() {
+            item.path = Some(PortablePath::from(path));
         }
     }
 
-    #[allow(dead_code)]
-    pub fn prepare_download_path(&self, url: &str) -> PathBuf {
-        self.ensure_download_dir();
-        let file_name = Self::suggested_download_name(url, self.next_download_id);
-        Self::unique_file_path(&self.config.download_dir, &file_name)
+    pub fn download_progress(&mut self, run: u64, received: u64, total: Option<u64>) {
+        let part = total.filter(|total| *total > 0).map(|total| (received as f64 / total as f64).min(1.0) as f32);
+        if let Some(item) = self.running_download_item(run) {
+            item.progress = part;
+        }
     }
 
-    #[allow(dead_code)]
-    pub fn register_download(&mut self, url: &str, target_path: &Path) {
+    pub fn download_ended(&mut self, run: u64, end: DownloadEnd) {
+        let Some(item) = self.running_download_item(run) else { return };
+        item.finished_at = Some(Self::current_timestamp_secs());
+        item.progress = None;
+        // A file that did not arrive is not on disk: nothing to open or show.
+        item.path = None;
+        match end {
+            DownloadEnd::Completed(path) => {
+                item.status = DownloadStatus::Completed;
+                item.path = Some(PortablePath::from(path));
+            }
+            DownloadEnd::Cancelled => item.status = DownloadStatus::Cancelled,
+            DownloadEnd::Failed(error) => {
+                item.status = DownloadStatus::Failed;
+                item.error = Some(error);
+            }
+        }
+        self.running_downloads.remove(&run);
+    }
+
+    /// A download that failed, listed now if it never got as far as a name on disk.
+    pub fn download_failed(&mut self, run: u64, url: &str, name: &str, error: String) {
+        if !self.running_downloads.contains_key(&run) {
+            let id = self.list_download(url, name, DownloadStatus::InProgress);
+            self.running_downloads.insert(run, id);
+        }
+        self.download_ended(run, DownloadEnd::Failed(error));
+    }
+
+    /// The running download listed as `id`: its number in this process.
+    pub fn running_download(&self, id: u64) -> Option<u64> {
+        self.running_downloads.iter().find(|(_, listed)| **listed == id).map(|(run, _)| *run)
+    }
+
+    /// Where listed download `id` was saved, once it is whole.
+    pub fn saved_download(&self, id: u64) -> Option<PathBuf> {
+        let item = self.downloads.iter().find(|item| item.id == id && item.status == DownloadStatus::Completed)?;
+        item.path.as_ref().map(|path| path.as_ref().to_path_buf())
+    }
+
+    /// `tab` has no page, because `asked` was answered with a file. A tab at that address gives it up at once
+    /// (each time it is selected, and at the next start, it would save the file again), and what is to become of it.
+    pub(crate) fn empty_tab(&mut self, tab: TabId, asked: &Url) -> Option<EmptiedTab> {
+        let shown = self.shell.get_active_tab().is_some_and(|active| active.id == tab);
+        let info = self.shell.get_tab(tab).filter(|info| info.url == *asked)?;
+        let alone = self.shell.list_tabs(Some(info.workspace_id)).len() == 1;
+        // A tab that showed a page before is the person's to close.
+        let had_page = info.title.is_some() || info.locked;
+        let from = self.opened_from.remove(&tab).filter(|from| self.shell.get_tab(*from).is_some());
+        let _ = self.shell.update_tab_url(tab, Url::parse(crate::NEW_TAB_URL).ok()?);
+        self.pending_urls.remove(&tab);
+        Some(if had_page || alone { EmptiedTab::Blank { shown } } else { EmptiedTab::Close { back_to: from.filter(|_| shown) } })
+    }
+
+    fn running_download_item(&mut self, run: u64) -> Option<&mut DownloadItem> {
+        let id = *self.running_downloads.get(&run)?;
+        self.downloads.iter_mut().find(|item| item.id == id)
+    }
+
+    fn list_download(&mut self, url: &str, name: &str, status: DownloadStatus) -> u64 {
         let id = self.next_download_id;
         self.next_download_id = self.next_download_id.saturating_add(1);
-        let file_name = target_path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| format!("download-{}", id));
         self.downloads.push(DownloadItem {
             id,
-            url: url.to_string(),
-            file_name,
-            status: DownloadStatus::InProgress,
-            path: Some(PortablePath::from(target_path)),
+            url: url.chars().take(MAX_LISTED_URL).collect(),
+            file_name: name.to_string(),
+            status,
+            path: None,
             progress: None,
             started_at: Self::current_timestamp_secs(),
             finished_at: None,
             error: None,
         });
+        id
     }
 
-    #[allow(dead_code)]
-    pub fn finalize_download(&mut self, url: &str, saved_path: Option<PathBuf>, success: bool) {
-        // Convert saved_path to string for comparison
-        let saved_path_str = saved_path
-            .as_ref()
-            .and_then(|p| p.to_str().map(|s| s.to_string()));
-
-        if let Some(item) = self
-            .downloads
-            .iter_mut()
-            .rev()
-            .filter(|item| item.status == DownloadStatus::InProgress)
-            .find(|item| {
-                // Match by path if available, otherwise by URL
-                if let Some(path_value) = &saved_path_str {
-                    if let Some(item_path) = &item.path {
-                        return item_path.to_string_lossy() == *path_value;
-                    }
-                }
-                item.url == url
-            })
-        {
-            item.status = if success {
-                DownloadStatus::Completed
-            } else {
-                DownloadStatus::Failed
-            };
-            item.finished_at = Some(Self::current_timestamp_secs());
-            if let Some(buffered_path) = saved_path {
-                item.path = Some(PortablePath::from(buffered_path.clone()));
-                if let Some(name) = buffered_path.file_name() {
-                    item.file_name = name.to_string_lossy().into_owned();
-                }
+    /// The downloads the last run did not finish: they failed when it ended, and what they had
+    /// written is removed. One whose end came too late to be noted is whole.
+    fn end_interrupted_downloads(&mut self) {
+        for item in self.downloads.iter_mut().filter(|item| item.status == DownloadStatus::InProgress) {
+            item.progress = None;
+            #[cfg(target_os = "macos")]
+            if item.path.as_ref().is_some_and(|path| rustkit_engine::download::remove_partial(path.as_ref())) {
+                item.status = DownloadStatus::Completed;
+                continue;
             }
-            item.error = if success {
-                None
-            } else {
-                Some("Download failed".to_string())
-            };
+            item.path = None;
+            item.status = DownloadStatus::Failed;
+            item.error = Some("HiWave closed before it finished".to_string());
         }
     }
 
+    /// The Downloads list, newest first.
     pub fn downloads_snapshot(&self) -> Vec<DownloadItem> {
-        self.downloads.clone()
+        self.downloads.iter().rev().cloned().collect()
     }
 
     pub fn active_download_count(&self) -> usize {
@@ -1480,9 +1635,9 @@ impl AppState {
             .count()
     }
 
+    /// Clear the list, but for what is still arriving.
     pub fn clear_download_history(&mut self) {
-        self.downloads.clear();
-        self.next_download_id = 1;
+        self.downloads.retain(|item| item.status == DownloadStatus::InProgress);
     }
 
     fn visit_history_path(&self) -> PathBuf {
@@ -1503,7 +1658,7 @@ impl AppState {
         };
         let parsed = std::str::from_utf8(&bytes)
             .map_err(|err| err.to_string())
-            .and_then(|text| serde_json::from_str::<VisitHistorySnapshot>(text).map_err(|err| err.to_string()));
+            .and_then(|text| serde_json::from_str::<VisitHistorySnapshot>(text).map_err(|err| json_fault(&err)));
         match parsed {
             Ok(snapshot) => {
                 self.visit_history = snapshot.records;
@@ -1542,7 +1697,7 @@ impl AppState {
         let data = serde_json::to_string_pretty(&snapshot).map_err(|err| {
             hiwave_core::HiWaveError::Config(format!("Failed to save visit history: {}", err))
         })?;
-        write_atomic(&self.visit_history_path(), data.as_bytes())?;
+        write_atomic_bg(&self.visit_history_path(), data.into_bytes())?;
         Ok(())
     }
 
@@ -1609,47 +1764,6 @@ impl AppState {
         self.visit_history.clear();
         self.next_visit_id = 1;
         self.save_visit_history()
-    }
-
-    #[allow(dead_code)]
-    fn suggested_download_name(url: &str, idx: u64) -> String {
-        if let Ok(parsed) = Url::parse(url) {
-            if let Some(name) = parsed
-                .path_segments()
-                .and_then(|segments| segments.filter(|seg| !seg.is_empty()).last())
-            {
-                return name.to_string();
-            }
-            if let Some(host) = parsed.host_str() {
-                return host.to_string();
-            }
-        }
-        format!("download-{}", idx)
-    }
-
-    #[allow(dead_code)]
-    fn unique_file_path(dir: &Path, file_name: &str) -> PathBuf {
-        let mut candidate = dir.join(file_name);
-        if !candidate.exists() {
-            return candidate;
-        }
-        let (base, extension) = match file_name.rfind('.') {
-            Some(idx) if idx > 0 => (file_name[..idx].to_string(), file_name[idx..].to_string()),
-            _ => (file_name.to_string(), String::new()),
-        };
-        let mut counter = 1;
-        loop {
-            let next_name = if extension.is_empty() {
-                format!("{}-{}", base, counter)
-            } else {
-                format!("{}-{}{}", base, counter, extension)
-            };
-            candidate = dir.join(&next_name);
-            if !candidate.exists() {
-                return candidate;
-            }
-            counter += 1;
-        }
     }
 
     pub fn shelf_items_for_active_workspace(&self) -> Vec<ShelfItem> {
@@ -1930,7 +2044,8 @@ impl Default for AppConfig {
     fn default() -> Self {
         // Get data directory
         let data_dir = dirs_or_default();
-        let download_dir = data_dir.join("downloads");
+        // The person's own Downloads folder, where they look for a file.
+        let download_dir = dirs::download_dir().unwrap_or_else(|| data_dir.join("downloads"));
 
         Self {
             data_dir,
@@ -1988,6 +2103,15 @@ pub struct UserSettings {
     // Shield
     /// Shield (ad/tracker blocking) enabled by default
     pub shield_enabled: bool,
+    /// Sites (registrable domains) where the shield lets everything through, sorted. Edited from
+    /// the shield button and Settings' list, never by a Settings save.
+    #[serde(default)]
+    pub shield_site_exceptions: Vec<String>,
+
+    // Privacy / Cookies
+    /// Persist cookies across restarts (PROFILE-PERSISTENCE, default: true)
+    #[serde(default = "default_persist_cookies")]
+    pub persist_cookies: bool,
 
     // Focus Mode
     /// Default focus mode duration in minutes
@@ -2011,6 +2135,11 @@ fn default_sidebar_width() -> u32 {
     220
 }
 
+// Serde default function for cookie persistence
+fn default_persist_cookies() -> bool {
+    true
+}
+
 impl Default for UserSettings {
     fn default() -> Self {
         Self {
@@ -2029,6 +2158,10 @@ impl Default for UserSettings {
 
             // Shield
             shield_enabled: true,
+            shield_site_exceptions: Vec::new(),
+
+            // Privacy / Cookies
+            persist_cookies: true,
 
             // Focus Mode
             focus_duration_minutes: 25,
@@ -2503,6 +2636,70 @@ mod other_state_files_tests {
         (s.shield_switch().load(std::sync::atomic::Ordering::Relaxed), s.shield.is_enabled())
     }
 
+    /// Per-site shield exceptions are kept in settings.json, come back after a restart, reach a
+    /// view's list taken before the edit, and a Settings save (whose form has no such field) keeps
+    /// them.
+    #[test]
+    fn shield_site_exceptions_persist_and_survive_a_settings_save() {
+        let config = config("shield_sites");
+        let mut s = AppState::new(config.clone()).unwrap();
+        let view = s.shield_exceptions();
+        let yahoo = Url::parse("https://www.yahoo.com/").unwrap();
+        assert!(!s.shield_site_allowed(&yahoo));
+        assert_eq!(s.set_shield_site_allowed("https://news.yahoo.com/a", true).unwrap(), ("yahoo.com".into(), true));
+        assert_eq!(s.set_shield_site_allowed("yahoo.com", true).unwrap(), ("yahoo.com".into(), false), "already allowed");
+        assert_eq!(s.set_shield_site_allowed("www.bbc.co.uk", true).unwrap(), ("bbc.co.uk".into(), true));
+        assert!(s.set_shield_site_allowed("about:blank", true).is_err());
+        assert!(s.shield_site_allowed(&yahoo));
+        assert!(view.contains_site("yahoo.com"), "a view's list sees the edit");
+
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(config.data_dir.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(written["shield_site_exceptions"], serde_json::json!(["bbc.co.uk", "yahoo.com"]));
+
+        // The Settings page sends its fields, without the list.
+        let mut form = s.get_settings();
+        form.shield_site_exceptions.clear();
+        form.theme = "light".into();
+        s.update_settings(form).unwrap();
+        assert_eq!(s.user_settings.shield_site_exceptions, vec!["bbc.co.uk".to_string(), "yahoo.com".to_string()]);
+
+        drop(s);
+        let mut again = AppState::new(config.clone()).unwrap();
+        assert!(again.shield_site_allowed(&yahoo), "restored at start");
+        assert!(again.shield_exceptions().contains_site("bbc.co.uk"));
+        assert_eq!(again.set_shield_site_allowed("yahoo.com", false).unwrap(), ("yahoo.com".into(), true));
+        assert!(!again.shield_site_allowed(&yahoo));
+        drop(again);
+        let third = AppState::new(config.clone()).unwrap();
+        assert_eq!(third.user_settings.shield_site_exceptions, vec!["bbc.co.uk".to_string()]);
+    }
+
+    /// A settings.json from before the list loads with an empty one and keeps every other setting:
+    /// an upgrade must not set the user's file aside.
+    #[test]
+    fn settings_saved_before_site_exceptions_load_with_none() {
+        let config = config("shield_sites_old");
+        let user = UserSettings {
+            theme: "light".into(),
+            new_tab_url: "https://example.org/".into(),
+            shield_enabled: false,
+            persist_cookies: true,
+            focus_duration_minutes: 40,
+            ..UserSettings::default()
+        };
+        let mut old = serde_json::to_value(&user).unwrap();
+        old.as_object_mut().unwrap().remove("shield_site_exceptions");
+        std::fs::write(config.data_dir.join("settings.json"), old.to_string()).unwrap();
+        let s = AppState::new(config.clone()).unwrap();
+        assert!(s.user_settings.shield_site_exceptions.is_empty());
+        let mut loaded = serde_json::to_value(&s.user_settings).unwrap();
+        loaded.as_object_mut().unwrap().remove("shield_site_exceptions");
+        assert_eq!(loaded, old, "every other setting is kept");
+        assert!(!config.data_dir.join("settings.json.corrupt").exists(), "the old file was read, not set aside");
+        assert!(!s.blocked_state_files.contains("settings.json"));
+    }
+
     /// SHIELD-SETTING-UNWIRED: the Settings "shield" switch was saved and read by nothing. It now
     /// drives the views' interceptor switch and the app's own blocker, at start, on save and on
     /// import.
@@ -2680,7 +2877,7 @@ mod focus_auto_idle_tests {
         s
     }
 
-    // Pete's hand-test 2026-12-04: yahoo loaded 13:59:09, he clicked at
+    // The owner's hand-test 2026-12-04: yahoo loaded 13:59:09, he clicked at
     // 13:59:37 and 14:00:11, focus mode came on at 14:00:15. Focus mode is
     // meant to start only after the configured time with no input.
     #[test]

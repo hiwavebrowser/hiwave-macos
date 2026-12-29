@@ -3,7 +3,7 @@
   "date": "2026-10-07",
   "started_utc": "2026-10-07T00:47:17.579Z",
   "chromium": "143.0.7499.4",
-  "executablePath": "/Users/petecopeland/Library/Caches/ms-playwright/chromium-1200/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "executablePath": "~/Library/Caches/ms-playwright/chromium-1200/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
   "chrome_source": "playwright-bundled:chromium-1200",
   "viewport": {
    "width": 1280,

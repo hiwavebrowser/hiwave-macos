@@ -1,0 +1,91 @@
+{
+ "chrome": "148.0.7778.216",
+ "first_len": 3607,
+ "second_len": 3907,
+ "cases": {
+  "/zstd-two-good": {
+   "fetch": {
+    "status": 200,
+    "decoded_len": 7514
+   },
+   "navigation": {
+    "text_len": 7500,
+    "error_page": false,
+    "request_failed": null
+   }
+  },
+  "/zstd-second-bad-checksum": {
+   "fetch": {
+    "error": "TypeError: Failed to fetch"
+   },
+   "navigation": {
+    "error": "page.goto: Timeout 15000ms exceeded.",
+    "request_failed": "net::ERR_CONTENT_DECODING_FAILED"
+   }
+  },
+  "/zstd-second-not-a-frame": {
+   "fetch": {
+    "error": "TypeError: Failed to fetch"
+   },
+   "navigation": {
+    "error": "page.goto: Timeout 15000ms exceeded.",
+    "request_failed": "net::ERR_CONTENT_DECODING_FAILED"
+   }
+  },
+  "/zstd-second-cut-off": {
+   "fetch": {
+    "status": 200,
+    "decoded_len": 3607
+   },
+   "navigation": {
+    "text_len": 3599,
+    "error_page": false,
+    "request_failed": null
+   }
+  },
+  "/gzip-two-good": {
+   "fetch": {
+    "status": 200,
+    "decoded_len": 3607
+   },
+   "navigation": {
+    "text_len": 3599,
+    "error_page": false,
+    "request_failed": null
+   }
+  },
+  "/gzip-second-bad-crc": {
+   "fetch": {
+    "status": 200,
+    "decoded_len": 3607
+   },
+   "navigation": {
+    "text_len": 3599,
+    "error_page": false,
+    "request_failed": null
+   }
+  },
+  "/gzip-second-not-a-member": {
+   "fetch": {
+    "status": 200,
+    "decoded_len": 3607
+   },
+   "navigation": {
+    "text_len": 3599,
+    "error_page": false,
+    "request_failed": null
+   }
+  },
+  "/gzip-second-cut-off": {
+   "fetch": {
+    "status": 200,
+    "decoded_len": 3607
+   },
+   "navigation": {
+    "text_len": 3599,
+    "error_page": false,
+    "request_failed": null
+   }
+  }
+ }
+}

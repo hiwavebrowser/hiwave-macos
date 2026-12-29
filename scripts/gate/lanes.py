@@ -1,8 +1,8 @@
 """Parallel lanes (`gate.py run --lanes`): the stages that do not depend on each other, side by side.
 
-    crates     every crate suite, the script and tool tests, the release builds      (the one lane that runs cargo)
+    crates     every crate suite, the release builds                                 (the one lane that runs cargo)
     captures   the parity campaign, the chrome board, the 19-site A/B, the animation leg, WPT Tier-1
-               (capture binaries only)
+               (capture binaries only), then the script and tool tests
     test262    the test262 head and base runs and their comparison                   (the runners only)
 
 Everything else keeps its place in the row: merge and the members' tests before the lanes, the engine stage (the
@@ -15,6 +15,8 @@ What makes the three independent:
     commands behind each other anyway; this way nothing waits and nothing changes under a running lane;
   - the captures lane reads bins/parity-capture and the bank, and puts its campaign arms at
     target/release/parity-capture, which the crates lane's builds (the app, twice) do not touch;
+  - the script tests come last in the captures lane, after WPT Tier-1: they read third_party/wpt, which that stage
+    syncs, and skip without it. They use no cargo and nothing the crates lane writes;
   - a lane's commands skip the per-command load gate (the load is the other lanes'); the load is gated once,
     before the lanes start.
 
@@ -40,7 +42,7 @@ import time
 
 import stages
 
-CAPTURES = ("campaign", "board", "ab", "anim", "wpt")
+CAPTURES = ("campaign", "board", "ab", "anim", "wpt", "scripts")   # the script tests after wpt: `split` sees to it
 LANES = ("crates", "captures", "test262")
 
 
@@ -49,7 +51,7 @@ def lane_of(stage: str) -> str | None:
         return "captures"
     if stage == "test262":
         return "test262"
-    if stage in ("scripts", "builds") or stage in {n for n, _, _ in stages.SUITES}:
+    if stage == "builds" or stage in {n for n, _, _ in stages.SUITES}:
         return "crates"
     return None
 
@@ -67,6 +69,7 @@ def split(todo):
             seen = True
         else:
             (after if seen else before).append(s)
+    lanes["captures"].sort(key=lambda s: s[0] == "scripts")   # stable: the others keep their order
     return before, {l: v for l, v in lanes.items() if v}, after
 
 

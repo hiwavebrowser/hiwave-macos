@@ -6,6 +6,7 @@ use crate::{
     lexer::{Error as LexError, TokenKind, token::ContainsEscapeSequence},
     parser::{
         AllowAwait, AllowDefault, AllowYield, Cursor, OrAbrupt, ParseResult, TokenParser,
+        check_declared_twice,
         expression::{
             AssignmentExpression, AsyncGeneratorMethod, AsyncMethod, BindingIdentifier,
             GeneratorMethod, LeftHandSideExpression, PropertyName,
@@ -18,9 +19,7 @@ use crate::{
 use ast::{
     function::FunctionBody as AstFunctionBody,
     function::PrivateName,
-    operations::{
-        check_labels, contains_invalid_object_literal, lexically_declared_names, var_declared_names,
-    },
+    operations::{check_labels, contains_invalid_object_literal},
     property::MethodDefinitionKind,
 };
 use boa_ast::{
@@ -36,7 +35,7 @@ use boa_ast::{
 };
 use boa_interner::{Interner, Sym};
 use boa_macros::utf16;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 /// Class declaration parsing.
 ///
@@ -173,9 +172,9 @@ where
 
         cursor.expect(Punctuator::OpenBlock, "class tail", interner)?;
 
-        // Temporarily disable strict mode because "strict" may be parsed as a keyword.
+        // HIWAVE PATCH (early-errors): all of a class is strict code, the names of its elements too.
         let strict = cursor.strict();
-        cursor.set_strict(false);
+        cursor.set_strict(true);
         let token = cursor.peek(0, interner).or_abrupt()?;
         let token_span_end = token.span().end();
         let token_linear_end = token.linear_span().end();
@@ -305,10 +304,10 @@ where
         let mut elements = Vec::new();
         let mut private_elements_names = FxHashMap::default();
 
-        // The identifier "static" is forbidden in strict mode but used as a keyword in classes.
-        // Because of this, strict mode has to temporarily be disabled while parsing class field names.
+        // HIWAVE PATCH (early-errors): strict for the elements' names as well. `static` and its like are names
+        // there, which `ClassElement` and `PropertyName` take from the token without asking for strict code.
         let strict = cursor.strict();
-        cursor.set_strict(false);
+        cursor.set_strict(true);
         loop {
             let token = cursor.peek(0, interner).or_abrupt()?;
             let position = token.span().start();
@@ -546,8 +545,9 @@ where
                 cursor.advance(interner);
                 return Ok((None, None));
             }
-            TokenKind::IdentifierName((Sym::STATIC, ContainsEscapeSequence(contains_escape))) => {
-                let contains_escape = *contains_escape;
+            // HIWAVE PATCH (escaped-class-modifiers): an escaped `static` is not the modifier; it falls through
+            // to the field or method name below, as in Chrome 148.
+            TokenKind::IdentifierName((Sym::STATIC, ContainsEscapeSequence(false))) => {
                 let token = cursor.peek(1, interner).or_abrupt()?;
                 match token.kind() {
                     TokenKind::IdentifierName(_)
@@ -560,12 +560,6 @@ where
                     | TokenKind::Punctuator(
                         Punctuator::OpenBracket | Punctuator::Mul | Punctuator::OpenBlock,
                     ) => {
-                        if contains_escape {
-                            return Err(Error::general(
-                                "keyword must not contain escaped characters",
-                                token.span().start(),
-                            ));
-                        }
                         // this "static" is a keyword.
                         cursor.advance(interner);
                         true
@@ -585,6 +579,16 @@ where
                     | Punctuator::Semicolon
             )
         );
+
+        // HIWAVE PATCH (early-errors): `async` at the end of a line is a field's name.
+        let skip_n = if cursor.peek_is_line_terminator(0, interner).or_abrupt()? {
+            2
+        } else {
+            1
+        };
+        let ends_line = cursor
+            .peek_is_line_terminator(skip_n, interner)?
+            .unwrap_or(false);
 
         let token = cursor.peek(0, interner).or_abrupt()?;
         let start_linear_span = token.linear_span();
@@ -631,31 +635,6 @@ where
                     let (statement_list, _end) =
                         StatementList::new(false, true, false, &FUNCTION_BREAK_TOKENS, false, true)
                             .parse(cursor, interner)?;
-
-                    let mut lexical_names = FxHashSet::default();
-
-                    // It is a Syntax Error if the LexicallyDeclaredNames of
-                    // ClassStaticBlockStatementList contains any duplicate entries.
-                    for name in &lexically_declared_names(&statement_list) {
-                        if !lexical_names.insert(*name) {
-                            return Err(Error::general(
-                                "lexical name declared multiple times",
-                                position,
-                            ));
-                        }
-                    }
-
-                    // It is a Syntax Error if any element of the LexicallyDeclaredNames of
-                    // ClassStaticBlockStatementList also occurs in the VarDeclaredNames of
-                    // ClassStaticBlockStatementList.
-                    for name in var_declared_names(&statement_list) {
-                        if lexical_names.contains(&name) {
-                            return Err(Error::general(
-                                "lexical name declared in var names",
-                                position,
-                            ));
-                        }
-                    }
 
                     // It is a Syntax Error if ContainsDuplicateLabels of
                     // ClassStaticBlockStatementList with argument « » is true.
@@ -705,10 +684,11 @@ where
 
                     (statement_list, end)
                 };
-                function::ClassElement::StaticBlock(StaticBlockBody::new(AstFunctionBody::new(
-                    statement_list,
-                    Span::new(position, end),
-                )))
+                // It is a Syntax Error if the LexicallyDeclaredNames of ClassStaticBlockStatementList contains any
+                // duplicate entries, or any that also occurs in its VarDeclaredNames.
+                let body = AstFunctionBody::new(statement_list, Span::new(position, end));
+                check_declared_twice(&body, position)?;
+                function::ClassElement::StaticBlock(StaticBlockBody::new(body))
             }
             TokenKind::Punctuator(Punctuator::Mul) => {
                 let token = cursor.peek(1, interner).or_abrupt()?;
@@ -756,15 +736,10 @@ where
                     start_linear_pos,
                 ))
             }
-            TokenKind::Keyword((Keyword::Async, true)) if is_keyword => {
-                return Err(Error::general(
-                    "Keyword must not contain escaped characters",
-                    token.span().start(),
-                ));
-            }
-            TokenKind::Keyword((Keyword::Async, false)) if is_keyword => {
+            // HIWAVE PATCH (escaped-class-modifiers): an escaped `async` is a field or method name, not the
+            // modifier. `a\u0073ync value() {}` on one line is still a SyntaxError (no `;` between two elements).
+            TokenKind::Keyword((Keyword::Async, false)) if is_keyword && !ends_line => {
                 cursor.advance(interner);
-                cursor.peek_expect_no_lineterminator(0, "Async object methods", interner)?;
                 let token = cursor.peek(0, interner).or_abrupt()?;
                 match token.kind() {
                     TokenKind::Punctuator(Punctuator::Mul) => {
@@ -866,14 +841,9 @@ where
                     }
                 }
             }
-            TokenKind::IdentifierName((Sym::GET | Sym::SET, ContainsEscapeSequence(true)))
-                if is_keyword =>
-            {
-                return Err(Error::general(
-                    "keyword must not contain escaped characters",
-                    token.span().start(),
-                ));
-            }
+            // HIWAVE PATCH (escaped-get-set-fields): an escaped `get`/`set` is a PropertyName, not the
+            // getter or setter keyword. It falls through to the field or method name below. Unescaped
+            // `get`/`set` still start a getter or setter when the next token can begin a ClassElementName.
             TokenKind::IdentifierName((Sym::GET, ContainsEscapeSequence(false))) if is_keyword => {
                 cursor.advance(interner);
                 let token = cursor.peek(0, interner).or_abrupt()?;
@@ -1096,7 +1066,8 @@ where
                         let strict = cursor.strict();
                         cursor.set_strict(true);
                         let mut rhs =
-                            AssignmentExpression::new(true, self.allow_yield, self.allow_await)
+                            // HIWAVE PATCH (early-errors): `[~Yield, ~Await]`, a field's value is a function's body.
+                            AssignmentExpression::new(true, false, false)
                                 .parse(cursor, interner)?;
                         cursor.expect_semicolon("expected semicolon", interner)?;
                         cursor.set_strict(strict);
@@ -1189,7 +1160,8 @@ where
                         let strict = cursor.strict();
                         cursor.set_strict(true);
                         let mut rhs =
-                            AssignmentExpression::new(true, self.allow_yield, self.allow_await)
+                            // HIWAVE PATCH (early-errors): `[~Yield, ~Await]`, a field's value is a function's body.
+                            AssignmentExpression::new(true, false, false)
                                 .parse(cursor, interner)?;
                         cursor.expect_semicolon("expected semicolon", interner)?;
                         cursor.set_strict(strict);

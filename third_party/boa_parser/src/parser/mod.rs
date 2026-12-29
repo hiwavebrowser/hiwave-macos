@@ -125,11 +125,18 @@ pub struct Parser<'a, R> {
     cursor: Cursor<R>,
 }
 
-/// HIWAVE PATCH (native recursion): the longest left-nested chain (`1+1+1+...`, `a.b.c...`, `f()()()...`)
-/// the parser builds. The tree is dropped, scope-analysed and compiled recursively, which a 30 000-link
-/// chain overflowed a 2 MiB thread with; 10 000 did not (debug build). V8 answers at 200 000 links, so a
-/// page that long gets a RangeError here, not a crash.
-pub(crate) const MAX_CHAIN: usize = 8192;
+/// HIWAVE PATCH (expression-depth): the native stack that one link of a left-nested chain (`1+1`, `a.b`, `f()()`) may cost
+/// a recursive pass over the finished tree (drop, scope analysis, compile), in any build. `stack_per_level` in
+/// `crates/rustkit-js/tests/expression_depth.rs` measures it: up to 2,015 bytes in a release build, 819 in a debug one.
+pub(crate) const STACK_PER_LINK: usize = 2304;
+
+/// HIWAVE PATCH (expression-depth): the same for a level of any other nesting: up to 4,915 bytes (arrow functions) where a
+/// pass uses more than the parser did. Where it uses less (brackets, functions, classes) the parser's own check comes first.
+pub(crate) const STACK_PER_LEVEL: usize = 6144;
+
+/// HIWAVE PATCH (expression-depth): the most of it a tree may cost, on a thread whose stack budget is larger: 8,192 links.
+/// Parsing may use the whole budget and the passes start from there, but the stack is twice the budget.
+pub(crate) const MAX_HEIGHT: usize = 8192 * STACK_PER_LINK;
 
 impl<'a, R: ReadChar> Parser<'a, R> {
     /// Create a new `Parser` with a `Source` as the input to parse.
@@ -138,6 +145,18 @@ impl<'a, R: ReadChar> Parser<'a, R> {
             path: source.path,
             cursor: Cursor::new(source.reader),
         }
+    }
+
+    /// HIWAVE PATCH (parse-stack-budget): lets this parse use `bytes` of native stack from here, for
+    /// an engine other than Boa, whose entries the installed probe does not know.
+    pub const fn set_stack_budget(&mut self, bytes: usize) {
+        self.cursor.set_stack_budget(bytes);
+    }
+
+    /// HIWAVE PATCH (regexp-by-caller): a regular expression literal's flags are checked as before, and its pattern is not:
+    /// the caller finds its mistakes in the finished tree.
+    pub fn set_regexp_by_caller(&mut self) {
+        self.cursor.set_regexp_by_caller();
     }
 
     /// Parse the full input as a [ECMAScript Script][spec] into the boa AST representation without source text.
@@ -281,11 +300,38 @@ impl<'a, R: ReadChar> Parser<'a, R> {
         allow_yield: bool,
         allow_await: bool,
     ) -> ParseResult<FormalParameterList> {
-        FormalParameters::new(allow_yield, allow_await).parse(&mut self.cursor, interner)
+        let parameters =
+            FormalParameters::new(allow_yield, allow_await).parse(&mut self.cursor, interner)?;
+        // HIWAVE PATCH (early-errors): parameters inside a script are checked with the statement they are in.
+        if contains_invalid_object_literal(&parameters) {
+            return Err(Error::lex(LexError::Syntax(
+                "invalid object literal in formal parameters".into(),
+                Position::new(1, 1),
+            )));
+        }
+        Ok(parameters)
     }
 }
 
 impl<R> Parser<'_, R> {
+    /// HIWAVE PATCH (lazy-reparse): note where each function starts, in the source text of the result (off unless
+    /// asked for: it is only of use to code that parses a function's text again, and costs a table entry each).
+    pub fn record_function_starts(&mut self)
+    where
+        R: ReadChar,
+    {
+        self.cursor.set_record_function_starts();
+    }
+
+    /// HIWAVE PATCH (lazy-reparse): the first `skip_columns` characters of the source are a wrapper (not counted,
+    /// not collected); the next one stands for `pos` and `linear` of the original source.
+    pub fn start_at(&mut self, pos: Position, linear: usize, skip_columns: u32)
+    where
+        R: ReadChar,
+    {
+        self.cursor.start_at(pos, linear, skip_columns);
+    }
+
     /// Set the parser strict mode to true.
     pub fn set_strict(&mut self)
     where
@@ -593,13 +639,53 @@ where
     }
 }
 
+/// Whether strict code may not bind or assign `name`.
+///
+/// HIWAVE PATCH (early-errors).
+fn refused_in_strict(name: Sym) -> bool {
+    [Sym::EVAL, Sym::ARGUMENTS].contains(&name) || name.is_strict_reserved_identifier()
+}
+
+/// It is a Syntax Error if a function's body declares a name twice with `let`, `const`, `using` or `class`, or
+/// once so and once with `var` or `function`. Holds for a class's static block too.
+///
+/// HIWAVE PATCH (early-errors): upstream checks scripts, modules and blocks only.
+fn check_declared_twice(
+    body: &FunctionBody,
+    position: Position,
+) -> ParseResult<()> {
+    let names = lexically_declared_names(body);
+    if names.is_empty() {
+        return Ok(());
+    }
+    let mut lexical_names = FxHashSet::default();
+    if names.into_iter().all(|name| lexical_names.insert(name))
+        && var_declared_names(body).is_disjoint(&lexical_names)
+    {
+        return Ok(());
+    }
+    Err(Error::general(
+        "lexical name declared multiple times",
+        position,
+    ))
+}
+
 /// Helper to check if any parameter names are declared in the given list.
+///
+/// HIWAVE PATCH (early-errors): a body that is `strict` by its own directive makes the names strict code too.
 fn name_in_lexically_declared_names(
     bound_names: &[Sym],
     lexical_names: &[Sym],
+    strict: bool,
     position: Position,
     interner: &Interner,
 ) -> ParseResult<()> {
+    if strict && bound_names.iter().any(|name| refused_in_strict(*name)) {
+        return Err(Error::general(
+            "unexpected parameter name in strict mode",
+            position,
+        ));
+    }
     for name in bound_names {
         if lexical_names.contains(name) {
             return Err(Error::general(

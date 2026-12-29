@@ -10,11 +10,12 @@
 <script>
   // CH2.E3, #918 R1 HOLD: with nothing editable focused a dead key or an
   // IME's key is a plain key. The page reports every keydown/keyup and any
-  // composition or input event as beacons the driver reads.
+  // composition or input event as beacons the driver reads: a key as
+  // keyCode-key-code-modifier.
   function beacon(name) { fetch('/beacon?' + name).catch(function () {}); }
   ['keydown', 'keyup'].forEach(function (t) {
     document.addEventListener(t, function (e) {
-      beacon('e3n-' + t + '=' + e.keyCode + '-' + encodeURIComponent(e.key));
+      beacon('e3n-' + t + '=' + e.keyCode + '-' + encodeURIComponent(e.key + '-' + e.code + '-' + (e.altKey ? 'alt' : '')));
     });
   });
   ['compositionstart', 'compositionupdate', 'compositionend', 'beforeinput', 'input'].forEach(function (t) {

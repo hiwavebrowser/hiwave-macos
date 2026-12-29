@@ -1,4 +1,4 @@
-rustkit /tmp/claude-1000/-home-petec-repos/406bc14e-8d00-4a53-8180-9e065b0fa487/scratchpad/pc_base
+rustkit <scratchpad>/pc_base
 
 ## basic
 open throw:NotSupportedError:DOMException

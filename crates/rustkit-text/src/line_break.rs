@@ -119,7 +119,12 @@ impl LineBreaker {
         // UAX #14 break opportunities. In keep-all mode a complete
         // implementation would suppress breaks within CJK; for now all
         // UAX #14 breaks are allowed there (pre-existing simplification).
-        let mut unicode = linebreaks(text)
+        // Between two ASCII characters Chrome has rules of its own (`breaks_in_ascii`).
+        let bytes = text.as_bytes();
+        let in_ascii = move |offset: usize| {
+            offset > 0 && offset < bytes.len() && bytes[offset - 1].is_ascii_graphic() && bytes[offset].is_ascii_graphic()
+        };
+        let mut uax14 = linebreaks(text)
             .map(|(offset, break_op)| BreakOpportunity {
                 offset,
                 kind: match break_op {
@@ -127,7 +132,18 @@ impl LineBreaker {
                     UnicodeBreakOp::Allowed => BreakKind::Allowed,
                 },
             })
+            .filter(move |op| !in_ascii(op.offset))
             .peekable();
+        let mut ascii = (1..bytes.len())
+            .filter(move |&offset| breaks_in_ascii(bytes, offset))
+            .map(|offset| BreakOpportunity { offset, kind: BreakKind::Allowed })
+            .peekable();
+        let mut unicode = std::iter::from_fn(move || match (uax14.peek(), ascii.peek()) {
+            (Some(u), Some(a)) if a.offset < u.offset => ascii.next(),
+            (None, _) => ascii.next(),
+            _ => uax14.next(),
+        })
+        .peekable();
 
         // css-text-3 §4.2 `word-break: break-all`: breaking is allowed
         // between any two typographic character units, so every grapheme
@@ -217,6 +233,21 @@ impl LineBreaker {
             offset,
             kind: BreakKind::Emergency,
         })
+    }
+}
+
+/// Whether a line may break at `offset` when both characters beside it are printable ASCII, as
+/// Chrome 148 has it (`ascii_line_breaks_log.mjs`, all pairs). UAX #14 differs in both directions:
+/// it breaks after the slashes of a URL and in `yes!no`, and not before the `<` of `a=<b`.
+fn breaks_in_ascii(text: &[u8], offset: usize) -> bool {
+    let (before, after) = (text[offset - 1], text[offset]);
+    match before {
+        b'-' if after.is_ascii_digit() => offset > 1 && text[offset - 2].is_ascii_alphanumeric(),
+        b'-' => after.is_ascii_graphic() && !b"!$),./:;?]}".contains(&after),
+        b'?' => after.is_ascii_graphic() && !b"!\"'),./:;?]}".contains(&after),
+        b'!' | b'"' | b'#' | b'%' | b'&' | b')' | b'*' | b'+' | b',' | b'.' | b':' | b';' | b'=' | b'>' | b'\\' | b']'
+        | b'|' | b'}' | b'~' => matches!(after, b'(' | b'<' | b'[' | b'{'),
+        _ => false,
     }
 }
 
@@ -425,6 +456,51 @@ mod tests {
         let breaker = LineBreaker::default();
         assert_eq!(breaker.word_break, WordBreak::Normal);
         assert_eq!(breaker.overflow_wrap, OverflowWrap::Normal);
+    }
+
+    /// Every pair of printable ASCII characters, at the start of a word, after a letter and after
+    /// a digit, against Chrome 148.
+    #[test]
+    fn ascii_pairs_break_as_in_chrome() {
+        let chrome = include_str!("../../../tools/parity_oracle/ascii_line_breaks.txt");
+        let (mut pairs, mut wrong) = (0, Vec::new());
+        for line in chrome.lines().skip(1) {
+            let mut parts = line.split(' ');
+            let start = match parts.next().unwrap() {
+                "start" => "",
+                "letter" => "a",
+                _ => "1",
+            };
+            let (x, breaks) = (parts.next().unwrap(), parts.next().unwrap_or(""));
+            for y in '!'..='~' {
+                pairs += 1;
+                let text = format!("{start}{x}{y}");
+                if LineBreaker::default().can_break_at(&text, start.len() + 1) != breaks.contains(y) {
+                    wrong.push(text);
+                }
+            }
+        }
+        assert_eq!(pairs, 3 * 94 * 94);
+        assert!(wrong.is_empty(), "{} of {pairs} pairs: {}", wrong.len(), wrong.join(" "));
+    }
+
+    #[test]
+    fn words_with_ascii_and_other_characters_break_as_in_chrome() {
+        let cases: [(&str, &[usize]); 8] = [
+            ("https://en.wikipedia.org/", &[]),
+            ("usr/local/bin and/or", &[14]),
+            ("page?query=one", &[5]),
+            ("a/\u{4e00}", &[2]),
+            ("\u{e9}-5", &[]),
+            ("a-\u{e9}", &[2]),
+            ("a?\u{e9}", &[2]),
+            ("one)(two", &[4]),
+        ];
+        for (text, breaks) in cases {
+            let mut got = LineBreaker::default().break_offsets(text);
+            got.retain(|&o| o < text.len());
+            assert_eq!(got, breaks, "{text}");
+        }
     }
 
     #[test]

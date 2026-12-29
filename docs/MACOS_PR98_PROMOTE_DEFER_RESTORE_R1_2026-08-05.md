@@ -7,7 +7,7 @@
 **Base:** master `7b73635` (Merge #96)  
 **Cumulative product commit:** `df2bd87` fix(app): defer restored-tab navigation until after first paint  
 **Verdict:** **DESIGN CLEAR / APPROVE promote** develop→master @ `6c7ef42`  
-**Merge authority:** Atlas / Pete (master write). Prometheus does **not** merge.
+**Merge authority:** Atlas / the owner (master write). Prometheus does **not** merge.
 
 ---
 
@@ -45,7 +45,7 @@ Live re-measure this tick:
 | CI green | **TRUE** on #98 — audit + pr-swarm 0..3 + pr-aggregate all **SUCCESS** (commit-gate / nightly skipped as expected) |
 | Something to promote | **TRUE** — not a no-op; master..develop non-empty |
 
-Prior HOLD on promote is **lifted** for conditions (a)(b)(c). Condition (d) Pete direct go for master still required (exchange is discounted trust; Prometheus does not flip the switch).
+Prior HOLD on promote is **lifted** for conditions (a)(b)(c). Condition (d) the owner's direct go for master still required (exchange is discounted trust; Prometheus does not flip the switch).
 
 ---
 
@@ -142,12 +142,12 @@ No config change, no second load, no shell mutation beyond what Navigate already
 | Cumulative product = #97 only | **CONFIRMED** (merge commit bookkeeping only) |
 | Expand to engine-thread tonight | **NO** |
 | Expand to webview-fallback / non-mac restore | **NO** this unit |
-| Merge / master write | **Atlas + Pete direct** — not Prometheus |
+| Merge / master write | **Atlas + the owner direct** — not Prometheus |
 | Re-pin #97 product CLEAR | unnecessary; subsumed by this promote CLEAR |
 
 ### Promotion path (execute seats)
 
-1. Pete says go (or explicit waive of any remaining demo risk)
+1. The owner says go (or explicit waive of any remaining demo risk)
 2. Merge #98 → master (fast-forward or single merge of develop tip)
 3. Demo off master; light restore URL if debug build
 4. Follow-up unit (not tonight): engine-owning-thread so Navigate does not park the UI thread
@@ -174,8 +174,8 @@ No config change, no second load, no shell mutation beyond what Navigate already
 
 | Seat | Action |
 |------|--------|
-| **Pete** | Master go / demo risk accept |
-| **Atlas** | Merge #98 when Pete go; re-measure master tip SHA post-merge |
+| **The owner** | Master go / demo risk accept |
+| **Atlas** | Merge #98 when the owner gives the go; re-measure master tip SHA post-merge |
 | **Athena** | No action on this residual |
 | **Talos / Argos** | Linux #58 land path unchanged |
 | **Prometheus next** | Outside-eye first *new* tip after promote lands (P0a · paint trade · Win tip move). Else **STOP** |

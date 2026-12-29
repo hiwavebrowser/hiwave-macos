@@ -12,7 +12,9 @@
 //! tokenizer's rule (CSS Syntax 3 §4.3.6), with escapes in the function name decoded
 //! (`has_bad_url`), and nothing here reads anything page script can change.
 
-/// One declaration: a lowercase name, its value without `!important`, and whether it had one.
+use std::borrow::Cow;
+
+/// One declaration with a normalized name, its value and its priority.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Decl {
     pub(crate) name: String,
@@ -33,6 +35,17 @@ pub(crate) fn js_space(c: char) -> bool {
 /// `String.prototype.trim`.
 pub(crate) fn js_trim(s: &str) -> &str {
     s.trim_matches(js_space)
+}
+
+/// The property a name at a CSSOM boundary stands for: lowercased, an alias (`-webkit-transform`)
+/// resolved. CSS custom property names are case-sensitive.
+pub(crate) fn property_name(name: &str) -> Cow<'_, str> {
+    let name = js_trim(name);
+    if name.is_ascii() || name.starts_with("--") {
+        rustkit_css::canonical_property(name)
+    } else {
+        Cow::Owned(name.to_lowercase())
+    }
 }
 
 /// A value without its leading and trailing CSS whitespace (space, tab, newlines): NBSP, U+FEFF and the
@@ -186,11 +199,12 @@ pub(crate) const MAX_DECLARATIONS: usize = 100_000;
 pub(crate) fn parse_decls(text: &str) -> Vec<Decl> {
     let mut all: Vec<Decl> = Vec::new();
     for piece in split_decls(text).into_iter().take(MAX_DECLARATIONS) {
-        let Some(colon) = piece.find(':') else {
+        let Some((name, value)) = piece.split_once(':') else {
             continue;
         };
-        let name = js_trim(&piece[..colon]).to_lowercase();
-        let value: Vec<char> = css_trim_value(&piece[colon + 1..]).chars().collect();
+        let written = js_trim(name);
+        let name = property_name(name).into_owned();
+        let value: Vec<char> = css_trim_value(value).chars().collect();
         let (value, important) = match important_bang(&value) {
             // `value.replace(/\s*!\s*important$/i, '')`: the whitespace before the `!` goes too.
             Some(bang) => {
@@ -202,9 +216,13 @@ pub(crate) fn parse_decls(text: &str) -> Vec<Decl> {
             }
             None => (value.into_iter().collect(), false),
         };
-        if name.is_empty() || value.is_empty() || has_bad_url(&value) {
+        if name.is_empty() || value.is_empty() || refused(&name, &value) {
             continue;
         }
+        let value = match rustkit_css::alias_value(written, &value) {
+            Cow::Owned(v) => v,
+            Cow::Borrowed(_) => value,
+        };
         all.push(Decl { name, value, important });
     }
     // Where each name is last: the declarations kept, in the order of their last occurrence.
@@ -252,12 +270,12 @@ pub(crate) fn serialize_decls(decls: &[Decl]) -> String {
 }
 
 /// `nameRoundTrips`: a name the serialization reads back as itself (an identifier, or a custom property
-/// of lowercase letters, digits, `-` and `_`).
+/// of ASCII letters, digits, `-` and `_`).
 fn name_round_trips(name: &str) -> bool {
     let b = name.as_bytes();
     let lower_or_digit = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
-    if b.len() >= 2 && b[0] == b'-' && b[1] == b'-' {
-        return b.len() > 2 && b[2..].iter().all(|&c| lower_or_digit(c) || c == b'-' || c == b'_');
+    if let Some(custom) = b.strip_prefix(b"--") {
+        return !custom.is_empty() && custom.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
     }
     let start = usize::from(b.first() == Some(&b'-'));
     b.get(start).is_some_and(|c| c.is_ascii_lowercase()) && b[start + 1..].iter().all(|&c| lower_or_digit(c) || c == b'-')
@@ -297,25 +315,26 @@ pub(crate) fn reads_back_as_itself(decls: &[Decl]) -> bool {
 /// to write (`serialize_decls`), or `None` when the attribute is not written. An empty value is a
 /// `removeProperty`; a value holding a bad url changes nothing; so does the declaration it already has.
 pub(crate) fn set_property(decls: &[Decl], name: &str, value: &str, priority: &str) -> Option<Vec<Decl>> {
-    let name = js_trim(name).to_lowercase();
-    let value = css_trim_value(value);
+    let value = rustkit_css::alias_value(js_trim(name), css_trim_value(value));
+    let value = value.as_ref();
+    let name = property_name(name);
     if value.is_empty() {
         return remove_property(decls, &name).1;
     }
-    if has_bad_url(value) {
+    if refused(&name, value) {
         return None;
     }
     let important = priority.to_lowercase() == "important";
-    if decls.iter().any(|d| d.name == name && d.value == value && d.important == important) {
+    if decls.iter().any(|d| d.name == name.as_ref() && d.value == value && d.important == important) {
         return None;
     }
     let mut out = decls.to_vec();
-    match out.iter_mut().find(|d| d.name == name) {
+    match out.iter_mut().find(|d| d.name == name.as_ref()) {
         Some(d) => {
             d.value = value.to_string();
             d.important = important;
         }
-        None => out.push(Decl { name, value: value.to_string(), important }),
+        None => out.push(Decl { name: name.into_owned(), value: value.to_string(), important }),
     }
     Some(out)
 }
@@ -323,13 +342,19 @@ pub(crate) fn set_property(decls: &[Decl], name: &str, value: &str, priority: &s
 /// `removeProperty(name)`: the value it had (empty when none), and the declarations to write when it
 /// had one.
 pub(crate) fn remove_property(decls: &[Decl], name: &str) -> (String, Option<Vec<Decl>>) {
-    let name = js_trim(name).to_lowercase();
-    let old = decls.iter().find(|d| d.name == name).map(|d| d.value.clone()).unwrap_or_default();
-    let kept: Vec<Decl> = decls.iter().filter(|d| d.name != name).cloned().collect();
+    let name = property_name(name);
+    let old = decls.iter().find(|d| d.name == name.as_ref()).map(|d| d.value.clone()).unwrap_or_default();
+    let kept: Vec<Decl> = decls.iter().filter(|d| d.name != name.as_ref()).cloned().collect();
     if kept.len() == decls.len() {
         return (old, None);
     }
     (old, Some(kept))
+}
+
+/// Whether a declaration is dropped as it is written: a bad url in any property, or a font axis
+/// property whose value the engine would not take either.
+fn refused(name: &str, value: &str) -> bool {
+    has_bad_url(value) || rustkit_css::font_options::is_invalid(name, value)
 }
 
 // ---- The bad-url rule: CSS Syntax 3 §4.3, the tokenizer as far as url tokens need it. ----
@@ -708,8 +733,15 @@ mod tests {
                 assert_eq!(parse_decls(&serialize_decls(&decls)), decls, "{text:?} reads back as itself");
             }
         }
-        // Names only a write makes (setProperty takes any string): never kept.
-        for name in ["a;b", "x:y", "--A", "--", "1a", "a b"] {
+        // Custom names retain their case even when both spellings are present.
+        let custom = vec![
+            Decl { name: "--A".into(), value: "55px".into(), important: true },
+            Decl { name: "--a".into(), value: "32px".into(), important: false },
+        ];
+        assert_eq!(parse_decls(&serialize_decls(&custom)), custom);
+        assert!(reads_back_as_itself(&custom));
+        // Reject malformed names and standard names that would be lowercased.
+        for name in ["a;b", "x:y", "COLOR", "--", "1a", "a b"] {
             let decls = vec![Decl { name: name.to_string(), value: "1px".into(), important: false }];
             assert!(!reads_back_as_itself(&decls), "{name:?}");
         }

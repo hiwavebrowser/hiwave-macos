@@ -13,7 +13,7 @@ fn chrome_character_reference_cases() {
         let html = format!(
             "<p a='{source}' b=\"{source}\" c={source}>{source}</p><textarea>{source}</textarea>"
         );
-        let tokens = tokenize(&html).unwrap();
+        let tokens = tokenize(&html);
         let Token::StartTag { attrs, .. } = &tokens[0] else {
             panic!("expected p")
         };
@@ -27,7 +27,7 @@ fn chrome_character_reference_cases() {
         let actual: String = tokens
             .iter()
             .filter_map(|token| match token {
-                Token::Character(c) => Some(*c),
+                Token::Characters(c) => Some(c.as_str()),
                 _ => None,
             })
             .collect();
@@ -42,7 +42,7 @@ fn references_in_text_rcdata_and_attributes() {
     let html = format!(
         "<p a='{source}' b=\"{source}\" c={source}>{source}</p><textarea>{source}</textarea>"
     );
-    let tokens = tokenize(&html).unwrap();
+    let tokens = tokenize(&html);
     let Token::StartTag { attrs, .. } = &tokens[0] else {
         panic!("expected a start tag");
     };
@@ -52,7 +52,7 @@ fn references_in_text_rcdata_and_attributes() {
     let text: String = tokens
         .iter()
         .filter_map(|token| match token {
-            Token::Character(c) => Some(*c),
+            Token::Characters(c) => Some(c.as_str()),
             _ => None,
         })
         .collect();
@@ -67,7 +67,7 @@ fn entity_tokenizer_timing() {
         let mut samples = Vec::new();
         for _ in 0..31 {
             let start = std::time::Instant::now();
-            std::hint::black_box(tokenize(std::hint::black_box(&html)).unwrap());
+            std::hint::black_box(tokenize(std::hint::black_box(&html)));
             samples.push(start.elapsed());
         }
         samples.sort_unstable();
@@ -75,5 +75,29 @@ fn entity_tokenizer_timing() {
             "{label}: median {:?} per document",
             samples[samples.len() / 2]
         );
+    }
+}
+
+/// From #2108. A start tag cut off after `/` at the end of the file is
+/// dropped, and reading it ends. Chrome 157.0.8103.50: the `innerHTML` of each
+/// is empty.
+#[test]
+fn a_solidus_at_eof_does_not_hang_and_drops_the_incomplete_tag() {
+    for html in ["<div/", "<div /", "<br/", "<img src=a /"] {
+        assert_eq!(tokenize(html), [Token::Eof], "{html}");
+    }
+}
+
+/// From #2108. The character after an unexpected `/` starts an attribute.
+/// Chrome 157.0.8103.50: `<div/id=1>` is `id=1`, `<div/ class=x>` is `class=x`.
+#[test]
+fn an_unexpected_solidus_is_reconsumed_as_an_attribute() {
+    for (html, attribute, value) in [("<div/id=1>", "id", "1"), ("<div/ class=x>", "class", "x")] {
+        let tokens = tokenize(html);
+        let Token::StartTag { name, attrs, self_closing } = &tokens[0] else {
+            panic!("{html}: expected a start tag, got {tokens:?}");
+        };
+        assert_eq!((name.as_str(), *self_closing, attrs.len()), ("div", false, 1), "{html}");
+        assert_eq!(attrs.get(attribute).map(String::as_str), Some(value), "{html}");
     }
 }

@@ -1,0 +1,36 @@
+==== sg-case 9f1a4c3312dfafa1
+get x | set x | m | c1 | get d1 | f | named | a | 5 | q r
+# ok
+==== sg-case c53bb3e8f24dc430
+f | g | h | inner | j | k | true
+# ok
+==== sg-case 59189da0b1296083
+true true a b
+# ok
+==== sg-case 32dff57057935888
+key key2
+# ok
+==== sg-case ee8c57b3cc569625
+k|get k1|set k1|k2|k3|own|k5|1.5|7|get 
+# ok
+==== sg-case 947ed81e4577c909
+get a set b false false true 0 1 length name undefined
+# ok
+==== sg-case d3d368697178b112
+a b 11 11
+# ok
+==== sg-case 03ab299c18c16f9c
+f f
+# ok
+==== sg-case c542f305af62b659
+a false false true
+0 length,name
+ab
+get ac false false true
+# ok
+==== sg-case a30a19ff411b5695
+m false false true
+mn false false true
+mf false false true
+m false false true 0
+# ok

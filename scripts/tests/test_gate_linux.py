@@ -172,12 +172,11 @@ class EngineStage(unittest.TestCase):
     def test_with_a_linux_seat_the_engine_stage_runs_after_everything_that_does_not_need_the_verdict(self):
         names = [n for n, _, _ in stages.stages(self.batch)]
         self.assertEqual(names[-2:], ["engine", "counts"])
-        self.assertLess(names.index("campaign"), names.index("engine"))
-        self.assertLess(names.index("app3"), names.index("engine"))
+        self.assertLess(names.index("app1"), names.index("engine"))
         full = [n for n, _, _ in stages.stages(cfg('linux_seat = "s"\ntier = "full"'))]
         self.assertEqual(full[-3:], ["engine", "counts", "realwindow"])
         self.assertLess(full.index("test262"), full.index("engine"))
-        plain = [n for n, _, _ in stages.stages(cfg())]
+        plain = [n for n, _, _ in stages.stages(cfg('nightly_checks = true'))]
         self.assertLess(plain.index("counts"), plain.index("campaign"))   # without the offload, as before
 
     def test_the_verdict_wait_is_booked_as_a_wait(self):

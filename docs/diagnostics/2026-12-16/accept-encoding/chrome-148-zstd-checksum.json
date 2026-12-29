@@ -1,0 +1,26 @@
+{
+ "chrome": "148.0.7778.216",
+ "html_bytes": 2038,
+ "zstd_bytes": 67,
+ "pages": {
+  "/good.html": {
+   "status": 200,
+   "text_len": 1999,
+   "page_url_is_error": false,
+   "accept_encoding_sent": "gzip, deflate, br, zstd"
+  },
+  "/bad-checksum.html": {
+   "request_failed": "net::ERR_CONTENT_DECODING_FAILED",
+   "status": 200,
+   "text_len": -1,
+   "page_url_is_error": false,
+   "accept_encoding_sent": "gzip, deflate, br, zstd"
+  },
+  "/no-checksum-bytes.html": {
+   "status": 200,
+   "text_len": 1999,
+   "page_url_is_error": false,
+   "accept_encoding_sent": "gzip, deflate, br, zstd"
+  }
+ }
+}

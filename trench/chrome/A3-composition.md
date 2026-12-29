@@ -222,6 +222,7 @@ using the Mac.
   with the WebKit chrome, so it is left alone here; with the panel moved
   into a positioned toolbar box it would be drawn over the page like the
   context menu. The real-window gate uses the page context menu instead
-  (`a3_dropdown_over_page`).
+  (`a3_dropdown_over_page`). Fixed 2026-12-23: the panels are in the
+  toolbar and open under it.
 * The `.toolbar-action-panel` the reporter lists does not exist in the
   document (the menu button toggles the right sidebar); harmless.

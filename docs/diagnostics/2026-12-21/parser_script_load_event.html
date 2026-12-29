@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- When a parser-inserted classic script fires `load` or `error`. Every *.js answers `ran('<name>')` and what its name
+     says; missing.js is a 404. Chrome's log: parser_script_load_event_cft148.json (parser_script_load_event_probe.mjs) -->
+<script>
+var log = [], asyncLog = [];
+function ran(name) { (name === 'async' ? asyncLog : log).push('ran ' + name); }
+function heard(e, el) { (el.id === 'async' ? asyncLog : log).push(e.type + ' ' + el.id + ' current=' + document.currentScript + ' bubbles=' + e.bubbles); }
+window.onerror = function (m) { log.push('window ' + m); };
+document.addEventListener('DOMContentLoaded', function () { log.push('DOMContentLoaded'); });
+window.addEventListener('load', function () { log.push('window load'); });
+document.addEventListener('readystatechange', function () { log.push(document.readyState); });
+document.addEventListener('load', function (e) { if (e.target.id === 'plain') log.push('captured ' + e.target.id); }, true);
+</script>
+<script id="plain" src="plain.js" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="throws" src="throws.js" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="syntax" src="syntax.js" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="missing" src="missing.js" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="empty" src="" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="unparseable" src="https://cdn.example:99999/a.js" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="defer" src="defer.js" defer onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="module" type="module" src="module.js" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="missingdefer" src="missing.js?defer" defer onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="deferred2" src="defer2.js" defer onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="async" src="async.js" async onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="inline" onload="heard(event, this)">ran('inline');</script>
+<script id="nomodule" src="nomodule.js" nomodule onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="data" type="application/json" src="data.js" onload="heard(event, this)" onerror="heard(event, this)"></script>
+<script id="listener" src="listener.js"></script>
+<script>document.getElementById('listener').addEventListener('load', function () { log.push('late listener'); });</script>
+<p>page</p>

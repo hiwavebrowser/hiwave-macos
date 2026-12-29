@@ -1,6 +1,6 @@
 [package]
 name = "rustkit-common"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 description = "Common utilities, error types, and logging for RustKit"
 authors = ["HiWave Team"]
@@ -19,6 +19,13 @@ tokio = { version = "1.42", features = ["time"] }
 
 # Backtrace
 backtrace = "0.3"
+
+# Subresource Integrity
+base64 = "0.22"
+sha2 = "0.10"
+
+# The OS preferred languages (LOCALE-FROM-HOST)
+sys-locale = "0.3"
 
 [dev-dependencies]
 tokio = { version = "1.42", features = ["rt-multi-thread", "macros"] }

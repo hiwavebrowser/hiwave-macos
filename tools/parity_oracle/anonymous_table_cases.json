@@ -1,0 +1,294 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": [
+  {
+   "name": "wikipedia-thumbnail",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><style>figure{display:table;float:right;margin:0;border:1px solid}a{display:block;position:relative}figcaption{display:table-caption;height:10px}img{margin:3px;height:auto;max-width:calc(100% - 6px)}</style><figure id=o><a><img id=t width=100 height=50></a><figcaption></figcaption></figure>",
+   "o": [
+    692,
+    0,
+    108,
+    68
+   ],
+   "t": [
+    696,
+    14,
+    100,
+    50
+   ],
+   "painted": true
+  },
+  {
+   "name": "block-in-table",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div id=o style=\"display:table\"><div id=t style=\"height:20px;width:60px\"></div></div>",
+   "o": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "block-in-inline-table",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div id=o style=\"display:inline-table\"><div id=t style=\"height:20px;width:60px\"></div></div>",
+   "o": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "block-in-row",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div style=\"display:table\"><div id=o style=\"display:table-row\"><div id=t style=\"height:20px;width:60px\"></div></div></div>",
+   "o": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "block-in-row-group",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div style=\"display:table\"><div id=o style=\"display:table-row-group\"><div id=t style=\"height:20px;width:60px\"></div></div></div>",
+   "o": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "cell-in-table",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div style=\"display:table\"><div id=o style=\"display:table-cell\"><div id=t style=\"height:20px;width:60px\"></div></div></div>",
+   "o": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "cell-in-block",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div><div id=o style=\"display:table-cell\"><div id=t style=\"height:20px;width:60px\"></div></div></div>",
+   "o": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "cell-in-inline",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><span><span id=o style=\"display:table-cell\"><div id=t style=\"height:20px;width:60px\"></div></span></span>",
+   "o": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "row-in-block",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div><div id=o style=\"display:table-row\"><div style=\"display:table-cell\"><div id=t style=\"height:20px;width:60px\"></div></div></div></div>",
+   "o": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "positioned-in-table",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div id=o style=\"display:table\"><div style=\"position:relative\"><div id=t style=\"height:20px;width:60px\"></div></div></div>",
+   "o": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "two-inline-blocks-in-table",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div id=o style=\"display:table\"><span class=b id=t></span> <span class=b></span></div>",
+   "o": [
+    0,
+    0,
+    80,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    40,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "two-inline-blocks-in-row",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div id=o style=\"display:table\"><div style=\"display:table-row\"><span class=b id=t></span> <span class=b></span></div></div>",
+   "o": [
+    0,
+    0,
+    80,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    40,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "two-inline-blocks-in-cell-in-block",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div><div id=o style=\"display:table-cell\"><span class=b id=t></span> <span class=b></span></div></div>",
+   "o": [
+    0,
+    0,
+    80,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    40,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "two-inline-blocks-in-a-wide-table",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div id=o style=\"display:table;width:300px\"><span class=b id=t></span> <span class=b></span></div>",
+   "o": [
+    0,
+    0,
+    300,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    40,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "half-width-child-in-table",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div id=o style=\"display:table;width:300px\"><div id=t style=\"width:50%;height:20px\"></div></div>",
+   "o": [
+    0,
+    0,
+    300,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    150,
+    20
+   ],
+   "painted": true
+  },
+  {
+   "name": "faded-table",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div id=o style=\"display:table;opacity:0\"><div id=t style=\"height:20px;width:60px\"></div></div>",
+   "o": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "painted": false
+  },
+  {
+   "name": "hidden-table",
+   "html": "<!doctype html><style>body{margin:0;font-size:0}#t{background:rgb(0,128,0)}.b{display:inline-block;width:40px;height:20px}</style><div id=o style=\"display:table;visibility:hidden\"><div id=t style=\"height:20px;width:60px\"></div></div>",
+   "o": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "t": [
+    0,
+    0,
+    60,
+    20
+   ],
+   "painted": false
+  }
+ ]
+}

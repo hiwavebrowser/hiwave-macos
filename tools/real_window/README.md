@@ -33,12 +33,9 @@ clickable while transparent) came first, so the step was `NOT RUN`
 ## Which chrome
 
 The RustKit chrome (chrome.html, the shelf, the Inspector and the settings
-page as RustKit views) is the app's default on macOS (CH3.A5a), so every
-check runs on it unless it says otherwise; the app logs
-`Chrome: RustKit (default; ...)` at startup. `HIWAVE_RUSTKIT_CHROME=0` keeps
-the WebKit chrome (the escape hatch). Only the checks that cover the escape
-hatch set it: `e9_redirect_webkit` and the flag-off half of
-`a7_no_bridge_in_content`.
+page as RustKit views) is the app's sole chrome backend on macOS (the WRY
+WebKit fallback and `HIWAVE_RUSTKIT_CHROME=0` escape hatch have been retired);
+the app logs `Chrome: RustKit` at startup.
 
 ## What a run does
 
@@ -76,10 +73,8 @@ its detail starts `A8-blocked (...)`, its `result.json` row has
 `tally.blocked` counts them per gap, and the summary line reads
 `FAIL 3 (1 A8-blocked)`. The table is empty today: its one entry, b11's
 "the sidebar shows a Settings item", was dropped once A8 gave the RustKit
-chrome an Accessibility tree and b11 passed on the real path (#1678). The
-label applies only on the RustKit chrome; with `HIWAVE_RUSTKIT_CHROME=0` a
-miss is a plain `FAIL`. When a labelled assertion passes, its detail says to
-drop the entry.
+chrome an Accessibility tree and b11 passed on the real path (#1678). When a
+labelled assertion passes, its detail says to drop the entry.
 
 ## Recording a pass (`--record`)
 
@@ -109,7 +104,7 @@ its length is within 5 s or 10% of the run. They are in `result.json`, with
 the path under `recording`. Without the Screen Recording grant or with the
 screen locked, `record` is `NOT RUN` and nothing is started.
 
-Cadence (Pete, 11-06): one recorded full pass a week, Friday after the last
+Cadence (owner, 11-06): one recorded full pass a week, Friday after the last
 batch with the seat idle; Atlas names the file in the Monday digest. Not
 every batch.
 
@@ -142,6 +137,11 @@ of a run (about a minute for all checks).
 |---|---|---|---|
 | `h1` | H1 late content | `h1_late.html`: a tick a second for 8 s, a fetch and an image started after the load | no |
 | `h1_slow` | H1 | `h1_slow.html`: a 200 ms tick, then one request held for 3 s | no |
+| `dl1_links` | downloads | `dl1_links.html`: a `download` link and a link answered with an attachment, saved into the throwaway profile's Downloads folder | yes |
+| `dl2_files` | downloads | `dl2_link.html`: a revoked `blob:` URL, a hostile name, a 200 MB file, a file in a new tab | yes |
+| `dl2_ends` | downloads | `dl2_link.html`: Cancel, a lost connection, quitting while one runs | yes |
+| `dl3_direct` | direct media link | `dl2_link.html`, then `fixtures/media/color-steps.mp4` opened as a page | yes |
+| `dt1_types` | direct links | `dt1_link.html`: a text file, an image, and a zip in this tab and a new one | yes |
 | `h2` | H2 resize | `h2_resize.html`: a 200x100 px box and a 50% box | resize |
 | `h3` | H3 hover and press | `h3_hover.html`: one viewport-sized target with `:hover` and `:active` | yes |
 | `h4` | H4 images | `h4_images.html`: five flat-colour images | no |
@@ -151,6 +151,8 @@ of a run (about a minute for all checks).
 | `h8` | H8 error page | `h8_error.html`, which the server answers with 403: its script and its image | no |
 | `h16_click_nav` | H14, H16 navigation from a loaded page | `h16_a.html` (red) to `h16_b.html` (green): the user's click on a link, and four routes the page starts itself (`link.click()`, `location.href = url`, a submit button's `click()`, `form.submit()`) | the link click only |
 | `h19_spin` | H19 a script that does not end (ebay hang, 2026-10-08) | `h19_spin.html`: a script inside nested `forEach` callbacks that would run for hours; the engine must stop it at the app's 30 s live stop (#1612: the 15 s load budget only decides whether a script starts) and log `Script stopped at the live stop source=inline#1`; the check reads that line, not the first `Navigation finished` (the RustKit chrome's own load writes one too) | no |
+| `vt_minimise_restore` | VT2 minimise and restore, view per tab off (#2128) | `vt_minimise.html`: `hwdrive minimize` (Accessibility) for about 3 s; the page hears `visibilitychange`, a 10 ms interval runs on 1 s wakes, no animation frame runs, a fetch made while hidden completes; restored, a frame within 500 ms and the interval at full rate | yes, and Accessibility |
+| `vt_hide_show` | VT2 hide and show the app, view per tab off (#2128) | `vt_minimise.html`: `hwdrive hide` (NSRunningApplication, as Cmd+H and "Show All"); hidden, the page hears `visibilitychange` and stays hidden; shown again without the focus, and again from the Dock, a frame within 500 ms and the interval at full rate; minimised, hiding and showing the app leaves the page hidden | yes, and Accessibility |
 | `i0a_script` | I0(a) the window stays usable: a script that does not end | `i0a_spin.html`: ticks after the load; when the driver says so, a timer callback starts a loop that would run for hours | controls only |
 | `i0a_layout` | I0(a): very expensive layout | `i0a_layout.html?n=150`: 3000 wrapping flex items, every one resized each 700 ms | controls only |
 | `i0a_nav` | I0(a): repeated navigation while loading | `i0a_nav.html?n=1` to `?n=5`: each visit starts the next, then meets a script held 1.5 s and an image held 3 s | controls only |
@@ -162,8 +164,8 @@ of a run (about a minute for all checks).
 | `e4_cursor_hand` | CH2.E4 CSS cursor | `e4_mouse.html`: `hwdrive cursor` reads the system cursor: hand over the link, left-right over `ew-resize`, arrow in the title bar | yes |
 | `e4_tooltip` | CH2.E4 `title` | the link's `title` is the view's tooltip (debug log) and a tooltip window shows after a rest | yes |
 | `e9_redirect` | CH2.E9 redirect | `e9_start` redirects to `e9_final.html`: the saved tab holds the committed URL and the title | no |
-| `e9_redirect_webkit` | CH2.E9, `HIWAVE_RUSTKIT_CHROME=0` | as `e9_redirect`, on the WebKit chrome (the escape hatch) | no |
-| `a7_no_bridge_in_content` | CH3.A7 | `a7_bridge.html`: the page sees no `window.ipc` / `window.hiwaveChrome`, with `HIWAVE_RUSTKIT_CHROME=0` and by default | no |
+| `w1_websocket` | WEBSOCKET | `w1_websocket.html` opens a socket to its own server: the subprotocol, an echo of text and bytes, a message that wakes the idle page, and a close with 1001 when the page navigates | no |
+| `a7_no_bridge_in_content` | CH3.A7 | `a7_bridge.html`: the page sees no `window.ipc` / `window.hiwaveChrome`, while the RustKit chrome keeps its bridge | no |
 | `e4_chrome_tab` | CH2.E4, RustKit chrome (the default) | hand over a chrome tab; a right press on it reaches chrome.html's handler (Tab Actions panel in the saved frame), no native menu | yes |
 | `e19_icon_hover` | CH2.E19 | `e19_icon_hover.html`: an inline svg icon filled red, green by `#b:hover svg path`; the frame at rest, under the pointer, and off the button | yes |
 | `e22_focus_ring` | CH2.E22 | `e22_focus_ring.html`: the chrome's toolbar row before and after a click in the address bar (its `:focus-within` accent border); a field bordered red, green by `#f:focus`, before and after Tab from the page's blank half | yes |
@@ -235,7 +237,7 @@ a bundle; one window; the fixture is plain HTTP on 127.0.0.1.
 
 ## Retired from per-batch (2026-12-01)
 
-Pete approved trimming the per-batch real window (2026-12-01). A batch now runs the **smoke set**, one pass of the
+The owner approved trimming the per-batch real window (2026-12-01). A batch now runs the **smoke set**, one pass of the
 11 checks in `scripts/gate/rw_smoke.txt` (gate config `rw_set = "smoke"`, about 3 min), and the **full suite** (all
 64 checks, two passes) runs **nightly on Aftermath** through its queue runner, outside batches, and posts any failure.
 
@@ -258,10 +260,9 @@ Moved to nightly (53 checks):
 - `b11`: `b11_settings_save`
 - `e12`: `e12_input_select_all`
 - `e19`: `e19_icon_hover`
-- `e3`: `e3_dead_key`, `e3_dead_key_no_field`, `e3_paste`, `e3_cut_copy`, `e3_undo`, `e3_cmd_key_to_page`, `e3_chrome_paste_url`
+- `e3`: `e3_dead_key`, `e3_dead_key_no_field`, `e3_paste`, `e3_cut_copy`, `e3_undo`, `e3_space_bar`, `e3_cmd_key_to_page`, `e3_chrome_paste_url`
 - `e4`: `e4_contextmenu_prevented`, `e4_dblclick_selects_word`, `e4_drag`, `e4_cursor_hand`, `e4_tooltip`, `e4_chrome_tab`
 - `e6b`: `e6b_select_over_page`
-- `e9`: `e9_redirect_webkit`
 - `h1`: `h1`, `h1_slow`
 - `h4`: `h4`, `h4_slow`
 - `h6`: `h6_extent`

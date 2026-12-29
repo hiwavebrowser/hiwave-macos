@@ -111,7 +111,7 @@ a defined lifecycle point where a private context clears or refuses the cache.
 ## 3. Sequence
 
 1. ~~§1 dead-config fixes on macOS~~ — done, this PR.
-2. **§2 decisions.** 2.1 is the one that needs Pete: it trades measurable
+2. **§2 decisions.** 2.1 is the one that needs the owner: it trades measurable
    performance for the privacy claim the product is sold on, which is a
    product call rather than a technical one. 2.2–2.4 I can take.
 3. Only then: Athena/Talos wire C2 on their trees.

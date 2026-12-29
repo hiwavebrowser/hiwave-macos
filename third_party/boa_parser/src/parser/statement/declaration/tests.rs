@@ -664,30 +664,34 @@ fn import_non_string_attribute_value() {
 }
 
 /// Checks `using` declaration parsing.
+///
+/// HIWAVE PATCH (using-runtime): a script rejects top-level `using`, so these cases parse a module.
 #[test]
 fn using_declaration() {
     let interner = &mut Interner::default();
-    check_script_parser(
+    check_module_parser(
         "using x = resource;",
         vec![
-            Declaration::Lexical(LexicalDeclaration::Using(
-                vec![Variable::from_identifier(
-                    Identifier::new(
-                        interner.get_or_intern_static("x", utf16!("x")),
-                        Span::new((1, 7), (1, 8)),
-                    ),
-                    Some(
+            ModuleItem::StatementListItem(
+                Declaration::Lexical(LexicalDeclaration::Using(
+                    vec![Variable::from_identifier(
                         Identifier::new(
-                            interner.get_or_intern_static("resource", utf16!("resource")),
-                            Span::new((1, 11), (1, 19)),
-                        )
-                        .into(),
-                    ),
-                )]
-                .try_into()
-                .unwrap(),
-            ))
-            .into(),
+                            interner.get_or_intern_static("x", utf16!("x")),
+                            Span::new((1, 7), (1, 8)),
+                        ),
+                        Some(
+                            Identifier::new(
+                                interner.get_or_intern_static("resource", utf16!("resource")),
+                                Span::new((1, 11), (1, 19)),
+                            )
+                            .into(),
+                        ),
+                    )]
+                    .try_into()
+                    .unwrap(),
+                ))
+                .into(),
+            ),
         ],
         interner,
     );
@@ -697,42 +701,44 @@ fn using_declaration() {
 #[test]
 fn using_declaration_multiple() {
     let interner = &mut Interner::default();
-    check_script_parser(
+    check_module_parser(
         "using a = res1, b = res2;",
         vec![
-            Declaration::Lexical(LexicalDeclaration::Using(
-                vec![
-                    Variable::from_identifier(
-                        Identifier::new(
-                            interner.get_or_intern_static("a", utf16!("a")),
-                            Span::new((1, 7), (1, 8)),
-                        ),
-                        Some(
+            ModuleItem::StatementListItem(
+                Declaration::Lexical(LexicalDeclaration::Using(
+                    vec![
+                        Variable::from_identifier(
                             Identifier::new(
-                                interner.get_or_intern_static("res1", utf16!("res1")),
-                                Span::new((1, 11), (1, 15)),
-                            )
-                            .into(),
+                                interner.get_or_intern_static("a", utf16!("a")),
+                                Span::new((1, 7), (1, 8)),
+                            ),
+                            Some(
+                                Identifier::new(
+                                    interner.get_or_intern_static("res1", utf16!("res1")),
+                                    Span::new((1, 11), (1, 15)),
+                                )
+                                .into(),
+                            ),
                         ),
-                    ),
-                    Variable::from_identifier(
-                        Identifier::new(
-                            interner.get_or_intern_static("b", utf16!("b")),
-                            Span::new((1, 17), (1, 18)),
-                        ),
-                        Some(
+                        Variable::from_identifier(
                             Identifier::new(
-                                interner.get_or_intern_static("res2", utf16!("res2")),
-                                Span::new((1, 21), (1, 25)),
-                            )
-                            .into(),
+                                interner.get_or_intern_static("b", utf16!("b")),
+                                Span::new((1, 17), (1, 18)),
+                            ),
+                            Some(
+                                Identifier::new(
+                                    interner.get_or_intern_static("res2", utf16!("res2")),
+                                    Span::new((1, 21), (1, 25)),
+                                )
+                                .into(),
+                            ),
                         ),
-                    ),
-                ]
-                .try_into()
-                .unwrap(),
-            ))
-            .into(),
+                    ]
+                    .try_into()
+                    .unwrap(),
+                ))
+                .into(),
+            ),
         ],
         interner,
     );
@@ -804,10 +810,19 @@ fn using_no_destructuring_object() {
     check_invalid_script("using {x, y} = resource;");
 }
 
-/// Checks that destructuring patterns are rejected for `using` declarations.
+/// `using [a, b] = resource` is element assignment, as in node.
+/// UsingDeclaration BindingList is `[~Pattern]`, so this is not a declaration.
 #[test]
 fn using_no_destructuring_array() {
-    check_invalid_script("using [a, b] = resource;");
+    let source = Source::from_bytes("using [a, b] = resource;");
+    let mut parser = Parser::new(source);
+    let scope = boa_ast::scope::Scope::new_global();
+    let result = parser.parse_script(&scope, &mut Interner::default());
+    assert!(
+        result.is_ok(),
+        "using [a, b] = resource should parse as element assignment: {:?}",
+        result.err()
+    );
 }
 
 /// Checks that destructuring patterns are rejected for `await using` declarations.
@@ -844,42 +859,44 @@ fn await_using_duplicate_names() {
 #[test]
 fn using_valid_identifiers() {
     let interner = &mut Interner::default();
-    check_script_parser(
+    check_module_parser(
         "using x = resource, y = resource2;",
         vec![
-            Declaration::Lexical(LexicalDeclaration::Using(
-                vec![
-                    Variable::from_identifier(
-                        Identifier::new(
-                            interner.get_or_intern_static("x", utf16!("x")),
-                            Span::new((1, 7), (1, 8)),
-                        ),
-                        Some(
+            ModuleItem::StatementListItem(
+                Declaration::Lexical(LexicalDeclaration::Using(
+                    vec![
+                        Variable::from_identifier(
                             Identifier::new(
-                                interner.get_or_intern_static("resource", utf16!("resource")),
-                                Span::new((1, 11), (1, 19)),
-                            )
-                            .into(),
+                                interner.get_or_intern_static("x", utf16!("x")),
+                                Span::new((1, 7), (1, 8)),
+                            ),
+                            Some(
+                                Identifier::new(
+                                    interner.get_or_intern_static("resource", utf16!("resource")),
+                                    Span::new((1, 11), (1, 19)),
+                                )
+                                .into(),
+                            ),
                         ),
-                    ),
-                    Variable::from_identifier(
-                        Identifier::new(
-                            interner.get_or_intern_static("y", utf16!("y")),
-                            Span::new((1, 21), (1, 22)),
-                        ),
-                        Some(
+                        Variable::from_identifier(
                             Identifier::new(
-                                interner.get_or_intern_static("resource2", utf16!("resource2")),
-                                Span::new((1, 25), (1, 34)),
-                            )
-                            .into(),
+                                interner.get_or_intern_static("y", utf16!("y")),
+                                Span::new((1, 21), (1, 22)),
+                            ),
+                            Some(
+                                Identifier::new(
+                                    interner.get_or_intern_static("resource2", utf16!("resource2")),
+                                    Span::new((1, 25), (1, 34)),
+                                )
+                                .into(),
+                            ),
                         ),
-                    ),
-                ]
-                .try_into()
-                .unwrap(),
-            ))
-            .into(),
+                    ]
+                    .try_into()
+                    .unwrap(),
+                ))
+                .into(),
+            ),
         ],
         interner,
     );

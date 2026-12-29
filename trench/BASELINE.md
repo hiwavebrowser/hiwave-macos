@@ -1,6 +1,6 @@
 # Trench baseline — MCP Phase 1 engine exports
 
-**Started:** 2026-07-29 · **Authorized by:** Pete ("good trench candidate. Do it.")
+**Started:** 2026-07-29 · **Authorized by:** the owner ("good trench candidate. Do it.")
 **Plan:** `docs/HIWAVE_MCP_PLAN.md` §11 · **Branch:** `atlas/trench-mcp-exports`
 
 ---
@@ -67,7 +67,7 @@ silence.
 
 ## Hard scope limits
 
-- **No Windows or Linux work.** Per Pete's ruling and §10.3: there is one MCP
+- **No Windows or Linux work.** Per the owner's ruling and §10.3: there is one MCP
   design, and a second implementation would be a signal of a baseline gap, not
   a platform requirement. Windows needs the engine *exports*, not a second MCP.
 - **Do not touch the parity harness.** It has taken two honesty fixes in two
@@ -87,4 +87,4 @@ Appended to `trench/digest.md`. Not "worked on display list":
 1. Which tool moved no → yes, **or explicitly NONE**.
 2. The smoke assertion that proves it — run, with output pasted.
 3. What it still cannot answer, named rather than omitted.
-4. At most three decisions needed from Pete.
+4. At most three decisions needed from the owner.

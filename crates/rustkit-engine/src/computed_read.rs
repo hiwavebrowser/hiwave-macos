@@ -12,7 +12,7 @@ use rustkit_css::{
     self as css, BackgroundImage, Gradient, GradientDirection, Length, TimingFunction, TransformOp,
 };
 
-use crate::{css_color, css_keyword, css_px, LayoutBox};
+use crate::{css_color, css_keyword, css_px, css_string, LayoutBox};
 
 /// A number the way Blink prints one in a computed value: six significant digits.
 fn num(v: f64) -> String {
@@ -625,6 +625,7 @@ fn track(t: &css::TrackSize) -> String {
         T::Auto => "auto".into(),
         T::MinMax(a, b) => format!("minmax({}, {})", track(a), track(b)),
         T::FitContent(p) => format!("fit-content({})", css_px(*p)),
+        T::Length(l) => length(l, 16.0).unwrap_or_default(),
     }
 }
 
@@ -638,8 +639,9 @@ fn track_list(t: &css::GridTemplate, is_grid: bool) -> String {
             return String::new();
         };
         let at = (*at).min(tracks.len());
-        let expanded: Vec<&css::TrackDefinition> = (0..*n).flat_map(|_| list.iter()).collect();
+        let expanded: Vec<&css::TrackDefinition> = (0..*n).flat_map(|_| list.iter()).take(css::GRID_MAX_TRACKS).collect();
         tracks.splice(at..at, expanded);
+        tracks.truncate(css::GRID_MAX_TRACKS);
     }
     let named = tracks.iter().any(|d| !d.line_names.is_empty()) || !t.final_line_names.is_empty();
     let pixels = tracks
@@ -687,13 +689,14 @@ fn font_shorthand(s: &css::ComputedStyle, font_px: f32, line_height: &str) -> St
     } else {
         format!("{} / {line_height}", css_px(font_px))
     });
-    parts.push(s.font_family.clone());
+    parts.push(s.font_families().to_string());
     parts.join(" ")
 }
 
 /// The rows for one box, each `\nname\tvalue`, appended to `computed_style_lines`.
 pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
-    let s = &*b.style;
+    let authored = b.style.with_authored_flex();
+    let s: &css::ComputedStyle = &authored;
     let d = &b.dimensions;
     // The border widths as CSS reports them. A styled scrollbar's space
     // is its own gutter (`Dimensions::scrollbar`), not border (CH2.E7).
@@ -728,7 +731,7 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
                     | Length::Calc(_)
                     | Length::Min(_)
                     | Length::Max(_)
-                    | Length::Clamp(_)
+                    | Length::Clamp(_) | Length::Round(_)
             )
         };
         let unknown = s.transform.ops.iter().any(|op| match op {
@@ -867,6 +870,38 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     if s.line_break != css::LineBreak::Auto {
         row("line-break", &keyword(s.line_break));
     }
+    match &s.quotes {
+        css::content::Quotes::Auto => {}
+        css::content::Quotes::None => row("quotes", "none"),
+        css::content::Quotes::Pairs(pairs) => {
+            let marks: Vec<String> = pairs.iter().flat_map(|(open, close)| [css_string(open), css_string(close)]).collect();
+            row("quotes", &marks.join(" "));
+        }
+    }
+    let list_image = s.list_style_image.as_ref().map(|u| format!("url(\"{u}\")"));
+    let list_type = s.list_style_type.css_text();
+    let list_position = if s.list_style_inside { "inside" } else { "outside" };
+    if list_type != "disc" {
+        row("list-style-type", &list_type);
+    }
+    if s.list_style_inside {
+        row("list-style-position", list_position);
+    }
+    if let Some(image) = &list_image {
+        row("list-style-image", image);
+    }
+    if list_type != "disc" || s.list_style_inside || list_image.is_some() {
+        row("list-style", &format!("{list_position} {} {list_type}", list_image.as_deref().unwrap_or("none")));
+    }
+    for (name, list) in [
+        ("counter-reset", &s.counter_reset),
+        ("counter-increment", &s.counter_increment),
+        ("counter-set", &s.counter_set),
+    ] {
+        if let Some(list) = list {
+            row(name, &list.iter().map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>().join(" "));
+        }
+    }
     let fill = s.webkit_text_fill_color.unwrap_or(s.color);
     if fill != black {
         row("-webkit-text-fill-color", &css_color(fill));
@@ -876,6 +911,26 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     }
     if s.webkit_box_orient_vertical {
         row("-webkit-box-orient", "vertical");
+    }
+    if s.webkit_box_reverse {
+        row("-webkit-box-direction", "reverse");
+    }
+    if s.webkit_box_align != css::AlignItems::Stretch {
+        // `start` and `end`, where `align-items` says `flex-start`.
+        row("-webkit-box-align", keyword(s.webkit_box_align).trim_start_matches("flex-"));
+    }
+    if s.webkit_box_pack != css::JustifyContent::Normal {
+        row("-webkit-box-pack", match s.webkit_box_pack {
+            css::JustifyContent::FlexEnd => "end",
+            css::JustifyContent::Center => "center",
+            _ => "justify",
+        });
+    }
+    if s.webkit_box_flex != 0.0 {
+        row("-webkit-box-flex", &numf(s.webkit_box_flex));
+    }
+    if s.webkit_box_ordinal != 0 {
+        row("-webkit-box-ordinal-group", &(s.webkit_box_ordinal as u64 + 1).to_string());
     }
 
     // Background. Layers are stored bottommost first; CSS lists the top first.
@@ -1085,10 +1140,18 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     }
 
     // Sizing. Auto is what an unset min and max hold.
-    if !matches!(s.min_width, Length::Auto) {
+    if s.min_width_min_content {
+        row("min-width", "min-content");
+    } else if s.min_width_max_content {
+        row("min-width", "max-content");
+    } else if !matches!(s.min_width, Length::Auto) {
         row("min-width", &len(&s.min_width));
     }
-    if !matches!(s.min_height, Length::Auto) {
+    if s.min_height_min_content {
+        row("min-height", "min-content");
+    } else if s.min_height_max_content {
+        row("min-height", "max-content");
+    } else if !matches!(s.min_height, Length::Auto) {
         row("min-height", &len(&s.min_height));
     }
     if !matches!(s.max_width, Length::Auto) {
@@ -1500,6 +1563,16 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
     let font = font_shorthand(s, font_px, line_height);
     if font != "16px Times" {
         row("font", &font);
+    }
+    let options = s.font_options();
+    if !options.variations.is_empty() {
+        row("font-variation-settings", &css::font_options::font_variation_settings_text(&options.variations));
+    }
+    if options.stretch != 100.0 {
+        row("font-stretch", &format!("{}%", options.stretch));
+    }
+    if !options.optical_sizing {
+        row("font-optical-sizing", "none");
     }
     out
 }

@@ -18,6 +18,7 @@ use crate::{
     lexer::{Error as LexError, InputElement, TokenKind},
     parser::{
         AllowAwait, AllowIn, AllowYield, Cursor, OrAbrupt, ParseResult, TokenParser,
+        cursor::Level,
         expression::{
             FormalParameterListOrExpression,
             assignment::{
@@ -88,7 +89,17 @@ where
     type Output = Expression;
 
     fn parse(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Expression> {
-        cursor.check_depth()?; // HIWAVE PATCH (native recursion)
+        // HIWAVE PATCH (native recursion, expression-depth)
+        let before = cursor.enter()?;
+        let parsed = self.parse_level(cursor, interner)?;
+        cursor.leave(before, Level::Own)?;
+        Ok(parsed)
+    }
+}
+
+impl AssignmentExpression {
+    /// HIWAVE PATCH (expression-depth): `parse` without its count.
+    fn parse_level<R: ReadChar>(self, cursor: &mut Cursor<R>, interner: &mut Interner) -> ParseResult<Expression> {
         cursor.set_goal(InputElement::RegExp);
 
         match cursor.peek(0, interner).or_abrupt()?.kind() {
@@ -98,8 +109,12 @@ where
                     .parse(cursor, interner);
             }
             // ArrowFunction[?In, ?Yield, ?Await] -> ArrowParameters[?Yield, ?Await] -> BindingIdentifier[?Yield, ?Await]
+            // HIWAVE PATCH (early-errors): `of => 1`, `let => 1` and `using => 1` too.
             TokenKind::IdentifierName(_)
-            | TokenKind::Keyword((Keyword::Yield | Keyword::Await, _)) => {
+            | TokenKind::Keyword((
+                Keyword::Yield | Keyword::Await | Keyword::Of | Keyword::Let | Keyword::Using,
+                _,
+            )) => {
                 cursor.set_goal(InputElement::Div);
 
                 // Because we already peeked the identifier token, there may be a line terminator before the identifier token.
@@ -125,18 +140,33 @@ where
                     1
                 };
 
-                let peek_1 = cursor.peek(1, interner).or_abrupt()?.kind().clone();
-                if !cursor
-                    .peek_is_line_terminator(skip_n, interner)
-                    .or_abrupt()?
-                    && (matches!(peek_1, TokenKind::Punctuator(Punctuator::OpenParen))
+                // HIWAVE PATCH (module-export-end): the source may end after a variable named `async`.
+                let peek_1 = cursor.peek(1, interner)?.map(|t| t.kind().clone());
+                let same_line = !cursor
+                    .peek_is_line_terminator(skip_n, interner)?
+                    .unwrap_or(true);
+                // HIWAVE PATCH (early-errors): `async => 1` is an arrow function with a parameter `async`.
+                if same_line && peek_1 == Some(TokenKind::Punctuator(Punctuator::Arrow)) {
+                    return ArrowFunction::new(self.allow_in, self.allow_yield, self.allow_await)
+                        .parse(cursor, interner)
+                        .map(Expression::ArrowFunction);
+                }
+                if same_line
+                    && (matches!(peek_1, Some(TokenKind::Punctuator(Punctuator::OpenParen)))
                         || (matches!(
                             peek_1,
-                            TokenKind::IdentifierName(_)
-                                | TokenKind::Keyword((
-                                    Keyword::Yield | Keyword::Await | Keyword::Of,
-                                    _
-                                ))
+                            Some(
+                                TokenKind::IdentifierName(_)
+                                    | TokenKind::Keyword((
+                                        Keyword::Yield
+                                            | Keyword::Await
+                                            | Keyword::Of
+                                            | Keyword::Let
+                                            | Keyword::Using
+                                            | Keyword::Async,
+                                        _
+                                    ))
+                            )
                         ) && matches!(
                             cursor.peek(2, interner).or_abrupt()?.kind(),
                             TokenKind::Punctuator(Punctuator::Arrow)
@@ -215,6 +245,7 @@ where
                 name_in_lexically_declared_names(
                     &bound_names(&parameters),
                     &lexically_declared_names(&body),
+                    body.strict(),
                     position,
                     interner,
                 )?;
@@ -223,6 +254,7 @@ where
                 let linear_span = start_linear_span.union(linear_pos_end);
 
                 let body_span_end = body.span().end();
+                cursor.record_function_start(start_linear_span.start(), position); // HIWAVE PATCH (lazy-reparse)
                 return Ok(boa_ast::function::ArrowFunction::new(
                     None,
                     parameters,

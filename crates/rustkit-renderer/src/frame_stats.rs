@@ -16,6 +16,13 @@ pub struct FrameStats {
     pub commands: u64,
     /// Commands skipped as wholly outside the viewport (see `cull`).
     pub culled: u64,
+    /// Of the culled commands, those skipped in runs by the window scroll index.
+    pub indexed_skipped: u64,
+    /// Commands copied to device px for this frame (0 at a scale of 1, and for what the last frames of
+    /// the same list drew already).
+    pub scaled: u64,
+    /// The window scroll index was built for this list during this draw.
+    pub index_rebuilt: bool,
     /// Solid fills that reached the glyph-overlap check with glyphs batched.
     pub overlap_checks: u64,
     /// Batched glyph quads those checks compared a fill against.
@@ -36,11 +43,26 @@ pub struct FrameStats {
     /// a pass per layer with each pass submitted as it was recorded (the
     /// path before LAT13), from an empty atlas.
     pub per_pass: bool,
+    /// Bytes written to the glyph atlases, by every walk of the frame: bitmaps, and atlases cleared to
+    /// start over.
+    pub glyph_bytes: u64,
+    /// Whether that reached the frame's glyph budget and very large glyphs are missing.
+    pub glyphs_left_out: bool,
     /// Quads handed to the GPU (colors, glyphs, images).
     pub quads: u64,
     /// Outline clip masks (`PushClipPath`) rasterised on the CPU and
     /// uploaded this frame, i.e. not found in the mask cache.
     pub clip_masks_rasterized: u64,
+    /// Filled outlines (`FillPath`) rasterised this frame, not found in the mask cache; those of them made at less
+    /// than their size to stay in the budget; and the pixels worked out.
+    pub path_masks_rasterized: u64,
+    pub path_masks_rough: u64,
+    pub path_mask_texels: u64,
+    /// Writes to the outline masks' texture, and their bytes, by every walk of the frame.
+    pub path_mask_writes: u64,
+    pub path_mask_bytes: u64,
+    /// Gradient bands gone through to draw outlines: for each outline its own, and for each piece those looked at.
+    pub path_band_tests: u64,
     /// Of those, quads with no pixel inside the viewport (measure mode only).
     pub quads_offscreen: u64,
     /// Vertex and index bytes the frame's batched draws uploaded (the draw

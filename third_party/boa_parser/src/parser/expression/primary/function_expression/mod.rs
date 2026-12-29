@@ -17,7 +17,7 @@ use crate::{
         Cursor, OrAbrupt, ParseResult, TokenParser,
         expression::BindingIdentifier,
         function::{FormalParameters, FunctionBody},
-        name_in_lexically_declared_names,
+        name_in_lexically_declared_names, refused_in_strict,
     },
     source::ReadChar,
 };
@@ -26,7 +26,7 @@ use boa_ast::{
     function::FunctionExpression as FunctionExpressionNode,
     operations::{ContainsSymbol, bound_names, contains, lexically_declared_names},
 };
-use boa_interner::{Interner, Sym};
+use boa_interner::Interner;
 
 /// Function expression parsing.
 ///
@@ -56,6 +56,7 @@ where
         let token = cursor.expect((Keyword::Function, false), "generator expression", interner)?;
         let start_linear_span = token.linear_span();
         let function_token_span_start = token.span().start();
+        cursor.record_function_start(start_linear_span.start(), function_token_span_start); // HIWAVE PATCH (lazy-reparse)
 
         let token = cursor.peek(0, interner).or_abrupt()?;
 
@@ -107,7 +108,7 @@ where
         // it is a Syntax Error if the StringValue of BindingIdentifier is "eval" or "arguments".
         if let Some(name) = name
             && (cursor.strict() || body.strict())
-            && [Sym::EVAL, Sym::ARGUMENTS].contains(&name.sym())
+            && refused_in_strict(name.sym())
         {
             return Err(Error::lex(LexError::Syntax(
                 "unexpected identifier 'eval' or 'arguments' in strict mode".into(),
@@ -130,6 +131,7 @@ where
         name_in_lexically_declared_names(
             &bound_names(&params),
             &lexically_declared_names(&body),
+            body.strict(),
             params_start_position,
             interner,
         )?;

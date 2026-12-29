@@ -1,0 +1,354 @@
+{
+ "comment": "How a module may end, and `export default async`. `js` imports `source`.",
+ "cases": [
+  {
+   "name": "named export at the end",
+   "source": "let a = 1; export { a }",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let a = 1; export { a }\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "named export, then a new line",
+   "source": "let a = 1;\nexport { a }\n",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let a = 1;\\nexport { a }\\n\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "named export, then a comment",
+   "source": "let a = 1; export { a } // end",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let a = 1; export { a } // end\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "renamed export at the end",
+   "source": "let a = 1; export { a as b }",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let a = 1; export { a as b }\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "minified",
+   "source": "let a=1;export{a as default}",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let a=1;export{a as default}\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 1"
+  },
+  {
+   "name": "empty export at the end",
+   "source": "export {}",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export {}\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "a trailing comma",
+   "source": "let a = 1; export { a, }",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let a = 1; export { a, }\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "named export, statement on the next line",
+   "source": "let a = 1; export { a }\nlet b = 2",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let a = 1; export { a }\\nlet b = 2\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "named export with a semicolon",
+   "source": "let a = 1; export { a };",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let a = 1; export { a };\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "re-export at the end",
+   "source": "export { x } from 'data:text/javascript,export let x=1;export default 2'",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export { x } from 'data:text/javascript,export let x=1;export default 2'\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "star re-export at the end",
+   "source": "export * from 'data:text/javascript,export let x=1;export default 2'",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export * from 'data:text/javascript,export let x=1;export default 2'\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "namespace re-export at the end",
+   "source": "export * as n from 'data:text/javascript,export let x=1;export default 2'",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export * as n from 'data:text/javascript,export let x=1;export default 2'\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "import at the end",
+   "source": "import 'data:text/javascript,export let x=1;export default 2'",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"import 'data:text/javascript,export let x=1;export default 2'\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "named import at the end",
+   "source": "import { x } from 'data:text/javascript,export let x=1;export default 2'",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"import { x } from 'data:text/javascript,export let x=1;export default 2'\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "default import at the end",
+   "source": "import y from 'data:text/javascript,export let x=1;export default 2'",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"import y from 'data:text/javascript,export let x=1;export default 2'\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "variable at the end",
+   "source": "export let a = 1",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export let a = 1\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "default expression at the end",
+   "source": "export default 1",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default 1\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 1"
+  },
+  {
+   "name": "default class at the end",
+   "source": "export default class {}",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default class {}\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok function"
+  },
+  {
+   "name": "default function at the end",
+   "source": "export default function () {}",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default function () {}\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok function"
+  },
+  {
+   "name": "default generator at the end",
+   "source": "export default function* () {}",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default function* () {}\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok function"
+  },
+  {
+   "name": "default async function",
+   "source": "export default async function () {}",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default async function () {}\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok function"
+  },
+  {
+   "name": "default named async function",
+   "source": "export default async function f() {}",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default async function f() {}\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok function"
+  },
+  {
+   "name": "default async generator",
+   "source": "export default async function* () {}",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default async function* () {}\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok function"
+  },
+  {
+   "name": "default async arrow",
+   "source": "export default async () => 1",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default async () => 1\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok function"
+  },
+  {
+   "name": "default async arrow with a semicolon",
+   "source": "export default async () => { await 1; };",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default async () => { await 1; };\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok function"
+  },
+  {
+   "name": "default async arrow, one parameter",
+   "source": "export default async x => x",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default async x => x\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok function"
+  },
+  {
+   "name": "default async arrow, two parameters",
+   "source": "export default async (a, b = 1) => a + b",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default async (a, b = 1) => a + b\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok function"
+  },
+  {
+   "name": "default variable named async",
+   "source": "let async = 1; export default async",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let async = 1; export default async\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 1"
+  },
+  {
+   "name": "default variable named async, semicolon",
+   "source": "let async = 1; export default async;",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let async = 1; export default async;\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 1"
+  },
+  {
+   "name": "default member of async",
+   "source": "let async = { a: 1 }; export default async.a",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let async = { a: 1 }; export default async.a\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 1"
+  },
+  {
+   "name": "default async, function on the next line",
+   "source": "let async = 1; export default async\nfunction f() {}",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let async = 1; export default async\\nfunction f() {}\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 1"
+  },
+  {
+   "name": "a variable named async ends the module",
+   "source": "let async = 1; async",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let async = 1; async\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "a variable named async ends the module, new line",
+   "source": "let async = 1; let q = async\n",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let async = 1; let q = async\\n\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok undefined"
+  },
+  {
+   "name": "default division, first in the module",
+   "source": "export default 60 / 5;",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default 60 / 5;\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 12"
+  },
+  {
+   "name": "default division after an import",
+   "source": "import 'data:text/javascript,'; let a = 4; export default a / 2;",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"import 'data:text/javascript,'; let a = 4; export default a / 2;\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 2"
+  },
+  {
+   "name": "default regular expression after a statement",
+   "source": "const x = 1; export default /ab+/g;",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"const x = 1; export default /ab+/g;\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok /ab+/g"
+  },
+  {
+   "name": "default regular expression with a quote in it",
+   "source": "const x = 1; export default /[\"]/;",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"const x = 1; export default /[\\\"]/;\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok /[\"]/"
+  },
+  {
+   "name": "default regular expression, first in the module",
+   "source": "export default /ab+/g",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default /ab+/g\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok /ab+/g"
+  },
+  {
+   "name": "default regular expression with a slash in a class",
+   "source": "const x = 1; export default /[/]+/.source",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"const x = 1; export default /[/]+/.source\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok [/]+"
+  },
+  {
+   "name": "default variable named async, divided",
+   "source": "let async = 4; export default async / 2;",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let async = 4; export default async / 2;\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 2"
+  },
+  {
+   "name": "default variable named async, divided twice",
+   "source": "let async = 8, g = 2; export default async / 2 / g",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let async = 8, g = 2; export default async / 2 / g\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 2"
+  },
+  {
+   "name": "default template",
+   "source": "const x = 1; export default `a${x}b`;",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"const x = 1; export default `a${x}b`;\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok a1b"
+  },
+  {
+   "name": "default object",
+   "source": "export default ({ a: 1 }).a / 1",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default ({ a: 1 }).a / 1\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 1"
+  },
+  {
+   "name": "default string",
+   "source": "export default \"s\"",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default \\\"s\\\"\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok s"
+  },
+  {
+   "name": "default negative number",
+   "source": "export default -1",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default -1\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok -1"
+  },
+  {
+   "name": "default name, divided",
+   "source": "let a = 9; export default a / 3 / 1;",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let a = 9; export default a / 3 / 1;\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 3"
+  },
+  {
+   "name": "default parentheses, divided",
+   "source": "export default (6) / 3",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default (6) / 3\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 2"
+  },
+  {
+   "name": "default await",
+   "source": "export default await 5 / 5",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default await 5 / 5\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok 1"
+  },
+  {
+   "name": "default async arrow after a statement",
+   "source": "const x = 1; export default async () => /a/;",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"const x = 1; export default async () => /a/;\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok function"
+  },
+  {
+   "name": "default async function, then a regular expression",
+   "source": "export default async function () {}\n/a/.test(\"a\")",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default async function () {}\\n/a/.test(\\\"a\\\")\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "ok function"
+  },
+  {
+   "name": "wrong: two on a line",
+   "source": "let a = 1; export { a } let b = 2",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let a = 1; export { a } let b = 2\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "SyntaxError"
+  },
+  {
+   "name": "wrong: from without a module",
+   "source": "let a = 1; export { a } from",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let a = 1; export { a } from\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "SyntaxError"
+  },
+  {
+   "name": "wrong: an open brace",
+   "source": "let a = 1; export { a",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"let a = 1; export { a\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "SyntaxError"
+  },
+  {
+   "name": "wrong: nothing exported",
+   "source": "export",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "SyntaxError"
+  },
+  {
+   "name": "wrong: nothing after default",
+   "source": "export default",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "SyntaxError"
+  },
+  {
+   "name": "wrong: an undeclared name",
+   "source": "export { missing }",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export { missing }\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "SyntaxError"
+  },
+  {
+   "name": "wrong: a reserved word",
+   "source": "export { if }",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export { if }\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "SyntaxError"
+  },
+  {
+   "name": "wrong: async and a name",
+   "source": "export default async f",
+   "js": "import('data:text/javascript,' + encodeURIComponent(\"export default async f\")).then((m) => 'ok ' + (typeof m.default == 'function' ? 'function' : String(m.default)), (e) => e.name)",
+   "chrome": "SyntaxError"
+  }
+ ],
+ "chrome_version": "148.0.7778.216"
+}

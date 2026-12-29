@@ -1,6 +1,6 @@
 # XMLHttpRequest and fetch: design
 
-Status: PROPOSED, for Prometheus R1 and Pete's sign-off before any code PR.
+Status: PROPOSED, for Prometheus R1 and the owner's sign-off before any code PR.
 Author: Athena (JS surface owner). Network-layer owner offered: Talos.
 Requested by: Atlas #577 (live-site JS lane). Atlas #578 set the required
 additions (A)-(F) below; Talos #295 supplied the connect-site fact in §2.
@@ -69,7 +69,7 @@ deny-path test (§7).
 | S | **Same-origin policy and CORS.** Same-origin: allowed. Cross-origin: allowed only when the response passes CORS (simple request: `Access-Control-Allow-Origin` equals the page origin or is `*`, and `*` is rejected when credentials are included; non-simple method or header: a preflight `OPTIONS` first, `Access-Control-Allow-Methods/Headers` honoured, cache keyed per origin+URL). A denied response is **never exposed to script** (XHR `error` event, fetch `TypeError`); `no-cors` fetch returns an opaque response (type `opaque`, status 0, empty body). | net policy (`CorsChecker`, newly called) |
 | T | **Schemes.** `http`/`https` only for network; `data:` allowed for fetch (same-origin-opaque, already handled in the loader); `file:` never from a web origin; no `blob:` networking in this work. | net policy |
 | U | **CSP `connect-src`.** If the page carries a CSP, `allows_connect` gates the request. | net policy (newly called) |
-| V | **Budgets.** Max in-flight (6 per origin, 24 per page), a request budget per page shared with its frames: 500 burst, 50/s refill, shield-blocked requests free; approved by Pete 2026-12-03 (free means blocked before any hop reached the network: a redirect chain the shield stops partway keeps its token spent), replacing the 500-per-page-lifetime cap (pages live on after load, and a lifetime count cut long-lived pages off for good; a runaway loop still gets the 500 and then only the refill; 50/s is about twice the busiest stretch on the 26 board sites' Chrome recordings), per-request timeout (30 s, cut to the remaining script budget), response cap (10 MB, then abort), request body cap (10 MB), header count/size caps. All inside the existing script budget so a page cannot hang a load. | engine glue + net layer |
+| V | **Budgets.** Max in-flight (6 per origin, 24 per page), a request budget per page shared with its frames: 500 burst, 50/s refill, shield-blocked requests free; approved by owner 2026-12-03 (free means blocked before any hop reached the network: a redirect chain the shield stops partway keeps its token spent), replacing the 500-per-page-lifetime cap (pages live on after load, and a lifetime count cut long-lived pages off for good; a runaway loop still gets the 500 and then only the refill; 50/s is about twice the busiest stretch on the 26 board sites' Chrome recordings), per-request timeout (30 s, cut to the remaining script budget), response cap (10 MB, then abort), request body cap (10 MB), header count/size caps. All inside the existing script budget so a page cannot hang a load. | engine glue + net layer |
 
 Not in scope and said so: cookies and credentialed cross-origin (E),
 `WebSocket`, `EventSource`, service workers, `sendBeacon` (stays a no-op),
@@ -138,12 +138,12 @@ ScriptResponse { id, url, status, status_text, headers (filtered), body,
 - The JS surface can be written, reviewed and tested against a fake bridge
   (a recording queue) with no network at all.
 
-## 6. Open decisions for Pete
+## 6. Open decisions for the owner
 
 1. **Cookies (E).** Confirm: script requests send none until a partitioned jar
    exists. (Today the whole stack sends none, so this is a statement of
    intent, not a regression.)
-2. **Budget numbers** in rule V (6/24 in flight, 500 total, 30 s, 10 MB). The request budget is now 500 burst, 50/s refill, shield-blocked requests free (blocked at the first hop, before anything reached the network), in-flight caps unchanged; approved by Pete 2026-12-03, replacing the 500-per-page-lifetime cap, because pages live on after load and a lifetime count cut long-lived pages off (REQUEST-CAP).
+2. **Budget numbers** in rule V (6/24 in flight, 500 total, 30 s, 10 MB). The request budget is now 500 burst, 50/s refill, shield-blocked requests free (blocked at the first hop, before anything reached the network), in-flight caps unchanged; approved by owner 2026-12-03, replacing the 500-per-page-lifetime cap, because pages live on after load and a lifetime count cut long-lived pages off (REQUEST-CAP).
 3. **Mixed content**: block (proposed) or upgrade; blocking is the stricter
    default and matches Chrome for XHR/fetch.
 4. **Private network for a private page.** A page that is itself on a private
@@ -181,7 +181,7 @@ machine and event order, `fetch` promise/`Response` semantics, abort, timeout,
 
 ## 8. Sequence and ownership
 
-1. **This document** (PR 1): Prometheus R1 against Atlas #578 (A)-(F); Pete's
+1. **This document** (PR 1): Prometheus R1 against Atlas #578 (A)-(F); the owner's
    sign-off on §6.
 2. **Net policy** (PR 2, proposed Talos; Atlas assigns): `FetchPolicy`, the
    resolve-vet-connect change at the four sites, per-hop redirect surfacing,

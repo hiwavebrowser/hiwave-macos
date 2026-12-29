@@ -152,6 +152,15 @@ pub struct PresentWork {
     pub present_ms: f64,
     pub commands: u64,
     pub culled: u64,
+    /// Commands skipped in runs before the renderer walks individual commands.
+    pub indexed_skipped: u64,
+    pub index_rebuilt: bool,
+    /// Commands copied to device px for this frame (`FrameStats::scaled`).
+    pub scaled: u64,
+    /// Extra walks after a glyph atlas reset and whether the renderer fell
+    /// back to submitting one pass at a time.
+    pub rebuilds: u64,
+    pub per_pass: bool,
     pub quads: u64,
     /// Draw calls issued (SCROLL-LAG-2 A2b).
     pub draws: u64,
@@ -424,6 +433,11 @@ pub(crate) fn present_done(
         present_ms: d.present_ms.max(0.0),
         commands: stats.commands,
         culled: stats.culled,
+        indexed_skipped: stats.indexed_skipped,
+        index_rebuilt: stats.index_rebuilt,
+        scaled: stats.scaled,
+        rebuilds: stats.rebuilds,
+        per_pass: stats.per_pass,
         quads: stats.quads,
         draws: stats.draws,
         gradient_bakes: stats.gradient_bakes,
@@ -496,6 +510,11 @@ pub(crate) fn frame_line(
         "raster": {
             "commands": present.commands,
             "culled": present.culled,
+            "indexed_skipped": present.indexed_skipped,
+            "index_rebuilt": present.index_rebuilt,
+            "scaled": present.scaled,
+            "rebuilds": present.rebuilds,
+            "per_pass": present.per_pass,
             "quads": present.quads,
             "draws": present.draws,
             "gradient_bakes": present.gradient_bakes,
@@ -822,7 +841,7 @@ mod test_sink {
     }
 }
 
-/// The writer thread on a real file (SCROLL-LAG, R2 on #1857): Pete's run is "scroll, then quit",
+/// The writer thread on a real file (SCROLL-LAG, R2 on #1857): the owner's run is "scroll, then quit",
 /// so the tail of a session must reach the file.
 #[cfg(test)]
 mod writer_tests {

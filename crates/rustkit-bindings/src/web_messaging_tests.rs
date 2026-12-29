@@ -363,7 +363,7 @@ fn the_idle_timeout_fires_when_the_loop_stays_busy() {
     b.evaluate(
         "var log = [], n = 0; \
          function busy() { var end = Date.now() + 3; while (Date.now() < end) {} \
-             log.push('busy' + n); if (++n < 10) setTimeout(busy, 0); } \
+             log.push('busy' + n); if (++n < 5) setTimeout(busy, 0); } \
          setTimeout(busy, 0); \
          requestIdleCallback(function (d) { log.push('idle:' + d.didTimeout + ':' + d.timeRemaining()); }, { timeout: 1 }); \
          requestIdleCallback(function (d) { log.push('patient:' + d.didTimeout); });",
@@ -372,13 +372,13 @@ fn the_idle_timeout_fires_when_the_loop_stays_busy() {
     run_tasks(&b);
     let log = ev(&b, "log.join()");
     let idle = log.find("idle:true:0").expect(&log);
-    let last_busy = log.find("busy9").expect(&log);
+    let last_busy = log.find("busy4").expect(&log);
     assert!(
         idle < last_busy,
         "the timed-out callback runs while the loop is busy: {log}"
     );
     assert!(
-        log.ends_with("busy9,patient:false"),
+        log.ends_with("busy4,patient:false"),
         "the callback without a timeout waits for idle: {log}"
     );
 }

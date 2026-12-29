@@ -1,0 +1,39 @@
+{
+ "ran": [
+  "/co-allowed.js",
+  "/plain.js",
+  "/inserted-co-allowed.js"
+ ],
+ "errors": [
+  "Uncaught Error: thrown in _co_allowed_js",
+  "Script error.",
+  "Uncaught Error: thrown in _inserted_co_allowed_js"
+ ],
+ "elementErrors": [
+  "/co-denied.js",
+  "/inserted-co-denied.js"
+ ],
+ "requests": {
+  "/co-allowed.js": {
+   "mode": "cors",
+   "origin": "http://127.0.0.1:55497"
+  },
+  "/co-denied.js": {
+   "mode": "cors",
+   "origin": "http://127.0.0.1:55497"
+  },
+  "/plain.js": {
+   "mode": "no-cors",
+   "origin": "-"
+  },
+  "/inserted-co-denied.js": {
+   "mode": "cors",
+   "origin": "http://127.0.0.1:55497"
+  },
+  "/inserted-co-allowed.js": {
+   "mode": "cors",
+   "origin": "http://127.0.0.1:55497"
+  }
+ },
+ "chrome": "148.0.7778.216"
+}

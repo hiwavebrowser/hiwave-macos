@@ -1,0 +1,39 @@
+{
+ "chrome": "148.0.7778.216",
+ "origins": "A = the page, B = another origin on the same host (loopback ports); the page set sid=1; second load (reload) recorded",
+ "ran": [
+  "/direct-anon.js",
+  "/target-anon.js",
+  "/target-cred-exact.js"
+ ],
+ "requests": {
+  "A/redir-anon.js": {
+   "cookie": "sid=1",
+   "origin": "A"
+  },
+  "A/redir-cred-exact.js": {
+   "cookie": "sid=1",
+   "origin": "A"
+  },
+  "A/redir-cred-star.js": {
+   "cookie": "sid=1",
+   "origin": "A"
+  },
+  "B/direct-anon.js": {
+   "cookie": "-",
+   "origin": "A"
+  },
+  "B/target-anon.js": {
+   "cookie": "-",
+   "origin": "A"
+  },
+  "B/target-cred-exact.js": {
+   "cookie": "sid=1",
+   "origin": "A"
+  },
+  "B/target-cred-star.js": {
+   "cookie": "sid=1",
+   "origin": "A"
+  }
+ }
+}

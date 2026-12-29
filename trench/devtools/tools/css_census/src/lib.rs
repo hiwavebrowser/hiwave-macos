@@ -18,6 +18,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 pub const VIEWPORT: (u32, u32) = (400, 300);
 
@@ -728,12 +729,20 @@ fn guard_names(cond: &str, src: &str, helpers: &str, arms: &mut BTreeSet<String>
     read
 }
 
+/// The functions whose match heads name properties. `apply_style_property` is a
+/// wrapper: the match lives in `apply_style_property_with_weight`.
+const SIGNATURES: [&str; 3] = [
+    "fn apply_style_property(",
+    "fn apply_style_property_with_weight(",
+    "fn logical_to_physical(",
+];
+
 /// The property names the engine has an arm for, read from the source much as
 /// `scripts/declaration_census.py` does, plus what its guard arms accept. The
 /// logical map's arms count too.
 pub fn extract_arms(src: &str, helpers: &str) -> BTreeSet<String> {
     let mut arms = BTreeSet::new();
-    for signature in ["fn apply_style_property", "fn logical_to_physical"] {
+    for signature in SIGNATURES {
         let Some(body) = fn_body(src, signature) else {
             continue;
         };
@@ -746,11 +755,35 @@ pub fn extract_arms(src: &str, helpers: &str) -> BTreeSet<String> {
     arms
 }
 
+/// Every `.rs` file under the engine's `src/`, in path order. The style arms
+/// live in modules, not lib.rs, so the reader needs the whole tree.
+pub fn engine_sources(root: &Path) -> std::io::Result<String> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.join("crates/rustkit-engine/src")];
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d)? {
+            let p: PathBuf = e?.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    let mut text = String::new();
+    for f in files {
+        text.push_str(&std::fs::read_to_string(f)?);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
 /// Guards on the property name the reader could not turn into names. Each hides
 /// properties the census would call unsupported, so a run refuses them.
 pub fn unread_guards(src: &str, helpers: &str) -> Vec<String> {
     let mut unread = Vec::new();
-    for signature in ["fn apply_style_property", "fn logical_to_physical"] {
+    for signature in SIGNATURES {
         let Some(body) = fn_body(src, signature) else {
             continue;
         };

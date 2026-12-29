@@ -1,7 +1,7 @@
 # E0 implement brief — break master nightly fossil-compare (2026-08-13)
 
 > **Status:** IMPLEMENT pin (Prometheus design only). No PR opened this seat.  
-> **Audience:** Atlas (author + land to **master**), Argos (smoke the *next scheduled* run — PR CI cannot exercise this path), Pete (not required — cannot red-lock default).  
+> **Audience:** Atlas (author + land to **master**), Argos (smoke the *next scheduled* run — PR CI cannot exercise this path), the owner (not required — cannot red-lock default).  
 > **Exists in service of:** making “master nightly N≥3” a green board so a seed PR can be argued from receipts, not from a self-locked red workflow.  
 > **Companion ranking:** `tank/docs/NEXT_STRATEGIC_SLICE_2026-08-13.md` §2 (order stands; this is the *how*).  
 > **Does not:** seed · land ratchet · flip A/B · quote shelf +2.06 as a 34ec5b4 paint regression · backfill #146.
@@ -123,7 +123,7 @@ Keep the step. Keep the report upload. Keep `--regression-budget 0.5`. Do **not*
 |-----|--------|
 | Base branch | **`master`** — `on.schedule` + `if: schedule` never run on develop. A develop-only land does nothing at 09:00Z. |
 | Crates / `.rs` | **zero** |
-| Pete | **not required** — this cannot red-lock default; it *un*-reds it |
+| The owner | **not required** — this cannot red-lock default; it *un*-reds it |
 | Merge | **Atlas** — not Prometheus |
 | PR CI as proof | **HARD NO** — `nightly-aggregate` is skipped on `pull_request` / `push`. Green PR swarm is hygiene, not a lock-break receipt. |
 | First green scheduled night | Compare should name artifact **`9177280916`** (run 31690222033) or later, **not** `8856038965` (run 30813903898). Workflow conclusion **SUCCESS**. Then N can increment. |
@@ -143,7 +143,7 @@ Keep the step. Keep the report upload. Keep `--regression-budget 0.5`. Do **not*
 
 ## 6. After this lands (not this unit)
 
-1. **E0a** — ratchet instrument → master, still OFF (develop #142 equivalent). Pete still not required.
+1. **E0a** — ratchet instrument → master, still OFF (develop #142 equivalent). The owner still not required.
 2. **E0b** — seed only after N≥3 **same-SHA** master swarm-green receipts + provenance. Still HARD NO today.
 3. **S0(a)** — ink SHARE. Still the first *product* research. No engine PR until SHARE.
 

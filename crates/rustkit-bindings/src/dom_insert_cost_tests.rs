@@ -70,11 +70,12 @@ fn per_call(body: &str, setup: &str) -> (f64, f64, f64) {
 /// little room. Before (develop 1910fcb58, frames on as the engine has them): createElement 298 ops and 7
 /// allocations, createTextNode 128 and 3, setAttribute 139 and 3, appendChild 712 and 15. The frame hook
 /// asked a native query and built a list object for every element it was told of, and every write built a
-/// closure; appendChild is now 480 and 7.
+/// closure. After skipping inactive hooks and proving a bare element holds
+/// no frames at insertion, appendChild measures 186 ops and no GC allocations.
 const CALLS: &[(&str, &str, &str, f64, f64)] = &[
-    ("createElement", "x = document.createElement('div')", "", 330.0, 8.0),
-    ("createTextNode", "x = document.createTextNode('t')", "", 145.0, 4.0),
-    ("appendChild(el)", "f.appendChild(pool[i])", "var pool = []; for (var k = 0; k < 2000; k++) pool.push(document.createElement('div'))", 530.0, 8.0),
+    ("createElement", "x = document.createElement('div')", "", 185.0, 3.0),
+    ("createTextNode", "x = document.createTextNode('t')", "", 145.0, 3.0),
+    ("appendChild(el)", "f.appendChild(pool[i])", "var pool = []; for (var k = 0; k < 2000; k++) pool.push(document.createElement('div'))", 210.0, 0.0),
     ("setAttribute", "x.setAttribute('class', 'c')", "x = document.createElement('div')", 155.0, 4.0),
 ];
 
@@ -124,6 +125,30 @@ fn frames_asked(put: &str, matcher: bool) -> usize {
     let _ = b.take_frame_requests();
     b.evaluate(put).unwrap();
     b.take_frame_requests().into_iter().filter(|r| r.url.is_some()).count()
+}
+
+#[test]
+fn a_text_child_followed_by_a_frame_still_needs_the_frame_hook() {
+    let put = "var d = document.createElement('div'); \
+               d.appendChild(document.createTextNode('before')); \
+               d.appendChild(document.createElement('iframe')); \
+               document.body.appendChild(d); \
+               document.body.appendChild(document.createElement('iframe')); 0";
+    assert_eq!(frames_asked(put, true), 2);
+}
+
+#[test]
+fn a_leaf_cannot_be_inserted_into_itself_or_its_closed_shadow() {
+    let b = DomBindings::new(JsRuntime::new().unwrap()).unwrap();
+    b.set_document(Rc::new(Document::parse_html("<html><body></body></html>").unwrap())).unwrap();
+    let errors = b.evaluate(
+        "var d = document.createElement('div'), errors = []; \
+         try { d.appendChild(d); } catch(e) { errors.push(e.name); } \
+         var root = d.attachShadow({mode:'closed'}); \
+         try { root.appendChild(d); } catch(e) { errors.push(e.name); } \
+         errors.join()",
+    ).unwrap();
+    assert!(matches!(errors, JsValue::String(s) if s == "HierarchyRequestError,HierarchyRequestError"));
 }
 
 /// Iframes at any depth in a fragment, and one iframe holding another as a DOM child, are each asked for once

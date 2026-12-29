@@ -1,7 +1,7 @@
 /**
  * realsite_launch.mjs - launch options for the real-site board's Chrome oracle.
  *
- * Headless by default. Headed (Pete, A1, 2026-09-26) is opt-in: the
+ * Headless by default. Headed (owner, A1, 2026-09-26) is opt-in: the
  * HeadlessChrome identity gets some oracle pages blocked (x "Access denied",
  * carvana Cloudflare), and Chrome identifying as itself is not evasion: no
  * webdriver change, no spoofing, no challenge solving.
@@ -23,6 +23,7 @@ import { readFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
 import { getDeterministicLaunchOptions } from './deterministic.mjs';
+import { quietLaunch } from './stay_offline.mjs';
 
 /** Headed or headless, and why. Headed needs the request AND ownership of the lock. */
 export function oracleHeadedDecision(env = process.env) {
@@ -55,7 +56,7 @@ export function oracleLaunchOptions(width, height, env = process.env) {
   if (headed) {
     launch.args = [...(launch.args || []), '--window-position=-2400,0', `--window-size=${width},${height}`];
   }
-  return launch;
+  return quietLaunch(launch);
 }
 
 // The oracle's user agent. Undefined (Chrome's own) unless the oracle is headless and

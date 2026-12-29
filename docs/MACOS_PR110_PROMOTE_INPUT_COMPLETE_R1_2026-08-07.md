@@ -22,7 +22,7 @@
 | Product banner "typing verified e2e" | **HARD NO** until live key-delivery receipt |
 | Keys still on window loop | **SOFT residual** — measure before claiming writable |
 | Orphan twin `MacOSViewHost` in macos.rs | **SOFT** — documented; zero callers |
-| Merge | **Atlas + Pete** — not Prometheus |
+| Merge | **Atlas + the owner** — not Prometheus |
 
 ## Board (re-measured this tick)
 
@@ -37,7 +37,7 @@
 | Linux **#59** / **#58** | OPEN · CLEAR banked @ `b662494` / `387a8ee` |
 | umbrella #11 | OPEN · HARD AMEND banked · tip `d141f26` |
 | community / tank | open **zero** |
-| CI-void | Actions **dispatching** on macos again; re-arm of green-before-merge still **Pete's word** (substitute receipts continue until then). develop→master R1 **unchanged**. |
+| CI-void | Actions **dispatching** on macos again; re-arm of green-before-merge still **The owner's word** (substitute receipts continue until then). develop→master R1 **unchanged**. |
 
 ## Scope (product vs docs)
 
@@ -139,7 +139,7 @@ Refuses open when `delete_branch_on_merge=true`; `--post-merge` verifies develop
 
 ### 9. CI
 
-PR checks SUCCESS after Actions returned. CI-void re-arm still Pete-gated; this R1 does not re-arm fleet policy.
+PR checks SUCCESS after Actions returned. CI-void re-arm still owner-gated; this R1 does not re-arm fleet policy.
 
 ## What is NOT approved / named residuals
 
@@ -153,14 +153,14 @@ PR checks SUCCESS after Actions returned. CI-void re-arm still Pete-gated; this 
 ## Seat tasking
 
 ### Atlas
-1. Land #110 when Pete go (merge commit; no force-push).
+1. Land #110 when the owner gives the go (merge commit; no force-push).
 2. Optional: merge master→develop first for ancestor hygiene.
 3. After promote: re-measure master tip; rebuild demo binary from master.
 4. First live session probe: synthetic keyDown through content view + typing into a search field.
 5. Do not banner "writable browser" without that receipt.
 
-### Pete
-1. Master go for #110 (promote still Pete-gated).
+### The owner
+1. Master go for #110 (promote still owner-gated).
 2. Explicit CI green-before-merge re-arm when ready (Actions are dispatching on macos; do not leave exemption ambient).
 
 ### Athena / Talos

@@ -7,7 +7,7 @@ runner in one of two ways:
 - the runner routing expression (parity.yml, "Runner routing"):
   `${{ (<two conditions joined by &&>) && fromJSON('[<self-hosted labels>]') || 'macos-15' }}`,
   which picks the self-hosted runner only when the repository variable
-  AFTERMATH_RUNNER is `on` AND the run is not a pull request from a fork (any
+  AFTERMATH_RUNNER (f1-test-compile: AFTERMATH_COMPILE) is `on` AND the run is not a pull request from a fork (any
   push, schedule or workflow_dispatch run, or a pull request whose head
   repository is this repository); otherwise the job runs on the fallback label.
   Same-repository PRs since 2026-12-04 (morning); push, schedule, dispatch and
@@ -49,10 +49,19 @@ NOT_A_FORK_PR = (
     "(github.event_name != 'pull_request' || "
     "github.event.pull_request.head.repo.full_name == github.repository)"
 )
-CONDITIONS = (
-    "vars.AFTERMATH_RUNNER == 'on'",
-    NOT_A_FORK_PR,
-)
+# The repository variable that is each job's switch. f1-test-compile has its own
+# (2026-12-21), so the one macOS job of a ready PR can move alone.
+SWITCH = "AFTERMATH_RUNNER"
+OWN_SWITCH = {"f1-test-compile": "AFTERMATH_COMPILE"}
+
+
+def switch_of(job):
+    return OWN_SWITCH.get(job, SWITCH)
+
+
+def conditions_of(job):
+    return (f"vars.{switch_of(job)} == 'on'", NOT_A_FORK_PR)
+
 
 # Words that must not appear in a job outside the routing itself.
 SELF_HOSTED_WORDS = ("self-hosted", "aftermath")
@@ -77,6 +86,9 @@ TARGET_DIR_ENV_LINE = 'echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"'
 MAX_USED_GB = 80
 MAX_TOTAL_GB = 200
 MIN_FREE_GB = 150
+# rustc processes per runner: the runners share the machine with the gate's lanes.
+CARGO_JOBS = 4
+CARGO_JOBS_ENV_LINE = 'echo "CARGO_BUILD_JOBS=$cargo_jobs" >> "$GITHUB_ENV"'
 
 # The swarm jobs are the routed jobs that need node and Python. On the
 # self-hosted runner they take them from Homebrew instead of the setup actions.
@@ -128,7 +140,7 @@ def parse_routing(runs_on):
 
 
 def assert_guarded_routing(runs_on, where):
-    """`runs_on` is the routing expression, behind exactly the two conditions."""
+    """`runs_on` is the routing expression, behind exactly the two conditions of the job named `where`."""
     routing = parse_routing(runs_on)
     assert routing is not None, f"{where}: runs-on is not the routing expression: {runs_on!r}"
     conditions = routing["conditions"]
@@ -137,9 +149,10 @@ def assert_guarded_routing(runs_on, where):
         f"{where}: an `||` inside the routing conditions opens the self-hosted runner "
         f"to runs the conditions exclude: {loose}"
     )
-    missing = [c for c in CONDITIONS if c not in conditions]
+    wanted = conditions_of(where)
+    missing = [c for c in wanted if c not in conditions]
     assert not missing, f"{where}: the self-hosted runner is reachable without {missing}"
-    extra = [c for c in conditions if c not in CONDITIONS]
+    extra = [c for c in conditions if c not in wanted]
     assert not extra, f"{where}: routing conditions this guard does not know: {extra}"
     assert routing["labels"] == SELF_HOSTED_LABELS, (
         f"{where}: self-hosted labels are {routing['labels']}, want {SELF_HOSTED_LABELS}"
@@ -168,24 +181,26 @@ def github_hosted_runner(runs_on, where):
 _CONTEXT_NAMES = (
     "github.event.pull_request.head.repo.full_name",
     "vars.AFTERMATH_RUNNER",
+    "vars.AFTERMATH_COMPILE",
     "github.event_name",
     "github.repository",
 )
 
 
-def routes_to_self_hosted(runs_on, *, switch, event, head_repo, repository="owner/repo"):
+def routes_to_self_hosted(job, runs_on, *, switch, event, head_repo, repository="owner/repo", other_switch=None):
     """Evaluate a routing expression's conditions for one run: True = the self-hosted labels.
 
-    `switch` is the AFTERMATH_RUNNER value (None: unset), `event` the event name,
+    `switch` is the value of the job's own variable (None: unset), `other_switch` of the other one, `event` the event name,
     `head_repo` the PR head repository's full name (None off a pull request,
     where GitHub gives an empty value). Only the context names above, string
     literals, `==`, `!=`, `&&`, `||` and parentheses may appear: anything else
     is refused, so this reads what the expression says rather than trusting it.
     """
-    parts = assert_guarded_routing(runs_on, "probe")
+    parts = assert_guarded_routing(runs_on, job)
     text = " && ".join(parts["conditions"])
     values = {
-        "vars.AFTERMATH_RUNNER": switch or "",
+        **{f"vars.{v}": (switch if v == switch_of(job) else other_switch) or ""
+           for v in (SWITCH, *OWN_SWITCH.values())},
         "github.event_name": event,
         "github.event.pull_request.head.repo.full_name": head_repo or "",
         "github.repository": repository,
@@ -248,7 +263,7 @@ def lane_run_steps(job):
     The suite guards hold their lane to ONE run step (the one that runs the
     suites and writes the receipt). The target-dir step and the rustup-path
     step are further `run`s that do not run on GitHub's runners at all; on the
-    self-hosted one the first writes one line to $GITHUB_ENV and the second
+    self-hosted one the first writes two lines to $GITHUB_ENV and the second
     one line to $GITHUB_PATH. Both are matched line by line, so no other step
     can hide here.
     """

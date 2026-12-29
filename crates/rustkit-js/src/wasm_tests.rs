@@ -34,6 +34,16 @@ fn eval(rt: &mut JsRuntime, src: &str) -> String {
     }
 }
 
+/// Chrome 148.0.7778.216 reads the exact input span without invoking script.
+#[test]
+fn module_input_handoff() {
+    let fixture = include_str!("../tests/fixtures/wasm_input.js");
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/wasm_input_cft148.json")).unwrap();
+    let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &format!("{fixture}()"))).unwrap();
+    assert_eq!(actual, expected);
+}
+
 /// Chrome: typeof "object", toString [object WebAssembly], every
 /// constructor's length 1, the three error classes subclass Error.
 #[test]
@@ -95,6 +105,93 @@ fn imports_their_errors_and_traps() {
             r.join('|')")),
         "70|TypeError:from js|TypeError|LinkError|RuntimeError:true:unreachable"
     );
+}
+
+/// Runs `script` and returns the message of the panic that came out of it, or None when it returned.
+/// A panic is not turned into a JS error: the JS call it came out of stopped half way (a function's call
+/// frame is still pushed, the realm and the recursion depth are not restored), so the context cannot run
+/// more script. It goes on to the engine's own boundary, which retires the runtime; here that boundary is
+/// this test's `catch_unwind`. What must not happen is the abort ("panic in a function that cannot unwind")
+/// wasmi's `call_imported` gives when the panic is left to unwind through it.
+fn panic_out_of(rt: &mut JsRuntime, script: &str) -> Option<String> {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.evaluate_script(script).map(|_| ())));
+    match outcome {
+        Ok(_) => None,
+        Err(payload) => Some(
+            payload.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_default(),
+        ),
+    }
+}
+
+/// A host function of the embedder that panics, reached through a wasm import that is itself a JS
+/// function (`f: x => hostPanics(x)`): the case where the panic leaves a JS call frame pushed.
+#[test]
+fn a_panic_under_a_js_function_import_reaches_the_caller_not_an_abort() {
+    let mut rt = rt();
+    rt.register_host_function("hostPanics", 1, Box::new(|_| panic!("boom from the host"))).expect("register");
+    let msg = panic_out_of(
+        &mut rt,
+        &format!("var m = new WebAssembly.Module({IMP}); \
+            var i = new WebAssembly.Instance(m, {{ env: {{ f: x => hostPanics(x) }} }}); \
+            try {{ i.exports.g(1); }} catch (e) {{ globalThis.leaked = 'the page caught it: ' + e.message; }}"),
+    );
+    assert_eq!(msg.as_deref(), Some("boom from the host"), "the panic reaches the caller with its own payload");
+}
+
+/// The import is the host function itself.
+#[test]
+fn a_panic_in_a_host_function_import_reaches_the_caller_not_an_abort() {
+    let mut rt = rt();
+    rt.register_host_function("hostPanics", 1, Box::new(|_| panic!("boom direct"))).expect("register");
+    let msg = panic_out_of(
+        &mut rt,
+        &format!("var m = new WebAssembly.Module({IMP}); \
+            new WebAssembly.Instance(m, {{ env: {{ f: hostPanics }} }}).exports.g(1);"),
+    );
+    assert_eq!(msg.as_deref(), Some("boom direct"));
+}
+
+/// Page script cannot catch it: a `try`/`catch` around the call does not run its handler.
+#[test]
+fn page_script_does_not_see_the_panic() {
+    let mut rt = rt();
+    rt.register_host_function("hostPanics", 1, Box::new(|_| panic!("boom hidden"))).expect("register");
+    let msg = panic_out_of(
+        &mut rt,
+        &format!("globalThis.seen = 'no'; var m = new WebAssembly.Module({IMP}); \
+            var i = new WebAssembly.Instance(m, {{ env: {{ f: x => hostPanics(x) }} }}); \
+            try {{ i.exports.g(1); }} catch (e) {{ globalThis.seen = e.message; }} finally {{ globalThis.seen += '+finally'; }}"),
+    );
+    assert_eq!(msg.as_deref(), Some("boom hidden"));
+}
+
+/// Nested: export -> JS import -> export -> JS import -> panic. The inner level's panic is stashed, its
+/// wasmi frames unwind, `call_func` raises it inside the outer import's JS call, and that unwinds the outer
+/// level the same way: one panic, its own payload, out of the outermost call.
+#[test]
+fn a_panic_two_levels_down_a_reentrant_call_reaches_the_caller_not_an_abort() {
+    let mut rt = rt();
+    rt.register_host_function("hostPanics", 1, Box::new(|_| panic!("boom two levels down"))).expect("register");
+    let msg = panic_out_of(
+        &mut rt,
+        &format!("var m = new WebAssembly.Module({REENTRY}), i; \
+            i = new WebAssembly.Instance(m, {{ env: {{ cb: x => x > 0 ? i.exports.outer(x - 1) : hostPanics(x) }} }}); \
+            try {{ i.exports.outer(3); }} catch (e) {{ globalThis.seen = e.message; }}"),
+    );
+    assert_eq!(msg.as_deref(), Some("boom two levels down"));
+}
+
+/// The same, through instantiation: a start function whose import panics.
+#[test]
+fn a_panic_in_a_start_functions_import_reaches_the_caller_not_an_abort() {
+    let mut rt = rt();
+    rt.register_host_function("hostPanics", 0, Box::new(|_| panic!("boom in start"))).expect("register");
+    let msg = panic_out_of(
+        &mut rt,
+        "var bytes = new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,2,7,1,1,101,1,102,0,0,3,2,1,0,8,1,1,10,6,1,4,0,16,0,11]); \
+            new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { f: () => hostPanics() } });",
+    );
+    assert_eq!(msg.as_deref(), Some("boom in start"));
 }
 
 /// Chrome: instantiate(bytes) resolves {module, instance}; instantiate(module)
@@ -171,7 +268,7 @@ fn a_memory_is_an_undetachable_array_buffer_of_its_initial_pages() {
 }
 
 /// Chrome: JS and wasm see each other's writes (no copy); memory.size 1;
-/// grow(0) answers 1 and keeps the buffer.
+/// grow(0) answers 1 and replaces the buffer.
 #[test]
 fn js_and_wasm_share_the_bytes() {
     let mut rt = rt();
@@ -180,7 +277,7 @@ fn js_and_wasm_share_the_bytes() {
             var ex = new WebAssembly.Instance(new WebAssembly.Module({MEMMOD}), {{ env: {{ memory: m }} }}).exports; \
             new Int32Array(m.buffer)[4] = 1234; var r = [ex.load(16)]; ex.store(32, -7); r.push(new Int32Array(m.buffer)[8]); \
             var b = m.buffer; r.push(ex.size(), m.grow(0), m.buffer === b, m.buffer.byteLength); r.join('|')")),
-        "1234|-7|1|1|true|65536"
+        "1234|-7|1|1|false|65536"
     );
 }
 
@@ -204,8 +301,7 @@ fn memory_descriptor_and_import_errors() {
 /// - grow(n > 0) fails: a RangeError from JS and -1 from wasm. Chrome 148
 ///   grows (grow(1) answers 1, the old buffer is detached, the new one is
 ///   131072 long) and fails only past the maximum (RangeError / -1);
-/// - a module-defined memory's exported buffer is a TypeError naming the
-///   limit; the module itself runs (memory.size 1). Chrome: 65536 bytes.
+/// Module-defined memory exposes its bytes even with growth disabled.
 #[test]
 fn w1_limits_grow_and_module_defined_memory() {
     let mut rt = rt();
@@ -216,8 +312,8 @@ fn w1_limits_grow_and_module_defined_memory() {
             r.push(ex.grow(1), m.buffer.byteLength); \
             var own = new WebAssembly.Instance(new WebAssembly.Module({OWNMEM})).exports; \
             r.push(Object.prototype.toString.call(own.mem), own.size()); \
-            try {{ own.mem.buffer; r.push('buffer'); }} catch (e) {{ r.push(e.constructor.name); }} r.join('|')")),
-        "RangeError|-1|65536|[object WebAssembly.Memory]|1|TypeError"
+            r.push(own.mem.buffer.byteLength); r.join('|')")),
+        "RangeError|-1|65536|[object WebAssembly.Memory]|1|65536"
     );
 }
 
@@ -393,4 +489,49 @@ fn an_exported_function_has_chromes_shape() {
             r.push(f.call(null, 5), f.apply(null, [6]), f(7, 8, 9), f()); r.join('|')"),
         "false|true|0|1|[\"length\",\"name\"]|TypeError|5|6|7|0"
     );
+}
+
+/// The fixture is a JS function of the same three modules in Chrome 148.0.7778.216
+/// and here. Keep the recording intact as individual differences are resolved.
+#[test]
+fn portable_memory_cases() {
+    let fixture = include_str!("../tests/fixtures/wasm_memory.js");
+    let program = format!("{fixture}({MEMMOD}, {OWNMEM}, {IMP})");
+    let mut disabled = JsRuntime::new().expect("runtime");
+    assert_eq!(eval(&mut disabled, &program), "disabled");
+
+    let chrome: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/wasm_memory_cft148.json")).unwrap();
+    let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &program)).unwrap();
+    let mut expected = chrome.clone();
+    // Fixed-size memories. Remove each override when its case matches Chrome.
+    for (key, baseline) in [
+        ("callback", serde_json::json!(["RangeError", 65536, 65536, 42])),
+        ("empty", serde_json::json!(["RangeError", 0])),
+        ("instruction", serde_json::json!([-1, 65536, 65536])),
+    ] {
+        assert_ne!(chrome[key], baseline, "remove redundant override for {key}");
+        expected[key] = baseline;
+    }
+    assert_eq!(actual, expected, "Chrome 148: {chrome}");
+}
+
+/// Same JS fixture in pinned Chrome 148 and in a fresh RustKit realm.
+#[test]
+fn exported_memory_aliases() {
+    let fixture = include_str!("../tests/fixtures/wasm_exports.js");
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/wasm_exports_cft148.json")).unwrap();
+    let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &format!("{fixture}()"))).unwrap();
+    assert_eq!(actual, expected);
+}
+
+/// Chrome 148.0.7778.216: invalid or failed growth leaves the old views live.
+#[test]
+fn memory_buffer_refresh() {
+    let fixture = include_str!("../tests/fixtures/wasm_refresh.js");
+    let expected: serde_json::Value =
+        serde_json::from_str(include_str!("../tests/fixtures/wasm_refresh_cft148.json")).unwrap();
+    let actual: serde_json::Value = serde_json::from_str(&eval(&mut rt(), &format!("{fixture}()"))).unwrap();
+    assert_eq!(actual, expected);
 }

@@ -15,6 +15,14 @@ default port removed, fragment removed, query pairs sorted. The nth request
 for a key replays the nth entry, then repeats the last. A miss is logged as
 `MISS METHOD url` (no cookie or authorization values) and answered 404.
 
+A few first-party beacon keys change on every run of the same recording
+with the same binary, so they lose their values too, on their own host and
+path only (`RUN_BUSTERS` in normalize.py): instagram `/ajax/bz` `__s`, bing
+`/fd/ls/l` `DATA`, google `/gen_204` `rt`, `t` and `zx`. They were found by
+replaying every board recording twice with one binary and comparing the
+request logs. Without this, the beacons were new misses on every run, so the
+replay gate's miss and request sets changed between runs of one build.
+
 Next.js's `_rsc=<hash>` cache-buster keeps its name in the key and loses
 its value: the hash differs between runs and browsers, so keeping it made
 every RSC fetch a miss, and dropping the name too would let an RSC fetch
@@ -153,3 +161,11 @@ event only one side recorded is skipped when both sides executed that script.
 ```bash
 python3 tools/replay/test_replay.py
 ```
+
+## Staying off the network
+
+A proxy or a HAR route carries HTTP only; a page's WebRTC goes around both. Launch a replay in Chrome with
+`replayLaunch` from `tools/parity_oracle/stay_offline.mjs` and call its `finish()` after `browser.close()`: it
+throws if Chrome's network log shows anything sent, connected or looked up outside this machine. That log never
+shows WebRTC's mDNS (port 5353), which only a launch setting keeps off: run
+`tools/parity_oracle/stay_offline_check.mjs --browser` after a new Chrome. For live pages use `quietLaunch`.

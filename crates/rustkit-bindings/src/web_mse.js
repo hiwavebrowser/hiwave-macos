@@ -5,8 +5,9 @@
 // only to what RustKit demuxes and decodes. A MediaSource opens when the engine attaches
 // it (`__rk.mseOpen`). Its SourceBuffers' coded frames live in rustkit_media::mse
 // (`mse*` ops), freed with the MediaSource's native handle. Every event the MSE spec
-// queues runs from its own setTimeout(0) task, in Chrome 148's order
-// (docs/diagnostics/2026-12-07/media_mse_cft148.json).
+// queues runs as its own task, in Chrome 148's order
+// (docs/diagnostics/2026-12-07/media_mse_cft148.json); a task, not a timer, so a hidden
+// page's timer alignment never holds a player's buffering (VT2).
 (function (g) {
     'use strict';
     var call = __rk.mediaCall;
@@ -14,8 +15,8 @@
     delete g.__rustkit_mse_handle;
     var timeRanges = __rk.timeRanges;
     var binary = __rk.binaryDecode;
-    var post = g.setTimeout;
-    function task(f) { post(f, 0); }
+    var stashBytes = __rk.stashBytes;
+    function task(f) { __rk.queueTask(f); }
     var ET = g.EventTarget;
     var KEY = {};
     var STATE = new WeakMap();
@@ -52,7 +53,7 @@
     function fire(target, type) { target.dispatchEvent(new g.Event(type)); }
     function fireLater(target, type) { task(function () { fire(target, type); }); }
     function tag(C, name) {
-        Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name });
+        Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
         hide(g, name, C);
     }
 
@@ -183,41 +184,44 @@
             if (!call(0, 0, 'mseEvict', m.id, st.index, m.now || 0, size)) {
                 throw sbError('appendBuffer', 'The SourceBuffer is full, and cannot free space to append additional buffers.', 'QuotaExceededError');
             }
-            var bytes = binary(data);
+            var payload = stashBytes ? stashBytes(data) : binary(data);
+            var isKey = typeof payload === 'number';
             st.updating = true;
             var run = ++st.run;
+            fireLater(sb, 'updatestart');
             task(function () {
-                fire(sb, 'updatestart');
-                task(function () {
-                    if (st.run !== run || st.removed) return;
-                    var out = call(0, 0, 'mseAppend', m.id, st.index, st.windowStart, st.windowEnd, bytes);
-                    if (out === null || out === undefined) {
-                        // MSE §3.5.3 append error, then end of stream with "decode".
-                        st.updating = false;
-                        fire(sb, 'error');
-                        fire(sb, 'updateend');
-                        m.errored = true;
-                        endStream(st.ms);
-                        return;
+                if (st.run !== run || st.removed) {
+                    if (isKey) call(0, 0, 'mseDropBytes', payload);
+                    return;
+                }
+                var out = call(0, 0, 'mseAppend', m.id, st.index, st.windowStart, st.windowEnd, payload);
+                if (out === null || out === undefined) {
+                    // MSE §3.5.3 append error, then end of stream with "decode".
+                    st.updating = false;
+                    fire(sb, 'error');
+                    fire(sb, 'updateend');
+                    m.errored = true;
+                    endStream(st.ms);
+                    return;
+                }
+                var got = JSON.parse(out);
+                st.offset = got.offset;
+                if (got.init) {
+                    // MSE §3.5.7 initialization segment received. The attached element
+                    // reads it (and the video size) through __rk.mseStatus.
+                    if (got.video) m.video = got.video;
+                    if (m.duration !== m.duration) m.duration = got.duration === null ? Infinity : got.duration;
+                    if (!st.active) {
+                        st.active = true;
+                        var active = state(m.active);
+                        active.items.push(sb);
+                        active.items.sort(function (x, y) { return state(x).index - state(y).index; });
+                        fireLater(m.active, 'addsourcebuffer');
                     }
-                    var got = JSON.parse(out);
-                    st.offset = got.offset;
-                    if (got.init) {
-                        // MSE §3.5.7 initialization segment received. The attached element
-                        // reads it (and the video size) through __rk.mseStatus.
-                        m.init = true;
-                        if (got.video) m.video = got.video;
-                        if (m.duration !== m.duration) m.duration = got.duration === null ? Infinity : got.duration;
-                        if (!st.active) {
-                            st.active = true;
-                            var active = state(m.active);
-                            active.items.push(sb);
-                            active.items.sort(function (x, y) { return state(x).index - state(y).index; });
-                            fireLater(m.active, 'addsourcebuffer');
-                        }
-                    }
-                    done(sb, st);
-                });
+                    // The metadata waits for every SourceBuffer's (MSE §3.5.7 step 5).
+                    m.init = m.init || state(m.buffers).items.every(function (x) { return state(x).active; });
+                }
+                done(sb, st);
             });
         }
         abort() {
@@ -345,6 +349,8 @@
                 throw dom("Failed to execute 'addSourceBuffer' on 'MediaSource': The type provided ('" + type + "') is unsupported.", 'NotSupportedError');
             }
             if (st.readyState !== 'open') throw notOpen('addSourceBuffer');
+            // Chrome takes no more once every SourceBuffer has its initialization segment.
+            if (st.init) throw dom("Failed to execute 'addSourceBuffer' on 'MediaSource': This MediaSource has reached the limit of SourceBuffer objects it can handle. No additional SourceBuffer objects may be added.", 'QuotaExceededError');
             var sb = new SourceBuffer(KEY, this, call(0, 0, 'mseAdd', st.id));
             state(st.buffers).items.push(sb);
             fireLater(st.buffers, 'addsourcebuffer');
@@ -481,7 +487,7 @@
         var ms = ATTACHED.get(id);
         if (!ms) return null;
         var m = STATE.get(ms);
-        return m.init ? JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, m.readyState === 'ended') || '[]') : [];
+        return JSON.parse(call(0, 0, 'mseBuffered', m.id, -1, m.readyState === 'ended') || '[]');
     };
     // The attached element took a decode error: appends throw from here on.
     __rk.mseErrored = function (id) {
@@ -489,7 +495,7 @@
         if (ms) STATE.get(ms).errored = true;
     };
     // What the attached element reads, as JSON: the MediaSource's readyState and duration
-    // ("Infinity" or null for NaN), whether an init segment came, the video size, and the
+    // ("Infinity" or null for NaN), whether every init segment came, the video size, and the
     // buffered ranges (MSE §2.4.4 HTMLMediaElement.buffered). `now`: the element's
     // playback position, where coded frame eviction keeps data.
     __rk.mseStatus = function (id, now) {
@@ -502,7 +508,7 @@
         var d = m.duration;
         return JSON.stringify({
             state: m.readyState, duration: d === Infinity ? 'Infinity' : (d === d ? d : null),
-            init: !!m.init, video: m.video || null, buffered: list
+            init: !!m.init, video: m.video || null, buffered: list, near: call(0, 0, 'mseNear', m.id) || 0
         });
     };
 
@@ -541,7 +547,7 @@
             return Promise.reject(e);
         }
     };
-    Object.defineProperty(MediaCapabilities.prototype, Symbol.toStringTag, { value: 'MediaCapabilities' });
+    Object.defineProperty(MediaCapabilities.prototype, Symbol.toStringTag, { value: 'MediaCapabilities', configurable: true });
     hide(g, 'MediaCapabilities', MediaCapabilities);
     var capabilities = new MediaCapabilities(KEY);
     var nav = g.navigator;

@@ -1,0 +1,120 @@
+{
+ "cases": [
+  {
+   "name": "arrow_default",
+   "js": "(function () { try { return String((0, eval)(\"((k, { [k]: c = 2 } = {}) => c)('a')\")); } catch (e) { return e.name; } })()",
+   "chrome": "2"
+  },
+  {
+   "name": "arrow_default_given",
+   "js": "(function () { try { return String((0, eval)(\"((k, { [k]: c = 2 }) => c)('a', { a: 7 })\")); } catch (e) { return e.name; } })()",
+   "chrome": "7"
+  },
+  {
+   "name": "arrow_string_key",
+   "js": "(function () { try { return String((0, eval)(\"(({ ['a-b']: c = 2 } = {}) => c)()\")); } catch (e) { return e.name; } })()",
+   "chrome": "2"
+  },
+  {
+   "name": "arrow_template_key",
+   "js": "(function () { try { return String((0, eval)(\"(({ [`a${1}`]: c = 2 }) => c)({ a1: 5 })\")); } catch (e) { return e.name; } })()",
+   "chrome": "5"
+  },
+  {
+   "name": "arrow_nested_object",
+   "js": "(function () { try { return String((0, eval)(\"((k, { [k]: { x } }) => x)('a', { a: { x: 3 } })\")); } catch (e) { return e.name; } })()",
+   "chrome": "3"
+  },
+  {
+   "name": "arrow_nested_array",
+   "js": "(function () { try { return String((0, eval)(\"((k, { [k]: [x, y = 4] }) => x + y)('a', { a: [3] })\")); } catch (e) { return e.name; } })()",
+   "chrome": "7"
+  },
+  {
+   "name": "arrow_nested_with_default",
+   "js": "(function () { try { return String((0, eval)(\"((k, { [k]: { x } = { x: 9 } }) => x)('a', {})\")); } catch (e) { return e.name; } })()",
+   "chrome": "9"
+  },
+  {
+   "name": "arrow_deep",
+   "js": "(function () { try { return String((0, eval)(\"((k, { [k]: { [k]: [{ [k]: z = 6 }] } }) => z)('a', { a: { a: [{}] } })\")); } catch (e) { return e.name; } })()",
+   "chrome": "6"
+  },
+  {
+   "name": "async_arrow",
+   "js": "(function () { try { return String((0, eval)(\"typeof (async ({ ['a']: c = 2 }) => c)\")); } catch (e) { return e.name; } })()",
+   "chrome": "function"
+  },
+  {
+   "name": "assignment_default",
+   "js": "(function () { try { return String((0, eval)(\"(() => { var v; ({ ['a' + 1]: v = 3 } = {}); return v; })()\")); } catch (e) { return e.name; } })()",
+   "chrome": "3"
+  },
+  {
+   "name": "assignment_nested",
+   "js": "(function () { try { return String((0, eval)(\"(() => { var v; ({ ['a']: { b: v } } = { a: { b: 5 } }); return v; })()\")); } catch (e) { return e.name; } })()",
+   "chrome": "5"
+  },
+  {
+   "name": "assignment_to_a_property",
+   "js": "(function () { try { return String((0, eval)(\"(() => { var o = {}; ({ ['a']: o.p = 8 } = {}); return o.p; })()\")); } catch (e) { return e.name; } })()",
+   "chrome": "8"
+  },
+  {
+   "name": "for_of",
+   "js": "(function () { try { return String((0, eval)(\"(() => { var v, r = []; for ({ ['a']: v = 1 } of [{}, { a: 2 }]) r.push(v); return r.join(); })()\")); } catch (e) { return e.name; } })()",
+   "chrome": "1,2"
+  },
+  {
+   "name": "in_an_array_pattern",
+   "js": "(function () { try { return String((0, eval)(\"(([{ ['a']: c = 2 }]) => c)([{}])\")); } catch (e) { return e.name; } })()",
+   "chrome": "2"
+  },
+  {
+   "name": "key_runs_once_and_in_order",
+   "js": "(function () { try { return String((0, eval)(\"(() => { var l = []; var k = n => (l.push(n), n); (({ [k('a')]: x = l.push('dx'), [k('b')]: y = l.push('dy') }) => 0)({ a: 1 }); return l.join(); })()\")); } catch (e) { return e.name; } })()",
+   "chrome": "a,b,dy"
+  },
+  {
+   "name": "default_sees_earlier_names",
+   "js": "(function () { try { return String((0, eval)(\"(({ ['a']: x = 1, ['b']: y = x + 1 }) => x + ',' + y)({ a: 4 })\")); } catch (e) { return e.name; } })()",
+   "chrome": "4,5"
+  },
+  {
+   "name": "function_name_from_the_binding",
+   "js": "(function () { try { return String((0, eval)(\"(({ ['a']: f = () => 0 }) => f.name)({})\")); } catch (e) { return e.name; } })()",
+   "chrome": "f"
+  },
+  {
+   "name": "rest_after_a_computed_key",
+   "js": "(function () { try { return String((0, eval)(\"((k, { [k]: a = 1, ...r }) => JSON.stringify([a, r]))('x', { x: 5, y: 6 })\")); } catch (e) { return e.name; } })()",
+   "chrome": "[5,{\"y\":6}]"
+  },
+  {
+   "name": "compound_is_an_error",
+   "js": "(function () { try { return String((0, eval)(\"({ ['a']: v += 1 }) => v\")); } catch (e) { return e.name; } })()",
+   "chrome": "SyntaxError"
+  },
+  {
+   "name": "literal_value_is_an_error",
+   "js": "(function () { try { return String((0, eval)(\"({ ['a']: 1 }) => 0\")); } catch (e) { return e.name; } })()",
+   "chrome": "SyntaxError"
+  },
+  {
+   "name": "parenthesised_binding_is_an_error",
+   "js": "(function () { try { return String((0, eval)(\"({ ['a']: (c) }) => c\")); } catch (e) { return e.name; } })()",
+   "chrome": "SyntaxError"
+  },
+  {
+   "name": "strict_eval_is_an_error",
+   "js": "(function () { try { return String((0, eval)(\"'use strict'; ({ ['a']: eval = 1 }) => 0\")); } catch (e) { return e.name; } })()",
+   "chrome": "SyntaxError"
+  },
+  {
+   "name": "an_object_literal_still_is_one",
+   "js": "(function () { try { return String((0, eval)(\"JSON.stringify({ ['a']: 1, ['b']: { c: 2 } })\")); } catch (e) { return e.name; } })()",
+   "chrome": "{\"a\":1,\"b\":{\"c\":2}}"
+  }
+ ],
+ "chrome_version": "148.0.7778.216"
+}

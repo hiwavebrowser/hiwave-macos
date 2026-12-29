@@ -111,6 +111,23 @@ where
         self.lexer.strict()
     }
 
+    pub(super) fn start_at(&mut self, pos: boa_ast::Position, linear: usize, skip_columns: u32) {
+        self.lexer.start_at(pos, linear, skip_columns);
+    }
+
+    pub(super) fn set_record_function_starts(&mut self) {
+        self.lexer.set_record_function_starts();
+    }
+
+    pub(super) fn record_function_start(&mut self, linear: LinearPosition, pos: boa_ast::Position) {
+        self.lexer.record_function_start(linear, pos);
+    }
+
+    /// HIWAVE PATCH (regexp-by-caller): see `Parser::set_regexp_by_caller`.
+    pub(super) fn set_regexp_by_caller(&mut self) {
+        self.lexer.set_regexp_by_caller();
+    }
+
     pub(super) fn set_strict(&mut self, strict: bool) {
         self.lexer.set_strict(strict);
     }

@@ -141,6 +141,7 @@ struct RootStamp {
     styles: Vec<(usize, u64, Option<String>)>,
     adopted: u64,
     viewport: Option<(u32, u32)>,
+    scale: u32,
     javascript: bool,
 }
 
@@ -152,6 +153,9 @@ struct RootStamp {
 pub(crate) struct ViewTreeStyles {
     by_root: HashMap<usize, (RootStamp, Rc<TreeStyle>)>,
     by_text: HashMap<String, Rc<TreeStyle>>,
+    /// SHADOW-UNMET-TREES: the bound dropped roots builds had met, so a root missing from
+    /// `by_root` may have been met (`unmet` answers no for every root until the document goes).
+    lost: bool,
 }
 
 impl TreeStyle {
@@ -190,12 +194,17 @@ impl crate::restyle_invalidation::TreeIndexes for ViewTreeStyles {
     fn reach(&self, root: &Rc<Node>) -> Option<Rc<crate::restyle_invalidation::InvalidationIndex>> {
         Some(self.by_root.get(&root.id.raw())?.1.reach_index())
     }
+
+    fn unmet(&self, root: &Rc<Node>) -> bool {
+        !self.lost && !self.by_root.contains_key(&root.id.raw())
+    }
 }
 
 impl ViewTreeStyles {
     pub(crate) fn clear(&mut self) {
         self.by_root.clear();
         self.by_text.clear();
+        self.lost = false;
     }
 }
 
@@ -395,7 +404,7 @@ fn tree_style(root: &Rc<Node>) -> Option<Rc<TreeStyle>> {
             let cached = BUILD.with(|b| b.borrow().as_ref()?.by_text.get(&key).cloned()).or_else(|| {
                 // Across builds the parse also depends on the viewport.
                 let view = view.as_ref()?;
-                let view_key = format!("{viewport:?}\u{0}{key}");
+                let view_key = format!("{viewport:?}{}\u{0}{key}", rustkit_css::device_scale::key());
                 view.borrow().by_text.get(&view_key).cloned()
             });
             let parsed = cached.is_none();
@@ -408,8 +417,9 @@ fn tree_style(root: &Rc<Node>) -> Option<Rc<TreeStyle>> {
                 // Bounded: a page that keeps making new sheets starts over.
                 if view.by_text.len() > 256 || view.by_root.len() > 16384 {
                     view.clear();
+                    view.lost = true;
                 }
-                view.by_text.insert(format!("{viewport:?}\u{0}{key}"), tree.clone());
+                view.by_text.insert(format!("{viewport:?}{}\u{0}{key}", rustkit_css::device_scale::key()), tree.clone());
                 view.by_root.insert(root.id.raw(), (stamp, tree.clone()));
             }
             BUILD.with(|b| {
@@ -460,6 +470,7 @@ fn root_stamp(root: &Rc<Node>, viewport: Option<(f32, f32)>, javascript_enabled:
         styles,
         adopted: root.adopted_generation(),
         viewport: viewport.map(|(w, h)| (w.to_bits(), h.to_bits())),
+        scale: rustkit_css::device_scale::key(),
         javascript: javascript_enabled,
     }
 }

@@ -1,0 +1,66 @@
+{
+ "ran": [
+  "/redir-target-allowed.js",
+  "/xredir-target-allowed.js"
+ ],
+ "elementErrors": [
+  "/redir-bare.js"
+ ],
+ "fetches": {
+  "fetch-redir-allowed": "ok 200",
+  "fetch-xredir-allowed": "ok 200",
+  "fetch-back-allowed": "ok 200"
+ },
+ "origins": "A = the page, B and C = two other origins (loopback ports); \"origin\" is the Origin header, by origin name",
+ "requests": {
+  "A/favicon.ico": {
+   "mode": "no-cors",
+   "origin": "-"
+  },
+  "A/fetch-back-target-allowed": {
+   "mode": "cors",
+   "origin": "null"
+  },
+  "B/fetch-back-allowed": {
+   "mode": "cors",
+   "origin": "A"
+  },
+  "B/fetch-redir-allowed": {
+   "mode": "cors",
+   "origin": "A"
+  },
+  "B/fetch-target-allowed": {
+   "mode": "cors",
+   "origin": "A"
+  },
+  "B/fetch-xredir-allowed": {
+   "mode": "cors",
+   "origin": "A"
+  },
+  "B/redir-allowed.js": {
+   "mode": "cors",
+   "origin": "A"
+  },
+  "B/redir-bare.js": {
+   "mode": "cors",
+   "origin": "A"
+  },
+  "B/redir-target-allowed.js": {
+   "mode": "cors",
+   "origin": "A"
+  },
+  "B/xredir-allowed.js": {
+   "mode": "cors",
+   "origin": "A"
+  },
+  "C/fetch-xtarget-allowed": {
+   "mode": "cors",
+   "origin": "null"
+  },
+  "C/xredir-target-allowed.js": {
+   "mode": "cors",
+   "origin": "null"
+  }
+ },
+ "chrome": "148.0.7778.216"
+}

@@ -1,0 +1,140 @@
+{
+ "chrome": "148.0.7778.216",
+ "cases": {
+  "script-b-to-b": {
+   "first": {
+    "host": "b.test",
+    "origin": "http://a.test",
+    "referer": "http://a.test/",
+    "mode": "-"
+   },
+   "target": {
+    "host": "b.test",
+    "origin": "http://a.test",
+    "referer": "http://a.test/",
+    "mode": "-"
+   },
+   "ran": true
+  },
+  "script-b-to-c": {
+   "first": {
+    "host": "b.test",
+    "origin": "http://a.test",
+    "referer": "http://a.test/",
+    "mode": "-"
+   },
+   "target": {
+    "host": "c.test",
+    "origin": "null",
+    "referer": "http://a.test/",
+    "mode": "-"
+   },
+   "ran": true
+  },
+  "script-a-to-b": {
+   "first": {
+    "host": "a.test",
+    "origin": "http://a.test",
+    "referer": "http://a.test/page?c=script-a-to-b",
+    "mode": "-"
+   },
+   "target": {
+    "host": "b.test",
+    "origin": "http://a.test",
+    "referer": "http://a.test/",
+    "mode": "-"
+   },
+   "ran": true
+  },
+  "script-b-to-a": {
+   "first": {
+    "host": "b.test",
+    "origin": "http://a.test",
+    "referer": "http://a.test/",
+    "mode": "-"
+   },
+   "target": {
+    "host": "a.test",
+    "origin": "null",
+    "referer": "http://a.test/",
+    "mode": "-"
+   },
+   "ran": true
+  },
+  "img-default-b-to-c": {
+   "first": {
+    "host": "b.test",
+    "origin": "-",
+    "referer": "http://a.test/",
+    "mode": "-"
+   },
+   "target": {
+    "host": "c.test",
+    "origin": "-",
+    "referer": "http://a.test/",
+    "mode": "-"
+   },
+   "ran": false
+  },
+  "img-default-a-to-a": {
+   "first": {
+    "host": "a.test",
+    "origin": "-",
+    "referer": "http://a.test/page?c=img-default-a-to-a",
+    "mode": "-"
+   },
+   "target": {
+    "host": "a.test",
+    "origin": "-",
+    "referer": "http://a.test/page?c=img-default-a-to-a",
+    "mode": "-"
+   },
+   "ran": false
+  },
+  "img-unsafe-b-to-c": {
+   "first": {
+    "host": "b.test",
+    "origin": "-",
+    "referer": "http://a.test/page?c=img-unsafe-b-to-c",
+    "mode": "-"
+   },
+   "target": {
+    "host": "c.test",
+    "origin": "-",
+    "referer": "http://a.test/page?c=img-unsafe-b-to-c",
+    "mode": "-"
+   },
+   "ran": false
+  },
+  "img-noref-a-to-a": {
+   "first": {
+    "host": "a.test",
+    "origin": "-",
+    "referer": "-",
+    "mode": "-"
+   },
+   "target": {
+    "host": "a.test",
+    "origin": "-",
+    "referer": "-",
+    "mode": "-"
+   },
+   "ran": false
+  },
+  "img-origin-a-to-b": {
+   "first": {
+    "host": "a.test",
+    "origin": "-",
+    "referer": "http://a.test/",
+    "mode": "-"
+   },
+   "target": {
+    "host": "b.test",
+    "origin": "-",
+    "referer": "http://a.test/",
+    "mode": "-"
+   },
+   "ran": false
+  }
+ }
+}

@@ -15,7 +15,7 @@
 | Class-6 fleet rule (blank instrument ≠ pass) | **DESIGN CLEAR content** — salvage onto master |
 | Forensics probe `2026-08-04-geometry-join-probe.py` | **SOFT HOLD land** — absolute machine paths |
 | Next product residual | **P0a** (gates A/B/C + stability) — not this PR |
-| Merge authority | Atlas / Pete — **not Prometheus** |
+| Merge authority | Atlas / the owner — **not Prometheus** |
 
 ## Why this unit now
 
@@ -76,7 +76,7 @@ Read-only positional geometry probe. Useful as a *historical* receipt of the 0.6
 
 **Block land as-is:**
 
-- Hardcodes `ROOT="/Users/petecopeland/Repos/hiwave-macos"`
+- Hardcodes `ROOT="~/Repos/hiwave-macos"`
 - Hardcodes a Claude session scratch `BOARD=/tmp/claude-501/.../board/parity-commit`
 
 Not portable; not a gate. If kept: scrub to repo-relative + env override, or leave closed as local scratch.

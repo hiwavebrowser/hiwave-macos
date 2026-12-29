@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The nightly site and task measurement (scripts/gate/nightly_sites.py), queued at 22:40 behind the night's tip gate
+     (tip.plist, 22:30), whose capture binary it measures. Needs <store>/sites/web1000.csv.
+       sed "s|__HOME__|$HOME|g; s|__REPO__|<a clone kept on develop>|g" scripts/gate/nightly_sites.plist > ~/Library/LaunchAgents/com.hiwave.nightly-sites.plist
+       launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hiwave.nightly-sites.plist
+     Remove: launchctl bootout gui/$(id -u)/com.hiwave.nightly-sites -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.hiwave.nightly-sites</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__HOME__/.venvs/gate/bin/python</string>
+    <string>__REPO__/scripts/gate/nightly_sites.py</string>
+    <string>poll</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>22</integer><key>Minute</key><integer>40</integer></dict>
+  <key>EnvironmentVariables</key>
+  <dict><key>GATE_STATE_DIR</key><string>__HOME__/repos/gate-state</string></dict>
+  <key>StandardOutPath</key><string>__HOME__/repos/gate-state/nightly.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/repos/gate-state/nightly.log</string>
+</dict>
+</plist>

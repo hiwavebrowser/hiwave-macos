@@ -17,7 +17,7 @@ given (A,B,A,B with --runs 2) and reports, for page B only:
     python3 tools/latency/lat14_session.py --app develop=<bin> --app candidate=<bin>
                                            [--runs 2] [--b-seconds 15] [--out DIR]
 
-The app runs as Pete runs it: content thread on by the app's default
+The app runs as the owner runs it: content thread on by the app's default
 (HIWAVE_CONTENT_THREAD unset), default log level, no test hooks, a throwaway
 profile (HOME is set for the app only), the Inspector closed. No input is
 posted: page A navigates by script. It takes the real-window lock
@@ -158,7 +158,7 @@ def main():
     out = pathlib.Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
-    # As Pete runs the app: no content-thread override, default log level.
+    # As the owner runs the app: no content-thread override, default log level.
     for k in ("HIWAVE_CONTENT_THREAD", "RUST_LOG", "HIWAVE_DEBUG"):
         os.environ.pop(k, None)
     # Sidebar closed whatever the profile saved: its width and UI work stay out of the timing.

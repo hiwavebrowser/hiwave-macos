@@ -26,7 +26,10 @@ fn engine_names() -> String {
             let name = path.file_name().unwrap().to_string_lossy().to_string();
             if path.is_dir() {
                 stack.push(path);
-            } else if !name.ends_with("_tests.rs") && (name.ends_with(".rs") || name.ends_with(".js")) {
+            } else if !name.ends_with("_tests.rs")
+                && name != "tests.rs"
+                && (name.ends_with(".rs") || name.ends_with(".js"))
+            {
                 let source = std::fs::read_to_string(&path).unwrap();
                 for part in source.split("__rk.").skip(1) {
                     let member: String =
@@ -48,14 +51,28 @@ fn engine_names() -> String {
 fn shared_names() -> std::collections::BTreeSet<String> {
     let mut names: std::collections::BTreeSet<String> =
         "handoff timerQueue".split_whitespace().map(str::to_string).collect();
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for file in ["lib.rs", "dom.rs"] {
-        let source = std::fs::read_to_string(dir.join(file)).unwrap();
-        for marker in ["SHARED.", "__rk.shared."] {
-            for part in source.split(marker).skip(1) {
-                let member: String = part.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$').collect();
-                if !member.is_empty() {
-                    names.insert(member);
+    let mut stack = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if path.is_dir() {
+                stack.push(path);
+            } else if !name.ends_with("_tests.rs")
+                && name != "tests.rs"
+                && (name.ends_with(".rs") || name.ends_with(".js"))
+            {
+                let source = std::fs::read_to_string(&path).unwrap();
+                for marker in ["SHARED.", "__rk.shared."] {
+                    for part in source.split(marker).skip(1) {
+                        let member: String = part
+                            .chars()
+                            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$')
+                            .collect();
+                        if !member.is_empty() {
+                            names.insert(member);
+                        }
+                    }
                 }
             }
         }
@@ -200,8 +217,8 @@ fn exercise(b: &DomBindings, doc: &Document, net: bool) {
     let _ = b.set_focus(None);
     let _ = b.wheel_blocks(para);
     let _ = b.fire_wheel_event(para, &mouse, 0.0, 10.0, true);
-    b.notify_scrolled();
-    b.notify_element_scrolled(para);
+    b.notify_scrolled().unwrap();
+    b.notify_element_scrolled(para).unwrap();
     let _ = b.tick_observers();
     let _ = b.fire_media_query_changes();
     let _ = b.fire_script_event(id("img"), "load");
@@ -319,7 +336,7 @@ fn net_bookkeeping_calls_nothing_a_page_replaced() {
 const HOST_NATIVES: &[&str] = &[
     "compileDocumentFunction", "runDocumentScript",
     "reportError", "unsupported", "base64Decode", "base64Encode", "binaryDecode", "binaryEncode", "blobGet",
-    "blobRevoke", "blobUrl", "takeBytes", "utf8Decode", "utf8Encode", "pixelsIn", "pixelsOut",
+    "blobRevoke", "blobUrl", "stashBytes", "takeBytes", "utf8Decode", "utf8Encode", "pixelsIn", "pixelsOut",
     // SYNC-XHR: a synchronous request (`__rk.net.requestSync`).
     "netSync",
     // DIALOGS: an alert, confirm or prompt (`web_dialogs.js`).

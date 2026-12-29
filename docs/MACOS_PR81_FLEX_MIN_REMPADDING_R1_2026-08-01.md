@@ -183,7 +183,7 @@ Athena / Talos: port Layer 1 first (cheap, high leverage on grid tracks + any fu
 
 - No block. Optional R1 re-measure if tip moves after rebase.
 
-**Pete**
+**The owner**
 
 - None on design. Product “looks awful” width half closes on land; placement half remains.
 

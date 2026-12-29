@@ -26,6 +26,7 @@ import driver as rw  # noqa: E402
 from test_budget_stop_checks import LogApp, driver_at, status  # noqa: E402
 
 RESIZE = "while the first page loads: a resize is answered within 200 ms"
+RESIZE_DONE = "while the first page loads: a resize is answered"   # the window took the size: always gates
 
 
 # ── the parser ─────────────────────────────────────────────────────────────
@@ -121,13 +122,16 @@ def test_a_slow_ack_still_fails(tmp_path, monkeypatch):
     d = nav_driver(tmp_path, monkeypatch, {"ack_ms": 230.0, "ax_ms": 34.0, "ax_error": 0})
     d.expect_controls("i0a_nav", "while the first page loads", new_tab=False)
     assert status(d, "i0a_nav", RESIZE)[0] == "FAIL"
+    assert status(d, "i0a_nav", RESIZE_DONE)[0] == "PASS"
+    assert [r[5] for r in d.results if r[1] == RESIZE] == ["timing"]
 
 
 def test_no_ack_fails_whatever_the_wall_time(tmp_path, monkeypatch):
     for out in ({"ack_ms": None, "ax_ms": 1.0, "ax_error": 0}, {"ax_error": 0}):
         d = nav_driver(tmp_path, monkeypatch, out)
         d.expect_controls("i0a_nav", "while the first page loads", new_tab=False)
-        assert status(d, "i0a_nav", RESIZE)[0] == "FAIL", out
+        assert status(d, "i0a_nav", RESIZE_DONE)[0] == "FAIL", out
+        assert not any(r[1] == RESIZE for r in d.results), "a resize never acknowledged is not a timing failure"
 
 
 def test_i0a_nav_does_not_open_a_new_tab_over_the_pages_it_measures(tmp_path, monkeypatch):
@@ -155,6 +159,7 @@ def test_i0a_layout_still_opens_a_new_tab(tmp_path, monkeypatch):
 REQ = 1_800_000_050.0
 LAYOUT = "while the page lays out: the page is laid out at the new size within 200 ms"
 LAYOUT_RESIZE = "while the page lays out: a resize is answered within 200 ms"
+LAYOUT_DONE = "while the page lays out: the page is laid out at the new size"
 
 
 def page_log(*relayouts):
@@ -197,8 +202,9 @@ def test_a_slow_page_frame_fails_honestly(tmp_path, monkeypatch):
 def test_the_chrome_s_frame_does_not_stand_in_for_the_page_s(tmp_path, monkeypatch):
     d = layout_driver(tmp_path, monkeypatch, page_log(relayout(REQ + 0.031, 3)), {})
     d.expect_controls("i0a_layout", "while the page lays out", frame="assert")
-    got, detail = status(d, "i0a_layout", LAYOUT)
+    got, detail = status(d, "i0a_layout", LAYOUT_DONE)
     assert got == "FAIL" and "no relayout cause=resize" in detail, detail
+    assert not any(r[1] == LAYOUT for r in d.results), "no relayout is not a timing failure"
 
 
 def test_the_frame_is_timed_from_hwdrive_s_request_not_the_driver_s_t0(tmp_path, monkeypatch):
@@ -214,7 +220,7 @@ def test_no_req_epoch_fails_the_frame_closed(tmp_path, monkeypatch):
     d = nav_driver(tmp_path, monkeypatch, {"ack_ms": 20.0, "ax_ms": 1.0, "ax_error": 0})
     LogApp.text = page_log(relayout(REQ + 0.010, 4))
     d.expect_controls("i0a_layout", "while the page lays out", frame="assert")
-    got, detail = status(d, "i0a_layout", LAYOUT)
+    got, detail = status(d, "i0a_layout", LAYOUT_DONE)
     assert got == "FAIL" and "no req_epoch" in detail, detail
 
 
@@ -229,7 +235,7 @@ def test_held_pages_report_the_frame_as_info_only(tmp_path, monkeypatch):
 def test_a_non_dict_hwdrive_answer_fails_instead_of_crashing(tmp_path, monkeypatch):
     d = nav_driver(tmp_path, monkeypatch, None)
     d.expect_controls("i0a_nav", "while the first page loads", new_tab=False)
-    got, detail = status(d, "i0a_nav", RESIZE)
+    got, detail = status(d, "i0a_nav", RESIZE_DONE)
     assert got == "FAIL" and "not reported" in detail, detail
 
 

@@ -22,7 +22,7 @@ use crate::{
         AllowAwait, AllowDefault, AllowYield, Cursor, OrAbrupt, ParseResult, TokenParser,
         expression::BindingIdentifier,
         function::{FormalParameters, FunctionBody},
-        name_in_lexically_declared_names,
+        name_in_lexically_declared_names, refused_in_strict,
         statement::LexError,
     },
     source::ReadChar,
@@ -210,7 +210,7 @@ fn parse_callable_declaration<R: ReadChar, C: CallableDeclaration>(
 
     // Early Error: If BindingIdentifier is present and the source code matching BindingIdentifier is strict mode code,
     // it is a Syntax Error if the StringValue of BindingIdentifier is "eval" or "arguments".
-    if (cursor.strict() || body.strict()) && [Sym::EVAL, Sym::ARGUMENTS].contains(&name.sym()) {
+    if (cursor.strict() || body.strict()) && refused_in_strict(name.sym()) {
         return Err(Error::lex(LexError::Syntax(
             "unexpected identifier 'eval' or 'arguments' in strict mode".into(),
             name_span.start(),
@@ -231,6 +231,7 @@ fn parse_callable_declaration<R: ReadChar, C: CallableDeclaration>(
     name_in_lexically_declared_names(
         &bound_names(&params),
         &lexically_declared_names(&body),
+        body.strict(),
         params_start_position,
         interner,
     )?;

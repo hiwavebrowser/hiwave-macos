@@ -1,0 +1,15 @@
+[package]
+name = "sg-bytecode"
+version = "0.1.0"
+edition = "2021"
+description = "sg engine: the instruction set and its compiler (SG3)"
+authors = ["HiWave Team"]
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+# The fork's parser and tree, patched in the workspace.
+boa_ast = { version = "0.22", features = ["annex-b"] }
+boa_interner = "0.22"
+boa_parser = { version = "0.22", features = ["annex-b"] }
+# Whether a literal is a regular expression.
+sg-regexp = { path = "../sg-regexp" }

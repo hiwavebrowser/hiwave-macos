@@ -11,5 +11,6 @@ hiwave-core = { workspace = true }
 adblock = { workspace = true }
 log = { workspace = true }
 url = { workspace = true }
+psl = "2"
 reqwest = { workspace = true }
 dirs = { workspace = true }

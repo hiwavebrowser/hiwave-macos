@@ -1,5 +1,6 @@
 //! Object Expression.
 
+use super::refused_in_strict;
 use crate::{
     LinearPosition, LinearSpan, LinearSpanIgnoreEq, Span, Spanned, block_to_string,
     expression::{
@@ -38,10 +39,25 @@ use core::{fmt::Write as _, ops::ControlFlow};
 /// [primitive]: https://developer.mozilla.org/en-US/docs/Glossary/primitive
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ObjectLiteral {
     properties: Box<[PropertyDefinition]>,
     span: Span,
+    // HIWAVE PATCH (object-rest-comma): a trailing comma is kept so a rest
+    // pattern can reject `{...rest,}`. Object literals still allow that comma.
+    #[cfg_attr(feature = "serde", serde(default))]
+    trailing_comma: bool,
+    // HIWAVE PATCH (early-errors): two `__proto__: value` are an error in a literal, not in a pattern.
+    #[cfg_attr(feature = "serde", serde(default))]
+    duplicate_proto: bool,
+}
+
+impl PartialEq for ObjectLiteral {
+    fn eq(&self, other: &Self) -> bool {
+        // Trailing commas do not change the literal's properties, so parser
+        // tests that build the expected tree with `ObjectLiteral::new` still match.
+        self.properties == other.properties && self.span == other.span
+    }
 }
 
 impl ObjectLiteral {
@@ -55,7 +71,38 @@ impl ObjectLiteral {
         Self {
             properties: properties.into(),
             span,
+            trailing_comma: false,
+            duplicate_proto: false,
         }
+    }
+
+    /// Marks that the literal ended with a comma after the last property.
+    ///
+    /// HIWAVE PATCH (object-rest-comma).
+    #[inline]
+    #[must_use]
+    pub const fn with_trailing_comma(mut self, trailing_comma: bool) -> Self {
+        self.trailing_comma = trailing_comma;
+        self
+    }
+
+    /// Marks that the literal has more than one `__proto__: value`.
+    ///
+    /// HIWAVE PATCH (early-errors).
+    #[inline]
+    #[must_use]
+    pub const fn with_duplicate_proto(mut self, duplicate_proto: bool) -> Self {
+        self.duplicate_proto = duplicate_proto;
+        self
+    }
+
+    /// Whether the literal has more than one `__proto__: value`.
+    ///
+    /// HIWAVE PATCH (early-errors).
+    #[inline]
+    #[must_use]
+    pub const fn has_duplicate_proto(&self) -> bool {
+        self.duplicate_proto
     }
 
     /// Gets the object literal properties
@@ -71,11 +118,8 @@ impl ObjectLiteral {
         let mut bindings = Vec::new();
         for (i, property) in self.properties.iter().enumerate() {
             match property {
-                PropertyDefinition::IdentifierReference(ident) if strict && *ident == Sym::EVAL => {
-                    return None;
-                }
                 PropertyDefinition::IdentifierReference(ident) => {
-                    if strict && RESERVED_IDENTIFIERS_STRICT.contains(&ident.sym()) {
+                    if refused_in_strict(ident, strict) {
                         return None;
                     }
 
@@ -89,10 +133,7 @@ impl ObjectLiteral {
                     (PropertyName::Literal(name), Expression::Identifier(ident))
                         if name.sym() == ident.sym() =>
                     {
-                        if strict && *name == Sym::EVAL {
-                            return None;
-                        }
-                        if strict && RESERVED_IDENTIFIERS_STRICT.contains(&name.sym()) {
+                        if refused_in_strict(ident, strict) {
                             return None;
                         }
 
@@ -103,24 +144,29 @@ impl ObjectLiteral {
                         });
                     }
                     (PropertyName::Literal(name), Expression::Identifier(ident)) => {
+                        // HIWAVE PATCH (early-errors): the target is checked, whatever the key.
+                        if refused_in_strict(ident, strict) {
+                            return None;
+                        }
                         bindings.push(ObjectPatternElement::SingleName {
                             ident: *ident,
                             name: PropertyName::Literal(*name),
                             default_init: None,
                         });
                     }
-                    (PropertyName::Literal(name), Expression::ObjectLiteral(object)) => {
+                    // HIWAVE PATCH (computed-key-patterns): a nested pattern may have a computed key.
+                    (name, Expression::ObjectLiteral(object)) => {
                         let pattern = object.to_pattern(strict)?.into();
                         bindings.push(ObjectPatternElement::Pattern {
-                            name: PropertyName::Literal(*name),
+                            name: name.clone(),
                             pattern,
                             default_init: None,
                         });
                     }
-                    (PropertyName::Literal(name), Expression::ArrayLiteral(array)) => {
+                    (name, Expression::ArrayLiteral(array)) => {
                         let pattern = array.to_pattern(strict)?.into();
                         bindings.push(ObjectPatternElement::Pattern {
-                            name: PropertyName::Literal(*name),
+                            name: name.clone(),
                             pattern,
                             default_init: None,
                         });
@@ -131,20 +177,24 @@ impl ObjectLiteral {
                         }
                         match assign.lhs() {
                             AssignTarget::Identifier(ident) => {
-                                let name = name.literal()?;
-                                if name.sym() == ident.sym() {
-                                    if strict && name == Sym::EVAL {
-                                        return None;
-                                    }
-                                    if strict && RESERVED_IDENTIFIERS_STRICT.contains(&name.sym()) {
-                                        return None;
-                                    }
+                                // HIWAVE PATCH (computed-key-patterns): upstream gave up on a computed
+                                // key here, which made `({ [key]: value = 1 }) => value` a syntax error.
+                                let checked = match name {
+                                    PropertyName::Literal(name) => name.sym() == ident.sym(),
+                                    PropertyName::Computed(_) => true,
+                                };
+                                if strict
+                                    && checked
+                                    && (*ident == Sym::EVAL
+                                        || RESERVED_IDENTIFIERS_STRICT.contains(&ident.sym()))
+                                {
+                                    return None;
                                 }
                                 let mut init = assign.rhs().clone();
                                 init.set_anonymous_function_definition_name(ident);
                                 bindings.push(ObjectPatternElement::SingleName {
                                     ident: *ident,
-                                    name: PropertyName::Literal(name),
+                                    name: name.clone(),
                                     default_init: Some(init),
                                 });
                             }
@@ -172,6 +222,9 @@ impl ObjectLiteral {
                         });
                     }
                     (PropertyName::Computed(name), Expression::Identifier(ident)) => {
+                        if refused_in_strict(ident, strict) {
+                            return None;
+                        }
                         bindings.push(ObjectPatternElement::SingleName {
                             ident: *ident,
                             name: PropertyName::Computed(name.clone()),
@@ -183,6 +236,9 @@ impl ObjectLiteral {
                 PropertyDefinition::SpreadObject(spread) => {
                     match spread {
                         Expression::Identifier(ident) => {
+                            if refused_in_strict(ident, strict) {
+                                return None;
+                            }
                             bindings.push(ObjectPatternElement::RestProperty { ident: *ident });
                         }
                         Expression::PropertyAccess(access) => {
@@ -192,7 +248,10 @@ impl ObjectLiteral {
                         }
                         _ => return None,
                     }
-                    if i + 1 != self.properties.len() {
+                    // HIWAVE PATCH (object-rest-comma): a rest element must be
+                    // last. A trailing comma after it is allowed in an object
+                    // literal and forbidden in a pattern.
+                    if i + 1 != self.properties.len() || self.trailing_comma {
                         return None;
                     }
                 }

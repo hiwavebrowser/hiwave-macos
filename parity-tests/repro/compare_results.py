@@ -1,5 +1,5 @@
 import json, subprocess, pathlib
-REPO = pathlib.Path("/Users/petecopeland/Repos/hiwave/hiwave-macos")
+REPO = pathlib.Path(__file__).resolve().parents[2]
 f = "parity-baseline/parity_test_results.json"
 after = json.loads((REPO / f).read_text())
 before = json.loads((REPO / "parity-tests/repro/before_results.json").read_text())

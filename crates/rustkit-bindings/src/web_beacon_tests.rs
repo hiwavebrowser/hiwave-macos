@@ -188,7 +188,7 @@ fn keepalive_fetches_share_the_quota() {
         status: 204,
         status_text: String::new(),
         headers: Vec::new(),
-        body_b64: String::new(),
+        body: Vec::new(),
         kind: "basic".into(),
         redirected: false,
     };

@@ -7,11 +7,17 @@ authors = ["HiWave Team"]
 license = "AGPL-3.0-or-later"
 
 [dependencies]
+# The host's languages for Accept-Language (LOCALE-FROM-HOST)
+rustkit-common = { path = "../rustkit-common" }
+
+# Whether this system decodes AVIF, for the image Accept (one answer with the decoder)
+rustkit-codecs = { path = "../rustkit-codecs" }
+
 # HTTP client (RustKit-owned)
 rustkit-http = { path = "../rustkit-http" }
 
 # Async runtime
-tokio = { version = "1.42", features = ["sync", "time", "fs", "io-util", "macros", "rt"] }
+tokio = { version = "1.42", features = ["sync", "time", "fs", "io-util", "macros", "rt", "rt-multi-thread"] }
 futures = "0.3"
 
 # Serialization
@@ -43,10 +49,15 @@ http = "1.2"
 # data: URL payloads
 base64 = "0.22"
 
+[target.'cfg(unix)'.dependencies]
+# The process's open-file limit (open_files.rs)
+libc = "0.2"
+
 [dev-dependencies]
 # The platform-roots test seam (NET-LAZY-TLS).
 rustkit-http = { path = "../rustkit-http", features = ["test-hooks"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1.42", features = ["rt-multi-thread", "macros", "net"] }
 wiremock = "0.6"
+tempfile = "3.13"
 

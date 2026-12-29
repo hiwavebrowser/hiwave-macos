@@ -2,7 +2,7 @@
 //! `scopes`, resolved with the spec's longest-match rules. Pure data and URL
 //! arithmetic, no JS: the module host asks `resolve` for every specifier.
 //!
-//! Stated limits: `integrity` is ignored; an import map that arrives after a
+//! Stated limits: an import map that arrives after a
 //! module has been resolved cannot change what was resolved (the module map
 //! is keyed by URL, so nothing is re-resolved), and a later map never
 //! overrides a key an earlier one defined.
@@ -20,6 +20,8 @@ pub struct ImportMap {
     imports: SpecifierMap,
     /// Scope prefix (a URL string) to its specifier map.
     scopes: BTreeMap<String, SpecifierMap>,
+    /// Module URL to its `integrity` metadata, for a module whose script element carries none.
+    integrity: BTreeMap<String, String>,
 }
 
 /// "Parse a URL-like import specifier": an absolute URL, or a relative one
@@ -101,7 +103,24 @@ impl ImportMap {
                 map.scopes.insert(scope_url.to_string(), parse_specifier_map(inner, base, &mut warnings));
             }
         }
+        if let Some(integrity) = object.get("integrity") {
+            let entries = integrity.as_object().ok_or_else(|| "the 'integrity' of an import map must be an object".to_string())?;
+            for (key, value) in entries {
+                match (url_like(key, Some(base)), value.as_str()) {
+                    (Some(url), Some(metadata)) => {
+                        map.integrity.insert(url.to_string(), metadata.to_string());
+                    }
+                    (None, _) => warnings.push(format!("the integrity key '{key}' is not a URL")),
+                    (_, None) => warnings.push(format!("the integrity of '{key}' is not a string")),
+                }
+            }
+        }
         Ok((map, warnings))
+    }
+
+    /// The integrity metadata the map gives the module at `url`.
+    pub fn integrity(&self, url: &str) -> Option<&str> {
+        self.integrity.get(url).map(String::as_str)
     }
 
     /// Fold a later import map in. A key the map already has keeps its
@@ -109,6 +128,9 @@ impl ImportMap {
     pub fn merge(&mut self, later: ImportMap) {
         for (k, v) in later.imports {
             self.imports.entry(k).or_insert(v);
+        }
+        for (url, metadata) in later.integrity {
+            self.integrity.entry(url).or_insert(metadata);
         }
         for (scope, entries) in later.scopes {
             let existing = self.scopes.entry(scope).or_default();

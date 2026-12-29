@@ -8,8 +8,11 @@
 // Stated limits: the body arrives whole, so `Response.body` is a stream of
 // one chunk; `formData()` parses urlencoded bodies only; `Request.body`
 // streams are read whole before sending; no cookies (the policy sends none);
-// `cache`, `integrity`, `keepalive`, `priority` are stored and ignored.
+// `cache` and `priority` are stored and ignored.
 (function (g) {
+    // Whether the bytes (base64) are what `integrity` metadata allows; the engine checks what it fetches.
+    var integrityAllows = g.__rustkit_integrity_allows;
+    delete g.__rustkit_integrity_allows;
     var net = __rk.net;
     if (!net || !net.util || typeof g.fetch === 'function') return;
     var U = net.util;
@@ -41,7 +44,14 @@
     }
 
     // ---- Headers (Fetch §5.2)
-    function normalizeValue(v) { return String(v).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, ''); }
+    // `s` without the characters of `set` at its ends.
+    function trimOf(s, set) {
+        var from = 0, to = s.length;
+        while (from < to && set.indexOf(s[from]) >= 0) from++;
+        while (to > from && set.indexOf(s[to - 1]) >= 0) to--;
+        return s.slice(from, to);
+    }
+    function normalizeValue(v) { return trimOf(String(v), '\t\n\r '); }
     function checkName(name, who) {
         name = String(name);
         if (!TOKEN.test(name)) throw typeError("Failed to execute '" + who + "' on 'Headers': Invalid name");
@@ -82,7 +92,7 @@
         if (!SAFELISTED[name]) return false;
         if (value.length > 128) return false;
         if (name === 'content-type') {
-            var essence = value.split(';')[0].replace(/^[	 ]+|[	 ]+$/g, '').toLowerCase();
+            var essence = trimOf(value.split(';')[0], '\t ').toLowerCase();
             return essence === 'application/x-www-form-urlencoded' || essence === 'multipart/form-data' || essence === 'text/plain';
         }
         return true;
@@ -285,6 +295,24 @@
             throw typeError("Failed to construct 'Request': Failed to parse URL from " + String(input));
         }
     }
+    var REFERRER_POLICIES = ['', 'no-referrer', 'no-referrer-when-downgrade', 'same-origin', 'origin', 'strict-origin', 'origin-when-cross-origin', 'strict-origin-when-cross-origin', 'unsafe-url'];
+    function isReferrerPolicy(value) {
+        for (var i = 0; i < REFERRER_POLICIES.length; i++) if (REFERRER_POLICIES[i] === value) return true;
+        return false;
+    }
+    // RequestInit.referrer (Fetch §5.4): '' is none; a URL of the page's own origin stays;
+    // `about:client` and any other origin's URL are the page (Chrome 148). The engine applies it.
+    function resolveReferrer(value) {
+        if (value === '') return '';
+        var u;
+        try {
+            u = new g.URL(value, g.document && g.document.baseURI ? g.document.baseURI : g.location.href);
+        } catch (_) {
+            throw typeError("Failed to construct 'Request': Referrer '" + value + "' is not a valid URL.");
+        }
+        if (u.href === 'about:client') return 'about:client';
+        return u.origin === new g.URL(g.location.href).origin ? u.href : 'about:client';
+    }
     function Request(input, init) {
         if (!(this instanceof Request)) throw typeError("Failed to construct 'Request': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
         if (arguments.length < 1) throw typeError("Failed to construct 'Request': 1 argument required, but only 0 present.");
@@ -317,7 +345,13 @@
             if (!REDIRECTS[init.redirect]) throw typeError("Failed to construct 'Request': The provided value '" + init.redirect + "' is not a valid enum value of type RequestRedirect.");
             s.redirect = init.redirect;
         }
-        ['cache', 'referrer', 'referrerPolicy', 'integrity'].forEach(function (k) { if (init[k] !== undefined) s[k] = String(init[k]); });
+        ['cache', 'integrity'].forEach(function (k) { if (init[k] !== undefined) s[k] = String(init[k]); });
+        if (init.referrer !== undefined) s.referrer = resolveReferrer(String(init.referrer));
+        if (init.referrerPolicy !== undefined) {
+            var policy = String(init.referrerPolicy);
+            if (!isReferrerPolicy(policy)) throw typeError("Failed to construct 'Request': The provided value '" + policy + "' is not a valid enum value of type ReferrerPolicy.");
+            s.referrerPolicy = policy;
+        }
         if (init.keepalive !== undefined) s.keepalive = !!init.keepalive;
         if (init.signal !== undefined) {
             if (init.signal !== null && !(g.AbortSignal && init.signal instanceof g.AbortSignal)) throw typeError("Failed to construct 'Request': member signal is not of type AbortSignal.");
@@ -523,7 +557,10 @@
                     // and a URL nothing stands behind is a network error.
                     var blob = s.method === 'GET' ? U.blob(s.url) : null;
                     done();
-                    if (!blob) { reject(typeError('Failed to fetch')); return; }
+                    if (!blob || (s.integrity && !(integrityAllows && integrityAllows(s.integrity, U.toBase64(blob.bytes))))) {
+                        reject(typeError('Failed to fetch'));
+                        return;
+                    }
                     var bh = new Headers();
                     bh[H].list = [['content-length', String(blob.bytes.length)]].concat(blob.type ? [['content-type', blob.type]] : []);
                     bh[H].guard = 'immutable';
@@ -534,7 +571,8 @@
                 id = net.request({
                     method: s.method, url: s.url, headers: headers,
                     body_b64: body.bytes && body.bytes.length ? U.toBase64(body.bytes) : (body.bytes ? '' : null),
-                    mode: s.mode, credentials: s.credentials, redirect: s.redirect, destination: 'fetch'
+                    mode: s.mode, credentials: s.credentials, redirect: s.redirect, destination: 'fetch',
+                    referrer: s.referrer, referrer_policy: s.referrerPolicy, integrity: s.integrity
                 }, function (r) {
                     if (settled) return;
                     done();

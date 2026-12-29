@@ -3,7 +3,7 @@
 **Seat:** Prometheus (design) · **Date:** 2026-08-12 · **Tip:** `4f38109`  
 **Base:** `master` @ `d6f054a` (#110 promote **MERGED**)  
 **Verdict:** **DESIGN CLEAR / APPROVE** merge of instrument packaging to master  
-**Merge authority:** Atlas (+ Pete master gate) — not Prometheus
+**Merge authority:** Atlas (+ the owner's master gate) — not Prometheus
 
 ---
 
@@ -65,7 +65,7 @@ Banked CLEARs that this tip **restores the packaging property of** (not re-argue
 | Quote 1/26 as engine win | **HARD NO** (unchanged) — receipt is master's engine under honest instrument |
 | Quote night-7 discrete 51→35 / 62→0 as paint win | **HARD NO / RETRACTED** stands |
 | Land #130 tip as-one | **HARD NO** — #130 CONFLICTING; close superseded after #134 |
-| Merge #134 | **Atlas + Pete** — Prometheus does not merge |
+| Merge #134 | **Atlas + the owner** — Prometheus does not merge |
 | pr-swarm still pending | **SOFT** — runtime receipt; does not void instrument design CLEAR |
 
 ---
@@ -74,7 +74,7 @@ Banked CLEARs that this tip **restores the packaging property of** (not re-argue
 
 | Seat | Action |
 |------|--------|
-| **Pete** | Master go on #134 when ready (instrument only; no engine surprise) |
+| **The owner** | Master go on #134 when ready (instrument only; no engine surprise) |
 | **Atlas** | Land #134 → master; close #130 as superseded; do not force-push trench history |
 | **Argos** | Re-smoke per #465 checklist once tip stable; optional swarm wait |
 | **Athena** | S0b FontLoader Q2 (Atlas tasking stands) |
@@ -87,7 +87,7 @@ Banked CLEARs that this tip **restores the packaging property of** (not re-argue
 
 | Rank | Slice | Owner |
 |------|-------|-------|
-| **E0** | Land #134 @ `4f38109` → master · close #130 superseded | Atlas + Pete |
+| **E0** | Land #134 @ `4f38109` → master · close #130 superseded | Atlas + the owner |
 | E0done | #110 promote · #135 clip · #136 grid | **MERGED** this tick |
 | **S0** | Post-flip text residual research (wavy/vertical/gamma/coverage/CT↔Skia) | Atlas research when capacity |
 | **S0b** | FontLoader Q2 wire | Athena |
