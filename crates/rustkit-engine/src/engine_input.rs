@@ -838,6 +838,20 @@ impl Engine {
         clicks: u32,
         shift: bool,
     ) -> bool {
+        self.begin_defer_render(id);
+        let not_cancelled = self.mouse_down_with_inner(id, viewport_x, viewport_y, clicks, shift);
+        self.end_defer_render(id);
+        not_cancelled
+    }
+
+    fn mouse_down_with_inner(
+        &mut self,
+        id: EngineViewId,
+        viewport_x: f32,
+        viewport_y: f32,
+        clicks: u32,
+        shift: bool,
+    ) -> bool {
         let _hold = wgate::hold("press");
         // An open `<select>` drop-down takes the press.
         if let Some(took) = self.select_popup_press(id, viewport_x, viewport_y) {
@@ -951,6 +965,13 @@ impl Engine {
     /// returns true: the browser shows its context menu. The primary
     /// button's state (drag, `:active`, selection drag) is not touched.
     pub fn context_menu_at_point(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> bool {
+        self.begin_defer_render(id);
+        let shown = self.context_menu_at_point_inner(id, viewport_x, viewport_y);
+        self.end_defer_render(id);
+        shown
+    }
+
+    fn context_menu_at_point_inner(&mut self, id: EngineViewId, viewport_x: f32, viewport_y: f32) -> bool {
         let _hold = wgate::hold("press");
         if !self.views.contains_key(&id) {
             return false;

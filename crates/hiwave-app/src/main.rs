@@ -1307,6 +1307,33 @@ impl<T: ChromeUi + ?Sized> ChromeUi for Arc<T> {
     }
 }
 
+fn apply_locked_layout(
+    window: &tao::window::Window,
+    chrome: &impl ChromeUi,
+    #[cfg(target_os = "macos")] content: &UnifiedContentWebView,
+    #[cfg(not(target_os = "macos"))] content: &WebView,
+    shelf: &LazyPanel,
+    inspector: &LazyPanel,
+    chrome_height: &std::sync::Mutex<f64>,
+    shelf_height: &std::sync::Mutex<f64>,
+    inspector_height: &std::sync::Mutex<f64>,
+    sidebar_width: &std::sync::Mutex<f64>,
+    right_sidebar_open: &std::sync::Mutex<bool>,
+) {
+    apply_layout(
+        window,
+        chrome,
+        content,
+        shelf,
+        inspector,
+        *chrome_height.lock().unwrap(),
+        *shelf_height.lock().unwrap(),
+        *inspector_height.lock().unwrap(),
+        *sidebar_width.lock().unwrap(),
+        *right_sidebar_open.lock().unwrap(),
+    );
+}
+
 fn apply_layout(
     window: &tao::window::Window,
     chrome: &impl ChromeUi,
@@ -4352,6 +4379,10 @@ fn main() {
     // When the content page's next timer is due. The loop sleeps until
     // input otherwise, and a sleeping loop runs no timers.
     let live_wake = std::rc::Rc::new(std::cell::Cell::new(None::<std::time::Instant>));
+    // Coalesce burst WindowEvent::Resized notifications during live drag into
+    // one apply_layout() per MainEventsCleared turn on macOS.
+    #[cfg(target_os = "macos")]
+    let mut pending_main_resize = false;
     // The Inspector's native path for RustKit content: picking, the
     // selection and the console's place.
     #[cfg(target_os = "macos")]
@@ -4663,29 +4694,32 @@ fn main() {
                 ..
             } => {
                 #[cfg(target_os = "macos")]
-                sync_page_visibility(&window, &chrome_for_events, &content_for_events);
-                let ch = *chrome_height_for_events.lock().unwrap();
-                let sh = *shelf_height_for_events.lock().unwrap();
-                let ih = *inspector_height_for_events.lock().unwrap();
-                let sw = *sidebar_width_for_events.lock().unwrap();
-                let right_sidebar_open = *right_sidebar_open_for_events.lock().unwrap();
-                apply_layout(
-                    &window,
-                    &chrome_for_events,
-                    &content_for_events,
-                    &shelf_for_events,
-                    &inspector_for_events,
-                    ch,
-                    sh,
-                    ih,
-                    sw,
-                    right_sidebar_open,
+                {
+                    pending_main_resize = true;
+                }
+                #[cfg(not(target_os = "macos"))]
+                apply_locked_layout(
+                    &window, &chrome_for_events, &content_for_events,
+                    &shelf_for_events, &inspector_for_events,
+                    &chrome_height_for_events, &shelf_height_for_events,
+                    &inspector_height_for_events, &sidebar_width_for_events,
+                    &right_sidebar_open_for_events,
                 );
             }
             #[cfg(target_os = "macos")]
             Event::MainEventsCleared => {
                 // Allow the next off-thread event after this drain begins to schedule a wake.
                 LIVE_WAKE_PENDING.store(false, std::sync::atomic::Ordering::Release);
+                if std::mem::take(&mut pending_main_resize) {
+                    sync_page_visibility(&window, &chrome_for_events, &content_for_events);
+                    apply_locked_layout(
+                        &window, &chrome_for_events, &content_for_events,
+                        &shelf_for_events, &inspector_for_events,
+                        &chrome_height_for_events, &shelf_height_for_events,
+                        &inspector_height_for_events, &sidebar_width_for_events,
+                        &right_sidebar_open_for_events,
+                    );
+                }
                 // CH3.A10: the chrome state this turn's events changed goes
                 // as one script, before the chrome's own turn.
                 chrome_for_events.flush_state();

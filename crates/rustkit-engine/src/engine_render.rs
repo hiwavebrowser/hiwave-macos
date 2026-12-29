@@ -284,6 +284,28 @@ impl Engine {
         self.views.get(&id).is_some_and(|view| view.framed)
     }
 
+    /// Coalesce subsequent `Engine::render` calls on `id` into one render when
+    /// the matching [`Self::end_defer_render`] returns the nesting depth to 0.
+    pub(crate) fn begin_defer_render(&mut self, id: EngineViewId) {
+        if let Some(view) = self.views.get_mut(&id) {
+            view.defer_render = view.defer_render.saturating_add(1);
+        }
+    }
+
+    /// End one deferred-render scope on `id`, presenting once if any render
+    /// was deferred while the scope was open.
+    pub(crate) fn end_defer_render(&mut self, id: EngineViewId) {
+        let should_render = if let Some(view) = self.views.get_mut(&id) {
+            view.defer_render = view.defer_render.saturating_sub(1);
+            view.defer_render == 0 && std::mem::take(&mut view.render_deferred)
+        } else {
+            false
+        };
+        if should_render {
+            let _ = self.render(id);
+        }
+    }
+
     /// Render a view (internal).
     #[tracing::instrument(skip(self), fields(view_id = ?id))]
     pub(crate) fn render(&mut self, id: EngineViewId) -> Result<(), EngineError> {
@@ -291,6 +313,14 @@ impl Engine {
     }
 
     pub(crate) fn render_step(&mut self, id: EngineViewId, step: Option<WheelStep>) -> Result<(), EngineError> {
+        if step.is_none() {
+            if let Some(view) = self.views.get_mut(&id) {
+                if view.defer_render > 0 {
+                    view.render_deferred = true;
+                    return Ok(());
+                }
+            }
+        }
         let _span = tracing::info_span!("render", ?id).entered();
         let _render_time = time_stage(Stage::Render);
 
