@@ -172,6 +172,15 @@ impl MediaSource {
         };
         let mut now = Vec::new();
         for (start, end) in std::mem::take(&mut s.wants) {
+            // Skip spans currently in flight (prevents duplicate 1 MiB Range requests when
+            // `Loader::service` re-evaluates pending requests before a fetch lands).
+            if s.in_flight
+                .range(..=start)
+                .next_back()
+                .is_some_and(|(_, inflight_end)| start < *inflight_end)
+            {
+                continue;
+            }
             if ahead < sequential_budget || !continues(start, &s) {
                 let to = end.min(start.saturating_add(CHUNK)).min(s.total.unwrap_or(u64::MAX));
                 if start < to {
@@ -179,6 +188,24 @@ impl MediaSource {
                     ahead += to - start;
                 }
                 now.push((start, end));
+                // During playback (`sequential_budget > 8 MiB`), pipeline 1 chunk ahead
+                // so sequential reading doesn't stall a full HTTP RTT every 1 MiB.
+                if sequential_budget > 8 * CHUNK {
+                    if let Some(total) = s.total {
+                        if to < total
+                            && ahead < sequential_budget
+                            && !s.chunks.contains_key(&to)
+                            && !s.in_flight.contains_key(&to)
+                        {
+                            let next_to = total.min(to.saturating_add(CHUNK));
+                            if to < next_to {
+                                s.in_flight.insert(to, next_to);
+                                ahead += next_to - to;
+                                now.push((to, total));
+                            }
+                        }
+                    }
+                }
             } else {
                 s.wants.push((start, end));
             }
@@ -233,7 +260,15 @@ impl MediaSource {
 
     fn want(&self, start: u64, end: u64) {
         let mut s = self.state.lock().unwrap();
-        if start < end && !s.wants.iter().any(|w| w.0 == start) {
+        let covered_in_flight = s
+            .in_flight
+            .range(..=start)
+            .next_back()
+            .is_some_and(|(_, inflight_end)| start < *inflight_end);
+        if start < end
+            && !covered_in_flight
+            && !s.wants.iter().any(|w| w.0 == start)
+        {
             s.wants.push((start, end));
         }
     }
@@ -771,5 +806,25 @@ mod tests {
         // Below the limit nothing goes.
         source.evict_to(1000);
         assert_eq!(source.held(), 300);
+    }
+
+    #[test]
+    fn want_deduplicates_in_flight_and_pipelines_one_chunk_during_playback() {
+        let source = MediaSource::new();
+        let total = 4 * CHUNK;
+        source.set_info(Some("video/mp4".into()), total);
+        // Requesting offset 0 twice while in flight only emits one want (plus 1 playback prefetch).
+        source.want(0, total);
+        let first = source.take_wants(32 * CHUNK);
+        assert_eq!(first, vec![(0, total), (CHUNK, total)]);
+        // Re-requesting offset 0 or CHUNK while both are in flight emits nothing.
+        source.want(0, total);
+        source.want(CHUNK, total);
+        assert!(source.take_wants(32 * CHUNK).is_empty());
+        // Metadata budget (<= 8 MiB) does not speculatively prefetch chunk 1.
+        let meta = MediaSource::new();
+        meta.set_info(Some("video/mp4".into()), total);
+        meta.want(0, total);
+        assert_eq!(meta.take_wants(8 * CHUNK), vec![(0, total)]);
     }
 }

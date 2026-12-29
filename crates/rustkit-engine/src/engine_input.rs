@@ -2016,15 +2016,25 @@ impl Engine {
             if let (Some(stopped), Some(view)) = (stopped, self.views.get_mut(&id)) {
                 view.script_log.push(stopped);
             }
-            if let Err(e) = self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
-                debug!(?id, error = %e, "relayout after input event failed");
+            let mut relaid_out = false;
+            match self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
+                Ok(ran) => relaid_out = ran,
+                Err(e) => debug!(?id, error = %e, "relayout after input event failed"),
             }
             self.update_validity_bubble(id, true);
+            // If no script listener dirtied the DOM, relayout once here so the updated
+            // engine-owned control value paints without forcing a redundant second relayout
+            // from the embedder.
+            if !relaid_out {
+                let _ = self.relayout_for(id, RelayoutCause::Input);
+            }
+            return true;
         }
-        matches!(
-            result,
-            KeyHandleResult::ValueChanged | KeyHandleResult::SelectionChanged
-        )
+        if matches!(result, KeyHandleResult::SelectionChanged) {
+            let _ = self.relayout_for(id, RelayoutCause::Input);
+            return true;
+        }
+        false
     }
 
     /// An edit command (a clipboard, history or delete-word shortcut) in the
@@ -2050,13 +2060,19 @@ impl Engine {
         if let (Some(stopped), Some(view)) = (stopped, self.views.get_mut(&id)) {
             view.script_log.push(stopped);
         }
-        if let Err(e) = self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
-            debug!(?id, error = %e, "relayout after edit command failed");
+        let mut relaid_out = false;
+        match self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
+            Ok(ran) => relaid_out = ran,
+            Err(e) => debug!(?id, error = %e, "relayout after edit command failed"),
         }
         if outcome.changed {
             self.update_validity_bubble(id, true);
         }
-        Some(outcome.changed || outcome.selection_changed)
+        let edited = outcome.changed || outcome.selection_changed;
+        if edited && !relaid_out {
+            let _ = self.relayout_for(id, RelayoutCause::Input);
+        }
+        Some(edited)
     }
 
     /// The key was released: `keyup` at the focused element, or at the

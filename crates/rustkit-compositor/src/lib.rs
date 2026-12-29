@@ -654,8 +654,11 @@ impl Compositor {
         if transparent && mode.is_none() {
             warn!(?view_id, "no non-opaque composite alpha mode on this adapter; the surface stays opaque");
         }
-        state.config.alpha_mode = mode.unwrap_or(wgpu::CompositeAlphaMode::Auto);
-        state.surface.configure(&self.device, &state.config);
+        let next_mode = mode.unwrap_or(wgpu::CompositeAlphaMode::Auto);
+        if state.config.alpha_mode != next_mode {
+            state.config.alpha_mode = next_mode;
+            state.surface.configure(&self.device, &state.config);
+        }
         Ok(mode.is_some())
     }
 

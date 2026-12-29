@@ -642,8 +642,13 @@ impl Engine {
                 false
             }
         };
-        if let Err(e) = self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
-            debug!(?id, error = %e, "relayout after an editing key failed");
+        let mut relaid_out = false;
+        match self.flush_script_dom_writes(id, Some(RelayoutCause::Input)) {
+            Ok(ran) => relaid_out = ran,
+            Err(e) => debug!(?id, error = %e, "relayout after an editing key failed"),
+        }
+        if changed && !relaid_out {
+            let _ = self.relayout_for(id, RelayoutCause::Input);
         }
         changed
     }
