@@ -1195,9 +1195,16 @@ impl Engine {
             Ok(doc) => {
                 let doc = image_svg(doc);
                 if let Ok(mut svgs) = self.lctx.canvas_svgs.lock() {
+                    if svgs.len() >= 256 {
+                        svgs.clear();
+                    }
                     svgs.insert(url.to_string(), std::sync::Arc::new(doc.clone()));
                 }
-                self.lctx.svg_cache.borrow_mut().insert(url.to_string(), doc);
+                let mut cache = self.lctx.svg_cache.borrow_mut();
+                if cache.len() >= 512 {
+                    cache.retain(|k, _| !k.starts_with("data:"));
+                }
+                cache.insert(url.to_string(), doc);
                 self.lctx.svg_images.set(self.lctx.svg_images.get() + 1);
             }
             Err(e) => {

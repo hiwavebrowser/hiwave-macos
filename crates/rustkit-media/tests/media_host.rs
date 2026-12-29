@@ -232,7 +232,7 @@ mod macos {
         assert_eq!((frame.width, frame.height), (64, 48));
         assert_eq!(frame.rgba.len(), 64 * 48 * 4);
         let at = ((24 * 64 + 32) * 4) as usize;
-        let ours = [frame.rgba[at], frame.rgba[at + 1], frame.rgba[at + 2]];
+        let ours = frame.pixel_rgb(32, 24);
         assert_eq!(nearest(ours), "red", "ours {ours:?}");
         assert_eq!(nearest(chrome), "red", "Chrome {chrome:?}");
         let off = (0..3).map(|i| ours[i].abs_diff(chrome[i])).max().unwrap();
@@ -330,7 +330,7 @@ mod macos {
         );
         let frame = rig.frame().expect("the frame at 0.55");
         let at = ((24 * 64 + 32) * 4) as usize;
-        let rgb = [frame.rgba[at], frame.rgba[at + 1], frame.rgba[at + 2]];
+        let rgb = frame.pixel_rgb(32, 24);
         assert_eq!(nearest(rgb), "magenta", "{rgb:?}");
         host.send(Command::Destroy { player: rig.player });
     }

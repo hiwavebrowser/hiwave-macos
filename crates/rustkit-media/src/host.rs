@@ -127,12 +127,27 @@ pub trait MediaBackend: Send + Sync {
     }
 }
 
-/// A decoded frame: `width` x `height` RGBA rows, not premultiplied (video is opaque).
+/// A decoded frame: `width` x `height` tight 4-byte-per-pixel rows, not premultiplied
+/// (video is opaque). When `bgra` is true, bytes are in native macOS BGRA8 order so the GPU
+/// uploads them directly into a `Bgra8Unorm` texture without a scalar CPU swizzle.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RgbaFrame {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    pub bgra: bool,
+}
+
+impl RgbaFrame {
+    /// RGB triplet at `(x, y)` regardless of whether the backing buffer is RGBA or BGRA.
+    pub fn pixel_rgb(&self, x: u32, y: u32) -> [u8; 3] {
+        let at = ((y * self.width + x) * 4) as usize;
+        if self.bgra {
+            [self.rgba[at + 2], self.rgba[at + 1], self.rgba[at]]
+        } else {
+            [self.rgba[at], self.rgba[at + 1], self.rgba[at + 2]]
+        }
+    }
 }
 
 /// Where a player's frames come from: `pull` gives the frame to show now when it is a
@@ -179,6 +194,21 @@ impl VideoFrames {
     }
 }
 
+/// Copy strided BGRA rows (`stride` bytes apart) into a tightly packed BGRA buffer without
+/// CPU channel swizzling (uploaded directly into a `Bgra8Unorm` GPU texture).
+pub fn copy_bgra_tight(bgra: &[u8], width: usize, height: usize, stride: usize) -> Vec<u8> {
+    let row_bytes = width * 4;
+    if stride == row_bytes {
+        return bgra[..row_bytes * height].to_vec();
+    }
+    let mut out = vec![0u8; row_bytes * height];
+    for (y, dst_row) in out.chunks_exact_mut(row_bytes).enumerate() {
+        let src_row = &bgra[y * stride..y * stride + row_bytes];
+        dst_row.copy_from_slice(src_row);
+    }
+    out
+}
+
 /// BGRA rows (`stride` bytes apart) to tight RGBA: the copy upload of step 1a.
 pub fn bgra_to_rgba(bgra: &[u8], width: usize, height: usize, stride: usize) -> Vec<u8> {
     let row_bytes = width * 4;
@@ -210,6 +240,19 @@ mod tests {
             bgra_to_rgba(&bgra, 2, 2, 12),
             vec![3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255, 12, 11, 10, 255]
         );
+        let tight = copy_bgra_tight(&bgra, 2, 2, 12);
+        assert_eq!(
+            tight,
+            vec![1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255]
+        );
+        let frame = RgbaFrame {
+            width: 2,
+            height: 2,
+            rgba: tight,
+            bgra: true,
+        };
+        assert_eq!(frame.pixel_rgb(0, 0), [3, 2, 1]);
+        assert_eq!(frame.pixel_rgb(1, 1), [12, 11, 10]);
     }
 
     struct Once(Mutex<Option<RgbaFrame>>);
@@ -227,6 +270,7 @@ mod tests {
             width: 1,
             height: 1,
             rgba: vec![n, n, n, 255],
+            bgra: false,
         };
         frames.attach(Box::new(Once(Mutex::new(Some(frame(1))))));
         frames.push(frame(2));

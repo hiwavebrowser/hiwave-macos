@@ -915,10 +915,8 @@ impl Renderer {
                     ],
                     label: Some("canvas_gpu_texture"),
                 });
-                self.texture_cache.textures.insert(
-                    key.to_string(),
-                    CachedTexture { texture, view, bind_group, width: w, height: h, premultiplied: true, repeat_groups: Default::default() },
-                );
+                self.texture_cache
+                    .insert_premultiplied(key.to_string(), texture, view, bind_group, w, h);
                 cg.canvases.insert(key.to_string(), bytes);
             }
             let t = &self.texture_cache.textures[key];
