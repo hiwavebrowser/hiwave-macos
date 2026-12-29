@@ -169,12 +169,11 @@
             sw.onmessage = null;
             sw.onmessageerror = null;
             sw.ready = new Promise(function () {});
-            sw.register = function () {
-                var D = g.DOMException;
-                return Promise.reject(typeof D === 'function'
-                    ? new D('Service workers are not enabled in this context.', 'SecurityError')
-                    : new Error('Service workers are not enabled in this context.'));
-            };
+            // Leave register() pending (matching sw.ready) rather than
+            // rejecting synchronously, so pages that register a service worker
+            // without a .catch() handler do not log spurious unhandled
+            // SecurityError rejections while service workers are unsupported.
+            sw.register = function () { return new Promise(function () {}); };
             sw.getRegistration = function () { return Promise.resolve(undefined); };
             sw.getRegistrations = function () { return Promise.resolve([]); };
             sw.startMessages = noop;
