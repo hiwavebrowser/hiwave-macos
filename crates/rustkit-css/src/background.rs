@@ -224,7 +224,8 @@ pub struct BackgroundLonghands(Option<Box<LonghandLists>>);
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LonghandLists {
     size: Option<Vec<crate::BackgroundSize>>,
-    position: Option<Vec<crate::BackgroundPosition>>,
+    x: Option<Vec<crate::BackgroundPositionValue>>,
+    y: Option<Vec<crate::BackgroundPositionValue>>,
     repeat: Option<Vec<crate::BackgroundRepeat>>,
     origin: Option<Vec<crate::BackgroundOrigin>>,
 }
@@ -240,7 +241,15 @@ impl BackgroundLonghands {
         match property {
             "background-size" => self.lists().size = Some(items().map(parse_background_size).collect()),
             "background-position" => {
-                self.lists().position = Some(items().map(parse_background_position).collect())
+                let (x, y) = items().map(parse_background_position).map(|p| (p.x, p.y)).unzip();
+                self.lists().x = Some(x);
+                self.lists().y = Some(y);
+            }
+            "background-position-x" => {
+                self.lists().x = Some(items().map(parse_background_position_value).collect());
+            }
+            "background-position-y" => {
+                self.lists().y = Some(items().map(parse_background_position_value).collect());
             }
             "background-repeat" => self.lists().repeat = Some(items().map(parse_background_repeat).collect()),
             "background-origin" => self.lists().origin = Some(items().map(parse_background_origin).collect()),
@@ -254,7 +263,8 @@ impl BackgroundLonghands {
         let css_order = || layers.iter().rev();
         *self.lists() = LonghandLists {
             size: Some(css_order().map(|l| l.size.clone()).collect()),
-            position: Some(css_order().map(|l| l.position.clone()).collect()),
+            x: Some(css_order().map(|l| l.position.x.clone()).collect()),
+            y: Some(css_order().map(|l| l.position.y.clone()).collect()),
             repeat: Some(css_order().map(|l| l.repeat).collect()),
             origin: Some(css_order().map(|l| l.origin).collect()),
         };
@@ -266,7 +276,12 @@ impl BackgroundLonghands {
         let initial = crate::BackgroundLayer::default();
         match property {
             "background-size" => self.lists().size = Some(vec![initial.size]),
-            "background-position" => self.lists().position = Some(vec![initial.position]),
+            "background-position" => {
+                self.lists().x = Some(vec![initial.position.x]);
+                self.lists().y = Some(vec![initial.position.y]);
+            }
+            "background-position-x" => self.lists().x = Some(vec![initial.position.x]),
+            "background-position-y" => self.lists().y = Some(vec![initial.position.y]),
             "background-repeat" => self.lists().repeat = Some(vec![initial.repeat]),
             "background-origin" => self.lists().origin = Some(vec![initial.origin]),
             _ => {}
@@ -284,11 +299,15 @@ impl BackgroundLonghands {
                 let v = recorded.and_then(|l| l.size.clone()).unwrap_or_else(|| layers().map(|l| l.size.clone()).collect());
                 self.lists().size = Some(if v.is_empty() { vec![initial.size] } else { v });
             }
-            "background-position" => {
-                let v = recorded
-                    .and_then(|l| l.position.clone())
-                    .unwrap_or_else(|| layers().map(|l| l.position.clone()).collect());
-                self.lists().position = Some(if v.is_empty() { vec![initial.position] } else { v });
+            "background-position" | "background-position-x" | "background-position-y" => {
+                if property != "background-position-y" {
+                    let v = recorded.and_then(|l| l.x.clone()).unwrap_or_else(|| layers().map(|l| l.position.x.clone()).collect());
+                    self.lists().x = Some(if v.is_empty() { vec![initial.position.x] } else { v });
+                }
+                if property != "background-position-x" {
+                    let v = recorded.and_then(|l| l.y.clone()).unwrap_or_else(|| layers().map(|l| l.position.y.clone()).collect());
+                    self.lists().y = Some(if v.is_empty() { vec![initial.position.y] } else { v });
+                }
             }
             "background-repeat" => {
                 let v = recorded.and_then(|l| l.repeat.clone()).unwrap_or_else(|| layers().map(|l| l.repeat).collect());
@@ -306,7 +325,8 @@ impl BackgroundLonghands {
     pub fn records(property: &str) -> bool {
         matches!(
             property,
-            "background-size" | "background-position" | "background-repeat" | "background-origin"
+            "background-size" | "background-position" | "background-position-x" | "background-position-y"
+                | "background-repeat" | "background-origin"
         )
     }
 
@@ -326,8 +346,11 @@ impl BackgroundLonghands {
             if let Some(v) = lists.size.as_ref().filter(|v| !v.is_empty()) {
                 layer.size = v[i % v.len()].clone();
             }
-            if let Some(v) = lists.position.as_ref().filter(|v| !v.is_empty()) {
-                layer.position = v[i % v.len()].clone();
+            if let Some(v) = lists.x.as_ref().filter(|v| !v.is_empty()) {
+                layer.position.x = v[i % v.len()].clone();
+            }
+            if let Some(v) = lists.y.as_ref().filter(|v| !v.is_empty()) {
+                layer.position.y = v[i % v.len()].clone();
             }
             if let Some(v) = lists.repeat.as_ref().filter(|v| !v.is_empty()) {
                 layer.repeat = v[i % v.len()];

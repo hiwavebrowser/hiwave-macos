@@ -947,8 +947,22 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
         row("background-repeat", &each(&|l| keyword(l.repeat)));
         row("background-origin", &each(&|l| keyword(l.origin)));
         row("background-clip", &each(&clip_of));
-    } else if s.background_clip != css::BackgroundClip::BorderBox {
-        row("background-clip", &keyword(s.background_clip));
+    } else {
+        // The initial image is none, but the other longhands still compute.
+        let mut layer = css::BackgroundLayer::default();
+        s.background_longhands.apply(std::slice::from_mut(&mut layer));
+        if layer.size != css::BackgroundSize::Auto {
+            row("background-size", &bg_size(&layer.size));
+        }
+        if layer.position != css::BackgroundPosition::default() {
+            let (x, y) = (bg_axis(&layer.position.x), bg_axis(&layer.position.y));
+            row("background-position", &format!("{x} {y}"));
+            row("background-position-x", &x);
+            row("background-position-y", &y);
+        }
+        if s.background_clip != css::BackgroundClip::BorderBox {
+            row("background-clip", &keyword(s.background_clip));
+        }
     }
     let clip_declared = s.background_clip != css::BackgroundClip::BorderBox;
     if !layers.is_empty() || clip_declared || s.background_color != css::Color::TRANSPARENT {
@@ -1011,50 +1025,35 @@ pub(crate) fn rows(b: &LayoutBox, font_px: f32, line_height: &str) -> String {
         );
     }
 
-    // Transitions and animations: one of each is what the engine keeps.
-    let property = s
-        .transition_property
-        .split(',')
-        .map(str::trim)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let property = if property.is_empty() {
-        "all".to_string()
-    } else {
-        property
-    };
-    let (duration, delay) = (s.transition_duration, s.transition_delay);
-    let eased = s.transition_timing_function == TimingFunction::Ease;
-    if property != "all" {
-        row("transition-property", &property);
-    }
-    if duration != 0.0 {
-        row("transition-duration", &seconds(duration));
-    }
-    if delay != 0.0 {
-        row("transition-delay", &seconds(delay));
-    }
-    if !eased {
-        row(
-            "transition-timing-function",
-            &timing(&s.transition_timing_function),
-        );
-    }
-    if property != "all" || duration != 0.0 || delay != 0.0 || !eased {
-        let mut parts = Vec::new();
-        if property != "all" {
-            parts.push(property.clone());
-        }
-        if duration != 0.0 || delay != 0.0 {
-            parts.push(seconds(duration));
-        }
-        if !eased {
-            parts.push(timing(&s.transition_timing_function));
-        }
-        if delay != 0.0 {
-            parts.push(seconds(delay));
-        }
-        row("transition", &parts.join(" "));
+    // Use the same ordered items as the animation engine. The legacy scalars
+    // only carry the timing of the first item.
+    if !s.transitions.is_empty() {
+        let list = |format: fn(&css::TransitionItem) -> String| {
+            s.transitions.iter().map(format).collect::<Vec<_>>().join(", ")
+        };
+        row("transition-property", &list(|item| item.property.clone()));
+        row("transition-duration", &list(|item| seconds(item.duration)));
+        row("transition-delay", &list(|item| seconds(item.delay)));
+        row("transition-timing-function", &list(|item| timing(&item.timing)));
+        row("transition", &list(|item| {
+            let mut parts = Vec::new();
+            if item.property != "all" {
+                parts.push(item.property.clone());
+            }
+            if item.duration != 0.0 || item.delay != 0.0 {
+                parts.push(seconds(item.duration));
+            }
+            if item.timing != TimingFunction::Ease {
+                parts.push(timing(&item.timing));
+            }
+            if item.delay != 0.0 {
+                parts.push(seconds(item.delay));
+            }
+            if parts.is_empty() { "all".into() } else { parts.join(" ") }
+        }));
+    } else if s.transition_property == "none" {
+        row("transition-property", "none");
+        row("transition", "none");
     }
     let name = if s.animation_name.is_empty() {
         "none"

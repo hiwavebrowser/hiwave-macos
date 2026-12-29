@@ -267,54 +267,9 @@ impl layout_ctx::LayoutCtx {
             _ if rustkit_css::mask::canonical_mask_property(property).is_some() => {
                 style.mask.apply(property, value, &parse_gradient);
             }
-            "background-size" => {
+            property if rustkit_css::background::BackgroundLonghands::records(property) => {
                 style.background_longhands.note(property, value);
-                // Can be comma-separated for multiple layers
-                // CSS order: first size applies to first (topmost) layer
-                // Our array: index 0 is bottommost, last index is topmost
-                // So we need to apply in reverse order
-                // A list shorter than the layers repeats (CSS Backgrounds 3
-                // §3.10); values past the last layer are not used. Until
-                // 2026-10-08 a single value reached the top layer only, and
-                // one too many overwrote the bottom layer.
-                let sizes: Vec<&str> = split_by_comma(value);
-                let num_layers = style.background_layers.len();
-                for i in 0..num_layers.min(num_layers * sizes.len()) {
-                    // Map CSS index to our reversed array: CSS[0] -> layers[n-1]
-                    style.background_layers[num_layers - 1 - i].size = parse_background_size(sizes[i % sizes.len()]);
-                }
-            }
-            "background-position" => {
-                style.background_longhands.note(property, value);
-                // Can be comma-separated for multiple layers
-                // Same reversal and repetition as background-size
-                let positions: Vec<&str> = split_by_comma(value);
-                let num_layers = style.background_layers.len();
-                for i in 0..num_layers.min(num_layers * positions.len()) {
-                    style.background_layers[num_layers - 1 - i].position =
-                        parse_background_position(positions[i % positions.len()]);
-                }
-            }
-            "background-repeat" => {
-                style.background_longhands.note(property, value);
-                // Can be comma-separated for multiple layers
-                // Same reversal and repetition as background-size
-                let repeats: Vec<&str> = split_by_comma(value);
-                let num_layers = style.background_layers.len();
-                for i in 0..num_layers.min(num_layers * repeats.len()) {
-                    style.background_layers[num_layers - 1 - i].repeat =
-                        parse_background_repeat(repeats[i % repeats.len()]);
-                }
-            }
-            "background-origin" => {
-                style.background_longhands.note(property, value);
-                // Same reversal and repetition as background-size
-                let origins: Vec<&str> = split_by_comma(value);
-                let num_layers = style.background_layers.len();
-                for i in 0..num_layers.min(num_layers * origins.len()) {
-                    style.background_layers[num_layers - 1 - i].origin =
-                        parse_background_origin(origins[i % origins.len()]);
-                }
+                style.background_longhands.apply(&mut style.background_layers);
             }
             // `font` shorthand (css-fonts-4 §3.9):
             //   [ <style> || <variant> || <weight> || <stretch> ]? <size> [ / <line-height> ]? <family>
