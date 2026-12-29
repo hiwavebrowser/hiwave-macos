@@ -524,8 +524,19 @@ pub struct GlyphEntry {
     pub advance: f32,
 }
 
+/// Lazily allocated RGBA atlas for color emoji glyphs (16 MiB at 2048x2048),
+/// created only on the first color glyph upload so views without emoji use 0 bytes.
+struct ColorAtlas {
+    texture: wgpu::Texture,
+    _view: wgpu::TextureView,
+    bind_group: wgpu::BindGroup,
+}
+
 /// Glyph atlas for caching rasterized glyphs.
 pub struct GlyphCache {
+    device: wgpu::Device,
+    bind_group_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
     atlas: wgpu::Texture,
     _atlas_view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
@@ -536,13 +547,8 @@ pub struct GlyphCache {
     next_x: u32,
     next_y: u32,
     row_height: u32,
-    // Parallel RGBA atlas for COLOR glyphs (emoji). The grayscale atlas above
-    // is R8 and the renderer tints it; color-bitmap emoji need real RGBA, drawn
-    // with the passthrough (blit) pipeline. Kept separate so the grayscale text
-    // hot path is untouched — this atlas stays empty on pages without emoji.
-    color_atlas: wgpu::Texture,
-    _color_atlas_view: wgpu::TextureView,
-    color_bind_group: wgpu::BindGroup,
+    // Parallel RGBA atlas for COLOR glyphs (emoji), allocated lazily on first use.
+    color_atlas: Option<ColorAtlas>,
     /// Colour-path entries by key (the key carries the face, see
     /// `GlyphKey::face`); `None` remembers a character no face draws, so the
     /// caller owes its advance without re-asking.
@@ -711,59 +717,10 @@ impl GlyphCache {
             label: Some("glyph_atlas_bind_group"),
         });
 
-        // Parallel RGBA color-glyph atlas (emoji). Same bind-group layout —
-        // Rgba8Unorm is float-sampleable like R8Unorm.
-        let color_atlas = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Color Glyph Atlas"),
-            size: wgpu::Extent3d {
-                width: atlas_size,
-                height: atlas_size,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let color_empty = vec![0u8; (atlas_size * atlas_size * 4) as usize];
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &color_atlas,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &color_empty,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(atlas_size * 4),
-                rows_per_image: Some(atlas_size),
-            },
-            wgpu::Extent3d {
-                width: atlas_size,
-                height: atlas_size,
-                depth_or_array_layers: 1,
-            },
-        );
-        let color_atlas_view = color_atlas.create_view(&wgpu::TextureViewDescriptor::default());
-        let color_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            layout: &bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&color_atlas_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
-                },
-            ],
-            label: Some("color_glyph_atlas_bind_group"),
-        });
-
         Ok(Self {
+            device: device.clone(),
+            bind_group_layout,
+            sampler,
             atlas,
             _atlas_view: atlas_view,
             bind_group,
@@ -773,9 +730,7 @@ impl GlyphCache {
             next_x: 1, // Start at 1 to avoid edge artifacts
             next_y: 1,
             row_height: 0,
-            color_atlas,
-            _color_atlas_view: color_atlas_view,
-            color_bind_group,
+            color_atlas: None,
             color_entries: HashMap::new(),
             #[cfg(target_os = "macos")]
             decisions: HashMap::new(),
@@ -815,7 +770,9 @@ impl GlyphCache {
     /// state (see `Renderer::execute`).
     pub fn start_over(&mut self, queue: &wgpu::Queue) {
         self.written += Self::zero_texture(queue, &self.atlas, self.atlas_size, 1);
-        self.written += Self::zero_texture(queue, &self.color_atlas, self.atlas_size, 4);
+        if let Some(color) = &self.color_atlas {
+            self.written += Self::zero_texture(queue, &color.texture, self.atlas_size, 4);
+        }
         self.clear();
     }
 
@@ -927,9 +884,55 @@ impl GlyphCache {
         self.row_height = 0;
     }
 
+    fn ensure_color_atlas(&mut self) -> &wgpu::Texture {
+        let atlas_size = self.atlas_size;
+        let device = &self.device;
+        let layout = &self.bind_group_layout;
+        let sampler = &self.sampler;
+        let slot = self.color_atlas.get_or_insert_with(|| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Color Glyph Atlas"),
+                size: wgpu::Extent3d {
+                    width: atlas_size,
+                    height: atlas_size,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(sampler),
+                    },
+                ],
+                label: Some("color_glyph_atlas_bind_group"),
+            });
+            ColorAtlas {
+                texture,
+                _view: view,
+                bind_group,
+            }
+        });
+        &slot.texture
+    }
+
     fn reset_color_atlas(&mut self, queue: &wgpu::Queue) {
         self.resets += 1;
-        self.written += Self::zero_texture(queue, &self.color_atlas, self.atlas_size, 4);
+        if let Some(color) = &self.color_atlas {
+            self.written += Self::zero_texture(queue, &color.texture, self.atlas_size, 4);
+        }
         self.color_entries.clear();
         self.color_next_x = 1;
         self.color_next_y = 1;
@@ -947,9 +950,9 @@ impl GlyphCache {
         &self.bind_group
     }
 
-    /// Get the bind group for the RGBA color-glyph atlas.
-    pub fn color_bind_group(&self) -> &wgpu::BindGroup {
-        &self.color_bind_group
+    /// Get the bind group for the RGBA color-glyph atlas, if allocated.
+    pub fn color_bind_group(&self) -> Option<&wgpu::BindGroup> {
+        self.color_atlas.as_ref().map(|c| &c.bind_group)
     }
 
     /// FACE CONTRACT (macOS): the glyph for `key` from the face its `face`
@@ -1211,10 +1214,11 @@ impl GlyphCache {
 
         let (ax, ay) = self.allocate_color_space(queue, gw + 2, gh + 2)?;
         self.written += rgba.len() as u64;
+        let color_texture = self.ensure_color_atlas();
 
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: &self.color_atlas,
+                texture: color_texture,
                 mip_level: 0,
                 origin: wgpu::Origin3d {
                     x: ax + 1,
