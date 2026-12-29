@@ -1609,14 +1609,7 @@ fn handle_chrome_ipc(
                 }
             }
             IpcMessage::DeleteWorkspace { .. } => {
-                let before = tab_close_lifecycle::current_active_tab(&chrome_state);
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Delete workspace response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                if let Some(ev) = tab_close_lifecycle::active_tab_change_event(&chrome_state, before) {
-                    let _ = chrome_proxy.send_event(ev);
-                }
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Delete workspace response", body, msg, &[UserEvent::SyncWorkspaces, UserEvent::SyncTabs]);
             }
             IpcMessage::RenameWorkspace { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1642,14 +1635,7 @@ fn handle_chrome_ipc(
                 let _ = chrome_proxy.send_event(UserEvent::SyncShelf(scope));
             }
             IpcMessage::AddToShelf { .. } => {
-                let before = tab_close_lifecycle::current_active_tab(&chrome_state);
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Add to shelf response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
-                if let Some(ev) = tab_close_lifecycle::active_tab_change_event(&chrome_state, before) {
-                    let _ = chrome_proxy.send_event(ev);
-                }
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Add to shelf response", body, msg, &[UserEvent::SyncTabs, UserEvent::SyncWorkspaces]);
             }
             IpcMessage::RestoreFromShelf { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1668,16 +1654,7 @@ fn handle_chrome_ipc(
                 }
             }
             IpcMessage::MoveTabToWorkspace { .. } => {
-                let before = tab_close_lifecycle::current_active_tab(&chrome_state);
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Move tab response: {}", ipc_log_shape(body, &response));
-                let _ =
-                    chrome_proxy.send_event(UserEvent::SyncShelf(ShelfScope::Workspace));
-                let _ = chrome_proxy.send_event(UserEvent::SyncWorkspaces);
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                if let Some(ev) = tab_close_lifecycle::active_tab_change_event(&chrome_state, before) {
-                    let _ = chrome_proxy.send_event(ev);
-                }
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Move tab response", body, msg, &[UserEvent::SyncShelf(ShelfScope::Workspace), UserEvent::SyncWorkspaces, UserEvent::SyncTabs]);
             }
             IpcMessage::LockPage { .. } => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);
@@ -1792,14 +1769,7 @@ fn handle_chrome_ipc(
                 info!("Remove from focus blocklist response: {}", ipc_log_shape(body, &response));
             }
             IpcMessage::BlockAndClose { .. } => {
-                let before = tab_close_lifecycle::current_active_tab(&chrome_state);
-                let response = ipc::commands::handle_message(&chrome_state, msg);
-                info!("Block and close response: {}", ipc_log_shape(body, &response));
-                let _ = chrome_proxy.send_event(UserEvent::SyncTabs);
-                let _ = chrome_proxy.send_event(UserEvent::SyncBlocklist);
-                if let Some(ev) = tab_close_lifecycle::active_tab_change_event(&chrome_state, before) {
-                    let _ = chrome_proxy.send_event(ev);
-                }
+                tab_close_lifecycle::run_tab_mutation_ipc(&chrome_state, chrome_proxy, "Block and close response", body, msg, &[UserEvent::SyncTabs, UserEvent::SyncBlocklist]);
             }
             IpcMessage::GetBlocklist => {
                 let response = ipc::commands::handle_message(&chrome_state, msg);

@@ -49,6 +49,28 @@ pub(crate) fn clear_content_view(
     chrome.send_state("loading", "false".to_string());
 }
 
+/// Run a chrome IPC command that may close/move/shelve tabs or delete a workspace,
+/// emit `sync_events`, and if the active tab changed (or the last tab closed), emit
+/// `ShowSelectedTab` or `ClearContent`.
+pub(crate) fn run_tab_mutation_ipc(
+    state: &Arc<Mutex<AppState>>,
+    proxy: &tao::event_loop::EventLoopProxy<UserEvent>,
+    label: &str,
+    body: &str,
+    msg: crate::ipc::IpcMessage,
+    sync_events: &[UserEvent],
+) {
+    let before = current_active_tab(state);
+    let response = crate::ipc::commands::handle_message(state, msg);
+    tracing::info!("{label}: {}", crate::ipc_log_shape(body, &response));
+    for ev in sync_events {
+        let _ = proxy.send_event(ev.clone());
+    }
+    if let Some(ev) = active_tab_change_event(state, before) {
+        let _ = proxy.send_event(ev);
+    }
+}
+
 /// Auto-shelf expired tabs in Zen mode and return whether any tab was closed plus the
 /// event (if any) needed to update the content view (`ShowSelectedTab` or `ClearContent`).
 pub(crate) fn auto_shelf_expired_tabs(
