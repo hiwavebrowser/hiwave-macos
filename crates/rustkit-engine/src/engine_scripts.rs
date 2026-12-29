@@ -1420,6 +1420,8 @@ impl Engine {
                             info!(count, "Loaded images added by page scripts before load");
                             if let Err(e) = self.relayout_for(id, RelayoutCause::ImageLoaded { count }) {
                                 warn!(?e, "relayout after images added before load failed");
+                            } else {
+                                self.publish_script_layout(id, bindings);
                             }
                         }
                         Some(Err(e)) => warn!(?e, "Failed to load images added by page scripts"),
