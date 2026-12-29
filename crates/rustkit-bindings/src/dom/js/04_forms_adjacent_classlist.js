@@ -285,6 +285,7 @@
     var tlStr = String, tlSlice = uncurry(String.prototype.slice), tlCode = uncurry(String.prototype.charCodeAt);
     var tlTest = uncurry(RegExp.prototype.test), tlJoin = uncurry(Array.prototype.join), tlGet = Reflect.get;
     var tlCall = uncurry(Function.prototype.call), tlValues = uncurry(Array.prototype.values);
+    var tlKeys = uncurry(Array.prototype.keys), tlEntries = uncurry(Array.prototype.entries);
     var TL_SPACE = /[\t\n\f\r ]/, TL_INDEX = /^(0|[1-9][0-9]*)$/;
     function tlOf(list) {
         var st = mapGet(tlState, list);
@@ -429,7 +430,10 @@
     };
     // The iterator walks the cached token array itself. Safe only while that array is never
     // mutated after it is stored: every update builds a new array (tlWith/tlWithout/tlParse).
-    DOMTokenList.prototype[Symbol.iterator] = function () { return tlValues(tokens(tlOf(this))); };
+    DOMTokenList.prototype.values = function values() { return tlValues(tokens(tlOf(this))); };
+    DOMTokenList.prototype.keys = function keys() { return tlKeys(tokens(tlOf(this))); };
+    DOMTokenList.prototype.entries = function entries() { return tlEntries(tokens(tlOf(this))); };
+    DOMTokenList.prototype[Symbol.iterator] = DOMTokenList.prototype.values;
     var classLists = new WeakMap();
     getter(Element.prototype, 'classList', function () {
         slotOf(this);

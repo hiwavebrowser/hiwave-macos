@@ -193,6 +193,8 @@ mod web_match_media_tests;
 #[cfg(test)]
 mod mutation_observer_tests;
 #[cfg(test)]
+mod sprint_a_tests;
+#[cfg(test)]
 mod web_messaging_tests;
 #[cfg(test)]
 mod clock_parity_tests;
@@ -783,7 +785,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     var first = !Q;
     if (first) {
         Q = SHARED.timerQueue = objCreate(null);
-        Q.now = 0; Q.nextId = 1; Q.timers = objCreate(null); Q.count = 0;
+        Q.now = 0; Q.nextId = 1; Q.timers = objCreate(null); Q.count = 0; Q.timerNesting = 0;
         Q.pumps = objCreate(null); Q.pumpCount = 0;
         // A new page clock starts at 0: the recorder's copy too, or the first events of a page
         // loaded after another carried the last page's time.
@@ -1037,6 +1039,10 @@ const PAGE_LIFECYCLE_JS: &str = r#"
     function schedule(cb, ms, args, repeat, frame, task) {
         var delay = toNumber(ms) || 0;
         if (delay < 0) delay = 0;
+        // HTML §8.6 Timers: clamp nested timers deeper than 5 levels to >= 4 ms
+        // so zero-delay setTimeout/setInterval polling loops cannot spin at 100% CPU.
+        var nesting = (!frame && !task) ? ((Q.timerNesting | 0) + 1) : 0;
+        if (nesting > 5 && delay < 4) delay = 4;
         var id = Q.nextId++;
         var timer = objCreate(null);
         // A timer set outside a real turn's timer slice (a frame callback, an event handler, a network
@@ -1044,6 +1050,7 @@ const PAGE_LIFECYCLE_JS: &str = r#"
         // (LINKS-SLOW R1: a 10 ms timeout set after 8 ms of frame work ran 2 ms after it was set).
         var base = frame ? Q.now : Q.liveAt >= 0 ? liveNow() : Q.realTurn && !Q.det ? turnNow() : Q.now;
         timer.id = id; timer.seq = id; timer.due = base + delay; timer.cb = cb; timer.args = args;
+        timer.nesting = nesting;
         // LINKS-SLOW: in a real turn a timeout also keeps the page clock's reading when it is set
         // (`performance.now()`'s, on the tree's clock), and does not run until that clock has
         // moved its delay: the page never sees a timeout early, whatever the turn's real-time base
@@ -1220,6 +1227,8 @@ const PAGE_LIFECYCLE_JS: &str = r#"
             if (timer.every) {
                 // Only an interval's first run is held for the page clock; the rest keep its grid.
                 timer.setPage = undefined;
+                timer.nesting = (timer.nesting | 0) + 1;
+                if (timer.nesting > 5 && timer.every < 4) timer.every = 4;
                 timer.due += timer.every;
                 var from = liveNow();
                 if (timer.due <= from) {
@@ -1234,7 +1243,13 @@ const PAGE_LIFECYCLE_JS: &str = r#"
             else removeAt(best);
             ran++;
             if (timer.frame) { Q.frameDue = timer.due; runFrame(timer); }
-            else { if (FR) FR(3, timer.id, 0, Q.now); Q.taskFrom = Q.nextId; timer.run(timer); }
+            else {
+                if (FR) FR(3, timer.id, 0, Q.now);
+                Q.taskFrom = Q.nextId;
+                var prevNest = Q.timerNesting | 0;
+                Q.timerNesting = timer.nesting | 0;
+                try { timer.run(timer); } finally { Q.timerNesting = prevNest; }
+            }
         }
         return ran;
     }
@@ -3883,6 +3898,9 @@ impl DomBindings {
 
         // EventSource (HTML §9.2 Server-Sent Events).
         runtime.install_script(include_str!("web_eventsource.js"))?;
+
+        // IndexedDB (W3C IndexedDB 3.0 in-memory per-realm surface).
+        runtime.install_with_host(include_str!("web_idb.js"))?;
 
         // btoa/atob, escape/unescape, TextEncoder/TextDecoder (web_encoding.js).
         runtime.install_with_host(include_str!("web_encoding.js"))?;
