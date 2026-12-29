@@ -35,7 +35,7 @@ use crate::devtools_service::{
     ask_console as devtools_ask_console, ask_network as devtools_ask_network, watch as devtools_watch, DevtoolsCount, DevtoolsCounters,
 };
 use crate::inspector::Inspector;
-use crate::{DevtoolsAnswer, DevtoolsQuery, EngineBuilder, EngineViewId, PageCmd, PageEvent, PageInput};
+use crate::{DevtoolsAnswer, DevtoolsQuery, EngineBuilder, PageCmd, PageEvent, PageInput};
 
 /// `HIWAVE_CONTENT_THREAD=1` (or true/on/yes). Anything else, including an
 /// unset variable, leaves the page on the window thread.
@@ -80,8 +80,6 @@ struct Boot {
     /// The view's Inspector, for reads the page need not answer.
     inspector: Arc<Inspector>,
     devtools_counters: Arc<DevtoolsCounters>,
-    #[allow(dead_code)]
-    view: EngineViewId,
     thread: std::thread::ThreadId,
 }
 
@@ -287,7 +285,6 @@ impl ContentThread {
                         canceller,
                         inspector,
                         devtools_counters: endpoint.devtools_counters(),
-                        view,
                         thread: std::thread::current().id(),
                     }));
                     let (parked, unparked) = (Arc::clone(&progress), Arc::clone(&progress));

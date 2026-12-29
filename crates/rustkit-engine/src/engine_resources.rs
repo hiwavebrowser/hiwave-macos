@@ -289,7 +289,7 @@ impl layout_ctx::LayoutCtx {
     /// function of the text alone (no base URL; a `media` attribute is
     /// folded into the text by `style_sheet_text`), so a sheet whose
     /// text `view`'s cache has seen is taken from it instead of parsed
-    /// again (`RUSTKIT_SHEET_CACHE`). A cached sheet is shared with the
+    /// again. A cached sheet is shared with the
     /// cache: callers that change it take a copy (`Rc::unwrap_or_clone`).
     pub(crate) fn inline_sheets(
         &self,
@@ -2475,7 +2475,7 @@ impl Engine {
             info!(count = fonts_loaded, "Loaded web fonts");
         }
 
-        // Unless RUSTKIT_INCREMENTAL_RESTYLE=0: the sheets relayout records
+        // The sheets relayout records
         // each element's cascade and the images relayout below replays it.
         // Images change box sizes, not styles, and no script runs between
         // the two builds. A navigation that laid out undeferred has already

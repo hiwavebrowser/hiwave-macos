@@ -842,15 +842,7 @@ impl Engine {
             // `querySelector` fell back to the bindings' own, which does not
             // look inside a shadow tree), the microtask cap, and the view's
             // interrupt word, so a stop reaches a script running in a frame.
-            child.set_armed_max_job_iterations(armed_microtask_job_cap(&self.config));
-            let lay = self.views.get(&fid).map(|view| view.lay.clone());
-            child.set_selector_matcher(Rc::new(move |node, selector, checked| {
-                let _focus = lay
-                    .as_ref()
-                    .filter(|_| selector.contains(":focus"))
-                    .map(|lay| WalkFocusScope::enter(lay.focus_chain.borrow().clone(), lay.focus_visible.get()));
-                SelectorMatcher.node_matches(node, selector, checked)
-            }));
+            self.configure_script_access(fid, &child);
             if let Some(control) = self.views.get(&id).map(|view| view.control.clone()) {
                 child.set_view_control(Some(control));
             }
@@ -1059,7 +1051,7 @@ impl Engine {
                 let _ = child.fire_lifecycle_event(rustkit_bindings::LifecycleTarget::Window, "load");
             }
             if let Some(view) = self.views.get_mut(&id) {
-                view.frames.insert(request.node, FrameState { view: fid, url: target, scroll_index: Default::default() });
+                view.frames.insert(request.node, FrameState { view: fid, scroll_index: Default::default() });
                 view.frames_sized_at = None;
             }
             // The initial about:blank of a frame nothing listened to at

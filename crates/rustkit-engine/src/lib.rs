@@ -91,7 +91,7 @@ pub(crate) fn test_compositor() -> Result<Compositor, rustkit_compositor::Compos
 #[cfg(test)]
 #[path = "tests/test_gpu.rs"]
 pub(crate) mod test_gpu;
-use rustkit_core::{LoadEvent, NavigationRequest, NavigationStateMachine};
+use rustkit_core::{NavigationRequest, NavigationStateMachine};
 use rustkit_css::background::{
     parse_background_origin, parse_background_position,
     parse_background_repeat, parse_background_size, split_top_level_whitespace,
@@ -1340,6 +1340,9 @@ mod paint_only_web_font_tests;
 #[path = "tests/paint_style_read_tests.rs"]
 mod paint_style_read_tests;
 #[cfg(all(test, feature = "headless"))]
+#[path = "tests/animation_test_support.rs"]
+mod animation_test_support;
+#[cfg(all(test, feature = "headless"))]
 #[path = "tests/animation_layer_reset_tests.rs"]
 mod animation_layer_reset_tests;
 #[cfg(all(test, feature = "headless"))]
@@ -2097,7 +2100,6 @@ static SPARES_BUILT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64
 static SPARE_BUILD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// View state.
-#[allow(dead_code)]
 /// The document side of a subresource request (see
 /// [`Engine::subresource_referrer`]).
 #[derive(Debug, Clone, Default)]
@@ -2283,7 +2285,6 @@ struct DocState {
     /// that came from no response (`load_html`).
     http_status: Option<u16>,
     document: Option<Rc<Document>>,
-    #[allow(dead_code)]
     layout: Option<Rc<LayoutBox>>,
     /// Where `layout` has its `position: fixed` boxes that the scroll
     /// leaves in place (`LayoutBox::held_fixed_paths`), read when the
@@ -2294,9 +2295,7 @@ struct DocState {
     /// The view's display list, shared with the presenter's newest
     /// `FrameCommit` for it (`Arc`: one allocation, two owners; a new
     /// layout replaces it, nothing writes into it).
-    #[allow(dead_code)]
     display_list: Option<Arc<DisplayList>>,
-    #[allow(dead_code)]
     bindings: Option<DomBindings>,
     /// The canvases of the page's bindings, held apart from them: the
     /// display list reads what they drew while the page's own scripts have
@@ -2499,8 +2498,6 @@ struct FrameState {
     /// the parent's at the iframe's content box.
     view: EngineViewId,
     scroll_index: rustkit_renderer::ScrollIndex,
-    #[allow(dead_code)]
-    url: Url,
 }
 
 /// The display-list key of the iframe element `node`'s replaced box.
@@ -2629,8 +2626,6 @@ struct ViewState {
     /// so Stop on a loaded page still drops the decodes it has out while
     /// later images on the same document (and `nav_id`) decode normally.
     decode_epoch: u64,
-    #[allow(dead_code)]
-    nav_event_rx: mpsc::UnboundedReceiver<LoadEvent>,
     /// A listener cancelled the `pointerdown` of the press in progress:
     /// its `mousedown` and `mouseup` are not fired (Pointer Events §11.3).
     compat_mouse_suppressed: bool,
@@ -3127,12 +3122,10 @@ pub struct EngineConfig {
     pub script_network_rounds: u32,
     /// Same-origin `<iframe>` documents (nested browsing contexts, Stage 2
     /// of docs/diagnostics/2026-11-11/nested-browsing-contexts-plan.md).
-    /// Off by default: an iframe stays an empty box with `contentWindow`
-    /// null, as before.
+    /// Enabled by the macOS app. Other callers can opt in with `HIWAVE_NESTED_CONTEXTS=1`.
     pub nested_contexts: bool,
-    /// `WebAssembly` in every realm (WASM W1, docs/design/WASM-W1.md). Off
-    /// unless `HIWAVE_WEBASSEMBLY=1`: defining it changes what real pages do
-    /// (they take their wasm path), and W1 has stated gaps (no memory grow).
+    /// `WebAssembly` in every realm (WASM W1, docs/design/WASM-W1.md).
+    /// Enabled by the macOS app. Other callers can opt in with `HIWAVE_WEBASSEMBLY=1`.
     pub webassembly: bool,
     /// `WebSocket` in every realm with the script network. On unless `HIWAVE_WEBSOCKET=0`; to ship it off,
     /// make the default `== Some("1")`, as for `webassembly`.
@@ -3248,8 +3241,8 @@ impl Default for EngineConfig {
             network_silence_ms: 30_000,
             script_network_enabled: true,
             script_network_rounds: 8,
-            // Off unless `HIWAVE_NESTED_CONTEXTS=1`: the switch for trying
-            // frames in a built app or parity-capture before the flip.
+            // These switches control engine defaults. The macOS app explicitly
+            // enables both nested contexts and WebAssembly.
             nested_contexts: std::env::var("HIWAVE_NESTED_CONTEXTS").ok().as_deref() == Some("1"),
             webassembly: std::env::var("HIWAVE_WEBASSEMBLY").ok().as_deref() == Some("1"),
             web_socket: std::env::var("HIWAVE_WEBSOCKET").ok().as_deref() != Some("0"),
@@ -4574,7 +4567,9 @@ impl Engine {
         viewhost_id: ViewId,
         headless_bounds: Option<Bounds>,
     ) -> ViewState {
-        let (nav_tx, nav_rx) = mpsc::unbounded_channel();
+        // The engine publishes its own EngineEvents. Drop the unused core
+        // receiver immediately so load events cannot accumulate for the life of the view.
+        let (nav_tx, _) = mpsc::unbounded_channel();
         let navigation = NavigationStateMachine::new(nav_tx);
         ViewState {
             frames: HashMap::new(),
@@ -4669,7 +4664,6 @@ impl Engine {
             nav_id: 0,
             nav_signal: Arc::new(tokio::sync::Notify::new()),
             decode_epoch: 0,
-            nav_event_rx: nav_rx,
             compat_mouse_suppressed: false,
             wheel_gesture: None,
             scrollbar_drag: None,
@@ -5947,7 +5941,7 @@ mod error_response_tests;
 #[path = "tests/scroll_extent_tests.rs"]
 mod scroll_extent_tests;
 
-// ── `<style>` sheet cache and O(1) rule-index reuse (`RUSTKIT_SHEET_CACHE`) ──
+// ── `<style>` sheet cache and O(1) rule-index reuse ──
 #[cfg(test)]
 #[path = "tests/sheet_cache_tests.rs"]
 mod sheet_cache_tests;

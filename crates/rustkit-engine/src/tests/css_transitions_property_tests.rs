@@ -15,51 +15,7 @@
 //! the painted pixel at 50 ms. Here the samples are 0, 50 and 110 ms on the
 //! page's virtual clock.
 
-use super::*;
-use crate::script_net_tests::serve_routes;
-
-fn rt() -> tokio::runtime::Runtime {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-}
-
-fn load(page: &str) -> (Engine, EngineViewId, crate::script_net_tests::Server) {
-    let server = serve_routes(vec![("/", "text/html", page.to_string())]);
-    let mut engine = Engine::new(EngineConfig::default()).expect("engine");
-    let view = engine
-        .create_headless_view(Bounds {
-            x: 0,
-            y: 0,
-            width: 800,
-            height: 600,
-        })
-        .expect("view");
-    let url = Url::parse(&format!("http://127.0.0.1:{}/", server.port)).unwrap();
-    rt().block_on(engine.load_url(view, url)).expect("load_url");
-    (engine, view, server)
-}
-
-fn read(engine: &mut Engine, view: EngineViewId, expr: &str) -> String {
-    let value = engine
-        .execute_script(view, &format!("String({expr})"))
-        .unwrap();
-    value
-        .strip_prefix("String(\"")
-        .and_then(|v| v.strip_suffix("\")"))
-        .unwrap_or(&value)
-        .to_string()
-}
-
-fn pump(engine: &mut Engine, view: EngineViewId, total: u64, step: u64) {
-    let rt = rt();
-    let mut t = 0;
-    while t < total {
-        rt.block_on(engine.pump_live(view, step));
-        t += step;
-    }
-}
+use crate::animation_test_support::{load, pump, read};
 
 /// The oracle's page: `#h` 100x50 holding `#c` 50x20, `css` after, and
 /// `script` before the elements.

@@ -582,7 +582,7 @@ fn each_key_field_changed_alone_misses_and_answers_as_uncached() {
     rustkit_text::webfonts::clear();
 }
 
-/// Verify mode (RUSTKIT_TEXT_PASS_MEMO=verify) recomputes a hit and names the field that differs.
+/// Verify mode recomputes a hit and names the field that differs.
 #[test]
 #[should_panic(expected = "memo `width: ")]
 fn verify_mode_catches_a_wrong_entry_and_names_the_field() {

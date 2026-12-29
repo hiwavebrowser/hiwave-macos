@@ -386,8 +386,7 @@ fn a_sandboxed_frame_gets_no_frames_of_its_own() {
     assert_eq!(page.js("String(document.querySelector('iframe').contentWindow)"), r#"String("null")"#);
 }
 
-/// The switch (`HIWAVE_FRAME_SPARES=0`, the cost gate's spares-off arm and a
-/// way back): with spares off, a frame inserted by script has no window and
+/// With `EngineConfig::frame_spares` off, a frame inserted by script has no window and
 /// no document inside the insertion (frames on: the getters answer the
 /// attached window's, and there is none yet) and gets them at the next
 /// drain, exactly as before phase 2b.
