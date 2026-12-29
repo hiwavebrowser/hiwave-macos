@@ -3399,6 +3399,8 @@ mod tests {
             live_script_stop_ms: Some(30_000),
             follows_script_navigation: true,
             post_load_requests_live: true,
+            nested_contexts: true,
+            webassembly: true,
             system_clipboard: false,
             ..rustkit_engine::EngineConfig::default()
         };

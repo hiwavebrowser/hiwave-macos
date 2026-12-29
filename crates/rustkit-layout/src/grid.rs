@@ -6036,10 +6036,10 @@ fn apply_content_alignment(tracks: &mut [GridTrack], container_size: f32, gap: f
     }
 
     match alignment {
-        JustifyContent::Normal | JustifyContent::FlexStart => {
+        JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::Left => {
             // Tracks already at start, nothing to do
         }
-        JustifyContent::FlexEnd => {
+        JustifyContent::FlexEnd | JustifyContent::Right => {
             // Shift all tracks to end
             for track in tracks.iter_mut() {
                 track.position += free_space;

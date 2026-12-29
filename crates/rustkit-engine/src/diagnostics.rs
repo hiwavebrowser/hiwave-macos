@@ -1189,8 +1189,20 @@ fn style_record(
             "width" if border_box_sizing => Some(css_px(d.border_box().width)),
             "height" if border_box_sizing => Some(css_px(d.border_box().height)),
             "clear" => Some(kw(&s.clear)),
-            "min-width" => Some(len(&s.min_width, false)),
-            "min-height" => Some(len(&s.min_height, false)),
+            "min-width" => Some(if s.min_width_min_content {
+                "min-content".into()
+            } else if s.min_width_max_content {
+                "max-content".into()
+            } else {
+                len(&s.min_width, false)
+            }),
+            "min-height" => Some(if s.min_height_min_content {
+                "min-content".into()
+            } else if s.min_height_max_content {
+                "max-content".into()
+            } else {
+                len(&s.min_height, false)
+            }),
             "max-width" => Some(len(&s.max_width, true)),
             "max-height" => Some(len(&s.max_height, true)),
             // Resolved against the containing block in `insets`.

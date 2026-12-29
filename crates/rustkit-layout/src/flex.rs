@@ -1919,8 +1919,8 @@ pub(crate) fn place_static_position_children(
         // top of the padding box, not the content box.
         let free_main = used_inner_main - outer_main;
         let main_share = match container_justify {
-            JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::SpaceBetween => 0.0,
-            JustifyContent::FlexEnd => 1.0,
+            JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::Left | JustifyContent::SpaceBetween => 0.0,
+            JustifyContent::FlexEnd | JustifyContent::Right => 1.0,
             JustifyContent::Center
             | JustifyContent::SpaceAround
             | JustifyContent::SpaceEvenly => 0.5,
@@ -3251,11 +3251,11 @@ fn distribute_main_axis(
         free_space
     };
     let (initial_offset, spacing) = match justify_content {
-        JustifyContent::Normal | JustifyContent::FlexStart => (0.0, main_gap),
+        JustifyContent::Normal | JustifyContent::FlexStart | JustifyContent::Left => (0.0, main_gap),
         // `center` / `flex-end` place the signed space (auto margins take
         // none of a negative one, §9.5.12); the space-* values read the
         // clamped one, so they fall back to the start, as in Chromium.
-        JustifyContent::FlexEnd => (unsafe_space, main_gap),
+        JustifyContent::FlexEnd | JustifyContent::Right => (unsafe_space, main_gap),
         JustifyContent::Center => (unsafe_space / 2.0, main_gap),
         JustifyContent::SpaceBetween => {
             if line.items.len() > 1 {

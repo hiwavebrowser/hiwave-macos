@@ -77,3 +77,53 @@ pub(crate) fn apply_ua_control_defaults(
         }
     }
 }
+
+pub(crate) fn apply_min_width(
+    style: &mut rustkit_css::ComputedStyle,
+    value: &str,
+    parse: fn(&str) -> Option<rustkit_css::Length>,
+) {
+    let low = value.trim().to_ascii_lowercase();
+    let bare = low.strip_prefix("-webkit-").or_else(|| low.strip_prefix("-moz-")).unwrap_or(&low);
+    if bare == "min-content" {
+        style.min_width = rustkit_css::Length::Auto;
+        style.min_width_min_content = true;
+        style.min_width_max_content = false;
+        crate::container_query::note_width_value(style, 2, false, value);
+    } else if bare == "max-content" {
+        style.min_width = rustkit_css::Length::Auto;
+        style.min_width_min_content = false;
+        style.min_width_max_content = true;
+        crate::container_query::note_width_value(style, 2, false, value);
+    } else {
+        let length = parse(value);
+        crate::container_query::note_width_value(style, 2, length.is_some(), value);
+        if let Some(length) = length {
+            style.min_width = length;
+            style.min_width_min_content = false;
+            style.min_width_max_content = false;
+        }
+    }
+}
+
+pub(crate) fn apply_min_height(
+    style: &mut rustkit_css::ComputedStyle,
+    value: &str,
+    parse: fn(&str) -> Option<rustkit_css::Length>,
+) {
+    let low = value.trim().to_ascii_lowercase();
+    let bare = low.strip_prefix("-webkit-").or_else(|| low.strip_prefix("-moz-")).unwrap_or(&low);
+    if bare == "min-content" {
+        style.min_height = rustkit_css::Length::Auto;
+        style.min_height_min_content = true;
+        style.min_height_max_content = false;
+    } else if bare == "max-content" {
+        style.min_height = rustkit_css::Length::Auto;
+        style.min_height_min_content = false;
+        style.min_height_max_content = true;
+    } else if let Some(length) = parse(value) {
+        style.min_height = length;
+        style.min_height_min_content = false;
+        style.min_height_max_content = false;
+    }
+}
