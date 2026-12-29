@@ -7,6 +7,10 @@ async fn fetch_in_turn(loader: &ResourceLoader, request: Request) -> Result<rust
     fetched.unwrap_or(Err(NetError::Timeout(LIVE_REQUEST_TIMEOUT)))
 }
 
+fn live_frame_slice_spent(turn_began: std::time::Instant, did_work: bool) -> bool {
+    did_work && turn_began.elapsed() >= std::time::Duration::from_millis(LIVE_FRAME_MS)
+}
+
 impl Engine {
     /// One turn of the live loop for a loaded page: run the timers that came
     /// due in the `elapsed_ms` since the last turn, answer what the page
@@ -1741,9 +1745,11 @@ impl Engine {
                 .await
                 .into_iter();
             while !net_panicked && !script_js_exhausted() && !script_js_resume_would_be_stopped() {
-                let Some((request_id, outcome)) = answers.next() else {
+                if live_frame_slice_spent(turn_began, out.timers_ran > 0 || out.requests > 0) {
+                    if answers.len() > 0 { out.yielded_for_frame = true; }
                     break;
-                };
+                }
+                let Some((request_id, outcome)) = answers.next() else { break; };
                 out.requests += 1;
                 script_net::log_live_handoff(&outcome, "delivered");
                 let (delivered, stopped) = with_script_js(bindings, || {
@@ -1856,9 +1862,11 @@ impl Engine {
                     .await
                     .into_iter();
                 while !script_js_exhausted() && !script_js_resume_would_be_stopped() {
-                    let Some((wanted, outcome)) = arrived.next() else {
+                    if live_frame_slice_spent(turn_began, out.timers_ran > 0 || out.requests > 0) {
+                        if arrived.len() > 0 { out.yielded_for_frame = true; }
                         break;
-                    };
+                    }
+                    let Some((wanted, outcome)) = arrived.next() else { break; };
                     out.requests += 1;
                     supplied_modules = true;
                     let (supplied, _) = with_script_js(bindings, || {
@@ -1916,18 +1924,12 @@ impl Engine {
             // The open tail already ran its one script for this turn.
             if view.doc.load_tail.is_none() {
                 let (inserted, sizes) = (view.doc.live_inserted.clone(), view.doc.script_sizes.clone());
-                let execute = !script_js_exhausted();
-                let found = script_net::drive_inserted_scripts(
-                    bindings,
-                    loader.clone(),
-                    &referrer,
-                    &inspector,
-                    &inserted,
-                    &sizes,
-                    tokio::time::Instant::now(),
-                    execute,
-                )
-                .await;
+                let slice_end = turn_began + std::time::Duration::from_millis(LIVE_FRAME_MS);
+                let found = script_net::drive_inserted_scripts_in_slice(
+                    bindings, &loader, &referrer, &inspector, &inserted, &sizes,
+                    !script_js_exhausted(), slice_end, out.timers_ran > 0 || out.requests > 0,
+                );
+                out.yielded_for_frame |= found.yielded;
                 out.requests += found.requests;
                 threw.extend(found.threw.into_iter().map(|message| ("network", ScriptOutcome::Threw(message))));
                 if found.poisoned {

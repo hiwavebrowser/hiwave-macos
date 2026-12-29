@@ -142,6 +142,8 @@ pub(crate) struct Pump {
     pub rounds: u32,
     /// What each inserted script did, for the script log.
     pub records: Vec<crate::ScriptRecord>,
+    /// True when ready inserted scripts remain queued after yielding for the frame slice.
+    pub yielded: bool,
 }
 
 /// Run take / fetch / deliver rounds until the queue is empty or `rounds`
@@ -1592,6 +1594,54 @@ pub(crate) fn drive_at_most_one(
         scripts.abandon();
     }
     out
+}
+
+/// Run arrived inserted scripts within a live turn's frame slice without
+/// waiting for pending fetches. Stops once `slice_end` has passed (after
+/// running at least one script when `had_prior_work` is false) and sets
+/// `out.yielded` when ready scripts remain queued for the next turn.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn drive_inserted_scripts_in_slice(
+    bindings: &DomBindings,
+    loader: &Arc<ResourceLoader>,
+    referrer: &crate::SubresourceReferrer,
+    inspector: &Arc<Inspector>,
+    scripts: &InsertedScripts,
+    sizes: &crate::script_sizes::ScriptSizes,
+    execute: bool,
+    slice_end: std::time::Instant,
+    had_prior_work: bool,
+) -> Pump {
+    let mut out = Pump::default();
+    let mut ran = 0u32;
+    loop {
+        if !enqueue_inserted(bindings, loader, referrer, inspector, scripts) {
+            out.poisoned = true;
+            scripts.abandon();
+            return out;
+        }
+        if !scripts.has_jobs() || !execute || super::script_js_exhausted() || !scripts.has_ready() {
+            return out;
+        }
+        if (had_prior_work || ran > 0) && std::time::Instant::now() >= slice_end {
+            out.yielded = true;
+            return out;
+        }
+        ran += 1;
+        out.rounds += 1;
+        if run_inserted(bindings, inspector, scripts, sizes, &mut out) {
+            scripts.abandon();
+            return out;
+        }
+        if ran >= MAX_INSERTED_SCRIPT_ROUNDS {
+            if !enqueue_inserted(bindings, loader, referrer, inspector, scripts) {
+                out.poisoned = true;
+                scripts.abandon();
+            }
+            out.yielded = scripts.has_ready();
+            return out;
+        }
+    }
 }
 
 /// Fetch and run the external classic scripts the page inserted
