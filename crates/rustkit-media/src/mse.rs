@@ -138,6 +138,44 @@ impl TrackBuffer {
         2.0 * self.longest
     }
 
+    /// Incrementally append `prev_len..self.frames.len()` to `dts_index` in O(K log K)
+    /// when the new frames' `(config, dts)` keys all sort at or after the previous tail,
+    /// falling back to a full rebuild only on out-of-order / mid-stream inserts.
+    fn extend_dts_index(&mut self, prev_len: usize) {
+        if !self.video {
+            return;
+        }
+        let n = self.frames.len();
+        if prev_len == 0 || self.dts_index.len() != prev_len {
+            self.rebuild_dts_index();
+            return;
+        }
+        let frames = &self.frames;
+        let last_idx = self.dts_index[prev_len - 1];
+        let last_key = (frames[last_idx].config, frames[last_idx].dts);
+        let mut new_indices: Vec<usize> = (prev_len..n).collect();
+        new_indices.sort_by(|&a, &b| {
+            frames[a]
+                .config
+                .cmp(&frames[b].config)
+                .then_with(|| frames[a].dts.total_cmp(&frames[b].dts))
+        });
+        let monotonic = new_indices.first().is_none_or(|&first| {
+            let k = (frames[first].config, frames[first].dts);
+            last_key.0 < k.0 || (last_key.0 == k.0 && last_key.1 <= k.1)
+        });
+        if !monotonic {
+            self.rebuild_dts_index();
+            return;
+        }
+        self.pts_to_dts_pos.resize(n, 0);
+        for &frame_idx in &new_indices {
+            let pos = self.dts_index.len();
+            self.dts_index.push(frame_idx);
+            self.pts_to_dts_pos[frame_idx] = pos;
+        }
+    }
+
     fn rebuild_dts_index(&mut self) {
         if !self.video {
             return;
@@ -424,6 +462,7 @@ impl SourceBuffer {
             let before = left(t.frames.iter().filter(|f| f.pts < from).max_by(by_start));
             let after = left(mine.iter().max_by(by_start));
             let mut mine = mine;
+            let prev_len = t.frames.len();
             let append_at_end = t.frames.last().is_none_or(|last| last.pts <= from);
             if append_at_end {
                 mine.sort_by(|a, b| a.pts.total_cmp(&b.pts));
@@ -433,7 +472,11 @@ impl SourceBuffer {
                 t.frames.sort_by(|a, b| a.pts.total_cmp(&b.pts));
             }
             add_span(&mut t.ranges, (group_start.min(from), to), before, after);
-            t.rebuild_dts_index();
+            if append_at_end {
+                t.extend_dts_index(prev_len);
+            } else {
+                t.rebuild_dts_index();
+            }
         }
         Ok(count)
     }
@@ -618,6 +661,14 @@ impl SourceBuffer {
         Some((codec, gop[..=at].to_vec(), pts))
     }
 
+    /// Presentation time of the video frame shown at `t`, with zero allocations.
+    /// Returns `None` when no buffered range covers `t`.
+    pub fn video_pts_at(&self, t: f64) -> Option<f64> {
+        let track = self.tracks.iter().find(|t| t.video)?;
+        let idx = find_video_frame_idx(track, t)?;
+        Some(track.frames[idx].pts)
+    }
+
     /// Full GOP slice containing the video frame at `t`: the decoder configuration, all
     /// frames from the sync frame through the end of that GOP (before the next sync frame)
     /// in decode order, the decode-order index of the shown frame within the slice, and
@@ -625,24 +676,9 @@ impl SourceBuffer {
     /// shrinking the slice on P-frames and lets the decoder feed ahead to flush reordered
     /// reference pictures.
     pub fn video_gop(&self, t: f64) -> Option<(&Codec, Vec<&CodedFrame>, usize, f64)> {
-        const EPS: f64 = 1e-6;
         let track = self.tracks.iter().find(|t| t.video)?;
         let frames = &track.frames;
-        let range = range_at(&track.ranges, t, track.near())?;
-        // `frames` is sorted by presentation time (`pts`). Find the last frame with
-        // `pts <= t + EPS` whose interval covers `t`, falling back to the first frame
-        // after `t` inside `range`.
-        let hi = frames.partition_point(|f| f.pts <= t + EPS);
-        let shown_idx = frames[..hi]
-            .iter()
-            .rposition(|f| t < f.pts + f.duration.max(EPS) + EPS)
-            .or_else(|| {
-                let lo = frames.partition_point(|f| f.pts <= t);
-                frames[lo..]
-                    .first()
-                    .filter(|f| f.pts < range.1)
-                    .map(|_| lo)
-            })?;
+        let shown_idx = find_video_frame_idx(track, t)?;
         let shown = &frames[shown_idx];
         let dts_pos = *track.pts_to_dts_pos.get(shown_idx)?;
         let dts_index = &track.dts_index;
@@ -673,6 +709,20 @@ impl SourceBuffer {
         let gop: Vec<&CodedFrame> = dts_index[start..end].iter().map(|&idx| &frames[idx]).collect();
         Some((codec, gop, dts_pos - start, shown.pts))
     }
+}
+
+fn find_video_frame_idx(track: &TrackBuffer, t: f64) -> Option<usize> {
+    const EPS: f64 = 1e-6;
+    let frames = &track.frames;
+    let range = range_at(&track.ranges, t, track.near())?;
+    let hi = frames.partition_point(|f| f.pts <= t + EPS);
+    frames[..hi]
+        .iter()
+        .rposition(|f| t < f.pts + f.duration.max(EPS) + EPS)
+        .or_else(|| {
+            let lo = frames.partition_point(|f| f.pts <= t);
+            frames[lo..].first().filter(|f| f.pts < range.1).map(|_| lo)
+        })
 }
 
 /// A MediaSource's `buffered`: the intersection of its buffers' ranges. Once ended,

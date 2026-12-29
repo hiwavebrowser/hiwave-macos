@@ -111,13 +111,24 @@ static FRAMES: std::sync::LazyLock<Mutex<HashMap<String, (Arc<RgbaFrame>, bool)>
 
 fn post_frame(key: &str, frame: RgbaFrame) {
     if let Ok(mut frames) = FRAMES.lock() {
-        frames.insert(key.to_string(), (Arc::new(frame), true));
+        if let Some((prev, _)) = frames.insert(key.to_string(), (Arc::new(frame), true)) {
+            if let Ok(old) = Arc::try_unwrap(prev) {
+                rustkit_media::host::recycle_frame_buffer(old.rgba);
+            }
+        }
     }
 }
 
 fn forget_frame(key: &str) {
     if let Ok(mut frames) = FRAMES.lock() {
-        frames.remove(key);
+        if let Some((prev, _)) = frames.remove(key) {
+            if let Ok(old) = Arc::try_unwrap(prev) {
+                rustkit_media::host::recycle_frame_buffer(old.rgba);
+            }
+        }
+        if frames.is_empty() {
+            rustkit_media::host::clear_frame_buffer_pool();
+        }
     }
 }
 
@@ -340,18 +351,21 @@ fn decode_shown(
     if !d.pictures.iter().any(|(t, _)| near(*t)) {
         let need = (shown_idx + 1).min(gop.len());
         let limit = (shown_idx + 1 + MSE_REORDER_AHEAD).min(gop.len());
-        while d.fed < limit {
+        if d.fed < need {
+            let batch = &gop[d.fed..need];
+            d.fed = need;
+            let res = if batch.len() > 1 { d.vt.decode_batch_since(batch, min_pts) } else { d.vt.decode_since(batch[0], min_pts) };
+            match res {
+                Ok(pictures) => d.pictures.extend(pictures),
+                Err(_) => { *decoder = None; return Err(Undecodable); }
+            }
+        }
+        while d.fed < limit && !d.pictures.iter().any(|(t, _)| near(*t)) {
             let frame = gop[d.fed];
             d.fed += 1;
             match d.vt.decode_since(frame, min_pts) {
                 Ok(pictures) => d.pictures.extend(pictures),
-                Err(_) => {
-                    *decoder = None;
-                    return Err(Undecodable);
-                }
-            }
-            if d.fed >= need && d.pictures.iter().any(|(t, _)| near(*t)) {
-                break;
+                Err(_) => { *decoder = None; return Err(Undecodable); }
             }
         }
         // Trailing reference frame at the end of a GOP: flush VideoToolbox's DPB.
@@ -373,29 +387,36 @@ fn decode_shown(
     else {
         return Ok(None);
     };
-    // Move the selected frame out before `retain` drops frames behind `pts` — avoids
+    // Move the selected frame out before dropping frames behind `pts` — avoids
     // cloning an 8–33 MiB RGBA buffer on every MSE video frame.
     let picture = d.pictures.swap_remove(at).1;
     d.last_pts = pts;
-    // What is behind the shown frame is not shown again going forward.
-    d.pictures.retain(|(t, _)| *t > pts + 1e-3);
+    // What is behind the shown frame is not shown again going forward; recycle buffers.
+    let mut i = 0;
+    while i < d.pictures.len() {
+        if d.pictures[i].0 <= pts + 1e-3 {
+            let (_, old) = d.pictures.swap_remove(i);
+            rustkit_media::host::recycle_frame_buffer(old.rgba);
+        } else {
+            i += 1;
+        }
+    }
     if d.pictures.len() > 1 {
         d.pictures.sort_by(|a, b| a.0.total_cmp(&b.0));
-    }
-    if d.pictures.len() > MSE_PICTURES_KEPT {
-        d.pictures.truncate(MSE_PICTURES_KEPT);
     }
     let mut kept_bytes = 0usize;
     let mut keep_n = 0usize;
     for (_, pic) in &d.pictures {
         let bytes = pic.rgba.len();
-        if keep_n >= 2 && kept_bytes.saturating_add(bytes) > MSE_PICTURES_BUDGET {
+        if keep_n >= MSE_PICTURES_KEPT || (keep_n >= 2 && kept_bytes.saturating_add(bytes) > MSE_PICTURES_BUDGET) {
             break;
         }
         kept_bytes = kept_bytes.saturating_add(bytes);
         keep_n += 1;
     }
-    d.pictures.truncate(keep_n);
+    for (_, old) in d.pictures.drain(keep_n..) {
+        rustkit_media::host::recycle_frame_buffer(old.rgba);
+    }
     Ok(Some(picture))
 }
 
@@ -1362,7 +1383,7 @@ impl MediaElements {
     /// decode error ([`MediaElements::mse_decode_error`]).
     pub(crate) fn show_mse_frames(
         &mut self,
-        with_video: impl Fn(u32, f64, &mut dyn FnMut(&Codec, &[&CodedFrame], usize, f64)),
+        with_video: impl Fn(u32, f64, Option<f64>, &mut dyn FnMut(&Codec, &[&CodedFrame], usize, f64)),
     ) {
         let mut posted = false;
         let mut failed = Vec::new();
@@ -1381,7 +1402,7 @@ impl MediaElements {
             if !e.video || e.state.ready_state < 2 || e.state.error.is_some() {
                 continue;
             }
-            with_video(*id, e.state.current_time, &mut |codec, gop, shown_idx, pts| {
+            with_video(*id, e.state.current_time, *shown, &mut |codec, gop, shown_idx, pts| {
                 if *shown == Some(pts) {
                     return;
                 }
@@ -1466,9 +1487,23 @@ impl MediaElements {
                 }
             }
             let (source_ended, near) = (*source_ended, *near);
+            #[cfg(target_os = "macos")]
+            let audio_clock = audio.as_ref().and_then(|a| {
+                (a.running && a.starting.is_none() && !a.unheard && a.out.rendering())
+                    .then(|| a.out.time())
+                    .filter(|ac| ac.is_finite() && *ac >= 0.0)
+            });
+            #[cfg(not(target_os = "macos"))]
+            let audio_clock: Option<f64> = None;
             let rate = e.play.rate.filter(|r| r.is_finite()).unwrap_or(1.0);
             let t = e.state.current_time;
-            let next = (t + (now - at) * rate).max(0.0);
+            let wall_next = (t + (now - at) * rate).max(0.0);
+            // Lock MSE video playback position to the hardware AAC render synchronizer
+            // clock when audio is actively rendering to eliminate A/V drift & hard seeks.
+            let next = match audio_clock {
+                Some(ac) if (ac - wall_next).abs() < 0.25 && ac >= t - 0.05 => ac.max(t),
+                _ => wall_next,
+            };
             let range_end = rustkit_media::mse::range_at(&e.state.buffered, t, near).map(|r| r.1);
             let duration = e.state.duration.filter(|d| d.is_finite());
             if let (true, Some(d)) = (source_ended, duration) {
@@ -1850,6 +1885,7 @@ impl MediaElements {
             match url::Url::parse(&url) {
                 Ok(url) => {
                     let source = rustkit_media::avf::MediaSource::new();
+                    source.set_on_want(Arc::new(crate::script_net::poke_live_turn));
                     entry.stage = Stage::Loading {
                         probe: rustkit_media::avf::Probe::start(source.clone()),
                         source,
@@ -1992,7 +2028,10 @@ impl MediaElements {
                     self.queue(node, "suspend");
                 }
             }
-            Stage::Playing { player, .. } => player.feed.bytes_changed(),
+            Stage::Playing { source, player, .. } => {
+                source.evict_to(PLAY_HOLD);
+                player.feed.bytes_changed();
+            }
             _ => {}
         }
     }
@@ -2568,6 +2607,13 @@ impl MediaElements {
         }
     }
 
+    /// Whether any media element is currently playing (not paused, has data).
+    pub(crate) fn is_playing_video(&self) -> bool {
+        self.elements
+            .values()
+            .any(|e| e.video && !e.state.paused && e.state.ready_state >= 2 && e.state.error.is_none())
+    }
+
     /// The elements whose state changed with no event this turn: their state, to push
     /// with no event (a playing element's `currentTime`).
     pub(crate) fn take_quiet_states(&mut self) -> Vec<(usize, String)> {
@@ -2590,6 +2636,23 @@ pub(crate) async fn settle_keyed<T>(
 ) -> Vec<T> {
     let mut done = Vec::new();
     if in_flight.is_empty() {
+        return done;
+    }
+    if slice.is_zero() {
+        std::future::poll_fn(|cx| {
+            let mut i = 0;
+            while i < in_flight.len() {
+                match std::future::Future::poll(in_flight[i].2.as_mut(), cx) {
+                    std::task::Poll::Ready(outcome) => {
+                        drop(in_flight.remove(i));
+                        done.push(outcome);
+                    }
+                    std::task::Poll::Pending => i += 1,
+                }
+            }
+            std::task::Poll::Ready(())
+        })
+        .await;
         return done;
     }
     let pause = tokio::time::sleep(slice);

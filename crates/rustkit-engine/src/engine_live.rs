@@ -1754,7 +1754,12 @@ impl Engine {
             // over waits, in order, for the next turn. Callbacks shelved
             // when the load's script budget ran out are waiting here too.
             let _ = bindings.unshelve_net_requests();
-            let mut answers = script_net::settle_live(live_requests, LIVE_NETWORK_SLICE)
+            let net_slice = if view.doc.media.is_playing_video() {
+                std::time::Duration::ZERO
+            } else {
+                LIVE_NETWORK_SLICE
+            };
+            let mut answers = script_net::settle_live(live_requests, net_slice)
                 .await
                 .into_iter();
             while !net_panicked && !script_js_exhausted() && !script_js_resume_would_be_stopped() {
