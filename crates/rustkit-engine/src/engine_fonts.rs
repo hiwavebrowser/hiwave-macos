@@ -455,6 +455,131 @@ impl Engine {
         n
     }
 
+    /// Filter `view_font_face_rules(id)` down to faces actually demanded by the document's CSS
+    /// `font-family` declarations and text/CSS-`content` codepoints (`unicode-range`).
+    pub(crate) fn demanded_font_face_rules(&self, id: EngineViewId) -> Vec<rustkit_css::FontFaceRule> {
+        let rules = self.view_font_face_rules(id);
+        let Some(view) = self.views.get(&id) else {
+            return rules;
+        };
+        let Some(document) = view.document.as_ref() else {
+            return rules;
+        };
+        let inline = self
+            .lctx
+            .inline_sheets(document, Some(&view.lay), self.config.javascript_enabled);
+        let mut sheet_refs: Vec<&Stylesheet> = Vec::with_capacity(inline.len() + view.external_stylesheets.len());
+        for (_, s) in &inline {
+            sheet_refs.push(s.as_ref());
+        }
+        for s in view.external_stylesheets.iter() {
+            sheet_refs.push(s);
+        }
+        crate::load_schedule::filter_demanded_font_faces(document.as_ref(), &sheet_refs, rules)
+    }
+
+    /// Spawn demanded remote `@font-face` fetches onto the background `rustkit-net` runtime into
+    /// `view.live_fonts` so first paint and script execution never block on remote web fonts.
+    pub(crate) fn start_live_remote_web_fonts(
+        &mut self,
+        id: EngineViewId,
+        rules: Vec<rustkit_css::FontFaceRule>,
+    ) -> usize {
+        let base = self.views.get(&id).and_then(|v| v.url.clone());
+        let partition = self.font_site(id);
+        let deadline = self.subresource_deadline();
+        let referrer = self.subresource_referrer(id);
+        let inspector = self.views.get(&id).map(|v| v.inspector.clone());
+        let loader = self.loader.clone();
+
+        let mut targets = Vec::new();
+        {
+            let Some(view) = self.views.get_mut(&id) else {
+                return 0;
+            };
+            for rule in rules {
+                let face = Self::layout_font_face(&rule);
+                let key = rustkit_layout::FontCacheKey::new(partition.clone(), &face);
+                if self.lctx.font_loader.is_loaded_key(&key) || self.lctx.font_loader.is_failed(&key) {
+                    continue;
+                }
+                if let FontSource::Remote(url) = resolve_font_source(base.as_ref(), &rule.src) {
+                    if view.fonts_requested.insert(url.clone()) {
+                        targets.push((key, rule.family, url));
+                    }
+                }
+            }
+        }
+        let count = targets.len();
+        if count == 0 {
+            return 0;
+        }
+        let mut started: Vec<script_net::LiveFuture<(rustkit_layout::FontCacheKey, String, Result<Vec<u8>, String>)>> =
+            Vec::with_capacity(count);
+        for (key, family, url) in targets {
+            let loader = loader.clone();
+            let referrer = referrer.clone();
+            let inspector = inspector.clone();
+            let family_for_task = family.clone();
+            let key_fallback = key.clone();
+            let work = async move {
+                info!(%family_for_task, url = %url_for_log(&url), "Loading web font (async)");
+                let load = async {
+                    let guard = inspector
+                        .as_ref()
+                        .and_then(|i| i.begin_request(&url, "GET", ResourceType::Font, Some("css")))
+                        .map(|g| g.over_budget_at(deadline, "subresource budget spent"));
+                    match loader.fetch(referrer.get_for(url.clone(), RequestDestination::Font)).await {
+                        Ok(response) if response.ok() => {
+                            let received = guard.map(|g| g.received(&response));
+                            match response.bytes().await {
+                                Ok(bytes) => {
+                                    if let Some(received) = received {
+                                        received.read(bytes.len());
+                                    }
+                                    Ok(bytes.to_vec())
+                                }
+                                Err(e) => {
+                                    if let Some(received) = received {
+                                        received.fail(FailureStage::Connect, "body cut off");
+                                    }
+                                    Err(format!("Failed to read web font body: {e:?}"))
+                                }
+                            }
+                        }
+                        Ok(response) => {
+                            if let Some(guard) = guard {
+                                guard.received(&response).unread();
+                            }
+                            Err(format!("Failed to fetch web font: status {}", response.status))
+                        }
+                        Err(e) => {
+                            inspector::fail_net(guard, &e);
+                            Err(format!("Failed to fetch web font: {e:?}"))
+                        }
+                    }
+                };
+                let outcome = tokio::time::timeout_at(deadline, load)
+                    .await
+                    .unwrap_or_else(|_| Err("Web font over the subresource budget".to_string()));
+                (key, family_for_task, outcome)
+            };
+            let fut: script_net::LiveFuture<_> = match script_net::spawn_on_net(work) {
+                Ok(spawned) => Box::pin(async move {
+                    spawned.await.unwrap_or_else(|| {
+                        (key_fallback, family, Err("web font task panicked".to_string()))
+                    })
+                }),
+                Err(inline) => Box::pin(inline),
+            };
+            started.push(fut);
+        }
+        if let Some(view) = self.views.get_mut(&id) {
+            view.live_fonts.extend(started);
+        }
+        count
+    }
+
     /// Fetch the view's http(s)-sourced faces. Returns how many newly loaded.
     pub(crate) async fn load_remote_web_fonts(
         &self,

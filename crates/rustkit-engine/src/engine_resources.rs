@@ -513,6 +513,7 @@ pub(crate) fn style_preload_href(link: &Node) -> Option<&str> {
 impl Engine {
 
     /// The URLs of the document's stylesheet links, in document order.
+    #[cfg(test)]
     pub(crate) fn discover_external_stylesheets(
         &self,
         document: &Document,
@@ -721,13 +722,10 @@ impl Engine {
 
         let base_url = view.base_url();
         let base_url = base_url.as_ref();
+        let viewport = self.view_viewport(id);
         let links = self.discover_stylesheet_links(document.as_ref(), base_url);
-        let mut seen: std::collections::HashSet<SheetRequest> = std::collections::HashSet::new();
-        let requests: Vec<SheetRequest> = links
-            .iter()
-            .filter(|link| seen.insert(link.request.clone()))
-            .map(|link| link.request.clone())
-            .collect();
+        let (seen, blocking_requests, nonblocking_requests) =
+            Self::partition_stylesheet_links(document.as_ref(), &links, viewport);
 
         // link_sheets reconstructs the cascade from the links in document order.
         // Refill a network slot as soon as any sheet completes.
@@ -736,19 +734,31 @@ impl Engine {
 
         let deadline = self.subresource_deadline();
         let referrer = self.subresource_referrer(id);
-        let fetches = requests
+        let mut late = self.spawn_nonblocking_stylesheets(
+            id,
+            nonblocking_requests,
+            &referrer,
+            deadline,
+            &view.inspector,
+            view.url.as_ref(),
+        );
+        let fetches = blocking_requests
             .into_iter()
             .map(|request| {
                 let mut get = referrer.get_for(request.url.clone(), RequestDestination::Style);
                 get.blob = self.blob_of(id, &request.url);
-                let mut fetch: script_net::LiveFuture<Option<Stylesheet>> = Box::pin(Self::fetch_stylesheet(
+                let work = Self::fetch_stylesheet(
                     self.loader.clone(),
                     view.inspector.clone(),
                     get,
                     request.clone(),
                     deadline,
                     view.url.clone(),
-                ));
+                );
+                let mut fetch: script_net::LiveFuture<Option<Stylesheet>> = match script_net::spawn_on_net(work) {
+                    Ok(spawned) => Box::pin(async move { spawned.await.flatten() }),
+                    Err(inline) => Box::pin(inline),
+                };
                 async move {
                     match tokio::time::timeout_at(deadline, &mut fetch).await {
                         Ok(sheet) => (request, Ok(sheet)),
@@ -764,7 +774,6 @@ impl Engine {
             .collect()
             .await;
         let mut sheets = std::collections::HashMap::new();
-        let mut late = Vec::new();
         for (request, outcome) in fetched {
             match outcome {
                 Ok(sheet) => {
@@ -906,8 +915,14 @@ impl Engine {
                 deadline,
                 page.clone(),
             );
-            let request = request.clone();
-            view.live_sheets.push(Box::pin(async move { (request, fetch.await) }));
+            let req_for_task = request.clone();
+            let req_fallback = request.clone();
+            let work = async move { (req_for_task, fetch.await) };
+            let fut: script_net::LiveFuture<(SheetRequest, Option<Stylesheet>)> = match script_net::spawn_on_net(work) {
+                Ok(spawned) => Box::pin(async move { spawned.await.unwrap_or((req_fallback, None)) }),
+                Err(inline) => Box::pin(inline),
+            };
+            view.live_sheets.push(fut);
         }
         view.style_preloads = preloads;
         // A move past an inline sheet (or a remove and reinsert) can
@@ -1134,6 +1149,7 @@ impl Engine {
         let base_url = base_url.as_ref();
         let env = image_env_of(&self.config, self.view_viewport(id));
         let mut elements = Self::img_elements(document.as_ref(), base_url, &env);
+        self.retain_visible_or_eager_images(id, document.as_ref(), &mut elements);
         // The URLs the document itself shows, when an `<img>` outside it
         // asks for one too (E54): what only such an element asks for is
         // fetched, and no layout follows its arrival.
@@ -2370,6 +2386,7 @@ impl Engine {
         // Found by Athena on hiwave-windows (her #54 -> #59) and reported
         // across the fleet; this tree is the one she ported the shape FROM,
         // so it had the defect first.
+        self.warm_preconnect_origins(id);
         let sheets = wgate::bucket(wgate::HoldBucket::Sheets);
         let Some(external_stylesheets) =
             nav_cancel::unless_cancelled(watch, self.load_external_stylesheets_slotted(id)).await
@@ -2410,16 +2427,27 @@ impl Engine {
             info!("No external stylesheets on this document — cleared the previous document's");
         }
 
-        // Web fonts: faces declared in the external sheets that just arrived
-        // (plus any inline data: faces not yet loaded), then the network ones.
+        // Web fonts: demand-filtered to families/unicode-ranges actually referenced by the document.
+        // Local data: fonts load synchronously; remote fonts run asynchronously in live mode so
+        // first paint and scripts never stall on CDN font latency.
         let fonts = wgate::bucket(wgate::HoldBucket::Fonts);
-        let rules = self.view_font_face_rules(id);
+        let all_rules = self.view_font_face_rules(id);
         let base = self.views.get(&id).and_then(|v| v.url.as_ref());
-        let local_fonts = self.load_local_web_fonts_from(&self.font_site(id), base, &rules);
-        let Some(remote_fonts) =
-            nav_cancel::unless_cancelled(watch, self.load_remote_web_fonts(id, rules)).await
-        else {
-            return Ok(());
+        let local_fonts = self.load_local_web_fonts_from(&self.font_site(id), base, &all_rules);
+        let rules = self.demanded_font_face_rules(id);
+        let remote_fonts = if self.config.post_load_requests_live {
+            let queued = self.start_live_remote_web_fonts(id, rules);
+            if queued > 0 {
+                debug!(count = queued, "Started demanded remote web fonts asynchronously");
+            }
+            0
+        } else {
+            let Some(n) =
+                nav_cancel::unless_cancelled(watch, self.load_remote_web_fonts(id, rules)).await
+            else {
+                return Ok(());
+            };
+            n
         };
         drop(fonts);
         let fonts_loaded = local_fonts + remote_fonts;
@@ -2456,8 +2484,22 @@ impl Engine {
             tokio::task::yield_now().await;
         }
 
-        // Load images
+        // Load images: in live app mode, start markup image fetches on `rustkit-net` and let them
+        // stream into `view.live_images` so scripts and interaction are never blocked on images.
         if nav_cancel::cancelled(watch) {
+            return Ok(());
+        }
+        if self.config.post_load_requests_live {
+            if let Ok(Some(plan)) = self.plan_image_loads(id, false) {
+                if !plan.is_empty() {
+                    let started = Self::start_planned_images(plan);
+                    if let Some(view) = self.views.get_mut(&id) {
+                        view.images_planned_for = view.frame_generation;
+                        view.lazy_images_scroll_y = view.scroll_offset.1;
+                        view.live_images.extend(started);
+                    }
+                }
+            }
             return Ok(());
         }
         let images = wgate::bucket(wgate::HoldBucket::Images);

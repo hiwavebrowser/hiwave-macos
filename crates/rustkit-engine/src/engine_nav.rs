@@ -1330,16 +1330,22 @@ impl Engine {
         // Initial layout and render (inline data:-sourced faces first; the
         // remote ones arrive with the other subresources below)
         self.load_local_web_fonts(id);
-        // ...unless the document links stylesheets. Those block rendering
-        // (as in Chrome), so a layout now would cascade the whole page
-        // without its sheets only for the sheets relayout to redo it:
-        // the first of three full cascades per load on wikipedia.
+        // ...unless the document links render-blocking stylesheets (matching the viewport's
+        // `media` query). Non-matching sheets like `media="print"` do not block first paint.
+        let viewport = self.view_viewport(id);
         let defer = self
             .views
             .get(&id)
             .and_then(|v| {
                 let doc = v.document.as_ref()?;
-                Some(!self.discover_external_stylesheets(doc, v.url.as_ref()).is_empty())
+                Some(
+                    self.discover_stylesheet_links(doc, v.url.as_ref())
+                        .iter()
+                        .any(|link| {
+                            doc.get_node(link.owner)
+                                .is_none_or(|n| load_schedule::stylesheet_media_matches(&n, viewport))
+                        }),
+                )
             })
             .unwrap_or(false);
         if let Some(view) = self.views.get_mut(&id) {

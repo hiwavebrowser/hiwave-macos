@@ -726,6 +726,36 @@ pub(crate) fn send_for_leaving_page(
 ///
 /// The work lives on the runtime that polls it: every turn of one view must
 /// come from the same runtime.
+/// Non-blocking drain of every future in `in_flight` that is already `Poll::Ready`, registering
+/// the caller's waker on pending ones without sleeping. Used for tasks already running on the
+/// background `rustkit-net` runtime (which wake the page via `poke_live_turn()` on completion).
+pub(crate) async fn drain_ready_live<T>(in_flight: &mut Vec<LiveFuture<T>>) -> Vec<T> {
+    let mut done = Vec::new();
+    if in_flight.is_empty() {
+        return done;
+    }
+    std::future::poll_fn(|cx| {
+        let mut i = 0;
+        while i < in_flight.len() {
+            match in_flight[i].as_mut().poll(cx) {
+                Poll::Ready(outcome) => {
+                    drop(in_flight.remove(i));
+                    done.push(outcome);
+                }
+                Poll::Pending => i += 1,
+            }
+        }
+        Poll::Ready(())
+    })
+    .await;
+    done
+}
+
+/// Whether the dedicated `rustkit-net` background runtime is active for this thread.
+pub(crate) fn has_net_runtime() -> bool {
+    net_runtime().is_some()
+}
+
 pub(crate) async fn settle_live<T>(in_flight: &mut Vec<LiveFuture<T>>, slice: std::time::Duration) -> Vec<T> {
     let mut done = Vec::new();
     if in_flight.is_empty() {

@@ -735,4 +735,59 @@ impl Client {
         }
         Ok(raw)
     }
+
+    /// Warm the DNS cache and connection pool for `url`'s origin (`<link rel="preconnect">`).
+    /// Only connects to addresses permitted by this client's `AddressPolicy`.
+    pub async fn preconnect(&self, url: &Url) {
+        let scheme = url.scheme();
+        if !matches!(scheme, "http" | "https") {
+            return;
+        }
+        let Some(host) = url.host_str() else {
+            return;
+        };
+        let port = url.port_or_known_default().unwrap_or(if scheme == "https" { 443 } else { 80 });
+        let key = PoolKey::new(scheme, host, port, self.policy_tag);
+        if scheme == "https" {
+            let guard = match self.pool.lookup_or_connect_h2(&key) {
+                H2Lookup::Ready(_) | H2Lookup::Wait(_) => return,
+                H2Lookup::Connect(guard) => Some(guard),
+                H2Lookup::KnownHttp1 => None,
+            };
+            let Ok(stream) = self.connect(host, port).await else {
+                return;
+            };
+            let addr = format!("{host}:{port}");
+            let Ok((tls_stream, negotiated)) = self.connect_tls(host, &addr, stream).await else {
+                return;
+            };
+            match negotiated {
+                NegotiatedProtocol::H2 => {
+                    if let Ok((send_request, connection)) = h2_client_builder().handshake(tls_stream).await {
+                        let pool_bg = Arc::clone(&self.pool);
+                        let key_bg = key.clone();
+                        tokio::spawn(async move {
+                            let _ = connection.await;
+                            pool_bg.remove_h2(&key_bg);
+                        });
+                        self.pool.put_h2(key, send_request);
+                    }
+                    drop(guard);
+                }
+                NegotiatedProtocol::Http1 => {
+                    self.pool.note_https_h1(key.clone());
+                    drop(guard);
+                    self.pool.put_h1(key, BufReader::new(H1Stream::Tls(Box::new(tls_stream))));
+                }
+            }
+        } else {
+            if let Some(existing) = self.pool.take_h1(&key) {
+                self.pool.put_h1(key, existing);
+                return;
+            }
+            if let Ok(stream) = self.connect(host, port).await {
+                self.pool.put_h1(key, BufReader::new(H1Stream::Plain(stream)));
+            }
+        }
+    }
 }
