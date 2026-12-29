@@ -715,8 +715,10 @@ impl layout_ctx::LayoutCtx {
                 let value = if value.split_whitespace().next() == Some("safe") { "start" } else { justify_keyword(value) };
                 let parsed = match value {
                     "normal" | "stretch" | "initial" | "unset" | "revert" | "revert-layer" => Some(rustkit_css::JustifyContent::Normal),
-                    "flex-start" | "start" | "left" => Some(rustkit_css::JustifyContent::FlexStart),
-                    "flex-end" | "end" | "right" => Some(rustkit_css::JustifyContent::FlexEnd),
+                    "flex-start" | "start" => Some(rustkit_css::JustifyContent::FlexStart),
+                    "flex-end" | "end" => Some(rustkit_css::JustifyContent::FlexEnd),
+                    "left" => Some(rustkit_css::JustifyContent::Left),
+                    "right" => Some(rustkit_css::JustifyContent::Right),
                     "center" => Some(rustkit_css::JustifyContent::Center),
                     "space-between" => Some(rustkit_css::JustifyContent::SpaceBetween),
                     "space-around" => Some(rustkit_css::JustifyContent::SpaceAround),
@@ -1031,18 +1033,8 @@ impl layout_ctx::LayoutCtx {
                     style.size_declared[1] = true;
                 }
             }
-            "min-width" => {
-                let length = parse_size_length(value);
-                container_query::note_width_value(style, 2, length.is_some(), value);
-                if let Some(length) = length {
-                    style.min_width = length;
-                }
-            }
-            "min-height" => {
-                if let Some(length) = parse_size_length(value) {
-                    style.min_height = length;
-                }
-            }
+            "min-width" => crate::ua_defaults::apply_min_width(style, value, parse_size_length),
+            "min-height" => crate::ua_defaults::apply_min_height(style, value, parse_size_length),
             // `none` (no limit) is `Length::Auto` here; it was not parsed,
             // so an earlier limit stayed (#782 R2).
             "max-width" => {
