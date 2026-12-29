@@ -235,9 +235,19 @@ impl BackgroundLonghands {
         self.0.get_or_insert_with(Default::default)
     }
 
-    /// Record a longhand's comma-separated value, if `property` is one of the four.
+    /// Split only on commas outside functions.
     pub fn note(&mut self, property: &str, value: &str) {
-        let items = || value.split(',').map(str::trim);
+        let items = || {
+            let mut depth = 0usize;
+            value.split(move |ch| {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                ch == ',' && depth == 0
+            }).map(str::trim)
+        };
         match property {
             "background-size" => self.lists().size = Some(items().map(parse_background_size).collect()),
             "background-position" => {
@@ -321,7 +331,7 @@ impl BackgroundLonghands {
         }
     }
 
-    /// Whether `property` is one of the four this records.
+    /// Whether `property` is a recorded longhand.
     pub fn records(property: &str) -> bool {
         matches!(
             property,

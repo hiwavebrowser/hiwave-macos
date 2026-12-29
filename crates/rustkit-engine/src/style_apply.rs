@@ -897,11 +897,12 @@ impl layout_ctx::LayoutCtx {
                     "baseline" => VerticalAlign::Baseline,
                     other => match parse_length(other) {
                         Some(Length::Percent(p)) => VerticalAlign::Percent(p),
-                        Some(Length::Auto) | None => return,
+                        Some(Length::Auto | Length::FitContent) | None => return,
                         Some(length) => {
                             let root = rustkit_css::root_font_px();
                             let font = style.font_size.to_px(root, root, root);
-                            VerticalAlign::Length(length.to_px(font, root, 0.0))
+                            let (vw, vh) = self.building_viewport().unwrap_or_default();
+                            VerticalAlign::Length(length.to_px_with_viewport(font, root, 0.0, vw, vh))
                         }
                     },
                 };

@@ -4431,9 +4431,16 @@ fn layout_grid_pass(
 
     // Keep the final sizes after row growth and subgrid corrections. Do not
     // reconstruct them from child boxes, which can span or leave tracks empty.
-    container.used_grid_tracks = Some(std::sync::Arc::new(UsedTracks {
-        columns: grid.columns.iter().map(|t| t.size).collect(),
-        rows: grid.rows.iter().map(|t| t.size).collect(),
+    // Fixed pixel lists already serialize from the template. Avoid a snapshot
+    // for those and for grids with no declared tracks.
+    let needs_sizes = |template: &GridTemplate| {
+        !template.repeats.is_empty() || template.tracks.iter().any(|t| !matches!(t.size, TrackSize::Px(_)))
+    };
+    let columns = needs_sizes(&container.style.grid_template_columns);
+    let rows = needs_sizes(&container.style.grid_template_rows);
+    container.used_grid_tracks = (columns || rows).then(|| std::sync::Arc::new(UsedTracks {
+        columns: if columns { grid.columns.iter().map(|t| t.size).collect() } else { Vec::new() },
+        rows: if rows { grid.rows.iter().map(|t| t.size).collect() } else { Vec::new() },
     }));
 
     debug!(
