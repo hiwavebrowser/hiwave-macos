@@ -194,14 +194,59 @@ impl VideoFrames {
     }
 }
 
+/// Bounded recycled pixel-buffer pool so 30-60 fps video decode does not repeatedly
+/// `mmap`/`munmap` 8-33 MiB RGBA/BGRA buffers on every frame. Holds at most 4 buffers
+/// of the active frame byte length and is cleared when all video elements detach.
+static FRAME_BUFFER_POOL: std::sync::LazyLock<Mutex<Vec<Vec<u8>>>> =
+    std::sync::LazyLock::new(Default::default);
+const MAX_POOLED_FRAME_BUFFERS: usize = 4;
+
+/// Acquire a recycled `Vec<u8>` of exact length `len` (or allocate one if the pool has none).
+pub fn take_frame_buffer(len: usize) -> Vec<u8> {
+    if let Ok(mut pool) = FRAME_BUFFER_POOL.lock() {
+        if let Some(pos) = pool.iter().position(|b| b.capacity() >= len && b.capacity() <= len.saturating_mul(2)) {
+            let mut buf = pool.swap_remove(pos);
+            buf.resize(len, 0);
+            return buf;
+        }
+    }
+    vec![0u8; len]
+}
+
+/// Return a finished video pixel buffer to the pool for reuse on the next decoded frame.
+pub fn recycle_frame_buffer(mut buf: Vec<u8>) {
+    if buf.capacity() < 64 * 1024 {
+        return;
+    }
+    if let Ok(mut pool) = FRAME_BUFFER_POOL.lock() {
+        // Keep only buffers matching the active frame size so resolution switches don't retain stale slabs.
+        let cap = buf.capacity();
+        pool.retain(|b| b.capacity() == cap);
+        if pool.len() < MAX_POOLED_FRAME_BUFFERS {
+            buf.clear();
+            pool.push(buf);
+        }
+    }
+}
+
+/// Release all pooled video pixel buffers (called when the last video frame is forgotten).
+pub fn clear_frame_buffer_pool() {
+    if let Ok(mut pool) = FRAME_BUFFER_POOL.lock() {
+        pool.clear();
+        pool.shrink_to_fit();
+    }
+}
+
 /// Copy strided BGRA rows (`stride` bytes apart) into a tightly packed BGRA buffer without
 /// CPU channel swizzling (uploaded directly into a `Bgra8Unorm` GPU texture).
 pub fn copy_bgra_tight(bgra: &[u8], width: usize, height: usize, stride: usize) -> Vec<u8> {
     let row_bytes = width * 4;
+    let total = row_bytes * height;
+    let mut out = take_frame_buffer(total);
     if stride == row_bytes {
-        return bgra[..row_bytes * height].to_vec();
+        out.copy_from_slice(&bgra[..total]);
+        return out;
     }
-    let mut out = vec![0u8; row_bytes * height];
     for (y, dst_row) in out.chunks_exact_mut(row_bytes).enumerate() {
         let src_row = &bgra[y * stride..y * stride + row_bytes];
         dst_row.copy_from_slice(src_row);
@@ -228,6 +273,20 @@ pub fn bgra_to_rgba(bgra: &[u8], width: usize, height: usize, stride: usize) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frame_buffer_pool_reuses_and_clears_buffers() {
+        clear_frame_buffer_pool();
+        let len = 128 * 1024;
+        let buf = take_frame_buffer(len);
+        let ptr = buf.as_ptr();
+        recycle_frame_buffer(buf);
+        let reused = take_frame_buffer(len);
+        assert_eq!(reused.len(), len);
+        assert_eq!(reused.as_ptr(), ptr, "pooled video frame buffer should reuse allocation");
+        recycle_frame_buffer(reused);
+        clear_frame_buffer_pool();
+    }
 
     #[test]
     fn bgra_rows_with_padding_become_tight_rgba() {

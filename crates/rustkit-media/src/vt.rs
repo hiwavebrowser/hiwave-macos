@@ -284,6 +284,87 @@ impl VideoDecoder {
         Ok(frames)
     }
 
+    /// Decodes a batch of coded frames asynchronously on VideoToolbox's hardware decode
+    /// pipeline, issuing only one synchronization barrier at the end of the batch so
+    /// multi-frame catch-up and B-frame reorder lookahead pipeline on Apple Silicon.
+    pub fn decode_batch_since(
+        &mut self,
+        frames: &[&CodedFrame],
+        min_pts: Option<f64>,
+    ) -> Result<Vec<(f64, RgbaFrame)>, VtError> {
+        if frames.is_empty() {
+            return Ok(Vec::new());
+        }
+        objc2::rc::autoreleasepool(|_| self.decode_batch_since_inner(frames, min_pts))
+    }
+
+    fn decode_batch_since_inner(
+        &mut self,
+        frames: &[&CodedFrame],
+        min_pts: Option<f64>,
+    ) -> Result<Vec<(f64, RgbaFrame)>, VtError> {
+        self.min_pts_bits.store(
+            min_pts.map_or(NO_MIN_PTS, f64::to_bits),
+            Ordering::Relaxed,
+        );
+        self.failed.store(0, Ordering::Relaxed);
+        let sink = self.out.clone();
+        let failure = self.failed.clone();
+        let min_bits = self.min_pts_bits.clone();
+        let handler = RcBlock::new(
+            move |status: i32,
+                  _info: VTDecodeInfoFlags,
+                  image: *mut CVImageBuffer,
+                  pts: CMTime,
+                  _duration: CMTime| {
+                if status != 0 {
+                    failure.store(status, Ordering::Relaxed);
+                    return;
+                }
+                if image.is_null() {
+                    return;
+                }
+                let out_pts = pts.value as f64 / f64::from(pts.timescale);
+                let floor = f64::from_bits(min_bits.load(Ordering::Relaxed));
+                if out_pts < floor {
+                    return;
+                }
+                // SAFETY: VideoToolbox hands a valid image buffer for the handler's duration.
+                if let Some(picture) = unsafe { read_bgra(&*image) } {
+                    sink.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push((out_pts, picture));
+                }
+            },
+        );
+        for frame in frames {
+            let sample = self.sample(frame)?;
+            // SAFETY: `sample` lives for the submit call and `handler` is an `RcBlock`
+            // retained by VideoToolbox until the asynchronous decode finishes.
+            let status = unsafe {
+                self.session.decode_frame_with_output_handler(
+                    &sample,
+                    VTDecodeFrameFlags::Frame_EnableAsynchronousDecompression,
+                    ptr::null_mut(),
+                    RcBlock::as_ptr(&handler),
+                )
+            };
+            if status != 0 {
+                // SAFETY: drain any previously submitted async frames before returning error.
+                unsafe { self.session.wait_for_asynchronous_frames() };
+                return Err(VtError::Os("VTDecompressionSessionDecodeFrame", status));
+            }
+        }
+        // SAFETY: wait once for all asynchronously submitted frames in the batch.
+        unsafe { self.session.wait_for_asynchronous_frames() };
+        let failure = self.failed.load(Ordering::Relaxed);
+        if failure != 0 {
+            return Err(VtError::Os("VTDecompressionOutputHandler", failure));
+        }
+        let decoded = std::mem::take(&mut *self.out.lock().unwrap_or_else(|e| e.into_inner()));
+        Ok(decoded)
+    }
+
     /// Flushes any delayed frames held in VideoToolbox's B-frame reorder buffer (at GOP
     /// end or seek), discarding pictures below `min_pts`.
     pub fn finish_delayed_frames(

@@ -1403,8 +1403,10 @@ impl Engine {
     /// the next present: [`media::MediaElements::take_mse_posted`]); a MediaSource whose
     /// video failed to decode is told, so it takes no more appends.
     pub(crate) fn show_mse(media: &mut media::MediaElements, bindings: &DomBindings) {
-        media.show_mse_frames(|source, t, f| {
-            bindings.with_mse_video(source, t, |codec, gop, shown_idx, pts| f(codec, gop, shown_idx, pts));
+        media.show_mse_frames(|source, t, skip_pts, f| {
+            bindings.with_mse_video_if_changed(source, t, skip_pts, |codec, gop, shown_idx, pts| {
+                f(codec, gop, shown_idx, pts)
+            });
         });
         for source in media.take_mse_decode_errors() {
             if let Err(e) = bindings.mse_decode_error(source) {
@@ -1548,7 +1550,16 @@ impl Engine {
             }
         }
         let landed = match self.views.get_mut(&id) {
-            Some(view) => media::settle_keyed(&mut view.live_media, LIVE_NETWORK_SLICE).await,
+            Some(view) => {
+                // During active video playback, poll completed Range fetches without a
+                // 2 ms blocking sleep on every frame; background net tasks wake the loop.
+                let slice = if view.media.is_playing_video() {
+                    std::time::Duration::ZERO
+                } else {
+                    LIVE_NETWORK_SLICE
+                };
+                media::settle_keyed(&mut view.live_media, slice).await
+            }
             None => return none,
         };
         let backend = self.media_backend.clone();

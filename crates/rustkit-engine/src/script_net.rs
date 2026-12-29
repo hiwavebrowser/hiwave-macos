@@ -761,6 +761,23 @@ pub(crate) async fn settle_live<T>(in_flight: &mut Vec<LiveFuture<T>>, slice: st
     if in_flight.is_empty() {
         return done;
     }
+    if slice.is_zero() {
+        std::future::poll_fn(|cx| {
+            let mut i = 0;
+            while i < in_flight.len() {
+                match in_flight[i].as_mut().poll(cx) {
+                    Poll::Ready(outcome) => {
+                        drop(in_flight.remove(i));
+                        done.push(outcome);
+                    }
+                    Poll::Pending => i += 1,
+                }
+            }
+            Poll::Ready(())
+        })
+        .await;
+        return done;
+    }
     let pause = tokio::time::sleep(slice);
     tokio::pin!(pause);
     std::future::poll_fn(|cx| {

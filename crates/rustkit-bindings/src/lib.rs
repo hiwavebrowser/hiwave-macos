@@ -3153,6 +3153,20 @@ impl DomBindings {
         self.media.borrow().with_mse_video(id, t, f)
     }
 
+    /// Zero-allocation fast path of [`Self::with_mse_video`]: skips GOP extraction when
+    /// the frame at `t` matches `skip_pts`.
+    pub fn with_mse_video_if_changed<R>(
+        &self,
+        id: u32,
+        t: f64,
+        skip_pts: Option<f64>,
+        f: impl FnOnce(&rustkit_media::fmp4::Codec, &[&rustkit_media::mse::CodedFrame], usize, f64) -> R,
+    ) -> Option<R> {
+        self.media
+            .borrow()
+            .with_mse_video_if_changed(id, t, skip_pts, f)
+    }
+
     /// Whether script called `load()` on media element `node` since the engine last took
     /// the loads: that load aborts what the old resource had still to tell the element.
     pub fn media_load_pending(&self, node: usize) -> bool {
