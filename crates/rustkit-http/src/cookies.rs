@@ -9,7 +9,8 @@
 //! siblings. A `__Host-`, `__Secure-` or `__Http-` name is kept only as those promise
 //! ([`keeps_prefix`]). `SameSite` is held on every read and write ([`SiteAccess`]).
 
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, SystemTime};
 
 use url::Url;
@@ -128,8 +129,106 @@ struct Meanwhile {
 }
 
 #[derive(Debug, Default)]
+struct CookieStore {
+    /// Cookies partitioned by registrable site (`cookie_site(&c.domain)`), keeping lookups
+    /// (`header_for`) and per-site eviction O(site_cookies) instead of scanning all 3000 cookies.
+    by_site: HashMap<String, Vec<Cookie>>,
+    total: usize,
+    counter: u64,
+}
+
+impl CookieStore {
+    fn clear(&mut self) {
+        self.by_site.clear();
+        self.total = 0;
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &Cookie> {
+        self.by_site.values().flat_map(|v| v.iter())
+    }
+
+    fn iter_mut(&mut self) -> impl Iterator<Item = &mut Cookie> {
+        self.by_site.values_mut().flat_map(|v| v.iter_mut())
+    }
+
+    fn retain_all<F>(&mut self, mut keep: F)
+    where
+        F: FnMut(&Cookie) -> bool,
+    {
+        let mut total = 0usize;
+        self.by_site.retain(|_, list| {
+            list.retain(|c| keep(c));
+            total += list.len();
+            !list.is_empty()
+        });
+        self.total = total;
+    }
+
+    fn evict_site(&mut self, site: &str) -> Vec<Cookie> {
+        let Some(list) = self.by_site.get_mut(site) else {
+            return Vec::new();
+        };
+        if list.len() <= MAX_COOKIES_PER_SITE {
+            return Vec::new();
+        }
+        list.sort_by_key(|c| c.created);
+        let drop_count = list.len() - PURGE_COOKIES_PER_SITE;
+        let removed: Vec<Cookie> = list.drain(..drop_count).collect();
+        self.total = self.total.saturating_sub(removed.len());
+        removed
+    }
+
+    fn evict_global_excess(&mut self) -> Vec<Cookie> {
+        if self.total <= MAX_COOKIES {
+            return Vec::new();
+        }
+        let excess = self.total - MAX_COOKIES;
+        let mut ages: Vec<u64> = self.iter().map(|c| c.created).collect();
+        ages.select_nth_unstable(excess);
+        let cutoff = ages[excess];
+        let mut removed = Vec::with_capacity(excess);
+        let mut left = excess;
+        let mut total = 0usize;
+        self.by_site.retain(|_, list| {
+            let mut kept = Vec::with_capacity(list.len());
+            for c in list.drain(..) {
+                if left > 0 && c.created < cutoff {
+                    removed.push(c);
+                    left -= 1;
+                } else {
+                    kept.push(c);
+                }
+            }
+            *list = kept;
+            total += list.len();
+            !list.is_empty()
+        });
+        // Tie-break if multiple cookies shared `cutoff` (only possible after restore_late shifts).
+        if left > 0 {
+            total = 0;
+            self.by_site.retain(|_, list| {
+                let mut kept = Vec::with_capacity(list.len());
+                for c in list.drain(..) {
+                    if left > 0 && c.created == cutoff {
+                        removed.push(c);
+                        left -= 1;
+                    } else {
+                        kept.push(c);
+                    }
+                }
+                *list = kept;
+                total += list.len();
+                !list.is_empty()
+            });
+        }
+        self.total = total;
+        removed
+    }
+}
+
+#[derive(Debug, Default)]
 pub struct CookieJar {
-    inner: Mutex<(Vec<Cookie>, u64)>,
+    inner: RwLock<CookieStore>,
     /// `Some` while the saved cookies are awaited. Locked after `inner`.
     meanwhile: Mutex<Option<Meanwhile>>,
     /// PROFILE-PERSISTENCE: who keeps the persistent cookies (none in the
@@ -148,21 +247,26 @@ impl CookieJar {
     /// for the owner to drop too: past the 3,000 cap (the oldest), or with a
     /// name whose promise they do not keep.
     pub fn restore(&self, cookies: Vec<PersistentCookie>) -> Vec<CookieKey> {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
         Self::put_back(&mut guard, cookies)
     }
 
-    fn put_back((jar, counter): &mut (Vec<Cookie>, u64), cookies: Vec<PersistentCookie>) -> Vec<CookieKey> {
+    fn put_back(store: &mut CookieStore, cookies: Vec<PersistentCookie>) -> Vec<CookieKey> {
         let now = SystemTime::now();
         let mut dropped = Vec::new();
+        let mut touched_sites = std::collections::HashSet::new();
         for kept in cookies.into_iter().filter(|c| c.expires > now) {
             if !keeps_prefix(&kept.name, &kept.value, kept.secure, kept.http_only, kept.host_only && kept.path == "/") {
                 dropped.push(CookieKey { name: kept.name, domain: kept.domain, path: kept.path });
                 continue;
             }
-            jar.retain(|c| !(c.name == kept.name && c.domain == kept.domain && c.path == kept.path));
-            *counter = (*counter).max(kept.created);
-            jar.push(Cookie {
+            let site = cookie_site(&kept.domain).to_owned();
+            let list = store.by_site.entry(site.clone()).or_default();
+            let before = list.len();
+            list.retain(|c| !(c.name == kept.name && c.domain == kept.domain && c.path == kept.path));
+            store.total = store.total.saturating_sub(before - list.len());
+            store.counter = store.counter.max(kept.created);
+            list.push(Cookie {
                 name: kept.name,
                 value: kept.value,
                 domain: kept.domain,
@@ -175,37 +279,30 @@ impl CookieJar {
                 created: kept.created,
                 set_at: None,
             });
-        }
-        let mut over_cap_sites: Vec<String> = Vec::new();
-        let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for c in jar.iter() {
-            let site = cookie_site(&c.domain).to_owned();
-            let n = counts.entry(site.clone()).or_insert(0);
-            *n += 1;
-            if *n == MAX_COOKIES_PER_SITE + 1 {
-                over_cap_sites.push(site);
+            store.total += 1;
+            if list.len() > MAX_COOKIES_PER_SITE {
+                touched_sites.insert(site);
             }
         }
-        for site in over_cap_sites {
-            for evicted in evict_site(jar, &site) {
+        for site in touched_sites {
+            for evicted in store.evict_site(&site) {
                 if evicted.persistent() {
                     dropped.push(evicted.key());
                 }
             }
         }
-        if jar.len() <= MAX_COOKIES {
-            return dropped;
+        for evicted in store.evict_global_excess() {
+            if evicted.persistent() {
+                dropped.push(evicted.key());
+            }
         }
-        jar.sort_by_key(|c| c.created);
-        let excess = jar.len() - MAX_COOKIES;
-        dropped.extend(jar.drain(..excess).filter(|c| c.persistent()).map(|c| c.key()));
         dropped
     }
 
     /// COOKIE-LOCK: the saved cookies exist but cannot be read yet (another HiWave is closing).
     /// Remember what this run does until [`Self::restore_late`] brings them.
     pub fn await_saved(&self) {
-        let _inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let _inner = self.inner.write().unwrap_or_else(|e| e.into_inner());
         self.meanwhile.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Meanwhile::default);
     }
 
@@ -214,7 +311,8 @@ impl CookieJar {
     /// [`Self::set`]: a script does not replace an `HttpOnly` one, nor plain http a `Secure` one.
     /// `observer` hears from here on, first what makes the file match the jar.
     pub fn restore_late(&self, saved: Vec<PersistentCookie>, observer: CookieObserver) {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        let store = &mut *guard;
         let meanwhile = self.meanwhile.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
         let ours = |c: &PersistentCookie, key: &CookieKey| {
             meanwhile.cleared
@@ -223,29 +321,27 @@ impl CookieJar {
                     .get(key)
                     .is_some_and(|writes| writes.iter().any(|(server, secure)| (!c.http_only || *server) && (!c.secure || *secure)))
         };
-        let (jar, counter) = &mut *guard;
         // The jar stays locked until the observer is in place, so no change is missed.
         // The saved ones were set first: their numbers stay the lowest.
         let last_saved = saved.iter().map(|c| c.created).max().unwrap_or(0);
-        for cookie in jar.iter_mut() {
+        for cookie in store.iter_mut() {
             cookie.created += last_saved;
         }
-        *counter += last_saved;
+        store.counter += last_saved;
         let (kept, replaced): (Vec<_>, Vec<_>) =
             saved.into_iter().map(|c| (CookieKey { name: c.name.clone(), domain: c.domain.clone(), path: c.path.clone() }, c))
                 .partition(|(key, c)| !ours(c, key));
         let mut changes: Vec<CookieChange> = replaced.into_iter().map(|(key, _)| CookieChange::Remove(key)).collect();
-        for (key, _) in &kept {
-            jar.retain(|c| c.key() != *key);
-        }
+        let kept_keys: std::collections::HashSet<&CookieKey> = kept.iter().map(|(k, _)| k).collect();
+        store.retain_all(|c| !kept_keys.contains(&c.key()));
         // Nor does one plain http set meanwhile stand in for a saved `Secure` one.
         let now = SystemTime::now();
-        jar.retain(|c| {
+        store.retain_all(|c| {
             let over_http = meanwhile.touched.get(&c.key()).is_some_and(|writes| writes.iter().all(|(_, secure)| !secure));
             !(over_http && kept.iter().any(|(key, saved)| saved.secure && saved.expires > now && stands_in(&c.key(), key)))
         });
-        changes.extend(jar.iter().filter_map(|c| c.kept()).map(CookieChange::Upsert));
-        let evicted = Self::put_back(&mut guard, kept.into_iter().map(|(_, c)| c).collect());
+        changes.extend(store.iter().filter_map(|c| c.kept()).map(CookieChange::Upsert));
+        let evicted = Self::put_back(store, kept.into_iter().map(|(_, c)| c).collect());
         changes.extend(evicted.into_iter().map(CookieChange::Remove));
         let mut slot = self.observer.lock().unwrap_or_else(|e| e.into_inner());
         for change in changes {
@@ -267,17 +363,26 @@ impl CookieJar {
         let now = SystemTime::now();
         let Some(cookie) = parse(url, header, source).filter(|c| c.may_be_set(access)) else { return };
         let mut set_at = Some(now);
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let (cookies, counter) = &mut *guard;
+        let site = cookie_site(&cookie.domain).to_owned();
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        let store = &mut *guard;
         let same = |c: &Cookie| c.name == cookie.name && c.domain == cookie.domain && c.path == cookie.path;
         // Plain http sets no cookie that could stand in for a Secure one (RFC 6265bis §5.7 step 16).
+        // Any cookie that could stand in for `cookie` shares its registrable site bucket.
         if !is_secure(url)
-            && cookies.iter().any(|c| c.secure && c.expires.is_none_or(|e| e > now) && stands_in(&cookie.key(), &c.key()))
+            && store
+                .by_site
+                .get(&site)
+                .is_some_and(|list| list.iter().any(|c| c.secure && c.expires.is_none_or(|e| e > now) && stands_in(&cookie.key(), &c.key())))
         {
             return;
         }
         let mut created = None;
-        if let Some(old) = cookies.iter().find(|c| same(c) && c.expires.is_none_or(|e| e > now)) {
+        if let Some(old) = store
+            .by_site
+            .get(&site)
+            .and_then(|list| list.iter().find(|c| same(c) && c.expires.is_none_or(|e| e > now)))
+        {
             // A replacement keeps the old one's place (§5.3 step 11).
             created = Some(old.created);
             // Nor does the same value again make it new (Chrome 148).
@@ -296,17 +401,25 @@ impl CookieJar {
         let observer = self.observer.lock().unwrap_or_else(|e| e.into_inner());
         let observer = observer.0.as_ref();
         let mut changes = Vec::new();
-        let replaced_persistent = cookies.iter().any(|c| same(c) && c.persistent());
-        cookies.retain(|c| {
-            if same(c) {
-                return false;
+        let mut replaced_persistent = false;
+        if let Some(list) = store.by_site.get_mut(&site) {
+            replaced_persistent = list.iter().any(|c| same(c) && c.persistent());
+            let before = list.len();
+            list.retain(|c| {
+                if same(c) {
+                    return false;
+                }
+                let live = c.expires.is_none_or(|e| e > now);
+                if !live && observer.is_some() {
+                    changes.push(CookieChange::Remove(c.key()));
+                }
+                live
+            });
+            store.total = store.total.saturating_sub(before - list.len());
+            if list.is_empty() {
+                store.by_site.remove(&site);
             }
-            let live = c.expires.is_none_or(|e| e > now);
-            if !live && observer.is_some() {
-                changes.push(CookieChange::Remove(c.key()));
-            }
-            live
-        });
+        }
         if cookie.expires.is_some_and(|e| e <= now) {
             if replaced_persistent {
                 changes.push(CookieChange::Remove(cookie.key()));
@@ -314,8 +427,8 @@ impl CookieJar {
             notify(observer, changes);
             return;
         }
-        *counter += 1;
-        let cookie = Cookie { created: created.unwrap_or(*counter), set_at, ..cookie };
+        store.counter += 1;
+        let cookie = Cookie { created: created.unwrap_or(store.counter), set_at, ..cookie };
         if observer.is_some() {
             if let Some(kept) = cookie.kept() {
                 changes.push(CookieChange::Upsert(kept));
@@ -325,20 +438,16 @@ impl CookieJar {
                 changes.push(CookieChange::Remove(cookie.key()));
             }
         }
-        let site = cookie_site(&cookie.domain).to_owned();
-        cookies.push(cookie);
-        for evicted in evict_site(cookies, &site) {
+        store.by_site.entry(site.clone()).or_default().push(cookie);
+        store.total += 1;
+        for evicted in store.evict_site(&site) {
             if evicted.persistent() && observer.is_some() {
                 changes.push(CookieChange::Remove(evicted.key()));
             }
         }
-        if cookies.len() > MAX_COOKIES {
-            cookies.sort_by_key(|c| c.created);
-            let excess = cookies.len() - MAX_COOKIES;
-            for evicted in cookies.drain(..excess) {
-                if evicted.persistent() && observer.is_some() {
-                    changes.push(CookieChange::Remove(evicted.key()));
-                }
+        for evicted in store.evict_global_excess() {
+            if evicted.persistent() && observer.is_some() {
+                changes.push(CookieChange::Remove(evicted.key()));
             }
         }
         notify(observer, changes);
@@ -348,18 +457,19 @@ impl CookieJar {
     /// drop each persistent one, under the lock as [`Self::set`] does, so
     /// none comes back on the next launch (R1 6302569261 on #1843).
     pub fn clear(&self) {
-        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        let store = &mut *guard;
         if let Some(meanwhile) = self.meanwhile.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             *meanwhile = Meanwhile { cleared: true, ..Meanwhile::default() };
         }
         let observer = self.observer.lock().unwrap_or_else(|e| e.into_inner());
         let observer = observer.0.as_ref();
         let changes = if observer.is_some() {
-            guard.0.iter().filter(|c| c.persistent()).map(|c| CookieChange::Remove(c.key())).collect()
+            store.iter().filter(|c| c.persistent()).map(|c| CookieChange::Remove(c.key())).collect()
         } else {
             Vec::new()
         };
-        guard.0.clear();
+        store.clear();
         notify(observer, changes);
     }
 
@@ -368,11 +478,12 @@ impl CookieJar {
     /// `access` is who asks.
     pub fn header_for(&self, url: &Url, for_script: bool, access: SiteAccess) -> Option<String> {
         let host = url.host_str()?.to_ascii_lowercase();
+        let site = cookie_site(&host);
         let secure = is_secure(url);
         let now = SystemTime::now();
-        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut matching: Vec<&Cookie> = guard
-            .0
+        let store = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        let bucket = store.by_site.get(site)?;
+        let mut matching: Vec<&Cookie> = bucket
             .iter()
             .filter(|c| c.expires.is_none_or(|e| e > now))
             .filter(|c| if c.host_only { host == c.domain } else { domain_matches(&host, &c.domain) })
@@ -416,39 +527,6 @@ impl SameSite {
 fn cookie_site(domain: &str) -> &str {
     let trimmed = domain.trim_end_matches('.');
     psl::domain_str(trimmed).unwrap_or(trimmed)
-}
-
-/// If `site` holds more than [`MAX_COOKIES_PER_SITE`] cookies, remove its
-/// oldest entries down to [`PURGE_COOKIES_PER_SITE`] and return them.
-fn evict_site(cookies: &mut Vec<Cookie>, site: &str) -> Vec<Cookie> {
-    let mut matching: Vec<(u64, usize)> = cookies
-        .iter()
-        .enumerate()
-        .filter(|(_, c)| cookie_site(&c.domain) == site)
-        .map(|(i, c)| (c.created, i))
-        .collect();
-    if matching.len() <= MAX_COOKIES_PER_SITE {
-        return Vec::new();
-    }
-    matching.sort_by_key(|&(created, _)| created);
-    let drop_count = matching.len() - PURGE_COOKIES_PER_SITE;
-    let mut drop_indices: Vec<usize> = matching[..drop_count].iter().map(|&(_, i)| i).collect();
-    drop_indices.sort_unstable();
-    let mut removed = Vec::with_capacity(drop_count);
-    let mut drop_pos = 0;
-    let mut idx = 0;
-    let mut kept = Vec::with_capacity(cookies.len() - drop_count);
-    for c in cookies.drain(..) {
-        if drop_pos < drop_indices.len() && idx == drop_indices[drop_pos] {
-            removed.push(c);
-            drop_pos += 1;
-        } else {
-            kept.push(c);
-        }
-        idx += 1;
-    }
-    *cookies = kept;
-    removed
 }
 
 fn notify(observer: Option<&CookieObserver>, changes: Vec<CookieChange>) {
@@ -793,7 +871,7 @@ mod tests {
         jar.set(&u, "before=1", CookieSource::Http, SiteAccess::SameSite);
         let held = std::sync::Arc::clone(&jar);
         let _ = std::thread::spawn(move || {
-            let _guard = held.inner.lock().unwrap();
+            let _guard = held.inner.write().unwrap();
             panic!("a page thread panics while holding the jar");
         })
         .join();
@@ -810,7 +888,13 @@ mod tests {
         let aged = |secs: u64| {
             let jar = CookieJar::new();
             jar.set(&u, "a=1", CookieSource::Http, SiteAccess::SameSite);
-            jar.inner.lock().unwrap().0[0].set_at = Some(SystemTime::now() - Duration::from_secs(secs));
+            jar.inner
+                .write()
+                .unwrap()
+                .iter_mut()
+                .next()
+                .unwrap()
+                .set_at = Some(SystemTime::now() - Duration::from_secs(secs));
             jar
         };
         let sent = |jar: &CookieJar| jar.header_for(&u, false, SiteAccess::UnsafeNavigation);
@@ -867,12 +951,11 @@ mod tests {
         // flood.test stays within the 180-per-site cap and keeps its newest entries.
         let count = jar
             .inner
-            .lock()
+            .read()
             .unwrap()
-            .0
-            .iter()
-            .filter(|c| cookie_site(&c.domain) == "flood.test")
-            .count();
+            .by_site
+            .get("flood.test")
+            .map_or(0, Vec::len);
         assert!(count <= MAX_COOKIES_PER_SITE, "expected <= {MAX_COOKIES_PER_SITE}, got {count}");
         assert!(count >= PURGE_COOKIES_PER_SITE, "expected >= {PURGE_COOKIES_PER_SITE}, got {count}");
         let latest_b = jar.header_for(&b, false, SiteAccess::SameSite).unwrap_or_default();

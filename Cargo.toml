@@ -85,7 +85,7 @@ tracing-log = "0.2"
 wry = "0.49"
 tao = "0.31"
 muda = "0.15"
-adblock = "0.12"
+adblock = { version = "0.12", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 aes-gcm = "0.10"
 argon2 = "0.5"

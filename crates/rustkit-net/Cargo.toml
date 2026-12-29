@@ -17,7 +17,7 @@ rustkit-codecs = { path = "../rustkit-codecs" }
 rustkit-http = { path = "../rustkit-http" }
 
 # Async runtime
-tokio = { version = "1.42", features = ["sync", "time", "fs", "io-util", "macros", "rt"] }
+tokio = { version = "1.42", features = ["sync", "time", "fs", "io-util", "macros", "rt", "rt-multi-thread"] }
 futures = "0.3"
 
 # Serialization

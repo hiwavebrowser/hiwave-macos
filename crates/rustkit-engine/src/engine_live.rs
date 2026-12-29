@@ -1821,6 +1821,7 @@ impl Engine {
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| bindings.take_net_requests())) {
                 Ok(requests) if !requests.is_empty() => {
                     let deadline = tokio::time::Instant::now() + LIVE_REQUEST_TIMEOUT;
+                    let any_beacon = requests.iter().any(|r| r.beacon);
                     for request in requests {
                         let out = live_requests.len();
                         live_requests.push(script_net::start_live(
@@ -1832,11 +1833,18 @@ impl Engine {
                             out,
                         ));
                     }
-                    let handed =
-                        script_net::settle_live(live_requests, LIVE_HANDOFF_SLICE).await;
-                    for (at, answer) in handed.into_iter().enumerate() {
-                        script_net::log_live_handoff(&answer.1, "handed off");
-                        live_requests.insert(at, Box::pin(std::future::ready(answer)));
+                    // Only wait `LIVE_HANDOFF_SLICE` (50 ms) when the turn is actually leaving
+                    // the document or firing a beacon. For ordinary chained `fetch()` calls (such
+                    // as HLS/DASH MSE video segment fetches), `start_live` has already spawned
+                    // them on `rustkit-net` and waiting 50 ms stalls playback on every segment.
+                    let needs_handoff_wait = any_beacon || bindings.navigation_requested();
+                    if needs_handoff_wait {
+                        let handed =
+                            script_net::settle_live(live_requests, LIVE_HANDOFF_SLICE).await;
+                        for (at, answer) in handed.into_iter().enumerate() {
+                            script_net::log_live_handoff(&answer.1, "handed off");
+                            live_requests.insert(at, Box::pin(std::future::ready(answer)));
+                        }
                     }
                     out.in_flight = live_requests.len();
                 }

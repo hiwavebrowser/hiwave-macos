@@ -65,22 +65,28 @@ pub(crate) fn answered(status: StatusCode) {
     let _ = CURRENT.try_with(|progress| progress.status.set(status));
 }
 
+/// Whether the active exchange has received response headers yet.
+pub(crate) fn current_status() -> Option<StatusCode> {
+    CURRENT.try_with(|progress| progress.status()).ok().flatten()
+}
+
 /// The exchange goes on.
 pub(crate) fn moved() {
     let _ = CURRENT.try_with(|progress| progress.moved());
 }
 
-/// A connection that notes each byte that moves in the exchange it was opened in, if it was opened in one. It is
-/// under TLS and HTTP/2, so what those two send for themselves counts too.
+/// A connection that notes each byte that moves in whichever exchange is currently active on the
+/// polling task. Because pooled HTTP/1.1 connections are reused across multiple requests, looking
+/// up [`CURRENT`] dynamically ensures each new request's silence timer stays accurate without
+/// retaining an earlier request's [`Progress`].
 pub(crate) struct Connection {
     stream: TcpStream,
-    progress: Option<Arc<Progress>>,
 }
 
 impl Connection {
     pub(crate) fn new(stream: TcpStream) -> Self {
         moved();
-        Self { stream, progress: CURRENT.try_with(Arc::clone).ok() }
+        Self { stream }
     }
 
     pub(crate) fn set_nodelay(&self, nodelay: bool) -> io::Result<()> {
@@ -88,8 +94,8 @@ impl Connection {
     }
 
     fn note(&self, bytes: usize) {
-        if let Some(progress) = self.progress.as_ref().filter(|_| bytes > 0) {
-            progress.moved();
+        if bytes > 0 {
+            moved();
         }
     }
 }
