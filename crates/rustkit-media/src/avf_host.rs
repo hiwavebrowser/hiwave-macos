@@ -24,7 +24,7 @@
 
 use crate::avf::Feed;
 use crate::host::{
-    bgra_to_rgba, Command, FramePuller, ItemStatus, MediaBackend, PlayerId, RgbaFrame, Snapshot,
+    copy_bgra_tight, Command, FramePuller, ItemStatus, MediaBackend, PlayerId, RgbaFrame, Snapshot,
 };
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::Retained;
@@ -384,7 +384,8 @@ impl FramePuller for OutputPuller {
                     RgbaFrame {
                         width: width as u32,
                         height: height as u32,
-                        rgba: bgra_to_rgba(bytes, width, height, stride),
+                        rgba: copy_bgra_tight(bytes, width, height, stride),
+                        bgra: true,
                     }
                 });
             CVPixelBufferUnlockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly);

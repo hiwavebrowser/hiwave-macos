@@ -203,7 +203,7 @@ enum AudioStart {
 /// How long the position waits for an output that does not start (no device, a rate
 /// the output does not run at) before it moves on its own.
 #[cfg(target_os = "macos")]
-const MSE_AUDIO_START_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+const MSE_AUDIO_START_WAIT: std::time::Duration = std::time::Duration::from_millis(180);
 
 #[cfg(target_os = "macos")]
 impl MseAudio {

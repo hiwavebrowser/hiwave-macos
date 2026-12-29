@@ -4,7 +4,6 @@
 //! using Apple's Core Text framework.
 
 use core_foundation::base::TCFType;
-use core_graphics::base::CGFloat;
 use core_graphics::color_space::CGColorSpace;
 use core_graphics::context::CGContext;
 use core_graphics::geometry::{CGPoint, CGRect, CGSize};
@@ -1210,14 +1209,15 @@ mod face_table {
     use std::sync::{Mutex, OnceLock};
 
     /// Bounds what the table keeps alive (a web face holds its file's
-    /// bytes). Past it the table starts over; a run whose face is gone is
-    /// painted through the family-list path until layout shapes it again.
-    const MAX_FONTS: usize = 1024;
+    /// bytes). Uses partial LRU eviction instead of a full cliff-wipe so
+    /// active faces stay cached and layout shaping memos are not invalidated.
+    const MAX_FONTS: usize = 2048;
 
     #[derive(Default)]
     pub(super) struct Faces {
-        /// `(face id, size bits)` to the font layout shaped with.
-        pub(super) fonts: HashMap<(u64, u32), CTFont>,
+        /// `(face id, size bits)` to `(font, last_used_tick)`.
+        pub(super) fonts: HashMap<(u64, u32), (CTFont, u64)>,
+        tick: u64,
     }
 
     pub(super) fn with<R>(f: impl FnOnce(&mut Faces) -> R) -> R {
@@ -1230,18 +1230,34 @@ mod face_table {
     }
 
     impl Faces {
+        pub(super) fn get(&mut self, key: &(u64, u32)) -> Option<CTFont> {
+            self.tick = self.tick.wrapping_add(1);
+            let tick = self.tick;
+            self.fonts.get_mut(key).map(|(font, used)| {
+                *used = tick;
+                font.clone()
+            })
+        }
+
         pub(super) fn keep(&mut self, key: (u64, u32), font: &CTFont) {
-            if self.fonts.contains_key(&key) {
+            self.tick = self.tick.wrapping_add(1);
+            let tick = self.tick;
+            if let Some((_, used)) = self.fonts.get_mut(&key) {
+                *used = tick;
                 return;
             }
             if self.fonts.len() >= MAX_FONTS {
-                self.fonts.clear();
-                // Shaped runs that layout memoised name faces that are no
-                // longer held. A new generation makes it shape them again,
-                // which records their faces again.
-                crate::webfonts::bump_generation();
+                // Evict the oldest 25% of entries rather than wiping the entire table and
+                // forcing every text run on screen to reshape.
+                let evict_count = MAX_FONTS / 4;
+                let mut by_age: Vec<((u64, u32), u64)> =
+                    self.fonts.iter().map(|(&k, &(_, u))| (k, u)).collect();
+                by_age.select_nth_unstable_by_key(evict_count, |&(_, u)| u);
+                for (old_key, _) in by_age.into_iter().take(evict_count) {
+                    self.fonts.remove(&old_key);
+                }
             }
-            self.fonts.insert(key, font.clone());
+            self.fonts.insert(key, (font.clone(), tick));
         }
     }
 }
@@ -1264,7 +1280,7 @@ pub fn intern_face(font: &CTFont, size: f32, web_face: u64, weight: u16, italic:
 
 /// The font `intern_face` recorded for `face` at `size`, if it is still held.
 pub fn face_font(face: u64, size: f32) -> Option<CTFont> {
-    face_table::with(|faces| faces.fonts.get(&(face, size.to_bits())).cloned())
+    face_table::with(|faces| faces.get(&(face, size.to_bits())))
 }
 
 /// Rasterize glyphs to bitmaps using Core Text/Core Graphics
@@ -1411,78 +1427,12 @@ unsafe fn draw_coverage_mask(
     dilate: bool,
     subpixel: bool,
 ) -> Vec<u8> {
-    use std::os::raw::c_void;
-    extern "C" {
-        fn CTFontDrawGlyphs(
-            font: core_text::font::CTFontRef,
-            glyphs: *const u16,
-            positions: *const CGPoint,
-            count: usize,
-            context: *mut c_void,
-        );
-        // Subpixel controls: CoreGraphics grid-fits glyph origins by
-        // default, which rounds away a fractional origin; quantization must
-        // be off for it to survive.
-        fn CGContextSetAllowsFontSubpixelPositioning(c: *mut c_void, allows: bool);
-        fn CGContextSetShouldSubpixelPositionFonts(c: *mut c_void, should: bool);
-        fn CGContextSetAllowsFontSubpixelQuantization(c: *mut c_void, allows: bool);
-        fn CGContextSetShouldSubpixelQuantizeFonts(c: *mut c_void, should: bool);
+    // SAFETY: Caller upholds `font_ref` validity; delegates to thread-local reusable CGContext.
+    unsafe {
+        crate::macos_scratch::draw_coverage_mask_reused(
+            font_ref, glyph, origin, width, height, dilate, subpixel,
+        )
     }
-    let (w, h) = (width as usize, height as usize);
-    let glyphs = [glyph];
-    if !dilate {
-        let color_space = CGColorSpace::create_device_gray();
-        let mut context = CGContext::create_bitmap_context(None, w, h, 8, w, &color_space, 0);
-        let ctx = context.as_ptr() as *mut c_void;
-        if subpixel {
-            CGContextSetAllowsFontSubpixelPositioning(ctx, true);
-            CGContextSetShouldSubpixelPositionFonts(ctx, true);
-            CGContextSetAllowsFontSubpixelQuantization(ctx, false);
-            CGContextSetShouldSubpixelQuantizeFonts(ctx, false);
-        }
-        context.set_allows_antialiasing(true);
-        context.set_should_antialias(true);
-        // Font smoothing DILATES the outline (~0.3px per side, ~0.6px on
-        // top; n33 on Ahem): off here, the outline alone.
-        context.set_allows_font_smoothing(false);
-        context.set_should_smooth_fonts(false);
-        context.set_gray_fill_color(0.0, 1.0);
-        context.fill_rect(CGRect::new(&CGPoint::new(0.0, 0.0), &CGSize::new(w as CGFloat, h as CGFloat)));
-        context.set_gray_fill_color(1.0, 1.0);
-        CTFontDrawGlyphs(font_ref, glyphs.as_ptr(), &origin, 1, ctx);
-        return context.data()[..w * h].to_vec();
-    }
-    let color_space = CGColorSpace::create_device_rgb();
-    // kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little: BGRX bytes.
-    let info = core_graphics::base::kCGImageAlphaNoneSkipFirst
-        | core_graphics::base::kCGBitmapByteOrder32Little;
-    let mut context = CGContext::create_bitmap_context(None, w, h, 8, w * 4, &color_space, info);
-    let ctx = context.as_ptr() as *mut c_void;
-    if subpixel {
-        CGContextSetAllowsFontSubpixelPositioning(ctx, true);
-        CGContextSetShouldSubpixelPositionFonts(ctx, true);
-        CGContextSetAllowsFontSubpixelQuantization(ctx, false);
-        CGContextSetShouldSubpixelQuantizeFonts(ctx, false);
-    }
-    context.set_allows_antialiasing(true);
-    context.set_should_antialias(true);
-    context.set_allows_font_smoothing(true);
-    context.set_should_smooth_fonts(true);
-    context.set_rgb_fill_color(1.0, 1.0, 1.0, 1.0);
-    context.fill_rect(CGRect::new(&CGPoint::new(0.0, 0.0), &CGSize::new(w as CGFloat, h as CGFloat)));
-    context.set_rgb_fill_color(0.0, 0.0, 0.0, 1.0);
-    CTFontDrawGlyphs(font_ref, glyphs.as_ptr(), &origin, 1, ctx);
-    let data = context.data();
-    let linear = |v: u8| -> u32 { ((v as u32) * (v as u32) + 128) / 255 };
-    let mut mask = Vec::with_capacity(w * h);
-    for px in data[..w * h * 4].chunks_exact(4) {
-        let (b, g, r) = (px[0], px[1], px[2]);
-        // rgb_to_a8: 0xFF - each linearised channel, then
-        // SkComputeLuminance (54 R + 183 G + 19 B) >> 8.
-        let (r, g, b) = (255 - linear(r), 255 - linear(g), 255 - linear(b));
-        mask.push(((r * 54 + g * 183 + b * 19) >> 8) as u8);
-    }
-    mask
 }
 
 /// A rasterized glyph: `(bitmap, width, height, advance, bearing_x,

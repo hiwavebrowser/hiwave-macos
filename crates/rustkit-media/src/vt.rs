@@ -5,7 +5,7 @@
 //! [`RgbaFrame`]s. Decoding is synchronous: [`VideoDecoder::decode`] returns the frames
 //! the call produced.
 
-use crate::host::{bgra_to_rgba, RgbaFrame};
+use crate::host::{copy_bgra_tight, RgbaFrame};
 use crate::mse::CodedFrame;
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -467,7 +467,8 @@ unsafe fn read_bgra(buffer: &CVImageBuffer) -> Option<RgbaFrame> {
                 RgbaFrame {
                     width: width as u32,
                     height: height as u32,
-                    rgba: bgra_to_rgba(bytes, width, height, stride),
+                    rgba: copy_bgra_tight(bytes, width, height, stride),
+                    bgra: true,
                 }
             });
         CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly);
@@ -515,8 +516,7 @@ mod tests {
     }
 
     fn centre(f: &RgbaFrame) -> [u8; 3] {
-        let at = ((f.height / 2 * f.width + f.width / 2) * 4) as usize;
-        [f.rgba[at], f.rgba[at + 1], f.rgba[at + 2]]
+        f.pixel_rgb(f.width / 2, f.height / 2)
     }
 
     /// Decodes every video frame of `dir` and checks size, order and colour. H.264 at 4:2:0

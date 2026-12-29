@@ -3,7 +3,7 @@
 //! Provides memory and disk caching for decoded images.
 
 use std::num::NonZeroUsize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use lru::LruCache;
@@ -44,6 +44,8 @@ struct Entry {
     bytes: usize,
     // A page may read pixels concurrently from the presenter and layout threads.
     current: AtomicBool,
+    /// Monotonic access tick updated lock-free on `lookup(&self)` for true LRU eviction.
+    last_used: AtomicU64,
 }
 
 /// Memory cache for decoded images
@@ -61,6 +63,11 @@ pub struct ImageCache {
     /// Changes so far: each image put in (an eviction happens inside a put) and each clear
     /// ([`Self::changes`]).
     changes: u64,
+    /// Incremented on every `begin_page()` so GPU texture caches can purge outgoing-page textures
+    /// even on same-site navigations where the `ImageManager` `Arc` is reused.
+    page_generation: u64,
+    /// Monotonic access counter for lock-free LRU touches during `&self` lookups.
+    access_tick: AtomicU64,
 }
 
 impl ImageCache {
@@ -72,6 +79,8 @@ impl ImageCache {
             max_memory: 256 * 1024 * 1024,
             page_store: false,
             changes: 0,
+            page_generation: 0,
+            access_tick: AtomicU64::new(1),
         }
     }
 
@@ -79,6 +88,7 @@ impl ImageCache {
     /// discarded before the next document commits. Keep the existing entry count bound.
     pub(crate) fn begin_page(&mut self) {
         self.page_store = true;
+        self.page_generation = self.page_generation.wrapping_add(1);
         // Leave at most one eighth of the budget warm between documents. Prefer
         // images used by the outgoing document to older entries.
         if self.trim(self.max_memory / 8, true) {
@@ -89,8 +99,15 @@ impl ImageCache {
         }
     }
 
+    /// Monotonic count of `begin_page()` transitions for GPU texture cache synchronization.
+    pub fn page_generation(&self) -> u64 {
+        self.page_generation
+    }
+
     fn lookup(&self, url: &Url) -> Option<&Entry> {
         let entry = self.cache.peek(url)?;
+        let tick = self.access_tick.fetch_add(1, Ordering::Relaxed);
+        entry.last_used.store(tick, Ordering::Relaxed);
         if self.page_store && !entry.current.load(Ordering::Relaxed) {
             entry.current.store(true, Ordering::Relaxed);
         }
@@ -110,20 +127,29 @@ impl ImageCache {
     }
 
     fn evict(&mut self, include_current: bool) -> bool {
-        let Some((_, oldest)) = self.cache.peek_lru() else { return false };
-        let removed = if oldest.current.load(Ordering::Relaxed) {
-            let reusable = self.cache.iter().rev()
-                .find(|(_, entry)| !entry.current.load(Ordering::Relaxed))
-                .map(|(key, _)| key.clone());
-            match reusable {
-                Some(key) => self.cache.pop(&key),
-                None if include_current => self.cache.pop_lru().map(|(_, entry)| entry),
-                None => return false,
+        if self.cache.is_empty() {
+            return false;
+        }
+        // True LRU using lock-free `last_used` ticks: prefer non-current entries first.
+        let mut best_reusable: Option<(Url, u64)> = None;
+        let mut best_any: Option<(Url, u64)> = None;
+        for (key, entry) in self.cache.iter() {
+            let t = entry.last_used.load(Ordering::Relaxed);
+            if !entry.current.load(Ordering::Relaxed) {
+                if best_reusable.as_ref().is_none_or(|(_, bt)| t < *bt) {
+                    best_reusable = Some((key.clone(), t));
+                }
+            } else if include_current && best_any.as_ref().is_none_or(|(_, bt)| t < *bt) {
+                best_any = Some((key.clone(), t));
             }
-        } else {
-            self.cache.pop_lru().map(|(_, entry)| entry)
+        }
+        let victim = best_reusable.or(best_any).map(|(k, _)| k);
+        let Some(key) = victim else {
+            return false;
         };
-        let Some(entry) = removed else { return false };
+        let Some(entry) = self.cache.pop(&key) else {
+            return false;
+        };
         self.stats.memory_bytes -= entry.bytes;
         true
     }
@@ -136,7 +162,13 @@ impl ImageCache {
             self.stats.memory_bytes -= old.bytes;
         }
         if self.page_store || bytes <= self.max_memory {
-            let entry = Entry { image, bytes, current: AtomicBool::new(self.page_store) };
+            let tick = self.access_tick.fetch_add(1, Ordering::Relaxed);
+            let entry = Entry {
+                image,
+                bytes,
+                current: AtomicBool::new(self.page_store),
+                last_used: AtomicU64::new(tick),
+            };
             if self.cache.len() == self.cache.cap().get() {
                 self.evict(true);
             }
@@ -299,5 +331,21 @@ mod tests {
         assert!(cache.contains(&a.url));
         assert!(!cache.contains(&b.url));
         assert_eq!(cache.stats().memory_bytes, 16);
+    }
+
+    #[test]
+    fn get_updates_recency_so_true_lru_evicts_least_recently_used() {
+        let mut cache = ImageCache::new(2);
+        let a = raster("a", 1);
+        let b = raster("b", 1);
+        let c = raster("c", 1);
+        cache.insert(a.url.clone(), a.clone());
+        cache.insert(b.url.clone(), b.clone());
+        // Touch `a` via `&self` lookup so `b` becomes least recently used.
+        assert!(cache.get(&a.url).is_some());
+        cache.insert(c.url.clone(), c.clone());
+        assert!(cache.contains(&a.url), "recently accessed `a` must stay");
+        assert!(!cache.contains(&b.url), "least-recently-used `b` must evict");
+        assert!(cache.contains(&c.url));
     }
 }

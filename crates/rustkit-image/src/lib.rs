@@ -684,6 +684,12 @@ impl ImageManager {
         self.cache.read().unwrap().stats()
     }
 
+    /// Monotonic count of `begin_page()` transitions so GPU texture caches can purge
+    /// outgoing-page textures on same-site navigations.
+    pub fn page_generation(&self) -> u64 {
+        self.cache.read().unwrap().page_generation()
+    }
+
     /// How many times the memory cache changed ([`ImageCache::changes`]): it moves whenever an
     /// image arrives, is evicted or is cleared, so layout built before it may hold a stale
     /// natural size.
@@ -709,9 +715,12 @@ impl ImageManager {
             return Ok(cached);
         }
 
-        // For data URLs, decode synchronously
+        // For data URLs, decode synchronously and cache so repeated data: icons/sprites don't
+        // re-decode on every layout/paint pass.
         if url.scheme() == "data" {
-            return self.decode_data_url(&url);
+            let decoded = self.decode_data_url(&url)?;
+            self.cache.write().unwrap().insert(url, Arc::clone(&decoded));
+            return Ok(decoded);
         }
 
         Err(Self::not_fetched(&url))

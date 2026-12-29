@@ -211,8 +211,9 @@ pub(crate) struct Presenter {
     /// The newest commit of each view: what `present` draws.
     commits: HashMap<EngineViewId, FrameCommit>,
     image_commands: ImageCommands,
-    /// The page images the renderer's textures were made from, and their URLs.
+    /// The page images the renderer's textures were made from, their page generation, and their URLs.
     textures_of: std::sync::Weak<ImageManager>,
+    textures_page_gen: u64,
     image_textures: HashSet<String>,
     /// Input-to-present samples (W-gate).
     latency: InputLatency,
@@ -303,6 +304,7 @@ impl Presenter {
             commits: HashMap::new(),
             image_commands: ImageCommands::default(),
             textures_of: Default::default(),
+            textures_page_gen: 0,
             image_textures: HashSet::new(),
             latency: InputLatency::default(),
             frame_log_last: HashMap::new(),
@@ -325,6 +327,7 @@ impl Presenter {
             commits: HashMap::new(),
             image_commands: ImageCommands::default(),
             textures_of: Default::default(),
+            textures_page_gen: 0,
             image_textures: HashSet::new(),
             latency: InputLatency::default(),
             frame_log_last: HashMap::new(),
@@ -933,12 +936,16 @@ impl Presenter {
             .map_err(|e| EngineError::RenderError(e.to_string()))
     }
 
-    /// Textures are named by URL. Before a frame of another page's images is drawn, those of the page before go.
+    /// Textures are named by URL. Before a frame of another page's images is drawn (including
+    /// same-site navigations that reuse the `ImageManager` `Arc`), stale textures from the
+    /// previous page are purged from GPU memory.
     fn drop_other_images(&mut self, images: &Arc<ImageManager>) {
-        if std::ptr::eq(self.textures_of.as_ptr(), Arc::as_ptr(images)) {
+        let gen = images.page_generation();
+        if std::ptr::eq(self.textures_of.as_ptr(), Arc::as_ptr(images)) && self.textures_page_gen == gen {
             return;
         }
         self.textures_of = Arc::downgrade(images);
+        self.textures_page_gen = gen;
         let gone = std::mem::take(&mut self.image_textures);
         if let Some(renderer) = self.renderer.as_mut().filter(|_| !gone.is_empty()) {
             renderer.retain_images(|key| !gone.contains(key));
@@ -1069,7 +1076,7 @@ impl Presenter {
             }
         }
         for (key, frame) in video_uploads {
-            match renderer.update_image(&key, frame.width, frame.height, &frame.rgba) {
+            match renderer.update_video_image(&key, frame.width, frame.height, &frame.rgba, frame.bgra) {
                 Ok(()) => uploaded_count += 1,
                 Err(e) => tracing::warn!(?e, "Failed to upload a video frame"),
             }
